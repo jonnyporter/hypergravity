@@ -275,6 +275,7 @@ async def _do(args: argparse.Namespace, command: c.Command, screen: Screen) -> i
 def _start(args: argparse.Namespace, command: Action, screen: Screen) -> int:
     try:
         if command is files.edit:
+            asyncio.run(Mac.check_before_edit())
             return files.edit(args)
         return asyncio.run(_do(args, cast(c.Command, command), screen))
     except HygProblem as exc:

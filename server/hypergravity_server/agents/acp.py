@@ -101,7 +101,8 @@ class AcpAgent:
         method = "session/resume" if self._session_id else "session/new"
         extra = {"sessionId": self._session_id} if self._session_id else {}
         if self._bridge.is_running:
-            server = {"type": "http", "name": SERVER_NAME, "url": self._bridge.url, "headers": []}
+            headers = [{"name": name, "value": value} for name, value in self._bridge.headers.items()]
+            server = {"type": "http", "name": SERVER_NAME, "url": self._bridge.url, "headers": headers}
             try:
                 return await self._peer.ask(
                     method, {"cwd": self._turn.folder, "mcpServers": [server], **extra}

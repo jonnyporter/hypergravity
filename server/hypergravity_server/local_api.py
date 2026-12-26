@@ -1,4 +1,4 @@
-"""Calls only the Mac itself may make: settings, a new pairing code, starting LM Studio.
+"""Calls only the Mac itself may make: settings, a new pairing code, the list of phones.
 
 They need the token like every other call. On top of that they answer only to the loopback
 address, so a paired phone cannot change them, neither on the network nor through the relay.
@@ -17,6 +17,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel
 
 from . import __version__
+from .before import Before
 from .clients import is_this_mac
 from .config import (
     DEFAULT_WORMHOLE_URL,
@@ -41,7 +42,7 @@ class UpdateSettingsRequest(BaseModel):
 
 
 async def require_this_mac(request: Request) -> None:
-    if not is_this_mac(request.client.host if request.client else None):
+    if "phone" in request.scope or not is_this_mac(request.client.host if request.client else None):
         raise HTTPException(status_code=403, detail="This can only be done on your Mac.")
 
 
@@ -135,13 +136,14 @@ def register_local_routes(
 
     @app.post("/api/pairing/rotate", dependencies=guards)
     async def rotate_pairing(request: Request) -> dict[str, str]:
-        """Make a new pairing code. The old one, and every phone that used it, stop working."""
+        """Start over: every phone, every code that was not used, and the token for programs on
+        this Mac stop working."""
         cfg: ServerConfig = request.app.state.config
         try:
-            await asyncio.to_thread(rotate_pairing_secrets, cfg)
+            rotate_pairing_secrets(cfg)
         except (ConfigError, OSError) as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
-        request.app.state.clients.clear()
+        request.app.state.devices.end_all()
         await request.app.state.relay.restart()
         for websocket in list(request.app.state.live_sockets):
             try:
@@ -150,9 +152,36 @@ def register_local_routes(
                 pass
         return {"status": "rotated"}
 
-    @app.get("/api/clients", dependencies=guards)
-    async def get_clients(request: Request) -> dict[str, Any]:
-        return {"clients": request.app.state.clients.summary()}
+    @app.get("/api/devices", dependencies=guards)
+    async def get_devices(request: Request) -> dict[str, Any]:
+        """`paired_before` is true after the update to version 3, until a phone is paired: there may
+        be one from before, which has to scan the code once more. `old_phone_here` is true once
+        such a phone has called at home. Its person is here then and needs the code."""
+        before: Before = request.app.state.before
+        paired_before = before.kept is not None
+        return {
+            "devices": request.app.state.devices.summary(),
+            "paired_before": paired_before,
+            "old_phone_here": paired_before and before.is_here,
+        }
+
+    @app.delete("/api/devices/me", dependencies=[Depends(require_auth)])
+    async def leave(request: Request) -> None:
+        """A phone that pairs anew, or forgets this Mac, takes itself off the list. Its connections
+        end with that, so the end is the answer."""
+        if "phone" not in request.scope:
+            raise HTTPException(status_code=404, detail="That phone is not paired.")  # words: draft
+        request.app.state.devices.remove(request.scope["phone"])
+
+    @app.delete("/api/devices/{device_id}", dependencies=guards)
+    async def remove_device(device_id: str, request: Request) -> dict[str, str]:
+        try:
+            known = request.app.state.devices.remove(device_id)
+        except (ConfigError, OSError) as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        if not known:
+            raise HTTPException(status_code=404, detail="That phone is not paired.")  # words: draft
+        return {"status": "removed"}
 
     @app.post("/api/lmstudio/start", dependencies=guards)
     async def start_lm_studio(request: Request) -> dict[str, str]:

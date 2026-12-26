@@ -155,18 +155,18 @@ class Codex:
     def _mcp_configs(self) -> list[dict[str, Any]]:
         if not self._bridge.is_running:
             return []
-        url = self._bridge.url
+        where = {"url": self._bridge.url, "http_headers": self._bridge.headers}
         return [
             {
                 "mcp_servers": {
                     SERVER_NAME: {
-                        "url": url,
+                        **where,
                         "tool_timeout_sec": _KEY_TIMEOUT_SECONDS,
                         "tools": {KEY_TOOL_NAME: {"approval_mode": "approve"}},
                     }
                 }
             },
-            {"mcp_servers": {SERVER_NAME: {"url": url}}},
+            {"mcp_servers": {SERVER_NAME: where}},
         ]
 
     async def _open_thread(self, opening: dict[str, Any]) -> None:

@@ -2,7 +2,9 @@
 
 The contract between `server/hypergravity_server/files/` and `shared/Files/`. What it is for stands in [files.md](files.md). Whoever has to change it tells the other side, and changes this page in the same commit.
 
-All routes need the key, like every other one. Each takes the place as `session=<id>` or `project=<folder>` in the query, one of the two. Paths are relative to the folder of that place and written with `/`. A path in full is taken too when it lies in there, because agents name files like that; answers have the short one, spelled as on the disk. Lines count from 1. `Change` is `{"line": 12, "count": 2, "lines": ["…"]}`: from line 12 on, two lines go and these come. A list of them is sorted from top to bottom, does not overlap, and all numbers are those of the text before. A `count` of 0 is the place in front of that line.
+A paired phone uses the [encrypted channel](../../CHANNEL.md) at home and through the relay. The channel identifies the phone. The Mac app and local programs use a bearer header on loopback. The helper checks which program called. Both rules apply to HTTP and the file socket. The phone can work in a session or a known project. Only the Mac can open a standalone file. The helper's settings stay private even inside a project.
+
+Each request takes the place as `session=<id>` or `project=<folder>` in the query, one of the two. Paths are relative to the folder of that place and written with `/`. A path in full is taken too when it lies in there, because agents name files like that. Answers have the short one, spelled as on the disk. Lines count from 1. `Change` is `{"line": 12, "count": 2, "lines": ["…"]}`. From line 12 on, two lines go and these come. A list of them is sorted from top to bottom, does not overlap, and all numbers are those of the text before. A `count` of 0 is the place in front of that line.
 
 Texts go back and forth with `\n` alone and without a BOM. The helper puts the ends of the file back. In a `mixed` one a line that stays keeps its own, also when something was typed in it, and new lines get the most frequent one. Lines are what stands between two `\n`: a text with n of them has n + 1 lines, and the last one may be empty. So `"a\n"` is `["a", ""]`, and changes also say whether the last line end is there. If other line ends or a BOM are sent along, for example from a paste, the answer is `merged` and names those lines.
 
@@ -36,13 +38,13 @@ Errors have a `detail` in words: 400 cannot be done like that (the name is taken
 | `base_needed` | the helper does not have that version any more. The same again, with `base`, which then counts as the common start. Files with keys are not kept, so this comes each time somebody else has changed one |
 | `other_branch` | the branch was changed since. Nothing was written. `branch` is the new one. A branch that only got another name is still the same: the first message of a session names the one of its copy |
 
-The helper compares, brings together and swaps the new file in. One save at a time for each file. `who` is an agent by name, or null: the model on this Mac, somebody else, or several who work in the same folder. A file with keys is opened as text and saved only from this Mac or through the relay, otherwise 403.
+The helper compares, brings together and swaps the new file in. One save at a time for each file. `who` is an agent by name, or null for a local model, somebody else or several working in the same folder. Only this Mac or a paired phone may open a file with keys as text or save it. Others get 403.
 
 `POST /api/files/new` `{"path", "text", "is_folder"}`, `POST /api/files/rename` `{"path", "to"}` and `POST /api/files/undo` `{"undo"}` answer `{"path"}`. Folders on the way are made. `POST /api/files/delete` `{"path"}` puts it into the Trash and answers `{"undo"}`, which holds until the helper is started again or 20 others were deleted.
 
 ## While files are open
 
-`/ws/files`. The app sends `{"watch": [{"session" or "project", "path", "version"}]}` each time its list changes, always the whole list, 100 files at most. If one has changed since that `version`, it hears so at once. The same list can come again as a sign of life, and a version in it that is not the one on the disk is answered in the same way. Over the relay the channel is opened with `{"kind": "ws_open", "channel_id", "auth", "path": "/ws/files"}` in place of a `session_id`. `path` in what it hears is the one it asked for. It hears:
+`/ws/files`. The app sends `{"watch": [{"session" or "project", "path", "version"}]}` each time its list changes, always the whole list, 100 files at most. If one has changed since that `version`, it hears so at once. The same list can come again as a sign of life, and a version in it that is not the one on the disk is answered in the same way. The phone opens a stream with a `W` frame carrying `/ws/files`. A session can stay open on another stream. The Mac sends its bearer header in the WebSocket handshake. No key goes in the address. `path` in what it hears is the one it asked for. The helper sends the following events.
 
 - `{"type": "changed", "session" or "project", "path", "from": version, "version", "changes", "marks", "by": "agent", "person" or "else", "who": "Codex" or null}`. `changes` is null when it has to open the file again.
   An app hears of its own saves too, before or after the answer. It leaves out a `version` it has, and opens the file again when `from` is not the one it has.
@@ -89,7 +91,7 @@ None of the three looks through a home folder, also not when a session works in 
 
 A file with keys that is neither ignored nor in Git is ignored from then on, in `.git/info/exclude`. When both are still false in the answer, the rules of the project want it in Git.
 
-`POST /api/env/show` `{"path", "name"}` answers `{"value"}` for one name. Values go to an app and come from one only on this Mac or through the relay, otherwise 403. Names go every way.
+`POST /api/env/show` `{"path", "name"}` answers `{"value"}` for one name. The helper exchanges values only with this Mac or a paired phone. Others get 403. File and key responses use `Cache-Control: no-store`.
 
 `POST /api/env/save` `{"path", "set": {"NAME": "value"}, "remove": ["NAME"], "take": {"NAME": "project" or a session}, "everywhere": ["NAME"], "only_new": false}` and `POST /api/env/paste` `{"path", "text", "replaces": ["NAME"]}` answer `{"saved": ["A"], "would_change": ["B"], "also_in": ["project" or a session], "env": …}`, and `paste` has `odd_lines` of what was pasted too. The file is made when it is not there.
 

@@ -191,31 +191,6 @@ final class ModelTests: XCTestCase {
 
     // MARK: - Pairing
 
-    func testTheLinkCanBeReadByThePhone() throws {
-        let addresses = PairingAddresses(
-            lanURL: "http://192.168.1.24:8765", tailscaleURL: nil, relayURL: "https://relay.example", hostname: "Work & Play"
-        )
-        let key = Data(repeating: 7, count: 32).base64EncodedString()
-            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
-        let settings = SavedSettings(
-            port: 8765, token: "a+b/c=d", serverID: "mac-1", relayURL: nil, relayRoom: "room-0123456789abcdef", relayKey: key
-        )
-        let link = PairingLink.make(addresses, settings)
-        let config = try XCTUnwrap(ConnectionConfig.parsePairingURI(link))
-        XCTAssertEqual(config.token, "a+b/c=d")
-        XCTAssertEqual(config.macName, "Work & Play")
-        XCTAssertEqual(config.lanURL, "http://192.168.1.24:8765")
-        XCTAssertEqual(config.serverID, "mac-1")
-        XCTAssertEqual(config.wormholeURL, "https://relay.example")
-        XCTAssertEqual(config.wormholeKey, key)
-    }
-
-    func testWithoutTheRelayTheLinkHoldsNoKey() {
-        let settings = SavedSettings(port: 1, token: "t", serverID: "s", relayURL: nil, relayRoom: "room", relayKey: "secret")
-        let addresses = PairingAddresses(lanURL: "http://10.0.0.2:1", tailscaleURL: nil, relayURL: nil, hostname: "Mac")
-        XCTAssertFalse(PairingLink.make(addresses, settings).contains("secret"))
-    }
-
     func testTheCodeIsSquareAndHasItsThreeCorners() throws {
         let code = try XCTUnwrap(QRCode(String(repeating: "hypergravity://pair?", count: 12)))
         let side = code.modules.count
@@ -246,6 +221,22 @@ final class ModelTests: XCTestCase {
     }
 
     // MARK: - The window
+
+    func testAFileInItsOwnWindowKeepsItsSessionAndLine() {
+        let window = WindowModel(session: "s")
+        let target = FileTarget(line: 12)
+        var opened: [FileKey] = []
+        window.openInWindow = { key, whereTo in
+            opened.append(key)
+            XCTAssertEqual(whereTo, target)
+        }
+        window.openFile("notes.txt", target, isAlone: true)
+        XCTAssertEqual(opened, [FileKey(place: .session("s"), path: "notes.txt")])
+        XCTAssertFalse(window.hasSide)
+        window.openFile("here.txt")
+        XCTAssertEqual(window.file, "here.txt")
+        XCTAssertEqual(opened.count, 1)
+    }
 
     func testAFileChangeOpensOnceAndACommandDoesNot() {
         let window = WindowModel()
@@ -344,10 +335,11 @@ final class ModelTests: XCTestCase {
     }
 
     func testTheTabsAreThoseThatHaveSomethingToShow() {
-        XCTAssertEqual(WindowModel.Side.tabs(open: .changes, hasPlan: false, hasChecks: false), [.changes, .files])
-        XCTAssertEqual(WindowModel.Side.tabs(open: .files, hasPlan: true, hasChecks: true), [.changes, .checks, .files, .plan])
-        XCTAssertEqual(WindowModel.Side.tabs(open: .clash, hasPlan: false, hasChecks: true), [.changes, .checks, .files, .clash])
-        XCTAssertEqual(WindowModel.Side.tabs(open: .plan, hasPlan: false, hasChecks: false), [.changes, .files, .plan])
+        XCTAssertEqual(WindowModel.Side.tabs(open: .changes, hasPlan: false, hasChecks: false), [.changes, .files, .env])
+        XCTAssertEqual(WindowModel.Side.tabs(open: .env, hasPlan: false, hasChecks: false), [.changes, .files, .env])
+        XCTAssertEqual(WindowModel.Side.tabs(open: .files, hasPlan: true, hasChecks: true), [.changes, .checks, .files, .env, .plan])
+        XCTAssertEqual(WindowModel.Side.tabs(open: .clash, hasPlan: false, hasChecks: true), [.changes, .checks, .files, .env, .clash])
+        XCTAssertEqual(WindowModel.Side.tabs(open: .plan, hasPlan: false, hasChecks: false), [.changes, .files, .env, .plan])
     }
 
     func testTheWidthIsShared() {

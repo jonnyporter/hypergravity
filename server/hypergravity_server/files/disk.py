@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .. import words
-from ..config import get_db_path
+from ..config import get_db_path, is_config_file
 from .spots import Refused, Spot, find, held, parts_of, plain, refused
 from .text import unseen
 
@@ -196,6 +196,8 @@ def _opened(folder: int, name: str) -> Iterator[int]:
     except OSError as exc:
         raise refused(exc) from exc
     try:
+        if is_config_file(file):
+            raise Refused(403, words.FILE_NOT_ALLOWED)
         yield file
     finally:
         os.close(file)

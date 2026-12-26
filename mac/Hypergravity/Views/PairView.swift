@@ -7,6 +7,8 @@ struct PairView: View {
     @State private var link: String?
     @State private var asksForNew = false
     @State private var didCopy = false
+    /// A link was taken along and may be opened on the phone after this window has closed.
+    @State private var isElsewhere = false
 
     var body: some View {
         HStack(spacing: 56) {
@@ -28,7 +30,10 @@ struct PairView: View {
         .ignoresSafeArea()
         .windowLife()
         .macLook()
-        .task(id: app.isConnected) { await read() }
+        // A phone that was just paired has used up the code.
+        .task(id: [app.isConnected.description] + app.phones.map(\.id).sorted()) { await keepFresh() }
+        // Nobody can use a picture of the code then.
+        .onDisappear { if !isElsewhere { Task { await app.forgetPairingCodes() } } }
         .task {
             while !Task.isCancelled {
                 await app.lookForPhones()
@@ -38,9 +43,14 @@ struct PairView: View {
         .sheet(isPresented: $asksForNew) { question }
     }
 
-    private func read() async {
-        guard app.isConnected else { return }
-        link = await app.pairingLink()
+    /// A new code well before the time of this one is over.
+    private func keepFresh() async {
+        while app.isConnected, !Task.isCancelled {
+            let code = await app.pairingCode()
+            guard !Task.isCancelled else { return }
+            link = code?.link
+            try? await Task.sleep(for: .seconds(code.map { $0.seconds / 2 } ?? 2))
+        }
     }
 
     private var code: some View {
@@ -69,7 +79,7 @@ struct PairView: View {
                 .foregroundStyle(HG.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
-            Text("Open Hypergravity on your iPhone and scan this code. Anyone with this code can access this Mac’s sessions, so keep it private.")
+            Text(app.hadPhonesBefore ? Self.again : "Open Hypergravity on your iPhone and scan this code. Anyone with this code can access this Mac’s sessions, so keep it private.")
                 .type(.macBody)
                 .foregroundStyle(HG.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -91,6 +101,10 @@ struct PairView: View {
             .padding(.top, 16)
         }
     }
+
+    /// Why a phone that was paired before version 3 needs the code once more.
+    // words: draft
+    private static let again = "The connection to your iPhone is encrypted now. Update Hypergravity on your iPhone, then scan this code once. Anyone with this code can access this Mac’s sessions, so keep it private."
 
     private func row(_ title: String, _ note: String, isDone: Bool) -> some View {
         HStack(alignment: .top, spacing: 14) {
@@ -132,6 +146,7 @@ struct PairView: View {
         board.setString(link, forType: .string)
         board.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
         didCopy = true
+        isElsewhere = true
         Task {
             try? await Task.sleep(for: .seconds(2))
             didCopy = false
@@ -152,8 +167,7 @@ struct PairView: View {
                     .keyboardShortcut(.cancelAction)
                 Button("Create new code") {
                     asksForNew = false
-                    link = nil
-                    Task { if await !app.makeNewCode() { await read() } }
+                    Task { if await app.endAllPairings() { link = nil } }
                 }
                 .buttonStyle(.macPill())
             }

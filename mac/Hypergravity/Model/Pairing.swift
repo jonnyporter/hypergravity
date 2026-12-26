@@ -1,43 +1,61 @@
 import AppKit
 import CoreImage.CIFilterBuiltins
 
-/// Where a phone can find this Mac.
-struct PairingAddresses: Decodable, Equatable, Sendable {
-    let lanURL: String?
-    let tailscaleURL: String?
-    let relayURL: String?
-    let hostname: String
+/// A code for one phone, made by the helper. Whoever has it before that phone has used it can come in
+/// instead, so it is only for the screen of this Mac.
+struct PairingCode: Decodable, Equatable, Sendable {
+    let link: String
+    /// How long it is good from when it was made.
+    let seconds: Int
 
     enum CodingKeys: String, CodingKey {
-        case hostname
-        case lanURL = "lan_url"
-        case tailscaleURL = "tailscale_url"
-        case relayURL = "wormhole_url"
+        case seconds
+        case link = "pairing_uri"
     }
 }
 
-/// The link a phone reads from the code. The key for the relay never travels over the
-/// network, so the helper leaves it out and the app takes it from the settings file.
-enum PairingLink {
-    static func make(_ addresses: PairingAddresses, _ settings: SavedSettings) -> String {
-        var items: [(String, String)] = [
-            ("lan", addresses.lanURL ?? ""),
-            ("tailscale", addresses.tailscaleURL ?? ""),
-            ("token", settings.token),
-            ("name", addresses.hostname),
-        ]
-        if !settings.serverID.isEmpty { items.append(("server_id", settings.serverID)) }
-        if let relay = addresses.relayURL, !relay.isEmpty, let room = settings.relayRoom, let key = settings.relayKey {
-            items += [("wormhole", relay), ("room", room), ("ekey", key)]
-        }
-        let query = items.map { "\($0.0)=\(escape($0.1))" }.joined(separator: "&")
-        return "hypergravity://pair?\(query)"
+/// The phones that may come in, the one that was here last first.
+struct PairedPhones: Decodable, Equatable, Sendable {
+    let phones: [PairedPhone]
+    /// True after the update to version 3, until a phone is paired. The one key for everything opens
+    /// nothing any more, so whoever used a phone before has to scan a code once.
+    let hadPhonesBefore: Bool
+    /// One of them has called in the home network. Its person is near and needs the code now.
+    let isOldPhoneHere: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case phones = "devices"
+        case hadPhonesBefore = "paired_before"
+        case isOldPhoneHere = "old_phone_here"
+    }
+}
+
+struct PairedPhone: Decodable, Equatable, Identifiable, Sendable {
+    let id: String
+    /// "iPhone" or "iPad". The phone does not learn the name its person has given it.
+    let name: String
+    /// As Apple calls it inside, such as "iPhone17,1".
+    let model: String
+    /// The version of the app on it.
+    let app: String
+    let pairedAt: String
+    let lastSeen: String
+    let connected: Bool
+    /// "lan", "tailscale" or "relay" while it is connected.
+    let route: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, model, app, connected, route
+        case pairedAt = "paired_at"
+        case lastSeen = "last_seen"
     }
 
-    private static let plain = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~/")
-
-    private static func escape(_ text: String) -> String {
-        text.addingPercentEncoding(withAllowedCharacters: plain) ?? ""
+    var place: String {
+        switch route {
+        case "tailscale": return "Via Tailscale"
+        case "relay": return "Via relay"
+        default: return "Same network"
+        }
     }
 }
 

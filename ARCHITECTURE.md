@@ -3,15 +3,17 @@
 Hypergravity is a local-first agentic coding and chat platform (inspired by Antigravity, Codex, and Claude Code) powered by any local AI model running on your Mac via LM Studio, with a native iOS SwiftUI app for steering, approving, switching models, and coding from your iPhone over LAN or Tailscale.
 
 ## Directory Structure
-- `server/`: Python 3.12 (`uv`) FastAPI + WebSocket Mac daemon (default port `8765`, bind `0.0.0.0`), launched via `python -m hypergravity_server.cli`.
+- `server/`: Python 3.12 (`uv`) FastAPI + WebSocket Mac daemon (default port `8765`: plain HTTP on `127.0.0.1`, and for phones the encrypted channel of [CHANNEL.md](CHANNEL.md) on the network), launched via `python -m hypergravity_server.cli`.
 - `ios/`: Native SwiftUI iOS 17+ app (`Hypergravity.xcodeproj` via XcodeGen `project.yml`).
 - `start-hypergravity.sh`: One-command launcher that syncs deps and hands off to `hypergravity_server.cli` so LM Studio auto-start, pairing QR, mDNS, and Uvicorn all share a single effective config.
 
 ## Pairing & Authentication
-- Config stored at `~/.hypergravity/config.json` (permissions `0600`, saved atomically via temp file + `os.replace`; corrupt configs fail loudly instead of rotating tokens):
+- Settings at `~/.hypergravity/config.json` (permissions `0600`, saved atomically via temp file + `os.replace`; a broken file fails loudly instead of making new keys):
   ```json
   {
-    "token": "<32-byte urlsafe secret>",
+    "token": "<32-byte urlsafe secret, for programs on this Mac>",
+    "mac_key": "<private key of this Mac for the channel>",
+    "devices": {"<id>": {"key": "<public key of a phone>", "secret": "...", "name": "iPhone", "last_seen": "..."}},
     "server_id": "<stable UUID4>",
     "host": "0.0.0.0",
     "port": 8765,
@@ -20,19 +22,16 @@ Hypergravity is a local-first agentic coding and chat platform (inspired by Anti
     "default_workspace": "/Users/<user>/Developer"
   }
   ```
+- `host` is where phones are let in. The web server itself always listens on `127.0.0.1` alone. With `host` set to `127.0.0.1` nothing is open to the network.
 - SQLite DB at `~/.hypergravity/hypergravity.db` (overrideable via `HYPERGRAVITY_DB`, WAL mode + `busy_timeout=5000` + unique `(session_id, seq)` ordering).
-- Every `/api/*` request requires header `Authorization: Bearer <token>`.
+- **Phones** reach everything below through the encrypted channel of [CHANNEL.md](CHANNEL.md), each with keys of its own, at home, through Tailscale and through the relay ([WORMHOLE.md](WORMHOLE.md)). Plain HTTP from the network is refused with `426`.
+- **Programs on this Mac** (the Mac app, `hyg`) use plain HTTP on `127.0.0.1` with `Authorization: Bearer <token>`, also for the WebSocket `/ws/sessions/{session_id}`. The token is never taken from an address, and never from the network. A program that the helper itself has started, such as an agent and its commands, gets `403` with it ([CHANNEL.md](CHANNEL.md)).
 - CORS has no wildcard origins by default; explicit browser origins can be configured via `HYPERGRAVITY_CORS_ORIGINS`.
-- WebSocket `/ws/sessions/{session_id}` prefers `Authorization: Bearer <token>` header (query token `?token=` is discouraged and redacted in server logs).
 - `/health` is unauthenticated and includes the persistent server identity:
   ```json
-  {"status": "ok", "app": "Hypergravity", "server_id": "<uuid4>", "hostname": "...", "version": "2.0.0"}
+  {"status": "ok", "app": "Hypergravity", "server_id": "<uuid4>", "hostname": "...", "version": "..."}
   ```
-- Pairing URI encoded into QR code (percent-encoded with `%20` for spaces):
-  ```
-  hypergravity://pair?lan=http://<lan_ip>:8765&tailscale=<http://ts_ip:8765_or_empty>&token=<token>&name=<hostname>&server_id=<uuid4>
-  ```
-- Startup CLI suppresses plaintext token printing unless `--print-token` is passed explicitly.
+- A pairing code is made for one phone, by the Mac app or `hyg`, and is good for ten minutes. What is in it stands in [CHANNEL.md](CHANNEL.md).
 - Bonjour mDNS service: `_hypergravity._tcp`.
 
 ## REST API (`/api/...`)
@@ -55,18 +54,11 @@ All timestamps are ISO-8601 UTC (`YYYY-MM-DDTHH:MM:SSZ`). All JSON keys use `sna
     "swap_used_gb": 4.2
   }
   ```
-- `GET /api/pairing`
+- `GET /api/pairing` -> the addresses of this Mac, without any secret. `POST` makes a code for one phone:
   ```json
-  {
-    "pairing_uri": "hypergravity://pair?...",
-    "lan_url": "http://192.168.1.24:8765",
-    "tailscale_url": null,
-    "hostname": "sams-macbook-pro",
-    "server_id": "<uuid4>",
-    "token": "..."
-  }
+  {"pairing_uri": "hypergravity://pair?...", "seconds": 600}
   ```
-- `GET /api/pairing/qr.png` -> PNG QR image.
+- `GET /api/devices` -> the phones that may come in, with `connected`, `route` and `last_seen`. `DELETE /api/devices/{id}` takes one back and ends its connections.
 - `GET /api/models`
   Returns ALL local LLM models discovered in LM Studio (sorted: loaded first, then Muse Glimmer 1.5 builds, then alphabetically):
   ```json

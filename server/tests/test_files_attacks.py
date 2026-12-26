@@ -16,8 +16,8 @@ import pytest
 from fastapi.testclient import TestClient
 from test_files import Mac, mac, own_surroundings
 
-from hypergravity_server import words
-from hypergravity_server.files import disk, saving
+from hypergravity_server import tools, words
+from hypergravity_server.files import disk, finding, saving
 from hypergravity_server.files.spots import Refused, Spot, find
 
 __all__ = ["mac", "own_surroundings"]
@@ -245,6 +245,37 @@ def test_a_volume_that_cannot_swap_is_replaced(mac: Mac, monkeypatch: pytest.Mon
     assert (mac.repo / "a.txt").read_text() == "mine\n"
 
 
+def test_a_search_result_is_checked_again_before_showing_the_line(tmp_path: Path) -> None:
+    # Git found this word in a regular file. Its name now leads to a file with keys.
+    (tmp_path / ".env").write_text("KEY=marked-value\n")
+    (tmp_path / "notes.txt").symlink_to(".env")
+    hits = [("notes.txt", 1, 1, b"KEY")]
+    assert finding._with_lines(str(tmp_path), hits) == []
+
+
+async def test_the_agents_file_tools_leave_the_settings_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = tmp_path / "config.json"
+    settings.write_text('{"token":"private-marker"}')
+    monkeypatch.setenv("HYPERGRAVITY_CONFIG", str(settings))
+    (tmp_path / "alias.json").hardlink_to(settings)
+    (tmp_path / "other.json").write_text('{"token":"public-marker"}')
+    found = await tools.search_files(tmp_path, "token")
+    assert "public-marker" in found and "private-marker" not in found
+    for name in ("config.json", "alias.json"):
+        with pytest.raises(tools.WorkspaceSecurityError):
+            tools.read_file(tmp_path, name)
+
+
+def test_the_helper_settings_are_not_project_files(mac: Mac, monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = mac.repo / "config.json"
+    settings.write_text('{"token":"private-marker"}')
+    monkeypatch.setenv("HYPERGRAVITY_CONFIG", str(settings))
+    (mac.repo / "alias.json").hardlink_to(settings)
+    for name in ("config.json", "alias.json"):
+        mac.open(name, 403, as_text=True)
+    assert mac.get("words", query="private-marker")["places"] == []
+
+
 def test_links_to_keys_are_files_with_keys(mac: Mac) -> None:
     (mac.repo / ".env").write_text("KEY=marked-value\n")
     (mac.repo / "notes.md").symlink_to(".env")
@@ -260,8 +291,8 @@ def test_links_to_keys_are_files_with_keys(mac: Mac) -> None:
         (mac.repo / example).write_text("KEY=\n")
         assert mac.open(example)["kind"] == "text"
     assert mac.get("words", query="marked")["places"] == []
-    # In a network at home others could listen. The relay cannot.
-    for host, status in (("192.168.1.20", 403), ("100.100.1.1", 403), ("wormhole", 200)):
+    # A host name alone never identifies a phone.
+    for host, status in (("192.168.1.20", 403), ("100.100.1.1", 403), ("wormhole", 403)):
         phone = TestClient(mac.client.app, headers=mac.client.headers, client=(host, 1))
         asked = phone.get("/api/files/open", params={**mac.here, "path": ".env", "as_text": True})
         body = {"path": ".env", "text": "KEY=other\n", "based_on": "x"}

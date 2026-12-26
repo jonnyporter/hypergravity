@@ -31,7 +31,7 @@ Kind = Literal["text", "env", "secret", "picture", "binary", "large"]
 By = Literal["agent", "person", "else"]
 
 _MOST_TO_LOOK_AT = 5 * 1024 * 1024
-_MOST_WATCHED = 100
+MOST_WATCHED = 100
 _MOST_DELETED = 20
 # So many files of a run are searched for lines that were moved.
 _MOST_TOUCHED = 300
@@ -378,7 +378,7 @@ class Files:
     async def watch(self, page: str, wanted: list[tuple[Place, str, str | None]]) -> None:
         """Everything that a page shows, each time that changes."""
         kept = set()
-        for place, path, version in wanted[:_MOST_WATCHED]:
+        for place, path, version in wanted[:MOST_WATCHED]:
             try:
                 spot = await asyncio.to_thread(find, place.folder, path)
             except Refused:

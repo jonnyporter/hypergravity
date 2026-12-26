@@ -12,6 +12,7 @@ import errno
 import fcntl
 import json
 import os
+import resource
 import signal
 import socket
 import subprocess
@@ -19,6 +20,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -128,6 +130,27 @@ def open_listening_socket(host: str, port: int) -> socket.socket:
         raise
     sock.set_inheritable(False)
     return sock
+
+
+def open_listening_sockets(host: str, port: int) -> tuple[socket.socket, socket.socket | None]:
+    """One for programs on this Mac, and one for the network with the same number, where only the
+    channel for phones answers. There is no second one when `host` is this Mac itself."""
+    local = open_listening_socket("127.0.0.1", port)
+    if host in ("127.0.0.1", "::1", "localhost"):
+        return local, None
+    try:
+        return local, open_listening_socket(host, port)
+    except BaseException:
+        local.close()
+        raise
+
+
+def allow_many_connections(count: int = 4096) -> None:
+    """What the Dock starts may only have 256 files open, and every connection is one."""
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if soft < count:
+        with suppress(OSError, ValueError):
+            resource.setrlimit(resource.RLIMIT_NOFILE, (count if hard < 0 else min(count, hard), hard))
 
 
 def watch_owner(on_gone: Callable[[], None]) -> threading.Thread:

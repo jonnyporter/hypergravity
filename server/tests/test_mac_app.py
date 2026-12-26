@@ -24,7 +24,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from hypergravity_server import lmstudio
-from hypergravity_server.clients import ClientTracker, is_this_mac
+from hypergravity_server.callers import FROM_AN_AGENT
+from hypergravity_server.clients import is_this_mac, route_of
 from hypergravity_server.config import (
     DEFAULT_WORKSPACE,
     DEFAULT_WORMHOLE_URL,
@@ -46,8 +47,8 @@ from hypergravity_server.lifecycle import (
 )
 from hypergravity_server.main import create_app
 from hypergravity_server.models import ApprovalRequest, UserQuestion
+from hypergravity_server.relay import Relay
 from hypergravity_server.tools import find_git_binary, run_command
-from hypergravity_server.wormhole import WormholeHostBridge
 
 SERVER_DIR = Path(__file__).resolve().parents[1]
 THIS_MAC = ("127.0.0.1", 50000)
@@ -141,7 +142,7 @@ def test_local_calls_need_the_token(helper: Any) -> None:
         ("GET", "/api/settings"),
         ("PATCH", "/api/settings"),
         ("POST", "/api/pairing/rotate"),
-        ("GET", "/api/clients"),
+        ("GET", "/api/devices"),
         ("POST", "/api/lmstudio/start"),
     ],
 )
@@ -162,7 +163,8 @@ def test_settings_never_contain_secrets(helper: Any) -> None:
     text = helper.mac.get("/api/settings", headers=helper.headers()).text
     for secret in (
         helper.cfg.token,
-        helper.cfg.wormhole_key_b64,
+        helper.cfg.mac_key,
+        helper.cfg.wormhole_client_proof,
         helper.cfg.wormhole_host_secret,
         helper.cfg.wormhole_room_id,
     ):
@@ -239,7 +241,7 @@ def test_new_pairing_code_ends_the_old_one(helper: Any) -> None:
     session = helper.mac.post("/api/sessions", headers=old_headers, json={}).json()
 
     with helper.mac.websocket_connect(
-        f"/ws/sessions/{session['id']}?token={before['token']}"
+        f"/ws/sessions/{session['id']}", headers=old_headers
     ) as ws:
         ws.send_json({"type": "ping"})
         assert ws.receive_json()["type"] == "pong"
@@ -250,7 +252,7 @@ def test_new_pairing_code_ends_the_old_one(helper: Any) -> None:
                 ws.receive_json()
 
     after = helper.saved()
-    for key in ("token", "wormhole_room_id", "wormhole_key_b64", "wormhole_host_secret"):
+    for key in ("token", "wormhole_room_id", "wormhole_client_proof", "wormhole_host_secret", "mac_key"):
         assert after[key] != before[key]
         assert getattr(helper.cfg, key) == after[key]
     for key in ("server_id", "port", "default_workspace", "wormhole_url"):
@@ -289,31 +291,9 @@ def test_changing_one_value_keeps_the_rest(tmp_path: Path, monkeypatch) -> None:
     assert after == {**before, "default_model": "other"}
 
 
-def test_clients_show_where_phones_come_from(helper: Any) -> None:
-    listed = lambda: helper.mac.get("/api/clients", headers=helper.headers()).json()  # noqa: E731
-    assert listed() == {"clients": []}
-    helper.phone.get("/api/status", headers={"Authorization": "Bearer wrong"})
-    assert listed() == {"clients": []}
-    helper.phone.get("/api/sessions", headers=helper.headers())
-    (phone,) = listed()["clients"]
-    assert phone["route"] == "lan"
-    assert phone["connected"] is True
-
-
-def test_client_routes(monkeypatch: pytest.MonkeyPatch) -> None:
-    now = [1000.0]
-    monkeypatch.setattr("hypergravity_server.clients.time.monotonic", lambda: now[0])
-    tracker = ClientTracker()
-    for host in ("127.0.0.1", "::1", None, "testclient"):
-        tracker.note(host)
-    assert tracker.summary() == []
-    tracker.note("100.101.1.2")
-    now[0] += 60
-    tracker.note("wormhole")
-    assert [(c["route"], c["connected"]) for c in tracker.summary()] == [
-        ("relay", True),
-        ("tailscale", False),
-    ]
+def test_where_somebody_comes_from() -> None:
+    assert [route_of(host) for host in ("127.0.0.1", "::1", None, "testclient")] == [None] * 4
+    assert [route_of(host) for host in ("192.168.1.2", "100.101.1.2", "wormhole")] == ["lan", "tailscale", "relay"]
     assert is_this_mac("127.0.0.1") and is_this_mac("::1")
     assert not is_this_mac("wormhole") and not is_this_mac("192.168.1.2")
 
@@ -589,6 +569,66 @@ def test_helper_stops_when_the_app_is_gone(start: Any, tmp_path: Path) -> None:
     assert lock_path_for(tmp_path / "helper.db").read_text() == ""
 
 
+def test_an_agent_cannot_use_the_key_from_the_file(start: Any, tmp_path: Path) -> None:
+    """Else it could say yes to its own questions. The person's programs can, with the same key."""
+    helper, programs = start("--app-owned"), tmp_path / "programs"
+    helper.wait_until_ready()
+    token = json.loads((tmp_path / "config.json").read_text())["token"]
+    programs.mkdir()
+    # What the helper starts to ask an agent for its version.
+    ask = f"/usr/bin/curl -s -m 5 -H 'Authorization: Bearer {token}' http://127.0.0.1:{helper.port}/api/settings"
+    agent = programs / "claude"
+    agent.write_text(f"#!/bin/sh\n{ask} > '{tmp_path}/said'\necho '9.0.0 (Claude Code)'\n")
+    agent.chmod(0o700)
+    key = {"Authorization": f"Bearer {token}"}
+    with httpx.Client(base_url=f"http://127.0.0.1:{helper.port}", headers=key, timeout=20) as mac:
+        assert mac.get("/api/settings").status_code == 200
+        assert mac.get("/api/agents").status_code == 200
+        said = _wait_for(lambda: (tmp_path / "said").exists() and (tmp_path / "said").read_text())
+        assert json.loads(said) == {"detail": FROM_AN_AGENT}
+        assert mac.get("/api/settings").status_code == 200
+
+
+def test_an_agent_cannot_use_hyg(start: Any, tmp_path: Path) -> None:
+    helper = start("--app-owned")
+    helper.wait_until_ready()
+    programs = tmp_path / "programs"
+    programs.mkdir()
+    note = tmp_path / "note.txt"
+    note.write_text("test")
+    opener = tmp_path / "open"
+    opener.write_text(f"#!/bin/sh\ntouch '{tmp_path}/opened'\n")
+    opener.chmod(0o700)
+    agent = programs / "claude"
+    # The helper strips its own environment. Point this stand-in at the same test helper as the person.
+    agent.write_text(
+        f"""#!{sys.executable}
+import json, os, subprocess, sys
+from pathlib import Path
+root = Path({str(tmp_path)!r})
+env = dict(os.environ, HYPERGRAVITY_CONFIG=str(root / "config.json"), HYPERGRAVITY_DB=str(root / "helper.db"),
+           HYPERGRAVITY_OPEN=str(root / "open"), PYTHONPATH={str(SERVER_DIR)!r})
+results = []
+for args in (["env"], ["edit", "note.txt"], ["load", "coder-small-8b", "--context", "64K"]):
+    done = subprocess.run([sys.executable, "-m", "hypergravity_server.hyg", *args], cwd=root,
+                          env=env, text=True, capture_output=True, timeout=5)
+    results.append([done.returncode, done.stderr])
+(root / "said").write_text(json.dumps(results))
+print("9.0.0 (Claude Code)")
+"""
+    )
+    agent.chmod(0o700)
+    token = json.loads((tmp_path / "config.json").read_text())["token"]
+    with httpx.Client(base_url=f"http://127.0.0.1:{helper.port}", headers={"Authorization": f"Bearer {token}"}) as mac:
+        assert mac.get("/api/agents").status_code == 200
+    said = _wait_for(lambda: (tmp_path / "said").exists() and (tmp_path / "said").read_text())
+    results = json.loads(said)
+    assert len(results) == 3
+    for code, problem in results:
+        assert code == 1 and FROM_AN_AGENT in problem, problem
+    assert not (tmp_path / "opened").exists()
+
+
 def test_helper_stops_on_a_signal(start: Any) -> None:
     helper = start("--app-owned")
     helper.wait_until_ready()
@@ -670,9 +710,7 @@ async def test_a_relay_that_does_not_answer_a_close_does_not_hold_up_quitting(
     monkeypatch.delenv("HYPERGRAVITY_DISABLE_WORMHOLE", raising=False)
     config = load_or_create_config(tmp_path / "config.json")
     app = create_app(config=config, db=Database(tmp_path / "sessions.db"), enable_mdns=False)
-    bridge = WormholeHostBridge(
-        app=app, config=config, dispatch_client_event=lambda **_: None
-    )
+    bridge = Relay(app, app.state.devices, config, str(config.wormhole_url))
     bridge.start()
     try:
         await asyncio.wait_for(connected.wait(), timeout=5)
@@ -684,6 +722,37 @@ async def test_a_relay_that_does_not_answer_a_close_does_not_hold_up_quitting(
         assert not bridge.connected
     finally:
         server.close()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="only macOS has this sandbox")
+@pytest.mark.parametrize("policy", ["workspace", "read_only", "unrestricted"])
+async def test_commands_stop_if_the_key_cannot_be_protected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, policy: str,
+) -> None:
+    from hypergravity_server import tools
+
+    load_or_create_config()
+    monkeypatch.setattr(tools, "_sandbox_probe_cache", False)
+    with pytest.raises(tools.WorkspaceSecurityError):
+        await tools.run_command_detailed(tmp_path, "touch started", sandbox_policy=policy)
+    assert not (tmp_path / "started").exists()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="only macOS has this sandbox")
+def test_even_outside_the_workspace_the_key_is_private(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from hypergravity_server import tools
+
+    key = tmp_path / "settings.json"
+    key.write_text("private")
+    monkeypatch.setenv("HYPERGRAVITY_CONFIG", str(key))
+    monkeypatch.setattr(tools, "_sandbox_probe_cache", True)
+    for folder in (tmp_path, None):
+        profile = tools.command_profile("unrestricted", folder)
+        assert profile and "(deny file-read* file-write*" in profile and str(key.resolve()) in profile
+        assert "(deny file-write*)" not in profile
+    (tmp_path / "another.json").hardlink_to(key)
+    with pytest.raises(tools.WorkspaceSecurityError):
+        tools.command_profile("workspace", tmp_path)
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="only macOS has this sandbox")

@@ -37,20 +37,6 @@ struct HelperSettingsChange: Encodable, Sendable {
     }
 }
 
-/// A phone that was heard from since the helper started.
-struct SeenPhone: Codable, Equatable, Sendable {
-    let route: String
-    let connected: Bool
-
-    var place: String {
-        switch route {
-        case "tailscale": return "Via Tailscale"
-        case "relay": return "Via relay"
-        default: return "Same network"
-        }
-    }
-}
-
 struct PendingWork: Decodable, Equatable, Sendable {
     let approvals: [ApprovalRequest]
     let questions: [UserQuestion]
@@ -86,19 +72,29 @@ extension APIClient {
         try await send(method: "PATCH", path: "/api/settings", body: change, timeout: 15)
     }
 
-    func fetchPhones() async throws -> [SeenPhone] {
-        struct Phones: Decodable { let clients: [SeenPhone] }
-        let answer: Phones = try await send(method: "GET", path: "/api/clients", timeout: 10)
-        return answer.clients
+    func fetchPhones() async throws -> PairedPhones {
+        try await send(method: "GET", path: "/api/devices", timeout: 10)
     }
 
-    /// Ends every pairing. The new secrets are in the settings file, not in the answer.
-    func makeNewPairingCode() async throws {
+    /// Its connections have ended when this returns, and it cannot come back without a new code.
+    func removePhone(id: String) async throws {
+        let _: Answer<String> = try await send(method: "DELETE", path: "/api/devices/\(id)", timeout: 10)
+    }
+
+    /// For one phone. Codes from before stay good until they are used or their time is over.
+    func makePairingCode() async throws -> PairingCode {
+        try await send(method: "POST", path: "/api/pairing", timeout: 15)
+    }
+
+    /// Codes that nobody has used are good for nothing any more.
+    func forgetPairingCodes() async throws {
+        let _: Answer<String> = try await send(method: "DELETE", path: "/api/pairing", timeout: 10)
+    }
+
+    /// Starts over: every phone, every code and the key of this app stop working. The new one is in
+    /// the settings file, not in the answer.
+    func endAllPairings() async throws {
         let _: Answer<String> = try await send(method: "POST", path: "/api/pairing/rotate", timeout: 20)
-    }
-
-    func fetchPairingAddresses() async throws -> PairingAddresses {
-        try await send(method: "GET", path: "/api/pairing", timeout: 15)
     }
 
     func startLMStudio() async throws -> LMStudioStart {
