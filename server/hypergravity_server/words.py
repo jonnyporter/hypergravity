@@ -2470,6 +2470,45 @@ def night_power_summary(
     parts.append(activity_part)
     return ", ".join(parts)
 
+
+# words: draft
+NIGHT_NEEDS_GIT: Sentence = "Night shift requires a Git project so each task runs in its own copy."
+
+# words: draft
+NIGHT_NOT_TOUCHED: tuple[str, ...] = (
+    "Merges into main",
+    "Pushes and PR replies",
+    "Secret files (.env)",
+    "Folders without Git",
+)
+
+# words: draft
+NIGHT_FIT_FREE: Part = "Free on this Mac"
+
+# words: draft
+NIGHT_FIT_UNKNOWN: Part = "Fits, limit unknown"
+
+# words: draft
+NIGHT_WAIT_LIMIT: Part = "Waits, limit tight"
+
+# words: draft
+NIGHT_WAIT_NO_AGENT: Part = "No agent available before morning"
+
+
+# words: draft
+def night_fit_left(percent: int) -> Part:
+    return f"Fits, {max(0, min(100, percent))}% left"
+
+
+# words: draft
+def night_wait_reset(agent_name: str, when: str | None) -> Part:
+    return f"{agent_name} limit resets {when}" if when else f"{agent_name} limit reached"
+
+
+# words: draft
+def night_wait_time(morning_label: str) -> Part:
+    return f"Not enough time before {morning_label}"
+
 # ------------------------------------------------------------- races
 
 # Tried to start a race in a folder without Git.
