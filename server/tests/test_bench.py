@@ -284,10 +284,12 @@ def test_fingerprint_hashes_text_and_calls_without_storing_text(
     out = tmp_path / "out.json"
     code, _ = fake_bench(base, out, "--run", "abc123")
     assert code == 0
-    raw = out.read_text("utf-8")
+    saved = json.loads(out.read_text("utf-8"))
+    # Only how an answer begins stands there in words, to see what a model was up to.
+    assert saved["tests"]["A read 8K"][0].pop("begins") == base.thinking + base.text
+    raw = json.dumps(saved)
     assert "UNIQUE_SECRET_TEXT" not in raw
     assert "SECRET_PATH.py" not in raw
-    saved = json.loads(raw)
     assert saved["tests"]["A read 8K"][0]["text"] == fp
 
 
