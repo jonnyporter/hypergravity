@@ -76,6 +76,21 @@ private func allStepIDs(in items: [TranscriptItem]) -> [String] {
 }
 
 struct TranscriptTests {
+    @MainActor @Test func streamingTheLastMessageNeedsNoHistoryIndex() {
+        var history = (0..<3_000).map { ChatMessage(id: String($0), sessionID: "s", role: .assistant, content: "") }
+        var index = SessionSocket.DeltaIndex()
+        for _ in 0..<100 {
+            let last = index.ensure("2999", sessionID: "s", in: &history)
+            #expect(last == 2999)
+            #expect(index.offsets == nil)
+        }
+        let earlier = index.ensure("10", sessionID: "s", in: &history)
+        #expect(earlier == 10)
+        for id in ["a", "b", "a"] { _ = index.ensure(id, sessionID: "s", in: &history) }
+        #expect(history.count == 3002)
+        #expect(index.offsets?["a"] == 3000)
+    }
+
     @Test func aToolWaitingForApprovalIsLeftOut() {
         let done = makeTool(id: "tc1", name: "read_file", argumentsJSON: #"{"path":"a.swift"}"#, status: .completed)
         let pending = makeTool(id: "tc2", name: "edit_file", argumentsJSON: #"{"path":"a.swift"}"#, status: .pendingApproval)

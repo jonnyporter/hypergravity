@@ -1693,6 +1693,25 @@ final class SessionSocket: ObservableObject {
         }
     }
 
+    /// Usually every delta in a flush belongs to the last message.
+    struct DeltaIndex {
+        private(set) var offsets: [String: Int]?
+
+        mutating func ensure(_ id: String, sessionID: String, in messages: inout [ChatMessage]) -> Int {
+            if messages.last?.id == id { return messages.count - 1 }
+            if offsets == nil {
+                var index: [String: Int] = [:]
+                for i in messages.indices { index[messages[i].id] = i }
+                offsets = index
+            }
+            if let existing = offsets?[id] { return existing }
+            let next = messages.count
+            messages.append(ChatMessage(id: id, sessionID: sessionID, role: .assistant, content: ""))
+            offsets?[id] = next
+            return next
+        }
+    }
+
     private func flushPendingDeltas() {
         deltaFlushTask?.cancel()
         deltaFlushTask = nil
@@ -1720,27 +1739,10 @@ final class SessionSocket: ObservableObject {
         pendingThinkingSeconds.removeAll(keepingCapacity: true)
 
         var updatedMessages = messages
-        var messageIndexByID: [String: Int] = Dictionary(
-            uniqueKeysWithValues: updatedMessages.enumerated().map { ($0.element.id, $0.offset) }
-        )
+        var index = DeltaIndex()
 
         func indexEnsuringAssistantMessage(id: String) -> Int {
-            if let existing = messageIndexByID[id] {
-                return existing
-            }
-            let placeholder = ChatMessage(
-                id: id,
-                sessionID: sessionID,
-                role: .assistant,
-                content: "",
-                reasoningContent: nil,
-                imageDataURLs: [],
-                toolCalls: []
-            )
-            let idx = updatedMessages.count
-            updatedMessages.append(placeholder)
-            messageIndexByID[id] = idx
-            return idx
+            index.ensure(id, sessionID: sessionID, in: &updatedMessages)
         }
 
         for messageID in reasoningOrder {
