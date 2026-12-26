@@ -6,7 +6,7 @@ import asyncio
 import json
 import sqlite3
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -15,6 +15,7 @@ from typing import Any, TypeVar
 import aiosqlite
 
 from .config import get_db_path
+from .files.hiding import looks_secret, without_secrets
 from .models import (
     Asked,
     AgentMode,
@@ -194,6 +195,36 @@ CREATE INDEX IF NOT EXISTS idx_notification_events_sent_at
 
 CREATE INDEX IF NOT EXISTS idx_notification_events_session
     ON notification_events(session_id, resolved_at);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING fts5(
+    session_id UNINDEXED,
+    kind UNINDEXED,
+    source_id UNINDEXED,
+    title,
+    meta,
+    body,
+    tokenize='unicode61 remove_diacritics 2'
+);
+
+CREATE TABLE IF NOT EXISTS search_index_map (
+    session_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    source_id TEXT NOT NULL,
+    fts_rowid INTEGER NOT NULL,
+    PRIMARY KEY (session_id, kind, source_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_search_index_map_session
+    ON search_index_map(session_id);
+
+CREATE TABLE IF NOT EXISTS search_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS search_backfilled (
+    session_id TEXT PRIMARY KEY
+);
 """
 
 _SESSION_MIGRATIONS: list[tuple[str, str]] = [
@@ -255,6 +286,202 @@ def _instructions(stored: str | None) -> Instructions | None:
     return Instructions.model_validate_json(stored) if stored else None
 
 
+def _folders_from_work_json(record_json: str | None) -> tuple[str, ...]:
+    if not record_json:
+        return ()
+    try:
+        record = json.loads(record_json)
+    except ValueError:
+        return ()
+    if not isinstance(record, dict):
+        return ()
+    found: list[str] = []
+    for key in ("project", "folder"):
+        value = record.get(key)
+        if isinstance(value, str) and value and value not in found:
+            found.append(value)
+    return tuple(found)
+
+
+def _meta_parts_from_work_json(
+    workspace_path: str, copy_of: str | None, record_json: str | None
+) -> list[str]:
+    record: dict[str, Any] = {}
+    if record_json:
+        try:
+            loaded = json.loads(record_json)
+            if isinstance(loaded, dict):
+                record = loaded
+        except ValueError:
+            record = {}
+    parts: list[str] = []
+    seen: set[str] = set()
+
+    def add(value: str | None) -> None:
+        if value and value not in seen:
+            seen.add(value)
+            parts.append(value)
+
+    project = record.get("project") if isinstance(record.get("project"), str) else None
+    project_name = Path(project or copy_of or workspace_path).name
+    add(project_name)
+    facts = record.get("facts") if isinstance(record.get("facts"), dict) else {}
+    branch = facts.get("branch") if isinstance(facts.get("branch"), str) else None
+    target = facts.get("target") if isinstance(facts.get("target"), str) else None
+    if not target and isinstance(record.get("target"), str):
+        target = record.get("target")
+    add(branch)
+    add(target)
+    request = record.get("request") if isinstance(record.get("request"), dict) else {}
+    number = request.get("number")
+    if isinstance(number, int) and not isinstance(number, bool):
+        add(f"#{number}")
+    for key, source in (("touched", record), ("paths", facts)):
+        raw_paths = source.get(key)
+        if not isinstance(raw_paths, list):
+            continue
+        for path in raw_paths:
+            if isinstance(path, str) and path and not looks_secret(path):
+                add(path)
+    return parts
+
+
+async def _delete_search_row(
+    conn: aiosqlite.Connection, session_id: str, kind: str, source_id: str
+) -> None:
+    async with conn.execute(
+        "SELECT fts_rowid FROM search_index_map WHERE session_id = ? AND kind = ? AND source_id = ?",
+        (session_id, kind, source_id),
+    ) as cur:
+        row = await cur.fetchone()
+    if row is None:
+        return
+    await conn.execute("DELETE FROM search_index WHERE rowid = ?", (int(row[0]),))
+    await conn.execute(
+        "DELETE FROM search_index_map WHERE session_id = ? AND kind = ? AND source_id = ?",
+        (session_id, kind, source_id),
+    )
+
+
+async def _delete_session_search_rows(
+    conn: aiosqlite.Connection, session_id: str
+) -> None:
+    async with conn.execute(
+        "SELECT fts_rowid FROM search_index_map WHERE session_id = ?",
+        (session_id,),
+    ) as cur:
+        rowids = [int(row[0]) for row in await cur.fetchall()]
+    for rowid in rowids:
+        await conn.execute("DELETE FROM search_index WHERE rowid = ?", (rowid,))
+    await conn.execute("DELETE FROM search_index_map WHERE session_id = ?", (session_id,))
+    await conn.execute("DELETE FROM search_backfilled WHERE session_id = ?", (session_id,))
+
+
+async def _upsert_search_row(
+    conn: aiosqlite.Connection,
+    session_id: str,
+    kind: str,
+    source_id: str,
+    title: str,
+    meta: str,
+    body: str,
+) -> None:
+    await _delete_search_row(conn, session_id, kind, source_id)
+    cur = await conn.execute(
+        "INSERT INTO search_index (session_id, kind, source_id, title, meta, body) VALUES (?, ?, ?, ?, ?, ?)",
+        (session_id, kind, source_id, title, meta, body),
+    )
+    fts_rowid = int(cur.lastrowid)
+    await conn.execute(
+        "INSERT OR REPLACE INTO search_index_map (session_id, kind, source_id, fts_rowid) VALUES (?, ?, ?, ?)",
+        (session_id, kind, source_id, fts_rowid),
+    )
+
+
+def _index_sessions_sync(
+    db_path: Path,
+    session_ids: list[str],
+    scrub: Callable[[str, str], str],
+    *,
+    only_unindexed: bool,
+) -> int:
+    if not session_ids:
+        return 0
+    conn = sqlite3.connect(str(db_path), timeout=10.0, isolation_level=None)
+    try:
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+        conn.execute("BEGIN IMMEDIATE")
+        indexed = 0
+        try:
+            for session_id in session_ids:
+                row = conn.execute(
+                    "SELECT title, workspace_path, copy_of, deleted_at FROM sessions WHERE id = ?",
+                    (session_id,),
+                ).fetchone()
+                if row is None or row[3] is not None:
+                    continue
+                if only_unindexed:
+                    exists = conn.execute(
+                        "SELECT 1 FROM search_backfilled WHERE session_id = ?",
+                        (session_id,),
+                    ).fetchone()
+                    if exists is not None:
+                        continue
+                old_rowids = conn.execute(
+                    "SELECT fts_rowid FROM search_index_map WHERE session_id = ?",
+                    (session_id,),
+                ).fetchall()
+                for (old_rowid,) in old_rowids:
+                    conn.execute("DELETE FROM search_index WHERE rowid = ?", (int(old_rowid),))
+                conn.execute("DELETE FROM search_index_map WHERE session_id = ?", (session_id,))
+
+                work_row = conn.execute(
+                    "SELECT record_json FROM session_work WHERE session_id = ?",
+                    (session_id,),
+                ).fetchone()
+                record_json = str(work_row[0]) if work_row is not None else None
+                title = scrub(session_id, str(row[0] or ""))
+                meta_parts = _meta_parts_from_work_json(str(row[1] or ""), row[2], record_json)
+                meta = "\n".join(scrub(session_id, part) for part in meta_parts if part)
+                cur = conn.execute(
+                    "INSERT INTO search_index (session_id, kind, source_id, title, meta, body) VALUES (?, 'session', ?, ?, ?, '')",
+                    (session_id, session_id, title, meta),
+                )
+                conn.execute(
+                    "INSERT INTO search_index_map (session_id, kind, source_id, fts_rowid) VALUES (?, 'session', ?, ?)",
+                    (session_id, session_id, int(cur.lastrowid)),
+                )
+                messages = conn.execute(
+                    "SELECT id, content FROM messages WHERE session_id = ? AND role IN ('user', 'assistant')",
+                    (session_id,),
+                ).fetchall()
+                for msg_id, content in messages:
+                    body = scrub(session_id, str(content or ""))
+                    if not body.strip():
+                        continue
+                    msg_cur = conn.execute(
+                        "INSERT INTO search_index (session_id, kind, source_id, title, meta, body) VALUES (?, 'message', ?, '', '', ?)",
+                        (session_id, str(msg_id), body),
+                    )
+                    conn.execute(
+                        "INSERT INTO search_index_map (session_id, kind, source_id, fts_rowid) VALUES (?, 'message', ?, ?)",
+                        (session_id, str(msg_id), int(msg_cur.lastrowid)),
+                    )
+                conn.execute(
+                    "INSERT OR IGNORE INTO search_backfilled (session_id) VALUES (?)",
+                    (session_id,),
+                )
+                indexed += 1
+            conn.execute("COMMIT")
+            return indexed
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+    finally:
+        conn.close()
+
+
 @dataclass
 class KeptKey:
     """One file whose keys changed during a run, or an open run still under way. Names only, never values."""
@@ -313,6 +540,14 @@ class Database:
         self._write_lock = asyncio.Lock()
         # Takes the values of `.env` out of what is kept for a session, when there is somebody who knows them.
         self.without_values: Callable[..., Any] = lambda session_id, thing, key="": thing
+        # Takes secrets out of strings indexed for full-text search (including user messages).
+        self.scrub_search: Callable[[str, str], str] = (
+            lambda session_id, text: without_secrets(str(self.without_values(session_id, text)))
+            if text
+            else text
+        )
+        # Loads and refreshes project `.env` values before synchronous scrubbing inside a write.
+        self.prepare_search: Callable[..., Awaitable[None]] | None = None
 
     def _connect(self, *, isolation_level: str | None = "") -> aiosqlite.Connection:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -617,37 +852,50 @@ class Database:
     ) -> SessionSummary:
         sid = session_id or str(uuid.uuid4())
         now = utc_now()
+        if self.prepare_search is not None:
+            folders = tuple(p for p in (workspace_path, copy_of) if p)
+            await self.prepare_search(sid, folders, replace=True)
 
         async def _op() -> SessionSummary:
-            async with self._connect() as conn:
+            async with self._connect(isolation_level=None) as conn:
                 conn.row_factory = aiosqlite.Row
                 await self._configure_conn(conn)
-                await conn.execute(
-                    """
-                    INSERT INTO sessions (
-                        id, title, workspace_path, agent_id, copy_of, model_id,
-                        reasoning_effort, agent_mode, sandbox_policy, context_length,
-                        auto_approve, plan_steps_json, current_focus,
-                        created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', NULL, ?, ?)
-                    """,
-                    (
-                        sid,
-                        title,
-                        workspace_path,
-                        agent_id,
-                        copy_of,
-                        model_id,
-                        reasoning_effort,
-                        agent_mode,
-                        sandbox_policy,
-                        int(context_length),
-                        int(auto_approve),
-                        now,
-                        now,
-                    ),
-                )
-                await conn.commit()
+                await conn.execute("BEGIN IMMEDIATE")
+                try:
+                    await conn.execute(
+                        """
+                        INSERT INTO sessions (
+                            id, title, workspace_path, agent_id, copy_of, model_id,
+                            reasoning_effort, agent_mode, sandbox_policy, context_length,
+                            auto_approve, plan_steps_json, current_focus,
+                            created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', NULL, ?, ?)
+                        """,
+                        (
+                            sid,
+                            title,
+                            workspace_path,
+                            agent_id,
+                            copy_of,
+                            model_id,
+                            reasoning_effort,
+                            agent_mode,
+                            sandbox_policy,
+                            int(context_length),
+                            int(auto_approve),
+                            now,
+                            now,
+                        ),
+                    )
+                    await self._sync_session_search_row(conn, sid, record_json=None)
+                    await conn.execute(
+                        "INSERT OR IGNORE INTO search_backfilled (session_id) VALUES (?)",
+                        (sid,),
+                    )
+                    await conn.execute("COMMIT")
+                except Exception:
+                    await conn.execute("ROLLBACK")
+                    raise
                 made = await self._find_session(conn, sid)
                 assert made is not None
                 return made
@@ -722,30 +970,43 @@ class Database:
                     fields[k] = int(v)
                 else:
                     fields[k] = v
+        if self.prepare_search is not None and ("title" in fields or "workspace_path" in fields):
+            extra = (str(fields["workspace_path"]),) if "workspace_path" in fields else None
+            await self.prepare_search(session_id, extra, replace="workspace_path" in fields)
         told = {name: fields[name] for name in ("title", "current_focus", "plan_steps_json") if name in fields}
         fields.update(self.without_values(session_id, told))
+        reindex_meta = "title" in fields or "workspace_path" in fields
 
         async def _op() -> SessionSummary | None:
-            async with self._connect() as conn:
+            async with self._connect(isolation_level=None) as conn:
                 conn.row_factory = aiosqlite.Row
                 await self._configure_conn(conn)
-                async with conn.execute(
-                    "SELECT * FROM sessions WHERE id = ? AND deleted_at IS NULL", (session_id,)
-                ) as cur:
-                    existing = await cur.fetchone()
-                if existing is None:
-                    return None
+                await conn.execute("BEGIN IMMEDIATE")
+                try:
+                    async with conn.execute(
+                        "SELECT * FROM sessions WHERE id = ? AND deleted_at IS NULL", (session_id,)
+                    ) as cur:
+                        existing = await cur.fetchone()
+                    if existing is None:
+                        await conn.execute("ROLLBACK")
+                        return None
 
-                if not fields:
-                    return await self._find_session(conn, session_id)
-                if any(k not in _ORG_FIELDS for k in fields):
-                    fields["updated_at"] = utc_now()
-                set_clause = ", ".join(f"{col} = ?" for col in fields)
-                values = list(fields.values()) + [session_id]
-                await conn.execute(
-                    f"UPDATE sessions SET {set_clause} WHERE id = ? AND deleted_at IS NULL", values
-                )
-                await conn.commit()
+                    if not fields:
+                        await conn.execute("ROLLBACK")
+                        return await self._find_session(conn, session_id)
+                    if any(k not in _ORG_FIELDS for k in fields):
+                        fields["updated_at"] = utc_now()
+                    set_clause = ", ".join(f"{col} = ?" for col in fields)
+                    values = list(fields.values()) + [session_id]
+                    await conn.execute(
+                        f"UPDATE sessions SET {set_clause} WHERE id = ? AND deleted_at IS NULL", values
+                    )
+                    if reindex_meta:
+                        await self._sync_session_search_row(conn, session_id, load_work=True)
+                    await conn.execute("COMMIT")
+                except Exception:
+                    await conn.execute("ROLLBACK")
+                    raise
                 return await self._find_session(conn, session_id)
 
         return await self._run_write(_op)
@@ -848,11 +1109,27 @@ class Database:
         return await self._load_pairs("SELECT session_id, record_json FROM session_work")
 
     async def save_work(self, session_id: str, record_json: str) -> None:
-        await self._save_pair(
-            "INSERT INTO session_work (session_id, record_json) VALUES (?, ?) "
-            "ON CONFLICT (session_id) DO UPDATE SET record_json = excluded.record_json",
-            (session_id, self.without_values(session_id, record_json, "record_json")),
-        )
+        cleaned = self.without_values(session_id, record_json, "record_json")
+        if self.prepare_search is not None:
+            await self.prepare_search(session_id, _folders_from_work_json(cleaned) or None)
+
+        async def _op() -> None:
+            async with self._connect(isolation_level=None) as conn:
+                await self._configure_conn(conn)
+                await conn.execute("BEGIN IMMEDIATE")
+                try:
+                    await conn.execute(
+                        "INSERT INTO session_work (session_id, record_json) VALUES (?, ?) "
+                        "ON CONFLICT (session_id) DO UPDATE SET record_json = excluded.record_json",
+                        (session_id, cleaned),
+                    )
+                    await self._sync_session_search_row(conn, session_id, record_json=cleaned)
+                    await conn.execute("COMMIT")
+                except Exception:
+                    await conn.execute("ROLLBACK")
+                    raise
+
+        await self._run_write(_op)
 
     async def load_projects(self) -> dict[str, str]:
         return await self._load_pairs("SELECT path, project_json FROM projects")
@@ -1105,11 +1382,19 @@ class Database:
             sql = "DELETE FROM sessions WHERE id = ?"
 
         async def _op() -> bool:
-            async with self._connect() as conn:
+            async with self._connect(isolation_level=None) as conn:
                 await self._configure_conn(conn)
-                cur = await conn.execute(sql, (session_id,))
-                await conn.commit()
-                return cur.rowcount > 0
+                await conn.execute("BEGIN IMMEDIATE")
+                try:
+                    cur = await conn.execute(sql, (session_id,))
+                    removed = cur.rowcount > 0
+                    if removed:
+                        await _delete_session_search_rows(conn, session_id)
+                    await conn.execute("COMMIT")
+                    return removed
+                except Exception:
+                    await conn.execute("ROLLBACK")
+                    raise
 
         return await self._run_write(_op)
 
@@ -1121,6 +1406,8 @@ class Database:
         return said[0], said[1], json.dumps(said[2])
 
     async def add_message(self, msg: ChatMessage) -> ChatMessage | None:
+        if self.prepare_search is not None and msg.role in ("user", "assistant"):
+            await self.prepare_search(msg.session_id)
         content, reasoning, tool_calls = self._said(msg)
 
         async def _op() -> ChatMessage | None:
@@ -1168,6 +1455,12 @@ class Database:
                             json.dumps(msg.by_hand) if msg.by_hand else None,
                         ),
                     )
+                    if msg.role in ("user", "assistant"):
+                        indexed_body = self.scrub_search(msg.session_id, msg.content)
+                        if indexed_body.strip():
+                            await _upsert_search_row(
+                                conn, msg.session_id, "message", msg.id, "", "", indexed_body
+                            )
                     if msg.role == "user":
                         await conn.execute(
                             "UPDATE sessions SET updated_at = ?, later_until = NULL, archived_at = NULL WHERE id = ? AND deleted_at IS NULL",
@@ -1187,24 +1480,39 @@ class Database:
         return await self._run_write(_op)
 
     async def update_message(self, msg: ChatMessage) -> None:
+        if self.prepare_search is not None and msg.role in ("user", "assistant"):
+            await self.prepare_search(msg.session_id)
         content, reasoning, tool_calls = self._said(msg)
 
         async def _op() -> None:
-            async with self._connect() as conn:
+            async with self._connect(isolation_level=None) as conn:
                 await self._configure_conn(conn)
-                await conn.execute(
-                    """
-                    UPDATE messages
-                    SET content = ?, reasoning_content = ?, thinking_seconds = ?, tool_calls_json = ?
-                    WHERE id = ?
-                    """,
-                    (content, reasoning, msg.thinking_seconds, tool_calls, msg.id),
-                )
-                await conn.execute(
-                    "UPDATE sessions SET updated_at = ? WHERE id = ?",
-                    (utc_now(), msg.session_id),
-                )
-                await conn.commit()
+                await conn.execute("BEGIN IMMEDIATE")
+                try:
+                    await conn.execute(
+                        """
+                        UPDATE messages
+                        SET content = ?, reasoning_content = ?, thinking_seconds = ?, tool_calls_json = ?
+                        WHERE id = ?
+                        """,
+                        (content, reasoning, msg.thinking_seconds, tool_calls, msg.id),
+                    )
+                    if msg.role in ("user", "assistant"):
+                        indexed_body = self.scrub_search(msg.session_id, msg.content)
+                        if indexed_body.strip():
+                            await _upsert_search_row(
+                                conn, msg.session_id, "message", msg.id, "", "", indexed_body
+                            )
+                        else:
+                            await _delete_search_row(conn, msg.session_id, "message", msg.id)
+                    await conn.execute(
+                        "UPDATE sessions SET updated_at = ? WHERE id = ?",
+                        (utc_now(), msg.session_id),
+                    )
+                    await conn.execute("COMMIT")
+                except Exception:
+                    await conn.execute("ROLLBACK")
+                    raise
 
         await self._run_write(_op)
 
@@ -1992,3 +2300,313 @@ class Database:
                 return cur.rowcount or 0
 
         return await self._run_write(_op)
+
+    # ------------------------------------------------------------------
+    # Full-text search index (FTS5)
+    # ------------------------------------------------------------------
+
+    async def _sync_session_search_row(
+        self,
+        conn: aiosqlite.Connection,
+        session_id: str,
+        *,
+        record_json: str | None = None,
+        load_work: bool = False,
+    ) -> None:
+        async with conn.execute(
+            "SELECT title, workspace_path, copy_of, deleted_at FROM sessions WHERE id = ?",
+            (session_id,),
+        ) as cur:
+            row = await cur.fetchone()
+        if row is None or row[3] is not None:
+            await _delete_search_row(conn, session_id, "session", session_id)
+            return
+        if load_work and record_json is None:
+            async with conn.execute(
+                "SELECT record_json FROM session_work WHERE session_id = ?",
+                (session_id,),
+            ) as cur:
+                work_row = await cur.fetchone()
+                record_json = str(work_row[0]) if work_row is not None else None
+        title = self.scrub_search(session_id, str(row[0] or ""))
+        meta_parts = _meta_parts_from_work_json(str(row[1] or ""), row[2], record_json)
+        meta = "\n".join(self.scrub_search(session_id, part) for part in meta_parts if part)
+        await _upsert_search_row(conn, session_id, "session", session_id, title, meta, "")
+
+    async def get_search_meta(self, key: str) -> str | None:
+        async with self._connect() as conn:
+            await self._configure_conn(conn)
+            async with conn.execute(
+                "SELECT value FROM search_meta WHERE key = ?", (key,)
+            ) as cur:
+                row = await cur.fetchone()
+                return str(row[0]) if row is not None else None
+
+    async def set_search_meta(self, key: str, value: str) -> None:
+        await self._save_pair(
+            "INSERT INTO search_meta (key, value) VALUES (?, ?) "
+            "ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            (key, value),
+        )
+
+    async def session_folders(self, session_id: str) -> tuple[str, ...]:
+        async with self._connect() as conn:
+            await self._configure_conn(conn)
+            async with conn.execute(
+                """
+                SELECT s.workspace_path, s.copy_of, sw.record_json
+                FROM sessions s
+                LEFT JOIN session_work sw ON sw.session_id = s.id
+                WHERE s.id = ?
+                """,
+                (session_id,),
+            ) as cur:
+                row = await cur.fetchone()
+        if row is None:
+            return ()
+        folders: list[str] = []
+        for path in (row[0], row[1], *_folders_from_work_json(row[2])):
+            if isinstance(path, str) and path and path not in folders:
+                folders.append(path)
+        return tuple(folders)
+
+    async def unindexed_session_batch(
+        self, *, after_rowid: int = 0, limit: int = 100
+    ) -> list[tuple[int, str, tuple[str, ...]]]:
+        async with self._connect() as conn:
+            await self._configure_conn(conn)
+            async with conn.execute(
+                """
+                SELECT s.rowid, s.id, s.workspace_path, s.copy_of, sw.record_json
+                FROM sessions s
+                LEFT JOIN session_work sw ON sw.session_id = s.id
+                WHERE s.deleted_at IS NULL
+                  AND s.rowid > ?
+                  AND NOT EXISTS (
+                      SELECT 1 FROM search_backfilled b
+                      WHERE b.session_id = s.id
+                  )
+                ORDER BY s.rowid ASC
+                LIMIT ?
+                """,
+                (int(after_rowid), int(limit)),
+            ) as cur:
+                rows = await cur.fetchall()
+        batch: list[tuple[int, str, tuple[str, ...]]] = []
+        for rowid, sid, workspace_path, copy_of, record_json in rows:
+            folders: list[str] = []
+            for path in (workspace_path, copy_of, *_folders_from_work_json(record_json)):
+                if isinstance(path, str) and path and path not in folders:
+                    folders.append(path)
+            batch.append((int(rowid), str(sid), tuple(folders)))
+        return batch
+
+    async def all_session_folders(self) -> list[tuple[str, tuple[str, ...]]]:
+        async with self._connect() as conn:
+            await self._configure_conn(conn)
+            async with conn.execute(
+                """
+                SELECT s.id, s.workspace_path, s.copy_of, sw.record_json
+                FROM sessions s
+                LEFT JOIN session_work sw ON sw.session_id = s.id
+                WHERE s.deleted_at IS NULL
+                """
+            ) as cur:
+                rows = await cur.fetchall()
+        found: list[tuple[str, tuple[str, ...]]] = []
+        for sid, workspace_path, copy_of, record_json in rows:
+            folders: list[str] = []
+            for path in (workspace_path, copy_of, *_folders_from_work_json(record_json)):
+                if isinstance(path, str) and path and path not in folders:
+                    folders.append(path)
+            found.append((str(sid), tuple(folders)))
+        return found
+
+    async def index_sessions_batch(
+        self,
+        session_ids: list[str],
+        scrub: Callable[[str, str], str],
+        *,
+        only_unindexed: bool = False,
+    ) -> int:
+        if not session_ids:
+            return 0
+        async with self._write_lock:
+            for attempt in range(MAX_WRITE_RETRIES):
+                try:
+                    return await asyncio.to_thread(
+                        _index_sessions_sync,
+                        self.db_path,
+                        session_ids,
+                        scrub,
+                        only_unindexed=only_unindexed,
+                    )
+                except sqlite3.OperationalError as exc:
+                    msg = str(exc).lower()
+                    if ("locked" in msg or "busy" in msg) and attempt < MAX_WRITE_RETRIES - 1:
+                        await asyncio.sleep(0.02 * (attempt + 1))
+                        continue
+                    raise
+            raise RuntimeError("Exceeded SQLite write retry budget")
+
+    async def reindex_session_inline(
+        self, session_id: str, scrub: Callable[[str, str], str]
+    ) -> None:
+        async def _op() -> None:
+            async with self._connect(isolation_level=None) as conn:
+                await self._configure_conn(conn)
+                await conn.execute("BEGIN IMMEDIATE")
+                try:
+                    async with conn.execute(
+                        "SELECT title, workspace_path, copy_of, deleted_at FROM sessions WHERE id = ?",
+                        (session_id,),
+                    ) as cur:
+                        row = await cur.fetchone()
+                    if row is None or row[3] is not None:
+                        if row is None:
+                            await _delete_session_search_rows(conn, session_id)
+                        await conn.execute("COMMIT")
+                        return
+                    await _delete_session_search_rows(conn, session_id)
+                    async with conn.execute(
+                        "SELECT record_json FROM session_work WHERE session_id = ?",
+                        (session_id,),
+                    ) as cur:
+                        work_row = await cur.fetchone()
+                        record_json = str(work_row[0]) if work_row is not None else None
+                    title = scrub(session_id, str(row[0] or ""))
+                    meta_parts = _meta_parts_from_work_json(str(row[1] or ""), row[2], record_json)
+                    meta = "\n".join(scrub(session_id, part) for part in meta_parts if part)
+                    await _upsert_search_row(conn, session_id, "session", session_id, title, meta, "")
+                    async with conn.execute(
+                        "SELECT id, content FROM messages WHERE session_id = ? AND role IN ('user', 'assistant')",
+                        (session_id,),
+                    ) as cur:
+                        messages = await cur.fetchall()
+                    for msg_id, content in messages:
+                        body = scrub(session_id, str(content or ""))
+                        if body.strip():
+                            await _upsert_search_row(
+                                conn, session_id, "message", str(msg_id), "", "", body
+                            )
+                    await conn.execute(
+                        "INSERT OR IGNORE INTO search_backfilled (session_id) VALUES (?)",
+                        (session_id,),
+                    )
+                    await conn.execute("COMMIT")
+                except Exception:
+                    await conn.execute("ROLLBACK")
+                    raise
+
+        await self._run_write(_op)
+
+    async def iter_search_candidates(
+        self,
+        fts_query: str,
+        *,
+        include_archived: bool = True,
+        chunk_size: int = 128,
+        accepted_sessions: set[str] | None = None,
+        project_filter: Callable[[str, str, str | None, str | None], bool] | None = None,
+    ) -> AsyncIterator[
+        tuple[
+            list[tuple[str, str, str, float]],
+            dict[str, SessionSummary],
+            dict[str, tuple[str, str, str]],
+            dict[str, str],
+        ]
+    ]:
+        sql = """
+            SELECT
+                session_id,
+                kind,
+                source_id,
+                bm25(search_index, 0.0, 0.0, 0.0, 10.0, 6.0, 1.0) AS score
+            FROM search_index
+            WHERE search_index MATCH ?
+            ORDER BY score ASC, session_id ASC
+        """
+        archived_check = "" if include_archived else "AND archived_at IS NULL"
+        step = max(1, min(256, int(chunk_size)))
+        skip_sessions = accepted_sessions if accepted_sessions is not None else set()
+        async with self._connect() as conn:
+            conn.row_factory = aiosqlite.Row
+            await self._configure_conn(conn)
+            async with conn.execute(sql, (fts_query,)) as cur:
+                while True:
+                    raw_rows = await cur.fetchmany(step)
+                    if not raw_rows:
+                        break
+                    chunk = [
+                        (str(r[0]), str(r[1]), str(r[2]), float(r[3]))
+                        for r in raw_rows
+                        if str(r[0]) not in skip_sessions
+                    ]
+                    if chunk:
+                        c_ids = list(dict.fromkeys(item[0] for item in chunk))
+                        c_marks = ", ".join("?" for _ in c_ids)
+                        work_by_id: dict[str, str] = {}
+                        if project_filter is not None:
+                            async with conn.execute(
+                                f"SELECT session_id, record_json FROM session_work WHERE session_id IN ({c_marks})",
+                                c_ids,
+                            ) as wcur:
+                                work_by_id = {str(r[0]): str(r[1]) for r in await wcur.fetchall()}
+                        async with conn.execute(
+                            f"SELECT id, workspace_path, copy_of FROM sessions WHERE id IN ({c_marks}) AND deleted_at IS NULL {archived_check}",
+                            c_ids,
+                        ) as check_cur:
+                            valid_ids = {
+                                str(row[0])
+                                for row in await check_cur.fetchall()
+                                if project_filter is None
+                                or project_filter(
+                                    str(row[0]),
+                                    str(row[1] or ""),
+                                    row[2],
+                                    work_by_id.get(str(row[0])),
+                                )
+                            }
+                        candidates = [item for item in chunk if item[0] in valid_ids]
+                        if candidates:
+                            session_ids = list(dict.fromkeys(c[0] for c in candidates))
+                            s_marks = ", ".join("?" for _ in session_ids)
+                            async with conn.execute(
+                                f"{_SESSIONS} WHERE id IN ({s_marks}) AND deleted_at IS NULL",
+                                session_ids,
+                            ) as scur:
+                                sessions = {
+                                    str(row["id"]): self._row_to_session_summary(row)
+                                    for row in await scur.fetchall()
+                                }
+                            message_ids = list(
+                                dict.fromkeys(c[2] for c in candidates if c[1] == "message")
+                            )
+                            messages: dict[str, tuple[str, str, str]] = {}
+                            if message_ids:
+                                m_marks = ", ".join("?" for _ in message_ids)
+                                async with conn.execute(
+                                    f"SELECT id, session_id, role, content FROM messages WHERE id IN ({m_marks})",
+                                    message_ids,
+                                ) as mcur:
+                                    messages = {
+                                        str(r[0]): (str(r[1]), str(r[2]), str(r[3] or ""))
+                                        for r in await mcur.fetchall()
+                                    }
+                            if project_filter is None:
+                                async with conn.execute(
+                                    f"SELECT session_id, record_json FROM session_work WHERE session_id IN ({s_marks})",
+                                    session_ids,
+                                ) as wcur:
+                                    work_by_id = {
+                                        str(r[0]): str(r[1]) for r in await wcur.fetchall()
+                                    }
+                            else:
+                                work_by_id = {
+                                    sid: work_by_id[sid]
+                                    for sid in session_ids
+                                    if sid in work_by_id
+                                }
+                            yield candidates, sessions, messages, work_by_id
+                    if len(raw_rows) < step:
+                        break

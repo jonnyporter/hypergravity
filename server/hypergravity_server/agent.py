@@ -1278,8 +1278,24 @@ class AgentRunner:
             await self._note_files(session, applied[-1].id, begins_run=False)
         return applied
 
+    async def _learn_keys(self, session: SessionSummary) -> bool:
+        try:
+            async with asyncio.timeout(MAX_SNAPSHOT_SECONDS):
+                folders = [folder for folder in (session.workspace_path, session.copy_of) if folder]
+                await self.nets.begin(session.id, *folders)
+            return True
+        except Exception as exc:
+            logger.info("Could not read files with keys before message: %s", type(exc).__name__)
+            return False
+
     async def _note_files(
-        self, session: SessionSummary, message_id: str, *, begins_run: bool, run_id: str | None = None
+        self,
+        session: SessionSummary,
+        message_id: str,
+        *,
+        begins_run: bool,
+        run_id: str | None = None,
+        keys_learned: bool = False,
     ) -> None:
         """So that the files can be put back to how they were before a message, and that its own
         changes can be told from others."""
@@ -1304,7 +1320,9 @@ class AgentRunner:
                 folders = [folder for folder in (session.workspace_path, session.copy_of) if folder]
                 await self.losses.before(session.id, current, *folders)
 
-        notes = [snapshot(), learn_keys(), keep_keys()]
+        notes = [snapshot(), keep_keys()]
+        if not keys_learned:
+            notes.append(learn_keys())
         if self.keeper is not None:
             notes.append(self.keeper.before_message(session, begins_run=begins_run))
         for problem in await asyncio.gather(*notes, return_exceptions=True):
@@ -1394,6 +1412,8 @@ class AgentRunner:
             if self.keeper is not None:
                 session = await self.keeper.lander.made_ready(session)
 
+            # Learn `.env` values before db.add_message so search indexing and session titles scrub them.
+            keys_learned = await self._learn_keys(session)
             cleaned_images = [img for img in (images or []) if isinstance(img, str) and img]
             user_msg = ChatMessage(
                 id=str(uuid.uuid4()),
@@ -1410,7 +1430,21 @@ class AgentRunner:
             await self.db.add_message(user_msg)
 
             if session.title in UNNAMED_TITLES and content.strip():
-                new_title = title_for(without_secrets(content))
+                if not keys_learned or not self.nets.knows(session_id):
+                    if self.db.prepare_search is not None:
+                        folders = tuple(
+                            p for p in (session.workspace_path, session.copy_of) if p
+                        )
+                        try:
+                            await self.db.prepare_search(session_id, folders)
+                        except Exception as exc:
+                            logger.info(
+                                "Could not refresh keys before title: %s",
+                                type(exc).__name__,
+                            )
+                    new_title = title_for(self.db.scrub_search(session_id, content))
+                else:
+                    new_title = title_for(without_secrets(self.nets.out_of(session_id, content)))
                 await self.db.update_session(session_id, title=new_title)
                 if session.copy_of:
                     try:
@@ -1422,7 +1456,9 @@ class AgentRunner:
                 session_id,
                 {"type": "message_created", "message": user_msg.model_dump()},
             )
-            await self._note_files(session, user_msg.id, begins_run=True, run_id=run_id)
+            await self._note_files(
+                session, user_msg.id, begins_run=True, run_id=run_id, keys_learned=keys_learned
+            )
 
             async with rt.lock:
                 if rt.active_run_id != run_id or rt.stopping_run_id == run_id:

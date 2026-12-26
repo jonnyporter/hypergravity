@@ -55,6 +55,7 @@ from .db import Database, utc_now
 from .devices import Devices
 from .door import Door
 from .engine import Engine
+from .files import env
 from .files.api import register_file_routes
 from .files.asked import Asked
 from .files.disk import clear_workshop
@@ -92,6 +93,7 @@ from .notifications import Notifications
 from .pairing import identity, new_pairing_code, pairing_places
 from .projects import Projects
 from .relay import Relay
+from .search import SearchIndex, register_search_routes
 from .tools import (
     BinaryFileError,
     FileTooLargeError,
@@ -514,10 +516,19 @@ def create_app(
         app.state.keys = keys = Keys(files, database)
         app.state.losses = losses = Losses(database, keys, files)
         agent.losses = losses
-        keys.on_change = losses.by_person
         await losses.start()
         app.state.asked = asked = Asked(agent, keys)
         agent.asked = asked
+        app.state.search = search = SearchIndex(database, work=work, agent=agent)
+
+        async def on_keys_change(full: str, before: env.Env, now: env.Env) -> None:
+            try:
+                await losses.by_person(full, before, now)
+            finally:
+                await search.on_keys_change(full, before, now)
+
+        keys.on_change = on_keys_change
+        await search.start()
         app.state.live_sockets = set()
         app.state.model_memory = ModelMemory()
         lm_client.tell_everyone(broadcaster.broadcast_all)
@@ -584,6 +595,7 @@ def create_app(
             await notifications.close()
             await relay.stop()
             await devices.close()
+            await search.close()
             await losses.close()
             await keys.close()
             await finder.close()
@@ -639,6 +651,7 @@ def create_app(
 
     register_local_routes(app, require_auth)
     register_overview_routes(app, require_auth)
+    register_search_routes(app, require_auth)
     register_git_routes(app, require_auth)
     register_agent_routes(app, require_auth)
     register_work_routes(app, require_auth)
@@ -1161,6 +1174,7 @@ def create_app(
             if restored is None:
                 raise HTTPException(status_code=404, detail=words.CANNOT_RESTORE_SESSION)
             work.resume(session_id)
+            await request.app.state.search.on_session_restored(session_id, restored)
             return _as_it_is_now(restored, request)
 
     @app.get(
