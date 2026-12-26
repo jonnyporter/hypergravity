@@ -17,6 +17,11 @@ struct ApprovalScreen: View {
     var onOpenSession: (() -> Void)?
     /// Ends the whole run, where there is a connection to it.
     var onStop: (() -> Void)?
+    /// Pictures for a question about work in another app, held in memory only.
+    var picture: (String) async -> Data? = { _ in nil }
+    /// A newer question for the same step, so this one can't be answered any more.
+    var newer: ApprovalRequest?
+    var onLookAgain: (ApprovalRequest) -> Void = { _ in }
     let onDecide: (ApprovalRequest, ApprovalDecision) -> Void
 
     @EnvironmentObject private var navigator: Navigator
@@ -30,7 +35,9 @@ struct ApprovalScreen: View {
                         .accessibilityLabel(Copy.Screen.labelOpenSession)
                 }
             }
-            if let approval {
+            if let approval, let question = ComputerQuestion(approval) {
+                computer(approval, question)
+            } else if let approval {
                 ScreenPage {
                     ApprovalView(approval: approval, reason: reason, folder: folder)
                         .padding(.top, 12)
@@ -83,6 +90,32 @@ struct ApprovalScreen: View {
             }
         }
         .screen()
+        // What shows a window of the Mac stays out of the pictures of the app switcher.
+        .hiddenInPictures(approval.flatMap(ComputerQuestion.init) != nil)
+    }
+
+    private func computer(_ approval: ApprovalRequest, _ question: ComputerQuestion) -> some View {
+        ScreenPage {
+            ComputerCard(question: question, load: picture)
+                .id(approval.argumentsJSON)
+                .padding(.top, 12)
+        } bottom: {
+            VStack(spacing: 12) {
+                if let problem { ProblemText(problem) }
+                if let newer {
+                    Text(Copy.Computer.changed).type(.small).foregroundStyle(HG.ink)
+                    Button(Copy.Computer.lookAgain) { onLookAgain(newer) }.buttonStyle(.pill(.filled))
+                } else if isStillOpen {
+                    ComputerChoices(question: question, isSending: isSending) { onDecide(approval, $0) }
+                        .id(approval.id + approval.argumentsJSON)
+                    if let onStop {
+                        Button(Copy.Computer.stop, action: onStop).buttonStyle(.quiet(HG.bad, .body))
+                    }
+                } else {
+                    answered
+                }
+            }
+        }
     }
 
     private var answered: some View {
@@ -133,7 +166,19 @@ struct HomeApprovalScreen: View {
 
     private var session: SessionSummary? { appState.sessions.first { $0.id == sessionID } }
 
+    /// A question about another app as it was first looked at.
+    private var looked: ApprovalRequest? {
+        (initialApproval ?? loadedApproval).flatMap { ComputerQuestion($0) == nil ? nil : $0 }
+    }
+
+    private var newer: ApprovalRequest? {
+        guard let looked, let now = appState.needs[sessionID]?.approval, now.toolCallID == looked.toolCallID,
+              now.id != looked.id || now.argumentsJSON != looked.argumentsJSON else { return nil }
+        return now
+    }
+
     private var approval: ApprovalRequest? {
+        if let looked { return looked }
         if let pending = appState.needs[sessionID]?.approval, pending.id == asksID {
             return pending
         }
@@ -168,7 +213,12 @@ struct HomeApprovalScreen: View {
             isLoading: approval == nil && !hasFinishedLoading,
             isSending: isCheckingFace || appState.submittingApprovalIDs.contains(asksID),
             problem: problem,
-            onOpenSession: session == nil ? nil : { openSession() }
+            onOpenSession: session == nil ? nil : { openSession() },
+            picture: { [appState, sessionID] name in
+                try? await appState.apiClient?.computerPicture(sessionID: sessionID, name: name)
+            },
+            newer: newer,
+            onLookAgain: { navigator.replaceTop(with: .approval(sessionID: sessionID, approval: $0)) }
         ) { currentApproval, decision in
             guard armedID == currentApproval.id, !isCheckingFace, decisionTask == nil else { return }
             let expectedGeneration = appState.pairingGeneration
@@ -328,22 +378,37 @@ struct ChatApprovalScreen: View {
     @State private var shown: ApprovalRequest?
     @State private var problem: String?
 
-    private var current: ApprovalRequest? { chat.socket.pendingApprovals.first { $0.id == approvalID } }
+    private var current: ApprovalRequest? {
+        chat.socket.pendingApprovals.first { $0.id == (shown?.id ?? approvalID) }
+    }
+
+    /// A question about another app stays as it was looked at. A newer one is asked for by hand.
+    private var computerStanding: ComputerStanding? {
+        guard let shown, ComputerQuestion(shown) != nil else { return nil }
+        return ComputerStanding(shown: shown, pending: chat.socket.pendingApprovals)
+    }
 
     var body: some View {
-        ApprovalScreen(
+        let standing = computerStanding
+        let approval = standing == nil ? current ?? shown : shown
+        var newer: ApprovalRequest?
+        if case let .changed(next) = standing { newer = next }
+        return ApprovalScreen(
             title: chat.session.title,
-            approval: current ?? shown,
+            approval: approval,
             work: chat.work,
-            reason: (current ?? shown).flatMap { Transcript.reason(for: $0, in: chat.socket.messages) },
+            reason: approval.flatMap { Transcript.reason(for: $0, in: chat.socket.messages) },
             folder: chat.session.workspacePath,
-            isStillOpen: current != nil,
-            isSending: chat.socket.submittingApprovalIDs.contains(approvalID),
+            isStillOpen: standing.map { $0 == .open } ?? (current != nil),
+            isSending: chat.socket.submittingApprovalIDs.contains(shown?.id ?? approvalID),
             problem: problem,
             onStop: {
                 chat.stop()
                 leave()
-            }
+            },
+            picture: { await chat.socket.computerPicture($0) },
+            newer: newer,
+            onLookAgain: { shown = $0 }
         ) { approval, decision in
             Task {
                 problem = nil
@@ -355,7 +420,8 @@ struct ChatApprovalScreen: View {
                 }
             }
         }
-        .onAppear { shown = current }
+        .onAppear { if shown == nil { shown = current } }
+        .onChange(of: current) { _, value in if shown == nil { shown = value } }
     }
 
     private func leave() {

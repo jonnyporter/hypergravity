@@ -444,6 +444,7 @@ final class SessionSocket: ObservableObject {
     }
 
     func disconnect() {
+        computerPictures.forget()
         modelReading = nil
         modelSpeed = nil
         toolDraft = nil

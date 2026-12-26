@@ -217,6 +217,8 @@ struct ChatScreen: View {
         .screen()
         .environment(\.isMacInReach, chat.isInReach)
         .onAppear { chat.open() }
+        .task(id: "\(appState.pairingGeneration)-\(chat.isInReach)") { await chat.socket.loadComputer() }
+        .hiddenInPictures(chat.socket.computer.steps.contains { $0.pictures.best != nil })
         .onChange(of: showsComposer) { _, visible in
             if !visible { chat.voice.cancelAll() }
         }
@@ -1418,6 +1420,10 @@ private struct Conversation: View {
                 steps: activity.steps, seconds: chat.stepSeconds,
                 visibleCount: expandedActivityIDs.contains(activity.id) ? activity.steps.count : 7
             )
+            let did = chat.socket.computer.steps(of: activity.steps.flatMap { $0.tools.map(\.id) })
+            if !did.isEmpty {
+                ComputerStepsList(steps: did, arrived: chat.socket.computer.arrived) { await chat.socket.computerPicture($0) }
+            }
         }
     }
 
@@ -1445,10 +1451,20 @@ private struct Conversation: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background { RoundedRectangle(cornerRadius: Space.cardRadius).fill(HG.raised) }
                 }
-                ApprovalBox(
-                    approval: approval, folder: chat.session.workspacePath,
-                    isInSight: Binding(get: { chat.boxInSight == approval.id }, set: { chat.box(of: approval.id, isInSight: $0) })
-                ) { navigator.open(.chatApproval(chat, approvalID: approval.id)) }
+                if let question = ComputerQuestion(approval) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(Copy.Computer.lookAtIt).type(.label).foregroundStyle(HG.muted)
+                        Text(verbatim: question.title).type(.body).foregroundStyle(HG.ink)
+                        Button(Copy.Screen.labelOpen) { navigator.open(.chatApproval(chat, approvalID: approval.id)) }
+                            .buttonStyle(.pill(.outlined, height: 44, fillsWidth: false))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    ApprovalBox(
+                        approval: approval, folder: chat.session.workspacePath,
+                        isInSight: Binding(get: { chat.boxInSight == approval.id }, set: { chat.box(of: approval.id, isInSight: $0) })
+                    ) { navigator.open(.chatApproval(chat, approvalID: approval.id)) }
+                }
             }
         }
         ForEach(Array(chat.socket.queuedSteers.enumerated()), id: \.element.id) { index, queued in

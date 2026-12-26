@@ -409,7 +409,7 @@ struct ComposerBar: View {
     /// otherwise on a page of its own.
     private func look() {
         guard let approval = chat.need?.approval else { return }
-        if !chat.isAtEnd, ApprovalBox.fits(approval) {
+        if !chat.isAtEnd, ComputerQuestion(approval) == nil, ApprovalBox.fits(approval) {
             chat.goToEnd()
         } else {
             navigator.open(.chatApproval(chat, approvalID: approval.id))

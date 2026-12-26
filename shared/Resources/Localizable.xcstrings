@@ -51054,6 +51054,17 @@
           }
         }
       }
+    },
+    "Computer.lookAgain": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Look again"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
