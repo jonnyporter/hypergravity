@@ -9559,6 +9559,17 @@
         }
       }
     },
+    "Models.searchOrPaste": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search for a model, or paste a link to one."
+          }
+        }
+      }
+    },
     "Models.looking": {
       "extractionState": "manual",
       "localizations": {

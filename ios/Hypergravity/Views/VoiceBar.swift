@@ -129,12 +129,18 @@ struct VoiceMicControls: View {
                                     acceptsAudio: acceptsAudio, isImportedPhoneSession: imported)
                 }
                 .disabled(recording && voice.state.attachedClip != nil)
-
-            Menu {
-                ForEach(MicMode.allCases, id: \.rawValue) { mode in
-                    Button(mode.title) {
-                        voice.setMode(mode, acceptsAudio: acceptsAudio, isImportedPhoneSession: imported)
+                .accessibilityActions {
+                    if hasModes {
+                        ForEach(MicMode.allCases, id: \.rawValue) { mode in
+                            Button(mode.title) { choose(mode) }
+                        }
                     }
+                }
+
+            // Holding the microphone speaks, so the choice keeps its own arrow, where there is one.
+            if hasModes { Menu {
+                ForEach(MicMode.allCases, id: \.rawValue) { mode in
+                    Button(mode.title) { choose(mode) }
                     .disabled(mode == .recordAudio && !acceptsAudio)
                 }
             } label: {
@@ -149,8 +155,16 @@ struct VoiceMicControls: View {
             .disabled(voice.isBusy || down)
             .accessibilityLabel(Copy.Speaking.micMode)
             .accessibilityValue(voice.state.mode.title)
+            }
         }
         .disabled(imported)
+    }
+
+    /// A model that cannot hear leaves only speaking to type.
+    private var hasModes: Bool { acceptsAudio || recording }
+
+    private func choose(_ mode: MicMode) {
+        voice.setMode(mode, acceptsAudio: acceptsAudio, isImportedPhoneSession: imported)
     }
 }
 

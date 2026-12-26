@@ -2073,6 +2073,8 @@ enum Copy {
         /// Longest: 30.
         static var looking: String { tr("Models.looking", "Looking for models") }
         // words: draft
+        static var searchOrPaste: String { tr("Models.searchOrPaste", "Search for a model, or paste a link to one.") }
+        // words: draft
         /// Where: filled button when there are no models on this Mac yet. Longest: 16.
         static var getAModel: String { tr("Models.getAModel", "Get a model") }
         // words: draft

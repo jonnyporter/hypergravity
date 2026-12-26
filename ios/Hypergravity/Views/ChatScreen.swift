@@ -29,6 +29,7 @@ struct ChatScreen: View {
     @State private var isForking = false
     @State private var forkProblem: String?
     @State private var confirmsFork = false
+    @State private var editsGoal = false
     @State private var showsShareSheet = false
     @State private var showsMoveSheet = false
     @State private var setupStrip = SetupStripState()
@@ -104,8 +105,11 @@ struct ChatScreen: View {
 
     private var showsSessionMenu: Bool {
         appState.terminalSupport.showsEntry || showsShareAction || showsMoveAction || showsForkAction
-            || offersPreview || chat.work?.proof?.hasProof == true
+            || offersPreview || chat.work?.proof?.hasProof == true || offersGoal
     }
+
+    /// Nothing agreed yet has no line of its own, so it is written down from the menu.
+    private var offersGoal: Bool { !chat.agreed.isUnsupported && chat.agreed.agreed != nil }
 
     private var guestWaitingCountForSession: Int {
         appState.guestLinks
@@ -144,7 +148,7 @@ struct ChatScreen: View {
                     }
                 )
             }
-            if !isTight, !chat.agreed.isUnsupported, chat.agreed.agreed != nil {
+            if !isTight, !chat.agreed.isUnsupported, let agreed = chat.agreed.agreed, !agreed.isEmpty || !agreed.failedTries.isEmpty {
                 AgreedStrip(agreed: chat.agreed, isInReach: chat.isInReach, onEdit: chat.voice.cancelAll)
             }
             if !isTight {
@@ -608,6 +612,13 @@ struct ChatScreen: View {
 
     private var sessionMenu: some View {
         Menu {
+            if offersGoal {
+                Button(Copy.Agreed.goal) {
+                    chat.voice.cancelAll()
+                    editsGoal = true
+                }
+                .disabled(!chat.isInReach)
+            }
             if offersPreview || chat.work?.proof?.hasProof == true {
                 Button(Copy.Preview.title) { navigator.open(.chatPreview(chat)) }
             }
@@ -633,6 +644,11 @@ struct ChatScreen: View {
                 .contentShape(Rectangle())
         }
         .accessibilityLabel(Copy.Places.sessionActionsLabel)
+        .sheet(isPresented: $editsGoal) {
+            if let value = chat.agreed.agreed {
+                AgreedEditSheet(agreed: chat.agreed, initial: value, isInReach: chat.isInReach)
+            }
+        }
     }
 
     private var agentName: String {
@@ -1386,6 +1402,13 @@ private struct Conversation: View {
                     if lastAnswer == message.id {
                         ReadAloudControl(target: .answer(sessionID: chat.session.id)) { chat.readLastAnswer() }
                             .disabled(chat.voice.isBusy)
+                    }
+                }
+                // The last one has its own button; the others are held to.
+                .contextMenu {
+                    if lastAnswer != message.id {
+                        Button(Copy.Speaking.readAloud) { chat.readAnswer(message.content) }
+                        Button(Copy.Screen.labelCopy) { UIPasteboard.general.string = message.content }
                     }
                 }
             } else if message.wasAsked?.isHandOver == true {

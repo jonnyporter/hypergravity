@@ -21,6 +21,13 @@ final class ChatModel: ObservableObject, Hashable {
             models: appState.modelsWork?.rows ?? appState.models, isImportedPhoneSession: session.isImportedPhone)
     }
 
+    func readAnswer(_ text: String) {
+        let playback = SpeechPlayback.shared
+        if !playback.toggleAnswer(text, sessionID: session.id), let error = playback.error {
+            socket.lastError = error.message
+        }
+    }
+
     func readLastAnswer() {
         let playback = SpeechPlayback.shared
         guard VoiceComposerPolicy.lastReadableMessage(in: socket.messages) != nil else {

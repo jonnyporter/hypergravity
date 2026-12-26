@@ -137,8 +137,10 @@ struct GetModelView: View {
         let rows = work.rows
 
         VStack(alignment: .leading, spacing: 0) {
-            MacLabel(pageState.heading)
-                .padding(.bottom, 8)
+            if !pageState.heading.isEmpty {
+                MacLabel(pageState.heading)
+                    .padding(.bottom, 8)
+            }
 
             if let banner = pageState.bannerLine {
                 Text(banner)

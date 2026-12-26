@@ -656,6 +656,11 @@ struct GetModelPageState: Equatable, Sendable {
             statusLine = nil
         }
 
+        // A heading with nothing under it says less than one line about what can be done here.
+        if isQueryEmpty && statusLine == nil && hasLoadedSuggested {
+            return GetModelPageState(isQueryEmpty: true, heading: "", statusLine: Copy.Models.searchOrPaste, bannerLine: nil)
+        }
+
         return GetModelPageState(
             isQueryEmpty: isQueryEmpty,
             heading: heading,

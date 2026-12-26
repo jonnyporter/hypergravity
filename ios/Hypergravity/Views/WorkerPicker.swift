@@ -550,7 +550,7 @@ struct WorkerPicker: View {
     private func localSection(matchedModels: [ModelInfo], isFiltered: Bool, showsModelHeader: Bool) -> some View {
         // Other agents manage their own memory.
         let model = worker?.isLocal == true ? localModels.first { $0.id == worker?.modelID } : nil
-        ContextChooser(context: $context, scale: ContextScale(model)).padding(.bottom, 14)
+        LengthRow(context: $context, scale: ContextScale(model))
         if isFiltered {
             if matchedModels.isEmpty {
                 Text(Copy.Models.noMatch)
@@ -765,4 +765,34 @@ private struct AgentModelList: View {
 
 private extension PlaceModel {
     var pickerKey: String { "\(placeID)\u{1F}\(id)" }
+}
+
+/// What the length is now. The choices, which are tall, open with a tap, so the models come first.
+private struct LengthRow: View {
+    @Binding var context: Int
+    let scale: ContextScale
+    @State private var isOpen = false
+
+    var body: some View {
+        if isOpen {
+            ContextChooser(context: $context, scale: scale).padding(.bottom, 14)
+        } else {
+            Button { isOpen = true } label: {
+                HStack(spacing: 8) {
+                    Text(Copy.Length.title).type(.row).foregroundStyle(HG.ink)
+                    Spacer(minLength: 8)
+                    Text(context == 0 ? Copy.Length.automatic : ContextScale.label(context))
+                        .type(.label)
+                        .foregroundStyle(HG.muted)
+                    Chevron(direction: .down, width: 8, lineWidth: 1.5).foregroundStyle(HG.dim)
+                }
+                .frame(minHeight: 54)
+                .contentShape(Rectangle())
+                .overlay(alignment: .top) { Rule() }
+            }
+            .buttonStyle(.row)
+            .accessibilityElement(children: .combine)
+            .accessibilityValue(Copy.Files.isClosed)
+        }
+    }
 }

@@ -636,8 +636,10 @@ struct GetModelScreen: View {
         let rows = work.rows
 
         VStack(alignment: .leading, spacing: 0) {
-            SectionLabel(pageState.heading)
-                .padding(.bottom, 8)
+            if !pageState.heading.isEmpty {
+                SectionLabel(pageState.heading)
+                    .padding(.bottom, 8)
+            }
 
             if let banner = pageState.bannerLine {
                 Text(banner)

@@ -559,12 +559,16 @@ struct ComposerBar: View {
                     mic
                     sendButtons(isSteering, isFilled)
                 }
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
             VStack(alignment: .leading, spacing: 4) {
                 reach
                 if !isSteering { who }
-                mic
-                VStack(alignment: .leading, spacing: 8) { sendButtons(isSteering, isFilled) }
+                VStack(alignment: .trailing, spacing: 8) {
+                    mic
+                    sendButtons(isSteering, isFilled)
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
         }
     }
@@ -591,7 +595,7 @@ struct ComposerBar: View {
             navigator.open(.chatModels(chat))
         } label: {
             HStack(spacing: 6) {
-                Text(worker.shortName(models: appState.models, agents: appState.agents)).lineLimit(1)
+                Text(worker.shortName(models: appState.models, agents: appState.agents)).lineLimit(1).truncationMode(.middle)
                 Chevron(direction: .down, width: 7, lineWidth: 1.5)
             }
         }
