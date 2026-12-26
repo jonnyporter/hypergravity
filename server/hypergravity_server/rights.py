@@ -6,7 +6,7 @@ import secrets
 from collections.abc import AsyncIterator
 from typing import Any, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, WebSocket, WebSocketException
+from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketException
 from fastapi.requests import HTTPConnection
 from fastapi.routing import APIRoute, APIWebSocketRoute
 from starlette.routing import Route, WebSocketRoute
@@ -173,6 +173,10 @@ def allow(scope: str) -> Any:
             return
         if not has_rights(caller_rights(connection), scope):
             raise HTTPException(status_code=403, detail=_detail_for_scope(scope))
+
+        if isinstance(connection, Request) and connection.method in {"POST", "PATCH", "PUT", "DELETE"}:
+            if sure := getattr(connection.app.state, "sure", None):
+                await sure.guard(connection)
 
     setattr(_check_scope, ROUTE_SCOPE_ATTR, scope)
     return Depends(_check_scope)

@@ -157,6 +157,7 @@ from .rules_store import RulesStore
 from .rules_triggers import RulesTriggers
 from .search import SearchIndex, register_search_routes
 from .speaking_api import register_speaking_routes
+from .sure.api import register_sure_routes
 from .terminal import TerminalManager
 from .terminal_api import TerminalSocketHub, register_terminal_routes
 from .tools import (
@@ -754,6 +755,12 @@ async def dispatch_ws_client_event(
             )
             return
         if decision not in SINGLE_SHOT_APPROVAL_DECISIONS and not has_rights(rights, "all"):
+            await deny()
+            return
+        if decision in ("approve_always", "approve_hook", "allow_site") and (
+            ws_scope and b"x-hypergravity-sure" in dict(ws_scope.get("headers", []))
+        ):
+            # Lasting grants from new clients go through the HTTP approval route.
             await deny()
             return
         outcome = await agent.resolve_approval(
@@ -1463,6 +1470,7 @@ def create_app(
     register_overview_routes(app, require_auth)
     register_computer_routes(app, require_auth)
     register_search_routes(app, require_auth)
+    register_sure_routes(app, require_auth)
     register_speaking_routes(app, require_auth)
     register_phone_import_routes(app, require_auth)
     register_git_routes(app, require_auth)
@@ -1916,6 +1924,7 @@ def create_app(
         steps: WorkSteps = request.app.state.steps
         if not undo:
             async with steps.lock_for(session_id):
+                await request.app.state.sure.guard(request, again=True)
                 session = await database.get_session(session_id)
                 if session is None:
                     raise HTTPException(status_code=404, detail="Session not found")

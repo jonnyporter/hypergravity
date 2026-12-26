@@ -31,6 +31,7 @@ _SESSION = "/api/sessions/{session_id}"
 _ROUTES = {
     "GET /health": 200,
     "GET /api/status": 200,
+    "POST /api/sure": 422,
     "GET /api/computer": 200,
     "POST /api/computer/permissions": _HERE,
     "GET /api/computer/apps": 503,

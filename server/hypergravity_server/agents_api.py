@@ -806,7 +806,8 @@ def register_agent_routes(
 
         async def start_land(session_id: str, message: str | None) -> None:
             try:
-                await request.app.state.steps.land_external(session_id, message)
+                approved = getattr(request.state, "confirmed", {}).get(session_id)
+                await request.app.state.steps.land_external(session_id, message, confirmed=approved)
             except StepRefused as exc:
                 raise GitProblem(str(exc)) from exc
 

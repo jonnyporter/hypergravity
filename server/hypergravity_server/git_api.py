@@ -20,6 +20,7 @@ from .models import (
     SessionSummary,
 )
 from .rights import allow
+from .sure import recheck
 from .work_review import part_keys_for_excluded, shift_excluded_after_commit
 
 logger = logging.getLogger(__name__)
@@ -74,6 +75,7 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
         _ensure_writable(session, request)
         async with _session_lock(request, session.id):
             _ensure_writable(session, request)
+            await recheck(request)
             keeper = request.app.state.work
             record = keeper.record_of(session.id)
             if record and len(record.repos) >= 2:
@@ -137,6 +139,8 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
             if body.push:
                 try:
                     opts = await keeper.git_options(session.id, session.workspace_path, git_work.PUSH_HOOKS)
+                    if chosen := getattr(request.state, "push", None):
+                        opts.update(chosen, expected_tip=name)
                     pushed = await git_work.push(session.workspace_path, **opts)
                 except GitProblem as exc:
                     # The first half is done, and nobody should do it again.
@@ -150,9 +154,11 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
         _ensure_writable(session, request)
         async with _session_lock(request, session.id):
             _ensure_writable(session, request)
+            await recheck(request)
             if (record := request.app.state.work.record_of(session.id)) and len(record.repos) >= 2:
                 raise HTTPException(409, words.NOT_OFFERED)
             opts = await tried(request.app.state.work.git_options(session.id, session.workspace_path, git_work.PUSH_HOOKS))
+            opts.update(getattr(request.state, "push", {}))
             pushed = await tried(git_work.push(session.workspace_path, **opts))
             request.app.state.work.look_soon(session.id)
             return {"pushed": pushed}
@@ -162,6 +168,7 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
         _ensure_writable(session, request)
         async with _session_lock(request, session.id):
             _ensure_writable(session, request)
+            await recheck(request)
             if (record := request.app.state.work.record_of(session.id)) and len(record.repos) >= 2:
                 raise HTTPException(409, words.NOT_OFFERED)
             if session.copy_of is None or not session.is_in_copy:
@@ -176,6 +183,7 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
         _ensure_writable(session, request)
         async with _session_lock(request, session.id):
             _ensure_writable(session, request)
+            await recheck(request)
             if (record := request.app.state.work.record_of(session.id)) and len(record.repos) >= 2:
                 raise HTTPException(409, words.NOT_OFFERED)
             return {"branch": await tried(git_work.new_branch(session.workspace_path, body.name))}
@@ -185,6 +193,7 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
         _ensure_writable(session, request)
         async with _session_lock(request, session.id):
             _ensure_writable(session, request)
+            await recheck(request)
             if (record := request.app.state.work.record_of(session.id)) and len(record.repos) >= 2:
                 raise HTTPException(409, words.NOT_OFFERED)
             keeper = request.app.state.work
@@ -213,6 +222,7 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
         _ensure_writable(session, request)
         async with _session_lock(request, session.id):
             _ensure_writable(session, request)
+            await recheck(request)
             if request.app.state.agent.is_running(session.id):
                 raise HTTPException(status_code=409, detail="The agent is still working. Stop it first.")
             for other in await request.app.state.db.list_sessions():

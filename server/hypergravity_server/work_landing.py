@@ -116,6 +116,7 @@ class _Entry:
     batch_id: str | None = None
     finished: bool = False
     approved: tuple[str | None, str | None] | None = None
+    destination: tuple[str | None, str | None] | None = None
 
 
 @dataclass
@@ -218,7 +219,9 @@ class WorkLander:
                 record.batch_id = None
                 await self._keeper.save(session_id)
 
-    async def start(self, session: SessionSummary, message: str | None) -> None:
+    async def start(
+        self, session: SessionSummary, message: str | None, *, confirmed: tuple[str | None, ...] | None = None
+    ) -> None:
         """Puts it at the end of the line. What comes of it stands in the state of the session."""
         record = self._keeper.record_of(session.id)
         if record is None or self._entry(session.id) is not None or record.resolving_clash:
@@ -232,6 +235,10 @@ class WorkLander:
             raise GitProblem(words.RESTORE_IN_PROGRESS)
         first = words.compares_with(record.facts.target if record.facts and record.facts.target else "main")
         entry = _Entry(session.id, WorkLanding(step="compare", line=first, at=utc_now()))
+        if confirmed:
+            tip, tree, target, target_tip = confirmed
+            entry.approved = tip, tree
+            entry.destination = target, target_tip
         self._lines.setdefault(project, []).append(entry)
         self._keeper.live(session.id).landing = entry.landing
         record.not_landed, record.landing_reason, record.landing_pending = None, None, True
@@ -1301,8 +1308,10 @@ class WorkLander:
                 facts = await self._look(id)
                 branch = facts.target or branch
             abort_if_excluded()
-            if batch and (facts.target != batch.target or facts.is_on_target or
-                          (entry.approved and (facts.tip, facts.tree) != entry.approved)):
+            if entry.destination and (facts.target, facts.target_tip) != entry.destination:
+                raise _NotLanded(words.SURE_MOVED)
+            if (batch and (facts.target != batch.target or facts.is_on_target) or
+                    entry.approved and (facts.tip, facts.tree) != entry.approved):
                 raise _NotLanded(words.BATCH_FILES_CHANGED)
             if facts.clash:
                 # Also a merge that is under way here. Committing it now would take both sides for decided.
@@ -1322,7 +1331,7 @@ class WorkLander:
                 if project_cfg.strip_agent_names:
                     commit_kwargs["strip_agent_names"] = True
                 commit_kwargs.update(await self._keeper.git_options(id, root, git_work.COMMIT_HOOKS))
-                if batch and entry.approved:
+                if entry.approved:
                     current = await self._look(id)
                     if (current.tip, current.tree) != entry.approved:
                         raise _NotLanded(words.BATCH_FILES_CHANGED)
@@ -1332,7 +1341,9 @@ class WorkLander:
                 except git_work.NothingToCommit:
                     pass
                 facts = await self._look(id)
-            if batch and (facts.open_files or (entry.approved and facts.tree != entry.approved[1])):
+            if entry.destination and (facts.target, facts.target_tip) != entry.destination:
+                raise _NotLanded(words.SURE_MOVED)
+            if (batch or entry.destination) and (facts.open_files or (entry.approved and facts.tree != entry.approved[1])):
                 raise _NotLanded(words.BATCH_FILES_CHANGED)
             self._say(entry, "compare", words.compares_with(branch))
             abort_if_excluded()
@@ -1364,6 +1375,8 @@ class WorkLander:
                         return auto
                     raise
                 facts = await self._look(id)
+            if entry.destination and (facts.target, facts.target_tip) != entry.destination:
+                raise _NotLanded(words.SURE_MOVED)
             if batch:
                 if facts.open_files or facts.target != batch.target or facts.is_on_target:
                     raise _NotLanded(words.BATCH_FILES_CHANGED)

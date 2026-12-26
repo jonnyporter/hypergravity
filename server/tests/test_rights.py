@@ -186,6 +186,7 @@ _EXPECTED_SCOPES: dict[str, str] = {
     "POST /api/agents/mcp/requests/{id}": "answer",
     "POST /api/agents/{id}/sign-in": "all",
     "DELETE /api/agents/{id}/sign-in": "all",
+    "POST /api/sure": "look",
     # computer/api.py
     "GET /api/computer": "look",
     "POST /api/computer/permissions": "mac_only",
@@ -435,6 +436,11 @@ async def test_computer_rights_on_paired_phones(tmp_path: Path) -> None:
                 assert (await phone.get(path)).json()["is_on"] is False
                 assert (await phone.get(path + "/pictures/1-before.jpg")).status == 200
                 assert (await phone.request("POST", "/api/computer/permissions", json={"ask": "screen"})).status == 403
+                proposed = {"method": "PATCH", "path": path, "body": {"is_on": True}}
+                preview = await phone.request("POST", "/api/sure", json=proposed)
+                assert preview.status == (200 if level == "all" else 403)
+                close = {"method": "DELETE", "path": "/api/terminals/one"}
+                assert (await phone.request("POST", "/api/sure", json=close)).status == 403
                 switch = await phone.request("PATCH", path, json={"is_on": True})
                 assert switch.status == (200 if level == "all" else 403)
                 answer = await phone.request("POST", "/api/approvals/missing", json={"decision": "approve"})

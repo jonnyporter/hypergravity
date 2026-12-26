@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field, model_validator
 from .. import words
 from ..clients import is_this_mac
 from ..rights import allow, caller_rights, require_rights
+from ..sure import recheck
 from .asked import Asked
 from .finding import Finder
 from .keys import Keys
@@ -395,6 +396,7 @@ def register_file_routes(
         ids = await _affected_session_ids(request.app.state, place)
         async with _session_locks(request.app.state, ids):
             await _ensure_place_writable(request.app.state, place)
+            await recheck(request)
             gone = await files(request).delete(place, body.path)
         finder(request).look_again()
         return gone
@@ -427,6 +429,7 @@ def register_file_routes(
         ids = await _affected_session_ids(request.app.state, place)
         async with _session_locks(request.app.state, ids):
             await _ensure_place_writable(request.app.state, place)
+            await recheck(request)
             return await files(request).bring_back(place, id)
 
     @app.delete("/api/files/dropped/{id}", dependencies=all_guards)
@@ -435,6 +438,7 @@ def register_file_routes(
         ids = await _affected_session_ids(request.app.state, place)
         async with _session_locks(request.app.state, ids):
             await _ensure_place_writable(request.app.state, place)
+            await recheck(request)
             await files(request).let_go(place, id)
             return {}
 
@@ -523,6 +527,7 @@ def register_file_routes(
         async with _session_locks(request.app.state, ids):
             await _ensure_place_writable(request.app.state, place)
             await _ensure_env_spread_writable(request.app.state, place)
+            await recheck(request)
             return await losses(request).back(place, id, body.names)
 
     @app.post("/api/secrets/{id}", dependencies=with_values)

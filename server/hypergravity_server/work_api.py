@@ -285,6 +285,8 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
         problem: str | None = None
         codes: dict[str, str] = {}
         try:
+            body._confirmed = getattr(request.state, "confirmed", {}).get(session.id)
+            body._push = getattr(request.state, "push", {})
             await steps.do(session, body, rights=caller_rights(request))
         except StepRefused as exc:
             problem = str(exc)

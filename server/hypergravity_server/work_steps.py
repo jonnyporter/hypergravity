@@ -12,7 +12,7 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Annotated, Any
 
-from pydantic import BaseModel, Field, StrictBool
+from pydantic import BaseModel, Field, PrivateAttr, StrictBool
 
 from . import git_work, i18n, words
 from .agents import AGENT_NAMES, LOCAL_AGENT
@@ -36,6 +36,9 @@ _LOOK_EVERY = 30.0
 
 
 class StepRequest(BaseModel):
+    _confirmed: tuple[str | None, ...] | None = PrivateAttr(default=None)
+    _push: dict[str, str | None] = PrivateAttr(default_factory=dict)
+
     do: str = Field(max_length=40)
     # What the app showed. If something else is true now, nothing is done.
     why: str | None = Field(default=None, max_length=40)
@@ -104,7 +107,9 @@ class WorkSteps:
     def lock_for(self, session_id: str) -> asyncio.Lock:
         return self._keeper.step_lock(session_id)
 
-    async def land_external(self, session_id: str, message: str | None) -> None:
+    async def land_external(
+        self, session_id: str, message: str | None, *, confirmed: tuple[str | None, ...] | None = None
+    ) -> None:
         """Starts a landing approved via external MCP under the session's lock."""
         async with self.lock_for(session_id):
             if reason := self._keeper.move_lock_reason(session_id):
@@ -117,7 +122,7 @@ class WorkSteps:
             if problem := await self._keeper.external_bring_in_problem(session):
                 raise StepRefused(problem)
             try:
-                await self._keeper.lander.start(session, message)
+                await self._keeper.lander.start(session, message, confirmed=confirmed)
             except git_work.GitProblem as exc:
                 raise StepRefused(str(exc)) from exc
 
@@ -287,7 +292,7 @@ class WorkSteps:
             case "fix_clash":
                 await self._keeper.clashes.fix(session, interactive=True)
             case "land":
-                await self._keeper.lander.start(session, wanted.message)
+                await self._keeper.lander.start(session, wanted.message, confirmed=wanted._confirmed)
             case "clean_up":
                 await self._keeper.lander.clean_up(session)
             case "commit":
@@ -295,7 +300,11 @@ class WorkSteps:
             case "push":
                 # Work that is in main is pushed with main.
                 opts = await self._keeper.git_options(session.id, session.workspace_path, git_work.PUSH_HOOKS)
-                await git_work.push(session.workspace_path, work.main.branch if work.main else None, **opts)
+                if wanted._push:
+                    opts.update(wanted._push)
+                elif work.main:
+                    opts["branch"] = work.main.branch
+                await git_work.push(session.workspace_path, **opts)
                 await self._keeper.look(session.id)
             case _:
                 raise StepRefused(words.NEEDS_THE_APP)

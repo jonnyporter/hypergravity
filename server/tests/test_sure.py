@@ -1,0 +1,139 @@
+"""A decision is good for exactly what the person saw, just once."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from office import client, git, make_repo, own_surroundings
+from test_routes import _ROUTES
+
+from hypergravity_server import words
+from hypergravity_server.sure.actions import CONDITIONAL, ROUTES, action
+
+CURRENT = {"X-Hypergravity-Sure": "1"}
+
+
+def session(client: TestClient, folder: Path) -> str:
+    return "/api/sessions/" + client.post("/api/sessions", json={"workspace_path": str(folder)}).json()["id"]
+
+
+def see(client: TestClient, method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+    reply = client.post("/api/sure", json={"method": method, "path": path, "body": body}, headers=CURRENT)
+    assert reply.status_code == 200, reply.text
+    assert reply.headers["Cache-Control"] == "no-store"
+    return reply.json()
+
+
+def yes(view: dict[str, Any]) -> dict[str, str]:
+    return {**CURRENT, "X-Hypergravity-Code": view["code"]}
+
+
+def test_names_match_registered_routes() -> None:
+    assert not (ROUTES.keys() | CONDITIONAL) - _ROUTES.keys()
+    assert not set(ROUTES.values()) - words.SURE_ACTIONS.keys()
+
+
+def test_session_change_code_replay_and_old_client(client: TestClient, tmp_path: Path) -> None:
+    path = session(client, tmp_path)
+    refused = client.delete(path, headers=CURRENT)
+    assert refused.status_code == 409
+    first = refused.json()["sure"]
+    assert first["destructive"] and not first["reversible"]
+    assert client.patch(path, json={"title": "Now edited"}).is_success
+    changed = client.delete(path, headers=yes(first))
+    assert changed.status_code == 409
+    fresh = changed.json()["sure"]
+    assert fresh["warning"] and "Now edited" in fresh["title"]
+    assert client.delete(path, headers=yes(first)).status_code == 409
+    assert client.delete(path + "?undo=true", headers=yes(fresh)).status_code == 409
+    assert client.get(path).is_success
+    undoable = see(client, "DELETE", path + "?undo=true")
+    assert undoable["reversible"] and not undoable["destructive"]
+    assert client.delete(path, headers=yes(see(client, "DELETE", path))).is_success
+    assert client.delete(session(client, tmp_path)).is_success
+
+
+def test_switch_target_and_body_are_bound(client: TestClient, tmp_path: Path) -> None:
+    here, there = (session(client, tmp_path) + "/computer" for _ in range(2))
+    on = {"is_on": True}
+    assert see(client, "PATCH", here, {"is_on": False}) == {"required": False}
+    assert client.patch(there, json=on, headers=yes(see(client, "PATCH", here, on))).status_code == 409
+    assert client.patch(here, json=on, headers=CURRENT).status_code == 409
+    assert client.get(here).json()["is_on"] is False
+    approve = yes(see(client, "PATCH", here, on))
+    assert client.patch(here, json=on, headers=approve).is_success
+    assert client.get(here).json()["is_on"] is True
+    assert client.patch(here, json=on, headers=approve).status_code == 409
+
+
+def test_edits_to_file_or_folder_call_for_another_look(client: TestClient, tmp_path: Path) -> None:
+    project = tmp_path / "work"
+    project.mkdir()
+    path = "/api/files/delete?session=" + session(client, project).split("/")[-1]
+    folder = project / "notes"
+    folder.mkdir()
+    key = folder / ".env"
+    key.write_text("PASSWORD=test-key-never-shown")
+    body = {"path": "notes"}
+    first = see(client, "POST", path, body)
+    assert "test-key-never-shown" not in str(first)
+    key.write_text("PASSWORD=changed")
+    assert client.post(path, json=body, headers=yes(first)).status_code == 409
+    assert key.exists()
+
+
+def test_branch_and_uncommitted_edits_are_checked(client: TestClient, tmp_path: Path) -> None:
+    repo = make_repo(tmp_path / "project")
+    path = session(client, repo)
+    first = see(client, "POST", path + "/land", {"message": "Initial"})
+    assert "main" in first["title"] and first["checks"]
+    git(repo, "commit", "--allow-empty", "-qm", "Move main")
+    changed = client.post(path + "/land", json={"message": "Initial"}, headers=yes(first))
+    assert changed.status_code == 409
+    assert changed.json()["sure"]["warning"] == words.SURE_MOVED
+    (repo / "a.txt").write_text("one")
+    push = see(client, "POST", path + "/git/push")
+    (repo / "a.txt").write_text("two")
+    changed = client.post(path + "/git/push", headers=yes(push))
+    assert changed.status_code == 409 and changed.json()["sure"]["warning"]
+    assert git(repo, "log", "-1", "--format=%s") == "Move main"
+
+
+@pytest.mark.parametrize(("route", "body", "expected"), [
+    ("POST /api/sessions/{session_id}/do", {"do": "land"}, "merge"),
+    ("POST /api/sessions/{session_id}/do", {"do": "allow"}, None),
+    ("POST /api/approvals/{approval_id}", {"decision": "approve_always"}, "always"),
+    ("POST /api/approvals/{approval_id}", {"decision": "approve"}, None),
+    ("POST /api/sessions/{session_id}/git/commit", {"push": "yes"}, "commit_push"),
+    ("POST /api/sessions/{session_id}/git/commit", {"push": False}, None),
+    ("POST /api/rules", {"enabled": True}, "enable"),
+    ("POST /api/pairing", {}, "pair"),
+    ("POST /api/pairing", {"rights": "look"}, None),
+])
+def test_only_lasting_grants_and_serious_steps(route: str, body: dict[str, Any], expected: str | None) -> None:
+    assert action(route, {}, body) == expected
+
+
+def test_push_follows_the_approved_branch_to_one_destination(client: TestClient, tmp_path: Path) -> None:
+    repo = make_repo(tmp_path / "project")
+    target = tmp_path / "destination"
+    git(repo, "init", "--bare", str(target))
+    git(repo, "remote", "add", "origin", str(target))
+    path = session(client, repo) + "/git/push"
+    preview = see(client, "POST", path)
+    assert str(target) in preview["facts"]
+    result = client.post(path, headers=yes(preview))
+    assert result.status_code == 200, result.text
+    assert git(target, "rev-parse", "refs/heads/main") == git(repo, "rev-parse", "HEAD")
+
+
+def test_approving_a_different_action_does_nothing(client: TestClient, tmp_path: Path) -> None:
+    path = session(client, tmp_path)
+    title = client.get(path).json()["session"]["title"]
+    approved = yes(see(client, "DELETE", path))
+    assert client.patch(path, json={"title": "Unseen"}, headers=approved).status_code == 409
+    assert client.get(path).json()["session"]["title"] == title
+    assert client.delete(path, headers=approved).status_code == 409

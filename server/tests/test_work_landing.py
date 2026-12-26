@@ -56,6 +56,26 @@ def commits_on(folder: Path, branch: str = "main") -> list[str]:
     return git(folder, "log", "--format=%s", branch).splitlines()
 
 
+@pytest.mark.parametrize("edit", ["branch", "files", None])
+async def test_waiting_for_a_confirmed_merge(office: Office, edit: str | None) -> None:
+    session = await worker(office)
+    facts = await office.keeper.look(session.id)
+    assert facts and facts.tree and facts.target_tip
+    confirmed = facts.tip, facts.tree, facts.target, facts.target_tip
+    if edit == "branch":
+        git(office.repo, "commit", "-q", "--allow-empty", "-m", "New main")
+    elif edit:
+        put(folder_of(session), 5, "Later work")
+    before = git(office.repo, "rev-parse", "HEAD")
+    await office.keeper.lander.start(session, "My work", confirmed=confirmed)
+    work = await ends(office, session)
+    if edit:
+        assert git(office.repo, "rev-parse", "HEAD") == before
+        assert work.why != "in_main"
+    else:
+        assert work.why == "in_main" and "Rate limits" in (office.repo / "a.txt").read_text()
+
+
 async def test_into_main_and_out_of_its_copy(office: Office) -> None:
     session = await worker(office)
     folder = folder_of(session)
