@@ -111,6 +111,9 @@ _ROUTES = {
     "POST /api/env/save": 422,
     "POST /api/env/paste": 422,
     "POST /api/env/make": 422,
+    "GET /api/env/kept": 422,
+    "POST /api/env/kept/{id}/back": 422,
+    "POST /api/secrets/{id}": 422,
     "WS /ws/sessions/{session_id}": 4404,
     "WS /ws/files": 101,
     # Last because taking itself off the list ends the connection.

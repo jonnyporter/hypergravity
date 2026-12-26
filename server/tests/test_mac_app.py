@@ -116,6 +116,8 @@ def helper(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
         result = Helper()
         result.mac = mac
         result.phone = TestClient(app, client=A_PHONE)
+        # One loop for both, as in the app. A loop of its own would wait forever for the database's lock.
+        result.phone.portal = mac.portal
         yield result
 
 
