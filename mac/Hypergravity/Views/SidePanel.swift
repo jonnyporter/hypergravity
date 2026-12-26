@@ -24,7 +24,16 @@ struct SidePanel: View {
     var body: some View {
         let now = Standing(session, socket, window, app)
         VStack(spacing: 0) {
-            if let approval {
+            if let approval, let question = ComputerQuestion(approval) {
+                bar { Text(Copy.List.needsYou).type(.macRow).foregroundStyle(HG.muted).lineLimit(1) }
+                ScrollView {
+                    ComputerCard(approval: approval, question: question, socket: socket) { decision in
+                        Task { await app.decide(approval, decision) }
+                    }
+                    .padding(20)
+                }
+                .id(approval.id)
+            } else if let approval {
                 bar { Text(Copy.List.needsYou).type(.macRow).foregroundStyle(HG.muted).lineLimit(1) }
                 ScrollView {
                     ApprovalView(approval: approval, reason: Transcript.reason(for: approval, in: socket.messages), folder: session.workspacePath)
@@ -41,6 +50,12 @@ struct SidePanel: View {
         .background(HG.background)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Copy.Screen.labelSidePanel)
+        // A newer question for the same step takes the place of the one that was open.
+        .onChange(of: socket.pendingApprovals) { old, new in
+            guard let open = window.openApproval, let shown = old.first(where: { $0.id == open }),
+                  case let .changed(newer) = ComputerStanding(shown: shown, pending: new), ComputerQuestion(newer) != nil else { return }
+            window.look(at: newer)
+        }
     }
 
     private func tabs(_ now: Standing) -> some View {
@@ -51,7 +66,8 @@ struct SidePanel: View {
             hasPlan: !Standing.plan(session, socket).isEmpty || now.work?.group != nil,
             hasChecks: now.work?.checks != nil || now.work?.proof?.hasProof == true,
             hasRequest: requestNumber != nil,
-            hasRace: now.work?.race != nil, hasPreview: true
+            hasRace: now.work?.race != nil, hasPreview: true,
+            hasWorkList: socket.computer.workList != nil
         )
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 18) {
@@ -223,6 +239,7 @@ struct SidePanel: View {
                 session: session,
                 isQuiet: isQuiet
             )
+        case .workList: ComputerWorkListPage(socket: socket)
         case .files: FilesPage(session: session)
         case .env: EnvSide(session: session)
         case .request:

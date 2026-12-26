@@ -34,6 +34,8 @@ struct Standing {
             run: run, approval: approval, question: question, steps: Self.plan(session, socket), isInReach: isInReach,
             isInSight: approval.map(window.canAnswer) ?? false, isSettling: socket.isBetweenRuns(work)
         ))
+        // The card of work in another app has its own buttons, so no second row asks the same.
+        if approval.flatMap(ComputerQuestion.init) != nil { row = nil }
         if window.openApproval == nil, let place = window.side?.place { row?.leaveOut(place, of: work) }
         self.row = row
     }

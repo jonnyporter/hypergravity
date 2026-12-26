@@ -3,7 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case general, models, agents, colors, connection, language, keyboard, trackers
+    case general, models, agents, colors, connection, language, keyboard, computer, trackers
 
     static var allCases: [Self] {
         pages(for: .shared)
@@ -12,7 +12,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     static func pages(for language: AppLanguage) -> [Self] {
         var pages: [Self] = [.general, .models, .agents, .colors, .connection]
         if language.available.count > 1 { pages.append(.language) }
-        return pages + [.keyboard, .trackers]
+        return pages + [.keyboard, .computer, .trackers]
     }
 
     var id: String { rawValue }
@@ -26,6 +26,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .connection: return Copy.Screen.labelConnection
         case .language: return Copy.Language.title
         case .keyboard: return Copy.Screen.labelKeyboard
+        case .computer: return Copy.Computer.pageName
         case .trackers: return Copy.MovingIn.trackersTitle
         }
     }
@@ -60,6 +61,7 @@ struct SettingsView: View {
                 case .language:
                     if AppLanguage.shared.available.count > 1 { LanguageSettingsView() } else { GeneralPage() }
                 case .keyboard: KeyboardPage()
+                case .computer: ComputerSettingsPage()
                 case .trackers: TrackersSettingsView()
                 }
             }

@@ -111,6 +111,10 @@ struct ConversationView: View {
             await conversation.loadChanges()
             await conversation.agreed.look()
         }
+        // What macOS allows may have changed while the person was in System Settings.
+        .task(id: "\(session.id) \(socket.connectionState.isConnected) \(scenePhase == .active)") {
+            await socket.loadComputer()
+        }
         .task(id: isInFront && scenePhase == .active ? session.id + String(app.connectionGeneration) : nil) {
             guard isInFront, scenePhase == .active, let client = app.client else { return }
             while !Task.isCancelled {
@@ -461,9 +465,19 @@ struct ConversationView: View {
                             isLastAnswer: item.id == lastAnswerID
                         )
                         .id(item.id)
+                        if case let .activity(activity) = item {
+                            let calls = activity.steps.flatMap { step in (step.tools + step.subAgents.flatMap(\.tools)).map(\.id) }
+                            let done = socket.computer.steps(of: calls)
+                            if !done.isEmpty { ComputerStepLines(steps: done, socket: socket) }
+                        }
                     }
                     // The buttons for both stand in the row above the message box.
-                    if let approval = now.approval, window.openApproval != approval.id {
+                    if let approval = now.approval, window.openApproval != approval.id, let question = ComputerQuestion(approval) {
+                        ComputerCard(approval: approval, question: question, socket: socket) { decision in
+                            Task { await app.decide(approval, decision) }
+                        }
+                        .id(approval.id)
+                    } else if let approval = now.approval, window.openApproval != approval.id {
                         VStack(alignment: .leading, spacing: 6) {
                             if let work = now.work, let firstSource = work.outsideRead.first {
                                 ApprovalTaintLine(
@@ -678,6 +692,7 @@ struct ConversationView: View {
             if let speechError {
                 ProblemLine(text: speechError) { self.speechError = nil }
             }
+            ComputerStrip(socket: socket).padding(.horizontal, 4)
             NextStep(now: now, session: session, conversation: conversation, steps: conversation.steps, answer: conversation.answer, onLook: look)
                 .padding(.horizontal, 4)
                 .padding(.bottom, -4)
@@ -770,6 +785,7 @@ struct ConversationView: View {
             onSend: { send(now: false) }
         ) {
             ModeChoice(
+                computer: socket,
                 mode: session.agentMode,
                 approvesFiles: value(\.autoApprove) { SessionChanges(approvesEverything: $0) },
                 sandbox: value(\.sandboxPolicy) { SessionChanges(sandbox: $0) }

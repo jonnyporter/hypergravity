@@ -3,6 +3,8 @@ import SwiftUI
 /// How freely it works, in the message box: how far it may go alone, whether it asks before it
 /// changes a file, and where its commands may write.
 struct ModeChoice: View {
+    /// The session's connection, for the switch of work in other apps. A new session has none yet.
+    var computer: SessionSocket? = nil
     let mode: AgentMode
     @Binding var approvesFiles: Bool
     @Binding var sandbox: SandboxPolicy
@@ -24,6 +26,19 @@ struct ModeChoice: View {
                     .toggleStyle(MacSwitchStyle())
                     .disabled(mode != .agent)
                     .frame(minHeight: 38)
+                }
+                if let computer {
+                    ComputerSwitchRows(socket: computer) {
+                        close()
+                        Desk.shared.openSettings(.computer)
+                    } onTurnOn: {
+                        close()
+                        Task {
+                            // The sheet belongs to the window, not to the popover that is closing.
+                            try? await Task.sleep(for: .milliseconds(300))
+                            await computer.setComputer(isOn: true)
+                        }
+                    }
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     MacLabel(Copy.Screen.labelWhereCommandsCanWrite)

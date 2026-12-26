@@ -428,6 +428,8 @@ final class SessionSocket: ObservableObject {
     private func computer(_ call: (APIClient) async throws -> ComputerState) async {
         do {
             computer.take(try await call(apiClient))
+        } catch is CancellationError {
+            // The person said no on the confirmation screen.
         } catch {
             lastError = error.localizedDescription
         }

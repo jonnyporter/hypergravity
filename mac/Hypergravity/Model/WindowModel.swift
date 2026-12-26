@@ -41,6 +41,8 @@ final class WindowModel {
         case request
         /// Shown when a session belongs to a race, or while it is open.
         case race
+        /// Shown when an agent has a work list, or while it is open.
+        case workList
 
         init(_ place: WorkPlace) {
             switch place {
@@ -57,7 +59,7 @@ final class WindowModel {
             case .checks: return .checks
             case .clash: return .clash
             case .main: return .main
-            case .preview, .files, .env, .plan, .request, .race: return nil
+            case .preview, .files, .env, .plan, .request, .race, .workList: return nil
             }
         }
 
@@ -75,11 +77,12 @@ final class WindowModel {
             case .main: return Copy.Main.name(branch ?? "main")
             case .request: return requestNumber.map(Copy.PullRequest.tab) ?? Copy.PullRequest.fallbackTab
             case .race: return Copy.Screen.labelRace // words: draft
+            case .workList: return Copy.Computer.workList
             }
         }
 
         /// The tabs of the panel. Plan, checks, race, and pull request tabs only appear when available.
-        static func tabs(open: Side, hasPlan: Bool, hasChecks: Bool, hasRequest: Bool = false, hasRace: Bool = false, hasPreview: Bool = false) -> [Side] {
+        static func tabs(open: Side, hasPlan: Bool, hasChecks: Bool, hasRequest: Bool = false, hasRace: Bool = false, hasPreview: Bool = false, hasWorkList: Bool = false) -> [Side] {
             var order: [Side] = []
             if hasRequest || open == .request {
                 order.append(.request)
@@ -96,6 +99,8 @@ final class WindowModel {
                     if hasPlan || open == side { order.append(side) }
                 case .race:
                     if hasRace || open == side { order.append(side) }
+                case .workList:
+                    if hasWorkList || open == side { order.append(side) }
                 case .clash, .main:
                     if open == side { order.append(side) }
                 case .request:
@@ -553,7 +558,7 @@ final class WindowModel {
             case .changes: return .changes
             case .files: return .files
             case .checks: return .checks
-            case .preview, .env, .plan, .clash, .main, .request, .race, nil: return .everywhere
+            case .preview, .env, .plan, .clash, .main, .request, .race, .workList, nil: return .everywhere
             }
         }
         return .everywhere
@@ -659,7 +664,9 @@ final class WindowModel {
     /// Whether a yes can be given next to the message box: all of it is on screen, or it is so
     /// short that the row says it.
     func canAnswer(_ approval: ApprovalRequest) -> Bool {
-        openApproval == approval.id || ApprovalText(approval).canAllow(approval, isInSight: boxInSight == approval.id)
+        // A question about another app is answered on its card only, never by a key.
+        if ApprovalText(approval).isComputer { return false }
+        return openApproval == approval.id || ApprovalText(approval).canAllow(approval, isInSight: boxInSight == approval.id)
     }
 
     private func lookAgain() {
