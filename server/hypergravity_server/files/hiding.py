@@ -206,11 +206,21 @@ def _pieces(value: str) -> Iterator[str]:
 
 _IN_JSON = re.compile(r'"([\w.-]+)"\s*:\s*"((?:\\.|[^"\\\n])*)"', re.ASCII)
 _QUOTED_WITH_A_NAME = re.compile(
-    r'([\w.-]+)=(?:"((?:\\.|[^"\\\n])*)"|\'((?:\\.|[^\'\\\n])*)\'|`((?:\\.|[^`\\\n])*)`)',
+    r'([\w.-]+)[ \t]*=[ \t]*(?:"((?:\\.|[^"\\\n])*)"|\'((?:\\.|[^\'\\\n])*)\'|`((?:\\.|[^`\\\n])*)`)',
     re.ASCII,
 )
 _EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}\b", re.ASCII)
 _MAYBE_WITH_A_NAME = re.compile(r"(?:([\w.-]+)=)?([^\s\"'`,;<>()=“”‘’\[\]{}=]{6,}=*)", re.ASCII)
+_PRIVATE_KEY_HEADER = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----")
+_QUERY_PARAM = re.compile(r"[?&;]([\w.-]+)=([^&;\s\"'`<>()]+)", re.ASCII)
+_INLINE_ASSIGN = re.compile(r"([\w.-]+)[ \t]*=[ \t]*([^\s\"'`,;<>()=“”‘’\[\]{}=]{6,}=*)", re.ASCII)
+# Excludes short `sk_`/`rk_` so paths like `src/sk_utils.py` stay allowed.
+_TOKEN_PREFIX_IN_TEXT = re.compile(
+    r"(?<![A-Za-z0-9_-])(?:sk_live_|sk_test_|rk_live_|rk_test_|sk-|whsec_|gh[opsu]_|github_pat_|glpat-|xox[abepr]-|shpat_|npm_|AKIA|SG\.)"
+    r"[^\s\"'`,;<>()=“”‘’\[\]{}=/?&:#]+",
+    re.ASCII,
+)
+_URL_USERINFO_BEFORE = re.compile(r"://[^/\s@]*$", re.ASCII)
 
 
 def _secrets_in(path: str, text: str) -> Iterator[tuple[str, str]]:
@@ -225,6 +235,40 @@ def _secrets_in(path: str, text: str) -> Iterator[tuple[str, str]]:
     for name, value in pairs:
         if _is_worth_it(name, value):
             yield name or path.rsplit("/", 1)[-1], value
+
+
+def _without_plain_emails(text: str) -> str:
+    def keep_if_url_userinfo(found: re.Match[str]) -> str:
+        return found[0] if _URL_USERINFO_BEFORE.search(text[: found.start()]) else " "
+
+    return _EMAIL.sub(keep_if_url_userinfo, text)
+
+
+def has_secret(text: str) -> bool:
+    """Whether a text holds something that looks like a secret value, ignoring email addresses."""
+    if not text:
+        return False
+    if _PRIVATE_KEY_HEADER.search(text) is not None:
+        return True
+    # Scan URLs directly because `_MAYBE_WITH_A_NAME` can consume `...?api_key=` and split it from the value.
+    for found in _HAS_A_PASSWORD.finditer(text):
+        if _is_worth_it("PASSWORD", (found[1] or found[2]).rstrip("\"'")):
+            return True
+    for found in _TOKEN_PREFIX_IN_TEXT.finditer(text):
+        if _is_worth_it("", found[0]):
+            return True
+    scrubbed = _without_plain_emails(text)
+    if next(_secrets_in("", scrubbed), None) is not None:
+        return True
+    for pattern in (_QUERY_PARAM, _INLINE_ASSIGN):
+        for found in pattern.finditer(scrubbed):
+            if _is_worth_it(found[1], found[2]):
+                return True
+    for found in _QUOTED_WITH_A_NAME.finditer(scrubbed):
+        group = next(i for i in (2, 3, 4) if found[i] is not None)
+        if _is_worth_it(found[1], found[group]):
+            return True
+    return False
 
 
 def without_secrets(text: str) -> str:
