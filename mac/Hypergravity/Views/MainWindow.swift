@@ -94,11 +94,21 @@ struct MainWindow: View {
         .windowLife()
         .macLook()
         .opensFiles(window.door)
+        .background {
+            WindowResponderObserver(model: window)
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
+        }
         .environment(window)
         .task(id: app.isConnected ? app.connectionGeneration : -1) {
             if app.isConnected && !window.isSingle { await app.watchRules() }
         }
+
+        .environment(KeymapStore.shared)
         // A session that was deleted, here or on the phone. Cached archived sessions stay open across refreshes.
+        .onChange(of: window.isSearching) { _, searching in
+            if searching { window.focusedArea = nil }
+        }
         .onChange(of: app.openableSessionIDs) { _, ids in
             if let id = window.sessionID, app.hasSessions, !ids.contains(id), !window.isStarting { window.startNew() }
         }
@@ -253,5 +263,68 @@ struct PlainPage: View {
             Spacer()
         }
         .frame(maxWidth: .infinity)
+    }
+}
+
+private struct WeakObserverBox<Object: AnyObject>: @unchecked Sendable {
+    weak var value: Object?
+}
+
+/// Keeps `WindowModel.activeKeyContext` synced with AppKit's KVO-compliant `firstResponder`.
+private struct WindowResponderObserver: NSViewRepresentable {
+    let model: WindowModel
+
+    func makeNSView(context: Context) -> ObserverView {
+        let view = ObserverView()
+        view.model = model
+        return view
+    }
+
+    func updateNSView(_ view: ObserverView, context: Context) {
+        view.model = model
+        view.sync()
+    }
+
+    static func dismantleNSView(_ view: ObserverView, coordinator: ()) {
+        view.stop()
+    }
+
+    final class ObserverView: NSView {
+        weak var model: WindowModel?
+        private weak var observedWindow: NSWindow?
+        private var observation: NSKeyValueObservation?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            attach(to: window)
+        }
+
+        func stop() {
+            observation?.invalidate()
+            observation = nil
+            observedWindow = nil
+            model = nil
+        }
+
+        func sync() {
+            model?.updateResponder(from: observedWindow?.firstResponder)
+        }
+
+        private func attach(to nextWindow: NSWindow?) {
+            guard observedWindow !== nextWindow else {
+                sync()
+                return
+            }
+            observation?.invalidate()
+            observation = nil
+            observedWindow = nextWindow
+            guard let nextWindow else { return }
+            observation = nextWindow.observe(\.firstResponder, options: [.initial, .new]) { [weak self] _, _ in
+                let box = WeakObserverBox(value: self)
+                MainActor.assumeIsolated {
+                    box.value?.sync()
+                }
+            }
+        }
     }
 }

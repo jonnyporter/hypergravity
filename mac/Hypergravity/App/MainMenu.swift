@@ -4,16 +4,38 @@ import AppKit
 @MainActor
 final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     private let desk: Desk
+    private let keymap: KeymapStore
     private let firstResponder: () -> NSResponder?
     private let goMenu = NSMenu(title: Copy.Screen.labelGo)
     private var fixedGoItems = 0
+    private var commandItems: [AppCommand: NSMenuItem] = [:]
+    private var keyMonitor: Any?
 
     static let undoSelector = Selector(("undo:"))
 
-    init(desk: Desk, firstResponder: @escaping () -> NSResponder? = { NSApplication.shared.keyWindow?.firstResponder }) {
+    private struct EventBox: @unchecked Sendable {
+        let event: NSEvent
+    }
+
+    init(
+        desk: Desk,
+        keymap: KeymapStore? = nil,
+        firstResponder: (() -> NSResponder?)? = nil
+    ) {
         self.desk = desk
-        self.firstResponder = firstResponder
+        self.keymap = keymap ?? .shared
+        self.firstResponder = firstResponder ?? { NSApplication.shared.keyWindow?.firstResponder }
         super.init()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(keymapDidChange),
+            name: KeymapStore.didChangeNotification,
+            object: self.keymap
+        )
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
     }
 
     func install(in application: NSApplication) {
@@ -22,10 +44,73 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         application.servicesMenu = built.services
         application.windowsMenu = built.windows
         application.helpMenu = built.help
+        installKeyMonitor()
+    }
+
+    func installKeyMonitor() {
+        stopKeyMonitor()
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            let box = EventBox(event: event)
+            let consumed = MainActor.assumeIsolated { () -> Bool in
+                guard let self,
+                      let eventWindow = box.event.window,
+                      let shown = self.desk.windows.first(where: { $0.window === eventWindow }),
+                      let model = shown.model else {
+                    return false
+                }
+                return self.handleKeyEvent(box.event, in: model, responder: eventWindow.firstResponder) == nil
+            }
+            return consumed ? nil : event
+        }
+    }
+
+    func stopKeyMonitor() {
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+        }
+        keyMonitor = nil
+    }
+
+    func handleKeyEvent(_ event: NSEvent, in model: WindowModel, responder: NSResponder? = nil) -> NSEvent? {
+        guard event.type == .keyDown, !keymap.isRecordingShortcut else { return event }
+        if let textClient = responder as? NSTextInputClient, textClient.hasMarkedText() {
+            return event
+        }
+        guard let combo = KeymapStore.keyCombo(from: event) else { return event }
+        let responderKind = WindowModel.responderKind(of: responder)
+        let context = model.activeKeyContext(for: responderKind)
+        guard let command = keymap.scopedCommand(for: combo, in: context) else { return event }
+        // MessageTextView handles bare Return itself so IME composition and Option/Shift newlines stay intact.
+        if command == .send, combo.key == "return", combo.modifiers.isEmpty, responderKind == .composerText {
+            return event
+        }
+        // Consume rebound Return combos (such as Control-Return) when Send is disabled so MessageTextView does not insert a newline.
+        if command == .send, combo.key == "return", desk.current === model, !desk.can(.send) {
+            return nil
+        }
+        guard desk.current === model, desk.can(command) else { return event }
+        if event.isARepeat, command != .previousSession, command != .nextSession {
+            return nil
+        }
+        desk.perform(command)
+        return nil
+    }
+
+    @objc private func keymapDidChange() {
+        applyKeymap()
+    }
+
+    func applyKeymap() {
+        for (command, item) in commandItems {
+            let binding = keymap.binding(for: command)
+            item.keyEquivalent = Self.menuKey(for: binding)
+            item.keyEquivalentModifierMask = Self.menuFlags(for: binding)
+        }
     }
 
     /// Builds the full menu tree without installing it on `NSApplication`, so tests can check shortcuts.
     func buildMenu() -> (bar: NSMenu, services: NSMenu, windows: NSMenu, help: NSMenu) {
+        commandItems = [:]
         let bar = NSMenu()
         let services = NSMenu(title: Copy.Screen.labelServices)
         let windows = NSMenu(title: Copy.Screen.labelWindow)
@@ -131,10 +216,47 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         switch key {
         case "\r", "\n": return text + Copy.Screen.labelReturn
         case "\u{8}", "\u{7F}": return text + Copy.Screen.labelDelete2
+        case "\t": return text + Copy.Screen.labelTab
+        case " ": return text + Copy.Screen.labelSpace
+        case "\u{1B}": return text + Copy.Screen.labelEsc
         case "\u{F700}": return text + "↑"
         case "\u{F701}": return text + "↓"
+        case "\u{F702}": return text + "←"
+        case "\u{F703}": return text + "→"
         default: return text + key.uppercased()
         }
+    }
+
+    /// Returns an AppKit menu key equivalent only for global bindings that use Command, Option, or Control.
+    nonisolated static func menuKey(for binding: KeyBinding) -> String {
+        guard binding.when == .everywhere,
+              let key = binding.key,
+              let normalized = KeyCombo.normalizeKey(key),
+              binding.modifiers.contains(where: \.isShortcutModifier) else {
+            return ""
+        }
+        switch normalized {
+        case "return": return "\r"
+        case "delete": return "\u{8}"
+        case "up": return "\u{F700}"
+        case "down": return "\u{F701}"
+        case "left": return "\u{F702}"
+        case "right": return "\u{F703}"
+        case "tab": return "\t"
+        case "space": return " "
+        case "escape": return "\u{1B}"
+        default: return normalized
+        }
+    }
+
+    nonisolated static func menuFlags(for binding: KeyBinding) -> NSEvent.ModifierFlags {
+        guard !menuKey(for: binding).isEmpty else { return [] }
+        var flags: NSEvent.ModifierFlags = []
+        if binding.modifiers.contains(.command) { flags.insert(.command) }
+        if binding.modifiers.contains(.option) { flags.insert(.option) }
+        if binding.modifiers.contains(.control) { flags.insert(.control) }
+        if binding.modifiers.contains(.shift) { flags.insert(.shift) }
+        return flags
     }
 
     // MARK: - Items
@@ -190,8 +312,15 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     }
 
     private func command(_ command: AppCommand) -> NSMenuItem {
-        let item = item(command.title, #selector(run(_:)), command.menuKey, command.menuFlags)
+        let binding = keymap.binding(for: command)
+        let item = item(
+            command.title,
+            #selector(run(_:)),
+            Self.menuKey(for: binding),
+            Self.menuFlags(for: binding)
+        )
         item.representedObject = command.rawValue
+        commandItems[command] = item
         return item
     }
 
@@ -309,23 +438,12 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
 }
 
 extension AppCommand {
-    /// Return alone belongs to the message box, so the menu does not take it.
+    /// Delegates to `MainMenu.menuKey(for:)` so scoped and bare keys stay off menu items.
     var menuKey: String {
-        switch shortcut.key {
-        case .return: return self == .send ? "" : "\r"
-        case .delete: return "\u{8}"
-        case .upArrow: return "\u{F700}"
-        case .downArrow: return "\u{F701}"
-        default: return String(shortcut.key.character)
-        }
+        MainMenu.menuKey(for: defaultKeyBinding)
     }
 
     var menuFlags: NSEvent.ModifierFlags {
-        var flags: NSEvent.ModifierFlags = []
-        if shortcut.modifiers.contains(.command) { flags.insert(.command) }
-        if shortcut.modifiers.contains(.option) { flags.insert(.option) }
-        if shortcut.modifiers.contains(.control) { flags.insert(.control) }
-        if shortcut.modifiers.contains(.shift) { flags.insert(.shift) }
-        return flags
+        MainMenu.menuFlags(for: defaultKeyBinding)
     }
 }

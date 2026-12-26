@@ -5961,6 +5961,71 @@ enum Copy {
         // words: draft
         /// Where: ConnectionScreen heading above Colors, Trackers, Past conversations, and Support. Longest: 20.
         static var preferencesHeading: String { tr("MovingIn.preferencesHeading", "Settings") }
+
+        // words: draft
+        static var filterCommands: String { tr("MovingIn.filterCommands", "Filter commands") }
+        // words: draft
+        static var resetAllShortcuts: String { tr("MovingIn.resetAllShortcuts", "Reset all shortcuts") }
+        // words: draft
+        static var exportShortcuts: String { tr("MovingIn.exportShortcuts", "Export") }
+        // words: draft
+        static var importShortcuts: String { tr("MovingIn.importShortcuts", "Import") }
+        // words: draft
+        static var changeShortcut: String { tr("MovingIn.changeShortcut", "Change") }
+        // words: draft
+        static var resetShortcut: String { tr("MovingIn.resetShortcut", "Reset") }
+        // words: draft
+        static var clearShortcut: String { tr("MovingIn.clearShortcut", "Clear") }
+        // words: draft
+        static var unbound: String { tr("MovingIn.unbound", "Not set") }
+        // words: draft
+        static var pressShortcut: String { tr("MovingIn.pressShortcut", "Press shortcut") }
+        // words: draft
+        static var cancel: String { tr("MovingIn.cancel", "Cancel") }
+        // words: draft
+        static var save: String { tr("MovingIn.save", "Save") }
+        // words: draft
+        static var replace: String { tr("MovingIn.replace", "Replace") }
+        // words: draft
+        static var resetConfirmTitle: String { tr("MovingIn.resetConfirmTitle", "Reset all shortcuts to defaults?") }
+        // words: draft
+        static var resetConfirmNote: String { tr("MovingIn.resetConfirmNote", "Clears custom bindings in keybindings.json. You can export a copy first.") }
+        // words: draft
+        static var contextLabel: String { tr("MovingIn.contextLabel", "When") }
+        // words: draft
+        static var commandsHeading: String { tr("MovingIn.commandsHeading", "Commands") }
+        // words: draft
+        static var noMatchingCommands: String { tr("MovingIn.noMatchingCommands", "No matching commands.") }
+        // words: draft
+        static func portableFile(_ path: String) -> String { tr("MovingIn.portableFile", "File: {1}", path) }
+        // words: draft
+        static func keyReserved(_ keys: String) -> String { tr("MovingIn.keyReserved", "{1} belongs to macOS and can’t be changed.", keys) }
+        // words: draft
+        static func keyEditing(_ keys: String) -> String { tr("MovingIn.keyEditing", "{1} is used for editing text in this view.", keys) }
+        // words: draft
+        static func keyClash(command: String, context: String) -> String {
+            tr("MovingIn.keyClash", "Already used by {1} ({2}).", command, context)
+        }
+        // words: draft
+        static func keyClashes(_ targets: [String]) -> String {
+            guard let first = targets.first else { return "" }
+            if targets.count == 1 { return tr("MovingIn.keyClashes", "Already used by {1}.", first) }
+            if targets.count == 2 { return tr("MovingIn.keyClashes.2", "Already used by {1} and {2}.", first, targets[1]) }
+            let prefix = targets.dropLast().joined(separator: ", ")
+            return tr("MovingIn.keyClashes.3", "Already used by {1}, and {2}.", prefix, targets[targets.count - 1])
+        }
+        // words: draft
+        static var keyModifierRequired: String { tr("MovingIn.keyModifierRequired", "Add Command, Option, or Control so this doesn’t block typing.") }
+        // words: draft
+        static var keybindingsLoadFailed: String { tr("MovingIn.keybindingsLoadFailed", "Couldn’t load keybindings.json. Previous shortcuts stay active.") }
+        // words: draft
+        static var keybindingsSaveFailed: String { tr("MovingIn.keybindingsSaveFailed", "Couldn’t save keybindings.json. Previous shortcuts stay active.") }
+        // words: draft
+        static var keybindingsImportInvalid: String { tr("MovingIn.keybindingsImportInvalid", "Couldn’t import that file. Current shortcuts stay active.") }
+        // words: draft
+        static var fixedHeading: String { tr("MovingIn.fixedHeading", "Fixed") }
+        // words: draft
+        static func keyListedTwice(_ command: String) -> String { tr("MovingIn.keyListedTwice", "Shortcut for {1} is listed more than once.", command) }
     }
 
     // MARK: - Preview and proof

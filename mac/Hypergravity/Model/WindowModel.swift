@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 
@@ -167,7 +168,22 @@ final class WindowModel {
     var messageTarget: MessageTarget?
     private var messageTargetNonce: UInt64 = 0
 
-    var showsSidebar = true
+    /// Classifies the current first responder for scoped shortcut routing.
+    enum ResponderKind: Equatable, Sendable {
+        case none
+        case composerText
+        case fileEditor
+        case otherText
+        case other
+    }
+
+    var showsSidebar = true {
+        didSet {
+            if !showsSidebar, focusedArea == .list {
+                focusedArea = nil
+            }
+        }
+    }
     var isSearching = false
     var isImporting = false
     var ask: Ask?
@@ -185,6 +201,9 @@ final class WindowModel {
         }
     }
 
+    /// Explicit focus area override (for example, when focus sits in the session list).
+    var focusedArea: KeyContext?
+    @ObservationIgnored private var lastResponderKind: ResponderKind = .none
     var new = NewSession() {
         didSet {
             if new.text.isEmpty { preparedSource = nil }
@@ -243,6 +262,7 @@ final class WindowModel {
     func show(_ id: String) {
         isSearching = false
         isImporting = false
+        focusedArea = nil
         guard !isSingle else { return }
         if sessionID != id {
             openApproval = nil
@@ -298,6 +318,7 @@ final class WindowModel {
     func showProject(_ path: String) {
         isSearching = false
         isImporting = false
+        focusedArea = nil
         guard !isSingle else { return }
         let normalized = Self.normalizedProjectPath(path)
         if projectPath != normalized {
@@ -313,6 +334,7 @@ final class WindowModel {
     func startNew(folder: String? = nil, mode: AgentMode = .agent) {
         isSearching = false
         isImporting = false
+        focusedArea = nil
         guard !isSingle else { return }
         if let folder { new.folder = folder }
         if new.text.isEmpty, new.pictures.isEmpty { new.mode = mode }
@@ -366,6 +388,7 @@ final class WindowModel {
     func showMac(_ page: MacPage = .overview) {
         isSearching = false
         isImporting = false
+        focusedArea = nil
         guard !isSingle else { return }
         whyLine = nil
         messageTarget = nil
@@ -414,8 +437,97 @@ final class WindowModel {
         if let openApproval { closedApproval = openApproval }
         openApproval = nil
         if self.side != side { whyLine = nil }
+
+        focusedArea = nil
         self.side = side
         lookAgain()
+    }
+
+    // MARK: - Key context
+
+    var activeKeyContext: KeyContext {
+        activeKeyContext(for: lastResponderKind)
+    }
+
+    func activeKeyContext(for responderKind: ResponderKind) -> KeyContext {
+        Self.resolveKeyContext(
+            place: place,
+            side: side,
+            openApproval: openApproval,
+            isSearching: isSearching,
+            finding: finding,
+            hasAsk: ask != nil,
+            focusedArea: focusedArea,
+            responderKind: responderKind
+        )
+    }
+
+    func updateResponder(from responder: NSResponder?) {
+        lastResponderKind = Self.responderKind(of: responder)
+    }
+
+    static func responderKind(of responder: NSResponder?) -> ResponderKind {
+        guard let responder else { return .none }
+        let name = String(describing: type(of: responder))
+        let isEditableText: Bool
+        if let textView = responder as? NSTextView {
+            isEditableText = textView.isEditable
+        } else if let textField = responder as? NSTextField {
+            isEditableText = textField.isEditable
+        } else {
+            isEditableText = false
+        }
+        return classifyResponder(typeName: name, isEditableText: isEditableText)
+    }
+
+    static func classifyResponder(typeName: String, isEditableText: Bool) -> ResponderKind {
+        if typeName == "MessageTextView" || typeName.hasSuffix(".MessageTextView") {
+            return .composerText
+        }
+        if typeName == "CodeTextView" || typeName.hasSuffix(".CodeTextView") {
+            return .fileEditor
+        }
+        if isEditableText {
+            return .otherText
+        }
+        return .other
+    }
+
+    static func resolveKeyContext(
+        place: Place,
+        side: Side?,
+        openApproval: String?,
+        isSearching: Bool,
+        finding: Finding?,
+        hasAsk: Bool,
+        focusedArea: KeyContext?,
+        responderKind: ResponderKind
+    ) -> KeyContext {
+        if isSearching || finding != nil || hasAsk {
+            return .everywhere
+        }
+        switch responderKind {
+        case .composerText:
+            return .composer
+        case .fileEditor:
+            return .files
+        case .otherText:
+            return .everywhere
+        case .none, .other:
+            break
+        }
+        if let focusedArea {
+            return focusedArea
+        }
+        if case .session = place, openApproval == nil {
+            switch side {
+            case .changes: return .changes
+            case .files: return .files
+            case .checks: return .checks
+            case .preview, .env, .plan, .clash, .main, .request, .race, nil: return .everywhere
+            }
+        }
+        return .everywhere
     }
 
     func openChanges(at path: String, line: Int? = nil, side: LineComment.Side? = nil) {

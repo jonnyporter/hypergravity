@@ -11,8 +11,8 @@ protocol SearchWindowRouter: AnyObject {
 
 extension Desk: SearchWindowRouter {}
 
-/// Finds a project or session by title, branch, file, or message and goes there.
-/// Arrows choose, Return opens, and Command-Return opens a session in its own window.
+/// Finds a project, session, or command by title, branch, file, message, or shortcut and goes there or runs it.
+/// Arrows choose, Return opens or runs, and Command-Return opens a session in its own window.
 struct SearchPanel: View {
     enum ReturnAction: Equatable {
         case main
@@ -27,20 +27,25 @@ struct SearchPanel: View {
         let isMono: Bool
     }
 
+    static let commandHitLimit = 8
+
     private enum SearchHit: Identifiable {
         case project(ProjectRow)
         case session(SessionSearchHit)
+        case command(AppCommand)
 
         var id: String {
             switch self {
             case let .project(project): return "project:\(project.path)"
             case let .session(hit): return "session:\(hit.id)"
+            case let .command(command): return "command:\(command.rawValue)"
             }
         }
     }
 
     @Environment(AppModel.self) private var app
     @Environment(WindowModel.self) private var window
+    @Environment(KeymapStore.self) private var keymap
 
     @State private var search = ""
     @State private var sessionSearch = SessionSearch()
@@ -79,10 +84,17 @@ struct SearchPanel: View {
         hasStartedSearch ? sessionSearch.results : SessionSearch.localHits(in: sourceSessions, query: search)
     }
 
+    private var matchingCommands: [AppCommand] {
+        Self.matchingCommands(query: search, keymap: keymap, limit: Self.commandHitLimit)
+    }
+
     var body: some View {
         let projects = matchingProjects
         let sessions = matchingSessions
-        let hits = projects.map(SearchHit.project) + sessions.map(SearchHit.session)
+        let commands = matchingCommands
+        let hits = projects.map(SearchHit.project)
+            + sessions.map(SearchHit.session)
+            + commands.map(SearchHit.command)
         let hitIDs = hits.map(\.id)
         let activeID = Self.resolvedSelection(chosenID: chosenID, in: hitIDs)
         let prompt = Self.placeholder(isLocalOnly: sessionSearch.isLocalOnly, supportsProjects: app.supportsProjects)
@@ -108,7 +120,7 @@ struct SearchPanel: View {
                         hasUnloadedArchived: hasUnloadedArchived
                     )
                 } else {
-                    resultsList(projects: projects, sessions: sessions, activeID: activeID)
+                    resultsList(projects: projects, sessions: sessions, commands: commands, activeID: activeID)
                 }
             }
             .frame(width: 560)
@@ -233,6 +245,7 @@ struct SearchPanel: View {
     private func resultsList(
         projects: [ProjectRow],
         sessions: [SessionSearchHit],
+        commands: [AppCommand],
         activeID: SearchHit.ID?
     ) -> some View {
         ScrollViewReader { proxy in
@@ -271,6 +284,29 @@ struct SearchPanel: View {
                                 .foregroundStyle(HG.dim)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 8)
+                        }
+                    }
+                    if !commands.isEmpty {
+                        MacLabel(Copy.MovingIn.commandsHeading)
+                            .padding(.horizontal, 10)
+                            .padding(.top, (!projects.isEmpty || !sessions.isEmpty) ? 10 : 4)
+                            .padding(.bottom, 4)
+                        ForEach(commands) { command in
+                            let hit = SearchHit.command(command)
+                            let binding = keymap.binding(for: command)
+                            let isEnabled = Desk.shared.canFromSearch(command)
+                            let reason = isEnabled ? nil : Desk.shared.disabledReason(for: command, fromSearch: true)
+                            CommandSearchRow(
+                                title: Desk.shared.title(command),
+                                shortcutText: binding.displayText,
+                                contextText: binding.when == .everywhere ? nil : binding.when.displayName,
+                                disabledReason: reason,
+                                isEnabled: isEnabled,
+                                isOpen: hit.id == activeID
+                            ) {
+                                go(hit, isAlone: false)
+                            }
+                            .id(hit.id)
                         }
                     }
                 }
@@ -438,6 +474,47 @@ struct SearchPanel: View {
         return attributed
     }
 
+    static func matchingCommands(
+        in commands: [AppCommand] = AppCommand.allCases,
+        query: String,
+        keymap: KeymapStore,
+        limit: Int = commandHitLimit
+    ) -> [AppCommand] {
+        guard limit > 0 else { return [] }
+        let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !words.isEmpty else {
+            return Array(commands.prefix(limit))
+        }
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let scored: [(command: AppCommand, rank: Int, index: Int)] = commands.enumerated().compactMap { index, command in
+            let binding = keymap.binding(for: command)
+            let haystack = [
+                command.title,
+                command.explanation,
+                command.rawValue,
+                binding.displayText ?? "",
+                binding.when.displayName,
+            ].joined(separator: " ")
+            guard words.allSatisfy({ haystack.localizedStandardContains($0) }) else {
+                return nil
+            }
+            let lowerTitle = command.title.lowercased()
+            let rank: Int
+            if lowerTitle.hasPrefix(needle) {
+                rank = 0
+            } else if lowerTitle.contains(needle) {
+                rank = 1
+            } else {
+                rank = 2
+            }
+            return (command, rank, index)
+        }
+        return scored
+            .sorted { ($0.rank, $0.index) < ($1.rank, $1.index) }
+            .prefix(limit)
+            .map(\.command)
+    }
+
     static func resolvedSelection(chosenID: String?, in hitIDs: [String]) -> String? {
         if let chosenID, hitIDs.contains(chosenID) {
             return chosenID
@@ -514,6 +591,12 @@ struct SearchPanel: View {
                 from: window,
                 app: app
             )
+        case let .command(command):
+            guard Desk.shared.canFromSearch(command) else { return }
+            window.isSearching = false
+            if command != .search {
+                Desk.shared.perform(command)
+            }
         }
     }
 }
@@ -593,5 +676,61 @@ private struct SearchSessionRow: View {
         .accessibilityLabel(spokenTitle)
         .accessibilityValue(spokenValue)
         .accessibilityAddTraits(isOpen ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+private struct CommandSearchRow: View {
+    let title: String
+    let shortcutText: String?
+    let contextText: String?
+    let disabledReason: String?
+    let isEnabled: Bool
+    let isOpen: Bool
+    let action: () -> Void
+
+    @State private var isOver = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .type(.macRow)
+                        .foregroundStyle(isEnabled ? HG.ink : HG.muted)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    if let disabledReason, !disabledReason.isEmpty {
+                        Text(disabledReason)
+                            .type(.macNote)
+                            .foregroundStyle(HG.dim)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if let contextText {
+                    Text(contextText)
+                        .type(.macNote)
+                        .foregroundStyle(HG.dim)
+                        .fixedSize()
+                }
+                if let shortcutText, !shortcutText.isEmpty {
+                    Text(verbatim: shortcutText)
+                        .type(.macMonoSmall)
+                        .foregroundStyle(HG.muted)
+                        .fixedSize()
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .frame(minHeight: 38, alignment: .leading)
+            .opacity(isEnabled ? 1 : 0.6)
+            .background { RoundedRectangle(cornerRadius: 8).fill(isOpen ? HG.accentSoft : isOver ? HG.raised : .clear) }
+        }
+        .buttonStyle(.row)
+        .onHover { isOver = $0 }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isOpen ? [.isButton, .isSelected] : .isButton)
+        .accessibilityHint(disabledReason ?? "")
     }
 }

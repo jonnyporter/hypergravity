@@ -23,6 +23,145 @@ extension Desk {
             default: break
             }
         }
+        return canIgnoringOverlay(command)
+    }
+
+    private var openFileWork: FileWork? {
+        guard current?.side == .files,
+              current?.openApproval == nil,
+              let id = current?.sessionID,
+              let path = current?.file,
+              let files = app.files else {
+            return nil
+        }
+        return files.work(FileKey(place: .session(id), path: path), asText: current?.isAsText ?? false)
+    }
+
+    static func canRunFileCommandFromSearch(_ command: AppCommand, on work: FileWork?) -> Bool {
+        guard let work else { return false }
+        switch command {
+        case .save:
+            return work.canType
+        case .goToLine:
+            return work.phase == .open && work.text != nil
+        default:
+            return false
+        }
+    }
+
+    static func performFileCommand(_ command: AppCommand, on work: FileWork) {
+        if command == .save {
+            work.save(isAsked: true)
+        } else if command == .goToLine {
+            work.asksForLine = true
+        }
+    }
+
+    /// Evaluates availability as it will be once the `⌘K` panel closes.
+    func canFromSearch(_ command: AppCommand) -> Bool {
+        guard current?.ask == nil else { return false }
+        if command == .save || command == .goToLine {
+            if let action = command.action, NSApplication.shared.target(forAction: action) != nil {
+                return true
+            }
+            return Self.canRunFileCommandFromSearch(command, on: openFileWork)
+        }
+        if current?.finding != nil {
+            switch command {
+            case .send, .steerNow, .stop, .approve, .reject, .dictate, .readAloud:
+                return false
+            default:
+                break
+            }
+        }
+        return canIgnoringOverlay(command)
+    }
+
+    func disabledReason(for command: AppCommand, fromSearch: Bool = false) -> String? {
+        guard !(fromSearch ? canFromSearch(command) : can(command)) else { return nil }
+        if current?.ask != nil {
+            return "Close the open prompt first." // words: draft
+        }
+        if current?.finding != nil || (!fromSearch && current?.isSearching == true) {
+            switch command {
+            case .send, .steerNow, .stop, .approve, .reject, .dictate, .readAloud:
+                return "Close the open search panel first." // words: draft
+            default:
+                break
+            }
+        }
+        switch command {
+        case .findFile, .findWords:
+            return session == nil ? "Open a session first." : "Files aren’t available yet." // words: draft
+        case .goToLine:
+            return "Open a file first." // words: draft
+        case .save:
+            if fromSearch, openFileWork != nil {
+                return "File can’t be edited right now." // words: draft
+            }
+            return "Open a file first." // words: draft
+        case .project:
+            return app.supportsProjects ? "No project open." : "Update Hypergravity on your Mac." // words: draft
+        case .decisions, .rules:
+            return "Not connected yet." // words: draft
+        case .dictate:
+            guard let current else { return "Open a window first." } // words: draft
+            if let queue = current.decisionModel {
+                return queue.busy ? "Wait for the current decision to finish." : "Decisions aren’t ready yet." // words: draft
+            }
+            if current.place == .start {
+                if current.startVoice.state.attachedClip != nil { return "Remove the attached audio clip first." } // words: draft
+                return "Wait for the current action to finish." // words: draft
+            }
+            guard let session, let conversation else { return "Open a session first." } // words: draft
+            if session.isImportedPhone { return Copy.Speaking.importedPhoneNote }
+            if conversation.voice.state.attachedClip != nil { return "Remove the attached audio clip first." } // words: draft
+            return "Wait for the current action to finish." // words: draft
+        case .readAloud:
+            guard let current else { return "Open a window first." } // words: draft
+            if let queue = current.decisionModel {
+                return queue.busy ? "Wait for the current decision to finish." : "Decisions aren’t ready yet." // words: draft
+            }
+            if current.place == .start || session == nil {
+                return "Open a session first." // words: draft
+            }
+            return Copy.Speaking.nothingToRead
+        case .nextWaiting:
+            return "No sessions waiting for you." // words: draft
+        case .previousSession, .nextSession:
+            return "No other session to open." // words: draft
+        case .sidebar:
+            return "Not available in a single-session window." // words: draft
+        case .ownWindow:
+            return session == nil ? "Open a session first." : "Already in a separate window." // words: draft
+        case .pin:
+            return app.supportsOrganization ? "Open a session first." : "Update Hypergravity on your Mac." // words: draft
+        case .later:
+            if !app.supportsOrganization { return "Update Hypergravity on your Mac." } // words: draft
+            return session?.isArchived == true ? "Unarchive this session first." : "Open a session first." // words: draft
+        case .archive:
+            if !app.supportsOrganization { return "Update Hypergravity on your Mac." } // words: draft
+            return session == nil ? "Open a session first." : "Wait until this session stops." // words: draft
+        case .rename, .delete, .showInFinder, .openTerminal, .terminal, .preview, .changes, .files, .env, .plan:
+            return "Open a session first." // words: draft
+        case .checks:
+            return "No checks for this session." // words: draft
+        case .copyDiff:
+            return "No changes to copy." // words: draft
+        case .stop where current?.place == .rules && current?.rulesTab == .night:
+            return "No night shift running." // words: draft
+        case .stop:
+            return "Nothing is running." // words: draft
+        case .approve, .reject:
+            return "Nothing is waiting for approval." // words: draft
+        case .send, .steerNow:
+            return "Write a message first." // words: draft
+        case .newSession, .openFolder, .search, .listOrder, .thisMac, .pair, .keyboard:
+            return nil
+        }
+    }
+
+    private func canIgnoringOverlay(_ command: AppCommand) -> Bool {
         switch command {
         case .findFile, .findWords: return session != nil && app.files != nil
         case .goToLine, .save: return command.action.map { NSApplication.shared.target(forAction: $0) != nil } ?? false
@@ -137,7 +276,12 @@ extension Desk {
         case .openTerminal: if let session { Outside.openTerminal(in: session.workspacePath) }
         case .findFile: find(.files)
         case .findWords: find(.words)
-        case .goToLine, .save: if let action = command.action { NSApplication.shared.sendAction(action, to: nil, from: nil) }
+        case .goToLine, .save:
+            if let action = command.action, NSApplication.shared.target(forAction: action) != nil {
+                NSApplication.shared.sendAction(action, to: nil, from: nil)
+            } else if let work = openFileWork {
+                Self.performFileCommand(command, on: work)
+            }
         case .copyDiff:
             if let files = conversation?.changes?.files { Clipboard.copy(files.map(\.diff).joined(separator: "\n")) }
         case .stop where current?.place == .rules && current?.rulesTab == .night:

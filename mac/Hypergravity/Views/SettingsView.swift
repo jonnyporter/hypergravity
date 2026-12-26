@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum SettingsPage: String, CaseIterable, Identifiable {
     case general, models, agents, colors, connection, keyboard, trackers
@@ -1485,46 +1486,483 @@ private struct PairedPhoneRow: View {
 
 // MARK: - Keyboard
 
-/// Every key the app knows, from the same list as the menus.
+/// Every key the app knows, from the same list as the menus, with conditional rebinding.
 private struct KeyboardPage: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    @State private var filter = ""
+    @State private var editingCommand: AppCommand?
+    @State private var selectedContext: KeyContext = .everywhere
+    @State private var pendingCombo: KeyCombo?
+    @State private var pendingClash: (message: String, command: AppCommand, combo: KeyCombo?, context: KeyContext)?
+    @State private var editorProblem: String?
+    @State private var pageProblem: String?
+    @State private var isListening = false
+    @State private var monitor: Any?
+    @State private var showsResetConfirm = false
+
+    private var keymap: KeymapStore { KeymapStore.shared }
 
     var body: some View {
+        let groups = keymap.filteredCommands(query: filter)
+        let extras = filteredExtras
         PageScroll {
-            Grid(alignment: .topLeading, horizontalSpacing: 36, verticalSpacing: 28) {
-                GridRow {
-                    group(.sessions, extras: [
-                        (Copy.Screen.labelOpenSessionsTo, Copy.Screen.labelTo),
-                        (Copy.Screen.labelUndoLastListChange, "⌘Z"), // words: draft
-                    ])
-                    group(.message, extras: [(Copy.Screen.labelNewLine, "⌥Return")])
+            controls
+                .padding(.bottom, 12)
+            Text(verbatim: Copy.MovingIn.portableFile(PathWords.short(keymap.fileURL.path)))
+                .type(.macMonoSmall)
+                .foregroundStyle(HG.dim)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(keymap.fileURL.path)
+                .padding(.bottom, 14)
+
+            if let error = pageProblem ?? keymap.lastError {
+                ProblemLine(text: error) {
+                    if pageProblem != nil {
+                        pageProblem = nil
+                    } else {
+                        keymap.clearError()
+                    }
                 }
-                GridRow {
-                    group(.window)
-                    group(.more, extras: app.preferences.hasQuickQuestion ? [(Copy.Screen.labelQuickQuestion, app.preferences.quickQuestionKey.text)] : [])
+                .padding(.bottom, 14)
+            }
+
+            if groups.isEmpty && extras.isEmpty {
+                Text(Copy.MovingIn.noMatchingCommands)
+                    .type(.macRow)
+                    .foregroundStyle(HG.muted)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay(alignment: .top) { Rule() }
+                Rule()
+            } else {
+                ForEach(groups, id: \.group.id) { entry in
+                    commandGroup(entry.group, commands: entry.commands)
+                        .padding(.top, entry.group == groups.first?.group ? 4 : 22)
+                }
+                if !extras.isEmpty {
+                    extrasGroup(extras)
+                        .padding(.top, groups.isEmpty ? 4 : 22)
+                }
+                Rule()
+            }
+        }
+        .onDisappear { stopListening() }
+        .confirmationDialog(
+            Copy.MovingIn.resetConfirmTitle,
+            isPresented: $showsResetConfirm,
+            titleVisibility: .visible
+        ) {
+            Button(Copy.MovingIn.resetShortcut, role: .destructive) {
+                stopListening()
+                editingCommand = nil
+                pendingClash = nil
+                editorProblem = nil
+                pageProblem = nil
+                _ = keymap.resetAll()
+            }
+            Button(Copy.MovingIn.cancel, role: .cancel) {}
+        } message: {
+            Text(Copy.MovingIn.resetConfirmNote)
+        }
+    }
+
+    private var controls: some View {
+        let field = TextField("", text: $filter, prompt: Text(Copy.MovingIn.filterCommands).foregroundStyle(HG.dim))
+            .textFieldStyle(.plain)
+            .type(.macRow)
+            .foregroundStyle(HG.ink)
+            .autocorrectionDisabled()
+            .padding(.horizontal, 12)
+            .frame(minHeight: 34)
+            .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(HG.dim, lineWidth: 1) }
+            .accessibilityLabel(Copy.MovingIn.filterCommands)
+
+        return Group {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 10) {
+                    field
+                    actionButtons
+                }
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .center, spacing: 12) {
+                        field
+                        actionButtons
+                    }
+                    VStack(alignment: .leading, spacing: 10) {
+                        field
+                        actionButtons
+                    }
                 }
             }
         }
     }
 
-    private func group(_ group: AppCommand.Group, extras: [(String, String)] = []) -> some View {
+    private var actionButtons: some View {
+        FlowRow(spacing: 10, lineSpacing: 6) {
+            Button(Copy.MovingIn.resetAllShortcuts) {
+                stopListening()
+                showsResetConfirm = true
+            }
+            .buttonStyle(.macQuiet(HG.muted, .macRow))
+            .disabled(keymap.overrides.isEmpty)
+            Button(Copy.MovingIn.exportShortcuts) { exportKeymap() }
+                .buttonStyle(.macPill(isFilled: false, height: 28))
+            Button(Copy.MovingIn.importShortcuts) { importKeymap() }
+                .buttonStyle(.macPill(isFilled: false, height: 28))
+        }
+    }
+
+    private func commandGroup(_ group: AppCommand.Group, commands: [AppCommand]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             MacLabel(group.title).padding(.bottom, 6)
-            ForEach(group.commands) { row($0.explanation, $0.keys) }
-            ForEach(Array(extras.enumerated()), id: \.offset) { _, extra in
-                row(extra.0, extra.1)
+            ForEach(commands) { command in
+                commandRow(command)
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
-    private func row(_ title: String, _ keys: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(title).type(.macNote).foregroundStyle(HG.ink).frame(maxWidth: .infinity, alignment: .leading)
-            Text(keys).type(.macNote).foregroundStyle(HG.muted).fixedSize()
+    private var filteredExtras: [(title: String, keys: String)] {
+        var all: [(title: String, keys: String)] = [
+            (Copy.Screen.labelOpenSessionsTo, Copy.Screen.labelTo),
+            (Copy.Screen.labelUndoLastListChange, "⌘Z"), // words: draft
+            (Copy.Screen.labelNewLine, "⌥Return"),
+        ]
+        if app.preferences.hasQuickQuestion {
+            all.append((Copy.Screen.labelQuickQuestion, app.preferences.quickQuestionKey.text))
         }
-        .padding(.vertical, 6)
+        let words = filter.split(whereSeparator: \.isWhitespace)
+        guard !words.isEmpty else { return all }
+        return all.filter { extra in
+            let text = extra.title + " " + extra.keys
+            return words.allSatisfy { text.localizedStandardContains($0) }
+        }
+    }
+
+    private func extrasGroup(_ extras: [(title: String, keys: String)]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            MacLabel(Copy.MovingIn.fixedHeading)
+                .padding(.bottom, 6)
+            ForEach(Array(extras.enumerated()), id: \.offset) { _, extra in
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(extra.title)
+                        .type(.macNote)
+                        .foregroundStyle(HG.ink)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Text(verbatim: extra.keys)
+                        .type(.macMonoSmall)
+                        .foregroundStyle(HG.muted)
+                        .fixedSize()
+                }
+                .padding(.vertical, 7)
+                .overlay(alignment: .top) { Rule() }
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+
+    private func commandRow(_ command: AppCommand) -> some View {
+        let binding = keymap.binding(for: command)
+        let isCustom = keymap.isCustom(command)
+        let isEditing = editingCommand == command
+        let keyLabel = binding.displayText ?? Copy.MovingIn.unbound
+
+        return VStack(alignment: .leading, spacing: 8) {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 4) {
+                    MacRowText(title: command.title, note: command.explanation, isStrong: isCustom, noteLines: nil)
+                    rowBindingDetails(keyLabel: keyLabel, context: binding.when, isCustom: isCustom, isUnbound: binding.isUnbound)
+                    rowButtons(command: command, isCustom: isCustom, isEditing: isEditing)
+                }
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    MacRowText(title: command.title, note: command.explanation, isStrong: isCustom, noteLines: 2)
+                    rowBindingDetails(keyLabel: keyLabel, context: binding.when, isCustom: isCustom, isUnbound: binding.isUnbound)
+                    rowButtons(command: command, isCustom: isCustom, isEditing: isEditing)
+                }
+            }
+
+            if isEditing {
+                commandEditor(command, binding: binding)
+                    .padding(.bottom, 4)
+            }
+        }
+        .padding(.vertical, 8)
         .overlay(alignment: .top) { Rule() }
-        .accessibilityElement(children: .combine)
+    }
+
+    private func rowBindingDetails(keyLabel: String, context: KeyContext, isCustom: Bool, isUnbound: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(verbatim: keyLabel)
+                .type(.macMonoSmall)
+                .foregroundStyle(isUnbound ? HG.dim : (isCustom ? HG.ink : HG.muted))
+                .fixedSize()
+            Text(context.displayName)
+                .type(.macNote)
+                .foregroundStyle(HG.dim)
+                .fixedSize()
+        }
+    }
+
+    private func rowButtons(command: AppCommand, isCustom: Bool, isEditing: Bool) -> some View {
+        HStack(spacing: 10) {
+            Button(isEditing ? Copy.MovingIn.cancel : Copy.MovingIn.changeShortcut) {
+                if isEditing {
+                    closeEditor()
+                } else {
+                    openEditor(for: command)
+                }
+            }
+            .buttonStyle(.macQuiet(isEditing ? HG.muted : HG.accentText, .macNote))
+            .fixedSize()
+
+            if isCustom {
+                Button(Copy.MovingIn.resetShortcut) {
+                    stopListening()
+                    let original = keymap.defaultBinding(for: command)
+                    applyResult(
+                        keymap.reset(command),
+                        command: command,
+                        combo: original.combo,
+                        context: original.when,
+                        openOnClash: true
+                    )
+                }
+                .buttonStyle(.macQuiet(HG.muted, .macNote))
+                .fixedSize()
+            }
+        }
+    }
+
+    private func commandEditor(_ command: AppCommand, binding: KeyBinding) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            MacLabel(Copy.MovingIn.contextLabel)
+            FlowRow(spacing: 14, lineSpacing: 6) {
+                ForEach(KeyContext.allCases, id: \.self) { context in
+                    Button {
+                        selectContext(context)
+                    } label: {
+                        HStack(spacing: 6) {
+                            ChoiceMark(isOn: selectedContext == context, size: 12)
+                            Text(context.displayName)
+                                .type(selectedContext == context ? .macRowStrong : .macNote)
+                                .foregroundStyle(selectedContext == context ? HG.ink : HG.muted)
+                        }
+                    }
+                    .buttonStyle(.row)
+                    .accessibilityAddTraits(selectedContext == context ? [.isButton, .isSelected] : .isButton)
+                }
+            }
+
+            FlowRow(spacing: 10, lineSpacing: 6) {
+                Button(isListening ? Copy.MovingIn.pressShortcut : (binding.displayText ?? Copy.MovingIn.pressShortcut)) {
+                    if isListening {
+                        stopListening()
+                    } else {
+                        startListening(for: command)
+                    }
+                }
+                .buttonStyle(.macPill(isFilled: false, height: 28))
+                .accessibilityLabel(command.title)
+                .accessibilityValue(isListening ? Copy.MovingIn.pressShortcut : (binding.displayText ?? Copy.MovingIn.unbound))
+
+                if selectedContext != binding.when, let combo = binding.combo {
+                    Button(Copy.MovingIn.save) {
+                        stopListening()
+                        applyResult(
+                            keymap.attemptRebind(command, to: combo, in: selectedContext, replaceConflicts: false),
+                            command: command,
+                            combo: combo,
+                            context: selectedContext,
+                            openOnClash: true
+                        )
+                    }
+                    .buttonStyle(.macPill(isFilled: false, height: 28))
+                }
+
+                Button(Copy.MovingIn.clearShortcut) {
+                    stopListening()
+                    applyResult(
+                        keymap.attemptRebind(command, to: nil, in: selectedContext, replaceConflicts: false),
+                        command: command,
+                        combo: nil,
+                        context: selectedContext,
+                        openOnClash: false
+                    )
+                }
+                .buttonStyle(.macQuiet(HG.muted, .macNote))
+            }
+
+            if let clash = pendingClash, clash.command == command {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(clash.message)
+                        .type(.macNote)
+                        .foregroundStyle(HG.bad)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 12) {
+                        Button(Copy.MovingIn.replace) {
+                            applyResult(
+                                keymap.attemptRebind(command, to: clash.combo, in: clash.context, replaceConflicts: true),
+                                command: command,
+                                combo: clash.combo,
+                                context: clash.context,
+                                openOnClash: false
+                            )
+                        }
+                        .buttonStyle(.macPill(isFilled: false, height: 28))
+                        Button(Copy.MovingIn.cancel) {
+                            pendingClash = nil
+                            pendingCombo = nil
+                            selectedContext = keymap.binding(for: command).when
+                        }
+                        .buttonStyle(.macQuiet(HG.muted, .macNote))
+                    }
+                }
+            } else if let editorProblem {
+                ProblemLine(text: editorProblem) { self.editorProblem = nil }
+            }
+        }
+        .padding(.top, 8)
+        .padding(.leading, 12)
+        .overlay(alignment: .top) { Rule().padding(.leading, 12) }
+    }
+
+    private func openEditor(for command: AppCommand) {
+        stopListening()
+        editingCommand = command
+        selectedContext = keymap.binding(for: command).when
+        pendingCombo = nil
+        pendingClash = nil
+        editorProblem = nil
+        pageProblem = nil
+    }
+
+    private func closeEditor() {
+        stopListening()
+        editingCommand = nil
+        pendingCombo = nil
+        pendingClash = nil
+        editorProblem = nil
+    }
+
+    private func selectContext(_ context: KeyContext) {
+        // Keep context edits as draft state until the user records a shortcut or clicks Save.
+        selectedContext = context
+        pendingCombo = nil
+        pendingClash = nil
+        editorProblem = nil
+    }
+
+    private func startListening(for command: AppCommand) {
+        stopListening()
+        editorProblem = nil
+        pendingClash = nil
+        isListening = true
+        keymap.isRecordingShortcut = true
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard let combo = KeymapStore.keyCombo(from: event) else { return nil }
+            MainActor.assumeIsolated {
+                if combo.key == "escape" {
+                    stopListening()
+                    return
+                }
+                pendingCombo = combo
+                let result = keymap.attemptRebind(command, to: combo, in: selectedContext, replaceConflicts: false)
+                stopListening()
+                applyResult(result, command: command, combo: combo, context: selectedContext, openOnClash: true)
+            }
+            return nil
+        }
+    }
+
+    private func stopListening() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+        }
+        monitor = nil
+        isListening = false
+        keymap.isRecordingShortcut = false
+    }
+
+    private func applyResult(
+        _ result: KeymapStore.RebindResult,
+        command: AppCommand,
+        combo: KeyCombo?,
+        context: KeyContext,
+        openOnClash: Bool,
+        keepOpen: Bool = false
+    ) {
+        switch result {
+        case .applied:
+            pendingClash = nil
+            pendingCombo = nil
+            editorProblem = nil
+            pageProblem = nil
+            if !keepOpen {
+                closeEditor()
+            }
+        case let .clash(issues, _):
+            stopListening()
+            if openOnClash {
+                editingCommand = command
+                selectedContext = context
+                pendingCombo = combo
+            }
+            editorProblem = nil
+            pendingClash = (keymap.clashMessage(for: issues), command, combo, context)
+        case let .rejected(issue):
+            pendingClash = nil
+            pendingCombo = nil
+            editorProblem = keymap.issueMessage(for: issue)
+        case let .saveFailed(message):
+            pendingClash = nil
+            pendingCombo = nil
+            editorProblem = message
+        }
+    }
+
+    private func exportKeymap() {
+        stopListening()
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "keybindings.json"
+        panel.begin { response in
+            let url = response == .OK ? panel.url : nil
+            guard let url else { return }
+            MainActor.assumeIsolated {
+                do {
+                    try keymap.exportTo(url: url)
+                    pageProblem = nil
+                } catch {
+                    pageProblem = Copy.MovingIn.keybindingsSaveFailed
+                }
+            }
+        }
+    }
+
+    private func importKeymap() {
+        stopListening()
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.begin { response in
+            let url = response == .OK ? panel.url : nil
+            guard let url else { return }
+            MainActor.assumeIsolated {
+                switch keymap.importFrom(url: url) {
+                case .imported:
+                    closeEditor()
+                    pageProblem = nil
+                case let .rejected(message):
+                    pageProblem = message
+                }
+            }
+        }
     }
 }

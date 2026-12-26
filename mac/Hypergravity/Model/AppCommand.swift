@@ -182,6 +182,26 @@ enum AppCommand: String, CaseIterable, Identifiable {
         }
     }
 
+    var defaultContext: KeyContext {
+        switch self {
+        case .send: return .composer
+        default: return .everywhere
+        }
+    }
+
+    var defaultKeyBinding: KeyBinding {
+        KeyBinding(
+            command: rawValue,
+            key: Self.normalizedKey(for: shortcut.key),
+            modifiers: Self.keyModifiers(from: shortcut.modifiers),
+            when: defaultContext
+        )
+    }
+
+    static var defaultBindings: [KeyBinding] {
+        allCases.map(\.defaultKeyBinding)
+    }
+
     var keys: String { Self.text(shortcut) }
 
     /// Actions armed without a fixed global shortcut (per `docs/plan/terminal.md` section 4).
@@ -211,6 +231,36 @@ enum AppCommand: String, CaseIterable, Identifiable {
             explanation: Copy.Agreed.opensDetails,
             keys: agreedKeys
         )
+    }
+
+    static func normalizedKey(for key: KeyEquivalent) -> String {
+        switch key {
+        case .return: return "return"
+        case .delete: return "delete"
+        case .upArrow: return "up"
+        case .downArrow: return "down"
+        case .leftArrow: return "left"
+        case .rightArrow: return "right"
+        case .escape: return "escape"
+        case .tab: return "tab"
+        case .space: return "space"
+        default:
+            let raw = String(key.character)
+            return KeyCombo.normalizeKey(raw) ?? raw.lowercased()
+        }
+    }
+
+    static func keyModifiers(from modifiers: EventModifiers) -> [KeyModifier] {
+        var result: [KeyModifier] = []
+        if modifiers.contains(.command) { result.append(.command) }
+        if modifiers.contains(.option) { result.append(.option) }
+        if modifiers.contains(.control) { result.append(.control) }
+        if modifiers.contains(.shift) { result.append(.shift) }
+        return KeyModifier.canonical(result)
+    }
+
+    static func text(_ binding: KeyBinding) -> String {
+        binding.displayText ?? ""
     }
 
     static func text(_ shortcut: KeyboardShortcut) -> String {
