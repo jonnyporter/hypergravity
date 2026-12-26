@@ -3018,3 +3018,29 @@ def multi_readonly_row(repo_name: str) -> Part:
 # words: draft
 def multi_overflow_row(unchanged_count: int) -> Part:
     return f"{unchanged_count:,} unchanged, show all"
+
+# ------------------------------------------------------------- speaking
+
+# words: draft
+DECISION_REVIEW: Button = "Review"
+
+# words: draft
+DECISION_MUST_READ_AT_STAKE: Sentence = "At stake. Open to review before allowing."
+
+# words: draft
+DECISION_MUST_READ_DIFF: Sentence = "Open the full changes before allowing."
+
+# words: draft
+DECISION_MUST_READ_SECRET: Sentence = "Enter hidden values in the private .env prompt."
+
+# words: draft
+DECISION_MUST_READ_LOST: Sentence = "Inspect the missing lines in main before deciding."
+
+# words: draft
+DECISION_MUST_READ_QUESTION_MISSING: Sentence = "Open this session to view the updated question."
+
+# words: draft
+DECISION_SANDBOX_NOTE: Sentence = "Can only write inside this folder and build caches."
+
+# words: draft
+DECISION_UNSANDBOXED_NOTE: Sentence = "Can write anywhere on your Mac."

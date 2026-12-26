@@ -107,6 +107,7 @@ from .rights import (
     token_matches,
 )
 from .search import SearchIndex, register_search_routes
+from .speaking_api import register_speaking_routes
 from .tools import (
     BinaryFileError,
     FileTooLargeError,
@@ -891,6 +892,7 @@ def create_app(
     register_local_routes(app, require_auth)
     register_overview_routes(app, require_auth)
     register_search_routes(app, require_auth)
+    register_speaking_routes(app, require_auth)
     register_git_routes(app, require_auth)
     register_agent_routes(app, require_auth, require_this_mac)
     register_worker_routes(app, require_auth, require_this_mac)
