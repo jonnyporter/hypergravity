@@ -28,8 +28,8 @@ struct PillButtonStyle: ButtonStyle {
                 .type(style.height <= 44 && !style.fillsWidth ? .smallStrong : .button)
                 .multilineTextAlignment(.center)
                 // A short word must not break in the middle when the text is set large.
-                .lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
-                .minimumScaleFactor(0.7)
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                .minimumScaleFactor(typeSize.isAccessibilitySize ? 1 : 0.7)
                 .foregroundStyle(words)
                 .padding(.horizontal, style.fillsWidth ? 12 : 16)
                 .padding(.vertical, 6)
@@ -85,12 +85,22 @@ struct QuietButtonStyle: ButtonStyle {
         let style: QuietButtonStyle
         let configuration: Configuration
         @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.accessibilityShowBorders) private var showBorders
+        @Environment(\.colorSchemeContrast) private var contrast
 
         var body: some View {
             configuration.label
                 .type(style.style)
                 .foregroundStyle(style.color)
                 .frame(minWidth: 44, minHeight: 44, alignment: style.alignment)
+                .overlay {
+                    if showBorders {
+                        RoundedRectangle(cornerRadius: 8)
+                            .strokeBorder(style.color, lineWidth: contrast == .increased ? 2 : 1)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
                 .contentShape(Rectangle())
                 .opacity(isEnabled ? (configuration.isPressed ? 0.5 : 1) : 0.4)
         }

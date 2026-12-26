@@ -15,6 +15,8 @@ struct ScanScreen: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.verticalSizeClass) private var heightClass
     @Environment(\.bottomSpace) private var bottomSpace
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
 
     @State private var cameraPermissionDenied = Self.isCameraDenied
     @State private var cameraUnavailable = false
@@ -267,7 +269,8 @@ struct ScanScreen: View {
                     path.addEllipse(in: hole)
                 }
                 // Dark enough to read the words over a bright screen.
-                cutout.fill(Color.black.opacity(0.68), style: FillStyle(eoFill: true))
+                let opaque = reduceTransparency || contrast == .increased
+                cutout.fill(Color.black.opacity(opaque ? 1 : 0.68), style: FillStyle(eoFill: true))
             }
             .ignoresSafeArea()
             .allowsHitTesting(false)

@@ -63,3 +63,15 @@ def test_picture_buttons_have_spoken_labels() -> None:
             for line in _missing(path.read_text()):
                 failures.append(f"{path.relative_to(ROOT)}:{line}")
     assert not failures, "\n".join(failures)
+
+
+def test_phone_settings_reach_custom_controls() -> None:
+    buttons = (ROOT / "shared/Design/Buttons.swift").read_text()
+    segments = (ROOT / "shared/Design/Rows.swift").read_text().split("struct SegmentRow", 1)[1].split("\n}", 1)[0]
+    for control in (buttons, segments):
+        assert "accessibilityShowBorders" in control
+        assert "colorSchemeContrast" in control
+        assert ".lineLimit(typeSize.isAccessibilitySize ? nil" in control
+    scanner = (ROOT / "ios/Hypergravity/Views/ScanScreen.swift").read_text()
+    assert "accessibilityReduceTransparency" in scanner
+    assert "opaque ? 1 : " in scanner

@@ -132,6 +132,8 @@ struct SegmentRow<Value: Hashable>: View {
     let title: (Value) -> String
 
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityShowBorders) private var showBorders
 
     var body: some View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(SegmentLayout())
@@ -141,13 +143,21 @@ struct SegmentRow<Value: Hashable>: View {
                 Button { selection = option } label: {
                     Text(title(option))
                         .type(isMono ? .mono : .label)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                        .minimumScaleFactor(typeSize.isAccessibilitySize ? 1 : 0.75)
                         .foregroundStyle(isOn ? HG.ink : HG.muted)
                         .padding(.horizontal, 5)
                         .frame(maxWidth: .infinity, minHeight: minHeight)
                         .background {
                             if isOn { RoundedRectangle(cornerRadius: 10).fill(HG.accentSoft) }
+                        }
+                        .overlay {
+                            if showBorders || contrast == .increased {
+                                RoundedRectangle(cornerRadius: 10)
+                                    .strokeBorder(isOn ? HG.ink : HG.muted, lineWidth: isOn ? 2 : 1)
+                                    .allowsHitTesting(false)
+                                    .accessibilityHidden(true)
+                            }
                         }
                         .contentShape(Rectangle())
                 }

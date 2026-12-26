@@ -1353,6 +1353,7 @@ private extension View {
 }
 
 private struct LaterRow: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let session: SessionSummary
     let onOpen: () -> Void
     let onBringBack: () -> Void
@@ -1374,7 +1375,7 @@ private struct LaterRow: View {
                         Text(session.title)
                             .type(.rowStrong)
                             .foregroundStyle(HG.ink)
-                            .lineLimit(2)
+                            .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                         Text(wakeText)
                             .type(.label)
                             .foregroundStyle(HG.muted)
@@ -1394,7 +1395,14 @@ private struct LaterRow: View {
     }
 }
 
+private func sessionHeading(_ size: DynamicTypeSize) -> AnyLayout {
+    size.isAccessibilitySize
+        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+        : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+}
+
 private struct ArchivedRow: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let session: SessionSummary
     let onOpen: () -> Void
     let onUnarchive: () -> Void
@@ -1407,17 +1415,18 @@ private struct ArchivedRow: View {
                     StatusMark(kind: session.mark, size: 14)
                         .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1.5 }
                     VStack(alignment: .leading, spacing: 2) {
-                        HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        let heading = sessionHeading(typeSize)
+                        heading {
                             Text(session.title)
                                 .type(.rowStrong)
                                 .foregroundStyle(HG.ink)
-                                .lineLimit(2)
+                                .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             Text(TimestampFormatter.short(session.updatedAt))
                                 .type(.monoSmall)
                                 .foregroundStyle(HG.dim)
                         }
-                        SessionReason(line: line, code: .monoSmall, lines: 1)
+                        SessionReason(line: line, code: .monoSmall, lines: typeSize.isAccessibilitySize ? nil : 1)
                             .type(.label)
                     }
                     .multilineTextAlignment(.leading)
@@ -1617,7 +1626,8 @@ private struct SessionRow: View {
                     StatusMark(kind: session.mark, size: 14)
                         .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1.5 }
                     VStack(alignment: .leading, spacing: 2) {
-                        HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        let heading = sessionHeading(typeSize)
+                        heading {
                             Text(session.title)
                                 .type(.rowStrong)
                                 .foregroundStyle(HG.ink)
