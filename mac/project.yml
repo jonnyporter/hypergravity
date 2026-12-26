@@ -57,6 +57,11 @@ targets:
         NSNetworkVolumesUsageDescription: "Hypergravity accesses a network drive to work on projects and find or load models stored there."
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+        # Links that open a project from Finder or another app.
+        CFBundleURLTypes:
+          - CFBundleURLName: "$(PRODUCT_BUNDLE_IDENTIFIER).project"
+            CFBundleURLSchemes:
+              - hypergravity
         # Lets a folder be dropped on the Dock icon.
         CFBundleDocumentTypes:
           - CFBundleTypeName: Folder
