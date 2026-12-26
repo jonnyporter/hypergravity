@@ -1895,10 +1895,7 @@ class WorkLander:
         if record is not None and record.agreed is not None and record.agreed.goal.strip():
             raw_goal = record.agreed.goal.strip()
         else:
-            for msg in await self._agent.db.list_messages(source_id):
-                if msg.role == "user" and msg.asked is None and msg.content.strip():
-                    raw_goal = msg.content.strip()
-                    break
+            raw_goal = await self._agent.db.first_user_text(source_id, typed_only=True)
         if not raw_goal:
             raw_goal = session.title
         if not raw_goal:

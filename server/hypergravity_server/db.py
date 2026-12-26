@@ -1426,6 +1426,15 @@ class Database:
                             f"ALTER TABLE sessions ADD COLUMN {col_name} {col_def}"
                         )
 
+                # Scanning backwards also gives the newest row first for equal timestamps.
+                await conn.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_sessions_recent ON sessions(updated_at) "
+                    "WHERE deleted_at IS NULL AND archived_at IS NULL"
+                )
+                await conn.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_sessions_archive ON sessions(archived_at, updated_at) "
+                    "WHERE deleted_at IS NULL AND archived_at IS NOT NULL"
+                )
                 async with conn.execute("PRAGMA table_info(messages)") as cur:
                     msg_cols = {row[1] for row in await cur.fetchall()}
                 for col_name, col_def in _MESSAGE_MIGRATIONS:
@@ -3134,6 +3143,19 @@ class Database:
             ) as cur:
                 row = await cur.fetchone()
         return _catalog(row[0]) if row else None
+
+    async def first_user_text(self, session_id: str, *, typed_only: bool = False) -> str:
+        """Read the task without decoding the rest of the conversation."""
+        sql = "SELECT content FROM messages WHERE session_id = ? AND role = 'user'"
+        if typed_only:
+            sql += " AND asked_json IS NULL"
+        async with self._connect() as conn:
+            await self._configure_conn(conn)
+            async with conn.execute(sql + " ORDER BY seq, rowid", (session_id,)) as cur:
+                while row := await cur.fetchone():
+                    if text := row[0].strip():
+                        return text
+        return ""
 
     async def list_messages(self, session_id: str) -> list[ChatMessage]:
         async with self._connect(isolation_level=None) as conn:

@@ -688,11 +688,7 @@ class WorkChecker:
     async def _guard_task(self, session_id: str, record: WorkRecord) -> str:
         if record.agreed is not None and record.agreed.goal.strip():
             return record.agreed.goal.strip()
-        messages = await self._agent.db.list_messages(session_id)
-        for msg in messages:
-            if msg.role == "user" and msg.content.strip():
-                return msg.content.strip()
-        return ""
+        return await self._agent.db.first_user_text(session_id)
 
     async def _record_failures(self, session: SessionSummary, facts: Facts, checking: Checking) -> None:
         from .work_agreed import AgreedMissing
