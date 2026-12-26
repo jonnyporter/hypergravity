@@ -36,7 +36,7 @@ class Board:
         pass
 
 
-@pytest.mark.parametrize("decision", ["reject", "approve", "stop", "replace"])
+@pytest.mark.parametrize("decision", ["reject", "approve", "stop", "replace", "cancel"])
 async def test_app_call(tmp_path: Path, decision: str) -> None:
     app = _make_app(tmp_path)
     transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 50000))
@@ -65,6 +65,16 @@ async def test_app_call(tmp_path: Path, decision: str) -> None:
             assert (await mac.post(path, json=body)).status_code == 403
         await app.state.db.update_session(sid, agent_mode="agent")
         assert not await app.state.db.list_messages(sid)
+        events: list[dict[str, Any]] = []
+        broadcaster = app.state.agent.broadcaster
+        previous = broadcaster.on_event
+
+        def heard(session: str, event: dict[str, Any]) -> None:
+            previous(session, event)
+            if session == sid:
+                events.append(event)
+
+        broadcaster.on_event = heard
         task = asyncio.create_task(mac.post(path, json=body))
         while not (pending := await app.state.db.list_pending_approvals(sid)):
             if task.done():
@@ -72,9 +82,17 @@ async def test_app_call(tmp_path: Path, decision: str) -> None:
             await asyncio.sleep(0.01)
         assert len(pending) == 1 and not board.calls
         assert (await mac.post(path, json=body)).status_code == 403
-        if decision == "stop":
-            await app.state.agent.stop(sid)
-            assert (await task).status_code == 403
+        if decision in ("stop", "cancel"):
+            while not any(e["type"] == "approval_required" for e in events):
+                await asyncio.sleep(0.01)
+            if decision == "stop":
+                await app.state.agent.stop(sid)
+                assert (await task).status_code == 403
+            else:
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+            assert [e["approval_id"] for e in events if e["type"] == "approval_cancelled"] == [pending[0].id]
             assert not await app.state.db.list_pending_approvals(sid)
             assert not board.calls and not app.state.agent.is_running(sid)
             assert (await app.state.db.list_messages(sid))[-1].tool_calls[0].status == "rejected"

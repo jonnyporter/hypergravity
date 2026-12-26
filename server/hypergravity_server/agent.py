@@ -21,6 +21,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
+import anyio
 import httpx
 from fastapi import WebSocket
 from pydantic import BaseModel, ValidationError
@@ -701,8 +702,8 @@ class ApprovalManager:
             return True
         return False
 
-    def cleanup(self, approval_id: str) -> None:
-        self._waiters.pop(approval_id, None)
+    def cleanup(self, approval_id: str) -> bool:
+        return self._waiters.pop(approval_id, None) is not None
 
     def cancel_for_session(self, session_id: str) -> list[str]:
         cancelled: list[str] = []
@@ -5756,11 +5757,20 @@ class AgentRunner:
             rt.active_state = "running_tool"
             rt.active_started_at = utc_now()
         try:
-            await task
+            await asyncio.shield(task)
             return call
         except asyncio.CancelledError:
             current = asyncio.current_task()
             if current is not None and current.cancelling():
+                if not task.done() and not task.cancelling():
+                    task.cancel()
+                # HTTP cancellation repeats at every await. Let the approval
+                # and the tool record finish closing before reporting idle.
+                with anyio.CancelScope(shield=True):
+                    try:
+                        await task
+                    except asyncio.CancelledError:
+                        pass
                 raise
             # Stop cancelled the step while the caller is still waiting.
             raise _ToolCallBlocked(blocked) from None
@@ -6164,7 +6174,12 @@ class AgentRunner:
                             )
                             decision = await fut
                 except BaseException:
-                    await self.db.cancel_approval(approval.id)
+                    # Stop takes the waiter and sends its own cancellation. A
+                    # request deadline can also end the wait without Stop.
+                    if await self.db.cancel_approval(approval.id) and self.approvals.cleanup(approval.id):
+                        await self.broadcaster.broadcast(
+                            session_id, {"type": "approval_cancelled", "approval_id": approval.id}
+                        )
                     raise
                 finally:
                     if (
