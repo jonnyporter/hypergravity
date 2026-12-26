@@ -34,8 +34,10 @@ enum ConnectionIssue: Equatable, Sendable {
     case macUnreachable(macName: String, hasRemoteRoute: Bool, hasWormhole: Bool, onLocalNetwork: Bool)
     /// Something answered, but it is not the paired Mac.
     case identityMismatch(macName: String)
-    /// The Mac answered and refused the token.
+    /// The Mac answered and does not know this phone.
     case unauthorized(macName: String)
+    /// Nothing answered at home, and the relay says why it does not work there.
+    case relay(RelayProblem, macName: String)
 
     init?(error: Error, network: NetworkSnapshot?, config: ConnectionConfig?) {
         guard let apiError = error as? APIError else { return nil }
@@ -45,6 +47,10 @@ enum ConnectionIssue: Equatable, Sendable {
             self = .unauthorized(macName: macName)
         case .untrustedServer:
             self = .identityMismatch(macName: macName)
+        case .relay(.replyTooLarge):
+            return nil  // The Mac is there. Only this one answer did not fit.
+        case let .relay(problem):
+            self = .relay(problem, macName: macName)
         case .networkError:
             let hasTailscale = config?.normalizedTailscaleURL != nil
             let hasWormhole = config?.hasValidWormhole == true
@@ -71,7 +77,7 @@ enum ConnectionIssue: Equatable, Sendable {
         switch self {
         case .offline: return "This device is offline"
         case let .needsLocalNetwork(macName): return "Can’t reach your \(MacWords.kind(macName)) from here"
-        case let .macUnreachable(macName, _, _, _): return "Can’t reach your \(MacWords.kind(macName))"
+        case let .macUnreachable(macName, _, _, _), let .relay(_, macName): return "Can’t reach your \(MacWords.kind(macName))"
         case let .identityMismatch(macName): return "Can’t verify your \(MacWords.kind(macName))"
         case .unauthorized: return "Pairing no longer valid"
         }
@@ -87,9 +93,12 @@ enum ConnectionIssue: Equatable, Sendable {
             let why = !onLocalNetwork || hasRemoteRoute
                 ? "Your Mac may be asleep, or Hypergravity isn’t open."
                 : "Your Mac may be asleep or off Wi-Fi, or Hypergravity isn’t open."
-            // Nobody listens on the Mac then, so the phone can't start it. Nor does it know whether
-            // the switch is on already.
-            return why + " If it doesn’t open after a restart, turn on “\(MacWords.opensAtStart)” in Hypergravity on your Mac."
+            return why + Self.opensByItself
+        case let .relay(problem, _):
+            let words = APIError.relay(problem).localizedDescription
+            return problem == .macNotThere
+                ? words + " Your Mac may be asleep, or Hypergravity isn’t open." + Self.opensByItself
+                : words
         case .identityMismatch:
             return "Another computer answered at the saved address, so your key wasn’t sent. If you set up Hypergravity on your Mac again, pair again."
         case .unauthorized:
@@ -97,11 +106,16 @@ enum ConnectionIssue: Equatable, Sendable {
         }
     }
 
+    /// Nobody listens on the Mac while Hypergravity is closed, so the phone can't start it. Nor does it
+    /// know whether the switch is on already.
+    private static let opensByItself =
+        " If it doesn’t open after a restart, turn on “\(MacWords.opensAtStart)” in Hypergravity on your Mac."
+
     /// Whether opening the pairing screen could fix this. Otherwise, trying again might.
     var isFixedByPairing: Bool {
         switch self {
-        case .needsLocalNetwork, .identityMismatch, .unauthorized: return true
-        case .offline, .macUnreachable: return false
+        case .needsLocalNetwork, .identityMismatch, .unauthorized, .relay(.keyRefused, _): return true
+        case .offline, .macUnreachable, .relay: return false
         }
     }
 

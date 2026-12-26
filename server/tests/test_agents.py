@@ -403,8 +403,9 @@ async def test_the_bridge_lets_nobody_else_in() -> None:
 
     bridge = PermissionBridge(yes)
     await bridge.start()
-    url = bridge.config["mcpServers"]["hypergravity"]["url"]
-    port, path = url.removeprefix("http://127.0.0.1:").split("/", 1)
+    server = bridge.config["mcpServers"]["hypergravity"]
+    port, path = server["url"].removeprefix("http://127.0.0.1:").split("/", 1)
+    authorization = f"Authorization: {server['headers']['Authorization']}\r\n"
 
     async def status(line: str, more: str = "", body: bytes = b"") -> str:
         reader, writer = await asyncio.open_connection("127.0.0.1", int(port))
@@ -415,10 +416,14 @@ async def test_the_bridge_lets_nobody_else_in() -> None:
 
     call = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}).encode()
     try:
+        assert path == "mcp" and port.isdecimal()
         assert "404" in (await status("POST /guess", body=call)).splitlines()[0]
         assert "403" in (await status(f"POST /{path}", "Origin: https://x\r\n", call)).splitlines()[0]
         assert "405" in (await status(f"GET /{path}")).splitlines()[0]
-        assert '"result": {}' in await status(f"POST /{path}", body=call)
+        assert "401" in (await status("POST /mcp", body=call)).splitlines()[0]
+        assert "401" in (await status("POST /mcp", "Authorization: Bearer wrong\r\n", call)).splitlines()[0]
+        assert "403" in (await status("POST /mcp", authorization + "Origin: https://x\r\n", call)).splitlines()[0]
+        assert '"result": {}' in await status("POST /mcp", authorization, call)
     finally:
         await bridge.close()
 

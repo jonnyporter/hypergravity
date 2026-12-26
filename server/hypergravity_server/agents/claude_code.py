@@ -60,7 +60,7 @@ class ClaudeCode:
 
     async def open(self) -> None:
         await self._bridge.start()
-        # Only its owner can read it, because the address in it is the key.
+        # Only its owner can read the bridge key.
         fd, self._config = tempfile.mkstemp(prefix=f"hypergravity-{os.getpid()}-", suffix=".json")
         with os.fdopen(fd, "w") as file:
             json.dump(self._bridge.config, file)

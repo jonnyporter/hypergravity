@@ -3,17 +3,21 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 import time
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi.testclient import TestClient
 from office import Desk, Office, client, desk, git, make_repo, needs_engine, office, own_surroundings, put  # noqa: F401
 
-from hypergravity_server import words
+from hypergravity_server import tools, words
 from hypergravity_server.models import Asked, SessionSummary, Work
-from hypergravity_server.work_checks import CheckProblem, WrittenCheck
+from hypergravity_server.projects import ChosenCheck
+from hypergravity_server.work import Checking
+from hypergravity_server.work_checks import CheckProblem, WorkChecker, WrittenCheck
 from hypergravity_server.work_steps import StepRefused
 
 
@@ -139,6 +143,26 @@ async def test_only_what_a_person_wants_runs_by_itself(office: Office) -> None:
         await office.keeper.checker.start(session, "nothing")
     with pytest.raises(CheckProblem, match=words.NO_SUCH_CHECK):
         await office.keeper.checker.choose(session, ["nothing"])
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="only macOS has this sandbox")
+async def test_checks_stop_if_the_key_cannot_be_protected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    key = tmp_path / "key.json"
+    key.write_text("secret")
+    monkeypatch.setenv("HYPERGRAVITY_CONFIG", str(key))
+    monkeypatch.setattr(tools, "_sandbox_probe_cache", False)
+    engine = Mock()
+    engine.ask = AsyncMock(return_value={"check": "one", "name": "Test", "state": "passed"})
+    checker = WorkChecker(Mock(), engine, Mock(), Mock())
+    session = SessionSummary(id="s", title="Test", workspace_path=str(tmp_path), model_id="m", created_at="", updated_at="")
+    check = ChosenCheck(id="one", name="echo private-text", command="echo private-text")
+    checking = Checking([check])
+    await checker._one(session, checking, check)
+    engine.ask.assert_not_awaited()
+    assert checking.ended[check.id].state == "blocked"
+    assert "private-text" not in caplog.text
 
 
 async def test_a_check_has_the_rules_of_the_session(office: Office, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811

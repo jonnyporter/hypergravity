@@ -32,6 +32,11 @@ final class AppState: ObservableObject {
     @Published var news: String?
     @Published var deepLinkBanner: String?
     @Published var pendingPairingProposal: ConnectionConfig?
+    /// The Mac this phone was paired with before version 3, until it is paired anew. The connection
+    /// at home was not encrypted then, so the code has to be scanned once.
+    @Published private(set) var macBefore: MacBefore?
+    /// It is there, and still runs a version from then. It has to be updated before its code is good.
+    @Published private(set) var isMacBeforeOld = false
     @Published private(set) var pairingGeneration: Int = 0
 
     private(set) var apiClient: APIClient?
@@ -54,9 +59,13 @@ final class AppState: ObservableObject {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         lastHeardAt = defaults.object(forKey: Key.lastHeard) as? Date
-        if let saved = ConnectionConfigStore.load(), saved.isConfigured {
-            self.connectionConfig = saved
-            self.apiClient = APIClient(config: saved)
+        if let saved = ConnectionConfigStore.load() {
+            if saved.isConfigured {
+                self.connectionConfig = saved
+                self.apiClient = APIClient(config: saved)
+            } else {
+                self.macBefore = MacBefore(name: saved.macName, address: saved.normalizedLANURL, token: saved.token)
+            }
         }
         pathMonitor.pathUpdateHandler = { [weak self] path in
             let snapshot = NetworkSnapshot(path)
@@ -72,6 +81,15 @@ final class AppState: ObservableObject {
     }
 
     // MARK: - Connectivity
+
+    /// For as long as somebody looks at the first screen. Once it has heard this phone, the Mac can
+    /// show its code by itself.
+    func callMacBefore() async {
+        while let mac = macBefore, !Task.isCancelled {
+            if let version = await mac.call() { isMacBeforeOld = version == .before }
+            try? await Task.sleep(for: .seconds(4))
+        }
+    }
 
     private func networkDidChange(to snapshot: NetworkSnapshot) {
         let previous = network
@@ -246,7 +264,9 @@ final class AppState: ObservableObject {
             return
         }
         guard let parsed = ConnectionConfig.parsePairingURI(url.absoluteString) else {
-            lastError = "This isn’t a pairing link. Copy it again from Hypergravity on your Mac."
+            lastError = ConnectionConfig.isFromOldMac(url.absoluteString)
+                ? "Update Hypergravity on your Mac, then scan its new code."  // words: draft
+                : "This isn’t a pairing link. Copy it again from Hypergravity on your Mac."
             return
         }
 
@@ -368,7 +388,7 @@ final class AppState: ObservableObject {
             try ConnectionConfigStore.save(updated)
             status = fetchedStatus
         } catch {
-            await client.disconnectWormhole()
+            await client.disconnect()
             throw error
         }
 
@@ -380,6 +400,7 @@ final class AppState: ObservableObject {
         let previousClient = self.apiClient
         self.apiClient = client
         self.connectionConfig = updated
+        self.macBefore = nil
         self.serverStatus = status
         self.models = []
         self.loadedContexts.reset()
@@ -391,8 +412,9 @@ final class AppState: ObservableObject {
         connectionSucceeded()
         self.lastError = nil
 
+        // The keys from before are over when new ones came with a new code.
         if let previousClient, previousClient !== client {
-            await previousClient.disconnectWormhole()
+            Task { [updated] in await previousClient.leave(for: updated) }
         }
 
         await refreshAll()
@@ -410,9 +432,10 @@ final class AppState: ObservableObject {
         ConnectionConfigStore.clear()
         apiClient = nil
         if let previousClient {
-            Task { await previousClient.disconnectWormhole() }
+            Task { await previousClient.leave() }
         }
         connectionConfig = nil
+        macBefore = nil
         serverStatus = nil
         models = []
         loadedContexts.reset()

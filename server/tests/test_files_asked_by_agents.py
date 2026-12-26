@@ -326,18 +326,19 @@ async def test_bridge_stays_secret_local_and_closes_with_run(
     await key_desk.runner.asked.answer(asked["id"], refused=True)
     assert await key_desk.done(session) == "completed"
 
-    [url] = key_desk.notes("mcp_url")
-    assert url.startswith("http://127.0.0.1:")
-    port_text, secret_path = url.removeprefix("http://127.0.0.1:").split("/", 1)
-    assert len(secret_path) >= 32
+    [url], [key] = key_desk.notes("mcp_url"), key_desk.notes("mcp_key")
+    assert url.startswith("http://127.0.0.1:") and url.endswith("/mcp")
+    port_text = url.removeprefix("http://127.0.0.1:").split("/", 1)[0]
+    secret = key.removeprefix("Bearer ")
+    assert len(secret) >= 32
     started = key_desk.notes("started")
     env_items = key_desk.notes("env_items")
     assert started and env_items
-    assert secret_path not in json.dumps(key_desk.seen.events)
-    assert secret_path not in json.dumps([m.model_dump() for m in await key_desk.messages(session)])
-    assert secret_path not in json.dumps(started)
-    assert secret_path not in json.dumps(env_items)
-    assert secret_path not in caplog.text
+    assert secret not in json.dumps(key_desk.seen.events)
+    assert secret not in json.dumps([m.model_dump() for m in await key_desk.messages(session)])
+    assert secret not in json.dumps(started)
+    assert secret not in json.dumps(env_items)
+    assert secret not in caplog.text
 
     with pytest.raises(OSError):
         await asyncio.open_connection("127.0.0.1", int(port_text))
@@ -351,6 +352,7 @@ async def test_bridge_rejects_untrusted_requests_and_bad_arguments() -> None:
     await bridge.start()
     port_text, path = bridge.url.removeprefix("http://127.0.0.1:").split("/", 1)
     port = int(port_text)
+    key = f"Authorization: {bridge.headers['Authorization']}\r\n"
 
     async def send(line: str, headers: str = "", body: bytes = b"") -> str:
         reader, writer = await asyncio.open_connection("127.0.0.1", port)
@@ -365,15 +367,17 @@ async def test_bridge_rejects_untrusted_requests_and_bad_arguments() -> None:
         assert "403" in (await send(f"POST /{path}", "Origin: https://evil.example\r\n", ping)).splitlines()[0]
         assert "403" in (await send(f"POST /{path}", "Host: evil.example\r\n", ping)).splitlines()[0]
         assert "405" in (await send(f"GET /{path}")).splitlines()[0]
+        assert "401" in (await send(f"POST /{path}", body=ping)).splitlines()[0]
+        assert "401" in (await send(f"POST /{path}", "Authorization: Bearer x\r\n", ping)).splitlines()[0]
 
         listed = json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}).encode()
-        list_reply = await send(f"POST /{path}", "Host: 127.0.0.1\r\n", listed)
+        list_reply = await send(f"POST /{path}", key + "Host: 127.0.0.1\r\n", listed)
         assert '"ask_for_key"' in list_reply and '"ask_person"' not in list_reply
 
         ask_person = json.dumps(
             {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "ask_person", "arguments": {}}}
         ).encode()
-        assert "-32601" in await send(f"POST /{path}", body=ask_person)
+        assert "-32601" in await send(f"POST /{path}", key, ask_person)
 
         bad_args = json.dumps(
             {
@@ -383,7 +387,7 @@ async def test_bridge_rejects_untrusted_requests_and_bad_arguments() -> None:
                 "params": {"name": KEY_TOOL_NAME, "arguments": {"name": "STRIPE_KEY", "why": [KEY]}},
             }
         ).encode()
-        bad_reply = await send(f"POST /{path}", body=bad_args)
+        bad_reply = await send(f"POST /{path}", key, bad_args)
         assert "-32602" in bad_reply and KEY not in bad_reply
     finally:
         await bridge.close()
@@ -416,7 +420,8 @@ async def test_bridge_close_stops_accepting_before_draining_open_calls() -> None
         }
     ).encode()
     reader, writer = await asyncio.open_connection("127.0.0.1", port)
-    writer.write(f"POST /{path} HTTP/1.1\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body)
+    key = f"Authorization: {bridge.headers['Authorization']}\r\n"
+    writer.write(f"POST /{path} HTTP/1.1\r\nContent-Length: {len(body)}\r\n{key}\r\n".encode() + body)
     await writer.drain()
     await started.wait()
 

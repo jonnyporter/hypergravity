@@ -29,6 +29,20 @@ struct PairScreen: View {
             .scrollClipDisabled()
         }
         .screen()
+        .task { await appState.callMacBefore() }
+    }
+
+    /// What the app is, or why a phone that was paired has to scan the code once more.
+    private var lead: String {
+        if appState.macBefore == nil {
+            return "Run agents and models on your Mac, where your projects and conversations live."
+        }
+        if appState.isMacBeforeOld {
+            // words: draft
+            return "The connection to your Mac is encrypted now. Update Hypergravity on your Mac, then scan its code once."
+        }
+        // words: draft
+        return "The connection to your Mac is encrypted now. Scan the code on your Mac once."
     }
 
     /// The ring's place on the board: its middle at a third of the screen.
@@ -58,7 +72,7 @@ struct PairScreen: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
                 .accessibilityAddTraits(.isHeader)
-            Text("Run agents and models on your Mac, where your projects and conversations live.")
+            Text(lead)
                 .type(.lead)
                 .foregroundStyle(HG.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -102,20 +116,18 @@ struct PairByCamera: View {
     }
 }
 
-/// Addresses and keys to type, for when there is no code to scan.
+/// Addresses to type, for when the Mac has moved or there is no code to scan.
 struct ManualScreen: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var pairing: PairingModel
-    @State private var showsKey = false
-    @State private var showsAwayKey = false
     @State private var showsRelay = false
     @FocusState private var focus: Field?
 
-    private enum Field { case address, key, awayKey, relay, room }
+    private enum Field { case address, relay, room }
 
     var body: some View {
         VStack(spacing: 0) {
-            ScreenHead(title: appState.isPaired ? "Address and keys" : "Pair manually")
+            ScreenHead(title: appState.isPaired ? "Address" : "Pair manually")  // words: draft
             ScreenPage {
                 VStack(alignment: .leading, spacing: 20) {
                     VStack(alignment: .leading, spacing: 16) {
@@ -127,15 +139,7 @@ struct ManualScreen: View {
                             .disabled(pairing.isLooking)
                     }
                     line("Wi-Fi address", text: $pairing.address, example: "192.168.1.24:8765", field: .address)
-                    secret(
-                        "Key", text: $pairing.key, isShown: $showsKey, field: .key,
-                        hint: Text("Found on your Mac in ") + Text.code("~/.hypergravity/config.json")
-                    )
-                    secret(
-                        "Relay key", text: $pairing.awayKey, isShown: $showsAwayKey, field: .awayKey,
-                        hint: Text("Leave blank to connect on home Wi-Fi only.")
-                    )
-                    if showsRelay || !pairing.awayKey.isEmpty || !pairing.relay.isEmpty || !pairing.room.isEmpty {
+                    if showsRelay || !pairing.relay.isEmpty || !pairing.room.isEmpty {
                         line("Relay", text: $pairing.relay, example: "https://oovra-relay.pages.dev", field: .relay)
                         line("Relay room", text: $pairing.room, example: "", field: .room)
                     }
@@ -202,32 +206,6 @@ struct ManualScreen: View {
         }
     }
 
-    private func secret(
-        _ label: String, text: Binding<String>, isShown: Binding<Bool>, field: Field, hint: Text
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(label).type(.small).foregroundStyle(HG.ink).accessibilityHidden(true)
-            HStack(spacing: 8) {
-                Group {
-                    if isShown.wrappedValue {
-                        TextField("", text: text)
-                    } else {
-                        SecureField("", text: text)
-                    }
-                }
-                .plainEntry(label)
-                .focused($focus, equals: field)
-                if !text.wrappedValue.isEmpty {
-                    Button(isShown.wrappedValue ? "Hide" : "Show") { isShown.wrappedValue.toggle() }
-                        .buttonStyle(.quiet(HG.muted, .label))
-                        .accessibilityLabel(isShown.wrappedValue ? "Hide \(label)" : "Show \(label)")
-                }
-            }
-            .entryBox(isFocused: focus == field)
-            .onTapGesture { focus = field }
-            hint.type(.label).foregroundStyle(HG.dim).padding(.top, -2)
-        }
-    }
 }
 
 private extension View {

@@ -146,8 +146,8 @@ final class Driver {
         case "load": Task { await desk.app.load(rest, contextLength: 0) }
         case "unload": await desk.app.unloadModels()
         case "cancel-load": await desk.app.cancelLoading()
-        case "new-code": return await desk.app.makeNewCode() ? "made" : "failed"
-        case "link": return await desk.app.pairingLink() ?? "none"
+        case "new-code": return await desk.app.endAllPairings() ? "made" : "failed"
+        case "link": return await desk.app.pairingCode()?.link ?? "none"
         case "relay": await desk.app.change(HelperSettingsChange(relayEnabled: rest == "on"))
         case "pref":
             let isOn = words.last == "on"

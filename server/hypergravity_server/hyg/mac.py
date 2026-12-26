@@ -71,6 +71,13 @@ class Mac:
         raise HygProblem("Hypergravity opened but isn’t responding. Check its window.")
 
     @classmethod
+    async def check_before_edit(cls) -> None:
+        """A running helper knows who started hyg. A cold start needs no helper."""
+        if _json_file(lock_path_for(get_db_path())).get("pid"):
+            async with await cls.reach(start=False) as mac:
+                await mac.get("/api/settings")
+
+    @classmethod
     async def _look(cls) -> Self | None:
         path = get_config_path()
         try:

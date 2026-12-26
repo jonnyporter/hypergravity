@@ -14,6 +14,7 @@ final class Desk: NSObject {
     private(set) var current: WindowModel?
 
     @ObservationIgnored private(set) var windows: [Shown] = []
+    @ObservationIgnored private var isOffering = false
     /// The last window was closed and it goes on in the menu bar.
     @ObservationIgnored var onLeftAlone: () -> Void = {}
 
@@ -111,6 +112,13 @@ final class Desk: NSObject {
 
     func openPairing() { openFixed(.pair, "Pair a phone", PairView()) }
 
+    /// By itself, so it comes in front and leaves the keyboard where it is.
+    func offerPairing() {
+        isOffering = true
+        openPairing()
+        isOffering = false
+    }
+
     func openWelcome() {
         openFixed(.welcome, "Welcome", WelcomeView { [weak self] pairs in
             guard let self else { return }
@@ -140,12 +148,14 @@ final class Desk: NSObject {
     }
 
     private func front(_ shown: Shown) {
+        if isOffering { return shown.window.orderFrontRegardless() }
         if shown.window.isMiniaturized { shown.window.deminiaturize(nil) }
         shown.window.show()
         current = shown.model ?? current
     }
 
     private func open(_ shown: Shown) {
+        shown.model?.openInWindow = { [weak self] in self?.openFile($0, $1) }
         shown.window.delegate = self
         windows.append(shown)
         followDock()

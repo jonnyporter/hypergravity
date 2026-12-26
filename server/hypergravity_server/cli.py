@@ -3,21 +3,21 @@
 from __future__ import annotations
 
 import argparse
-import logging
 import os
-import re
 import socket
 import sys
 import threading
 from pathlib import Path
-from typing import Any
 
 import uvicorn
+from fastapi import FastAPI
 
+from .callers import Callers
 from .config import (
     ServerConfig,
     get_db_path,
     load_or_create_config,
+    resolve_effective_wormhole_url,
     update_saved_config,
 )
 from .lifecycle import (
@@ -30,41 +30,15 @@ from .lifecycle import (
     CommandRegistry,
     InstanceLock,
     PortInUseError,
+    allow_many_connections,
     exit_after,
-    open_listening_socket,
+    open_listening_sockets,
     watch_owner,
 )
 from .lmstudio import start_local_server
 from .localmodels.service import installed
 from .main import create_app
-from .pairing import print_pairing_banner
-
-_TOKEN_QUERY_RE = re.compile(r"([?&]token=)[^&\s\"']+", re.IGNORECASE)
-
-
-def redact_sensitive_query(text: str) -> str:
-    """Redact `?token=...` or `&token=...` from log lines before emission."""
-    return _TOKEN_QUERY_RE.sub(r"\1[REDACTED]", text)
-
-
-class _TokenRedactingFilter(logging.Filter):
-    """Logging filter that strips query tokens from uvicorn access and handshake logs."""
-
-    def filter(self, record: logging.LogRecord) -> bool:
-        if isinstance(record.msg, str):
-            record.msg = redact_sensitive_query(record.msg)
-        if record.args:
-            if isinstance(record.args, tuple):
-                record.args = tuple(
-                    redact_sensitive_query(a) if isinstance(a, str) else a
-                    for a in record.args
-                )
-            elif isinstance(record.args, dict):
-                record.args = {
-                    k: redact_sensitive_query(v) if isinstance(v, str) else v
-                    for k, v in record.args.items()
-                }
-        return True
+from .pairing import new_pairing_code, pairing_places, render_terminal_qr
 
 
 def _ensure_local_lm_studio_started(lm_studio_url: str) -> None:
@@ -81,23 +55,6 @@ def _ensure_local_lm_studio_started(lm_studio_url: str) -> None:
         "failed": "Couldn’t start LM Studio automatically. Start it manually if needed.",
     }
     print(messages[outcome], flush=True)
-
-
-def build_uvicorn_log_config() -> dict[str, Any]:
-    """Return uvicorn's default log config augmented with token-query redaction."""
-    log_config = uvicorn.config.LOGGING_CONFIG.copy()
-    filters = dict(log_config.get("filters") or {})
-    filters["redact_token"] = {"()": f"{__name__}._TokenRedactingFilter"}
-    log_config["filters"] = filters
-
-    handlers = {k: dict(v) for k, v in (log_config.get("handlers") or {}).items()}
-    for handler_cfg in handlers.values():
-        existing_filters = list(handler_cfg.get("filters") or [])
-        if "redact_token" not in existing_filters:
-            existing_filters.append("redact_token")
-        handler_cfg["filters"] = existing_filters
-    log_config["handlers"] = handlers
-    return log_config
 
 
 def resolve_effective_config(
@@ -131,11 +88,6 @@ def main(argv: list[str] | None = None) -> int:
         type=int,
         default=None,
         help="Port to listen on (overrides settings and HYPERGRAVITY_PORT).",
-    )
-    parser.add_argument(
-        "--print-token",
-        action="store_true",
-        help="Print the saved pairing key and link in plain text.",
     )
     parser.add_argument(
         "--no-qr",
@@ -179,20 +131,40 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         try:
-            listener = open_listening_socket(cfg.host, cfg.port)
+            listeners = open_listening_sockets(cfg.host, cfg.port)
         except PortInUseError as exc:
             print(f"Error: {exc}", file=sys.stderr, flush=True)
             return EXIT_PORT_IN_USE
         if args.save_port and args.port is not None:
             update_saved_config({"port": args.port})
-        return _serve(cfg, listener, db_path=db_path, args=args)
+        return _serve(cfg, *listeners, db_path=db_path, args=args)
     finally:
         lock.release()
 
 
+def _show_pairing_code(app: FastAPI, cfg: ServerConfig) -> None:
+    places = pairing_places(
+        cfg,
+        lan_url=cfg.lan_url(),
+        tailscale_url=cfg.tailscale_url(),
+        relay_url=resolve_effective_wormhole_url(cfg.wormhole_url),
+    )
+    code = new_pairing_code(cfg, app.state.devices, places)
+    print("\n=== Hypergravity Pairing ===")
+    print(f"Host:       {places['hostname']}")
+    print(f"LAN URL:    {places['lan_url']}")
+    print(f"Tailscale:  {places['tailscale_url'] or '(not detected)'}")
+    print(f"Wormhole:   {places['wormhole_url'] or '(disabled)'}")
+    # words: draft
+    print("Scan this QR code in the Hypergravity iOS app. It works for one phone and for ten minutes.")
+    print("`hyg pair` shows a new one.")
+    print(render_terminal_qr(str(code["pairing_uri"])))
+
+
 def _serve(
     cfg: ServerConfig,
-    listener: socket.socket,
+    local: socket.socket,
+    network: socket.socket | None,
     *,
     db_path: Path,
     args: argparse.Namespace,
@@ -203,16 +175,22 @@ def _serve(
     if ended:
         print(f"Stopped {ended} {'command' if ended == 1 else 'commands'} left over from a crash.", flush=True)
 
-    app = create_app(config=cfg)
+    allow_many_connections()
+    app = create_app(
+        config=cfg, network=network, callers=Callers.when_possible(cfg.port, started_by_app=args.app_owned)
+    )
     app.state.started_by = STARTED_BY_APP if args.app_owned else STARTED_BY_TERMINAL
     server = uvicorn.Server(
         uvicorn.Config(
             app,
-            host=cfg.host,
+            host="127.0.0.1",
             port=cfg.port,
-            log_config=build_uvicorn_log_config(),
+            # Whoever calls is known by their address, so nobody may claim another one.
+            proxy_headers=False,
             timeout_graceful_shutdown=3,
-            access_log=not args.app_owned,
+            # Both HTTP access logs and WebSocket info logs include the whole address.
+            access_log=False,
+            log_level="warning",
         )
     )
 
@@ -237,10 +215,11 @@ def _serve(
     else:
         if not args.no_lms_autostart:
             _ensure_local_lm_studio_started(cfg.lm_studio_url)
-        print_pairing_banner(cfg, print_token=args.print_token, show_qr=not args.no_qr)
+        if not args.no_qr:
+            _show_pairing_code(app, cfg)
 
     print(f"Starting Hypergravity on {cfg.host}:{cfg.port}", flush=True)
-    server.run(sockets=[listener])
+    server.run(sockets=[local])
     return 0 if server.started else 1
 
 

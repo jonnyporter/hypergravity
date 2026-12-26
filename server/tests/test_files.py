@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 from office import git, make_repo, own_surroundings
 
 from hypergravity_server import words
@@ -364,6 +365,7 @@ def test_only_the_mac_itself_opens_what_belongs_to_no_project(mac: Mac, tmp_path
     assert mac.client.get("/api/files/names", params={"project": str(elsewhere)}).status_code == 403
     for host in ("192.168.1.20", "wormhole", "100.100.1.1"):
         phone = TestClient(mac.client.app, headers=mac.client.headers, client=(host, 1))
+        phone.portal = mac.client.portal
         answer = phone.get("/api/files/open", params=asked)
         assert (answer.status_code, answer.json()["detail"]) == (403, words.NO_KNOWN_PROJECT)
         assert phone.get("/api/files/open", params={**mac.here, "path": "a.txt"}).status_code == 200
@@ -381,7 +383,9 @@ def test_names_in_two_forms_are_one_file(mac: Mac) -> None:
 
 def test_somebody_without_the_key_hears_nothing(mac: Mac) -> None:
     stranger = TestClient(mac.client.app, client=("127.0.0.1", 1))
+    stranger.portal = mac.client.portal
     for method, path in (("GET", "open?path=a.txt"), ("PUT", "save"), ("POST", "new"), ("GET", "names"), ("GET", "folder")):
         assert stranger.request(method, f"/api/files/{path}", params=mac.here).status_code == 401
-    with pytest.raises(Exception), stranger.websocket_connect("/ws/files?token=wrong") as socket:  # noqa: B017
-        socket.receive_json()
+    with pytest.raises(WebSocketDisconnect) as refused, stranger.websocket_connect("/ws/files"):
+        pytest.fail("A stranger got in")
+    assert refused.value.code == 4401

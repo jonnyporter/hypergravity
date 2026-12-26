@@ -856,7 +856,7 @@ def test_kept_invariants_and_broken_symlinks(tmp_path: Path, monkeypatch: pytest
     assert kept.size() == 0
 
     # Daily write limit holds through kept.Kept too.
-    monkeypatch.setattr(keep, "_A_DAY", 1500)
+    monkeypatch.setattr(keep, "_A_DAY", sum(kept._written.values()) + 1500)
     assert kept.has_room(1000, 50_000)
     assert not kept.has_room(2000, 50_000)
 

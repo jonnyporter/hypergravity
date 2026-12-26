@@ -8,13 +8,19 @@ import stat
 import time
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
+from fastapi.testclient import TestClient
 from office import git, make_repo, own_surroundings
+from starlette.websockets import WebSocketDisconnect
 from test_files import Mac, Pages, client_for, mac, pages
 
 from hypergravity_server import words
+from hypergravity_server.callers import FROM_AN_AGENT, Callers
+from hypergravity_server.config import ServerConfig
 from hypergravity_server.files.where import made_from
+from hypergravity_server.main import create_app
 
 __all__ = ["mac", "own_surroundings", "pages"]
 
@@ -250,6 +256,36 @@ def test_values_do_not_go_through_a_network_that_others_hear(tmp_path: Path) -> 
             assert ask(mac, what, 403, mac.here, **body)["detail"] == words.KEYS_NEED_A_SAFE_WAY
         ask(mac, "save", place=mac.here, path=".env", remove=["PORT"])
         assert (mac.repo / ".env").read_text() == f"KEY={SECRET}\n"
+
+
+def test_an_agent_gets_no_values_with_the_macs_header(tmp_path: Path) -> None:
+    callers = AsyncMock(spec=Callers)
+    callers.problem.return_value = None
+    config = ServerConfig(token="a" * 32)
+    app = create_app(config=config, callers=callers, enable_mdns=False, enable_wormhole=False)
+    headers = {"Authorization": f"Bearer {config.token}", "X-Phone": "paired"}
+    with TestClient(app, headers=headers, client=("127.0.0.1", 50000)) as client:
+        mac = Mac(client, make_repo(tmp_path / "project"))  # noqa: F811
+        (mac.repo / ".env").write_text(f"KEY={SECRET}\n")
+        assert ask(mac, "show", path=".env", name="KEY") == {"value": SECRET}
+        callers.problem.return_value = FROM_AN_AGENT
+        for answer in (
+            client.get("/api/env", params=mac.here),
+            client.post("/api/env/show", params=mac.here, json={"path": ".env", "name": "KEY"}),
+            client.get("/api/files/open", params={**mac.here, "path": ".env", "as_text": True}),
+            client.get(f"/api/sessions/{mac.session}/file", params={"path": ".env"}),
+        ):
+            assert answer.status_code == 403 and answer.json() == {"detail": FROM_AN_AGENT}
+        with pytest.raises(WebSocketDisconnect) as refused, client.websocket_connect("/ws/files"):
+            pytest.fail("The file socket opened")
+        assert refused.value.code == 4403
+
+
+def test_a_value_in_a_wrong_place_is_still_private(mac: Mac, caplog: pytest.LogCaptureFixture) -> None:  # noqa: F811
+    for change in ({"set": {SECRET: []}}, {"take": {SECRET: {}}}):
+        answer = mac.client.post("/api/env/save", params=mac.here, json={"path": ".env", **change})
+        assert answer.status_code == 422 and answer.json()["detail"][0]["msg"]
+        assert SECRET not in answer.text and SECRET not in caplog.text
 
 
 def test_what_is_wrong_is_said_without_the_value(mac: Mac) -> None:  # noqa: F811

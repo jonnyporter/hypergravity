@@ -4,22 +4,23 @@ from __future__ import annotations
 
 import asyncio
 import os
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, Query, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
+from fastapi.requests import HTTPConnection
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, model_validator
 
 from .. import words
-from ..clients import RELAY_HOST, is_this_mac
+from ..clients import is_this_mac
 from .asked import Asked
 from .finding import Finder
 from .keys import Keys
 from .losses import Losses
-from .pages import Files, Place
+from .pages import MOST_WATCHED, Files, Place
 from .spots import Refused
 
 FILES_SOCKET = "/ws/files"
@@ -100,12 +101,13 @@ class AnswerSecretRequest(BaseModel):
         return self
 
 
-def may_see_keys(host: str | None) -> bool:
-    """On this Mac, or through the relay, where nobody in between can read it. In a network at home others can."""
-    return is_this_mac(host) or host == RELAY_HOST
+def may_see_keys(connection: HTTPConnection) -> bool:
+    """On this Mac, or for a phone, whose connection nobody in between can read, at home or through the relay."""
+    return "phone" in connection.scope or is_this_mac(connection.client.host if connection.client else None)
 
 
-async def place_for(state: Any, host: str | None, session: str | None, project: str | None) -> Place:
+async def place_for(connection: HTTPConnection, session: str | None, project: str | None) -> Place:
+    state = connection.app.state
     if (session is None) == (project is None):
         raise Refused(422, "Name a session or a project, one of the two.")
     if session is not None:
@@ -117,13 +119,13 @@ async def place_for(state: Any, host: str | None, session: str | None, project: 
     known = {state.work.project_of(found) for found in await state.db.list_sessions()}
     if os.path.realpath(project) in known:
         return Place(project)
-    if not is_this_mac(host):
+    if "phone" in connection.scope or not is_this_mac(connection.client.host if connection.client else None):
         raise Refused(403, words.NO_KNOWN_PROJECT)
     return Place(project, is_alone=True)
 
 
 async def _place(request: Request, session: str | None = None, project: str | None = None) -> Place:
-    return await place_for(request.app.state, request.client.host if request.client else None, session, project)
+    return await place_for(request, session, project)
 
 
 async def _own_place(place: Annotated[Place, Depends(_place)]) -> Place:
@@ -163,19 +165,28 @@ async def _wait_for_watches(state: Any) -> None:
             return
 
 
-async def hear(state: Any, page: str, host: str | None, payload: Any) -> None:
+async def hear(websocket: WebSocket, page: str, payload: Any) -> None:
     """What a page says over its socket: everything that it shows now."""
+    watch = payload.get("watch") if isinstance(payload, dict) else None
+    if not isinstance(watch, list):
+        return
+    state = websocket.app.state
     done = asyncio.Event()
     active = _hearing(state)
     active.add(done)
     try:
         wanted: list[tuple[Place, str, str | None]] = []
-        for one in payload.get("watch", []) if isinstance(payload, dict) else []:
+        for one in watch[:MOST_WATCHED]:
+            if not isinstance(one, dict):
+                continue
             path, version = one.get("path"), one.get("version")
+            session, project = one.get("session"), one.get("project")
             if not isinstance(path, str) or not isinstance(version, str | None):
                 continue
+            if not all(name is None or isinstance(name, str) and "\0" not in name for name in (session, project)):
+                continue
             try:
-                wanted.append((await place_for(state, host, one.get("session"), one.get("project")), path, version))
+                wanted.append((await place_for(websocket, session, project), path, version))
             except Refused:
                 continue
         await state.files.watch(page, wanted)
@@ -185,7 +196,7 @@ async def hear(state: Any, page: str, host: str | None, payload: Any) -> None:
 
 
 def register_file_routes(
-    app: FastAPI, require_auth: Callable[..., Any], may_listen: Callable[[WebSocket], bool]
+    app: FastAPI, require_auth: Callable[..., Any], may_listen: Callable[[WebSocket], Awaitable[bool]]
 ) -> None:
     guards = [Depends(require_auth)]
 
@@ -197,6 +208,10 @@ def register_file_routes(
     async def say_what_is_wrong(request: Request, exc: RequestValidationError) -> JSONResponse:
         """Without what was sent. There can be a key in it, and an app can write down what it hears."""
         told = [{part: error[part] for part in ("type", "loc", "msg") if part in error} for error in exc.errors()]
+        # Inside a mapping even the location contains what was sent. Name only the field.
+        for error in told:
+            if "loc" in error:
+                error["loc"] = error["loc"][:2]
         return JSONResponse({"detail": jsonable_encoder(told)}, status_code=422)
 
     def files(request: Request) -> Files:
@@ -219,12 +234,9 @@ def register_file_routes(
         found: Asked = request.app.state.asked
         return found
 
-    def is_safe(request: Request) -> bool:
-        return may_see_keys(request.client.host if request.client else None)
-
     def need_a_safe_way(request: Request) -> None:
         """A value goes along, from or to an app."""
-        if not is_safe(request):
+        if not may_see_keys(request):
             raise Refused(403, words.KEYS_NEED_A_SAFE_WAY)
 
     def is_not_kept(response: Response) -> None:
@@ -236,13 +248,13 @@ def register_file_routes(
 
     @app.get("/api/files/open", dependencies=guards)
     async def open_file(place: AnyPlace, path: str, request: Request, as_text: bool = False) -> dict[str, Any]:
-        return await files(request).open(place, path, as_text=as_text, may_see=is_safe(request))
+        return await files(request).open(place, path, as_text=as_text, may_see=may_see_keys(request))
 
     @app.put("/api/files/save", dependencies=guards)
     async def save_file(place: AnyPlace, body: SaveRequest, request: Request) -> dict[str, Any]:
         await _wait_for_watches(request.app.state)
         return await files(request).save(
-            place, body.path, body.text, body.based_on, body.base, may_see=is_safe(request)
+            place, body.path, body.text, body.based_on, body.base, may_see=may_see_keys(request)
         )
 
     @app.post("/api/files/new", dependencies=guards)
@@ -348,18 +360,16 @@ def register_file_routes(
 
     @app.websocket(FILES_SOCKET)
     async def files_socket(websocket: WebSocket) -> None:
-        if not may_listen(websocket):
-            await websocket.close(code=4401)
+        if not await may_listen(websocket):
             return
         await websocket.accept()
-        state, host = websocket.app.state, websocket.client.host if websocket.client else None
+        state = websocket.app.state
         page = state.files.connect(websocket)
         state.live_sockets.add(websocket)
         try:
             while True:
                 payload = await websocket.receive_json()
-                state.clients.note(host)
-                await hear(state, page, host, payload)
+                await hear(websocket, page, payload)
         except (WebSocketDisconnect, asyncio.CancelledError):
             pass
         finally:

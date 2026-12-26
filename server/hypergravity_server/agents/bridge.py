@@ -1,8 +1,8 @@
 """Local MCP server for external agents.
 
 Claude Code uses it to ask whether a step is allowed, and all three agents can call `ask_for_key`
-through it. It listens on this Mac only, on a port of its own, under an address nobody can guess,
-and only while a session works.
+through it. It listens on this Mac only, on a port of its own, with a key of its own, and only
+while a session works.
 """
 
 from __future__ import annotations
@@ -32,12 +32,12 @@ class PermissionBridge:
     ) -> None:
         self._answer = answer
         self._ask_for_key = ask_for_key
-        self._path = f"/{secrets.token_urlsafe(32)}"
+        self._authorization = f"Bearer {secrets.token_urlsafe(32)}"
         self._server: asyncio.Server | None = None
         self._open: set[asyncio.Task[None]] = set()
 
     async def start(self) -> None:
-        self._path = f"/{secrets.token_urlsafe(32)}"
+        self._authorization = f"Bearer {secrets.token_urlsafe(32)}"
         self._server = await asyncio.start_server(self._accept, "127.0.0.1", 0)
 
     @property
@@ -48,11 +48,16 @@ class PermissionBridge:
     def url(self) -> str:
         assert self._server is not None
         port = self._server.sockets[0].getsockname()[1]
-        return f"http://127.0.0.1:{port}{self._path}"
+        return f"http://127.0.0.1:{port}/mcp"
+
+    @property
+    def headers(self) -> dict[str, str]:
+        """The key, which every request has to bring along. Unlike an address it does not end up in a log."""
+        return {"Authorization": self._authorization}
 
     @property
     def config(self) -> dict[str, Any]:
-        return {"mcpServers": {SERVER_NAME: {"type": "http", "url": self.url}}}
+        return {"mcpServers": {SERVER_NAME: {"type": "http", "url": self.url, "headers": self.headers}}}
 
     async def close(self) -> None:
         server, self._server = self._server, None
@@ -94,15 +99,16 @@ class PermissionBridge:
             writer.write(f"HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".encode())
             await writer.drain()
 
-        if not secrets.compare_digest(path.encode(), self._path.encode()):
+        if path != "/mcp":
             return await finish("404 Not Found")
-        # A web page cannot get here: it does not know the address, and it always says who it is.
         if "origin" in headers:
             return await finish("403 Forbidden")
         if (host := headers.get("host")) and _host_name(host) not in _LOCAL_HOSTS:
             return await finish("403 Forbidden")
         if method != "POST":
             return await finish("405 Method Not Allowed")
+        if not secrets.compare_digest(headers.get("authorization", "").encode(), self._authorization.encode()):
+            return await finish("401 Unauthorized")
         body = await _read_body(reader, headers)
         if body is None:
             return await finish("413 Content Too Large")
@@ -121,8 +127,8 @@ class PermissionBridge:
             while not (await asyncio.wait({work}, timeout=10))[0]:
                 writer.write(b": waiting\n\n")
                 await writer.drain()
-            if problem := work.exception():
-                result: dict[str, Any] = {"error": {"code": -32603, "message": type(problem).__name__}}
+            if work.exception():
+                result: dict[str, Any] = {"error": {"code": -32603, "message": "Could not ask the person."}}
             else:
                 result = work.result()
             data = json.dumps({"jsonrpc": "2.0", "id": message["id"], **result})

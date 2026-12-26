@@ -19,7 +19,7 @@ from typing import Any
 
 import httpx
 import pytest
-from test_hyg import SUPPORT, Terminal, free_port
+from test_hyg import SUPPORT, TEST_PATH, Terminal, free_port
 
 from hypergravity_server.hyg import files, words
 from hypergravity_server.hyg.__main__ import read
@@ -89,7 +89,8 @@ class Home:
         pythonpath = os.environ.get("PYTHONPATH")
         paths = [str(SERVER_DIR), *(pythonpath.split(os.pathsep) if pythonpath else [])]
         self.env = {
-            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+            "PATH": TEST_PATH,
+            "SHELL": "/bin/false",
             "HOME": str(root),
             "TERM": "xterm-256color",
             "LANG": "en_US.UTF-8",
@@ -646,6 +647,13 @@ def test_env_set_and_rm_respect_subfolder(home: Home) -> None:
     assert rm_shared.returncode == 0 and words.env_removed("SHARED", "apps/web/.env", 0) in rm_shared.stdout
     assert (folder / ".env").read_text() == "SHARED=root\n"
     assert (web_dir / ".env").read_text() == "WEB=1\n"
+
+
+def test_load_with_context(home: Home) -> None:
+    done = home.hyg(home.root, "load", "coder-small-8b", "--context", "64K")
+    assert done.returncode == 0, done.stderr
+    loaded = json.loads(home.state.read_text())["loaded"]
+    assert {"id": "coder-small-8b", "context_length": 65536} in loaded
 
 
 def test_edit_opens_file_in_app(home: Home, tmp_path: Path) -> None:

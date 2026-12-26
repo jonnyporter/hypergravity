@@ -11,6 +11,8 @@ final class Preferences {
     var showsMenuBarItem: Bool { didSet { store(showsMenuBarItem, "MenuBarItem") } }
     /// The welcome was read to its end.
     var isWelcomed: Bool { didSet { store(isWelcomed, "Welcomed") } }
+    /// The pairing window has come up by itself after the update to version 3. It does that once.
+    var hasShownNewCode: Bool { didSet { store(hasShownNewCode, "ShownNewCode") } }
     /// Someone has seen where it goes when its window is closed.
     var knowsMenuBar: Bool { didSet { store(knowsMenuBar, "KnowsMenuBar") } }
     var hidesReachHint: Bool { didSet { store(hidesReachHint, "HidesReachHint") } }
@@ -32,6 +34,7 @@ final class Preferences {
         tellsDone = flag("NotifyDone", true)
         showsMenuBarItem = flag("MenuBarItem", true)
         isWelcomed = flag("Welcomed", false)
+        hasShownNewCode = flag("ShownNewCode", false)
         knowsMenuBar = flag("KnowsMenuBar", false)
         hidesReachHint = flag("HidesReachHint", false)
         hasQuickQuestion = flag("QuickQuestion", false)

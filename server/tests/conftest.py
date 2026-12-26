@@ -2,20 +2,34 @@
 
 from __future__ import annotations
 
+import asyncio
 import secrets
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
+import uvloop
+
+# These work with sockets themselves, so they run on the loop that the real helper has.
+_ON_THE_REAL_LOOP = {"test_attacks", "test_before", "test_channel", "test_relay"}
+
+
+def pytest_asyncio_loop_factories(
+    config: pytest.Config, item: pytest.Item
+) -> dict[str, Callable[[], asyncio.AbstractEventLoop]]:
+    if item.path.stem in _ON_THE_REAL_LOOP:
+        return {"uvloop": uvloop.new_event_loop}
+    return {"asyncio": asyncio.new_event_loop}
 
 
 @pytest.fixture(autouse=True)
 def _on_its_own(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
-    """No test writes next to the database of a person, or into the Trash. The engine is only there for the tests that
+    """No test writes next to the database and the settings of a person, or into the Trash. The engine is only there for the tests that
     ask for it, so all others are quick and also show that everything goes on without it."""
     home = tmp_path_factory.mktemp("home")
     monkeypatch.setenv("HYPERGRAVITY_DB", str(home / "test.db"))
+    monkeypatch.setenv("HYPERGRAVITY_CONFIG", str(home / "config.json"))
     (home / "Trash").mkdir()
     monkeypatch.setenv("HYPERGRAVITY_TRASH", str(home / "Trash"))
     monkeypatch.setenv("HYPERGRAVITY_ENGINE", "none")

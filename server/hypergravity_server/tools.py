@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .config import get_config_path
+from .config import get_config_path, is_config_file
 from .files import disk
 from .files import text as texts
 from .files.hiding import CannotPutBack, looks_like_env, looks_secret, names_only, put_back, seen
@@ -704,6 +704,8 @@ def _open_workspace_file_readonly(
 
     try:
         st = os.fstat(file_fd)
+        if is_config_file(file_fd):
+            raise WorkspaceSecurityError("This file contains your Mac’s pairing key.")
         if stat.S_ISDIR(st.st_mode):
             raise IsADirectoryError(f"Not a file: {target_path}")
         if not stat.S_ISREG(st.st_mode):
@@ -1010,6 +1012,10 @@ async def search_files(
     if not query:
         raise ValueError("Search query must not be empty")
 
+    # If the settings could be here, check each open file before reading it.
+    settings = get_config_path().resolve()
+    if settings.is_relative_to(root) or (settings.exists() and settings.stat().st_nlink > 1):
+        return await asyncio.to_thread(_search_files_python, root, query, glob)
     rg_bin = shutil.which("rg")
     if rg_bin:
         base_cmd = [
@@ -1669,6 +1675,10 @@ def _key_rules() -> str:
     return "(deny file-read* file-write*\n" + "\n".join(f"    (literal {_quoted(p)})" for p in places) + ")\n"
 
 
+def _key_only_profile() -> str:
+    return "(version 1)\n(allow default)\n" + _key_rules()
+
+
 def _git_rules(folder: str) -> str:
     """Hooks and settings of git start programs outside of this sandbox later on."""
     git = Path(folder) / ".git"
@@ -1688,7 +1698,7 @@ def _build_sandbox_profile(
     is_alone: bool = False,
 ) -> str:
     if policy == "unrestricted":
-        return "(version 1)\n(allow default)\n"
+        return _key_only_profile()
     if policy == "read_only":
         return _write_only_here([])
 
@@ -1696,6 +1706,28 @@ def _build_sandbox_profile(
     return _write_only_here([f"(subpath {_quoted(ws_resolved)})", *_shared_places()]) + (
         _git_rules(ws_resolved) if is_alone else ""
     )
+
+
+def command_profile(policy: str, workspace: Path | None = None, *, is_alone: bool = False) -> str | None:
+    """A check runs in the engine's copy. Other commands run in their workspace."""
+    if sys.platform != "darwin":
+        return None
+    try:
+        settings = get_config_path().stat()
+    except FileNotFoundError:
+        settings = None
+    except OSError as exc:
+        raise WorkspaceSecurityError("This Mac can’t check the permissions of its pairing key.") from exc
+
+    # Even a command allowed outside the workspace must leave the key alone.
+    # Rules for its name cannot cover a second hard link.
+    if settings and (settings.st_nlink > 1 or not _probe_sandbox_exec()):
+        raise WorkspaceSecurityError("This Mac can’t protect its pairing key, so the command didn’t run.")
+    if not is_shell_sandbox_enabled(policy):
+        return _key_only_profile() if settings else None
+    if workspace is not None:
+        return _build_sandbox_profile(workspace, policy, is_alone=is_alone)
+    return check_sandbox_profile()
 
 
 def check_sandbox_profile() -> str:
@@ -1851,8 +1883,8 @@ async def run_command_detailed(
     timeout = max(1, min(300, int(timeout_seconds)))
     env = _build_sanitized_env()
 
-    if is_shell_sandbox_enabled(sandbox_policy):
-        profile = _build_sandbox_profile(root, policy=sandbox_policy, is_alone=is_alone)
+    profile = command_profile(sandbox_policy, root, is_alone=is_alone)
+    if profile is not None:
         exec_args = [
             "/usr/bin/sandbox-exec",
             "-p",
