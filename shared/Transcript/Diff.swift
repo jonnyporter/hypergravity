@@ -350,7 +350,7 @@ enum DiffPartBinder {
             switch comment.side {
             case .old:
                 return part.oldCount > 0 && (part.oldStart...(part.oldStart + part.oldCount - 1)).contains(line)
-            case .new:
+            case .new, .context:
                 return part.newCount > 0 && (part.newStart...(part.newStart + part.newCount - 1)).contains(line)
             }
         }
@@ -363,7 +363,9 @@ enum DiffPartBinder {
 enum DiffCommentMatcher {
     static func comments(for line: DiffLine, path: String, in comments: [LineComment]) -> [LineComment] {
         guard let number = line.number, let side = line.commentSide else { return [] }
-        return comments.filter { $0.path == path && $0.line == number && $0.side == side }
+        return comments.filter {
+            $0.path == path && $0.line == number && ($0.side == side || (line.kind == .context && $0.side == .context))
+        }
     }
 }
 

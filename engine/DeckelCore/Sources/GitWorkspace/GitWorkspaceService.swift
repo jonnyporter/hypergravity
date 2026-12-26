@@ -645,7 +645,7 @@ public actor GitWorkspaceService {
         let objects: URL
 
         init?(commonGitDir: String) {
-            folder = FileManager.default.temporaryDirectory.appendingPathComponent("deckel-radar-\(UUID().uuidString)", isDirectory: true)
+            folder = FileManager.default.gitScratch.appendingPathComponent("deckel-radar-\(UUID().uuidString)", isDirectory: true)
             objects = folder.appendingPathComponent("objects", isDirectory: true)
             let info = objects.appendingPathComponent("info", isDirectory: true)
             do {

@@ -794,8 +794,8 @@ async def test_endpoint_persists_and_guards_missing_driver(
         assert openrouter.protocol == "openai"
         assert openrouter.base_url == "https://openrouter.ai/api"
         assert openrouter.has_key is True
-        assert openrouter.state == "problem"
-        assert openrouter.detail == words.ENDPOINT_NOT_READY
+        assert openrouter.state == "ready"
+        assert openrouter.detail is None
         assert [m.id for m in openrouter.models] == ["anthropic/claude-sonnet-4", "openai/gpt-5"]
         assert secret not in openrouter.model_dump_json()
 
@@ -806,8 +806,8 @@ async def test_endpoint_persists_and_guards_missing_driver(
 
         catalog.recheck("api:openrouter")
         after_recheck = {info.id: info for info in catalog.infos()}["api:openrouter"]
-        assert after_recheck.state == "problem"
-        assert after_recheck.detail == words.ENDPOINT_NOT_READY
+        assert after_recheck.state == "ready"
+        assert after_recheck.detail is None
 
         with pytest.raises(AgentProblem, match=words.ENDPOINT_NOT_READY):
             await catalog.driver("api:openrouter", None, None)  # type: ignore[arg-type]

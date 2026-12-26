@@ -21,6 +21,7 @@ from .clients import is_this_mac
 from .config import ConfigError, ServerConfig, normalize_worker_settings, update_saved_config
 from .models import ModelInfo, is_valid_agent_id
 from .pacing import Advice, Piece
+from .rights import allow
 from .work_details import clock
 
 Guard = Callable[..., Awaitable[None]]
@@ -140,8 +141,8 @@ def register_worker_routes(
         days: int = Query(default=7, ge=1, le=365),
     ) -> dict[str, Any]:
         """Per-agent limits and pacing outlook, task-level advice, and worker settings."""
-        await _check_project_scope(path, request)
-        _ = days
+        project = await _check_project_scope(path, request)
+        outcomes = request.app.state.agent.outcomes
         cfg: ServerConfig = request.app.state.config
         catalog: AgentCatalog = request.app.state.agent.agents
         settings = normalize_worker_settings(cfg.workers)
@@ -155,6 +156,8 @@ def register_worker_routes(
             if info.state == "ready":
                 ready_ids.append(info.id)
             outlook = catalog.pacer.outlook(info.id, now)
+            record = await outcomes.record_for(info.id, project_path=project, days=days)
+            cost = await outcomes.cost_for(info.id, project_path=project, days=days) if record.sessions else None
             agents.append(
                 {
                     "id": info.id,
@@ -163,8 +166,8 @@ def register_worker_routes(
                     "plan": info.plan,
                     "usage": [entry.model_dump() for entry in info.usage],
                     "outlook": asdict(outlook) if outlook is not None else None,
-                    "record": None,
-                    "cost": None,
+                    "record": record.model_dump() if record.sessions else None,
+                    "cost": cost.model_dump() if cost else None,
                 }
             )
 
@@ -188,6 +191,34 @@ def register_worker_routes(
                 "line": _advice_line(advice, names, local_name),
             },
             "settings": settings,
+        }
+
+    @app.get("/api/workers/runs", dependencies=[*guards, allow("look")])
+    async def get_runs(
+        request: Request,
+        agent: str | None = Query(default=None, max_length=200),
+        path: str | None = Query(default=None, max_length=4096),
+        days: int = Query(default=7, ge=1, le=365),
+        limit: int = Query(default=50, ge=1, le=200),
+        offset: int = Query(default=0, ge=0),
+    ) -> dict[str, Any]:
+        project = await _check_project_scope(path, request)
+        page = await request.app.state.agent.outcomes.list_runs(
+            agent_id=agent, project_path=project, days=days, limit=limit, offset=offset,
+        )
+        return {
+            "total": page.total,
+            "has_more": offset + len(page.runs) < page.total,
+            "runs": [
+                {
+                    "session_id": row.session_id, "title": row.title, "deleted": row.deleted,
+                    "agent_id": row.agent_id, "project": row.project_path, "outcome": row.outcome,
+                    "minutes": row.duration_seconds / 60 if row.duration_seconds is not None else None,
+                    "rounds": row.rounds, "undone": row.undone, "estimated_usd": row.estimated_usd,
+                    "at": row.last_at,
+                }
+                for row in page.runs
+            ],
         }
 
     @app.patch("/api/workers/settings", dependencies=only_here)

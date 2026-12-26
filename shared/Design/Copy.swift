@@ -3214,6 +3214,7 @@ enum Copy {
         }
         // words: draft
         static let resolved = "Resolved"
+        static let outdated = "Earlier version" // words: draft
         // words: draft
         static let drafting = "Drafting"
         // words: draft
@@ -6033,7 +6034,9 @@ struct EndpointTestResponse: Decodable, Equatable, Sendable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         ok = c.kindly(.ok) ?? false
-        models = (c.kindly(all: .models) as [String])
+        struct Model: Decodable { let id: String }
+        let ids = (c.kindly(.models) as [String]?) ?? (c.kindly(all: .models) as [Model]).map(\.id)
+        models = ids
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         let rawDetail: String? = c.kindly(.detail)

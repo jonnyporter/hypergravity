@@ -94,6 +94,7 @@ class _Known:
     account_env: dict[str, str] | None = None
     program_path: str | None = None
     acp_args: tuple[str, ...] | None = None
+    keychain_ref: str | None = None
 
     @property
     def is_checked_now(self) -> bool:
@@ -211,13 +212,13 @@ class AgentCatalog:
         protocol: EndpointProtocol | None = (
             endpoint.protocol if endpoint.protocol in ("openai", "anthropic") else None
         )
-        # Keep endpoints out of "ready" until the remote_api driver (w5-5) is connected.
+        ready = key_saved and safe_url is not None and protocol is not None
         return AgentInfo(
             id=endpoint.id,
             name=endpoint.name,
             kind="api",
-            state="problem",
-            detail=words.ENDPOINT_NOT_READY if key_saved else words.ENDPOINT_MISSING_KEY,
+            state="ready" if ready else "problem",
+            detail=None if ready else words.ENDPOINT_NOT_CONFIGURED if key_saved else words.ENDPOINT_MISSING_KEY,
             protocol=protocol,
             base_url=safe_url,
             has_key=key_saved,
@@ -342,7 +343,7 @@ class AgentCatalog:
         """Register or update a custom HTTP endpoint entry without probing it."""
         self._check_custom_id(endpoint.id, "api")
         info = self._endpoint_info(endpoint, has_key=has_key)
-        self._replace_known(endpoint.id, _Known(info, checked_at=time.monotonic()))
+        self._replace_known(endpoint.id, _Known(info, checked_at=time.monotonic(), keychain_ref=endpoint.keychain_ref))
         return info
 
     async def _remove_known(self, id: str, kind: str) -> bool:
@@ -774,7 +775,7 @@ class AgentCatalog:
     async def driver(self, id: str, turn: AgentTurn, ref: str | None) -> Driver:
         known = await self._checked(id)
         if known.info.kind == "api":
-            # Guard until remote_api (w5-5) is connected.
+            # run_agent handles HTTP sessions before asking for a program driver.
             raise AgentProblem(known.info.detail or words.ENDPOINT_NOT_READY)
         name = known.info.name
         if known.info.state == "signed_out":

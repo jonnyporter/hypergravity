@@ -476,11 +476,6 @@ def _row_to_entry(row: aiosqlite.Row) -> _EntryRow:
     )
 
 
-def _estimated_usd_for(session_id: str, stored: float | None) -> float | None:
-    # Connect to outcomes.py cost ledger once l5-3 lands.
-    return stored
-
-
 def _limit_share_for(session_id: str, stored: float | None) -> float | None:
     # Connect to 5-hour pacing once l5-1 lands.
     return stored
@@ -986,7 +981,9 @@ class Races:
             elapsed = _elapsed_seconds(session)
             if elapsed is not None:
                 entry.seconds = elapsed
-        entry.estimated_usd = _estimated_usd_for(entry.session_id, entry.estimated_usd)
+        cost = await self._agent.outcomes.session_cost(entry.session_id)
+        if cost["estimated_usd"] is not None:
+            entry.estimated_usd = cost["estimated_usd"]
         entry.limit_share = _limit_share_for(entry.session_id, entry.limit_share)
         return entry.metrics() != before, outcome
 

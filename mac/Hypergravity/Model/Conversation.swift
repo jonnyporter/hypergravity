@@ -908,6 +908,8 @@ enum ChangesScrollAnchor {
                 return row.old?.number == line
             case .new:
                 return row.new?.number == line
+            case .context:
+                return row.new?.kind == .context && row.new?.number == line
             case nil:
                 return row.new?.number == line || row.old?.number == line
             }
@@ -921,6 +923,7 @@ enum ChangesScrollAnchor {
             switch target.side {
             case .old: return entry.commentSide == .old
             case .new: return entry.commentSide == .new
+            case .context: return entry.kind == .context
             case nil: return true
             }
         }

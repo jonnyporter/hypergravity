@@ -66,21 +66,19 @@ final class FilesCalls: FilesService, EnvService {
     private struct AllDropped: Decodable { let dropped: [DroppedLines] }
     private struct Anything: Decodable { init(from decoder: Decoder) {} }
 
-    private static func path(_ lines: DroppedLines) -> String {
-        "/api/files/dropped/" + (lines.id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? lines.id)
-    }
-
     func dropped(in place: FilePlace) async throws -> [DroppedLines] {
         let all: AllDropped = try await api.send(method: "GET", path: "/api/files/dropped", queryItems: [place.query])
         return all.dropped
     }
 
     func putBack(_ lines: DroppedLines, _ file: FileKey) async throws -> PutBackAnswer {
-        try await api.send(method: "POST", path: Self.path(lines) + "/back", queryItems: [file.place.query])
+        let path = try APIClient.safePathSegment(lines.id, under: "/api/files/dropped") + "/back"
+        return try await api.send(method: "POST", path: path, queryItems: [file.place.query])
     }
 
     func letGo(_ lines: DroppedLines, _ file: FileKey) async throws {
-        let _: Anything = try await api.send(method: "DELETE", path: Self.path(lines), queryItems: [file.place.query])
+        let path = try APIClient.safePathSegment(lines.id, under: "/api/files/dropped")
+        let _: Anything = try await api.send(method: "DELETE", path: path, queryItems: [file.place.query])
     }
 
     // MARK: Finding
@@ -143,7 +141,9 @@ final class FilesCalls: FilesService, EnvService {
             URLQueryItem(name: "path", value: file.path),
             URLQueryItem(name: "member", value: member),
         ]
-        return try await api.send(method: "GET", path: "/api/files/archive/entry", queryItems: items, timeout: 30)
+        var entry: ArchiveEntryContent = try await api.send(method: "GET", path: "/api/files/archive/entry", queryItems: items, timeout: 30)
+        entry.path = file.path
+        return entry
     }
 
     func rawRange(_ file: FileKey, start: Int64, length: Int) async throws -> RawByteRange {
@@ -207,7 +207,7 @@ final class FilesCalls: FilesService, EnvService {
     }
 
     func makeEnv(in place: FilePlace) async throws {
-        let _: Anything = try await api.send(method: "POST", path: "/api/env/make", queryItems: [place.query])
+        let _: Anything = try await api.send(method: "POST", path: "/api/env/make", queryItems: [place.query], body: [String: String]())
     }
 
     func keptEnv(in place: FilePlace) async throws -> [KeptEnv] { try await api.send(method: "GET", path: "/api/env/kept", queryItems: [place.query]) }
@@ -223,15 +223,15 @@ final class FilesCalls: FilesService, EnvService {
     }
 
     func putBackEnv(_ id: String, _ names: [String]?, in place: FilePlace) async throws {
-        let part = id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? id
-        let _: Anything = try await api.send(method: "POST", path: "/api/env/kept/\(part)/back", queryItems: [place.query], body: Names(names: names))
+        let path = try APIClient.safePathSegment(id, under: "/api/env/kept") + "/back"
+        let _: Anything = try await api.send(method: "POST", path: path, queryItems: [place.query], body: Names(names: names))
     }
 
     private struct Given: Encodable { let value: String?, refused: Bool? }
 
     func answer(_ secret: SecretRequest, _ value: String?) async throws {
-        let part = secret.id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? secret.id
-        let _: Anything = try await api.send(method: "POST", path: "/api/secrets/\(part)", body: Given(value: value, refused: value == nil ? true : nil))
+        let path = try APIClient.safePathSegment(secret.id, under: "/api/secrets")
+        let _: Anything = try await api.send(method: "POST", path: path, body: Given(value: value, refused: value == nil ? true : nil))
     }
 
     // MARK: While files are open

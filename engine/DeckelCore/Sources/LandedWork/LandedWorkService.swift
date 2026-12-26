@@ -60,7 +60,7 @@ public struct LandedWorkService: Sendable {
 
     /// An object store of its own on top of the repository's, so that nothing is written there. The caller removes the folder.
     static func scratchObjects(for workspace: Workspace) throws -> (folder: URL, objects: URL) {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("deckel-landed-\(UUID().uuidString)", isDirectory: true)
+        let folder = FileManager.default.gitScratch.appendingPathComponent("deckel-landed-\(UUID().uuidString)", isDirectory: true)
         let objects = folder.appendingPathComponent("objects", isDirectory: true)
         try FileManager.default.createDirectory(at: objects.appendingPathComponent("info"), withIntermediateDirectories: true)
         try Data((workspace.commonGitDir + "/objects\n").utf8).write(to: objects.appendingPathComponent("info/alternates"))

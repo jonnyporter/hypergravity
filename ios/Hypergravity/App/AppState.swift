@@ -52,6 +52,7 @@ final class AppState: ObservableObject {
     @Published private(set) var isSwitchingModel: Bool = false
     /// What the sessions that wait are waiting for, by session.
     @Published private(set) var needs: [String: SessionNeed] = [:]
+    @Published private(set) var externalRequests: [ExternalAgentRequest] = []
     @Published private(set) var submittingApprovalIDs: Set<String> = []
     /// The model on its way into memory, until its screen is closed.
     @Published private(set) var load: ModelLoad?
@@ -691,6 +692,7 @@ final class AppState: ObservableObject {
         self.sessions = []
         self.hasLoadedSessions = false
         self.needs = [:]
+        self.externalRequests = []
         self.projects = []
         self.supportsProjects = true
         self.projectWorks = [:]
@@ -808,6 +810,7 @@ final class AppState: ObservableObject {
         sessions = []
         hasLoadedSessions = false
         needs = [:]
+        externalRequests = []
         projects = []
         supportsProjects = true
         projectWorks = [:]
@@ -1599,14 +1602,12 @@ final class AppState: ObservableObject {
     private func refreshNeeds() async {
         guard let client = apiClient else { return }
         let expectedGeneration = pairingGeneration
-        let waiting = sessions.filter { $0.hasPendingApproval || $0.hasPendingQuestion }
-        guard !waiting.isEmpty else {
-            if !needs.isEmpty { needs = [:] }
-            return
-        }
+        // External questions can be waiting even on a Mac without sessions.
+        var requests: [ExternalAgentRequest] = []
         var found: [String: SessionNeed] = [:]
         do {
             let pending = try await client.fetchPending()
+            requests = pending.externalRequests
             for question in pending.questions where found[question.sessionID] == nil {
                 found[question.sessionID] = .question(question)
             }
@@ -1614,7 +1615,7 @@ final class AppState: ObservableObject {
                 found[approval.sessionID] = .approval(approval)
             }
         } catch let error as APIError where error.isUnknownCall {
-            for session in waiting {
+            for session in sessions where session.hasPendingApproval || session.hasPendingQuestion {
                 guard let detail = try? await client.fetchSessionDetail(id: session.id) else { continue }
                 if let approval = detail.pendingApprovals.first {
                     found[session.id] = .approval(approval)
@@ -1627,6 +1628,7 @@ final class AppState: ObservableObject {
         }
         guard !Task.isCancelled, pairingGeneration == expectedGeneration, apiClient === client else { return }
         if needs != found { needs = found }
+        if externalRequests != requests { externalRequests = requests }
     }
 
     /// Answers one approval, by its own number, so nothing else can be approved with it.
@@ -1689,7 +1691,7 @@ final class AppState: ObservableObject {
             try? await Task.sleep(for: .milliseconds(700))
             guard !Task.isCancelled, load?.phase == .running else { return }
             do {
-                let current = try await client.fetchLoading()
+                let current: APIClient.Loading.Model? = try await client.fetchLoading()
                 guard !Task.isCancelled, let current, current.modelID == load?.modelID else { continue }
                 load?.canStop = true
                 if let progress = ModelLoad.real(current.progress) { load?.progress = progress }
@@ -1889,7 +1891,7 @@ final class AppState: ObservableObject {
                               self.modelLoadWatchID == watchID,
                               work.loadingModelID == modelID else { return }
                         do {
-                            let current = try await client.fetchLoading()
+                            let current: APIClient.Loading.Model? = try await client.fetchLoading()
                             guard !Task.isCancelled,
                                   self.pairingGeneration == expectedGeneration,
                                   self.apiClient === client,

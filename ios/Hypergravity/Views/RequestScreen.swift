@@ -343,7 +343,8 @@ struct RequestScreenContent: View {
             let text = TimestampFormatter.short(raw)
             return text.isEmpty ? nil : text
         }
-        let meta = [thread.author, time, isResolved ? Copy.PullRequest.resolved : nil]
+        let meta = [thread.author, time, isResolved ? Copy.PullRequest.resolved : nil,
+                    thread.outdated ? Copy.PullRequest.outdated : nil]
             .compactMap { $0 }
             .filter { !$0.isEmpty }
             .joined(separator: ", ")
@@ -369,7 +370,7 @@ struct RequestScreenContent: View {
                     .accessibilityLabel(place)
                 Group {
                     if let onOpenFile {
-                        Button { onOpenFile(path, thread.line) } label: { label }
+                        Button { onOpenFile(path, thread.currentLine) } label: { label }
                             .buttonStyle(.row)
                     } else {
                         label
@@ -378,10 +379,10 @@ struct RequestScreenContent: View {
                 .whyLineLongPress(
                     path: projectPath,
                     file: path,
-                    line: thread.line ?? 0,
+                    line: thread.currentLine ?? 0,
                     sessionID: chat.session.id,
                     client: chat.client,
-                    isEnabled: (thread.line ?? 0) > 0,
+                    isEnabled: (thread.currentLine ?? 0) > 0,
                     onOpenMessage: onOpenMessage
                 )
             }

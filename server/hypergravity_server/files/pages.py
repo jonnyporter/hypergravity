@@ -390,9 +390,9 @@ class Files:
             self._forget(self._deleted.popitem(last=False)[1])
         return {"undo": name}
 
-    async def undo(self, name: str) -> dict[str, Any]:
+    async def undo(self, name: str, place: Place | None = None) -> dict[str, Any]:
         taken = self._deleted.get(name)
-        if taken is None:
+        if taken is None or (place is not None and (place.told != taken.place.told or place.folder != taken.place.folder)):
             raise Refused(404, words.CANNOT_UNDO)
         try:
             await asyncio.to_thread(

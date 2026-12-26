@@ -12,10 +12,10 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Annotated, Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 from . import git_work, words
-from .models import Asked, SessionSummary, Work
+from .models import AgentID, Asked, SessionSummary, Work
 from .rights import DO_ANSWER_STEPS, has_rights
 from .work import can_bundle_approval
 from .work_checks import CheckProblem
@@ -42,6 +42,8 @@ class StepRequest(BaseModel):
     also_asks: list[Annotated[str, Field(max_length=100)]] = Field(default_factory=list, max_length=50)
     # For a commit.
     message: str | None = Field(default=None, max_length=20_000)
+    agent: AgentID | None = None
+    clean: StrictBool = False
 
 
 class StepRefused(RuntimeError):
@@ -191,12 +193,15 @@ class WorkSteps:
                 await self._go_on(session)
             case "switch":
                 assert work.next is not None and work.next.agent is not None
+                target = wanted.agent or work.next.agent
+                if not self._keeper.can_switch_to(session, target):
+                    raise StepRefused(words.NOT_OFFERED)
                 await self._agent.db.update_session(
                     session.id,
-                    agent_id=work.next.agent,
-                    model_id=await self._default_model_of(work.next.agent),
+                    agent_id=target,
+                    model_id=await self._default_model_of(target),
                 )
-                await self._go_on(session)
+                await self._go_on(session, Asked(do="hand_over", clean=wanted.clean))
             case "wait":
                 await self._keeper.wait_for_limit(session.id, True)
             case "check":
@@ -268,8 +273,8 @@ class WorkSteps:
             for sid, event_ids in resolved_by_session.items():
                 await self._keeper.notifications.on_events_resolved(event_ids, session_id=sid)
 
-    async def _go_on(self, session: SessionSummary) -> None:
-        asked = Asked(do="go_on")
+    async def _go_on(self, session: SessionSummary, asked: Asked | None = None) -> None:
+        asked = asked or Asked(do="go_on")
         with self._keeper.sending(session.id, asked):
             await self._agent.handle_user_message(session.id, words.GO_ON_MESSAGE, asked=asked)
 

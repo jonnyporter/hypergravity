@@ -48,7 +48,7 @@ class UpdateSettingsRequest(BaseModel):
     relay_enabled: bool | None = None
 
 
-class UpdateDeviceRightsRequest(BaseModel):
+class UpdateDeviceRightsRequest(BaseModel, extra="forbid"):
     rights: Literal["look", "answer", "all"] | None = None
     allow_terminal: StrictBool | None = None
 

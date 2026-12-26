@@ -734,6 +734,7 @@ struct RaceComparison: Codable, Equatable, Identifiable, Sendable {
     var keptSessionID: String?
     var recommendedSessionID: String?
     var whyRecommended: String?
+    var loserRemoved = false
     var entries: [Entry]
 
     enum CodingKeys: String, CodingKey {
@@ -742,6 +743,7 @@ struct RaceComparison: Codable, Equatable, Identifiable, Sendable {
         case keptSessionID = "kept_session_id"
         case recommendedSessionID = "recommended_session_id"
         case whyRecommended = "why_recommended"
+        case loserRemoved = "loser_removed"
     }
 
     init(
@@ -774,6 +776,7 @@ struct RaceComparison: Codable, Equatable, Identifiable, Sendable {
         keptSessionID = c.kindly(.keptSessionID)
         recommendedSessionID = c.kindly(.recommendedSessionID)
         whyRecommended = c.kindly(.whyRecommended)
+        loserRemoved = c.kindly(.loserRemoved) ?? false
         entries = c.kindly(all: .entries)
     }
 
@@ -798,6 +801,13 @@ struct RaceComparison: Codable, Equatable, Identifiable, Sendable {
         if let recommendedSessionID = update.recommendedSessionID { merged.recommendedSessionID = recommendedSessionID }
         if let whyRecommended = update.whyRecommended { merged.whyRecommended = whyRecommended }
         if !update.entries.isEmpty { merged.entries = update.entries }
+        // The event only has the aggregate flag. It means all other copies are gone.
+        if update.loserRemoved, let kept = merged.keptSessionID {
+            merged.loserRemoved = true
+            for i in merged.entries.indices where merged.entries[i].sessionID != kept {
+                merged.entries[i].copyRemoved = true
+            }
+        }
         return merged
     }
 }
@@ -815,10 +825,12 @@ struct GroupSummary: Codable, Equatable, Identifiable, Sendable {
         var modelID: String
         var touches: [String]
         var after: [String]
+        var clashWith: [String] = []
         var stage: String
 
         enum CodingKeys: String, CodingKey {
             case id, title, prompt, touches, after, stage
+            case clashWith = "clash_with"
             case sessionID = "session_id"
             case agentID = "agent_id"
             case modelID = "model_id"
@@ -856,6 +868,7 @@ struct GroupSummary: Codable, Equatable, Identifiable, Sendable {
             modelID = c.kindly(.modelID) ?? Worker.anyModel
             touches = c.kindly(all: .touches)
             after = c.kindly(all: .after)
+            clashWith = c.kindly(all: .clashWith)
             stage = c.kindly(.stage) ?? "draft"
         }
     }
@@ -865,6 +878,7 @@ struct GroupSummary: Codable, Equatable, Identifiable, Sendable {
     var title: String
     var target: String
     var integrationBranch: String?
+    var sourceSessionID: String?
     var state: String
     var line: String
     var parts: [Part]
@@ -872,6 +886,7 @@ struct GroupSummary: Codable, Equatable, Identifiable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, project, title, target, state, line, parts
         case integrationBranch = "integration_branch"
+        case sourceSessionID = "source_session_id"
     }
 
     init(
@@ -905,6 +920,7 @@ struct GroupSummary: Codable, Equatable, Identifiable, Sendable {
         title = c.kindly(.title) ?? ""
         target = c.kindly(.target) ?? ""
         integrationBranch = c.kindly(.integrationBranch)
+        sourceSessionID = c.kindly(.sourceSessionID)
         state = c.kindly(.state) ?? ""
         line = c.kindly(.line) ?? ""
         parts = c.kindly(all: .parts)
@@ -917,6 +933,7 @@ struct GroupSummary: Codable, Equatable, Identifiable, Sendable {
         try c.encode(title, forKey: .title)
         if !target.isEmpty { try c.encode(target, forKey: .target) }
         try c.encodeIfPresent(integrationBranch, forKey: .integrationBranch)
+        try c.encodeIfPresent(sourceSessionID, forKey: .sourceSessionID)
         try c.encode(state, forKey: .state)
         try c.encode(line, forKey: .line)
         try c.encode(parts, forKey: .parts)
@@ -984,6 +1001,35 @@ struct GroupProposeRequest: Encodable, Equatable, Sendable {
     }
 }
 
+/// The helper assigns the group ID and the progress of each part.
+struct GroupDraft: Encodable {
+    let group: GroupSummary
+
+    struct Part: Encodable {
+        let value: GroupSummary.Part
+
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: GroupSummary.Part.CodingKeys.self)
+            try c.encode(value.id, forKey: .id)
+            try c.encode(value.title, forKey: .title)
+            try c.encode(value.prompt, forKey: .prompt)
+            try c.encode(value.agentID, forKey: .agentID)
+            try c.encode(value.modelID, forKey: .modelID)
+            try c.encode(value.touches, forKey: .touches)
+            try c.encode(value.after, forKey: .after)
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: GroupSummary.CodingKeys.self)
+        try c.encode(group.project, forKey: .project)
+        try c.encode(group.title, forKey: .title)
+        if !group.target.isEmpty { try c.encode(group.target, forKey: .target) }
+        try c.encodeIfPresent(group.sourceSessionID, forKey: .sourceSessionID)
+        try c.encode(group.parts.map(Part.init), forKey: .parts)
+    }
+}
+
 struct GroupPatchRequest: Encodable, Equatable, Sendable {
     var title: String?
     var parts: [GroupSummary.Part]?
@@ -992,11 +1038,18 @@ struct GroupPatchRequest: Encodable, Equatable, Sendable {
         self.title = title
         self.parts = parts
     }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: GroupSummary.CodingKeys.self)
+        try c.encodeIfPresent(title, forKey: .title)
+        try c.encodeIfPresent(parts?.map(GroupDraft.Part.init), forKey: .parts)
+    }
 }
 
 // MARK: - Global /ws/events payloads
 
 enum GlobalEvent: Decodable, Equatable, Sendable {
+    case sessionPurged(SessionPurged)
     case groupUpdated(GroupSummary)
     case raceUpdated(RaceComparison)
     case pong
@@ -1010,6 +1063,8 @@ enum GlobalEvent: Decodable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let type = try c.decode(String.self, forKey: .type)
         switch type {
+        case "session_purged":
+            self = .sessionPurged(try SessionPurged(from: decoder))
         case "group_updated":
             self = .groupUpdated(try c.decode(GroupSummary.self, forKey: .group))
         case "race_updated":

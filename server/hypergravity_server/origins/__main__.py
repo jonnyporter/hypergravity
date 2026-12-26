@@ -1,5 +1,6 @@
 """Reads the history of a project beside everything else: `python -m hypergravity_server.origins <file> <folder>`."""
 
+from contextlib import suppress
 import os
 import signal
 import sys
@@ -16,7 +17,9 @@ def _stop(*_: object) -> None:
 
 
 if __name__ == "__main__":
-    os.nice(10)
+    # Some sandboxes disallow even lowering our own priority.
+    with suppress(PermissionError):
+        os.nice(10)
     signal.signal(signal.SIGPROF, _stop)
     journal = Journal(sys.argv[1])
     Reader(journal, sys.argv[2], Index(journal), {}).read(_LONGEST)

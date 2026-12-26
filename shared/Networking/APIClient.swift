@@ -171,7 +171,8 @@ actor APIClient {
     /// Cached capability probe for `GET /api/workers` (200 means Step 5 fields and routes exist).
     private var workersSupportCache: (epoch: Int, supported: Bool)?
 
-    init(config: ConnectionConfig, urlSessionConfiguration: URLSessionConfiguration = .default) {
+    init(config: ConnectionConfig, urlSessionConfiguration: URLSessionConfiguration = .default,
+         decoder: JSONDecoder = JSONDecoder()) {
         self.config = config
         self.redirectDelegate = StrictRedirectDelegate()
         let configuration = (urlSessionConfiguration.copy() as? URLSessionConfiguration) ?? .default
@@ -183,7 +184,7 @@ actor APIClient {
             delegate: redirectDelegate,
             delegateQueue: nil
         )
-        self.decoder = JSONDecoder()
+        self.decoder = decoder
         self.encoder = JSONEncoder()
     }
 
@@ -1201,7 +1202,7 @@ actor APIClient {
     }
 
     func createGroup(_ group: GroupSummary) async throws -> GroupSummary {
-        try await send(method: "POST", path: "/api/groups", body: group, timeout: 30)
+        try await send(method: "POST", path: "/api/groups", body: GroupDraft(group: group), timeout: 30)
     }
 
     func fetchGroups() async throws -> [GroupSummary] {

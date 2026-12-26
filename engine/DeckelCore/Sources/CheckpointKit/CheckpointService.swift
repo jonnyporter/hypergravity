@@ -54,9 +54,17 @@ public actor CheckpointService {
         }
     }
 
+    // Foundation may return the login user's folder even when the helper has a private TMPDIR.
+    private var temporaryDirectory: URL {
+        if let path = ProcessInfo.processInfo.environment["TMPDIR"], path.hasPrefix("/") {
+            return URL(fileURLWithPath: path, isDirectory: true)
+        }
+        return FileManager.default.temporaryDirectory
+    }
+
     private func withScratchDirectory<T: Sendable>(_ body: (URL) async throws -> T) async throws -> T {
         let fm = FileManager.default
-        let scratch = fm.temporaryDirectory.appendingPathComponent("deckel-tree-\(UUID().uuidString)", isDirectory: true)
+        let scratch = temporaryDirectory.appendingPathComponent("deckel-tree-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: scratch, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: scratch) }
         return try await body(scratch)
@@ -832,7 +840,7 @@ public actor CheckpointService {
     ) async throws {
         let fm = FileManager.default
         try fm.createDirectory(at: destination, withIntermediateDirectories: true)
-        let tempIndex = fm.temporaryDirectory.appendingPathComponent("deckel-mat-\(UUID().uuidString).index")
+        let tempIndex = temporaryDirectory.appendingPathComponent("deckel-mat-\(UUID().uuidString).index")
         defer { try? fm.removeItem(at: tempIndex) }
 
         let readRes = try await runner.runGit(

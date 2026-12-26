@@ -285,8 +285,8 @@ def register_file_routes(
         return gone
 
     @app.post("/api/files/undo", dependencies=all_guards)
-    async def undo_delete(body: UndoRequest, request: Request) -> dict[str, Any]:
-        back = await files(request).undo(body.undo)
+    async def undo_delete(place: OwnPlace, body: UndoRequest, request: Request) -> dict[str, Any]:
+        back = await files(request).undo(body.undo, place)
         finder(request).look_again()
         return back
 

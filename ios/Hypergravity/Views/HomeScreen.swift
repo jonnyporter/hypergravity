@@ -64,6 +64,12 @@ struct HomeScreen: View {
                 }
             }
             .frame(minHeight: 44)
+            if appState.isConnected, !appState.externalRequests.isEmpty, let client = appState.apiClient {
+                ExternalRequests(requests: appState.externalRequests, client: client) {
+                    Task { await appState.refreshLiveSilently() }
+                }
+                .padding(.vertical, 8)
+            }
             if let banner = appState.deepLinkBanner {
                 NoticeLine(text: banner) { appState.deepLinkBanner = nil }
             }

@@ -1341,6 +1341,9 @@ class WorkKeeper:
         waiters = self._agent.approvals if asks.kind == "approval" else self._agent.questions
         return waiters.has_live_waiter(asks.id)[0]
 
+    def can_switch_to(self, session: SessionSummary, target: str) -> bool:
+        return any(worker == target for worker, _, _ in self._helpers(session))
+
     def _helpers(self, session: SessionSummary) -> list[tuple[str, str, float | None]]:
         """Who could go on when a limit is used up, the one with the most left first."""
         found = []

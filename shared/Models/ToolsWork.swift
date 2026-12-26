@@ -549,6 +549,7 @@ struct ToolSkill: Codable, Equatable, Identifiable, Sendable {
     var allowedTools: [String]
     var scripts: [String]
     var body: String?
+    var bodyTruncated = false
     var fileCount: Int?
     var sizeBytes: Int64?
 
@@ -561,6 +562,7 @@ struct ToolSkill: Codable, Equatable, Identifiable, Sendable {
         case allowedTools = "allowed_tools"
         case fileCount = "file_count"
         case sizeBytes = "size_bytes"
+        case bodyTruncated = "body_truncated"
     }
 
     init(
@@ -630,6 +632,7 @@ struct ToolSkill: Codable, Equatable, Identifiable, Sendable {
         hasUnseen = c.kindly(.hasUnseen) ?? false
         allowedTools = (c.kindly(all: .allowedTools) as [String]).filter { !$0.isEmpty }
         body = c.kindly(.body)
+        bodyTruncated = c.kindly(.bodyTruncated) ?? false
         fileCount = c.kindly(.fileCount)
         sizeBytes = c.kindly(.sizeBytes)
     }

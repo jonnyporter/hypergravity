@@ -305,14 +305,20 @@ struct ArchiveEntryContent: Codable, Equatable, Hashable, Sendable {
         self.isSecretMasked = isSecretMasked
     }
 
+    private enum EntryKeys: String, CodingKey {
+        case text
+        case isRedacted = "is_redacted"
+    }
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        let entry = try decoder.container(keyedBy: EntryKeys.self)
         path = c.kindly(.path) ?? ""
-        member = c.kindly(.member) ?? ""
-        content = c.kindly(.content) ?? ""
+        member = c.kindly(.member) ?? path
+        content = c.kindly(.content) ?? entry.kindly(.text) ?? ""
         size = max(0, c.kindly(.size) ?? 0)
         isTruncated = c.kindly(.isTruncated) ?? false
-        isSecretMasked = c.kindly(.isSecretMasked) ?? false
+        isSecretMasked = c.kindly(.isSecretMasked) == true || entry.kindly(.isRedacted) == true
     }
 }
 

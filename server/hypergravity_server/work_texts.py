@@ -940,7 +940,7 @@ def _summarize_messages(messages: list[ChatMessage], scrub: Any) -> tuple[list[s
 
 
 def _pick_agent(infos: list[AgentInfo], preferred_id: str) -> tuple[AgentInfo, str] | None:
-    ready = [info for info in infos if info.state == "ready"]
+    ready = [info for info in infos if info.state == "ready" and info.kind != "api"]
     if not ready:
         return None
     ranked = sorted(

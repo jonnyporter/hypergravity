@@ -2024,6 +2024,8 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
     let id: String
     let sessionID: String
     let role: MessageRole
+    /// The mode when this message was sent, before any later changes to the session.
+    var agentMode: AgentMode?
     var content: String
     var reasoningContent: String?
     var imageDataURLs: [String]
@@ -2045,6 +2047,7 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
         case id
         case sessionID = "session_id"
         case role
+        case agentMode = "agent_mode"
         case asked
         case byHand = "by_hand"
         case comments
@@ -2093,6 +2096,7 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
         id = try c.decode(String.self, forKey: .id)
         sessionID = try c.decodeIfPresent(String.self, forKey: .sessionID) ?? ""
         let roleRaw = try c.decodeIfPresent(String.self, forKey: .role) ?? "assistant"
+        agentMode = try? c.decodeIfPresent(AgentMode.self, forKey: .agentMode)
         role = MessageRole(rawValue: roleRaw) ?? .assistant
         content = try c.decodeIfPresent(String.self, forKey: .content) ?? ""
         reasoningContent = try c.decodeIfPresent(String.self, forKey: .reasoningContent)
@@ -2435,7 +2439,58 @@ enum ClientEvent: Encodable, Sendable {
     }
 }
 
+struct SessionPurged: Decodable, Equatable, Sendable {
+    let sessionID: String
+    let kept: String?
+    let note: String?
+
+    enum CodingKeys: String, CodingKey {
+        case sessionID = "session_id"
+        case kept, note
+    }
+}
+
+struct ModelReading: Decodable, Equatable, Sendable {
+    let progress: Double
+    let tokens, total: Int
+    let secondsLeft: Double?
+
+    enum CodingKeys: String, CodingKey {
+        case progress, tokens, total
+        case secondsLeft = "seconds_left"
+    }
+}
+
+struct ModelSpeed: Decodable, Equatable, Sendable {
+    let messageID: String
+    let kept, read, written, guessed: Int
+    let readSeconds, writeSeconds: Double
+
+    enum CodingKeys: String, CodingKey {
+        case messageID = "message_id"
+        case kept, read, written, guessed
+        case readSeconds = "read_seconds"
+        case writeSeconds = "write_seconds"
+    }
+}
+
+struct ToolDraft: Decodable, Equatable, Sendable {
+    let messageID: String
+    let call: Int
+    let toolName, path, field, text: String
+
+    enum CodingKeys: String, CodingKey {
+        case messageID = "message_id"
+        case toolName = "tool_name"
+        case call, path, field, text
+    }
+}
+
 enum ServerEvent: Decodable, Sendable {
+    case modelReading(ModelReading)
+    case modelSpeed(ModelSpeed)
+    case toolDraft(ToolDraft)
+    case sessionPurged(SessionPurged)
     case status(state: AgentState, detail: String?, startedAt: String?, lastRun: LastRun?)
     case modelLoadProgress(modelID: String, progress: Double, detail: String?)
     case focusUpdated(focus: String?)
@@ -2493,6 +2548,14 @@ enum ServerEvent: Decodable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let type = try c.decode(String.self, forKey: .type)
         switch type {
+        case "session_purged":
+            self = .sessionPurged(try SessionPurged(from: decoder))
+        case "model_reading":
+            self = .modelReading(try ModelReading(from: decoder))
+        case "model_speed":
+            self = .modelSpeed(try ModelSpeed(from: decoder))
+        case "tool_draft":
+            self = .toolDraft(try ToolDraft(from: decoder))
         case "status":
             let rawState = try c.decodeIfPresent(String.self, forKey: .state) ?? "idle"
             let state = AgentState(rawValue: rawState) ?? .idle

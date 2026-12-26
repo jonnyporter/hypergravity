@@ -802,7 +802,7 @@ def test_malformed_items_summary_matches_json_and_exit_code() -> None:
     assert "3 decisions" not in out
 
 
-def test_real_fastapi_app_without_r7_5(tmp_path: Path) -> None:
+def test_real_fastapi_app(tmp_path: Path) -> None:
     repo = make_repo(tmp_path / "proj")
     app = create_app(
         config=ServerConfig(token=KEY, default_workspace=str(tmp_path)),
@@ -822,7 +822,6 @@ def test_real_fastapi_app_without_r7_5(tmp_path: Path) -> None:
                 headers={"Authorization": f"Bearer {KEY}"},
             ) as http,
         ):
-            assert not hasattr(app.state, "decision_rule_steps")
             s_cmd = (await http.post("/api/sessions", json={"title": "Safe cmd", "workspace_path": str(repo)})).json()["id"]
             s_q = (await http.post("/api/sessions", json={"title": "Format q", "workspace_path": str(repo)})).json()["id"]
             s_later = (await http.post("/api/sessions", json={"title": "Later cmd", "workspace_path": str(repo)})).json()["id"]
@@ -887,13 +886,14 @@ def test_real_fastapi_app_without_r7_5(tmp_path: Path) -> None:
 
                         async def key(self, allowed: str, *, wait: float | None = None) -> str:
                             chunk = self._next_chunk()
-                            if "Safe cmd" in chunk:
+                            # The previous confirmation can also contain a command title.
+                            headers = [line for line in chunk.splitlines() if line.startswith(("Safe cmd  ", "Later cmd  "))]
+                            assert len(headers) == 1, chunk
+                            if headers[0].startswith("Safe cmd  "):
                                 assert "y" in allowed
                                 return "y"
-                            if "Later cmd" in chunk:
-                                assert "l" in allowed
-                                return "l"
-                            raise AssertionError(f"Unexpected prompt chunk: {chunk!r}")
+                            assert "l" in allowed
+                            return "l"
 
                         async def line(self, *, or_empty: bool = False) -> str:
                             chunk = self._next_chunk()

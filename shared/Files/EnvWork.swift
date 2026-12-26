@@ -240,6 +240,7 @@ final class EnvWork {
     private func take(_ answer: EnvAnswer) {
         turn += 1
         alsoIn = answer.alsoIn.count
+        if let line = answer.oddLines.first { note = Copy.Env.oddLine(line) }
         if let new = answer.env { env = new } else { load() }
     }
 
@@ -276,7 +277,7 @@ final class EnvWork {
             take(answer)
             if !answer.wouldChange.isEmpty {
                 ask(file, answer.wouldChange, .lines(text))
-            } else if answer.saved.isEmpty {
+            } else if answer.saved.isEmpty && answer.oddLines.isEmpty {
                 note = Copy.Env.nothingToPaste
             }
         }

@@ -5,6 +5,8 @@ Changes of ours that Deckel does not have yet. Take them over there, then take
 the package from there again with engine/bring-deckel.sh, and empty this list.
 
 Platform
+  DeckelModel/GitScratch.swift         use the helper's private TMPDIR for Git scratch trees and indexes
+  CheckpointKit/CheckpointService.swift, LandedWork/LandedWorkService.swift and GitWorkspace/GitWorkspaceService.swift honor TMPDIR
   Package.swift                        macOS 14, since Hypergravity runs there
   CommandRunner/CommandRunner.swift    a lock and a way to start programs that macOS 14 has
   LocalStore/LocalStore.swift          a plain deinit

@@ -1439,6 +1439,9 @@ struct ToolSkillDetailScreen: View {
                 if let body = skill.body, !body.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         SectionLabel("SKILL.md") // words: draft
+                        if skill.bodyTruncated {
+                            Text("Only the first part of this file is shown.").type(.small).foregroundStyle(HG.muted) // words: draft
+                        }
                         Text(body)
                             .type(.monoSmall)
                             .foregroundStyle(HG.ink)

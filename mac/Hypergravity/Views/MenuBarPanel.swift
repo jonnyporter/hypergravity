@@ -386,10 +386,8 @@ private struct MenuBarSession: View {
                     onOpenQuestion: { openSession(session.id).askForAnswer() },
                     onOpenPlace: { openSession(session.id).open(WindowModel.Side($0)) },
                     onOpenRestore: { openSession(session.id).ask = .restore(session.id, before: nil) },
-                    onOpenPullRequest: {
-                        let target = openSession(session.id)
-                        target.open(.changes)
-                        target.gitForm = .pullRequest
+                    onOpenPullRequest: { step in
+                        openSession(session.id).showPullRequest(for: step)
                     }
                 )
             } else if let rowProblem {

@@ -42,6 +42,10 @@ final class SessionSocket: ObservableObject {
     @Published var planSteps: [PlanStep] = []
     @Published var currentFocus: String?
     @Published var modelLoadProgress: ModelLoadProgress?
+    @Published private(set) var modelReading: ModelReading?
+    @Published private(set) var modelSpeed: ModelSpeed?
+    /// Only the newest fragment. It may be a command or private file content.
+    @Published private(set) var toolDraft: ToolDraft?
     /// Something the agent or an action reported. Stays until it is dismissed or superseded.
     @Published var lastError: String?
     /// What to show of it. What the run's own line says already is not said twice.
@@ -141,6 +145,7 @@ final class SessionSocket: ObservableObject {
     var onTurnCompleted: ((ChatMessage, String?) -> Void)?
     var onRunInterruptedOrFailed: (() -> Void)?
     var onSessionUpdated: ((SessionSummary) -> Void)?
+    var onSessionPurged: ((SessionPurged) -> Void)?
     var onWorkUpdated: ((Work) -> Void)?
     var onReviewUpdated: ((ChangeReview) -> Void)?
     var onAutoApproveEnabled: (() -> Void)?
@@ -339,6 +344,9 @@ final class SessionSocket: ObservableObject {
     }
 
     func disconnect() {
+        modelReading = nil
+        modelSpeed = nil
+        toolDraft = nil
         flushPendingDeltas()
         isAttached = false
         shouldStayConnected = false
@@ -365,6 +373,7 @@ final class SessionSocket: ObservableObject {
         onTurnCompleted = nil
         onRunInterruptedOrFailed = nil
         onSessionUpdated = nil
+        onSessionPurged = nil
         onWorkUpdated = nil
         onReviewUpdated = nil
         onAutoApproveEnabled = nil
@@ -1671,8 +1680,20 @@ final class SessionSocket: ObservableObject {
         }
 
         switch event {
+        case let .modelReading(reading):
+            modelReading = reading
+
+        case let .modelSpeed(speed):
+            modelSpeed = speed
+
+        case let .toolDraft(draft):
+            modelReading = nil
+            toolDraft = draft
+
         case let .status(state, detail, startedAt, run):
             flushPendingDeltas()
+            if state != .thinking { modelReading = nil }
+            if state != .streaming { toolDraft = nil }
             stateClock += 1
             lastRun = state.isActive ? nil : (run ?? lastRun)
             agentState = state
@@ -1762,11 +1783,13 @@ final class SessionSocket: ObservableObject {
 
         case let .messageCreated(message):
             flushPendingDeltas()
+            if message.role == .user { modelSpeed = nil }
             eventClock += 1
             upsertMessage(message)
             streamRevision += 1
 
         case let .reasoningDelta(messageID, delta):
+            if modelReading != nil { modelReading = nil }
             eventClock += 1
             if reasoningStartedAtByMessageID[messageID] == nil {
                 reasoningStartedAtByMessageID[messageID] = Date()
@@ -1791,6 +1814,7 @@ final class SessionSocket: ObservableObject {
             scheduleDeltaFlushIfNeeded()
 
         case let .toolCallStarted(messageID, toolCall):
+            toolDraft = nil
             flushPendingDeltas()
             eventClock += 1
             ensureAssistantMessageExists(id: messageID)
@@ -1920,6 +1944,9 @@ final class SessionSocket: ObservableObject {
             upsertMessage(finalMessage)
             onTurnCompleted?(finalMessage, outcome)
             streamRevision += 1
+
+        case let .sessionPurged(notice):
+            onSessionPurged?(notice)
 
         case let .workUpdated(new):
             take(new)
@@ -2120,6 +2147,7 @@ final class EventsSocket: ObservableObject {
     var openRaceID: String?
     var onGroupUpdated: ((GroupSummary) -> Void)?
     var onRaceUpdated: ((RaceComparison) -> Void)?
+    var onSessionPurged: ((SessionPurged) -> Void)?
 
     private let client: any EventsHelper
     private let pollInterval: Duration
@@ -2186,6 +2214,7 @@ final class EventsSocket: ObservableObject {
     func clearCallbacks() {
         onGroupUpdated = nil
         onRaceUpdated = nil
+        onSessionPurged = nil
     }
 
     private func cancelTasks() {
@@ -2251,6 +2280,8 @@ final class EventsSocket: ObservableObject {
             }
             races[update.id] = merged
             onRaceUpdated?(merged)
+        case let .sessionPurged(notice):
+            onSessionPurged?(notice)
         case .pong, .unknown:
             break
         }

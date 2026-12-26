@@ -54,6 +54,7 @@ final class AppModel {
 
     private(set) var approvals: [ApprovalRequest] = []
     private(set) var questions: [UserQuestion] = []
+    private(set) var externalRequests: [ExternalAgentRequest] = []
     /// Maps an approval ID to matching pending sandboxed commands in the same project.
     private(set) var sameInProject: [String: [PendingWork.SameCommand]] = [:]
     /// Archived session count reported by the helper; `nil` on older helpers without archive support.
@@ -128,6 +129,8 @@ final class AppModel {
     }
 
     @ObservationIgnored private(set) var client: APIClient?
+    @ObservationIgnored private var events: EventsSocket?
+    @ObservationIgnored private var lastPurge: SessionPurged?
     /// The files that people have open, in all windows.
     private(set) var files: OpenFiles?
     /// Everything about models on this Mac: list, downloads, places, helpers, and Trash.
@@ -232,6 +235,8 @@ final class AppModel {
         projectsTask?.cancel()
         projectsTask = nil
         for conversation in conversations.values { conversation.socket.disconnect() }
+        events?.stop()
+        events = nil
         conversations = [:]
         projectWorks = [:]
         await supervisor.stop()
@@ -303,6 +308,12 @@ final class AppModel {
         } else {
             client = APIClient(config: config)
         }
+        events?.stop()
+        if let client {
+            events = EventsSocket(client: client)
+            events?.onSessionPurged = { [weak self] in self?.receivePurge($0) }
+            events?.start()
+        }
         if files == nil, let client { files = .onMac(client) }
         if modelsWork == nil, let client {
             let work = ModelsWork(client)
@@ -335,6 +346,7 @@ final class AppModel {
         projects = []
         projectWorks = [:]
         sameInProject = [:]
+        externalRequests = []
         connectionGeneration += 1
         externalMCP = nil
         isLoadingExternalMCP = false
@@ -383,6 +395,7 @@ final class AppModel {
         let open = pending.approvals.filter { !deciding.contains($0.id) }
         if approvals != open { approvals = open }
         if questions != pending.questions { questions = pending.questions }
+        if externalRequests != pending.externalRequests { externalRequests = pending.externalRequests }
         let openIDs = Set(open.map(\.id))
         let openSame = pending.sameInProject.reduce(into: [String: [PendingWork.SameCommand]]()) { result, pair in
             guard openIDs.contains(pair.key) else { return }
@@ -1513,6 +1526,7 @@ final class AppModel {
             self?.refresh()
         }
         socket.onSessionUpdated = { [weak self] in self?.follow($0) }
+        socket.onSessionPurged = { [weak self] in self?.receivePurge($0) }
         socket.onPendingApprovalsChanged = { [weak self] _ in self?.refresh() }
         socket.onPendingQuestionsChanged = { [weak self] _ in self?.refresh() }
         socket.onModelLoaded = { [weak self] _ in
@@ -1793,6 +1807,13 @@ final class AppModel {
             if let kept = answer.kept { showDeleteKept(kept) }
             if let note = answer.note { news = note }
         }
+    }
+
+    private func receivePurge(_ notice: SessionPurged) {
+        // Older helpers only send this to conversations. Newer ones also tell the list.
+        guard lastPurge != notice else { return }
+        lastPurge = notice
+        applySessionPurged(sessionID: notice.sessionID, kept: notice.kept, note: notice.note)
     }
 
     /// Merges late `kept`/`note` fields from a helper `session_purged` event into the active undo entry,

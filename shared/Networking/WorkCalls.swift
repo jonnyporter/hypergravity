@@ -450,11 +450,13 @@ struct PendingWork: Decodable, Equatable, Sendable {
 
     let approvals: [ApprovalRequest]
     let questions: [UserQuestion]
+    private(set) var externalRequests: [ExternalAgentRequest] = []
     /// Maps an approval ID to matching pending sandboxed commands in the same project.
     var sameInProject: [String: [SameCommand]] = [:]
 
     enum CodingKeys: String, CodingKey {
         case approvals, questions
+        case externalRequests = "external_requests"
         case sameInProject = "same_in_project"
     }
 
@@ -479,6 +481,8 @@ struct PendingWork: Decodable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         approvals = c.kindly(all: .approvals)
         questions = c.kindly(all: .questions)
+        let requests: [ExternalAgentRequest] = c.kindly(all: .externalRequests)
+        externalRequests = requests.filter { $0.status == "pending" }
         if let map = try? c.nestedContainer(keyedBy: DynamicKey.self, forKey: .sameInProject) {
             var decoded: [String: [SameCommand]] = [:]
             for key in map.allKeys {

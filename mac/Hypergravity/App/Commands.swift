@@ -202,9 +202,7 @@ extension WindowModel {
         case .answer: answer(now.question, in: conversation)
         case let .work(place): open(Side(place))
         case .goBack: ask = .restore(conversation.id, before: nil)
-        case .pullRequest:
-            open(.changes)
-            gitForm = .pullRequest
+        case .pullRequest: showPullRequest(for: step)
         case let .web(url): Outside.open(url)
         case nil:
             guard let action = step.action else { return }
@@ -214,6 +212,12 @@ extension WindowModel {
                 Task { await conversation.steps.run(action, work: now.work) }
             }
         }
+    }
+
+    func showPullRequest(for step: Work.Step) {
+        if step.action == .openRequest { return openRequestTab() }
+        open(.changes)
+        gitForm = .pullRequest
     }
 
     /// Sends what was chosen or typed.

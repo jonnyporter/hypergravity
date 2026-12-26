@@ -214,6 +214,7 @@ struct PullRequestCheck: Codable, Equatable, Hashable, Identifiable, Sendable {
         case startedAt = "started_at"
         case workflowName = "workflow_name"
         case workflowNameCamel = "workflowName"
+        case workflow
     }
 
     init(
@@ -236,10 +237,11 @@ struct PullRequestCheck: Codable, Equatable, Hashable, Identifiable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         name = try c.decode(String.self, forKey: .name)
         state = c.kindly(.state) ?? ""
-        conclusion = c.kindly(.conclusion)
+        let result: String? = c.kindly(.conclusion)
+        conclusion = result.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
         url = c.kindly(.url)
         at = c.kindly(.at) ?? c.kindly(.completedAt) ?? c.kindly(.startedAt)
-        workflowName = c.kindly(.workflowName) ?? c.kindly(.workflowNameCamel)
+        workflowName = c.kindly(.workflow) ?? c.kindly(.workflowName) ?? c.kindly(.workflowNameCamel)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -261,10 +263,13 @@ struct PullRequestThread: Codable, Equatable, Hashable, Identifiable, Sendable {
     var author: String
     var body: String
     var resolved: Bool
+    var outdated = false
     var at: String?
 
+    var currentLine: Int? { outdated ? nil : line }
+
     enum CodingKeys: CodingKey {
-        case id, path, line, author, body, resolved, at
+        case id, path, line, author, body, resolved, outdated, at
     }
 
     init(
@@ -293,6 +298,7 @@ struct PullRequestThread: Codable, Equatable, Hashable, Identifiable, Sendable {
         author = c.kindly(.author) ?? ""
         body = c.kindly(.body) ?? ""
         resolved = c.kindly(.resolved) ?? false
+        outdated = c.kindly(.outdated) ?? false
         at = c.kindly(.at)
     }
 }
@@ -598,8 +604,9 @@ final class PullRequestWork: ObservableObject {
             if clearsProblem { problem = nil }
         } catch {
             guard !error.isCancellation, clock == started, !isSending else { return }
-            if let code = (error as? APIError)?.statusCode, code == 404 || code == 405 {
-                isUnsupported = true
+            let apiError = error as? APIError
+            isUnsupported = apiError?.isMissingRoute == true || apiError?.statusCode == 405
+            if isUnsupported {
                 if clearsProblem { problem = nil }
                 return
             }

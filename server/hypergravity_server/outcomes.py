@@ -144,6 +144,7 @@ class OutcomeRunRow(BaseModel):
     estimated_usd: float | None = None
     duration_seconds: float | None = None
     last_at: str
+    outcome: str
 
 
 class OutcomeRuns(BaseModel):
@@ -956,6 +957,7 @@ class Outcomes:
                 }
                 grouped[sid] = entry
             entry["last_at"] = max(entry["last_at"], str(row["ended_at"] or row["created_at"]))
+            entry["outcome"] = row["outcome"]
             if row["reverted"]:
                 entry["undone"] = True
             if row["outcome"] == "reverted":
@@ -1022,6 +1024,7 @@ class Outcomes:
                 ),
                 duration_seconds=round(item["seconds"], 3) if item["any_seconds"] else None,
                 last_at=item["last_at"],
+                outcome=item["outcome"],
             )
             for item in page
         ]

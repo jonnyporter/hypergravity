@@ -333,7 +333,7 @@ class Devices:
             "has_push": name in push_ids,
         }
 
-    def set_rights(self, name: str, rights: str) -> dict[str, Any] | None:
+    def set_rights(self, name: str, rights: str, *, allow_terminal: bool | None = None) -> dict[str, Any] | None:
         """Persist new rights for a paired device, closing open connections on downgrade."""
         if rights not in VALID_DEVICE_RIGHTS:
             raise ValueError(f"Invalid device rights: {rights!r}")
@@ -342,8 +342,9 @@ class Devices:
             return None
         old_rights = _device_rights(record)
         old_terminal = _device_allow_terminal(record)
-        # Preserve terminal access only when the device already had effective full rights.
-        new_terminal = old_terminal if rights == ALL else False
+        if allow_terminal is not None and (not isinstance(allow_terminal, bool) or (allow_terminal and rights != ALL)):
+            raise ValueError("Terminal access requires full rights")
+        new_terminal = (old_terminal if allow_terminal is None else allow_terminal) and rights == ALL
         updated = {**record, "kind": _device_kind(record), "rights": rights, "allow_terminal": new_terminal}
         changed = (
             record.get("rights") != rights
@@ -359,7 +360,7 @@ class Devices:
             self.on_rights_downgraded(name)
         if old_terminal and not new_terminal:
             self.on_terminal_revoke(name)
-        if old_rights != rights:
+        if old_rights != rights or old_terminal != new_terminal:
             self.on_change(name)
         return self._row(name, self._config.devices[name], self.on_push_status())
 

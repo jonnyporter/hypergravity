@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+@testable import Phone
 
 /// The helper of the Mac in a process and a folder of its own. Phones reach it at [::1], so nobody else finds it.
 final class RealHelper {
@@ -11,9 +12,10 @@ final class RealHelper {
     private var token = ""
 
     var address: String { "http://[::1]:\(port)" }
+    var widgetCredentials: WidgetConnectionCredentials { .init(loopbackPort: port, token: token) }
 
     /// `settings` is what an older version has left.
-    init(settings: [String: Any] = [:]) async throws {
+    init(settings: [String: Any] = [:], contracts: Bool = false, fixture: String? = nil) async throws {
         let server = URL(fileURLWithPath: #filePath).resolvingSymlinksInPath().deletingLastPathComponent()
             .appendingPathComponent("../../../../server").standardizedFileURL
         let python = ProcessInfo.processInfo.environment["HYPERGRAVITY_PYTHON"] ?? server.path + "/.venv/bin/python"
@@ -40,20 +42,39 @@ final class RealHelper {
             "HYPERGRAVITY_LM_STUDIO_URL": "http://127.0.0.1:9", "HYPERGRAVITY_DISABLE_WORMHOLE": "1",
         ]
         (process.standardOutput, process.standardError) = (FileHandle.nullDevice, FileHandle.nullDevice)
+        if contracts {
+            process.environment?["HYPERGRAVITY_KEYCHAIN"] = "memory"
+            process.arguments = ["-m", "tests.contract_helper", "\(port)"]
+            if let fixture { process.arguments?.append(fixture) }
+            process.standardError = FileHandle.standardError
+        }
         try process.run()
         for _ in 0..<300 where token.isEmpty {
+            if !process.isRunning { break }
             try await Task.sleep(for: .milliseconds(100))
             guard (try? await ask("GET", "/health")) != nil else { continue }
             let saved = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any]
             token = saved?["token"] as? String ?? ""
         }
-        guard !token.isEmpty else { throw URLError(.cannotConnectToHost) }
+        guard !token.isEmpty else {
+            end()
+            throw URLError(.cannotConnectToHost)
+        }
     }
 
     func end() {
-        process.terminate()
+        if process.isRunning { process.terminate() }
         process.waitUntilExit()
         try? FileManager.default.removeItem(at: folder)
+    }
+
+    var client: APIClient {
+        client(decoder: JSONDecoder())
+    }
+
+    func client(decoder: JSONDecoder) -> APIClient {
+        APIClient(config: .init(macName: "Test", lanURL: "http://127.0.0.1:\(port)", token: token),
+                  urlSessionConfiguration: .ephemeral, decoder: decoder)
     }
 
     /// As the app on the Mac asks.

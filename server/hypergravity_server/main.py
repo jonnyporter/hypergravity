@@ -157,6 +157,8 @@ from .tools import (
 from .tools_api import prune_allowed_tools, register_tools_routes
 from .tools_store import ToolsStore
 from .work_api import register_work_routes
+from .project_api import register_project_routes
+from .work_why import WorkWhy
 from .workers_api import register_worker_routes
 from .work_keeper import WorkKeeper
 from .work_review import changes_for
@@ -290,6 +292,7 @@ async def _purge_session(
             event["kept"] = kept
         if note:
             event["note"] = note
+        await app.state.events.broadcast(event)
         await agent.broadcaster.broadcast_all(event)
     return kept, note
 
@@ -935,6 +938,7 @@ def create_app(
         # Reconcile stale pending approvals/questions from any prior crashed process (H03).
         await agent.reconcile_startup()
         await agent.agents.load(database)
+        agent.guard_settings_provider = lambda: cfg.workers.get("guards")
         remove_leftovers()
         projects = Projects(database)
         await projects.start()
@@ -984,6 +988,7 @@ def create_app(
         app.state.agent = agent
         app.state.projects = projects
         app.state.work = work
+        app.state.why = WorkWhy(database, nets=agent.nets)
         app.state.steps = steps
         sim_service = simulators or getattr(app.state, "simulators", None) or SimulatorService()
         if sim_service._in_use_by is None:
@@ -1250,6 +1255,7 @@ def create_app(
             await races.close()
             events.close_all()
             await asked.close()
+            await app.state.why.close()
             await work.close()
             await lm_client.close()
             await app.state.model_memory.close()
@@ -1310,6 +1316,7 @@ def create_app(
     register_agent_routes(app, require_auth, require_this_mac)
     register_worker_routes(app, require_auth, require_this_mac)
     register_work_routes(app, require_auth)
+    register_project_routes(app, require_auth)
     register_preview_routes(app, require_auth, require_this_mac, socket_is_allowed)
     register_file_routes(app, require_auth, socket_is_allowed)
     register_docs_routes(app, require_auth)

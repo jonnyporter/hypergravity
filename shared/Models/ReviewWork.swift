@@ -301,7 +301,7 @@ struct ChangeReview: Codable, Equatable, Sendable {
 /// A comment attached to a diff line, sent with the person's next message or steer.
 struct LineComment: Codable, Equatable, Hashable, Identifiable, Sendable {
     enum Side: String, Codable, Sendable {
-        case old, new
+        case old, new, context
     }
 
     let id: String

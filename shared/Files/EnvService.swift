@@ -88,6 +88,7 @@ struct MissingName: Equatable, Identifiable, Sendable {
     /// The file it would go into.
     let into: String
     var why = Reason.example
+    var isRisky = false
     /// Where the name stands.
     var path: String?
     var line: Int?
@@ -113,6 +114,7 @@ struct KeptEnv: Equatable, Identifiable, Sendable {
 
 struct EnvAnswer: Equatable, Sendable {
     var saved: [String] = []
+    var oddLines: [Int] = []
     /// These have another value already, and nothing was written for them.
     var wouldChange: [String] = []
     /// The copies that got it too.
@@ -216,13 +218,14 @@ extension EnvName: Decodable {
 }
 
 extension MissingName: Decodable {
-    private enum Key: String, CodingKey { case name, into, why, path, line, note, from, project }
+    private enum Key: String, CodingKey { case name, into, why, path, line, note, from, project, isRisky = "is_risky" }
 
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: Key.self)
         name = try box.decode(String.self, forKey: .name)
         into = try box.decodeIfPresent(String.self, forKey: .into) ?? ".env"
         why = (try? box.decodeIfPresent(Reason.self, forKey: .why)) ?? .code
+        isRisky = try box.decodeIfPresent(Bool.self, forKey: .isRisky) ?? false
         path = try box.decodeIfPresent(String.self, forKey: .path)
         line = try box.decodeIfPresent(Int.self, forKey: .line)
         from = try box.decodeIfPresent(String.self, forKey: .from)
@@ -246,11 +249,12 @@ extension KeptEnv: Decodable {
 }
 
 extension EnvAnswer: Decodable {
-    private enum Key: String, CodingKey { case saved, env, wouldChange = "would_change", alsoIn = "also_in" }
+    private enum Key: String, CodingKey { case saved, env, wouldChange = "would_change", alsoIn = "also_in", oddLines = "odd_lines" }
 
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: Key.self)
         saved = try box.decodeIfPresent([String].self, forKey: .saved) ?? []
+        oddLines = try box.decodeIfPresent([Int].self, forKey: .oddLines) ?? []
         wouldChange = try box.decodeIfPresent([String].self, forKey: .wouldChange) ?? []
         alsoIn = try box.decodeIfPresent([String].self, forKey: .alsoIn) ?? []
         env = try box.decodeIfPresent(EnvPlace.self, forKey: .env)

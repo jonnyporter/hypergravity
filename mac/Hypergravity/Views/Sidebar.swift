@@ -53,6 +53,10 @@ struct Sidebar: View {
             }
 
             pendingBar
+            if app.isConnected, !app.externalRequests.isEmpty, let client = app.client {
+                ExternalRequests(requests: app.externalRequests, client: client) { app.refresh() }
+                    .padding(.horizontal, 20).padding(.vertical, 8)
+            }
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -299,10 +303,9 @@ struct Sidebar: View {
                                     window.show(session.id)
                                     window.ask = .restore(session.id, before: nil)
                                 },
-                                onOpenPullRequest: {
+                                onOpenPullRequest: { step in
                                     window.show(session.id)
-                                    window.open(.changes)
-                                    window.gitForm = .pullRequest
+                                    window.showPullRequest(for: step)
                                 },
                                 onUserChange: { sessionID in
                                     freeze.applyUserChange(app.groups, sessionID: sessionID)
@@ -937,7 +940,7 @@ struct SessionRow: View {
     var onOpenQuestion: (() -> Void)?
     var onOpenPlace: ((WorkPlace) -> Void)?
     var onOpenRestore: (() -> Void)?
-    var onOpenPullRequest: (() -> Void)?
+    var onOpenPullRequest: ((Work.Step) -> Void)?
     var onUserChange: ((String) -> Void)?
     let onOpen: () -> Void
 
@@ -1068,8 +1071,8 @@ struct SessionRow: View {
                     onOpenRestore: {
                         if let onOpenRestore { onOpenRestore() } else { onOpen() }
                     },
-                    onOpenPullRequest: {
-                        if let onOpenPullRequest { onOpenPullRequest() } else { onOpen() }
+                    onOpenPullRequest: { step in
+                        if let onOpenPullRequest { onOpenPullRequest(step) } else { onOpen() }
                     }
                 )
             } else if showsActions, let rowProblem {
@@ -1160,7 +1163,7 @@ struct SessionActionControls: View {
     let onOpenQuestion: () -> Void
     let onOpenPlace: (WorkPlace) -> Void
     let onOpenRestore: () -> Void
-    let onOpenPullRequest: () -> Void
+    let onOpenPullRequest: (Work.Step) -> Void
 
     @State private var guardState = RowActionGuard()
     @State private var busyLabel: String?
@@ -1526,7 +1529,7 @@ struct SessionActionControls: View {
             case .answer: onOpenQuestion()
             case let .work(target): onOpenPlace(target)
             case .goBack: onOpenRestore()
-            case .pullRequest: onOpenPullRequest()
+            case .pullRequest: onOpenPullRequest(step)
             case let .web(url): Outside.open(url)
             }
             return

@@ -43,7 +43,8 @@ enum PullRequestPanelPolicy {
 
     static func threadHeader(_ thread: PullRequestThread) -> String {
         let time = thread.at.map { TimestampFormatter.short($0) }
-        let who = [thread.author.isEmpty ? nil : thread.author, (time?.isEmpty == false) ? time : nil]
+        let who = [thread.author.isEmpty ? nil : thread.author, (time?.isEmpty == false) ? time : nil,
+                   thread.outdated ? Copy.PullRequest.outdated : nil]
             .compactMap { $0 }
             .joined(separator: ", ")
         guard let path = thread.path, !path.isEmpty else { return who }
@@ -399,7 +400,7 @@ struct PullRequestPanelView: View {
         return VStack(alignment: .leading, spacing: 8) {
             let header = PullRequestPanelPolicy.threadHeader(thread)
             if let path = thread.path, !path.isEmpty {
-                Button { onOpenChanges(path, thread.line) } label: {
+                Button { onOpenChanges(path, thread.currentLine) } label: {
                     Text(verbatim: header)
                         .type(.macMonoSmall)
                         .foregroundStyle(HG.muted)

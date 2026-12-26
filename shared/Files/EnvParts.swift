@@ -435,6 +435,10 @@ private struct MissingRow: View {
             } value: {
                 EnvField(label: Copy.Env.value(of: missing.name), visible: env.changes[missing.id]?.value ?? "", prompt: Copy.Env.missing, onPaste: { env.paste($0, into: missing.into) }, onEdit: { env.isEdited = $0 }) { env.fill(missing, $0) }
             } signs: {}
+            if missing.isRisky {
+                Text(Copy.Env.risky).type(Sized.note).foregroundStyle(HG.muted)
+                    .fixedSize(horizontal: false, vertical: true).padding(.bottom, 6)
+            }
             if missing.path != nil || missing.from != nil {
                 Flow(spacing: 14) {
                     if let path = missing.path {

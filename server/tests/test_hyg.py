@@ -89,6 +89,7 @@ class Home:
             "PATH": TEST_PATH,
             "SHELL": "/bin/false",
             "HOME": str(root),
+            "TMPDIR": str(root),
             "PYTHONPATH": str(Path(__file__).resolve().parents[1]),
             "TERM": "xterm-256color",
             "LANG": "en_US.UTF-8",

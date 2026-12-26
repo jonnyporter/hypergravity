@@ -1,0 +1,148 @@
+"""Git drafts, line history and the project's host."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Coroutine
+import os
+from typing import Annotated, Any, Literal
+
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Path as PathParam
+from pydantic import BaseModel, Field
+
+from . import words
+from .files.pages import Place
+from .git_api import Session
+from .git_run import GitProblem
+from .hosts.base import (
+    HostNotFound, Issue, IssuePage, IssueState, PublishedRepo, PullRequestPage, RequestAction, RequestView,
+)
+from .local_api import require_this_mac
+from .models import SessionSummary
+from .rights import allow
+from .work_api import ProjectFolder, _checked_project
+from .work_requests import SessionRequestDetail
+from .work_texts import Draft, DraftRequest, WorkTexts
+from .work_why import NOTE_MISSING, WhyLine
+
+
+class ProjectBody(BaseModel, extra="forbid"):
+    path: str = Field(min_length=1, max_length=4096)
+
+
+class OpenRequest(ProjectBody):
+    number: int = Field(gt=0)
+    own_copy: bool = True
+
+
+class ActionBody(BaseModel, extra="forbid"):
+    head_sha: str | None = None
+    thread_id: str | None = None
+    body: str | None = None
+    enabled: bool | None = None
+    reviewers: list[str] | None = None
+    base: str | None = None
+
+
+class NewIssue(ProjectBody):
+    title: str = Field(min_length=1)
+    body: str = ""
+    labels: list[str] = Field(default_factory=list)
+
+
+class IssueChange(ProjectBody):
+    state: Literal["open", "closed"] | None = None
+    labels: list[str] | None = None
+
+
+class Publish(ProjectBody):
+    name: str = Field(min_length=1)
+    visibility: Literal["private", "public"]
+    host_account: str | None = None
+
+
+async def _ask[T](call: Coroutine[Any, Any, T]) -> T:
+    try:
+        return await call
+    except HostNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except GitProblem as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+def _detail(detail: SessionRequestDetail) -> dict[str, Any]:
+    # The short request on a session omits the host's title, body and author.
+    result = detail.model_dump()
+    for key in ("title", "body", "is_draft", "base", "head_sha", "author", "host", "unresolved_comments"):
+        result["request"][key] = result[key]
+    return result
+
+
+def register_project_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
+    look = [Depends(require_auth), allow("look")]
+    change = [Depends(require_auth), allow("all")]
+    here = [Depends(require_auth), Depends(require_this_mac), allow("mac_only")]
+
+    @app.post("/api/sessions/{session_id}/git/draft", dependencies=change)
+    async def draft(session: Session, body: DraftRequest) -> Draft:
+        state = app.state
+        writer = WorkTexts(state.db, state.lmstudio, state.agent.agents, state.agent.nets, state.projects)
+        return await _ask(writer.draft(session, body.kind))
+
+    @app.get("/api/sessions/{session_id}/request", dependencies=look)
+    async def request_detail(session: Session) -> dict[str, Any]:
+        return _detail(await _ask(app.state.work.requests.detail(session.id)))
+
+    @app.post("/api/sessions/{session_id}/request/{action}", dependencies=change)
+    async def act(session: Session, action: RequestAction, body: ActionBody) -> dict[str, Any]:
+        return _detail(await _ask(app.state.work.requests.act(session.id, action, **body.model_dump())))
+
+    @app.get("/api/project/requests", dependencies=look)
+    async def requests(path: ProjectFolder, view: RequestView = "open", page: int = Query(1, ge=1)) -> PullRequestPage:
+        return await _ask(app.state.work.requests.list_requests(path, view=view, page=page))
+
+    @app.post("/api/requests/open", dependencies=change)
+    async def open_request(body: OpenRequest, request: Request) -> dict[str, SessionSummary]:
+        path = await _checked_project(body.path, request)
+        session, _ = await _ask(app.state.work.requests.open_request(path, body.number, own_copy=body.own_copy))
+        return {"session": session}
+
+    @app.get("/api/project/issues", dependencies=look)
+    async def issues(
+        path: ProjectFolder, q: str = "", state: IssueState = "open", page: int = Query(1, ge=1)
+    ) -> IssuePage:
+        return await _ask(app.state.work.requests.list_issues(path, query=q, state=state, page=page))
+
+    @app.post("/api/project/issues", dependencies=change)
+    async def create_issue(body: NewIssue, request: Request) -> Issue:
+        path = await _checked_project(body.path, request)
+        return await _ask(app.state.work.requests.create_issue(path, body.title, body.body, labels=body.labels))
+
+    @app.patch("/api/project/issues/{number}", dependencies=change)
+    async def update_issue(number: Annotated[int, PathParam(gt=0)], body: IssueChange, request: Request) -> Issue:
+        path = await _checked_project(body.path, request)
+        return await _ask(app.state.work.requests.update_issue(path, number, state=body.state, labels=body.labels))
+
+    @app.post("/api/project/publish", dependencies=here)
+    async def publish(body: Publish, request: Request) -> PublishedRepo:
+        path = await _checked_project(body.path, request)
+        return await _ask(app.state.work.requests.publish_repo(
+            path, body.name, visibility=body.visibility, host_account=body.host_account,
+        ))
+
+    @app.get("/api/project/why-line", dependencies=look)
+    async def why_line(
+        path: ProjectFolder, file: str, line: Annotated[int, Query(gt=0)], session_id: str | None = None,
+    ) -> WhyLine:
+        place = Place(path)
+        if session_id is not None:
+            session = await app.state.db.get_session(session_id)
+            if session is None:
+                raise HTTPException(404, "Session not found")
+            if os.path.realpath(app.state.work.project_of(session)) != os.path.realpath(path):
+                raise HTTPException(403, words.NO_KNOWN_PROJECT)
+            place = Place(session.workspace_path, session)
+        opened = await app.state.files.open(place, file, as_text=True)
+        if opened["text"] is None:
+            return WhyLine(file=file, line=line, note=NOTE_MISSING)
+        return await app.state.why.why(place.folder, opened["path"], line, opened["text"], project=path)

@@ -1707,7 +1707,8 @@ async def pair(desk: Desk) -> int:
         raise HygProblem("Pairing code is only shown in a terminal.")
     from ..pairing import render_terminal_qr
 
-    info = await desk.mac.post("/api/pairing")
+    # The person sits at the Mac and shows the code to a phone of their own.
+    info = await desk.mac.post("/api/pairing", {"kind": "phone", "rights": "all"})
     assert info["pairing_uri"]
     desk.screen.tell(render_terminal_qr(info["pairing_uri"]))
     desk.screen.tell("Scan this with the Hypergravity app on your iPhone. Anyone with this code can use this Mac.")
