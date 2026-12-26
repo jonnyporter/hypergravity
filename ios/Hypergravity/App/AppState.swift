@@ -59,6 +59,9 @@ final class AppState: ObservableObject {
     var rulesOverview: RulesOverviewResponse? { rulesSupport.overview }
     var supportsRules: Bool { rulesSupport.isSupported }
     var hasCheckedRules: Bool { rulesSupport.hasChecked }
+
+    /// Availability of `/api/terminals` discovered for this paired Mac helper.
+    @Published private(set) var terminalSupport: TerminalRouteSupport = .unknown
     @Published private(set) var isConnected: Bool = false
     @Published private(set) var isRefreshing: Bool = false
     @Published private(set) var isSwitchingModel: Bool = false
@@ -102,6 +105,7 @@ final class AppState: ObservableObject {
 
     private(set) var apiClient: APIClient?
     private var projectWorks: [String: ProjectWork] = [:]
+    private var projectActionsModels: [String: ProjectActionsSpaceModel] = [:]
     private var shouldResetProjectCapabilities = false
     private var rulesGeneration: UInt64 = 0
     private var refreshTask: Task<Void, Never>?
@@ -283,6 +287,7 @@ final class AppState: ObservableObject {
         shouldResetProjectCapabilities = true
         rulesSupport.markDisconnectedForReconnect()
         rulesGeneration &+= 1
+        terminalSupport = .unknown
         pushUnsupported = false
         presenceTask?.cancel()
         presenceTask = nil
@@ -725,7 +730,9 @@ final class AppState: ObservableObject {
         self.sameInProject = [:]
         self.projects = []
         self.supportsProjects = true
+        self.terminalSupport = .unknown
         self.projectWorks = [:]
+        self.projectActionsModels = [:]
         self.shouldResetProjectCapabilities = false
         self.rulesSupport.reset()
         self.rulesGeneration &+= 1
@@ -846,7 +853,9 @@ final class AppState: ObservableObject {
         sameInProject = [:]
         projects = []
         supportsProjects = true
+        terminalSupport = .unknown
         projectWorks = [:]
+        projectActionsModels = [:]
         shouldResetProjectCapabilities = false
         rulesSupport.reset()
         rulesGeneration &+= 1
@@ -1554,6 +1563,54 @@ final class AppState: ObservableObject {
         return work
     }
 
+    func projectActionsModel(for path: String) -> ProjectActionsSpaceModel? {
+        guard let client = apiClient else { return nil }
+        let key = Self.normalizedProjectPath(path)
+        if let existing = projectActionsModels[key] { return existing }
+        let model = ProjectActionsSpaceModel(path: path, client: client)
+        projectActionsModels[key] = model
+        return model
+    }
+
+    func setTerminalSupport(_ support: TerminalRouteSupport) {
+        if terminalSupport != support {
+            terminalSupport = support
+        }
+    }
+
+    /// Probes `/api/terminals?session=` without creating a shell or reading logs.
+    @discardableResult
+    func refreshTerminalSupport(sessionID: String) async -> TerminalRouteSupport {
+        guard let client = apiClient else {
+            return terminalSupport
+        }
+        let expectedGeneration = pairingGeneration
+        do {
+            let result = try await client.fetchTerminalList(sessionID: sessionID)
+            guard !Task.isCancelled,
+                  pairingGeneration == expectedGeneration,
+                  apiClient === client else {
+                return terminalSupport
+            }
+            let next: TerminalRouteSupport = result.isSupported ? .supported : .unsupported
+            setTerminalSupport(next)
+            return next
+        } catch {
+            guard !Task.isCancelled,
+                  !error.isCancellation,
+                  pairingGeneration == expectedGeneration,
+                  apiClient === client else {
+                return terminalSupport
+            }
+            let classified = TerminalRouteSupport.classify(error)
+            if classified == .unsupported || classified.phoneNotAllowedMessage != nil {
+                setTerminalSupport(classified)
+                return classified
+            }
+            return terminalSupport.showsEntry ? terminalSupport : .unavailable
+        }
+    }
+
     func refreshProjects() async {
         guard let client = apiClient else { return }
         let expectedGeneration = pairingGeneration
@@ -1615,6 +1672,9 @@ final class AppState: ObservableObject {
         // Only drop degraded entries after a live reconnect so offline snapshots stay intact.
         projectWorks = projectWorks.filter { _, work in
             work.capabilities == ProjectCapabilities() || work.isMerging
+        }
+        projectActionsModels = projectActionsModels.filter { _, model in
+            model.state.shouldKeepAcrossReconnect
         }
         if projectWorks.values.allSatisfy({ $0.capabilities == ProjectCapabilities() }) {
             shouldResetProjectCapabilities = false

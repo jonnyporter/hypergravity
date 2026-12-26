@@ -96,6 +96,14 @@ enum WorkersSheetTarget: Equatable, Hashable, Identifiable {
     }
 }
 
+/// Target session and optional initial tab for presenting `TerminalScreen` without adding cases to `Route`.
+struct TerminalLaunchTarget: Equatable, Hashable, Identifiable {
+    let sessionID: String
+    var initialTabID: String?
+
+    var id: String { "\(sessionID)\u{1F}\(initialTabID ?? "")" }
+}
+
 @MainActor
 final class Navigator: ObservableObject {
     @Published var path: [Route] = [] {
@@ -104,6 +112,10 @@ final class Navigator: ObservableObject {
             if path.last != .mac, agentDetailID != nil { agentDetailID = nil }
             if path.last != .mac, placeDetailID != nil { placeDetailID = nil }
             if path.last != oldValue.last, workersSheet != nil { workersSheet = nil }
+
+            if let terminalTarget, path.last?.chat?.session.id != terminalTarget.sessionID {
+                self.terminalTarget = nil
+            }
         }
     }
     /// Agent shown in `AgentDetailSheet`, kept off `Route` so presentation stays a sheet over `MacScreen`.
@@ -112,6 +124,8 @@ final class Navigator: ObservableObject {
     @Published var placeDetailID: String?
     /// Active Race, Split plan, or session history sheet owned by the topmost screen.
     @Published var workersSheet: WorkersSheetTarget?
+    /// Terminal sheet target presented from `ChatScreen`, kept off `Route` so `HypergravityApp` stays unchanged.
+    @Published var terminalTarget: TerminalLaunchTarget?
     private var sessionOpenTask: Task<Void, Never>?
 
     func open(_ route: Route) {
@@ -131,6 +145,12 @@ final class Navigator: ObservableObject {
 
     func closeWorkersSheet() { workersSheet = nil }
 
+    func openTerminal(for chat: ChatModel, tabID: String? = nil) {
+        terminalTarget = TerminalLaunchTarget(sessionID: chat.session.id, initialTabID: tabID)
+    }
+
+    func closeTerminal() { terminalTarget = nil }
+
     func back() {
         workersSheet = nil
         if !path.isEmpty { path.removeLast() }
@@ -141,6 +161,7 @@ final class Navigator: ObservableObject {
         agentDetailID = nil
         placeDetailID = nil
         workersSheet = nil
+        terminalTarget = nil
         path = []
     }
 

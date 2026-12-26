@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 /// The commands that can be typed instead of a message.
 enum ChatCommand: String, CaseIterable, Identifiable {
-    case model, diff, mode, stop
+    case model, diff, mode, stop, term
 
     var id: String { rawValue }
     var word: String { "/" + rawValue }
@@ -15,7 +15,12 @@ enum ChatCommand: String, CaseIterable, Identifiable {
         case .diff: return "Show changes"
         case .mode: return "Change mode and access"
         case .stop: return "Stop run"
+        case .term: return Copy.Terminal.openTermNote
         }
+    }
+
+    static var reservedWords: Set<String> {
+        Set(allCases.map(\.word))
     }
 
     /// Those that begin like what was typed, or all of them if none does.
@@ -25,14 +30,16 @@ enum ChatCommand: String, CaseIterable, Identifiable {
         return found.isEmpty ? allCases : found
     }
 
-    /// A built-in command or an active skill offered in the `/` picker.
+    /// A built-in command, project action, or active skill offered in the `/` picker.
     enum SlashItem: Identifiable, Equatable {
         case command(ChatCommand)
+        case action(ComposerSlashModel.ActionEntry)
         case skill(ToolSkill)
 
         var id: String {
             switch self {
             case let .command(command): return "cmd:\(command.rawValue)"
+            case let .action(entry): return "action:\(entry.id)"
             case let .skill(skill): return "skill:\(skill.id)"
             }
         }
@@ -40,6 +47,7 @@ enum ChatCommand: String, CaseIterable, Identifiable {
         var word: String {
             switch self {
             case let .command(command): return command.word
+            case let .action(entry): return entry.word
             case let .skill(skill): return "/\(skill.name)"
             }
         }
@@ -47,6 +55,7 @@ enum ChatCommand: String, CaseIterable, Identifiable {
         var note: String {
             switch self {
             case let .command(command): return command.note
+            case let .action(entry): return entry.note
             case let .skill(skill):
                 let trimmed = skill.description.trimmingCharacters(in: .whitespacesAndNewlines)
                 return trimmed.isEmpty ? skill.source.label : trimmed
@@ -54,12 +63,27 @@ enum ChatCommand: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Filters built-in commands and enabled, visible, unshadowed skills while typing the first `/` token.
-    static func matching(_ draft: String, skills: [ToolSkill]) -> [SlashItem] {
-        ToolsSlashMatch.matching(draft, commandWords: allCases.map(\.word), skills: skills).compactMap { entry in
+    /// Filters built-in commands, project actions, and active skills while typing the first `/` token.
+    static func matching(
+        _ draft: String,
+        skills: [ToolSkill],
+        actions: [ProjectAction] = [],
+        includesTerm: Bool = false
+    ) -> [SlashItem] {
+        let visibleCommands = allCases.filter { $0 != .term || includesTerm }
+        let commandEntries = visibleCommands.map { ComposerSlashModel.CommandEntry(word: $0.word, note: $0.note) }
+        return ComposerSlashModel.matching(
+            draft,
+            commands: commandEntries,
+            reservedCommandWords: reservedWords,
+            actions: actions,
+            skills: skills
+        ).compactMap { entry in
             switch entry {
-            case let .command(word):
-                return allCases.first(where: { $0.word == word }).map(SlashItem.command)
+            case let .command(word, _):
+                return visibleCommands.first(where: { $0.word == word }).map(SlashItem.command)
+            case let .action(actionEntry):
+                return .action(actionEntry)
             case let .skill(skill):
                 return .skill(skill)
             }
@@ -91,6 +115,16 @@ struct ComposerBar: View {
     @State private var loadedSkillsProject: String?
     @State private var skillsSupported = true
     @State private var skillsRequestGate = ToolsRequestGate()
+    @State private var slashActions: [ProjectAction] = []
+    @State private var didLoadActions = false
+    @State private var isLoadingActions = false
+    @State private var loadedActionsProject: String?
+    @State private var actionsSupported = true
+    @State private var actionsRequestGate = ToolsRequestGate()
+    @State private var pendingTrustAction: ProjectAction?
+    @State private var trustActionProblem: String?
+    @State private var actionNotice: String?
+    @State private var isRunningAction = false
 
     private var skillsProject: String { chat.session.copyOf ?? chat.session.workspacePath }
 
@@ -100,7 +134,12 @@ struct ComposerBar: View {
 
     private var slashItems: [ChatCommand.SlashItem] {
         guard isCommand else { return [] }
-        return ChatCommand.matching(chat.draft, skills: slashSkills)
+        return ChatCommand.matching(
+            chat.draft,
+            skills: slashSkills,
+            actions: actionsSupported ? slashActions : [],
+            includesTerm: appState.terminalSupport.showsEntry
+        )
     }
 
     private var showsSlashMenu: Bool { !slashItems.isEmpty }
@@ -185,12 +224,40 @@ struct ComposerBar: View {
         }
         .onChange(of: appState.pairingGeneration) { _, _ in
             resetSkills()
+            resetActions()
         }
         .onChange(of: skillsProject) { _, _ in
             resetSkills()
+            resetActions()
         }
-        .task(id: "\(isCommand)-\(skillsProject)-\(appState.pairingGeneration)") {
-            if isCommand { await loadSkillsIfNeeded(for: skillsProject) }
+        .onChange(of: appState.networkGeneration) { _, _ in
+            resetActions()
+        }
+        .task(id: "\(isCommand)-\(skillsProject)-\(appState.pairingGeneration)-\(appState.networkGeneration)") {
+            if isCommand {
+                await loadSkillsIfNeeded(for: skillsProject)
+                await loadActionsIfNeeded(for: skillsProject)
+                if appState.terminalSupport == .unknown {
+                    await appState.refreshTerminalSupport(sessionID: chat.session.id)
+                }
+            }
+        }
+        .sheet(item: $pendingTrustAction, onDismiss: { trustActionProblem = nil }) { action in
+            ActionTrustSheet(
+                action: action,
+                projectPath: skillsProject,
+                isBusy: isRunningAction,
+                problem: trustActionProblem,
+                onConfirm: {
+                    Task {
+                        let ok = await executeAction(action, approvedTrustHash: action.trustHash)
+                        if ok { pendingTrustAction = nil }
+                    }
+                },
+                onCancel: {
+                    pendingTrustAction = nil
+                }
+            )
         }
     }
 
@@ -201,6 +268,62 @@ struct ComposerBar: View {
         loadedSkillsProject = nil
         skillsSupported = true
         slashSkills = []
+    }
+
+    private func resetActions() {
+        actionsRequestGate.invalidate()
+        isLoadingActions = false
+        didLoadActions = false
+        loadedActionsProject = nil
+        actionsSupported = true
+        slashActions = []
+        pendingTrustAction = nil
+        trustActionProblem = nil
+        actionNotice = nil
+    }
+
+    private func loadActionsIfNeeded(for project: String) async {
+        guard (!didLoadActions || loadedActionsProject != project),
+              !isLoadingActions,
+              actionsSupported,
+              let client = appState.apiClient else { return }
+        let expectedGeneration = appState.pairingGeneration
+        let token = actionsRequestGate.begin()
+        isLoadingActions = true
+        defer {
+            if actionsRequestGate.isCurrent(token) {
+                isLoadingActions = false
+            }
+        }
+        do {
+            let result = try await client.fetchProjectActionsStatus(path: project)
+            guard !Task.isCancelled,
+                  appState.pairingGeneration == expectedGeneration,
+                  appState.apiClient === client,
+                  skillsProject == project,
+                  actionsRequestGate.isCurrent(token) else { return }
+            if result.isSupported, let response = result.response {
+                slashActions = response.actions
+                actionsSupported = true
+            } else {
+                slashActions = []
+                actionsSupported = false
+            }
+            loadedActionsProject = project
+            didLoadActions = true
+        } catch {
+            guard !Task.isCancelled,
+                  appState.pairingGeneration == expectedGeneration,
+                  appState.apiClient === client,
+                  skillsProject == project,
+                  actionsRequestGate.isCurrent(token) else { return }
+            slashActions = []
+            if (error as? APIError)?.isMissingRoute == true {
+                actionsSupported = false
+                loadedActionsProject = project
+                didLoadActions = true
+            }
+        }
     }
 
     private func loadSkillsIfNeeded(for project: String) async {
@@ -286,6 +409,10 @@ struct ComposerBar: View {
             NoticeLine(text: notice.text, isProblem: notice.isProblem) { chat.socket.putAwayNotice() }
                 .padding(.bottom, 8)
         }
+        if let actionNotice, !actionNotice.isEmpty {
+            NoticeLine(text: actionNotice, isProblem: false) { self.actionNotice = nil }
+                .padding(.bottom, 8)
+        }
         let files = PhoneFiles.of(chat.client), env = files.env(.session(chat.session.id))
         RunNotices(files: files, place: .session(chat.session.id)) { navigator.open(.chatFile(chat, path: $0)) }
         if let byHand = chat.work?.byHand, byHand.contains(where: { !$0.isEmpty }) {
@@ -339,6 +466,8 @@ struct ComposerBar: View {
         switch item {
         case let .command(command):
             run(command.word)
+        case let .action(entry):
+            triggerAction(entry.action)
         case let .skill(skill):
             chat.draft = "/\(skill.name) "
             isTyping.wrappedValue = true
@@ -495,33 +624,128 @@ struct ComposerBar: View {
     @discardableResult
     private func run(_ typed: String) -> Bool {
         let parts = typed.split(whereSeparator: \.isWhitespace).map(String.init)
-        guard let first = parts.first?.lowercased(),
-              let command = ChatCommand.allCases.first(where: { $0.word == first }) else { return false }
+        guard let first = parts.first?.lowercased() else { return false }
+        if let command = ChatCommand.allCases.first(where: { $0.word == first }) {
+            chat.draft = ""
+            isTyping.wrappedValue = false
+            switch command {
+            case .model: navigator.open(.chatModels(chat))
+            case .diff: navigator.open(.chatChanges(chat))
+            case .stop: chat.stop()
+            case .term:
+                switch appState.terminalSupport.slashTermOutcome {
+                case .open:
+                    navigator.openTerminal(for: chat)
+                case .showUpdateMac:
+                    chat.socket.lastError = Copy.Terminal.updateMac
+                case .probeFirst:
+                    Task { await openTerminalAfterProbe() }
+                }
+            case .mode:
+                // A word that is not a mode changes nothing.
+                guard parts.count > 1 else {
+                    showsReach = true
+                    return true
+                }
+                let word = parts.dropFirst().joined(separator: " ")
+                guard let mode = AgentMode(rawValue: word.lowercased()) else {
+                    chat.socket.lastError = "Unknown mode “\(word)”. Use ask, plan, agent, or auto."
+                    return true
+                }
+                if mode == .auto {
+                    // The sheet asks first.
+                    showsReach = true
+                } else if mode != chat.session.agentMode {
+                    chat.choose(SessionChanges(mode: mode))
+                }
+            }
+            return true
+        }
+        if actionsSupported,
+           let action = ComposerSlashModel.submittedAction(
+               for: typed,
+               actions: slashActions,
+               reservedCommandWords: ChatCommand.reservedWords,
+               skills: slashSkills
+           ) {
+            triggerAction(action)
+            return true
+        }
+        return false
+    }
+
+    private func openTerminalAfterProbe() async {
+        let expectedGeneration = appState.pairingGeneration
+        let support = await appState.refreshTerminalSupport(sessionID: chat.session.id)
+        guard appState.pairingGeneration == expectedGeneration else { return }
+        switch support.slashTermOutcome {
+        case .open:
+            navigator.openTerminal(for: chat)
+        case .showUpdateMac:
+            chat.socket.lastError = Copy.Terminal.updateMac
+        case .probeFirst:
+            chat.socket.lastError = Copy.Terminal.disconnected
+        }
+    }
+
+    private func triggerAction(_ action: ProjectAction) {
         chat.draft = ""
         isTyping.wrappedValue = false
-        switch command {
-        case .model: navigator.open(.chatModels(chat))
-        case .diff: navigator.open(.chatChanges(chat))
-        case .stop: chat.stop()
-        case .mode:
-            // A word that is not a mode changes nothing.
-            guard parts.count > 1 else {
-                showsReach = true
-                return true
-            }
-            let word = parts.dropFirst().joined(separator: " ")
-            guard let mode = AgentMode(rawValue: word.lowercased()) else {
-                chat.socket.lastError = "Unknown mode “\(word)”. Use ask, plan, agent, or auto."
-                return true
-            }
-            if mode == .auto {
-                // The sheet asks first.
-                showsReach = true
-            } else if mode != chat.session.agentMode {
-                chat.choose(SessionChanges(mode: mode))
-            }
+        actionNotice = nil
+        switch ActionRunDecision.evaluate(action) {
+        case .runDirectly:
+            Task { _ = await executeAction(action, approvedTrustHash: nil) }
+        case .confirm:
+            trustActionProblem = nil
+            pendingTrustAction = action
+        case .blockedMissingHash:
+            chat.socket.lastError = Copy.Actions.needsApproval
         }
-        return true
+    }
+
+    private func executeAction(_ action: ProjectAction, approvedTrustHash: String?) async -> Bool {
+        guard !isRunningAction, let client = appState.apiClient else { return false }
+        let expectedGeneration = appState.pairingGeneration
+        let project = skillsProject
+        isRunningAction = true
+        trustActionProblem = nil
+        actionNotice = nil
+        defer { isRunningAction = false }
+        do {
+            let response = try await client.runProjectAction(
+                id: action.id,
+                action.runRequest(path: project, sessionID: chat.session.id, approvedTrustHash: approvedTrustHash)
+            )
+            guard appState.pairingGeneration == expectedGeneration,
+                  appState.apiClient === client else { return false }
+            didLoadActions = false
+            switch ActionRunOutcome.evaluate(response) {
+            case let .succeeded(notice):
+                actionNotice = notice
+                return true
+            case let .failed(message):
+                if pendingTrustAction?.id == action.id { trustActionProblem = message }
+                chat.socket.lastError = message
+                return false
+            }
+        } catch let error as APIError where error.isMissingRoute {
+            guard appState.pairingGeneration == expectedGeneration,
+                  appState.apiClient === client else { return false }
+            actionsSupported = false
+            slashActions = []
+            let message = Copy.Actions.empty
+            if pendingTrustAction?.id == action.id { trustActionProblem = message }
+            chat.socket.lastError = message
+            return false
+        } catch {
+            guard !error.isCancellation,
+                  appState.pairingGeneration == expectedGeneration,
+                  appState.apiClient === client else { return false }
+            let message = appState.message(for: error) ?? error.localizedDescription
+            if pendingTrustAction?.id == action.id { trustActionProblem = message }
+            chat.socket.lastError = message
+            return false
+        }
     }
 
     private func add(_ items: [PhotosPickerItem]) async {

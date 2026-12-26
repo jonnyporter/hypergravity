@@ -2644,6 +2644,8 @@ enum Copy {
         static let searchPlaceholder = "Search sessions or projects"
         // words: draft
         static let searchNoMatch = "No matching sessions or projects."
+        // words: draft
+        static let overviewTab = "Overview"
     }
 
     // MARK: - First start
@@ -4024,6 +4026,12 @@ enum Copy {
         static let endShell = "End shell"
         // words: draft
         static let resize = "Resize terminal"
+        // words: draft
+        static let askShort = "Ask"
+        // words: draft
+        static let openTermNote = "Open terminal"
+        // words: draft
+        static let sessionMenu = "Session actions"
     }
 
     enum Actions {
@@ -4073,6 +4081,12 @@ enum Copy {
         static let noMatches = "No matching actions."
         // words: draft
         static func running(_ age: String) -> String { "running \(age)" }
+        // words: draft
+        static let commandLabel = "Command"
+        // words: draft
+        static let previewURLLabel = "Preview URL"
+        // words: draft
+        static func exited(code: Int) -> String { "Action exited with code \(code)." }
     }
 
     enum Setup {
@@ -8317,5 +8331,593 @@ enum RulesPhoneEntry {
             )
         }
         return .openDetail(ruleID: ruleID)
+    }
+}
+
+// MARK: - iPhone terminal, actions, setup, and space decisions
+
+/// Availability of `/api/terminals` discovered from the paired Mac helper.
+enum TerminalRouteSupport: Equatable, Sendable {
+    case unknown
+    case supported
+    case phoneNotAllowed(String)
+    case unsupported
+    case unavailable
+
+    /// True only once the helper confirms terminal routes exist (allowed or gated by `allow_terminal`).
+    var showsEntry: Bool {
+        switch self {
+        case .supported, .phoneNotAllowed:
+            return true
+        case .unknown, .unsupported, .unavailable:
+            return false
+        }
+    }
+
+    var isUnsupported: Bool {
+        self == .unsupported
+    }
+
+    var phoneNotAllowedMessage: String? {
+        guard case let .phoneNotAllowed(reason) = self else { return nil }
+        return reason.isEmpty ? Copy.Terminal.phoneOff : reason
+    }
+
+    /// Maps an error from terminal HTTP or socket calls without turning resource 404s or 403s into older-helper 404s.
+    static func classify(_ error: Error) -> TerminalRouteSupport {
+        if let apiError = error as? APIError {
+            if apiError.isMissingRoute { return .unsupported }
+            if case let .forbidden(reason) = apiError {
+                return .phoneNotAllowed(reason.isEmpty ? Copy.Terminal.phoneOff : reason)
+            }
+        }
+        return .unavailable
+    }
+
+    enum SlashTermOutcome: Equatable, Sendable {
+        case open
+        case showUpdateMac
+        case probeFirst
+    }
+
+    var slashTermOutcome: SlashTermOutcome {
+        switch self {
+        case .supported, .phoneNotAllowed:
+            return .open
+        case .unsupported:
+            return .showUpdateMac
+        case .unknown, .unavailable:
+            return .probeFirst
+        }
+    }
+}
+
+/// View-independent screen mode for `TerminalScreen`.
+enum TerminalScreenPhase: Equatable, Sendable {
+    case loading
+    case unsupported
+    case phoneNotAllowed(String)
+    case offlineUncached
+    case empty
+    case ready
+}
+
+/// View-independent state rules for `TerminalScreen`.
+struct TerminalScreenState: Equatable, Sendable {
+    var support: TerminalRouteSupport = .unknown
+    var tabs = TerminalTabs()
+    var hasLoadedList = false
+    var isCreatingTab = false
+    var isLoadingSavedLog = false
+    var closingTabID: String?
+    var isPreparingExcerpt = false
+    var isDisconnected = false
+    var problem: String?
+    var selection: String?
+
+    var phase: TerminalScreenPhase {
+        switch support {
+        case .unsupported:
+            return .unsupported
+        case let .phoneNotAllowed(reason):
+            return .phoneNotAllowed(reason.isEmpty ? Copy.Terminal.phoneOff : reason)
+        case .unknown, .supported, .unavailable:
+            break
+        }
+        if !hasLoadedList {
+            return isDisconnected ? .offlineUncached : .loading
+        }
+        if tabs.tabs.isEmpty {
+            return isDisconnected ? .offlineUncached : .empty
+        }
+        return .ready
+    }
+
+    var selectedTab: TerminalTab? {
+        tabs.selectedTab
+    }
+
+    var showsKeyBar: Bool {
+        phase == .ready && selectedTab != nil
+    }
+
+    var isInputEnabled: Bool {
+        guard phase == .ready, !isDisconnected, let tab = selectedTab else { return false }
+        return tab.isLive
+    }
+
+    var canAskAbout: Bool {
+        phase == .ready && selectedTab != nil && !isPreparingExcerpt && !isDisconnected
+    }
+
+    var canCreateTab: Bool {
+        guard phase == .ready || phase == .empty else { return false }
+        return !isDisconnected && !isCreatingTab && tabs.canOpenNewTab
+    }
+
+    var showsEndedBanner: Bool {
+        phase == .ready && !isDisconnected && selectedTab?.isEnded == true
+    }
+
+    var showsDisconnectedBanner: Bool {
+        phase == .ready && isDisconnected
+    }
+
+    var disconnectedBannerMessage: String? {
+        guard showsDisconnectedBanner else { return nil }
+        let trimmed = problem?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? Copy.Terminal.disconnected : trimmed
+    }
+
+    var showsProblemBanner: Bool {
+        phase == .ready && !isDisconnected && (problem?.isEmpty == false)
+    }
+
+    func shouldKeepLiveConnection(
+        for tabID: String,
+        connectedTabID: String?,
+        hasActiveSocket: Bool
+    ) -> Bool {
+        !isDisconnected && hasActiveSocket && connectedTabID == tabID
+    }
+
+    static func disconnectsOnSocketState(_ socketState: TerminalSocket.State) -> Bool {
+        switch socketState {
+        case .exited, .phoneNotAllowed, .unavailable, .failed, .disconnected:
+            return true
+        case .connecting, .connected:
+            return false
+        }
+    }
+
+    mutating func applyList(_ newTabs: [TerminalTab], preferredTabID: String? = nil) {
+        support = .supported
+        hasLoadedList = true
+        isDisconnected = false
+        problem = nil
+        tabs.replace(with: newTabs)
+        if let preferredTabID, newTabs.contains(where: { $0.id == preferredTabID }) {
+            tabs.select(id: preferredTabID)
+        }
+    }
+
+    mutating func applyUnsupported() {
+        support = .unsupported
+        problem = nil
+        selection = nil
+    }
+
+    mutating func applyPhoneNotAllowed(_ reason: String) {
+        let message = reason.isEmpty ? Copy.Terminal.phoneOff : reason
+        support = .phoneNotAllowed(message)
+        problem = nil
+        selection = nil
+    }
+
+    mutating func applyDisconnected(message: String? = nil) {
+        isDisconnected = true
+        if let message, !message.isEmpty {
+            problem = message
+        }
+    }
+
+    /// Selects the right outcome when closing a tab chip. Live tabs require confirmation.
+    func needsCloseConfirmation(tabID: String) -> Bool {
+        !isDisconnected && tabs.needsCloseConfirmation(id: tabID)
+    }
+}
+
+/// Keeps bounded per-tab scrollback bytes trimmed on UTF-8 lead-byte boundaries.
+struct TerminalOutputBuffer: Equatable, Sendable {
+    let maxBytes: Int
+    private(set) var byTabID: [String: Data] = [:]
+
+    init(maxBytes: Int = TerminalANSI.maxDisplayBytes) {
+        self.maxBytes = max(1, maxBytes)
+    }
+
+    func data(for id: String) -> Data {
+        byTabID[id] ?? Data()
+    }
+
+    mutating func set(_ data: Data, for id: String) {
+        byTabID[id] = Self.trimmed(data, maxBytes: maxBytes)
+    }
+
+    mutating func append(_ chunk: Data, for id: String) {
+        guard !chunk.isEmpty else { return }
+        var combined = byTabID[id] ?? Data()
+        combined.append(chunk)
+        byTabID[id] = Self.trimmed(combined, maxBytes: maxBytes)
+    }
+
+    mutating func remove(id: String) {
+        byTabID.removeValue(forKey: id)
+    }
+
+    mutating func clear() {
+        byTabID = [:]
+    }
+
+    static func trimmed(_ data: Data, maxBytes: Int) -> Data {
+        guard maxBytes > 0 else { return Data() }
+        guard data.count > maxBytes else { return data }
+        var start = data.endIndex - maxBytes
+        while start < data.endIndex, (data[start] & 0xc0) == 0x80 {
+            start += 1
+        }
+        return Data(data[start..<data.endIndex])
+    }
+}
+
+/// Applies sticky `Ctrl`/`Alt` modifiers from `TerminalKeyBarModel` to software keyboard input.
+enum TerminalInputBridge {
+    static func encode(_ raw: Data, keyBar: inout TerminalKeyBarModel) -> Data {
+        guard !raw.isEmpty else { return Data() }
+        guard keyBar.ctrlArmed || keyBar.altArmed else { return raw }
+        guard let text = String(data: raw, encoding: .utf8), !text.isEmpty else {
+            keyBar.resetModifiers()
+            return raw
+        }
+        return keyBar.applyModifiers(to: text)
+    }
+}
+
+/// View-free matching and slug resolution for built-in commands, `/term`, project actions, and skills.
+enum ComposerSlashModel {
+    struct CommandEntry: Equatable, Sendable {
+        let word: String
+        let note: String
+    }
+
+    struct ActionEntry: Equatable, Identifiable, Sendable {
+        let word: String
+        let note: String
+        let action: ProjectAction
+
+        var id: String { action.id }
+    }
+
+    enum Item: Equatable, Identifiable, Sendable {
+        case command(word: String, note: String)
+        case action(ActionEntry)
+        case skill(ToolSkill)
+
+        var id: String {
+            switch self {
+            case let .command(word, _): return "cmd:\(word)"
+            case let .action(entry): return "action:\(entry.id)"
+            case let .skill(skill): return "skill:\(skill.id)"
+            }
+        }
+
+        var word: String {
+            switch self {
+            case let .command(word, _): return word
+            case let .action(entry): return entry.word
+            case let .skill(skill): return "/\(skill.name)"
+            }
+        }
+
+        var note: String {
+            switch self {
+            case let .command(_, note): return note
+            case let .action(entry): return entry.note
+            case let .skill(skill):
+                let trimmed = skill.description.trimmingCharacters(in: .whitespacesAndNewlines)
+                return trimmed.isEmpty ? skill.source.label : trimmed
+            }
+        }
+    }
+
+    static func slug(from raw: String, fallback: String = "action") -> String {
+        let lowered = raw.lowercased()
+        var out = ""
+        var lastWasDash = false
+        for scalar in lowered.unicodeScalars {
+            let isAlnum = (scalar.value >= 0x30 && scalar.value <= 0x39)
+                || (scalar.value >= 0x61 && scalar.value <= 0x7a)
+            if isAlnum {
+                out.unicodeScalars.append(scalar)
+                lastWasDash = false
+            } else if !out.isEmpty, !lastWasDash {
+                out.append("-")
+                lastWasDash = true
+            }
+        }
+        while out.hasSuffix("-") {
+            out.removeLast()
+        }
+        if !out.isEmpty { return out }
+        if raw != fallback { return slug(from: fallback, fallback: "action") }
+        return "action"
+    }
+
+    static func actionNote(for action: ProjectAction) -> String {
+        var parts = [action.name]
+        if let url = action.safePreviewURL {
+            parts.append(url.absoluteString)
+        } else if !action.command.isEmpty && !action.requiresTrustConfirmation() {
+            parts.append(action.command)
+        }
+        if action.requiresTrustConfirmation() {
+            parts.append(Copy.Actions.needsApproval)
+        }
+        return parts.joined(separator: ", ")
+    }
+
+    static func activeSkillWords(from skills: [ToolSkill]) -> Set<String> {
+        Set(skills.filter(\.isActive).map { "/\($0.name.lowercased())" })
+    }
+
+    static func actionEntries(
+        from actions: [ProjectAction],
+        reservedWords: Set<String>,
+        skills: [ToolSkill] = []
+    ) -> [ActionEntry] {
+        var used = Set(reservedWords.map { $0.lowercased() }).union(activeSkillWords(from: skills))
+        var entries: [ActionEntry] = []
+        for action in actions {
+            let base = slug(from: action.name, fallback: action.id)
+            var candidate = "/\(base)"
+            var suffix = 2
+            while used.contains(candidate) {
+                candidate = "/\(base)-\(suffix)"
+                suffix += 1
+            }
+            used.insert(candidate)
+            entries.append(ActionEntry(word: candidate, note: actionNote(for: action), action: action))
+        }
+        return entries
+    }
+
+    /// Matches commands, actions, and active skills while typing the first `/` token.
+    /// Trailing whitespace closes the picker.
+    static func matching(
+        _ draft: String,
+        commands: [CommandEntry],
+        reservedCommandWords: Set<String>,
+        actions: [ProjectAction],
+        skills: [ToolSkill]
+    ) -> [Item] {
+        let trimmed = draft.drop(while: \.isWhitespace)
+        guard trimmed.hasPrefix("/") else { return [] }
+        guard !trimmed.contains(where: \.isWhitespace) else { return [] }
+        let word = trimmed.lowercased()
+        let needle = word.dropFirst()
+
+        let matchedCommands = commands
+            .filter { $0.word.lowercased().hasPrefix(word) }
+            .map { Item.command(word: $0.word, note: $0.note) }
+
+        let allActions = actionEntries(from: actions, reservedWords: reservedCommandWords, skills: skills)
+        let matchedActions = allActions
+            .filter { $0.word.hasPrefix(word) }
+            .map(Item.action)
+
+        var seenSkills: Set<String> = []
+        let matchedSkills = ToolsList.sortSkills(skills.filter(\.isActive)).filter { skill in
+            let lowered = skill.name.lowercased()
+            guard seenSkills.insert(lowered).inserted else { return false }
+            return needle.isEmpty || lowered.hasPrefix(needle)
+        }.map(Item.skill)
+
+        return matchedCommands + matchedActions + matchedSkills
+    }
+
+    static func submittedAction(
+        for typed: String,
+        actions: [ProjectAction],
+        reservedCommandWords: Set<String>,
+        skills: [ToolSkill] = []
+    ) -> ProjectAction? {
+        let parts = typed.split(whereSeparator: \.isWhitespace)
+        guard parts.count == 1 else { return nil }
+        let first = parts[0].lowercased()
+        guard first.hasPrefix("/") else { return nil }
+        let blocked = Set(reservedCommandWords.map { $0.lowercased() }).union(activeSkillWords(from: skills))
+        guard !blocked.contains(first) else { return nil }
+        return actionEntries(from: actions, reservedWords: reservedCommandWords, skills: skills)
+            .first(where: { $0.word == first })?
+            .action
+    }
+}
+
+/// Trust check performed before running a project action from `Composer` or `ProjectScreen`.
+enum ActionRunDecision: Equatable, Sendable {
+    case runDirectly
+    case confirm(trustHash: String)
+    case blockedMissingHash
+
+    static func evaluate(_ action: ProjectAction, approvedHash: String? = nil) -> ActionRunDecision {
+        switch action.trustGate(approvedHash: approvedHash) {
+        case .runDirectly:
+            return .runDirectly
+        case let .confirm(trustHash):
+            return .confirm(trustHash: trustHash)
+        case .missingHash:
+            return .blockedMissingHash
+        }
+    }
+}
+
+/// Interprets `POST /api/project/actions/{id}/run` results for `/` runs in `Composer`.
+enum ActionRunOutcome: Equatable, Sendable {
+    case succeeded(notice: String?)
+    case failed(message: String)
+
+    static func evaluate(_ response: ProjectActionRunResponse) -> ActionRunOutcome {
+        let line = response.line.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let exitCode = response.exitCode, exitCode != 0 {
+            return .failed(message: line.isEmpty ? Copy.Actions.exited(code: exitCode) : line)
+        }
+        return .succeeded(notice: line.isEmpty ? nil : line)
+    }
+}
+
+/// Tabs offered inside `ProjectScreen` when actions or disk-space routes exist on the helper.
+enum ProjectScreenTab: String, Equatable, Hashable, CaseIterable, Sendable {
+    case overview
+    case actions
+    case space
+
+    static func available(actionsSupported: Bool, spaceSupported: Bool) -> [ProjectScreenTab] {
+        var tabs: [ProjectScreenTab] = [.overview]
+        if actionsSupported { tabs.append(.actions) }
+        if spaceSupported { tabs.append(.space) }
+        return tabs
+    }
+
+    static func resolved(
+        current: ProjectScreenTab,
+        actionsSupported: Bool,
+        spaceSupported: Bool
+    ) -> ProjectScreenTab {
+        let tabs = available(actionsSupported: actionsSupported, spaceSupported: spaceSupported)
+        return tabs.contains(current) ? current : .overview
+    }
+
+    var title: String {
+        switch self {
+        case .overview: return Copy.Project.overviewTab
+        case .actions: return Copy.Actions.title
+        case .space: return Copy.Space.title
+        }
+    }
+}
+
+/// View-independent state rules for project actions and disk space on iPhone.
+struct ProjectActionsSpaceState: Equatable, Sendable {
+    var actionsResponse: ProjectActionsResponse?
+    var actionsSupported = false
+    var hasCheckedActions = false
+    var isLoadingActions = false
+    var actionsProblem: String?
+    var startingIDs: Set<String> = []
+    var stoppingIDs: Set<String> = []
+    var forceStopIDs: Set<String> = []
+    var actionNotices: [String: String] = [:]
+
+    var space: ProjectSpace?
+    var spaceSupported = false
+    var hasCheckedSpace = false
+    var isMeasuringSpace = false
+    var isClearingSpace = false
+    var spaceProblem: String?
+
+    var showsActionsTab: Bool {
+        actionsSupported || actionsProblem != nil
+    }
+
+    var showsSpaceTab: Bool {
+        spaceSupported || spaceProblem != nil
+    }
+
+    var availableTabs: [ProjectScreenTab] {
+        ProjectScreenTab.available(actionsSupported: showsActionsTab, spaceSupported: showsSpaceTab)
+    }
+
+    var showsTabBar: Bool {
+        availableTabs.count > 1
+    }
+
+    var needsRetryOnRefresh: Bool {
+        actionsProblem != nil || spaceProblem != nil
+    }
+
+    var shouldKeepAcrossReconnect: Bool {
+        actionsSupported
+            || spaceSupported
+            || !hasCheckedActions
+            || !hasCheckedSpace
+            || actionsProblem != nil
+            || spaceProblem != nil
+            || isLoadingActions
+            || isMeasuringSpace
+            || isClearingSpace
+            || !startingIDs.isEmpty
+            || !stoppingIDs.isEmpty
+            || !forceStopIDs.isEmpty
+    }
+
+    mutating func applyActionsResult(_ result: ProjectActionsResult) {
+        hasCheckedActions = true
+        if result.isSupported {
+            actionsSupported = true
+            actionsResponse = result.response
+            actionsProblem = nil
+            let runningIDs = Set((result.response?.actions ?? []).filter(\.isRunning).map(\.id))
+            forceStopIDs = forceStopIDs.intersection(runningIDs)
+        } else {
+            actionsSupported = false
+            actionsResponse = nil
+            actionsProblem = nil
+            forceStopIDs = []
+        }
+    }
+
+    mutating func applyActionsError(message: String) {
+        hasCheckedActions = true
+        actionsProblem = message
+    }
+
+    mutating func applySpaceResult(_ result: ProjectSpaceResult) {
+        hasCheckedSpace = true
+        if result.isSupported {
+            spaceSupported = true
+            space = result.space
+            spaceProblem = nil
+        } else {
+            spaceSupported = false
+            space = nil
+            spaceProblem = nil
+        }
+    }
+
+    mutating func applySpaceError(message: String) {
+        hasCheckedSpace = true
+        spaceProblem = message
+    }
+
+    mutating func applyStopResult(actionID: String, stopped: StoppedProgram) {
+        actionNotices[actionID] = stopped.line
+        actionsProblem = nil
+        if stopped.hasEnded {
+            forceStopIDs.remove(actionID)
+        } else {
+            forceStopIDs.insert(actionID)
+        }
+    }
+
+    mutating func resetUnsupportedFlags() {
+        if actionsResponse == nil { actionsSupported = false }
+        if space == nil { spaceSupported = false }
+    }
+}
+
+/// Pure helper keeping setup retries from auto-approving untrusted hashes.
+enum SetupRetryDecision {
+    static func requestBody() -> SetupRetryRequest {
+        SetupRetryRequest(trustHashes: nil)
     }
 }

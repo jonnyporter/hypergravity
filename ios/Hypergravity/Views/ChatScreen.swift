@@ -30,6 +30,10 @@ struct ChatScreen: View {
     @State private var confirmsFork = false
     @State private var showsShareSheet = false
     @State private var showsMoveSheet = false
+    @State private var setupStrip = SetupStripState()
+    @State private var isRetryingSetup = false
+    @State private var setupError: String?
+    @State private var setupGeneration: UInt64 = 0
 
     private var isOnTop: Bool { navigator.path.last == .chat(chat) }
 
@@ -93,7 +97,7 @@ struct ChatScreen: View {
     }
 
     private var showsSessionMenu: Bool {
-        showsShareAction || showsMoveAction || showsForkAction
+        appState.terminalSupport.showsEntry || showsShareAction || showsMoveAction || showsForkAction
     }
 
     private var guestWaitingCountForSession: Int {
@@ -115,6 +119,24 @@ struct ChatScreen: View {
         let look = WorkSteps.Look(chat.work, isHere: isOnTop && scenePhase == .active && !showsReach && !showsTip)
         VStack(spacing: 0) {
             head
+            if !isTight, setupStrip.isVisible {
+                SetupStatusStrip(
+                    strip: setupStrip,
+                    isRetrying: isRetryingSetup,
+                    isInReach: chat.isInReach,
+                    error: setupError,
+                    onOpenOutput: {
+                        navigator.openTerminal(for: chat, tabID: setupStrip.status?.terminalID)
+                    },
+                    onRetry: {
+                        Task { await retrySetup() }
+                    },
+                    onDismiss: {
+                        setupError = nil
+                        setupStrip.dismiss()
+                    }
+                )
+            }
             if !isTight, !chat.agreed.isUnsupported, chat.agreed.agreed != nil {
                 AgreedStrip(agreed: chat.agreed, isInReach: chat.isInReach)
             }
@@ -187,7 +209,38 @@ struct ChatScreen: View {
             default: break
             }
         }
-        .onChange(of: appState.networkGeneration) { _, _ in chat.socket.reconnectNow() }
+        .onChange(of: appState.networkGeneration) { _, _ in
+            chat.socket.reconnectNow()
+            Task {
+                await appState.refreshTerminalSupport(sessionID: chat.session.id)
+                await refreshSetup()
+            }
+        }
+        .onChange(of: appState.pairingGeneration) { _, _ in
+            setupGeneration &+= 1
+            setupStrip = SetupStripState()
+            isRetryingSetup = false
+            setupError = nil
+        }
+        .task(id: "\(chat.session.id)-\(appState.pairingGeneration)") {
+            await appState.refreshTerminalSupport(sessionID: chat.session.id)
+            await refreshSetup()
+        }
+        .task(id: "\(scenePhase == .active && isOnTop)-\(setupStrip.status?.state.rawValue ?? "")-\(setupStrip.isSupported)-\(appState.pairingGeneration)") {
+            guard scenePhase == .active, isOnTop, setupStrip.isSupported, setupStrip.status?.state == .running else {
+                return
+            }
+            while !Task.isCancelled, setupStrip.isSupported, setupStrip.status?.state == .running {
+                try? await Task.sleep(for: .seconds(2))
+                guard !Task.isCancelled else { return }
+                await refreshSetup()
+            }
+        }
+        .fullScreenCover(item: presentedTerminal) { target in
+            TerminalScreen(chat: chat, initialTabID: target.initialTabID)
+                .environmentObject(appState)
+                .environmentObject(navigator)
+        }
         .onChange(of: tipJar.shouldPresentTipPrompt) { _, _ in offerTip() }
         .onChange(of: isOnTop) { _, _ in offerTip() }
         .onChange(of: isOnTop && !showsReach, initial: true) { _, isWatched in chat.isWatched = isWatched }
@@ -368,6 +421,73 @@ struct ChatScreen: View {
         }
     }
 
+    private var presentedTerminal: Binding<TerminalLaunchTarget?> {
+        Binding(
+            get: {
+                guard let target = navigator.terminalTarget, target.sessionID == chat.session.id else {
+                    return nil
+                }
+                return target
+            },
+            set: { next in
+                if next == nil, navigator.terminalTarget?.sessionID == chat.session.id {
+                    navigator.closeTerminal()
+                }
+            }
+        )
+    }
+
+    private func refreshSetup() async {
+        let expectedGeneration = appState.pairingGeneration
+        let client = chat.client
+        setupGeneration &+= 1
+        let token = setupGeneration
+        do {
+            let result = try await client.fetchSessionSetupStatus(sessionID: chat.session.id)
+            guard !Task.isCancelled,
+                  appState.pairingGeneration == expectedGeneration,
+                  appState.apiClient === client,
+                  setupGeneration == token else { return }
+            if result.isSupported {
+                setupStrip.update(result.status)
+            } else {
+                setupStrip.markUnsupported()
+                setupError = nil
+            }
+        } catch {
+            // Keep the last verified setup state on transient errors.
+            return
+        }
+    }
+
+    private func retrySetup() async {
+        guard !isRetryingSetup else { return }
+        let expectedGeneration = appState.pairingGeneration
+        let client = chat.client
+        isRetryingSetup = true
+        setupError = nil
+        defer { isRetryingSetup = false }
+        do {
+            let updated = try await client.retrySessionSetup(
+                sessionID: chat.session.id,
+                trustHashes: SetupRetryDecision.requestBody().trustHashes
+            )
+            guard appState.pairingGeneration == expectedGeneration,
+                  appState.apiClient === client else { return }
+            setupStrip.update(updated)
+        } catch let error as APIError where error.isMissingRoute {
+            guard appState.pairingGeneration == expectedGeneration,
+                  appState.apiClient === client else { return }
+            setupStrip.markUnsupported()
+            setupError = nil
+        } catch {
+            guard !error.isCancellation,
+                  appState.pairingGeneration == expectedGeneration,
+                  appState.apiClient === client else { return }
+            setupError = appState.message(for: error) ?? error.localizedDescription
+        }
+    }
+
     private func resetCare() async {
         guard !isResettingCare else { return }
         isResettingCare = true
@@ -467,6 +587,11 @@ struct ChatScreen: View {
 
     private var sessionMenu: some View {
         Menu {
+            if appState.terminalSupport.showsEntry {
+                Button(Copy.Terminal.title) {
+                    navigator.openTerminal(for: chat)
+                }
+            }
             if showsShareAction {
                 Button(Copy.Places.share) { showsShareSheet = true }
             }
@@ -610,6 +735,67 @@ struct ChatScreen: View {
                 .buttonStyle(.quiet(HG.muted, .label, alignment: .trailing))
                 .fixedSize()
         }
+    }
+}
+
+// MARK: - Setup status strip
+
+private struct SetupStatusStrip: View {
+    let strip: SetupStripState
+    let isRetrying: Bool
+    let isInReach: Bool
+    let error: String?
+    let onOpenOutput: () -> Void
+    let onRetry: () -> Void
+    let onDismiss: () -> Void
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            let isFailed = strip.status?.state == .failed
+            let message = Text(verbatim: strip.message)
+                .type(Sized.note)
+                .foregroundStyle(isFailed ? HG.bad : HG.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            let buttons = Flow(spacing: 12, lineSpacing: 0) {
+                if strip.canOpenOutput {
+                    Button(Copy.Setup.openOutput, action: onOpenOutput)
+                        .plainButton()
+                        .fixedSize()
+                }
+                if strip.canRetry {
+                    Button(Copy.Setup.retry, action: onRetry)
+                        .plainButton(HG.accentText)
+                        .disabled(!isInReach || isRetrying)
+                        .fixedSize()
+                }
+                Button(Copy.Setup.dismiss, action: onDismiss)
+                    .plainButton(HG.dim)
+                    .fixedSize()
+            }
+
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 4) {
+                    message
+                    buttons
+                }
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    message
+                    buttons
+                }
+            }
+            if let error, !error.isEmpty {
+                ProblemText(error)
+            }
+        }
+        .padding(.horizontal, Space.side)
+        .padding(.vertical, 8)
+        .frame(maxWidth: ScreenWidth.column, alignment: .leading)
+        .frame(maxWidth: .infinity)
+        .overlay(alignment: .bottom) { Rule() }
     }
 }
 
