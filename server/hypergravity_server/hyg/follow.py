@@ -57,7 +57,7 @@ def proof_of(screen: Screen, work: dict[str, Any], *, with_line: bool = True) ->
     line = plain(work["line"])
     if not after:
         return f"{mark_of(screen, work)} {line}"
-    return f"{mark_of(screen, work)} {line.rstrip('.')}" + screen.dim(f". {after}")
+    return f"{mark_of(screen, work)} {sentence(line)} " + screen.dim(after)
 
 
 class Follower:

@@ -1109,7 +1109,7 @@ def _print_session_row(
     else:
         detail = f"{folder}, {line}" if line else folder
         hint = "" if (session.get("archived_at") or session.get("later_until")) else _next_hint(screen, work)
-    text = f"{detail.rstrip('.')}. " if hint else detail
+    text = f"{sentence(detail)} " if hint else detail
     screen.tell(f"{indent}        {screen.dim(text)}{hint}")
 
     if match and match.get("in") != "title" and (snippet := match.get("text")):

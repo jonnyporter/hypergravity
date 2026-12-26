@@ -65,7 +65,9 @@ def span(seconds: float) -> str:
 
 
 def sentence(text: str) -> str:
-    """Ends with one period, never two."""
+    """Keep a question mark or end with one period."""
+    if text.endswith("?"):
+        return text
     bare = text.rstrip(".")
     return f"{bare}." if bare else text
 
@@ -344,6 +346,9 @@ def short_path(path: str) -> str:
 def ending_of(session: dict[str, Any]) -> tuple[str, bool]:
     """How the last work ended, and whether that is a good end."""
     run = session.get("last_run") or {}
+    # Agents can finish without sending a final plan update.
+    if run.get("outcome") == "completed":
+        return "Done", True
     steps = session.get("plan_steps") or []
     still_open = sum(s.get("status") in ("pending", "in_progress") for s in steps)
     left = f", {still_open:,} of {count(len(steps), 'step')} left" if still_open else ""
