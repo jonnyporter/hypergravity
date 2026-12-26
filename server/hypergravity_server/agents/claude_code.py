@@ -13,7 +13,8 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
-from ..config import get_config_path
+from ..computer.tools import COMPUTER_TOOLS
+from ..config import get_config_path, get_db_path
 from ..efforts import nearest
 from ..files.rules import claude_config_folder, for_claude_code
 from ..models import PlanStep, RunOutcome, SessionSummary
@@ -47,6 +48,7 @@ _HIDDEN = {"ToolSearch", "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "T
            "EnterPlanMode", "ExitPlanMode", "AskUserQuestion"}
 _READ_ONLY_PROXY_TOOLS = (DESCRIBE_TOOL_NAME, USE_SKILL_TOOL_NAME)
 _GATED_PROXY_TOOLS = (WEB_SEARCH_TOOL_NAME, WEB_FETCH_TOOL_NAME, CALL_TOOL_NAME)
+_MCP_COMPUTER = frozenset(f"mcp__{SERVER_NAME}__{name}" for name in COMPUTER_TOOLS)
 _MCP_READ_ONLY_PROXY = frozenset(f"mcp__{SERVER_NAME}__{name}" for name in _READ_ONLY_PROXY_TOOLS)
 _MCP_GATED_PROXY = frozenset(f"mcp__{SERVER_NAME}__{name}" for name in _GATED_PROXY_TOOLS)
 _LOOK_ONLY = "This session may only look at things. Say what you would do instead."
@@ -78,6 +80,7 @@ class ClaudeCode:
             self._decide,
             ask_for_key=lambda name, why: self._turn.ask_for_key(name, why),
             proxy_tool=lambda name, args: self._turn.call_proxy_tool(name, args),
+            computer=turn if isinstance(turn, AgentTurn) else None,
             scrub=lambda text: self._turn.scrub_text(text),
         )
         self._config: str | None = None
@@ -141,11 +144,14 @@ class ClaudeCode:
         config_dir = config_path.parent.resolve()
         mcp_token = str((config_dir / "mcp-token").resolve())
         mcp_json = str((config_dir / "mcp.json").resolve())
-        deny_paths = list(dict.fromkeys((key, mcp_token, mcp_json)))
+        private = str((get_db_path().parent / "computer").resolve())
+        deny_paths = list(dict.fromkeys((key, mcp_token, mcp_json, private)))
         allow_mcp = [
             f"mcp__{SERVER_NAME}__{KEY_TOOL_NAME}",
             *(f"mcp__{SERVER_NAME}__{name}" for name in _READ_ONLY_PROXY_TOOLS),
         ]
+        if self._bridge.apps_on():
+            allow_mcp.extend(sorted(_MCP_COMPUTER))
         # Let web/tool calls go straight to PermissionBridge so approval runs once, outside ask/plan.
         if mode not in ("ask", "plan"):
             allow_mcp += [f"mcp__{SERVER_NAME}__{name}" for name in _GATED_PROXY_TOOLS]
@@ -167,7 +173,7 @@ class ClaudeCode:
                 "enabled": True,
                 "filesystem": {"denyRead": deny_paths},
             }
-            if not self._turn._runner.tainted_by(session.id):
+            if not self._bridge.apps_on() and not self._turn._runner.tainted_by(session.id):
                 sandbox["autoAllowBashIfSandboxed"] = True
             settings["sandbox"] = sandbox
         # Changes of files come here in every mode, and `may` settles them.
@@ -244,6 +250,7 @@ class ClaudeCode:
                 [self._program, *arguments, *resume], cwd=self._turn.folder, env=self._env
             )
         process = self._process
+        text = self._bridge.with_apps(text)
         content: list[dict[str, Any]] = [{"type": "text", "text": text}] if text else []
         for url in images:
             if match := re.match(r"data:([\w/+.-]+);base64,(.*)", url, re.S):
@@ -545,7 +552,7 @@ class ClaudeCode:
                 return
         if name in _HIDDEN:
             return
-        if name in _MCP_GATED_PROXY:
+        if name in _MCP_GATED_PROXY or name in _MCP_COMPUTER:
             self._proxy_steps.add(id)
             return
         if self._turn.has_step(id) and self._turn.parent_of(id) != parent_call_id:
@@ -615,8 +622,8 @@ class ClaudeCode:
                 k: given.get(k) for k in ("name", "path", "query") if given.get(k) is not None
             }
         if match := re.fullmatch(r"mcp__(.+?)__(.+)", name):
-            return "other_tool", {"tool": match[2], "from": match[1], **given}
-        return "other_tool", {"tool": name, **given}
+            return "other_tool", {**given, "tool": match[2], "from": match[1]}
+        return "other_tool", {**given, "tool": name}
 
     async def _preview(self, name: str, given: dict[str, Any]) -> str | None:
         """What a change does to its file. It may be done already when this is asked."""
@@ -689,6 +696,8 @@ class ClaudeCode:
         allowed = {"behavior": "allow", "updatedInput": given}
         if name == f"mcp__{SERVER_NAME}__{KEY_TOOL_NAME}" or name in _MCP_READ_ONLY_PROXY:
             return allowed
+        if name in _MCP_COMPUTER:
+            return allowed if self._bridge.apps_on() else no("Work in apps is off for this run.")
         if name in _MCP_GATED_PROXY:
             canonical = name.removeprefix(f"mcp__{SERVER_NAME}__")
             self._proxy_steps.add(id)

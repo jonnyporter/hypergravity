@@ -11,6 +11,7 @@ from collections.abc import Callable
 from typing import Any
 
 from .. import __version__
+from ..computer.tools import COMPUTER_TOOLS
 from ..efforts import nearest
 from ..files.rules import FOR_AGENTS
 from ..models import PlanStep, SessionSummary, ToolCallItem
@@ -91,6 +92,7 @@ class Codex:
         self._bridge = PermissionBridge(
             ask_for_key=lambda name, why: self._turn.ask_for_key(name, why),
             proxy_tool=lambda name, args: self._turn.call_proxy_tool(name, args),
+            computer=turn if isinstance(turn, AgentTurn) else None,
             scrub=lambda text: self._turn.scrub_text(text),
         )
         self._peer: RpcPeer | None = None
@@ -147,7 +149,7 @@ class Codex:
     def _limits(self, session: SessionSummary) -> tuple[str, str]:
         """When it asks, and what its sandbox lets through."""
         mode, policy = session.agent_mode, session.sandbox_policy
-        tainted = bool(self._turn._runner.tainted_by(session.id))
+        tainted = self._bridge.apps_on() or bool(self._turn._runner.tainted_by(session.id))
         if mode in ("ask", "plan"):
             return "never", "readOnly"
         if policy == "read_only":
@@ -168,7 +170,7 @@ class Codex:
     async def prompt(self, text: str, images: list[str]) -> Ending:
         session = self._turn.session
         await self._turn._runner._wait_pending_taint(session.id)
-        tainted = bool(self._turn._runner.tainted_by(session.id))
+        tainted = self._bridge.apps_on() or bool(self._turn._runner.tainted_by(session.id))
         asks, sandbox = self._limits(session)
         # Restart on taint change so the app server drops its previous approval policy.
         if (
@@ -203,6 +205,7 @@ class Codex:
         policy: dict[str, Any] = {"type": sandbox}
         if sandbox == "workspaceWrite":
             policy["writableRoots"] = [self._turn.folder]
+        text = self._bridge.with_apps(text)
         words = text
         if note := _LOOK_ONLY.get(session.agent_mode):
             words = f"{text}\n\n({note})"
@@ -253,7 +256,8 @@ class Codex:
                         "tool_timeout_sec": _KEY_TIMEOUT_SECONDS,
                         "tools": {
                             name: {"approval_mode": "approve"}
-                            for name in (KEY_TOOL_NAME, DESCRIBE_TOOL_NAME, USE_SKILL_TOOL_NAME)
+                            for name in (KEY_TOOL_NAME, DESCRIBE_TOOL_NAME, USE_SKILL_TOOL_NAME,
+                                         *sorted(COMPUTER_TOOLS if self._bridge.apps_on() else ()))
                         },
                     }
                 }
@@ -478,7 +482,9 @@ class Codex:
             return None
         place = item.get("server") or item.get("namespace") or ""
         tool = item.get("tool")
-        if place != SERVER_NAME or tool not in _GATED_PROXY_TOOLS:
+        if place != SERVER_NAME or not isinstance(tool, str) or tool not in _GATED_PROXY_TOOLS | COMPUTER_TOOLS:
+            return None
+        if tool in COMPUTER_TOOLS and any(item.get(k) not in (None, SERVER_NAME) for k in ("server", "namespace")):
             return None
         given = item.get("arguments") if isinstance(item.get("arguments"), dict) else {}
         return str(tool), given
@@ -751,6 +757,10 @@ class Codex:
                 and meta.get("codex_approval_kind") == "mcp_tool_call"
             ):
                 tool_name = _elicitation_tool(params, meta)
+                if tool_name in COMPUTER_TOOLS:
+                    scoped = self._proxy_items.get(id) if id else None
+                    matches = not id or (scoped is not None and scoped[0] == tool_name)
+                    return {"action": "accept" if matches and self._bridge.apps_on() else "decline"}
                 if tool_name in _CODEX_AUTO_MCP_TOOLS:
                     return {"action": "accept"}
                 session = await self._turn.session_now()
@@ -861,7 +871,7 @@ def _elicitation_tool(params: dict[str, Any], meta: dict[str, Any]) -> str | Non
         if stripped:
             if refs and refs != {chosen}:
                 return None
-            if chosen in _CODEX_AUTO_MCP_TOOLS and msg_tool != chosen:
+            if chosen in _CODEX_AUTO_MCP_TOOLS | COMPUTER_TOOLS and msg_tool != chosen:
                 return None
         return chosen
     if msg_tool is not None and refs == {msg_tool}:

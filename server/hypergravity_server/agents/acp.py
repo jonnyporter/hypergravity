@@ -10,6 +10,7 @@ from collections.abc import Callable
 from typing import Any
 
 from .. import __version__
+from ..computer.tools import COMPUTER_TOOLS
 from ..efforts import nearest
 from ..files.rules import FOR_AGENTS
 from ..models import PlanStep, SessionSummary
@@ -18,6 +19,7 @@ from ..tools import _make_unified_diff
 from ..words import clean_error, program_failed
 from ..work_details import Guard, limit_of
 from .bridge import (
+    APP_INPUTS,
     CALL_TOOL_NAME,
     DESCRIBE_TOOL_NAME,
     KEY_TOOL_NAME,
@@ -45,6 +47,7 @@ _UNKNOWN_SESSION = -32002
 _PLAN_STATUS = {"pending": "pending", "in_progress": "in_progress", "completed": "done"}
 _ENDINGS = {"max_tokens": "cut_off", "max_turn_requests": "turn_limit", "cancelled": "stopped"}
 _OUR_MCP_ALLOWED_KEYS: dict[str, frozenset[str]] = {
+    **APP_INPUTS,
     KEY_TOOL_NAME: frozenset({"name", "why"}),
     WEB_SEARCH_TOOL_NAME: frozenset({"query"}),
     WEB_FETCH_TOOL_NAME: frozenset({"url"}),
@@ -95,6 +98,7 @@ class AcpAgent:
         turn: AgentTurn,
         ref: str | None,
         efforts_of: Callable[[str], list[str] | None] | None = None,
+        *, apps: bool = False,
     ) -> None:
         self._argv = argv
         self._name = name
@@ -107,6 +111,7 @@ class AcpAgent:
         self._bridge = PermissionBridge(
             ask_for_key=lambda name, why: self._turn.ask_for_key(name, why, who=self._name),
             proxy_tool=lambda name, args: self._turn.call_proxy_tool(name, args),
+            computer=turn if isinstance(turn, AgentTurn) and apps else None,
             scrub=lambda text: self._turn.scrub_text(text),
         )
         self._peer: RpcPeer | None = None
@@ -199,7 +204,7 @@ class AcpAgent:
             return "plan"
         if session.sandbox_policy == "read_only":
             return "default"
-        if self._turn._runner.tainted_by(session.id):
+        if self._bridge.apps_on() or self._turn._runner.tainted_by(session.id):
             if "default" in self._modes:
                 return "default"
             if "plan" in self._modes:
@@ -263,6 +268,7 @@ class AcpAgent:
         await self._turn.status("thinking", "Thinking")
         if self._needs_rules:
             text = f"{FOR_AGENTS}\n\n{text}" if text else FOR_AGENTS
+        text = self._bridge.with_apps(text)
         content: list[dict[str, Any]] = [{"type": "text", "text": text}] if text else []
         for url in images:
             if match := re.match(r"data:([\w/+.-]+);base64,(.*)", url, re.S):
@@ -421,7 +427,7 @@ class AcpAgent:
         known = self._steps.setdefault(id, {})
         known.update({k: v for k, v in update.items() if v is not None})
         matched, verified_server = self._match_our_mcp_tool(known)
-        if id in self._proxy_steps or (verified_server and matched in _GATED_PROXY_TOOLS):
+        if id in self._proxy_steps or (verified_server and matched in _GATED_PROXY_TOOLS | COMPUTER_TOOLS):
             self._proxy_steps.add(id)
             if known.get("status") in ("completed", "failed"):
                 self._proxy_steps.discard(id)
@@ -510,7 +516,7 @@ class AcpAgent:
                     {k: given.get(k) for k in ("name", "path", "query") if given.get(k) is not None},
                     None,
                 )
-        return "other_tool", {"tool": title or kind or "a tool", **given}, None
+        return "other_tool", {**given, "tool": title or kind or "a tool"}, None
 
     def _our_mcp_tool(self, step: dict[str, Any]) -> str | None:
         return self._match_our_mcp_tool(step)[0]
@@ -644,7 +650,9 @@ class AcpAgent:
         id = str(step.get("toolCallId") or "")
         name = await self._take_step(step)
         matched, verified_server = self._match_our_mcp_tool(self._steps[id])
-        if (
+        if matched in COMPUTER_TOOLS:
+            allowed = verified_server and self._bridge.apps_on()
+        elif (
             (matched in (DESCRIBE_TOOL_NAME, USE_SKILL_TOOL_NAME) and verified_server)
             or matched == KEY_TOOL_NAME
         ):

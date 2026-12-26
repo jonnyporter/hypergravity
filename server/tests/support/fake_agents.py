@@ -107,6 +107,18 @@ def heard_of(server: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
     return {"url": server["url"], "headers": headers}
 
 
+def app_calls(server: dict[str, Any]) -> None:
+    names = [tool["name"] for tool in mcp_call(server, "tools/list")["result"]["tools"]]
+    note(app_tools=names)
+    for name, given in (("app_look", {"app": "Hands Test"}), ("app_press", {"thing": "e19"}), ("app_picture", {})):
+        answer = mcp_call(server, "tools/call", {"name": name, "arguments": given})
+        if "error" in answer:
+            note(app_error=answer["error"]["code"])
+            return
+        content = answer["result"]["content"]
+        note(app_result=content[0]["text"], app_image=any(part.get("mimeType") == "image/jpeg" and part.get("data") for part in content))
+
+
 def ask_for_key(server: dict[str, Any], name: str, why: str) -> str:
     mcp_call(server, "initialize", {"protocolVersion": "2025-06-18"})
     mcp_notify(server, "notifications/initialized")
@@ -398,6 +410,15 @@ def claude() -> None:
             }
             assistant(f"m{count}a", {"type": "tool_use", "id": "t2", "name": "AskUserQuestion", "input": given})
             ask_permission(server, "AskUserQuestion", given, "t2")
+        if word == "apps":
+            tool = "mcp__hypergravity__app_look"
+            inputs = {"app": "Hands Test"}
+            assistant("step", {"type": "tool_use", "id": "look", "name": tool, "input": inputs})
+            if ask_permission(server, tool, inputs, "look")["behavior"] == "allow":
+                app_calls(server)
+            result("look", "Wrapped result")
+        elif word == "apps-off":
+            app_calls(server)
         if asked_key := key_request(word):
             key_name, why = asked_key
             say(f"m{count}a", "", "I need a key.")
@@ -513,6 +534,17 @@ def codex() -> None:
             line.ask(
                 "item/tool/requestUserInput", threadId=thread, itemId="i1", questions=[question]
             )
+        if word == "apps" and ours:
+            call = {"type": "mcpToolCall", "id": "look", "server": "hypergravity", "tool": "app_look", "arguments": {"app": "Hands Test"}}
+            item("started", **call, status="inProgress")
+            said = line.ask("mcpServer/elicitation/request", threadId=thread, turnId="turn-1", itemId="look",
+                            serverName="hypergravity", message="Allow hypergravity/app_look?",
+                            _meta={"codex_approval_kind": "mcp_tool_call"})
+            if (said or {}).get("action") == "accept":
+                app_calls(ours)
+            item("completed", **call, status="completed", result={"content": [{"type": "text", "text": "Wrapped result"}]})
+        elif word == "apps-off" and ours:
+            app_calls(ours)
         if asked_key := key_request(word):
             key_name, why = asked_key
             given = {"name": key_name, "why": why}
@@ -816,6 +848,18 @@ def _run_acp(
             if allowed:
                 write_file()
             update("tool_call_update", toolCallId="w1", status="completed" if allowed else "failed")
+        if word == "apps" and ours:
+            call = {"toolCallId": "look", "title": "mcp_hypergravity_app_look", "kind": "other",
+                    "_meta": {"mcp": {"server": "hypergravity", "tool": "app_look"}}, "rawInput": {"app": "Hands Test"}}
+            update("tool_call", **call, status="pending")
+            choices = [{"optionId": "yes", "name": "Allow", "kind": "allow_once"},
+                       {"optionId": "no", "name": "Reject", "kind": "reject_once"}]
+            said = line.ask("session/request_permission", sessionId=session, toolCall=call, options=choices)
+            if (said or {}).get("outcome", {}).get("optionId") == "yes":
+                app_calls(ours)
+            update("tool_call_update", toolCallId="look", status="completed")
+        elif word == "apps-off" and ours:
+            app_calls(ours)
         if asked_key := key_request(word):
             key_name, why = asked_key
             given = {"name": key_name, "why": why}

@@ -215,6 +215,8 @@ async def test_mcp_settings_and_requests_persist() -> None:
 
 
 def test_claude_code_denies_mcp_token_and_mcp_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from hypergravity_server.config import get_db_path
+
     cfg_dir = tmp_path / "cfg"
     cfg_dir.mkdir()
     monkeypatch.setenv("HYPERGRAVITY_CONFIG", str(cfg_dir / "config.json"))
@@ -222,6 +224,7 @@ def test_claude_code_denies_mcp_token_and_mcp_json(tmp_path: Path, monkeypatch: 
         str((cfg_dir / "config.json").resolve()),
         str((cfg_dir / "mcp-token").resolve()),
         str((cfg_dir / "mcp.json").resolve()),
+        str((get_db_path().parent / "computer").resolve()),
     ]
     turn = SimpleNamespace(_runner=SimpleNamespace(tainted_by=lambda _sid: []))
     claude = ClaudeCode("claude", {}, turn, None)  # type: ignore[arg-type]

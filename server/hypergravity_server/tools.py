@@ -2214,8 +2214,16 @@ def _key_rules() -> str:
     return "(deny file-read* file-write*\n" + "\n".join(rules) + ")\n"
 
 
+def _command_rules() -> str:
+    # Apple events go through the desk and the script question, never through a command.
+    return _key_rules() + (
+        "(deny appleevent-send)\n"
+        '(deny mach-lookup (global-name "com.apple.coreservices.appleevents") (global-name "com.apple.pasteboard.1"))\n'
+    )
+
+
 def _key_only_profile() -> str:
-    return "(version 1)\n(allow default)\n" + _key_rules()
+    return "(version 1)\n(allow default)\n" + _command_rules()
 
 
 _MAX_SANDBOX_SCAN_DIRS = 5000
@@ -2533,7 +2541,7 @@ def _write_only_here(places: list[str]) -> str:
         "(allow default)\n"
         "(deny file-write*)\n"
         "(allow file-write*\n"
-        f"{rules})\n" + _key_rules()
+        f"{rules})\n" + _command_rules()
     )
 
 

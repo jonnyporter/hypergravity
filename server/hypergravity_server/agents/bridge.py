@@ -13,8 +13,9 @@ import json
 import re
 import secrets
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from ..computer.tools import COMPUTER_TOOLS, DEFINITIONS, PROMPT
 from ..docs.tools import (
     READ_DOCUMENT_TOOL_NAME,
     bridge_read_document_definition,
@@ -38,6 +39,12 @@ from ..preview.browser_tools import (
     validate_preview_tool_arguments,
 )
 
+if TYPE_CHECKING:
+    from .turn import AgentTurn
+
+APP_INPUTS = {
+    tool["function"]["name"]: frozenset(tool["function"]["parameters"]["properties"]) for tool in DEFINITIONS
+}
 _PRIVATE_KEY_BLOCK = re.compile(
     r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----.*?"
     r"(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|$)",
@@ -116,6 +123,7 @@ class PermissionBridge:
         *,
         ask_for_key: KeyAsker | None = None,
         proxy_tool: ProxyHandler | None = None,
+        computer: AgentTurn | None = None,
         scrub: Scrubber | None = None,
         authorization: str | None = None,
         check_caller: CallerCheck | None = None,
@@ -126,6 +134,7 @@ class PermissionBridge:
         self._answer = answer
         self._ask_for_key = ask_for_key
         self._proxy_tool = proxy_tool
+        self._computer = computer
         self._scrub = scrub
         self._check_caller = check_caller
         self._server_name = server_name
@@ -323,6 +332,14 @@ class PermissionBridge:
             work.cancel()
             await asyncio.gather(work, return_exceptions=True)
 
+    def apps_on(self) -> bool:
+        return self._computer is not None and self._computer.apps_on()
+
+    def with_apps(self, text: str) -> str:
+        if not self.is_running or not self.apps_on():
+            return text
+        return f"{PROMPT}\nUse only the {SERVER_NAME} MCP tools to work in Mac apps.\n\n{text}"
+
     def _tools(self) -> list[dict[str, Any]]:
         tools: list[dict[str, Any]] = []
         if self._answer is not None:
@@ -372,6 +389,10 @@ class PermissionBridge:
             )
         if self._proxy_tool is not None:
             tools.extend(_proxy_tool_definitions())
+        if self.apps_on():
+            for definition in DEFINITIONS:
+                tool = definition["function"]
+                tools.append({"name": tool["name"], "description": tool["description"], "inputSchema": tool["parameters"]})
         return tools
 
     def _scrub_text(self, text: str) -> str:
@@ -439,6 +460,19 @@ class PermissionBridge:
                     raise
                 text = "Stopped before the person answered."
             return {"result": {"content": [{"type": "text", "text": self._scrub_text(text)}]}}
+        if isinstance(name, str) and name in COMPUTER_TOOLS and self._computer is not None and self.apps_on():
+            if not isinstance(params.get("arguments", {}), dict) or not asked.keys() <= APP_INPUTS[name]:
+                return {"error": {"code": -32602, "message": "Invalid arguments"}}
+            try:
+                text, failed, picture = await self._computer.in_apps(name, asked)
+            except asyncio.CancelledError:
+                if (task := asyncio.current_task()) is not None and task.cancelling():
+                    raise
+                text, failed, picture = "Stopped before this step finished.", True, None
+            content = [{"type": "text", "text": self._scrub_text(text)}]
+            if picture and not failed:
+                content.append({"type": "image", "mimeType": "image/jpeg", "data": picture})
+            return {"result": {"content": content, "isError": failed}}
         if name in PROXY_TOOL_NAMES and self._proxy_tool is not None:
             if not _valid_proxy_args(name, asked):
                 return {"error": {"code": -32602, "message": "Invalid arguments"}}

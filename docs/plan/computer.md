@@ -433,6 +433,10 @@ The agent gives the items once and then says for each how it went. The helper co
 
 `state` is `open`, `done`, `skipped` or `failed`. `note` says why, 200 characters at most, and is often missing. There are 1,000 items at most. The list stays with the session when the work is over, and a new one takes its place. Items with the same text keep their state then.
 
+### Other agents
+
+Claude Code, Codex and Antigravity get these tools on the same private MCP connection as `ask_for_key`. A call belongs to the running prompt and session. Switching off withdraws access, including questions that are still open. The helper asks, judges and records each step once. Only `app_picture` returns a picture to the agent. A public MCP client gets none of these tools.
+
 ### In a terminal
 
 Run `hyg computer` to check this Mac. Use `--ask accessibility` or `--ask screen` on the Mac to ask for that permission. Use `--apps [NAME]` to see app IDs.

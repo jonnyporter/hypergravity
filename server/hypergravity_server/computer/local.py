@@ -108,14 +108,16 @@ class _AskInConversation:
 
 
 async def do_in_apps(
-    runner: AgentRunner, computer: Computer, session: SessionSummary, run_id: str, message: ChatMessage, call: ToolCallItem
+    runner: AgentRunner, computer: Computer, session: SessionSummary, run_id: str, message: ChatMessage, call: ToolCallItem,
+    *, started: bool = False,
 ) -> None:
-    """One tool call of a model on this Mac, from the check of its arguments to the lines it reads."""
+    """One tool call, from the check of its arguments to the lines the agent reads."""
     ask = _AskInConversation(runner, session.id, run_id, message, call)
     computer.scrub = runner.nets.out_of
     await runner._wait_pending_taint(session.id)
     call.status = "running"
-    await ask.show("tool_call_started")
+    if not started:
+        await ask.show("tool_call_started")
     try:
         given = checked(call.name, json.loads(call.arguments_json or "{}"))
         desk = computer.desk(session.id)

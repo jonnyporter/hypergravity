@@ -815,7 +815,8 @@ class AgentCatalog:
             else (spec.acp_args if spec is not None else ("acp",))
         )
         acp = AcpAgent(
-            [program, *acp_args], name, words.sign_in_first(name), env, turn, ref, efforts_of
+            [program, *acp_args], name, words.sign_in_first(name), env, turn, ref, efforts_of,
+            apps=(current.info.parent_id or id) == "antigravity",
         )
         if (current.info.parent_id or id) == "antigravity":
             self.refresh_limits(id)

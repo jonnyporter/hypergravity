@@ -7,6 +7,7 @@ need to know nothing about the agent behind them.
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import ipaddress
 import json
@@ -25,6 +26,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .. import tools_web, words
+from ..computer.local import do_in_apps
+from ..computer.tools import COMPUTER_TOOLS
 from ..db import utc_now
 from ..files import env
 from ..git_run import GitProblem
@@ -54,6 +57,12 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 _OPEN = ("running", "pending_approval", "waiting_answer")
 _CHANGES = ("edit_file", "write_file")
+_MAC_TOOLS = COMPUTER_TOOLS | {"computer", "computer_use", "computeruse"}
+# Refuse direct requests for other ways into apps before considering Auto or a saved yes.
+_MAC_COMMAND = re.compile(
+    r"""(?:^|[;&|(\s/'"])(?:osascript|hypergravity-hands|screencapture|cliclick|automator|shortcuts\s+run)(?=$|[;&|)\s'"])""",
+    re.IGNORECASE,
+)
 _ONLY_LOOKS = frozenset({
     "ask_for_key", "ask_user", "describe_tool", "find_files", "git_diff", "git_status", "list_dir",
     "read_file", "search_files", "update_focus", "update_plan", "use_skill", "web_fetch", "web_search",
@@ -880,6 +889,8 @@ class AgentTurn:
         self._prompt_open = True
         self._key_waits: list[tuple[str, str]] = []
         self._proxy_approvals: list[_ProxyApproval] = []
+        self._app_call = asyncio.Lock()
+        self._app_tasks: set[asyncio.Task[Any]] = set()
         self.counted_step_turn = False
 
     def guard_settings(self) -> GuardSettings:
@@ -921,6 +932,9 @@ class AgentTurn:
         """Marks the current prompt as ending so late tool calls cannot open new key cards."""
         self._prompt_open = False
         self._proxy_approvals.clear()
+        for task in self._app_tasks:
+            if not task.cancelling():
+                task.cancel()
 
     def _is_ending(self) -> bool:
         rt = self._runner._rt(self.session.id)
@@ -1172,6 +1186,9 @@ class AgentTurn:
                 after = await asyncio.to_thread(origin_bytes, self.session.workspace_path, path)
                 if after is not None:
                     await keeper.wrote(self.session, id, path, raw, after)
+        await self._after_step(id, tool, worked)
+
+    async def _after_step(self, id: str, tool: ToolCallItem, worked: bool) -> None:
         if not worked:
             await self._record_failed_try(tool)
         if tool.name not in _ONLY_LOOKS:
@@ -1291,6 +1308,10 @@ class AgentTurn:
         if session.agent_mode in ("ask", "plan"):
             await self.refuse_step(id, "Blocked: this session may only look.")
             return False
+        other = json.loads(tool.arguments_json).get("tool") if tool.name == "other_tool" else None
+        if str(other).strip().casefold() in _MAC_TOOLS or (command and _MAC_COMMAND.search(command)):
+            await self.refuse_step(id, "Use this session's app tools instead.")  # words: draft
+            return False
         is_change = tool.name in _CHANGES
         if session.sandbox_policy == "read_only" and is_change:
             await self.refuse_step(id, "Blocked: this session may not change files.")
@@ -1299,6 +1320,10 @@ class AgentTurn:
         tainted = self._runner.tainted_by(session.id)
         start_tainted = bool(tainted)
         taint_gated = start_tainted and is_taint_gated(tool.name, command=command)
+        if tainted and is_change and (computer := getattr(self._runner, "computer", None)):
+            arguments = json.loads(tool.arguments_json)
+            asks, _ = computer.judge(session.id, tool.name, arguments, session.workspace_path, sources=tainted)
+            taint_gated |= asks
         is_rule = await self._runner.is_rule_session(session.id)
         touches_protected = is_change and self._is_rule_protected(tool)
         # Check taint, always-ask, rule-session, and protected-path gates before bypasses.
@@ -1310,6 +1335,10 @@ class AgentTurn:
             if is_change and self._is_harmless_place(tool) and (
                 session.auto_approve or session.agent_mode == "auto"
             ):
+                return True
+            # The provider can ask about even a plain listing when its app tools are on.
+            if (tool.name == "run_command" and session.agent_mode == "auto" and self.apps_on()
+                    and command in ("ls", "ls -l", "ls -la", "pwd")):
                 return True
             if tool.name == "run_command" and self._runner.is_always_allowed(session, command):
                 return True
@@ -1635,7 +1664,7 @@ class AgentTurn:
             server_ref = str(arguments.get("server") or "").strip()
             tool_ref = str(arguments.get("tool") or "").strip()
             raw_args = arguments.get("arguments")
-            if not server_ref or not tool_ref or store is None:
+            if not server_ref or not tool_ref or tool_ref.casefold() in _MAC_TOOLS or store is None:
                 return False
             if raw_args is None:
                 tool_args: dict[str, Any] = {}
@@ -1788,6 +1817,58 @@ class AgentTurn:
                 session, server.id, tool.name, tool.schema_hash
             )
         )
+
+    def apps_on(self) -> bool:
+        runner = self._runner
+        return bool(
+            getattr(runner, "computer", None) and runner.computer.is_on(self.session.id)
+            and runner._rt(self.session.id).active_run_id == self._run_id and not self._is_ending()
+        )
+
+    async def in_apps(self, name: str, arguments: dict[str, Any]) -> tuple[str, bool, str | None]:
+        """One step on this run's desk. Only a requested picture goes back over MCP."""
+        task = asyncio.current_task()
+        assert task is not None
+        self._app_tasks.add(task)
+        try:
+            async with self._app_call:
+                return await self._in_apps(name, arguments)
+        finally:
+            self._app_tasks.discard(task)
+
+    async def _in_apps(self, name: str, arguments: dict[str, Any]) -> tuple[str, bool, str | None]:
+        runner, sid = self._runner, self.session.id
+        blocked = ("BLOCKED Work in apps is not available for this run.", True, None)
+        if name not in COMPUTER_TOOLS or not self.apps_on():
+            return blocked
+        await self._ensure_nets()
+        session = await runner.db.get_session(sid)
+        computer = runner.computer
+        if session is None or session.agent_id != self.session.agent_id or computer is None or not self.apps_on():
+            return blocked
+        runner.nets.hear(sid, arguments)
+        cleaned = runner.nets.out_of(sid, arguments)
+        if cleaned != arguments:
+            return "BLOCKED Private values cannot be used in apps.", True, None
+        step_id = f"app_{uuid.uuid4().hex}"
+        await self.step(step_id, name, cleaned)
+        message, call = self._steps[step_id]
+        try:
+            if not self.apps_on():
+                await self.refuse_step(step_id, blocked[0])
+                return blocked
+            await do_in_apps(runner, computer, session, self._run_id, message, call, started=True)
+        except asyncio.CancelledError:
+            call.status = "rejected"
+            await self._changed(message, call)
+            raise
+        await self._after_step(step_id, call, call.status != "error")
+        if not self.apps_on():
+            return blocked
+        picture = None
+        if name == "app_picture" and call.status == "completed" and (file := computer.picture_of(sid, step_id)):
+            picture = base64.b64encode(file.read_bytes()).decode("ascii")
+        return call.output or "", call.status != "completed", picture
 
     async def call_proxy_tool(self, name: str, arguments: dict[str, Any]) -> tuple[str, bool]:
         """Executes one of the 5 proxied tools over PermissionBridge with taint and secret scrubbing."""
@@ -2016,6 +2097,8 @@ class AgentTurn:
         server_ref = str(arguments.get("server") or "").strip()
         tool_ref = str(arguments.get("tool") or "").strip()
         raw_args = arguments.get("arguments")
+        if tool_ref.casefold() in _MAC_TOOLS:
+            return "Use this session's app tools instead.", True  # words: draft
         if not server_ref or not tool_ref:
             return "Specify both an MCP server and a tool.", True  # words: draft
         if raw_args is None:
@@ -2181,9 +2264,10 @@ class AgentTurn:
 
     async def settle(self, outcome: RunOutcome, why: str = "Cancelled by user.") -> None:
         """Nothing may look as if it still ran once the work is over."""
-        self._prompt_open = False
+        self.close_prompt()
+        if self._app_tasks:
+            await asyncio.gather(*self._app_tasks, return_exceptions=True)
         self._key_waits.clear()
-        self._proxy_approvals.clear()
         for id, (_, tool) in list(self._steps.items()):
             if tool.status in _OPEN:
                 await self.refuse_step(id, why)
