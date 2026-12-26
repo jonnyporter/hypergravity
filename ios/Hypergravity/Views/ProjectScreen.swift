@@ -244,7 +244,7 @@ private struct ProjectScreenBody: View {
             )
         }
         .onChange(of: appState.sessions, initial: true) { _, updated in
-            if work.observeSessions(updated), offlineIssue == nil {
+            if activeTab != .overview, work.observeSessions(updated), offlineIssue == nil {
                 Task { await work.refresh() }
             }
         }
@@ -342,6 +342,7 @@ private struct ProjectScreenBody: View {
             ProjectPageView(
                 work: work,
                 sessions: appState.sessions,
+                isHelperUnavailable: offlineIssue != nil,
                 onOpenPiece: { pieceID in
                     navigator.open(.projectPiece(path: path, pieceID: pieceID))
                 },

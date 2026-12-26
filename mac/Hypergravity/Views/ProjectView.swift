@@ -119,6 +119,7 @@ struct ProjectView: View {
                 ProjectPageView(
                     work: work,
                     sessions: app.sessions,
+                    isHelperUnavailable: notice != nil,
                     onOpenPiece: { pieceID in
                         window.projectSide = .piece(pieceID)
                     },
@@ -138,9 +139,6 @@ struct ProjectView: View {
                 .id(ObjectIdentifier(work))
                 // Disable mutating actions and mute the page's filled button while NoticeView is active.
                 .disabled(notice != nil)
-                .onChange(of: app.sessions, initial: true) { _, updated in
-                    work.syncSessions(updated)
-                }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 if showsExtras, let extras {

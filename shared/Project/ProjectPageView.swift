@@ -4,6 +4,7 @@ import SwiftUI
 struct ProjectPageView: View {
     @ObservedObject var work: ProjectWork
     let sessions: [SessionSummary]
+    var isHelperUnavailable = false
     let onOpenPiece: (String) -> Void
     let onOpenCheckpoint: (ProjectCheckpoint) -> Void
     /// Supplied on Mac to open local server ports and root HTML pages in the browser.
@@ -27,7 +28,7 @@ struct ProjectPageView: View {
         let hasError: Bool
     }
 
-    private var isReadOnly: Bool { work.connectionError != nil }
+    private var isReadOnly: Bool { isHelperUnavailable || work.connectionError != nil }
 
     private var columnMaxWidth: CGFloat {
         #if os(macOS)
@@ -62,8 +63,12 @@ struct ProjectPageView: View {
         )) {
             await work.pollIfLooking()
         }
-        .onChange(of: sessions) { _, updated in
-            work.syncSessions(updated)
+        .onChange(of: sessions, initial: true) { _, updated in
+            if isHelperUnavailable {
+                _ = work.observeSessions(updated)
+            } else {
+                work.syncSessions(updated)
+            }
         }
     }
 
@@ -313,7 +318,7 @@ struct ProjectPageView: View {
                             }
                         }
                     }
-                    .mainButton(isFilled: true)
+                    .mainButton(isFilled: !isReadOnly)
                     .disabled(work.isStartingGit || isReadOnly)
                 }
             }
@@ -321,7 +326,7 @@ struct ProjectPageView: View {
             .padding(.top, 20)
         } else if work.isMerging {
             Button(Copy.Project.merging) {}
-                .mainButton(isFilled: true)
+                .mainButton(isFilled: !isReadOnly)
                 .disabled(true)
                 .padding(.horizontal, Sized.side)
                 .padding(.top, 20)
@@ -332,14 +337,14 @@ struct ProjectPageView: View {
                     Button(work.isStartingGit ? Copy.Project.startingGit : Copy.Project.startGit) {
                         isConfirmingStartGit = true
                     }
-                    .mainButton(isFilled: true)
+                    .mainButton(isFilled: !isReadOnly)
                     .disabled(work.isStartingGit || isReadOnly)
 
                 case let .showMissingLines(pieceID):
                     Button(Copy.Project.showMissingLines) {
                         onOpenPiece(pieceID)
                     }
-                    .mainButton(isFilled: true)
+                    .mainButton(isFilled: !isReadOnly)
 
                 case let .merge(sessionIDs, branch):
                     let title = sessionIDs.count == 1
@@ -348,7 +353,7 @@ struct ProjectPageView: View {
                     Button(title) {
                         Task { await work.mergeReady(sessions: sessions) }
                     }
-                    .mainButton(isFilled: true)
+                    .mainButton(isFilled: !isReadOnly)
                     .disabled(work.isMerging || isReadOnly)
                 }
             }
