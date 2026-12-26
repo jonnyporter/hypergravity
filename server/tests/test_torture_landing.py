@@ -28,6 +28,7 @@ from typing import Any
 
 import pytest
 from office import BUILT, own_surroundings  # noqa: F401
+from test_proof_matrix import lost_count_problem
 
 from hypergravity_server import git_merge, git_work
 from hypergravity_server.engine import Engine
@@ -595,6 +596,11 @@ class Story:
             # Without a merge nobody knows that it was meant to be there, but it does not say that it is.
             return
         detail = await self.engine.ask("piece", path=str(self.repo), piece=f"worktree:{piece.folder}", target="main", limit=300)
+        detail_from = await self.engine.ask(
+            "piece", path=str(self.repo), piece=f"worktree:{piece.folder}", target="main", limit=300, **{"from": piece.start}
+        )
+        if problem := lost_count_problem(facts, detail_from):
+            self.wrong(f"{piece.folder.name}: {problem}")
         files = shown(piece.files)
         named: set[str] = set()
         for lost in detail["lost"]:

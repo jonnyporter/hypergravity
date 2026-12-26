@@ -109,7 +109,8 @@ struct PieceAnswer: Encodable, Sendable {
         (id, folder, state) = (source.id, source.worktreePath.map(realPath), detail.arrival.state)
         branch = [.worktree, .branch].contains(source.kind) ? detail.facts?.branch ?? (source.id.hasPrefix("branch:") ? source.name : nil) : nil
         commits = detail.commits.map { CommitAnswer($0.commit, added: $0.additions, removed: $0.deletions) }
-        lost = detail.arrival.findings.filter(\.isGone).map(Lost.init)
+        // FolderFacts leaves open findings with status .missing when neverArrived && !wasIncluded while keeping missing at 0.
+        lost = detail.arrival.missing == 0 ? [] : detail.arrival.findings.filter(\.isGone).flatMap { Lost.entries(for: $0) }
         landedBy = detail.arrival.arrivedWith.map { CommitAnswer($0) }
         if let facts = detail.facts {
             (clash, files, openFiles, behind) = (facts.clash, facts.files.count, facts.openFiles, facts.behind)
@@ -121,9 +122,62 @@ struct PieceAnswer: Encodable, Sendable {
 }
 
 private extension PieceAnswer.Lost {
+    static func entries(for finding: LandedFinding) -> [PieceAnswer.Lost] {
+        // A single -U3 hunk can hold both an added/replaced group and a separate pure-deletion group.
+        // Splitting them keeps deleted lines visible with is_back instead of folding them into more_lines.
+        if finding.omittedLines == 0, !finding.lines.isEmpty {
+            var addedIndices: [Int] = []
+            var removedIndices: [Int] = []
+            var groupAdded: [Int] = []
+            var groupRemoved: [Int] = []
+            func flushGroup() {
+                if !groupAdded.isEmpty {
+                    addedIndices += groupAdded
+                } else if !groupRemoved.isEmpty {
+                    removedIndices += groupRemoved
+                }
+                groupAdded.removeAll(keepingCapacity: true)
+                groupRemoved.removeAll(keepingCapacity: true)
+            }
+            for (index, line) in finding.lines.enumerated() {
+                switch line.kind {
+                case .context: flushGroup()
+                case .added: if line.isMissing { groupAdded.append(index) }
+                case .removed: if line.isMissing { groupRemoved.append(index) }
+                }
+            }
+            flushGroup()
+            if !addedIndices.isEmpty, !removedIndices.isEmpty,
+               addedIndices.count + removedIndices.count == finding.count {
+                return [
+                    make(from: finding, kind: finding.kind, isBack: false, indices: addedIndices),
+                    make(from: finding, kind: .deletedLines, isBack: true, indices: removedIndices),
+                ]
+            }
+        }
+        return [Self(finding)]
+    }
+
+    private static func make(
+        from finding: LandedFinding, kind: LandedChangeKind, isBack: Bool, indices: [Int]
+    ) -> PieceAnswer.Lost {
+        let lines = indices.map { finding.lines[$0].text }
+        let lostIn = finding.laterCommit.map { CommitAnswer($0) }
+        let starts = finding.header.firstMatch(of: /^@@ -(\d+)(?:,\d+)? \+(\d+)/)
+        var lineNumber: Int?
+        if let start = starts.flatMap({ Int(isBack ? $0.1 : $0.2) }), let first = indices.first {
+            let other: LandedLine.Kind = isBack ? .added : .removed
+            lineNumber = start + finding.lines[..<first].count { $0.kind != other }
+        }
+        return PieceAnswer.Lost(
+            path: finding.path, kind: kind, line: lineNumber, lines: lines,
+            moreLines: nil, isBack: isBack, lostIn: lostIn
+        )
+    }
+
     init(_ finding: LandedFinding) {
         let missing = finding.lines.filter(\.isMissing)
-        let isBack = !missing.isEmpty && missing.allSatisfy { $0.kind == .removed }
+        let isBack = missing.isEmpty ? finding.kind == .deletedLines : missing.allSatisfy { $0.kind == .removed }
         self.isBack = isBack
         lines = missing.filter { isBack || $0.kind != .removed }.map(\.text)
         moreLines = finding.count > lines.count ? finding.count - lines.count : nil

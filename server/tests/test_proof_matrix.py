@@ -10,6 +10,7 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import pytest
 from office import needs_engine, own_surroundings  # noqa: F401
@@ -272,7 +273,89 @@ WAYS: dict[str, tuple[str, Way]] = {
 }
 
 
-async def _tell(folder: Path, kind: Kind, way: Way, engine: Engine) -> tuple[str, list[str]]:
+def _move_key(text: str) -> tuple[str, str]:
+    canonical = "".join(ch for ch in text if ch not in " \t\n\x0b\x0c\r,;").replace("'", '"').replace("`", '"')
+    if not any(ch.isalnum() or ch == "_" or ord(ch) >= 0x80 for ch in canonical):
+        return ("silent", text)
+    return ("sig", "".join(ch for ch in text if ch not in " \t\n\x0b\x0c\r"))
+
+
+def lost_count_problem(facts: dict[str, Any], detail: dict[str, Any]) -> str | None:
+    landed = facts["landed"]
+    lost_items = detail["lost"]
+    counts = [len(item["lines"]) + (item.get("more_lines") or 0) for item in lost_items]
+    total = sum(max(1, count) for count in counts)
+    if landed["missing"] != total:
+        return f"missing {landed['missing']} disagrees with detail count {total}: {lost_items}"
+    lost_added = sum(count for item, count in zip(lost_items, counts, strict=True) if not item["is_back"] and count > 0)
+    lost_removed = sum(count for item, count in zip(lost_items, counts, strict=True) if item["is_back"] and count > 0)
+    whole_lost = sum(1 for count in counts if count == 0)
+    if lost_added > landed["lines"]:
+        return f"lost {lost_added} added lines of {landed['lines']}"
+    if lost_removed > facts["removed"]:
+        return f"lost {lost_removed} deleted lines of {facts['removed']}"
+    if not lost_removed and not whole_lost and landed["missing"] > landed["lines"]:
+        return f"lost {landed['missing']} of {landed['lines']} lines"
+
+    by_path: dict[str, dict[str, Any]] = {}
+    by_old_path: dict[str, dict[str, Any]] = {}
+    for entry in facts["files"]:
+        by_path[entry["path"]] = entry
+        if old := entry.get("old_path"):
+            by_old_path[old] = entry
+
+    whole_seen: set[tuple[str, str]] = set()
+    added_by_file: dict[str, int] = {}
+    removed_by_file: dict[str, int] = {}
+    added_keys_by_file: dict[str, dict[tuple[str, str], int]] = {}
+    removed_keys_by_file: dict[str, dict[tuple[str, str], int]] = {}
+    for item, count in zip(lost_items, counts, strict=True):
+        if count <= 0:
+            pair = (item["path"], item["kind"])
+            if pair in whole_seen:
+                return f"duplicate whole-file loss for {pair}"
+            whole_seen.add(pair)
+            continue
+        target = by_path.get(item["path"]) or by_old_path.get(item["path"])
+        key = target["path"] if target else item["path"]
+        bucket = removed_by_file if item["is_back"] else added_by_file
+        bucket[key] = bucket.get(key, 0) + count
+        key_bucket = (removed_keys_by_file if item["is_back"] else added_keys_by_file).setdefault(key, {})
+        for line in item["lines"]:
+            mk = _move_key(line)
+            key_bucket[mk] = key_bucket.get(mk, 0) + 1
+
+    for path in sorted(added_by_file.keys() | removed_by_file.keys()):
+        entry = by_path.get(path) or by_old_path.get(path)
+        if entry is None:
+            return f"lost lines in {path}, which is not in facts files"
+        file_added = entry.get("added") or 0
+        file_removed = entry.get("removed") or 0
+        added_total = added_by_file.get(path, 0)
+        removed_total = removed_by_file.get(path, 0)
+        if added_total > file_added:
+            return f"{path}: lost {added_total} added lines of {file_added}"
+        if removed_total > file_removed:
+            return f"{path}: lost {removed_total} deleted lines of {file_removed}"
+        added_keys = added_keys_by_file.get(path, {})
+        removed_keys = removed_keys_by_file.get(path, {})
+        shared_count = sum(min(added_keys[mk], removed_keys[mk]) for mk in added_keys.keys() & removed_keys.keys())
+        if added_total + removed_total > file_added + file_removed - shared_count:
+            return f"{path}: lost {added_total} added and {removed_total} deleted lines (shared {shared_count}) of +{file_added}/-{file_removed}"
+    return None
+
+
+async def _assert_lost_counts(
+    engine: Engine, repo: Path, copy: Path, facts: dict[str, Any], start: str | None = None
+) -> dict[str, Any]:
+    extra = {"from": start} if start is not None else {}
+    detail = await engine.ask("piece", limit=300, path=str(repo), piece=f"worktree:{copy}", target="main", **extra)
+    problem = lost_count_problem(facts, detail)
+    assert problem is None, problem
+    return detail
+
+
+async def _tell(folder: Path, kind: Kind, way: Way, engine: Engine) -> tuple[str, list[str], str | None]:
     repo, copy = folder / "repo", folder / "copy"
     repo.mkdir(parents=True)
     await do(repo, "init", "-q")
@@ -298,7 +381,7 @@ async def _tell(folder: Path, kind: Kind, way: Way, engine: Engine) -> tuple[str
         await way(repo, kind)
     facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
     detail = await engine.ask("piece", limit=300, path=str(repo), piece=f"worktree:{copy}", target="main", **{"from": start})
-    return facts["landed"]["state"], sorted({lost["path"] for lost in detail["lost"]})
+    return facts["landed"]["state"], sorted({lost["path"] for lost in detail["lost"]}), lost_count_problem(facts, detail)
 
 
 @pytest.mark.parametrize("way", WAYS)
@@ -311,14 +394,16 @@ async def test_every_kind_of_change(way: str, tmp_path: Path) -> None:
         async with turns:
             kind = KINDS[name]
             try:
-                state, lost = await _tell(tmp_path.resolve() / str(number), kind, how, engine)
+                state, lost, count_problem = await _tell(tmp_path.resolve() / str(number), kind, how, engine)
             except GitProblem as exc:
-                state, lost = f"Git says {exc}", []
+                state, lost, count_problem = f"Git says {exc}", [], None
             wanted = "arrived" if kind.is_silent and way.startswith("squashed, ") else expected
             if state != wanted:
                 wrong.append(f"{name}: {state} {lost}")
             elif wanted == "lost" and kind.path not in lost and not (kind.is_silent and "taken back" in way):
                 wrong.append(f"{name}: lost, and {kind.path} is not among {lost}")
+            if count_problem:
+                wrong.append(f"{name}: {count_problem}")
 
     try:
         await asyncio.gather(*(one(number, name) for number, name in enumerate(KINDS) if chosen in (None, name)))
@@ -353,6 +438,7 @@ async def test_renames_across_stretches_keep_only_first_and_last_name(tmp_path: 
         await do(copy, "commit", "-qam", "Edit")
         await do(repo, "merge", "-q", "--no-ff", "-m", "Merge edit", "work")
         facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+        await _assert_lost_counts(engine, repo, copy, facts, start)
         assert [(f["path"], f.get("old_path"), f["kind"]) for f in facts["files"]] == [("lib/cart-1.py", "src/cart.py", "renamed")]
 
         # Rename squashed onto main, then main taken in and file edited.
@@ -379,6 +465,7 @@ async def test_renames_across_stretches_keep_only_first_and_last_name(tmp_path: 
         await do(copy, "commit", "-qam", "Edit after squash")
         await do(repo, "merge", "-q", "--no-ff", "-m", "Merge edit", "work")
         facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+        await _assert_lost_counts(engine, repo, copy, facts, start)
         assert [(f["path"], f.get("old_path"), f["kind"]) for f in facts["files"]] == [("lib/cart-1.py", "src/cart.py", "renamed")]
 
         # Double rename across stretches, including open files and a shared-folder files filter on the old name.
@@ -442,6 +529,7 @@ async def test_renames_across_stretches_keep_only_first_and_last_name(tmp_path: 
         await do(copy, "commit", "-qm", "Rename b to c and add new b")
         await do(repo, "merge", "-q", "--no-ff", "-m", "Merge second", "work")
         facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+        await _assert_lost_counts(engine, repo, copy, facts, start)
         assert [(f["path"], f.get("old_path"), f["kind"]) for f in facts["files"]] == [
             ("src/b.py", None, "added"),
             ("src/c.py", "src/a.py", "renamed"),
@@ -474,6 +562,7 @@ async def test_renames_across_stretches_keep_only_first_and_last_name(tmp_path: 
         await do(repo, "merge", "-q", "--no-ff", "-m", "Merge 3", "work")
         facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
         detail = await engine.ask("piece", limit=300, path=str(repo), piece=f"worktree:{copy}", target="main", **{"from": start})
+        assert lost_count_problem(facts, detail) is None
         assert facts["files"] == [] and facts["landed"]["state"] == "nothing" and facts["landed"]["lines"] == 0
         assert detail["files"] == 0 and detail["state"] == "nothing"
     finally:
@@ -503,6 +592,7 @@ async def test_merge_by_hand_reordering_indented_line_is_no_false_alarm(tmp_path
         await do(repo, "add", "-A")
         await do(repo, "commit", "-qm", "Merge work")
         facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+        await _assert_lost_counts(engine, repo, copy, facts, start)
         picture = await engine.ask("project", limit=300, path=str(repo), target="main")
         work_pieces = [p for p in picture["pieces"] if p.get("branch") == "work"]
         assert facts["landed"]["state"] == "arrived"
@@ -525,6 +615,7 @@ async def test_merge_by_hand_reordering_indented_line_is_no_false_alarm(tmp_path
         await do(repo, "merge", "-q", "-s", "ours", "-m", "Merge work", "work")
         facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
         detail = await engine.ask("piece", limit=300, path=str(repo), piece=f"worktree:{copy}", target="main", **{"from": start})
+        assert lost_count_problem(facts, detail) is None
         assert facts["landed"]["state"] == "lost"
         assert any("require_mfa_token(user)" in "\n".join(lost["lines"]) for lost in detail["lost"])
 
@@ -547,6 +638,7 @@ async def test_merge_by_hand_reordering_indented_line_is_no_false_alarm(tmp_path
         await do(repo, "add", "-A")
         await do(repo, "commit", "-qm", "Merge with broken punctuation")
         facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+        await _assert_lost_counts(engine, repo, copy, facts, start)
         assert facts["landed"]["state"] != "arrived"
 
         # Moved line kept in hand merge, then overwritten by a later ordinary commit restoring the pre-work copy.
@@ -573,6 +665,7 @@ async def test_merge_by_hand_reordering_indented_line_is_no_false_alarm(tmp_path
         await do(repo, "commit", "-qam", "Update files")
         overwrite_oid = await do(repo, "rev-parse", "HEAD")
         facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+        await _assert_lost_counts(engine, repo, copy, facts, start)
         assert facts["landed"]["state"] == "lost"
         assert facts["landed"]["lost_in"]["commit"] == overwrite_oid
     finally:
@@ -611,6 +704,7 @@ async def test_merge_by_hand_left_out_changes_are_named(tmp_path: Path) -> None:
             await do(repo, "commit", "-qm", "Merge work")
             facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
             detail = await engine.ask("piece", limit=300, path=str(repo), piece=f"worktree:{copy}", target="main", **{"from": start})
+            assert lost_count_problem(facts, detail) is None, name
             assert facts["landed"]["state"] == "lost", name
             assert sorted({lost["path"] for lost in detail["lost"]}) == ["src/auth.py", "src/cart.py"], name
 
@@ -636,7 +730,9 @@ async def test_merge_by_hand_left_out_changes_are_named(tmp_path: Path) -> None:
         _write(repo / "src/auth.py", base_lines)
         await do(repo, "add", "-A")
         await do(repo, "commit", "-qm", "Merge work")
+        facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
         detail = await engine.ask("piece", limit=300, path=str(repo), piece=f"worktree:{copy}", target="main", **{"from": start})
+        assert lost_count_problem(facts, detail) is None
         assert len([lost for lost in detail["lost"] if lost["path"] == "src/auth.py"]) == 2
 
         # Squashed deleted import and mode change, branch takes main in, then overrun by an ignorant merge.
@@ -670,6 +766,7 @@ async def test_merge_by_hand_left_out_changes_are_named(tmp_path: Path) -> None:
         await do(repo, "commit", "-qm", "Merge side")
         facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
         detail = await engine.ask("piece", limit=300, path=str(repo), piece=f"worktree:{copy}", target="main", **{"from": start})
+        assert lost_count_problem(facts, detail) is None
         assert facts["landed"]["state"] == "lost"
         assert sorted({lost["path"] for lost in detail["lost"]}) == ["run.sh", "src/auth.py"]
     finally:
@@ -704,6 +801,7 @@ async def test_merge_by_hand_left_out_mode_after_main_rename_is_named(tmp_path: 
         await do(repo, "commit", "-qm", "Merge work")
         facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
         detail = await engine.ask("piece", limit=300, path=str(repo), piece=f"worktree:{copy}", target="main", **{"from": start})
+        assert lost_count_problem(facts, detail) is None
         picture = await engine.ask("project", limit=300, path=str(repo), target="main")
         work_pieces = [p for p in picture["pieces"] if p.get("branch") == "work"]
         assert facts["landed"]["state"] == "lost"
@@ -868,6 +966,7 @@ async def test_rename_conflict_merge_keeps_changed_zero_and_follows_earlier_rena
 
         facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
         detail = await engine.ask("piece", limit=300, path=str(repo), piece=f"worktree:{copy}", target="main", **{"from": start})
+        assert lost_count_problem(facts, detail) is None
         assert facts["landed"]["state"] == "lost"
         assert facts["landed"]["missing"] == 1
         assert facts["landed"]["changed"] == 0
@@ -909,6 +1008,8 @@ async def test_project_keeps_earlier_merged_stretch_lost(tmp_path: Path) -> None
         assert len(work_pieces) == 1
         assert (work_pieces[0]["stage"], work_pieces[0]["lost_lines"], work_pieces[0]["lost_files"]) == ("lost", 1, 1)
         detail = await engine.ask("piece", limit=300, path=str(repo), piece=f"worktree:{copy}", target="main")
+        facts = await engine.ask("facts", limit=300, path=str(copy), target="main")
+        assert lost_count_problem(facts, detail) is None
         assert detail["state"] == "lost"
         assert [lost["path"] for lost in detail["lost"]] == ["src/auth.py"]
     finally:
@@ -952,6 +1053,7 @@ async def test_reordered_indented_line_catches_side_revert_ignorant_merge_and_bi
         await do(repo, "merge", "-q", "--no-ff", "-m", "Merge side revert", "side")
         facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
         detail = await engine.ask("piece", limit=300, path=str(repo), piece=f"worktree:{copy}", target="main", **{"from": start})
+        assert lost_count_problem(facts, detail) is None
         assert facts["landed"]["state"] == "lost"
         assert facts["landed"]["lost_in"]["commit"] == revert_oid
         assert any("branch_work_line()" in "\n".join(lost["lines"]) for lost in detail["lost"])
@@ -975,6 +1077,7 @@ async def test_reordered_indented_line_catches_side_revert_ignorant_merge_and_bi
         await do(repo, "merge", "-q", "--no-ff", "-m", "Merge side", "side")
         facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
         detail = await engine.ask("piece", limit=300, path=str(repo), piece=f"worktree:{copy}", target="main", **{"from": start})
+        assert lost_count_problem(facts, detail) is None
         assert facts["landed"]["state"] == "lost"
         assert facts["landed"]["lost_in"]["commit"] == side_merge_oid
         assert any("branch_work_line()" in "\n".join(lost["lines"]) for lost in detail["lost"])
@@ -1020,6 +1123,7 @@ async def test_dropped_work_stays_lost_after_branch_takes_main_in(tmp_path: Path
         await do(repo, "merge", "-q", "--no-ff", "-m", "Merge extra", "work")
         facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
         detail = await engine.ask("piece", limit=300, path=str(repo), piece=f"worktree:{copy}", target="main", **{"from": start})
+        assert lost_count_problem(facts, detail) is None
         assert facts["landed"]["state"] == "lost"
         assert facts["landed"]["lost_in"]["commit"] == m1
         assert [lost["path"] for lost in detail["lost"]] == ["src/auth.py"]
@@ -1055,6 +1159,7 @@ async def test_dropped_work_stays_lost_after_branch_takes_main_in(tmp_path: Path
         await do(repo, "merge", "-q", "--no-ff", "-m", "Merge extra", "work")
         facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
         detail = await engine.ask("piece", limit=300, path=str(repo), piece=f"worktree:{copy}", target="main", **{"from": start})
+        assert lost_count_problem(facts, detail) is None
         assert facts["landed"]["state"] == "lost"
         assert facts["landed"]["lost_in"]["commit"] == m1
         assert [(lost["path"], lost["kind"]) for lost in detail["lost"]] == [("src/auth.py", "mode")]
@@ -1121,6 +1226,7 @@ async def test_chained_renames_within_a_stretch_keep_all_files(tmp_path: Path) -
         await do(copy, "commit", "-qm", "Move b to c and new a to b")
         await do(repo, "merge", "-q", "--no-ff", "-m", "Merge 2", "work")
         facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+        await _assert_lost_counts(engine, repo, copy, facts, start)
         assert [(f["path"], f.get("old_path"), f["kind"]) for f in facts["files"]] == [
             ("src/b.py", None, "added"),
             ("src/c.py", "src/a.py", "renamed"),
@@ -1157,6 +1263,7 @@ async def test_dropped_deleted_import_stays_lost_next_to_other_edits(tmp_path: P
         await do(repo, "commit", "-qam", "Edit neighbour")
         facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
         detail = await engine.ask("piece", limit=300, path=str(repo), piece=f"worktree:{copy}", target="main", **{"from": start})
+        assert lost_count_problem(facts, detail) is None
         assert facts["landed"]["state"] == "lost"
         assert facts["landed"]["lost_in"]["commit"] == m1
         assert [(lost["path"], lost["lines"], lost["is_back"], lost["lost_in"]["commit"]) for lost in detail["lost"]] == [
@@ -1185,6 +1292,7 @@ async def test_dropped_deleted_import_stays_lost_next_to_other_edits(tmp_path: P
         m1 = await do(repo, "rev-parse", "HEAD")
         facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
         detail = await engine.ask("piece", limit=300, path=str(repo), piece=f"worktree:{copy}", target="main", **{"from": start})
+        assert lost_count_problem(facts, detail) is None
         assert facts["landed"]["state"] == "lost"
         assert facts["landed"]["lost_in"]["commit"] == m1
         assert [(lost["path"], lost["lines"], lost["is_back"], lost["lost_in"]["commit"]) for lost in detail["lost"]] == [
@@ -1229,5 +1337,216 @@ async def test_project_and_piece_respect_seconds_limit(tmp_path: Path) -> None:
         except EngineProblem:
             pass
         assert time.monotonic() - started < 10.0
+    finally:
+        await engine.close()
+
+
+async def test_every_history_script_lost_count_invariant(tmp_path: Path) -> None:
+    """Every script in histories/*.sh satisfies lost_count_problem."""
+    folder = Path(__file__).parent / "histories"
+    scripts = sorted(folder.glob("*.sh"))
+    assert scripts
+    engine, turns = Engine(), asyncio.Semaphore(6)
+
+    async def one(script: Path) -> str | None:
+        async with turns:
+            place = tmp_path.resolve() / script.stem
+            place.mkdir()
+            made = await asyncio.to_thread(
+                subprocess.run, ["/bin/bash", str(script), str(place)], cwd=place, capture_output=True, text=True, timeout=120
+            )
+            assert made.returncode == 0, f"{script.name}: {made.stderr}"
+            start = (await do(place / "copy", "log", "-g", "--format=%H")).splitlines()[-1]
+            facts = await engine.ask("facts", limit=300, path=str(place / "copy"), target="main", **{"from": start})
+            detail = await engine.ask(
+                "piece", limit=300, path=str(place / "copy"), piece=f"worktree:{place / 'copy'}", target="main", **{"from": start}
+            )
+            problem = lost_count_problem(facts, detail)
+            return f"{script.stem}: {problem}" if problem else None
+
+    try:
+        wrong = [line for line in await asyncio.gather(*map(one, scripts)) if line]
+    finally:
+        await engine.close()
+    assert not wrong, "\n".join(wrong)
+
+
+async def test_truncated_and_mixed_moved_lines_count_accurately(tmp_path: Path) -> None:
+    """Covers truncated move credits, mixed truncated findings, silent-line credit claiming, and in-place punctuation edits."""
+    engine = Engine()
+    try:
+        async def setup_repo(name: str, base_files: dict[str, list[str]], work_files: dict[str, list[str]]) -> tuple[Path, Path, str]:
+            root = tmp_path.resolve() / name
+            repo, copy = root / "repo", root / "copy"
+            repo.mkdir(parents=True)
+            await do(repo, "init", "-q")
+            for rel, lines in base_files.items():
+                _write(repo / rel, lines)
+            await do(repo, "add", "-A")
+            await do(repo, "commit", "-qm", "Start")
+            start = await do(repo, "rev-parse", "HEAD")
+            await do(repo, "worktree", "add", "-q", "-b", "work", "../copy")
+            for rel, lines in work_files.items():
+                _write(copy / rel, lines)
+            await do(copy, "commit", "-qam", "Work")
+            _write(repo / "m.txt", ["main"])
+            await do(repo, "add", "-A")
+            await do(repo, "commit", "-qm", "Main")
+            await run(["git", "merge", "-q", "--no-ff", "--no-commit", "work"], repo)
+            for rel, lines in base_files.items():
+                _write(repo / rel, lines)
+            await do(repo, "add", "-A")
+            await do(repo, "commit", "-qm", "Merge restoring base")
+            return repo, copy, start
+
+        # Truncated non-overlapping finding hides move credit for moved_target().
+        base_big = [f"line_{n}()" for n in range(1, 205)] + ["moved_target()", "footer()"]
+        work_big = [f"new_{n}()" for n in range(200)] + ["moved_target()"] + [f"line_{n}()" for n in range(1, 205)] + ["footer()"]
+        repo, copy, start = await setup_repo("trunc_move", {"big.py": base_big}, {"big.py": work_big})
+        facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+        await _assert_lost_counts(engine, repo, copy, facts, start)
+        assert facts["landed"]["state"] == "lost" and facts["landed"]["missing"] == 201 and facts["landed"]["lines"] == 201
+
+        # Truncated mixed .text finding still suppresses a duplicate pure-deletion finding for omitted lines.
+        base_mix = ["a_1()"] + [f"old_{n}()" for n in range(1, 203)] + ["ctx1()", "b()"]
+        work_mix = ["a_1()", "ctx1()", "c()"]
+        repo, copy, start = await setup_repo("trunc_mixed", {"f.py": base_mix}, {"f.py": work_mix})
+        facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+        await _assert_lost_counts(engine, repo, copy, facts, start)
+        assert facts["landed"]["state"] == "lost" and facts["landed"]["missing"] == 203
+
+        # Truncated two-stretch delete + re-insert drops the fully duplicated deletedLines finding.
+        for variant, reinsert_count, expected_left in [("trunc_two_full", 205, 0), ("trunc_two_partial", 201, 4)]:
+            root = tmp_path.resolve() / variant
+            repo, copy = root / "repo", root / "copy"
+            repo.mkdir(parents=True)
+            await do(repo, "init", "-q")
+            base_del = ["pre_0", "pre_1", "pre_2"] + [f"a_{n}()" for n in range(205)] + ["sep_0", "sep_1", "sep_2", "end"]
+            _write(repo / "del.py", base_del)
+            await do(repo, "add", "-A")
+            await do(repo, "commit", "-qm", "Start")
+            start = await do(repo, "rev-parse", "HEAD")
+            await do(repo, "worktree", "add", "-q", "-b", "work", "../copy")
+            _write(copy / "del.py", ["pre_0", "pre_1", "pre_2", "sep_0", "sep_1", "sep_2", "end"])
+            await do(copy, "commit", "-qam", "Delete block")
+            _write(repo / "m1.txt", ["main 1"])
+            await do(repo, "add", "-A")
+            await do(repo, "commit", "-qm", "Main 1")
+            await run(["git", "merge", "-q", "--no-ff", "--no-commit", "work"], repo)
+            _write(repo / "del.py", base_del)
+            await do(repo, "add", "-A")
+            await do(repo, "commit", "-qm", "Merge 1 keeping base")
+            _write(copy / "del.py", ["pre_0", "pre_1", "pre_2", "sep_0", "sep_1", "sep_2"] + [f"a_{n}()" for n in range(reinsert_count)] + ["end"])
+            await do(copy, "commit", "-qam", "Reinsert block")
+            _write(repo / "m2.txt", ["main 2"])
+            await do(repo, "add", "-A")
+            await do(repo, "commit", "-qm", "Main 2")
+            await run(["git", "merge", "-q", "--no-ff", "--no-commit", "work"], repo)
+            _write(repo / "del.py", base_del)
+            await do(repo, "add", "-A")
+            await do(repo, "commit", "-qm", "Merge 2 keeping base")
+            facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+            detail = await _assert_lost_counts(engine, repo, copy, facts, start)
+            assert facts["landed"]["state"] == "lost" and facts["landed"]["missing"] == 205, variant
+            del_items = [item for item in detail["lost"] if item["kind"] == "deletedLines"]
+            if expected_left == 0:
+                assert del_items == [], variant
+            else:
+                assert len(del_items) == 1 and del_items[0]["is_back"] is True, variant
+                assert del_items[0]["lines"] == [f"a_{n}()" for n in range(reinsert_count, 205)], variant
+                assert del_items[0].get("more_lines") is None, variant
+
+        # Mixed pure-deletion hunk claims its silent blank-line credit so a separate deleted blank line stays lost.
+        base_blank = ["start", "a_line()", "", "mid1", "mid2", "mid3", "", "end"]
+        work_blank = ["start", "mid1", "mid2", "a_line()", "", "mid3", "end"]
+        repo, copy, start = await setup_repo("mixed_silent", {"f.py": base_blank}, {"f.py": work_blank})
+        facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+        await _assert_lost_counts(engine, repo, copy, facts, start)
+        assert facts["landed"]["state"] == "lost" and facts["landed"]["missing"] == 3
+
+        # In-place punctuation edit does not grant move credit to swallow a separate deletion.
+        base_cfg = ["def first():", "    pair = (1)", "    a = 1", "    b = 2", "    c = 3", "def second():", "    pair = (1)", "    return 0"]
+        work_cfg = ["def first():", "    pair = (1,)", "    a = 1", "    b = 2", "    c = 3", "def second():", "    return 0"]
+        repo, copy, start = await setup_repo("inplace_punct", {"cfg.py": base_cfg}, {"cfg.py": work_cfg})
+        facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+        await _assert_lost_counts(engine, repo, copy, facts, start)
+        assert facts["landed"]["state"] == "lost" and facts["landed"]["missing"] == 2
+    finally:
+        await engine.close()
+
+
+async def test_lost_count_problem_accepts_valid_multi_edit_rename_mode_and_vacated_path(tmp_path: Path) -> None:
+    """Valid add+delete in one file, rename+mode on one file, and rename+vacated path pass lost_count_problem."""
+    engine = Engine()
+    try:
+        # Distinct add and delete in the same file.
+        multi = tmp_path.resolve() / "multi_edit"
+        repo, copy = multi / "repo", multi / "copy"
+        repo.mkdir(parents=True)
+        await do(repo, "init", "-q")
+        base_lines = ["def first():", "    keep_1()", "    bar()", "    keep_2()", "    keep_3()", "def second():", "    keep_4()"]
+        _write(repo / "m.py", base_lines)
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Start")
+        start = await do(repo, "rev-parse", "HEAD")
+        await do(repo, "worktree", "add", "-q", "-b", "work", "../copy")
+        _write(copy / "m.py", ["def first():", "    keep_1()", "    keep_2()", "    keep_3()", "def second():", "    foo()", "    keep_4()"])
+        await do(copy, "commit", "-qam", "Delete bar and add foo")
+        _write(repo / "main.txt", ["main"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Main")
+        await run(["git", "merge", "-q", "--no-ff", "--no-commit", "work"], repo)
+        _write(repo / "m.py", base_lines)
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Merge restoring base")
+        facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+        await _assert_lost_counts(engine, repo, copy, facts, start)
+        assert facts["landed"]["state"] == "lost" and facts["landed"]["missing"] == 2
+
+        # Rename and mode change on the same file.
+        ren_mode = tmp_path.resolve() / "rename_mode"
+        repo, copy = ren_mode / "repo", ren_mode / "copy"
+        repo.mkdir(parents=True)
+        await do(repo, "init", "-q")
+        _write(repo / "old.sh", [f"echo {n}" for n in range(1, 20)])
+        (repo / "old.sh").chmod(0o644)
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Start")
+        start = await do(repo, "rev-parse", "HEAD")
+        await do(repo, "worktree", "add", "-q", "-b", "work", "../copy")
+        (copy / "old.sh").rename(copy / "new.sh")
+        (copy / "new.sh").chmod(0o755)
+        await do(copy, "add", "-A")
+        await do(copy, "commit", "-qm", "Rename and chmod")
+        _write(repo / "main.txt", ["main"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Main")
+        await do(repo, "merge", "-q", "-s", "ours", "-m", "Merge ours", "work")
+        facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+        detail = await _assert_lost_counts(engine, repo, copy, facts, start)
+        assert facts["landed"]["state"] == "lost"
+        assert len([item for item in detail["lost"] if item["kind"] in ("rename", "mode")]) == 2
+
+        # Rename src/a.py -> src/b.py and add a new src/a.py.
+        vacated = tmp_path.resolve() / "vacated_lost"
+        repo, copy = vacated / "repo", vacated / "copy"
+        repo.mkdir(parents=True)
+        await do(repo, "init", "-q")
+        _write(repo / "src/a.py", [f"orig line {n}" for n in range(1, 25)])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Start")
+        start = await do(repo, "rev-parse", "HEAD")
+        await do(repo, "worktree", "add", "-q", "-b", "work", "../copy")
+        (copy / "src/a.py").rename(copy / "src/b.py")
+        _write(copy / "src/a.py", ["brand new line 1", "brand new line 2"])
+        await do(copy, "add", "-A")
+        await do(copy, "commit", "-qm", "Move a to b and add new a")
+        _write(repo / "main.txt", ["main"])
+        await do(repo, "add", "-A")
+        await do(repo, "commit", "-qm", "Main")
+        await do(repo, "merge", "-q", "-s", "ours", "-m", "Merge ours", "work")
+        facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
+        await _assert_lost_counts(engine, repo, copy, facts, start)
+        assert facts["landed"]["state"] == "lost"
     finally:
         await engine.close()

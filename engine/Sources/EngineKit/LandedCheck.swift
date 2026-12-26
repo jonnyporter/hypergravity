@@ -145,6 +145,13 @@ private actor LandedVerifier {
             var later: Set<String> = []
             var didChange = false
             var addedUnclear = false
+            if try await normalizePureRenameFindings(&arrival, facts: facts, empty: empty) {
+                didChange = true
+            }
+            var pendingLeftOut: [(
+                base: String, tip: String, routeStart: String, isHeld: Bool, changes: [RawFile],
+                route: Route, ignorantOIDs: Set<String>, endTip: String?, later: Set<String>
+            )] = []
 
             for (stretchIndex, stretch) in facts.stretches.enumerated() {
                 try checkBudget()
@@ -220,14 +227,12 @@ private actor LandedVerifier {
                             if pass2b.changed { didChange = true }
                             if pass2b.addedUnclear { addedUnclear = true }
 
-                            // Pass 3: Catch modes and exact hunks left out by an ignorant merge.
-                            let pass3 = try await addLeftOutLosses(
-                                &arrival, sourceName: facts.branch ?? "work", root: facts.root, base: base, tip: stretch.tip,
-                                routeStart: routeStart, isHeld: isHeld, changes: changes, route: route,
-                                ignorantOIDs: ignorantOIDs, endTip: hasLaterStretch ? endTip : nil, later: later
-                            )
-                            if pass3.changed { didChange = true }
-                            if pass3.addedUnclear { addedUnclear = true }
+                            // Run Pass 3 after all stretches finish Pass 1, 2, and 2b so moved-line credits reflect settled findings.
+                            pendingLeftOut.append((
+                                base: base, tip: stretch.tip, routeStart: routeStart, isHeld: isHeld,
+                                changes: changes, route: route, ignorantOIDs: ignorantOIDs,
+                                endTip: hasLaterStretch ? endTip : nil, later: later
+                            ))
                         }
                     }
                 }
@@ -237,6 +242,24 @@ private actor LandedVerifier {
                 }
             }
 
+            // Pass 3: Catch modes and exact hunks left out by an ignorant merge.
+            var fullLinesByID = try await reconstructTruncatedFindings(arrival, stretches: facts.stretches, empty: empty)
+            var skippedRemovedCredits: [String: [MoveKey: Int]] = [:]
+            var nextLeftOutID = arrival.findings.count
+            for item in pendingLeftOut {
+                let pass3 = try await addLeftOutLosses(
+                    &arrival, sourceName: facts.branch ?? "work", root: facts.root, base: item.base, tip: item.tip,
+                    routeStart: item.routeStart, isHeld: item.isHeld, changes: item.changes, route: item.route,
+                    ignorantOIDs: item.ignorantOIDs, endTip: item.endTip, later: item.later,
+                    fullLinesByID: &fullLinesByID, skippedRemovedCredits: &skippedRemovedCredits, nextLeftOutID: &nextLeftOutID
+                )
+                if pass3.changed { didChange = true }
+                if pass3.addedUnclear { addedUnclear = true }
+            }
+
+            if deduplicateMovedFindings(&arrival, fullLinesByID: fullLinesByID, skippedRemovedCredits: skippedRemovedCredits) {
+                didChange = true
+            }
             if didChange { recomputeArrival(&arrival, addedUnclear: addedUnclear) }
         } catch CheckStop.timeLimit {
             arrival.isComplete = false
@@ -246,6 +269,61 @@ private actor LandedVerifier {
             if arrival.state == .arrived { arrival.state = .unclear }
         }
         return arrival
+    }
+
+    private func normalizePureRenameFindings(_ arrival: inout Arrival, facts: FolderFacts, empty: String) async throws -> Bool {
+        let pureRenames: [String: String] = Dictionary(
+            facts.files.compactMap { file -> (String, String)? in
+                guard file.kind == .renamed, file.added == 0, file.removed == 0, let oldPath = file.oldPath else { return nil }
+                return (file.path, oldPath)
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
+        guard !pureRenames.isEmpty,
+              arrival.findings.contains(where: { $0.isGone && $0.kind == .newFile && pureRenames[$0.path] != nil }) else {
+            return false
+        }
+
+        // DeckelCore runs diff-tree -M without -B, so moving a file and writing a new file at its old path
+        // leaves the destination as .newFile with all original lines counted as added.
+        var verified: Set<String> = []
+        for stretch in facts.stretches {
+            try checkBudget()
+            let base = stretch.base ?? empty
+            guard base != stretch.tip else { continue }
+            let changes = try await rawDiff(base, stretch.tip)
+            if changes.count > Self.maxFilesPerSegment { throw CheckStop.tooLarge }
+            let byPath = Dictionary(changes.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
+            for (path, oldPath) in pureRenames where !verified.contains(path) {
+                guard let added = byPath[path], added.isAdded, !added.isSubmodule,
+                      let replaced = byPath[oldPath], !replaced.isAdded, !replaced.isDeleted, !replaced.isSubmodule,
+                      replaced.oldOID == added.newOID else { continue }
+                verified.insert(path)
+            }
+        }
+        guard !verified.isEmpty else { return false }
+
+        var existingRenames = Set(arrival.findings.filter { $0.isGone && $0.kind == .rename }.map(\.path))
+        var updated: [LandedFinding] = []
+        updated.reserveCapacity(arrival.findings.count)
+        var changed = false
+        for finding in arrival.findings {
+            if finding.isGone, finding.kind == .newFile, verified.contains(finding.path), let oldPath = pureRenames[finding.path] {
+                changed = true
+                guard existingRenames.insert(finding.path).inserted else { continue }
+                updated.append(LandedFinding(
+                    id: finding.id, status: finding.status, sourceID: finding.sourceID, sourceName: finding.sourceName,
+                    agent: finding.agent, worktreePath: finding.worktreePath, path: finding.path, kind: .rename,
+                    header: "renamed from \(oldPath)", lines: [], omittedLines: 0, reason: finding.reason,
+                    lastSeen: finding.lastSeen, lastSeenCommit: finding.lastSeenCommit, laterCommit: finding.laterCommit,
+                    alsoIn: finding.alsoIn, count: 0, isTakenBack: finding.isTakenBack
+                ))
+            } else {
+                updated.append(finding)
+            }
+        }
+        if changed { arrival.findings = updated }
+        return changed
     }
 
     // MARK: - Pass 1: False alarms on newly added lines that arrived verbatim
@@ -749,7 +827,10 @@ private actor LandedVerifier {
     private func addLeftOutLosses(
         _ arrival: inout Arrival, sourceName: String, root: String, base: String, tip: String,
         routeStart: String, isHeld: Bool, changes: [RawFile], route: Route,
-        ignorantOIDs: Set<String>, endTip: String?, later: Set<String>
+        ignorantOIDs: Set<String>, endTip: String?, later: Set<String>,
+        fullLinesByID: inout [String: FindingLines],
+        skippedRemovedCredits: inout [String: [MoveKey: Int]],
+        nextLeftOutID: inout Int
     ) async throws -> (changed: Bool, addedUnclear: Bool) {
         var added = false
         var addedUnclear = false
@@ -849,7 +930,10 @@ private actor LandedVerifier {
             let tipAnchored = Self.anchored(rawTip)
             let targetAnchored = Self.anchored(rawTarget)
 
-            for hunk in patch.hunks {
+            // Run addition hunks before pure-deletion hunks so a moved line's addition registers before its origin deletion.
+            let orderedHunks = patch.hunks.filter { $0.lines.contains { $0.kind == .addition } }
+                + patch.hunks.filter { !$0.lines.contains { $0.kind == .addition } }
+            for hunk in orderedHunks {
                 try checkBudget()
                 let addedDiffLines = hunk.lines.filter { $0.kind == .addition }
                 let removedDiffLines = hunk.lines.filter { $0.kind == .deletion }
@@ -922,15 +1006,21 @@ private actor LandedVerifier {
                     if allMovedIntact { continue }
                 }
 
-                // Skip if an existing gone finding at an overlapping hunk range already covers these lines.
-                let existingGone = arrival.findings.filter {
+                // Match against existing gone findings for this file so moved lines, partial overlaps, and truncated findings are not counted twice.
+                let allInFile = arrival.findings.filter {
                     $0.isGone && $0.path == change.path && [.text, .deletedLines, .newFile].contains($0.kind)
                 }
-                if Self.isAlreadyCovered(hunk: hunk, added: addedDiffLines, removed: removedDiffLines, by: existingGone) { continue }
+                let isPureDeletion = addedDiffLines.isEmpty
+                guard let uncovered = Self.uncoveredLines(
+                    hunk: hunk, isPureDeletion: isPureDeletion,
+                    existing: allInFile, fullLinesByID: fullLinesByID, commitOID: drop.step.oid,
+                    rawBase: rawBase, rawTip: rawTip,
+                    skippedRemoved: &skippedRemovedCredits[change.path, default: [:]]
+                ) else { continue }
 
                 // Remove any weaker (.changedLater / .unclear) finding at the same commit for these exact lines,
                 // adjusting arrival.changed when a non-deletion .changedLater finding is replaced.
-                let targetTexts = Set((addedDiffLines.isEmpty ? removedDiffLines : addedDiffLines).map(\.text))
+                let targetTexts = Set(uncovered.missingIndices.map { hunk.lines[$0].text })
                 if !isLockfile {
                     arrival.findings.removeAll { existing in
                         guard !existing.isGone, existing.path == change.path, existing.laterCommit?.oid == drop.step.oid else { return false }
@@ -944,29 +1034,32 @@ private actor LandedVerifier {
                     }
                 }
 
-                let isPureDeletion = addedDiffLines.isEmpty
-                var landedLines: [LandedLine] = hunk.lines.compactMap { line in
+                let fullLandedLines: [LandedLine] = hunk.lines.enumerated().compactMap { offset, line in
                     switch line.kind {
                     case .noNewline: return nil
                     case .context: return LandedLine(kind: .context, text: line.text, isMissing: false)
-                    case .addition: return LandedLine(kind: .added, text: line.text, isMissing: !isPureDeletion)
-                    case .deletion: return LandedLine(kind: .removed, text: line.text, isMissing: isPureDeletion)
+                    case .addition: return LandedLine(kind: .added, text: line.text, isMissing: !isPureDeletion && uncovered.missingIndices.contains(offset))
+                    case .deletion: return LandedLine(kind: .removed, text: line.text, isMissing: isPureDeletion && uncovered.missingIndices.contains(offset))
                     }
                 }
+                var landedLines = fullLandedLines
                 var omitted = 0
                 if landedLines.count > Self.shownLines {
                     let first = max(0, (landedLines.firstIndex(where: \.isMissing) ?? 0) - 3)
                     omitted = landedLines.count - min(Self.shownLines, landedLines.count - first)
                     landedLines = Array(landedLines[first..<min(first + Self.shownLines, landedLines.count)])
                 }
-                let missingCount = isPureDeletion ? removedDiffLines.count : addedDiffLines.count
+                let missingCount = uncovered.count
                 let commit = try await commitSummary(drop.step.oid)
                 let status: LandedStatus = isLockfile ? .unclear : .missing
                 let reason = isLockfile
                     ? "Merge \(commit?.short ?? "") left this change out. This is a lock file that tools rewrite, so it may still be right."
                     : "Merge \(commit?.short ?? "") left this change out."
+                let newID = "leftout:\(nextLeftOutID):\(change.path)"
+                nextLeftOutID += 1
+                fullLinesByID[newID] = Self.summarizeFindingLines(fullLandedLines, header: hunk.header, isComplete: true)
                 arrival.findings.append(LandedFinding(
-                    id: "leftout:\(arrival.findings.count):\(change.path)", status: status,
+                    id: newID, status: status,
                     sourceID: "work", sourceName: sourceName, agent: nil, worktreePath: root,
                     path: change.path, kind: isPureDeletion ? .deletedLines : .text, header: hunk.header,
                     lines: landedLines, omittedLines: omitted,
@@ -1279,25 +1372,472 @@ private actor LandedVerifier {
         return oldOverlaps || newOverlaps
     }
 
-    private static func isAlreadyCovered(
-        hunk: DiffHunk, added: [DiffLine], removed: [DiffLine], by existing: [LandedFinding]
-    ) -> Bool {
+    private enum MoveKey: Hashable {
+        case significant([UInt8])
+        case silent(String)
+    }
+
+    private struct FindingLines: Sendable {
+        var added: [MoveKey: Int] = [:]
+        var unmatchedAdded: [MoveKey: Int] = [:]
+        var removed: [MoveKey: Int] = [:]
+        var addedByLine: [Int: MoveKey]?
+        var removedByLine: [Int: MoveKey]?
+        var isComplete: Bool
+    }
+
+    /// Cross-group move matching preserves punctuation so an edit like `(1)` to `(1,)` never matches a separate `(1)`.
+    private static func moveKey(_ text: String) -> MoveKey {
+        isSignificant(canonical(text)) ? .significant(letters(text)) : .silent(text)
+    }
+
+    /// Same-group pairing folds formatting and punctuation so an in-place edit never grants move credit.
+    private static func groupPairKey(_ text: String) -> MoveKey {
+        let key = canonical(text)
+        return isSignificant(key) ? .significant(key) : .silent(text)
+    }
+
+    private static func summarizeFindingLines(_ lines: [LandedLine], header: String, isComplete: Bool) -> FindingLines {
+        var summary = FindingLines(isComplete: isComplete)
+        var groupRemovedAll: [MoveKey: Int] = [:]
+        var groupAddedMissing: [LandedLine] = []
+        let ranges = isComplete ? hunkRanges(of: header) : nil
+        var oLine = ranges?.old.lowerBound ?? 0
+        var nLine = ranges?.new.lowerBound ?? 0
+        var addedByLine: [Int: MoveKey]? = ranges == nil ? nil : [:]
+        var removedByLine: [Int: MoveKey]? = ranges == nil ? nil : [:]
+
+        func flushGroup() {
+            for line in groupAddedMissing {
+                let mKey = moveKey(line.text)
+                let pKey = groupPairKey(line.text)
+                summary.added[mKey, default: 0] += 1
+                if let left = groupRemovedAll[pKey], left > 0 {
+                    groupRemovedAll[pKey] = left - 1
+                } else {
+                    summary.unmatchedAdded[mKey, default: 0] += 1
+                }
+            }
+            groupRemovedAll.removeAll(keepingCapacity: true)
+            groupAddedMissing.removeAll(keepingCapacity: true)
+        }
+
+        for line in lines {
+            switch line.kind {
+            case .context:
+                flushGroup()
+                oLine += 1
+                nLine += 1
+            case .removed:
+                groupRemovedAll[groupPairKey(line.text), default: 0] += 1
+                if line.isMissing {
+                    let key = moveKey(line.text)
+                    summary.removed[key, default: 0] += 1
+                    removedByLine?[oLine] = key
+                }
+                oLine += 1
+            case .added:
+                if line.isMissing {
+                    groupAddedMissing.append(line)
+                    addedByLine?[nLine] = moveKey(line.text)
+                }
+                nLine += 1
+            }
+        }
+        flushGroup()
+        summary.addedByLine = addedByLine
+        summary.removedByLine = removedByLine
+        return summary
+    }
+
+    /// Reconstructs pre-truncation missing-line summaries for truncated gone findings from their `-U3` diff hunks.
+    private func reconstructTruncatedFindings(
+        _ arrival: Arrival, stretches: [FolderFacts.Stretch], empty: String
+    ) async throws -> [String: FindingLines] {
+        let truncated = arrival.findings.filter {
+            $0.isGone && $0.omittedLines > 0 && [.text, .deletedLines, .newFile].contains($0.kind)
+        }
+        guard !truncated.isEmpty else { return [:] }
+        var remaining = Dictionary(uniqueKeysWithValues: truncated.map { ($0.id, $0) })
+        var result: [String: FindingLines] = [:]
+
+        for stretch in stretches where !remaining.isEmpty {
+            try checkBudget()
+            let base = stretch.base ?? empty
+            guard base != stretch.tip else { continue }
+            let paths = Array(Set(remaining.values.map(\.path))).sorted()
+            var patches: [String: DiffFile] = [:]
+            for start in stride(from: 0, to: paths.count, by: Self.pathBatch) {
+                try checkBudget()
+                let batch = Array(paths[start..<min(start + Self.pathBatch, paths.count)])
+                let patchData = try await gitData(
+                    ["-c", "core.quotePath=false", "-c", "diff.renameLimit=1000", "-c", "core.attributesFile=/dev/null",
+                     "diff-tree", "-r", "-p", "--no-ext-diff", "--no-textconv", "--no-color", "--full-index",
+                     "--src-prefix=a/", "--dst-prefix=b/", "--inter-hunk-context=0", "-U3", "-M", base, stretch.tip, "--"] + batch,
+                    extraEnvironment: ["GIT_ATTR_SOURCE": empty]
+                )
+                for file in DiffParser.parseUnifiedDiff(patchData, layer: .working, worktreeID: "", approvals: []) where patches[file.path] == nil {
+                    patches[file.path] = file
+                }
+            }
+            for (id, finding) in Array(remaining) {
+                guard let patch = patches[finding.path], !patch.isBinary,
+                      let hunk = patch.hunks.first(where: { $0.header == finding.header }),
+                      let full = Self.reconstructHunkLines(for: finding, from: hunk) else { continue }
+                result[id] = Self.summarizeFindingLines(full, header: finding.header, isComplete: true)
+                remaining.removeValue(forKey: id)
+            }
+        }
+        return result
+    }
+
+    private static func reconstructHunkLines(for finding: LandedFinding, from hunk: DiffHunk) -> [LandedLine]? {
+        let fullDiff = hunk.lines.filter { $0.kind != .noNewline }
+        guard fullDiff.count == finding.lines.count + finding.omittedLines,
+              let sliceStart = findSlice(finding.lines, in: fullDiff) else { return nil }
+        let sliceEnd = sliceStart + finding.lines.count
+        let visibleMissing = finding.lines.count(where: \.isMissing)
+
+        // Exact case 1: every missing line of the finding is already visible, so no omitted line is missing.
+        if visibleMissing == finding.count {
+            return fullDiff.enumerated().map { index, line in
+                let kind: LandedLine.Kind = line.kind == .context ? .context : line.kind == .addition ? .added : .removed
+                let isMissing = index >= sliceStart && index < sliceEnd ? finding.lines[index - sliceStart].isMissing : false
+                return LandedLine(kind: kind, text: line.text, isMissing: isMissing)
+            }
+        }
+
+        // Exact case 2: every contiguous change group in the hunk matches finding.count, so every group is missing.
+        var groups: [Range<Int>] = []
+        var groupStart: Int?
+        for index in fullDiff.indices {
+            if fullDiff[index].kind == .context {
+                if let start = groupStart { groups.append(start..<index); groupStart = nil }
+            } else if groupStart == nil {
+                groupStart = index
+            }
+        }
+        if let start = groupStart { groups.append(start..<fullDiff.count) }
+
+        var missingIndices: Set<Int> = []
+        var totalCount = 0
+        for group in groups {
+            let adds = group.filter { fullDiff[$0].kind == .addition }
+            let dels = group.filter { fullDiff[$0].kind == .deletion }
+            if !adds.isEmpty {
+                totalCount += adds.count
+                missingIndices.formUnion(adds)
+            } else if !dels.isEmpty {
+                totalCount += dels.count
+                missingIndices.formUnion(dels)
+            }
+        }
+        guard totalCount == finding.count else { return nil }
+        let reconstructed = fullDiff.enumerated().map { index, line in
+            let kind: LandedLine.Kind = line.kind == .context ? .context : line.kind == .addition ? .added : .removed
+            return LandedLine(kind: kind, text: line.text, isMissing: missingIndices.contains(index))
+        }
+        guard (sliceStart..<sliceEnd).allSatisfy({ reconstructed[$0].isMissing == finding.lines[$0 - sliceStart].isMissing }) else {
+            return nil
+        }
+        return reconstructed
+    }
+
+    private static func findSlice(_ needle: [LandedLine], in haystack: [DiffLine]) -> Int? {
+        guard !needle.isEmpty, haystack.count >= needle.count else { return nil }
+        for start in 0...(haystack.count - needle.count) {
+            let matches = needle.indices.allSatisfy { offset in
+                let target = haystack[start + offset]
+                let expected: DiffLineKind = switch needle[offset].kind {
+                case .context: .context
+                case .added: .addition
+                case .removed: .deletion
+                }
+                return target.kind == expected && target.text == needle[offset].text
+            }
+            if matches { return start }
+        }
+        return nil
+    }
+
+    private static func hunkOldRange(of hunk: DiffHunk) -> Range<Int>? {
+        let oldNums = hunk.lines.compactMap { $0.kind == .deletion ? $0.oldLineNumber : nil }
+        if let lo = oldNums.min(), let hi = oldNums.max() { return lo..<(hi + 1) }
+        return hunk.oldCount > 0 ? hunk.oldStart..<(hunk.oldStart + hunk.oldCount) : nil
+    }
+
+    private static func hunkNewRange(of hunk: DiffHunk) -> Range<Int>? {
+        let newNums = hunk.lines.compactMap { $0.kind == .addition ? $0.newLineNumber : nil }
+        if let lo = newNums.min(), let hi = newNums.max() { return lo..<(hi + 1) }
+        return hunk.newCount > 0 ? hunk.newStart..<(hunk.newStart + hunk.newCount) : nil
+    }
+
+    private static func oldRangeCovers(_ finding: LandedFinding, _ hunk: DiffHunk) -> Bool {
+        guard let existing = hunkRanges(of: finding.header), let targetOld = hunkOldRange(of: hunk) else {
+            return overlaps(finding, hunk)
+        }
+        return existing.old.lowerBound <= targetOld.lowerBound && targetOld.upperBound <= existing.old.upperBound
+    }
+
+    private static func newRangeCovers(_ finding: LandedFinding, _ hunk: DiffHunk) -> Bool {
+        guard let existing = hunkRanges(of: finding.header), let targetNew = hunkNewRange(of: hunk) else {
+            return overlaps(finding, hunk)
+        }
+        return existing.new.lowerBound <= targetNew.lowerBound && targetNew.upperBound <= existing.new.upperBound
+    }
+
+    private static func uncoveredLines(
+        hunk: DiffHunk, isPureDeletion: Bool,
+        existing: [LandedFinding], fullLinesByID: [String: FindingLines],
+        commitOID: String, rawBase: [String], rawTip: [String],
+        skippedRemoved: inout [MoveKey: Int]
+    ) -> (missingIndices: Set<Int>, count: Int)? {
         let overlapping = existing.filter { overlaps($0, hunk) }
-        guard !overlapping.isEmpty else { return false }
-        let wantedAdded = added.map { Self.canonical($0.text) }.filter(Self.isSignificant)
-        let wantedRemoved = removed.map { Self.canonical($0.text) }.filter(Self.isSignificant)
-        if !wantedAdded.isEmpty {
-            let covered = Set(overlapping.flatMap(\.lines).filter { $0.isMissing && $0.kind == .added }.map { Self.canonical($0.text) })
-            return wantedAdded.allSatisfy(covered.contains)
+        let targetKind: DiffLineKind = isPureDeletion ? .deletion : .addition
+        let targetIndices = hunk.lines.indices.filter { hunk.lines[$0].kind == targetKind }
+        guard !targetIndices.isEmpty else { return nil }
+
+        let sigIndices = targetIndices.filter { isSignificant(canonical(hunk.lines[$0].text)) }
+        let silentIndices = targetIndices.filter { !isSignificant(canonical(hunk.lines[$0].text)) }
+        let checked = sigIndices.isEmpty ? targetIndices : sigIndices
+
+        func summary(for finding: LandedFinding) -> FindingLines {
+            fullLinesByID[finding.id] ?? summarizeFindingLines(finding.lines, header: finding.header, isComplete: finding.omittedLines == 0)
         }
-        if !wantedRemoved.isEmpty {
-            let covered = Set(overlapping.flatMap(\.lines).filter { $0.isMissing && $0.kind == .removed }.map { Self.canonical($0.text) })
-            return wantedRemoved.allSatisfy(covered.contains)
+
+        if !isPureDeletion {
+            if overlapping.contains(where: {
+                $0.omittedLines > 0 && !(fullLinesByID[$0.id]?.isComplete ?? false)
+                    && $0.kind != .deletedLines && $0.laterCommit?.oid == commitOID && newRangeCovers($0, hunk)
+            }) {
+                return nil
+            }
+            var covered: [MoveKey: Int] = [:]
+            let targetNew = hunkNewRange(of: hunk)
+            for finding in existing {
+                let info = summary(for: finding)
+                if let byLine = info.addedByLine, let targetNew {
+                    for (lineNum, key) in byLine where targetNew.contains(lineNum) {
+                        covered[key, default: 0] += 1
+                    }
+                } else if overlaps(finding, hunk) {
+                    for (key, count) in info.added {
+                        covered[key, default: 0] += count
+                    }
+                }
+            }
+            var uncovered: Set<Int> = []
+            for index in checked {
+                let key = moveKey(hunk.lines[index].text)
+                if let left = covered[key], left > 0 {
+                    covered[key] = left - 1
+                } else {
+                    uncovered.insert(index)
+                }
+            }
+            guard !uncovered.isEmpty else { return nil }
+            if !sigIndices.isEmpty, uncovered.count == sigIndices.count {
+                return (Set(targetIndices), targetIndices.count)
+            }
+            return (uncovered, uncovered.count)
         }
-        // Silent hunk (blank lines or lone brackets): only match findings overlapping this hunk's line range.
-        let wantedTexts = (added.isEmpty ? removed : added).map(\.text)
-        let coveredTexts = overlapping.flatMap(\.lines).filter(\.isMissing).map(\.text)
-        return wantedTexts.allSatisfy(coveredTexts.contains)
+
+        if overlapping.contains(where: {
+            $0.omittedLines > 0 && !(fullLinesByID[$0.id]?.isComplete ?? false)
+                && $0.laterCommit?.oid == commitOID && oldRangeCovers($0, hunk)
+        }) {
+            return nil
+        }
+        var covered: [MoveKey: Int] = [:]
+        let targetOld = hunkOldRange(of: hunk)
+        for finding in existing {
+            let info = summary(for: finding)
+            if let byLine = info.removedByLine, let targetOld {
+                for (lineNum, key) in byLine where targetOld.contains(lineNum) {
+                    covered[key, default: 0] += 1
+                }
+            } else if overlaps(finding, hunk) {
+                for (key, count) in info.removed {
+                    covered[key, default: 0] += count
+                }
+            }
+        }
+        // Only unmatched added lines grant move credit so an in-place edit never swallows a separate deletion.
+        var addedInFile: [MoveKey: Int] = [:]
+        var removedInFile: [MoveKey: Int] = [:]
+        for finding in existing {
+            let info = summary(for: finding)
+            for (key, count) in info.unmatchedAdded {
+                addedInFile[key, default: 0] += count
+            }
+            for (key, count) in info.removed {
+                removedInFile[key, default: 0] += count
+            }
+        }
+        var availableMove: [MoveKey: Int] = [:]
+        for (key, count) in addedInFile {
+            let avail = count - (removedInFile[key] ?? 0) - (skippedRemoved[key] ?? 0)
+            if avail > 0 { availableMove[key] = avail }
+        }
+        var uncovered: Set<Int> = []
+        var newlySkipped: [MoveKey: Int] = [:]
+        for index in checked {
+            let key = moveKey(hunk.lines[index].text)
+            if let left = covered[key], left > 0 {
+                covered[key] = left - 1
+            } else if let avail = availableMove[key], avail > 0 {
+                availableMove[key] = avail - 1
+                newlySkipped[key, default: 0] += 1
+            } else {
+                uncovered.insert(index)
+            }
+        }
+        if !sigIndices.isEmpty, uncovered.count == sigIndices.count {
+            return (Set(targetIndices), targetIndices.count)
+        }
+        // When dropping or partially trimming a mixed pure-deletion hunk, claim silent lines' credits too
+        // so a separate deleted blank line elsewhere in the file is not swallowed, and keep silent lines
+        // that have no move credit when the file genuinely lost copies of that line.
+        if !sigIndices.isEmpty {
+            var newlyUncovered: [MoveKey: Int] = [:]
+            for index in silentIndices {
+                let text = hunk.lines[index].text
+                let key = moveKey(text)
+                if let left = covered[key], left > 0 {
+                    covered[key] = left - 1
+                } else if let avail = availableMove[key], avail > 0 {
+                    availableMove[key] = avail - 1
+                    newlySkipped[key, default: 0] += 1
+                } else if (addedInFile[key] ?? 0) > 0, (removedInFile[key] ?? 0) > 0 {
+                    uncovered.insert(index)
+                    newlyUncovered[key, default: 0] += 1
+                } else {
+                    let netDeleted = max(0, rawBase.count { $0 == text } - rawTip.count { $0 == text })
+                    if (removedInFile[key] ?? 0) + (newlyUncovered[key] ?? 0) < netDeleted {
+                        uncovered.insert(index)
+                        newlyUncovered[key, default: 0] += 1
+                    }
+                }
+            }
+        }
+        for (key, count) in newlySkipped { skippedRemoved[key, default: 0] += count }
+        guard !uncovered.isEmpty else { return nil }
+        return (uncovered, uncovered.count)
+    }
+
+    private func deduplicateMovedFindings(
+        _ arrival: inout Arrival,
+        fullLinesByID: [String: FindingLines],
+        skippedRemovedCredits: [String: [MoveKey: Int]]
+    ) -> Bool {
+        var addedCredits: [String: [MoveKey: Int]] = [:]
+        for finding in arrival.findings where finding.isGone && [.text, .deletedLines, .newFile].contains(finding.kind) {
+            let info = fullLinesByID[finding.id] ?? Self.summarizeFindingLines(finding.lines, header: finding.header, isComplete: finding.omittedLines == 0)
+            for (key, count) in info.unmatchedAdded {
+                addedCredits[finding.path, default: [:]][key, default: 0] += count
+            }
+        }
+        for (path, skipped) in skippedRemovedCredits {
+            guard var credits = addedCredits[path] else { continue }
+            for (key, used) in skipped {
+                let left = (credits[key] ?? 0) - used
+                credits[key] = left > 0 ? left : nil
+            }
+            addedCredits[path] = credits.isEmpty ? nil : credits
+        }
+        guard !addedCredits.isEmpty else { return false }
+
+        // Prefer dropping Pass 3b duplicates before findings produced earlier.
+        let order = arrival.findings.indices.sorted { first, second in
+            let firstIsLeftOut = arrival.findings[first].id.hasPrefix("leftout:")
+            let secondIsLeftOut = arrival.findings[second].id.hasPrefix("leftout:")
+            if firstIsLeftOut != secondIsLeftOut { return firstIsLeftOut }
+            return first < second
+        }
+
+        var updated = arrival.findings
+        var dropIndices: Set<Int> = []
+        var changed = false
+        for index in order {
+            let finding = updated[index]
+            guard finding.isGone, [.text, .deletedLines, .newFile].contains(finding.kind),
+                  var credits = addedCredits[finding.path] else { continue }
+            let full = fullLinesByID[finding.id]
+            var newLines = finding.lines
+            var dropped = 0
+            if let full, full.isComplete {
+                var droppedByKey: [MoveKey: Int] = [:]
+                for (key, remCount) in full.removed {
+                    guard let available = credits[key], available > 0 else { continue }
+                    let take = min(remCount, available)
+                    credits[key] = available - take
+                    droppedByKey[key] = take
+                    dropped += take
+                }
+                guard dropped > 0 else { continue }
+                var clearLeft = droppedByKey
+                for lineIndex in newLines.indices {
+                    let line = newLines[lineIndex]
+                    guard line.isMissing, line.kind == .removed else { continue }
+                    let key = Self.moveKey(line.text)
+                    guard let left = clearLeft[key], left > 0 else { continue }
+                    clearLeft[key] = left - 1
+                    newLines[lineIndex] = LandedLine(kind: line.kind, text: line.text, isMissing: false)
+                }
+                addedCredits[finding.path] = credits
+                changed = true
+                let remainingAdded = full.added.values.reduce(0, +)
+                let remainingRemoved = full.removed.values.reduce(0, +) - dropped
+                if remainingAdded == 0, remainingRemoved == 0 {
+                    dropIndices.insert(index)
+                    continue
+                }
+                let nextCount = max(remainingAdded, finding.count - dropped)
+                updated[index] = LandedFinding(
+                    id: finding.id, status: finding.status, sourceID: finding.sourceID, sourceName: finding.sourceName,
+                    agent: finding.agent, worktreePath: finding.worktreePath, path: finding.path, kind: finding.kind,
+                    header: finding.header, lines: newLines, omittedLines: finding.omittedLines, reason: finding.reason,
+                    lastSeen: finding.lastSeen, lastSeenCommit: finding.lastSeenCommit, laterCommit: finding.laterCommit,
+                    alsoIn: finding.alsoIn, count: nextCount, isTakenBack: finding.isTakenBack
+                )
+                continue
+            }
+
+            for lineIndex in newLines.indices {
+                let line = newLines[lineIndex]
+                guard line.isMissing, line.kind == .removed else { continue }
+                let key = Self.moveKey(line.text)
+                guard let available = credits[key], available > 0 else { continue }
+                credits[key] = available - 1
+                newLines[lineIndex] = LandedLine(kind: line.kind, text: line.text, isMissing: false)
+                dropped += 1
+            }
+            guard dropped > 0 else { continue }
+            addedCredits[finding.path] = credits
+            changed = true
+            let remainingAdded = newLines.count { $0.isMissing && $0.kind == .added }
+            let remainingRemoved = newLines.count { $0.isMissing && $0.kind == .removed }
+            if remainingAdded == 0, remainingRemoved == 0, finding.omittedLines == 0 {
+                dropIndices.insert(index)
+                continue
+            }
+            let nextCount = finding.omittedLines == 0
+                ? max(remainingAdded, finding.count - dropped)
+                : max(1, finding.count - dropped)
+            updated[index] = LandedFinding(
+                id: finding.id, status: finding.status, sourceID: finding.sourceID, sourceName: finding.sourceName,
+                agent: finding.agent, worktreePath: finding.worktreePath, path: finding.path, kind: finding.kind,
+                header: finding.header, lines: newLines, omittedLines: finding.omittedLines, reason: finding.reason,
+                lastSeen: finding.lastSeen, lastSeenCommit: finding.lastSeenCommit, laterCommit: finding.laterCommit,
+                alsoIn: finding.alsoIn, count: nextCount, isTakenBack: finding.isTakenBack
+            )
+        }
+        guard changed else { return false }
+        if !dropIndices.isEmpty {
+            updated = updated.enumerated().filter { !dropIndices.contains($0.offset) }.map(\.element)
+        }
+        arrival.findings = updated
+        return true
     }
 
     private func recomputeArrival(_ arrival: inout Arrival, addedUnclear: Bool) {
