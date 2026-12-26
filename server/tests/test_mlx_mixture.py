@@ -121,6 +121,16 @@ ROWS = [1, 2, 3, 5, 8, 16]
 WIDE_ROWS = [17, 24, 31, 32]
 
 
+def test_each_packed_weight_is_unpacked_exactly(words: Any, exact: Any) -> None:
+    """Select every input in turn, including both halves of each packed word."""
+    basis = mx.eye(TINY["text_config"]["hidden_size"], dtype=mx.bfloat16)
+    for find in (lambda w: w.model.layers[0].mlp.gate, lambda w: w.lm_head):
+        expected = find(exact)(basis.astype(mx.float32))
+        assert mx.array_equal(mixture.product(basis, find(words)), expected)
+        for i in range(8):
+            assert mx.array_equal(mixture.product(basis[i : i + 1], find(words)), expected[i : i + 1])
+
+
 @pytest.mark.parametrize("rows", ROWS + WIDE_ROWS)
 def test_a_product_is_what_the_library_makes_of_it(words: Any, exact: Any, rows: int) -> None:
     x = tokens(rows)

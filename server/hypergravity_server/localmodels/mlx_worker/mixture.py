@@ -56,7 +56,23 @@ _COMMON = r"""
 #define UNROLL _Pragma("clang loop unroll(full)")
 
 // Eight packed weights, as the numbers they stand for.
-template <int BITS> inline void eight(const device uint32_t* from, float scale, float bias, thread float* out) {
+// The short conversion below is faster with a single tile.
+template <int BITS, bool TILED> inline void eight(const device uint32_t* from, float scale, float bias, thread float* out) {
+    if (BITS == 4 && !TILED) {
+        // As in MLX quantized.h (Apple, MIT), put two codes in the mantissas of a half2.
+        // At 1024 the spacing is one. At 64 it is 1/16, so the high codes need no shift.
+        const uint packed = *from;
+        UNROLL for (int j = 0; j < 2; ++j) {
+            const uint pair = packed >> (8 * j);
+            const half2 low = as_type<half2>((pair & 0x000f000fu) | 0x64006400u) - half2(1024.0h);
+            const half2 high = as_type<half2>((pair & 0x00f000f0u) | 0x54005400u) - half2(64.0h);
+            out[2 * j] = fma(float(low.x), scale, bias);
+            out[2 * j + 1] = fma(float(high.x), scale, bias);
+            out[2 * j + 4] = fma(float(low.y), scale, bias);
+            out[2 * j + 5] = fma(float(high.y), scale, bias);
+        }
+        return;
+    }
     UNROLL for (int j = 0; j < 8; ++j)
         out[j] = fma(float(extract_bits(from[j * BITS / 32], uint(j * BITS % 32), uint(BITS))), scale, bias);
 }
@@ -141,7 +157,7 @@ _PRODUCT = r"""
             float weights[EACH][8];
             UNROLL for (int e = 0; e < EACH; ++e) {
                 const size_t row = size_t(begin + e), group = row * (SIZE / 64) + at / 64;
-                eight<BITS>(w + row * (SIZE / 32 * BITS) + (at / 8 + two) * BITS / 4, float(scales[group]), float(biases[group]), weights[e]);
+                eight<BITS, TILED>(w + row * (SIZE / 32 * BITS) + (at / 8 + two) * BITS / 4, float(scales[group]), float(biases[group]), weights[e]);
             }
             UNROLL for (int n = 0; n < TOKENS; ++n) {
                 const device vec<T, 4>* from = (const device vec<T, 4>*)(x + size_t(FIRST + n) * SIZE + at + 8 * two);
@@ -205,7 +221,7 @@ _ASKED_ALONE = r"""
     }
     float open[EACH][1], up[EACH][1];
     const int who[1] = {n};
-    curls<T, BITS, SIZE, WIDE, EACH, 1>(x, who, expert, begin, lane, gate_w, gate_scales, gate_biases, up_w, up_scales, up_biases, open, up);
+    curls<T, BITS, SIZE, WIDE, EACH, 1, TILED>(x, who, expert, begin, lane, gate_w, gate_scales, gate_biases, up_w, up_scales, up_biases, open, up);
     UNROLL for (int e = 0; e < EACH; ++e) {
         const float one = simd_sum(open[e][0]) * by, other = simd_sum(up[e][0]) * by;
         if (lane == 0) out[to + e] = T(opened(one) * other);
@@ -295,7 +311,7 @@ _ASKED_BY_SOME = r"""
         }
         float open[EACH][4], up[EACH][4];
         #define CURLS(MANY) { float a[EACH][MANY], b[EACH][MANY]; \
-            curls<T, BITS, SIZE, WIDE, EACH, MANY>(x, who, expert, begin, lane, gate_w, gate_scales, gate_biases, up_w, up_scales, up_biases, a, b); \
+            curls<T, BITS, SIZE, WIDE, EACH, MANY, TILED>(x, who, expert, begin, lane, gate_w, gate_scales, gate_biases, up_w, up_scales, up_biases, a, b); \
             UNROLL for (int e = 0; e < EACH; ++e) UNROLL for (int i = 0; i < MANY; ++i) { open[e][i] = a[e][i]; up[e][i] = b[e][i]; } }
         if (many == 1) CURLS(1) else if (many == 2) CURLS(2) else CURLS(4)
         UNROLL for (int i = 0; i < 4; ++i) {
@@ -313,7 +329,7 @@ _ASKED_BY_SOME = r"""
 
 # What one expert's first two matrices make of some tokens, up to the sum over the lanes.
 _CURLS = r"""
-template <typename T, int BITS, int SIZE, int WIDE, int EACH, int MANY> inline void curls(
+template <typename T, int BITS, int SIZE, int WIDE, int EACH, int MANY, bool TILED> inline void curls(
     const device T* x, thread const int* who, int expert, int begin, int lane,
     const device uint32_t* gate_w, const device T* gate_scales, const device T* gate_biases,
     const device uint32_t* up_w, const device T* up_scales, const device T* up_biases,
@@ -331,9 +347,9 @@ template <typename T, int BITS, int SIZE, int WIDE, int EACH, int MANY> inline v
                 const size_t row = size_t(expert) * WIDE + begin + e, group = row * (SIZE / 64) + at / 64;
                 const size_t place = row * (SIZE / 32 * BITS) + (at / 8 + two) * BITS / 4;
                 float weights[8];
-                eight<BITS>(gate_w + place, float(gate_scales[group]), float(gate_biases[group]), weights);
+                eight<BITS, TILED>(gate_w + place, float(gate_scales[group]), float(gate_biases[group]), weights);
                 UNROLL for (int i = 0; i < MANY; ++i) open[e][i] = chain(weights, a[i], b[i], open[e][i]);
-                eight<BITS>(up_w + place, float(up_scales[group]), float(up_biases[group]), weights);
+                eight<BITS, TILED>(up_w + place, float(up_scales[group]), float(up_biases[group]), weights);
                 UNROLL for (int i = 0; i < MANY; ++i) up[e][i] = chain(weights, a[i], b[i], up[e][i]);
             }
         }
@@ -362,7 +378,7 @@ _ANSWERED = r"""
                 UNROLL for (int e = 0; e < EACH; ++e) {
                     const size_t row = first + e, group = row * (SIZE / 64) + at / 64;
                     float weights[8];
-                    eight<BITS>(w + row * (SIZE / 32 * BITS) + (at / 8 + two) * BITS / 4, float(scales[group]), float(biases[group]), weights);
+                    eight<BITS, TILED>(w + row * (SIZE / 32 * BITS) + (at / 8 + two) * BITS / 4, float(scales[group]), float(biases[group]), weights);
                     sum[e][0] = chain(weights, a, b, sum[e][0]);
                 }
             }
@@ -394,7 +410,7 @@ _ANSWERED_TO_SOME = r"""
                 float weights[EACH][8];
                 UNROLL for (int e = 0; e < EACH; ++e) {
                     const size_t row = first + e, group = row * (SIZE / 64) + at / 64;
-                    eight<BITS>(w + row * (SIZE / 32 * BITS) + (at / 8 + two) * BITS / 4, float(scales[group]), float(biases[group]), weights[e]);
+                    eight<BITS, TILED>(w + row * (SIZE / 32 * BITS) + (at / 8 + two) * BITS / 4, float(scales[group]), float(biases[group]), weights[e]);
                 }
                 UNROLL for (int n = 0; n < TOKENS; ++n) if (who >> n & 1) {
                     const int slot = n * SLOTS + (last ? SLOTS - 1 : places[spot * TOKENS + n]);
@@ -705,7 +721,7 @@ def product(x: mx.array, layer: Any, kind: Any = mx.float32) -> mx.array:
     tokens, size = x.shape
     tile = _tile(tokens)
     wide = layer.weight.shape[0]
-    each = EACH if wide % EACH == 0 else 1
+    each = EACH if tokens > 1 and wide % EACH == 0 else 1
     return kernel("product", "x w scales biases", "out", _PRODUCT, _AS_IT_IS)(
         inputs=[x, layer.weight, layer.scales, layer.biases],
         template=[
