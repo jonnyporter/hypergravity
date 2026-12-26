@@ -39,7 +39,7 @@ Session options
       --mode MODE      ask, plan, agent (asks first), or auto (never asks)
       --copy           work in a separate copy on a new Git branch
       --edits          edit files without asking, still ask before commands
-      --effort LEVEL   how long to think: low, medium, high, or another level of the model
+      --effort LEVEL   how long to think, such as low, medium or high
   -C, --folder PATH    run in another folder
   -d, --detach         start in the background and return immediately
       --thoughts       show thinking
