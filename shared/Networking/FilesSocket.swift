@@ -161,7 +161,7 @@ actor FilesSocket {
         await client.listen(channelID: id) { data in
             continuation.yield(data)
         } onClose: { code, reason in
-            continuation.finish(throwing: APIError.from(MacChannelError.closed(code, reason)))
+            continuation.finish(throwing: APIError.from(MacChannelError.closed(code: code, reason: reason)))
         }
         return Line(received: stream) { try await client.sendChannelEvent(channelID: id, payloadData: $0) } close: {
             Task { await client.closeChannel(channelID: id) }

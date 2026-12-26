@@ -81,7 +81,8 @@ final class ChannelTests: XCTestCase {
 
     func testAHundredMegabytesWithLittleMemory() async throws {
         let size = 100_000_000
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("hg-\(UUID().uuidString)")
+        let file = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TMPDIR"] ?? NSTemporaryDirectory())
+            .appendingPathComponent("hg-\(UUID().uuidString)")
         try pattern(size).write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }
         for way in Way.allCases {
