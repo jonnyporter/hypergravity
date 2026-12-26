@@ -1207,7 +1207,8 @@ async def _archived_sessions(desk: Desk, *, fetch_all: bool) -> tuple[list[dict[
         if not fetch_all or not page.get("has_more") or not raw or not batch:
             break
         offset += len(raw)
-    return rows, max(total, len(rows))
+    # What was read to the end is all there is, also when somebody archived one meanwhile.
+    return rows, len(rows) if fetch_all else max(total, len(rows))
 
 
 async def _search_ls(desk: Desk, query: str) -> int:
