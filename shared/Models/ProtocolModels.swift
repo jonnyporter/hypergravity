@@ -1132,6 +1132,12 @@ struct ModelsResponse: Codable, Sendable {
     let models: [ModelInfo]
 }
 
+/// What a model needs in memory with a full conversation of this length.
+struct ContextMemory: Codable, Equatable, Sendable {
+    let tokens: Int
+    let bytes: Int64
+}
+
 struct ModelInfo: Codable, Identifiable, Equatable, Sendable {
     let id: String
     let displayName: String
@@ -1143,6 +1149,10 @@ struct ModelInfo: Codable, Identifiable, Equatable, Sendable {
     let isAbliterated: Bool
     let isVision: Bool
     let fitsInMemory: Bool
+    let contextMax: Int?
+    let contextAuto: Int?
+    let contextPossible: Int?
+    let contextMemory: [ContextMemory]
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -1155,6 +1165,10 @@ struct ModelInfo: Codable, Identifiable, Equatable, Sendable {
         case isAbliterated = "is_abliterated"
         case isVision = "is_vision"
         case fitsInMemory = "fits_in_memory"
+        case contextMax = "context_max"
+        case contextAuto = "context_auto"
+        case contextPossible = "context_possible"
+        case contextMemory = "context_memory"
     }
 
     init(
@@ -1167,7 +1181,11 @@ struct ModelInfo: Codable, Identifiable, Equatable, Sendable {
         loaded: Bool = false,
         isAbliterated: Bool = false,
         isVision: Bool = false,
-        fitsInMemory: Bool = true
+        fitsInMemory: Bool = true,
+        contextMax: Int? = nil,
+        contextAuto: Int? = nil,
+        contextPossible: Int? = nil,
+        contextMemory: [ContextMemory] = []
     ) {
         self.id = id
         self.displayName = displayName
@@ -1179,6 +1197,10 @@ struct ModelInfo: Codable, Identifiable, Equatable, Sendable {
         self.isAbliterated = isAbliterated
         self.isVision = isVision
         self.fitsInMemory = fitsInMemory
+        self.contextMax = contextMax
+        self.contextAuto = contextAuto
+        self.contextPossible = contextPossible
+        self.contextMemory = contextMemory
     }
 
     init(from decoder: Decoder) throws {
@@ -1193,6 +1215,10 @@ struct ModelInfo: Codable, Identifiable, Equatable, Sendable {
         isAbliterated = try c.decodeIfPresent(Bool.self, forKey: .isAbliterated) ?? false
         isVision = try c.decodeIfPresent(Bool.self, forKey: .isVision) ?? false
         fitsInMemory = try c.decodeIfPresent(Bool.self, forKey: .fitsInMemory) ?? true
+        contextMax = c.kindly(.contextMax)
+        contextAuto = c.kindly(.contextAuto)
+        contextPossible = c.kindly(.contextPossible)
+        contextMemory = c.kindly(all: .contextMemory)
     }
 
     var formattedSize: String {
