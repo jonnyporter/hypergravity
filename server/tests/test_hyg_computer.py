@@ -104,6 +104,13 @@ async def test_computer_session_and_answers(terminal: Terminal) -> None:
     assert terminal.sent[-1] == ("POST", "/api/questions/q1", {"answer": "Go on"})
 
 
+async def test_go_on_answers_with_the_option_in_the_question(terminal: Terminal, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(WAIT, "purpose", "computer_continue")
+    monkeypatch.setitem(WAIT, "options", ["Weiter"])
+    await terminal.run(SID, "--go-on", "q1")
+    assert terminal.sent[-1] == ("POST", "/api/questions/q1", {"answer": "Weiter"})
+
+
 @pytest.mark.parametrize("args", [
     ["--answer", "other", "approve"], ["--answer", "ask1", "approve_hook"], ["--answer", "q1", "go-on"],
     ["--go-on", "ask1"], ["--on", "--off"], ["--project"], ["--allow", ".."], ["--last", "2001"], ["--ask", "screen"],

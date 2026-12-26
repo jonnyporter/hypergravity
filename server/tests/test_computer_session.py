@@ -219,6 +219,7 @@ async def test_the_person_goes_on_with_one_button(begin: Any, stage: Stage) -> N
     await session.answers("approve")
     question = (await session.until(lambda: session.of("question_required"), "the question"))[0]["question"]
     assert (question["question"], question["options"], question["allow_custom"]) == (words.you_are_there("Hands Test"), [words.GO_ON], False)
+    assert question["purpose"] == "computer_continue"
     assert session.computer.state(session.id)["waits_for"] == "person"
     assert session.of("tool_call_updated")[-1]["tool_call"]["status"] == "waiting_answer"
     assert (await session.runner.resolve_question(question["id"], "something else")).status == "invalid"

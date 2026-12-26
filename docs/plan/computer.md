@@ -372,10 +372,12 @@ When only the person can go on, it is a `UserQuestion`, in `question_required`, 
 ```json
 {"type": "question_required", "message_id": "m1",
  "question": {"id": "q1", "session_id": "s1", "tool_call_id": "call_13", "question": "You are using Expenses. It waits until you are done there.",
-              "options": ["Go on"], "allow_custom": false, "created_at": "2026-12-25T20:21:04Z"}}
+              "options": ["Go on"], "allow_custom": false, "purpose": "computer_continue", "created_at": "2026-12-25T20:21:04Z"}}
 ```
 
-There is one button and no text field. The answer is the word on the button: `POST /api/questions/{question id}` with `{"answer": "Go on"}`, or `{"type": "question_answer", "question_id": "q1", "answer": "Go on"}`. The agent looks at the window again and goes on from there. `waits_for` says which of the four it is.
+There is one button and no text field. The helper marks the question with `purpose` set to `computer_continue`. An older helper may omit it. For an app step with no purpose, the single fixed option "Go on" still counts. Send the exact option in the question, in its original language.
+
+Use `POST /api/questions/{question id}` with `{"answer": "Go on"}` or send `{"type": "question_answer", "question_id": "q1", "answer": "Go on"}` for this example. The agent looks at the window again and goes on from there. `waits_for` says which of the four it is.
 
 ### What a person sees when
 
