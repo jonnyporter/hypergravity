@@ -37,7 +37,18 @@ struct LineMark: Codable, Equatable, Sendable {
 
 struct OpenedFile: Decodable, Equatable, Sendable {
     /// `env` has names with values. `secret` is any other file with keys, such as `server.pem`.
-    enum Kind: String, Codable, Sendable { case text, env, secret, picture, binary, large }
+    /// Unknown kinds from newer helpers fall back to `.binary`.
+    enum Kind: String, Codable, Sendable {
+        case text, env, secret, picture, binary, large
+        case pdf, table, document, audio, video, archive
+
+        var isDocumentPreview: Bool {
+            switch self {
+            case .pdf, .table, .document, .audio, .video, .archive: return true
+            case .text, .env, .secret, .picture, .binary, .large: return false
+            }
+        }
+    }
 
     /// Why nobody can type in it. Only `alone` can be written all the same: it belongs to no
     /// project, so it is saved when somebody asks for it and not by itself.
@@ -58,10 +69,12 @@ struct OpenedFile: Decodable, Equatable, Sendable {
     var isInGit = true
     var branch: String?
     var marks: [LineMark] = []
+    var docMeta: DocumentMeta?
 
     enum CodingKeys: String, CodingKey {
         case path, kind, text, version, size, branch, marks
         case canWrite = "can_write", whyNot = "why_not", isInCopy = "is_in_copy", isIgnored = "is_ignored", isInGit = "is_in_git"
+        case docMeta = "doc_meta"
     }
 
     init(path: String, kind: Kind, text: String?, version: String) {
@@ -82,6 +95,7 @@ struct OpenedFile: Decodable, Equatable, Sendable {
         isInGit = try c.decodeIfPresent(Bool.self, forKey: .isInGit) ?? true
         branch = try c.decodeIfPresent(String.self, forKey: .branch)
         marks = try c.decodeIfPresent([LineMark].self, forKey: .marks) ?? []
+        docMeta = try? c.decodeIfPresent(DocumentMeta.self, forKey: .docMeta)
     }
 }
 
@@ -215,6 +229,13 @@ struct WordSearch: Equatable, Sendable {
     var isWhole = false
 }
 
+struct RawByteRange: Equatable, Sendable {
+    let data: Data
+    let start: Int64
+    let totalSize: Int64?
+    let contentType: String?
+}
+
 protocol FilesService: AnyObject, Sendable {
     func open(_ file: FileKey, asText: Bool) async throws -> OpenedFile
     func save(_ file: FileKey, _ text: String, basedOn version: String, base: String?) async throws -> SaveAnswer
@@ -233,8 +254,37 @@ protocol FilesService: AnyObject, Sendable {
     func words(_ search: WordSearch, in place: FilePlace, limit: Int) async throws -> Found<FoundLine>
     func folder(_ file: FileKey) async throws -> [FolderFile]
 
+    /// Paged table rows, read-only archive listings/entries, and raw byte streaming for previews.
+    func table(_ file: FileKey, sheet: String?, offset: Int, limit: Int) async throws -> TablePage
+    func archive(_ file: FileKey, offset: Int, limit: Int) async throws -> ArchivePage
+    func archiveEntry(_ file: FileKey, member: String) async throws -> ArchiveEntryContent
+    func rawRange(_ file: FileKey, start: Int64, length: Int) async throws -> RawByteRange
+    func downloadRaw(_ file: FileKey, expectedSize: Int64?, onProgress: (@Sendable (Int64, Int64?) -> Void)?) async throws -> URL
+
     /// Which files are open, each with the version that is shown. News about them come in `news`.
     func watch(_ files: [FileKey: String]) async
     /// One stream for each who listens.
     func news() async -> AsyncStream<FilesNews>
+}
+
+extension FilesService {
+    func table(_ file: FileKey, sheet: String?, offset: Int, limit: Int) async throws -> TablePage {
+        throw APIError.serverError(statusCode: 404, message: Copy.Docs.updateMacForPreviews)
+    }
+
+    func archive(_ file: FileKey, offset: Int, limit: Int) async throws -> ArchivePage {
+        throw APIError.serverError(statusCode: 404, message: Copy.Docs.updateMacForPreviews)
+    }
+
+    func archiveEntry(_ file: FileKey, member: String) async throws -> ArchiveEntryContent {
+        throw APIError.serverError(statusCode: 404, message: Copy.Docs.updateMacForPreviews)
+    }
+
+    func rawRange(_ file: FileKey, start: Int64, length: Int) async throws -> RawByteRange {
+        throw APIError.serverError(statusCode: 404, message: Copy.Docs.updateMacForPreviews)
+    }
+
+    func downloadRaw(_ file: FileKey, expectedSize: Int64?, onProgress: (@Sendable (Int64, Int64?) -> Void)?) async throws -> URL {
+        throw APIError.serverError(statusCode: 404, message: Copy.Docs.updateMacForPreviews)
+    }
 }

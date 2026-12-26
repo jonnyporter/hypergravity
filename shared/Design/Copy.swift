@@ -3710,6 +3710,27 @@ enum Copy {
         static func ocrPage(_ page: Int, of name: String) -> String {
             "Running OCR on page \(CountWords.number(page)) of \(name)"
         }
+        // words: draft
+        static let previewTooLarge = "This file is over 250 MB, too large to preview here."
+        // words: draft
+        static let previewChanged = "This file changed while downloading. Try again."
+        // words: draft
+        static func downloaded(_ done: String, of total: String?) -> String {
+            guard let total else { return done }
+            return "\(done) of \(total)"
+        }
+        // words: draft
+        static let play = "Play"
+        // words: draft
+        static let closeEntry = "Back to archive"
+        // words: draft
+        static let secretMaskedNote = "Sensitive values are hidden in this preview."
+        // words: draft
+        static let entryTruncated = "Showing the first part of this entry."
+        // words: draft
+        static let sheets = "Sheets"
+        // words: draft
+        static let rowColumn = "Row"
     }
 }
 

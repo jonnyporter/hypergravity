@@ -112,6 +112,66 @@ final class FilesCalls: FilesService, EnvService {
         return found.entries
     }
 
+    // MARK: Document, table, archive, and raw previews
+
+    func table(_ file: FileKey, sheet: String?, offset: Int, limit: Int) async throws -> TablePage {
+        var items = [
+            file.place.query,
+            URLQueryItem(name: "path", value: file.path),
+            URLQueryItem(name: "offset", value: String(max(0, offset))),
+            URLQueryItem(name: "limit", value: String(max(1, min(limit, 500)))),
+        ]
+        if let sheet, !sheet.isEmpty {
+            items.append(URLQueryItem(name: "sheet", value: sheet))
+        }
+        return try await api.send(method: "GET", path: "/api/files/table", queryItems: items, timeout: 30)
+    }
+
+    func archive(_ file: FileKey, offset: Int, limit: Int) async throws -> ArchivePage {
+        let items = [
+            file.place.query,
+            URLQueryItem(name: "path", value: file.path),
+            URLQueryItem(name: "offset", value: String(max(0, offset))),
+            URLQueryItem(name: "limit", value: String(max(1, min(limit, 500)))),
+        ]
+        return try await api.send(method: "GET", path: "/api/files/archive", queryItems: items, timeout: 30)
+    }
+
+    func archiveEntry(_ file: FileKey, member: String) async throws -> ArchiveEntryContent {
+        let items = [
+            file.place.query,
+            URLQueryItem(name: "path", value: file.path),
+            URLQueryItem(name: "member", value: member),
+        ]
+        return try await api.send(method: "GET", path: "/api/files/archive/entry", queryItems: items, timeout: 30)
+    }
+
+    func rawRange(_ file: FileKey, start: Int64, length: Int) async throws -> RawByteRange {
+        try await api.fetchByteRange(
+            path: "/api/files/raw",
+            queryItems: [file.place.query, URLQueryItem(name: "path", value: file.path)],
+            start: start,
+            length: length,
+            timeout: 30
+        )
+    }
+
+    func downloadRaw(
+        _ file: FileKey,
+        expectedSize: Int64?,
+        onProgress: (@Sendable (Int64, Int64?) -> Void)?
+    ) async throws -> URL {
+        let ext = (file.path as NSString).pathExtension
+        return try await api.downloadFile(
+            path: "/api/files/raw",
+            queryItems: [file.place.query, URLQueryItem(name: "path", value: file.path)],
+            fileExtension: ext,
+            expectedSize: expectedSize,
+            maxBytes: RawDownloadPolicy.hardCapBytes,
+            onProgress: onProgress
+        )
+    }
+
     // MARK: Names with values
 
     func env(in place: FilePlace) async throws -> EnvPlace { try await api.send(method: "GET", path: "/api/env", queryItems: [place.query]) }

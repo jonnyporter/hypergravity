@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 enum APIError: LocalizedError, Sendable {
@@ -127,7 +128,7 @@ final class StrictRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked
         completionHandler(request)
     }
 
-    private static func isSameOrigin(_ lhs: URL, _ rhs: URL) -> Bool {
+    static func isSameOrigin(_ lhs: URL, _ rhs: URL) -> Bool {
         guard let lScheme = lhs.scheme?.lowercased(),
               let rScheme = rhs.scheme?.lowercased(),
               lScheme == rScheme,
@@ -601,14 +602,7 @@ actor APIClient {
         on route: ActiveRoute,
         timeout: TimeInterval
     ) async throws -> (status: Int, data: Data) {
-        var parts = URLComponents()
-        parts.path = path
-        if !queryItems.isEmpty {
-            parts.queryItems = queryItems
-            // Foundation leaves literal '+' unencoded in query items, which Starlette decodes as spaces (M09).
-            parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-        }
-        guard let target = parts.string, target.hasPrefix("/") else { throw APIError.invalidURL(path) }
+        let target = try Self.buildTarget(path: path, queryItems: queryItems)
         var headers = ["Accept": "application/json"]
         if bodyData != nil { headers["Content-Type"] = "application/json" }
 
@@ -632,6 +626,350 @@ actor APIClient {
             throw APIError.networkError("Invalid response from server.")
         }
         return (http.statusCode, data)
+    }
+
+    static func buildTarget(path: String, queryItems: [URLQueryItem]) throws -> String {
+        var parts = URLComponents()
+        parts.path = path
+        if !queryItems.isEmpty {
+            parts.queryItems = queryItems
+            // Foundation leaves literal '+' unencoded in query items, which Starlette decodes as spaces (M09).
+            parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        }
+        guard let target = parts.string, target.hasPrefix("/") else { throw APIError.invalidURL(path) }
+        return target
+    }
+
+    // MARK: - Streaming raw downloads and byte ranges
+
+    /// Reads one bounded byte range without buffering more than `downloadChunkBytes` in RAM.
+    func fetchByteRange(
+        path: String,
+        queryItems: [URLQueryItem] = [],
+        start: Int64,
+        length: Int,
+        timeout: TimeInterval = 30
+    ) async throws -> RawByteRange {
+        guard start >= 0, length > 0 else {
+            throw APIError.serverError(statusCode: 416, message: Copy.Docs.couldNotOpenFile)
+        }
+        let routes = orderedRoutes()
+        guard !routes.isEmpty, config.isConfigured else { throw APIError.notConfigured }
+        let target = try Self.buildTarget(path: path, queryItems: queryItems)
+        let clampedLength = min(length, RawDownloadPolicy.downloadChunkBytes)
+        let end = start + Int64(clampedLength) - 1
+        let rangeHeader = "bytes=\(start)-\(end)"
+
+        var failures: [Error] = []
+        for route in routes {
+            if !(await isVerified(route)) {
+                do {
+                    try await verify(route, timeout: min(timeout, 3.5))
+                } catch let error as APIError {
+                    failures.append(error)
+                    continue
+                }
+            }
+            do {
+                let result = try await fetchByteRangeOnce(
+                    target: target,
+                    rangeHeader: rangeHeader,
+                    start: start,
+                    length: clampedLength,
+                    on: route,
+                    timeout: route == .wormhole ? max(timeout, 12) : timeout
+                )
+                if config.activeRoute != route { config.activeRoute = route }
+                return result
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let error as APIError {
+                switch error {
+                case .networkError, .untrustedServer, .relay: failures.append(error)
+                default: throw error
+                }
+            }
+        }
+        throw Self.worst(failures)
+    }
+
+    private func fetchByteRangeOnce(
+        target: String,
+        rangeHeader: String,
+        start: Int64,
+        length: Int,
+        on route: ActiveRoute,
+        timeout: TimeInterval
+    ) async throws -> RawByteRange {
+        var headers = ["Accept": "*/*", "Range": rangeHeader]
+        if let channel = try channel(for: route) {
+            do {
+                let answer = try await channel.start("GET", target, headers: headers, body: nil, timeout: timeout)
+                let head = RawStreamHead(status: answer.status, headers: answer.headers)
+                if checkStreamStatus(head) != nil {
+                    let body = try await readErrorPrefix(from: answer)
+                    let err = Self.statusError(head.status, body)
+                    if case .untrustedServer = err { isVerifiedHere = false }
+                    throw err
+                }
+                if head.status == 416 {
+                    let parsed = ContentRange.parse(head.headers["content-range"])
+                    if let total = parsed?.total, start >= total {
+                        return RawByteRange(data: Data(), start: start, totalSize: total, contentType: head.headers["content-type"])
+                    }
+                    throw APIError.serverError(statusCode: 416, message: Copy.Docs.couldNotOpenFile)
+                }
+                let range = ContentRange.parse(head.headers["content-range"])
+                let contentType = head.headers["content-type"]
+                if head.status == 206 {
+                    guard let range, range.start == start else {
+                        throw APIError.serverError(statusCode: 502, message: Copy.Docs.couldNotOpenFile)
+                    }
+                    var buffer = Data()
+                    buffer.reserveCapacity(min(length, 64 * 1024))
+                    for try await chunk in answer {
+                        try Task.checkCancellation()
+                        let room = length - buffer.count
+                        guard room > 0 else { break }
+                        buffer.append(chunk.prefix(room))
+                    }
+                    return RawByteRange(data: buffer, start: start, totalSize: range.total, contentType: contentType)
+                }
+                guard head.status == 200 else {
+                    let body = try await readErrorPrefix(from: answer)
+                    throw failure(head.status, body)
+                }
+                // Server ignored Range. Only slice if skipping stays within one chunk cap.
+                let skipLimit = Int64(RawDownloadPolicy.downloadChunkBytes)
+                guard start <= skipLimit else {
+                    throw APIError.serverError(statusCode: 501, message: Copy.Docs.updateMacForPreviews)
+                }
+                var skipped: Int64 = 0
+                var buffer = Data()
+                for try await chunk in answer {
+                    try Task.checkCancellation()
+                    var slice = chunk[...]
+                    if skipped < start {
+                        let drop = min(Int64(slice.count), start - skipped)
+                        slice = slice.dropFirst(Int(drop))
+                        skipped += drop
+                    }
+                    if !slice.isEmpty {
+                        let room = length - buffer.count
+                        buffer.append(slice.prefix(room))
+                        if buffer.count >= length { break }
+                    }
+                }
+                let declaredTotal = head.headers["content-length"].flatMap(Int64.init)
+                return RawByteRange(data: buffer, start: start, totalSize: declaredTotal, contentType: contentType)
+            } catch {
+                throw APIError.from(error)
+            }
+        }
+
+        guard let url = URL(string: config.normalizedLANURL + target) else { throw APIError.invalidURL(target) }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout)
+        request.httpMethod = "GET"
+        headers["Authorization"] = "Bearer \(config.token)"
+        request.allHTTPHeaderFields = headers
+        return try await BoundedRangeLoader.load(
+            session: session,
+            request: request,
+            start: start,
+            length: length,
+            errorFactory: { status, data in Self.statusError(status, data) }
+        )
+    }
+
+    /// Downloads a raw file directly to a protected temp file, bypassing `MacChannel.maxReply`
+    /// (64 MB on `.wormhole`) via `MacChannel.start` and 4 MB chunked `Range` requests.
+    func downloadFile(
+        path: String,
+        queryItems: [URLQueryItem] = [],
+        fileExtension: String? = nil,
+        expectedSize: Int64? = nil,
+        maxBytes: Int64 = RawDownloadPolicy.hardCapBytes,
+        onProgress: (@Sendable (Int64, Int64?) -> Void)? = nil,
+        timeout: TimeInterval = 60
+    ) async throws -> URL {
+        let cap = min(max(0, maxBytes), RawDownloadPolicy.hardCapBytes)
+        if let expectedSize, expectedSize > cap {
+            throw APIError.serverError(statusCode: 413, message: Copy.Docs.previewTooLarge)
+        }
+        let routes = orderedRoutes()
+        guard !routes.isEmpty, config.isConfigured else { throw APIError.notConfigured }
+        let target = try Self.buildTarget(path: path, queryItems: queryItems)
+
+        var failures: [Error] = []
+        for route in routes {
+            if !(await isVerified(route)) {
+                do {
+                    try await verify(route, timeout: min(timeout, 3.5))
+                } catch let error as APIError {
+                    failures.append(error)
+                    continue
+                }
+            }
+            do {
+                let url = try await downloadFileOnce(
+                    target: target,
+                    fileExtension: fileExtension,
+                    maxBytes: cap,
+                    onProgress: onProgress,
+                    on: route,
+                    timeout: route == .wormhole ? max(timeout, 30) : timeout
+                )
+                if config.activeRoute != route { config.activeRoute = route }
+                return url
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let error as APIError {
+                switch error {
+                case .networkError, .untrustedServer, .relay: failures.append(error)
+                default: throw error
+                }
+            }
+        }
+        throw Self.worst(failures)
+    }
+
+    private func downloadFileOnce(
+        target: String,
+        fileExtension: String?,
+        maxBytes: Int64,
+        onProgress: (@Sendable (Int64, Int64?) -> Void)?,
+        on route: ActiveRoute,
+        timeout: TimeInterval
+    ) async throws -> URL {
+        if let channel = try channel(for: route) {
+            return try await RawStreamDownloader.download(
+                fileExtension: fileExtension,
+                chunkSize: RawDownloadPolicy.downloadChunkBytes,
+                maxBytes: maxBytes,
+                onProgress: onProgress,
+                errorFactory: { status, data in Self.statusError(status, data) }
+            ) { rangeHeader, onHead, onChunk in
+                var headers = ["Accept": "*/*"]
+                if let rangeHeader { headers["Range"] = rangeHeader }
+                do {
+                    let answer = try await channel.start("GET", target, headers: headers, body: nil, timeout: timeout)
+                    let head = RawStreamHead(status: answer.status, headers: answer.headers)
+                    try onHead(head)
+                    for try await chunk in answer {
+                        try Task.checkCancellation()
+                        try onChunk(chunk)
+                    }
+                    return head
+                } catch {
+                    throw APIError.from(error)
+                }
+            }
+        }
+
+        guard let url = URL(string: config.normalizedLANURL + target) else { throw APIError.invalidURL(target) }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout)
+        request.httpMethod = "GET"
+        request.setValue("*/*", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(config.token)", forHTTPHeaderField: "Authorization")
+
+        let delegate = FileDownloadDelegate(maxBytes: maxBytes, onProgress: onProgress)
+        let downloaded: URL
+        let response: URLResponse
+        do {
+            (downloaded, response) = try await session.download(for: request, delegate: delegate)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let urlError as URLError {
+            if delegate.didExceedLimit {
+                throw APIError.serverError(statusCode: 413, message: Copy.Docs.previewTooLarge)
+            }
+            if delegate.didBlockRedirect {
+                isVerifiedHere = false
+                throw APIError.untrustedServer("Blocked an unexpected redirect.")
+            }
+            if urlError.code == .cancelled || Task.isCancelled {
+                throw CancellationError()
+            }
+            throw APIError.networkError(urlError.localizedDescription)
+        } catch {
+            throw APIError.networkError(error.localizedDescription)
+        }
+        defer { PreviewTempFile.remove(downloaded) }
+
+        guard let http = response as? HTTPURLResponse else {
+            throw APIError.networkError("Invalid response from server.")
+        }
+        guard (200...299).contains(http.statusCode) else {
+            let body = Self.readPrefix(from: downloaded, maxBytes: 64 * 1024)
+            throw errorForStatus(http.statusCode, data: body)
+        }
+        let contentLength = http.value(forHTTPHeaderField: "Content-Length").flatMap(Int64.init)
+        if let contentLength, contentLength > maxBytes {
+            throw APIError.serverError(statusCode: 413, message: Copy.Docs.previewTooLarge)
+        }
+        let actualSize = (try? FileManager.default.attributesOfItem(atPath: downloaded.path)[.size] as? NSNumber)?.int64Value ?? 0
+        if actualSize > maxBytes {
+            throw APIError.serverError(statusCode: 413, message: Copy.Docs.previewTooLarge)
+        }
+        return try PreviewTempFile.persistDownloaded(downloaded, fileExtension: fileExtension, maxBytes: maxBytes)
+    }
+
+    private func checkStreamStatus(_ head: RawStreamHead) -> Int? {
+        switch head.status {
+        case 200...299, 416: return nil
+        default: return head.status
+        }
+    }
+
+    private func errorForStatus(_ status: Int, data: Data) -> APIError {
+        let error = Self.statusError(status, data)
+        if case .untrustedServer = error { isVerifiedHere = false }
+        return error
+    }
+
+    nonisolated static func statusError(_ status: Int, _ data: Data) -> APIError {
+        let decoder = JSONDecoder()
+        let parsed = try? decoder.decode(FastAPIErrorBody.self, from: data)
+        let message: String
+        if let detail = parsed?.detail, !detail.isEmpty {
+            message = detail
+        } else if let error = parsed?.error, !error.isEmpty {
+            message = error
+        } else if let msg = parsed?.message, !msg.isEmpty {
+            message = msg
+        } else {
+            message = ""
+        }
+        switch status {
+        case 300...399:
+            return .untrustedServer("Blocked an unexpected redirect (\(status)).")
+        case 401:
+            return .unauthorized
+        case 403:
+            return .forbidden(message)
+        case 409:
+            if let work = parsed?.work { return .refused(message, work) }
+            return .serverError(statusCode: status, message: message)
+        default:
+            return .serverError(statusCode: status, message: message)
+        }
+    }
+
+    private func readErrorPrefix(from answer: MacChannel.Answer, maxBytes: Int = 64 * 1024) async throws -> Data {
+        var collected = Data()
+        for try await chunk in answer {
+            try Task.checkCancellation()
+            let room = maxBytes - collected.count
+            guard room > 0 else { break }
+            collected.append(chunk.prefix(room))
+        }
+        return collected
+    }
+
+    private static func readPrefix(from url: URL, maxBytes: Int) -> Data {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return Data() }
+        defer { try? handle.close() }
+        return (try? handle.read(upToCount: maxBytes)) ?? Data()
     }
 
     /// Cancellation stays a `CancellationError`. It is something this app did, not a connection
@@ -893,3 +1231,653 @@ actor APIClient {
 }
 
 extension APIClient: EventsHelper {}
+
+// MARK: - Preview Download Policy, Range Parsing, and Streaming
+
+enum RawDownloadPolicy {
+    static let autoDownloadLimitBytes: Int64 = 50 * 1024 * 1024
+    static let hardCapBytes: Int64 = 250 * 1024 * 1024
+    static let downloadChunkBytes = 4 * 1024 * 1024
+    static let mediaRangeChunkBytes = 2 * 1024 * 1024
+}
+
+struct ContentRange: Equatable, Sendable {
+    let start: Int64?
+    let end: Int64?
+    let total: Int64?
+
+    static func parse(_ raw: String?) -> ContentRange? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.lowercased().hasPrefix("bytes ") else { return nil }
+        let rest = trimmed.dropFirst(6).trimmingCharacters(in: .whitespaces)
+        let parts = rest.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 2 else { return nil }
+        let totalPart = parts[1].trimmingCharacters(in: .whitespaces)
+        let total: Int64?
+        if totalPart == "*" {
+            total = nil
+        } else if let parsed = Int64(totalPart), parsed >= 0 {
+            total = parsed
+        } else {
+            return nil
+        }
+        let rangePart = parts[0].trimmingCharacters(in: .whitespaces)
+        if rangePart == "*" {
+            return ContentRange(start: nil, end: nil, total: total)
+        }
+        let bounds = rangePart.split(separator: "-", omittingEmptySubsequences: false)
+        guard bounds.count == 2,
+              let start = Int64(bounds[0].trimmingCharacters(in: .whitespaces)),
+              let end = Int64(bounds[1].trimmingCharacters(in: .whitespaces)),
+              start >= 0, end >= start else {
+            return nil
+        }
+        if let total, end >= total { return nil }
+        return ContentRange(start: start, end: end, total: total)
+    }
+}
+
+enum PreviewError {
+    static func isRouteMissing(_ error: Error) -> Bool {
+        guard let apiError = error as? APIError else { return false }
+        if apiError.statusCode == 405 { return true }
+        guard apiError.statusCode == 404 else { return false }
+        if case let .serverError(_, message) = apiError {
+            let normalized = message.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return normalized.isEmpty || normalized == "not found"
+        }
+        return true
+    }
+
+    static func message(for error: Error, fallback: String = Copy.Docs.couldNotOpenFile) -> String {
+        if isRouteMissing(error) { return Copy.Docs.updateMacForPreviews }
+        guard let apiError = error as? APIError else { return fallback }
+        switch apiError {
+        case .relay(.replyTooLarge):
+            return Copy.Docs.previewTooLarge
+        case .networkError, .relay:
+            return Copy.Docs.lostConnection
+        case let .forbidden(message), let .serverError(_, message):
+            return message.isEmpty ? fallback : message
+        case .unauthorized:
+            return apiError.localizedDescription
+        default:
+            return fallback
+        }
+    }
+}
+
+enum PreviewTempFile {
+    static func sanitizedExtension(_ ext: String?) -> String {
+        guard let ext else { return "" }
+        let cleaned = ext.trimmingCharacters(in: CharacterSet(charactersIn: ". \t\r\n")).lowercased()
+        let ascii = cleaned.filter { ($0 >= "a" && $0 <= "z") || ($0 >= "0" && $0 <= "9") }
+        guard !ascii.isEmpty, ascii.count <= 12 else { return "" }
+        return ".\(ascii)"
+    }
+
+    static func create(fileExtension: String? = nil) throws -> (url: URL, handle: FileHandle) {
+        let dir = FileManager.default.temporaryDirectory
+        let suffix = sanitizedExtension(fileExtension)
+        for _ in 0..<8 {
+            let url = dir.appendingPathComponent("hg-preview-\(UUID().uuidString)\(suffix)")
+            let fd = open(url.path, O_CREAT | O_EXCL | O_RDWR | O_NOFOLLOW, 0o600)
+            if fd >= 0 {
+                #if os(iOS)
+                try? FileManager.default.setAttributes(
+                    [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                    ofItemAtPath: url.path
+                )
+                #endif
+                return (url, FileHandle(fileDescriptor: fd, closeOnDealloc: true))
+            }
+            if errno != EEXIST {
+                throw CocoaError(.fileWriteUnknown)
+            }
+        }
+        throw CocoaError(.fileWriteFileExists)
+    }
+
+    /// Moves a freshly downloaded temp file onto a unique `0o600` path, falling back to a bounded
+    /// chunked copy across volumes so files never exceed `maxBytes`.
+    static func persistDownloaded(_ source: URL, fileExtension: String?, maxBytes: Int64) throws -> URL {
+        let (destination, handle) = try create(fileExtension: fileExtension)
+        var keep = false
+        defer {
+            try? handle.close()
+            if !keep { remove(destination) }
+        }
+        let replaced = rename(source.path, destination.path)
+        if replaced == 0 {
+            _ = chmod(destination.path, 0o600)
+            #if os(iOS)
+            try? FileManager.default.setAttributes(
+                [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                ofItemAtPath: destination.path
+            )
+            #endif
+            keep = true
+            return destination
+        }
+        let reader = try FileHandle(forReadingFrom: source)
+        defer { try? reader.close() }
+        var written: Int64 = 0
+        while let piece = try reader.read(upToCount: 256 * 1024), !piece.isEmpty {
+            try Task.checkCancellation()
+            written += Int64(piece.count)
+            guard written <= maxBytes else {
+                throw APIError.serverError(statusCode: 413, message: Copy.Docs.previewTooLarge)
+            }
+            try handle.write(contentsOf: piece)
+        }
+        keep = true
+        return destination
+    }
+
+    static func remove(_ url: URL?) {
+        guard let url else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+}
+
+final class OwnedTempFile: Sendable {
+    let url: URL
+
+    init(url: URL) { self.url = url }
+    deinit { PreviewTempFile.remove(url) }
+}
+
+struct RawStreamHead: Sendable {
+    let status: Int
+    /// Header keys are lowercased.
+    let headers: [String: String]
+}
+
+typealias RawStreamFetcher = @Sendable (
+    _ rangeHeader: String?,
+    _ onHead: @Sendable (RawStreamHead) throws -> Void,
+    _ onChunk: @Sendable (Data) throws -> Void
+) async throws -> RawStreamHead
+
+/// Writes a remote file straight to a protected temp file using 4 MB `Range` chunks when
+/// supported, or a single pull-based stream when the helper returns `200 OK`.
+enum RawStreamDownloader {
+    private struct StopErrorBody: Error {}
+
+    private final class ChunkState: @unchecked Sendable {
+        private let lock = NSLock()
+        var status = 0
+        var headers: [String: String] = [:]
+        var isError = false
+        var errorBody = Data()
+        var chunkWritten: Int64 = 0
+        var totalWritten: Int64 = 0
+        var expectedTotal: Int64?
+
+        func setHead(_ head: RawStreamHead) {
+            lock.lock()
+            status = head.status
+            headers = head.headers
+            isError = !(200...299).contains(head.status) && head.status != 416
+            lock.unlock()
+        }
+
+        func appendError(_ data: Data, maxBytes: Int = 64 * 1024) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            let room = maxBytes - errorBody.count
+            guard room > 0 else { return false }
+            errorBody.append(data.prefix(room))
+            return true
+        }
+
+        func recordWrite(_ count: Int64) {
+            lock.lock()
+            chunkWritten += count
+            totalWritten += count
+            lock.unlock()
+        }
+
+        func snapshot() -> (status: Int, headers: [String: String], isError: Bool, errorBody: Data, chunkWritten: Int64, totalWritten: Int64, expectedTotal: Int64?) {
+            lock.lock()
+            defer { lock.unlock() }
+            return (status, headers, isError, errorBody, chunkWritten, totalWritten, expectedTotal)
+        }
+    }
+
+    static func download(
+        fileExtension: String? = nil,
+        chunkSize: Int = RawDownloadPolicy.downloadChunkBytes,
+        maxBytes: Int64 = RawDownloadPolicy.hardCapBytes,
+        onProgress: (@Sendable (Int64, Int64?) -> Void)? = nil,
+        errorFactory: @Sendable (Int, Data) -> APIError = { status, _ in APIError.serverError(statusCode: status, message: "") },
+        fetch: RawStreamFetcher
+    ) async throws -> URL {
+        let safeChunkSize = max(1, min(chunkSize, RawDownloadPolicy.downloadChunkBytes))
+        let cap = max(0, maxBytes)
+        let (tempURL, handle) = try PreviewTempFile.create(fileExtension: fileExtension)
+        var keepFile = false
+        defer {
+            try? handle.close()
+            if !keepFile { PreviewTempFile.remove(tempURL) }
+        }
+
+        var offset: Int64 = 0
+        var knownTotal: Int64?
+        var knownETag: String?
+        var knownLastModified: String?
+
+        while true {
+            try Task.checkCancellation()
+            let requestEnd = knownTotal.map { min(offset + Int64(safeChunkSize) - 1, $0 - 1) } ?? (offset + Int64(safeChunkSize) - 1)
+            let rangeHeader = "bytes=\(offset)-\(requestEnd)"
+            let state = ChunkState()
+            state.totalWritten = offset
+            state.expectedTotal = knownTotal
+
+            let currentOffset = offset
+            let currentTotal = knownTotal
+            let currentETag = knownETag
+            let currentLastModified = knownLastModified
+            do {
+                _ = try await fetch(rangeHeader, { head in
+                    state.setHead(head)
+                    if !(200...299).contains(head.status), head.status != 416 {
+                        return
+                    }
+                    if head.status == 416 {
+                        return
+                    }
+                    if head.status == 200 {
+                        guard currentOffset == 0 else {
+                            throw APIError.serverError(statusCode: 502, message: Copy.Docs.previewChanged)
+                        }
+                        if let contentLength = head.headers["content-length"].flatMap(Int64.init) {
+                            if contentLength > cap {
+                                throw APIError.serverError(statusCode: 413, message: Copy.Docs.previewTooLarge)
+                            }
+                            state.expectedTotal = contentLength
+                        }
+                        return
+                    }
+                    guard head.status == 206 else {
+                        throw APIError.serverError(statusCode: head.status, message: Copy.Docs.couldNotOpenFile)
+                    }
+                    guard let range = ContentRange.parse(head.headers["content-range"]),
+                          let start = range.start,
+                          let end = range.end,
+                          start == currentOffset,
+                          end >= start else {
+                        throw APIError.serverError(statusCode: 502, message: Copy.Docs.couldNotOpenFile)
+                    }
+                    if let total = range.total {
+                        if total > cap {
+                            throw APIError.serverError(statusCode: 413, message: Copy.Docs.previewTooLarge)
+                        }
+                        if let currentTotal, currentTotal != total {
+                            throw APIError.serverError(statusCode: 409, message: Copy.Docs.previewChanged)
+                        }
+                        state.expectedTotal = total
+                    }
+                    if end >= cap {
+                        throw APIError.serverError(statusCode: 413, message: Copy.Docs.previewTooLarge)
+                    }
+                    if let currentETag, head.headers["etag"] != currentETag {
+                        throw APIError.serverError(statusCode: 409, message: Copy.Docs.previewChanged)
+                    }
+                    if currentETag == nil, let currentLastModified, head.headers["last-modified"] != currentLastModified {
+                        throw APIError.serverError(statusCode: 409, message: Copy.Docs.previewChanged)
+                    }
+                }, { chunk in
+                    try Task.checkCancellation()
+                    let snap = state.snapshot()
+                    if snap.isError {
+                        if !state.appendError(chunk) { throw StopErrorBody() }
+                        return
+                    }
+                    if snap.status == 416 { return }
+                    let nextTotal = snap.totalWritten + Int64(chunk.count)
+                    guard nextTotal <= cap else {
+                        throw APIError.serverError(statusCode: 413, message: Copy.Docs.previewTooLarge)
+                    }
+                    if !chunk.isEmpty {
+                        try handle.write(contentsOf: chunk)
+                        state.recordWrite(Int64(chunk.count))
+                        onProgress?(nextTotal, snap.expectedTotal)
+                    }
+                })
+            } catch is StopErrorBody {
+                // Error prefix buffer reached its cap; status error is thrown below.
+            }
+
+            let snap = state.snapshot()
+            if snap.isError {
+                throw errorFactory(snap.status, snap.errorBody)
+            }
+            if snap.status == 416 {
+                let parsed = ContentRange.parse(snap.headers["content-range"])
+                if offset == 0, parsed?.total == 0 {
+                    keepFile = true
+                    return tempURL
+                }
+                if offset > 0, knownTotal == nil {
+                    if parsed?.total == nil || parsed?.total == offset {
+                        keepFile = true
+                        return tempURL
+                    }
+                    throw APIError.serverError(statusCode: 409, message: Copy.Docs.previewChanged)
+                }
+                throw APIError.serverError(statusCode: 416, message: Copy.Docs.couldNotOpenFile)
+            }
+            if snap.status == 200 {
+                if let expected = snap.expectedTotal, snap.chunkWritten != expected {
+                    throw APIError.networkError("Download ended before all bytes arrived.")
+                }
+                keepFile = true
+                return tempURL
+            }
+            guard let range = ContentRange.parse(snap.headers["content-range"]),
+                  let start = range.start,
+                  let end = range.end else {
+                throw APIError.serverError(statusCode: 502, message: Copy.Docs.couldNotOpenFile)
+            }
+            guard end < cap else {
+                throw APIError.serverError(statusCode: 413, message: Copy.Docs.previewTooLarge)
+            }
+            let promised = end - start + 1
+            guard snap.chunkWritten == promised else {
+                throw APIError.networkError("Download ended before all bytes arrived.")
+            }
+            if knownTotal == nil { knownTotal = range.total }
+            if knownETag == nil { knownETag = snap.headers["etag"] }
+            if knownLastModified == nil { knownLastModified = snap.headers["last-modified"] }
+            offset += snap.chunkWritten
+
+            if let knownTotal, offset >= knownTotal {
+                keepFile = true
+                return tempURL
+            }
+            if knownTotal == nil && snap.chunkWritten < Int64(safeChunkSize) {
+                keepFile = true
+                return tempURL
+            }
+            guard snap.chunkWritten > 0 else {
+                throw APIError.networkError("Download stalled.")
+            }
+        }
+    }
+}
+
+private final class FileDownloadDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    private let maxBytes: Int64
+    private let onProgress: (@Sendable (Int64, Int64?) -> Void)?
+    private let lock = NSLock()
+    private var exceededLimit = false
+    private var blockedRedirect = false
+
+    var didExceedLimit: Bool { lock.lock(); defer { lock.unlock() }; return exceededLimit }
+    var didBlockRedirect: Bool { lock.lock(); defer { lock.unlock() }; return blockedRedirect }
+
+    init(maxBytes: Int64, onProgress: (@Sendable (Int64, Int64?) -> Void)?) {
+        self.maxBytes = maxBytes
+        self.onProgress = onProgress
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        guard let originalURL = task.originalRequest?.url,
+              let targetURL = request.url,
+              StrictRedirectDelegate.isSameOrigin(originalURL, targetURL) else {
+            lock.lock()
+            blockedRedirect = true
+            lock.unlock()
+            completionHandler(nil)
+            return
+        }
+        completionHandler(request)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didWriteData bytesWritten: Int64,
+        totalBytesWritten: Int64,
+        totalBytesExpectedToWrite: Int64
+    ) {
+        let status = (downloadTask.response as? HTTPURLResponse)?.statusCode
+        if let status, !(200...299).contains(status) { return }
+        if totalBytesExpectedToWrite > maxBytes || totalBytesWritten > maxBytes {
+            lock.lock()
+            exceededLimit = true
+            lock.unlock()
+            downloadTask.cancel()
+            return
+        }
+        onProgress?(totalBytesWritten, totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : nil)
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {}
+}
+
+/// Fetches a single byte range over `URLSession` without buffering past `length` even when the
+/// server ignores `Range` and sends a larger `200 OK` body.
+private final class BoundedRangeLoader: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let start: Int64
+    private let length: Int
+    private let errorFactory: @Sendable (Int, Data) -> APIError
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<RawByteRange, Error>?
+    private var task: URLSessionDataTask?
+    private var isCancelled = false
+    private var status = 0
+    private var headers: [String: String] = [:]
+    private var buffer = Data()
+    private var skipped: Int64 = 0
+    private var abortedEarly = false
+    private var earlyResult: Result<RawByteRange, Error>?
+
+    private init(start: Int64, length: Int, errorFactory: @escaping @Sendable (Int, Data) -> APIError) {
+        self.start = start
+        self.length = length
+        self.errorFactory = errorFactory
+    }
+
+    static func load(
+        session: URLSession,
+        request: URLRequest,
+        start: Int64,
+        length: Int,
+        errorFactory: @escaping @Sendable (Int, Data) -> APIError
+    ) async throws -> RawByteRange {
+        let loader = BoundedRangeLoader(start: start, length: length, errorFactory: errorFactory)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                loader.begin(session: session, request: request, continuation: continuation)
+            }
+        } onCancel: {
+            loader.cancel()
+        }
+    }
+
+    private func begin(session: URLSession, request: URLRequest, continuation: CheckedContinuation<RawByteRange, Error>) {
+        lock.lock()
+        if isCancelled {
+            lock.unlock()
+            continuation.resume(throwing: CancellationError())
+            return
+        }
+        self.continuation = continuation
+        let task = session.dataTask(with: request)
+        task.delegate = self
+        self.task = task
+        lock.unlock()
+        task.resume()
+    }
+
+    private func cancel() {
+        lock.lock()
+        isCancelled = true
+        let current = task
+        let pending = current == nil ? continuation : nil
+        if current == nil { continuation = nil }
+        lock.unlock()
+        if let current {
+            current.cancel()
+        } else {
+            pending?.resume(throwing: CancellationError())
+        }
+    }
+
+    private func finish(_ result: Result<RawByteRange, Error>) {
+        lock.lock()
+        let cont = continuation
+        continuation = nil
+        task = nil
+        lock.unlock()
+        cont?.resume(with: result)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        guard let originalURL = task.originalRequest?.url,
+              let targetURL = request.url,
+              StrictRedirectDelegate.isSameOrigin(originalURL, targetURL) else {
+            lock.lock()
+            abortedEarly = true
+            earlyResult = .failure(APIError.untrustedServer("Blocked an unexpected redirect."))
+            lock.unlock()
+            completionHandler(nil)
+            return
+        }
+        completionHandler(request)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        dataTask: URLSessionDataTask,
+        didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        guard let http = response as? HTTPURLResponse else {
+            lock.lock()
+            abortedEarly = true
+            earlyResult = .failure(APIError.networkError("Invalid response from server."))
+            lock.unlock()
+            completionHandler(.cancel)
+            return
+        }
+        var lower: [String: String] = [:]
+        for (k, v) in http.allHeaderFields {
+            lower[String(describing: k).lowercased()] = String(describing: v)
+        }
+        lock.lock()
+        status = http.statusCode
+        headers = lower
+        if http.statusCode == 416 {
+            let parsed = ContentRange.parse(lower["content-range"])
+            abortedEarly = true
+            if let total = parsed?.total, start >= total {
+                earlyResult = .success(RawByteRange(data: Data(), start: start, totalSize: total, contentType: lower["content-type"]))
+            } else {
+                earlyResult = .failure(APIError.serverError(statusCode: 416, message: Copy.Docs.couldNotOpenFile))
+            }
+            lock.unlock()
+            completionHandler(.cancel)
+            return
+        }
+        if http.statusCode == 206 {
+            let parsed = ContentRange.parse(lower["content-range"])
+            guard let parsed, parsed.start == start else {
+                abortedEarly = true
+                earlyResult = .failure(APIError.serverError(statusCode: 502, message: Copy.Docs.couldNotOpenFile))
+                lock.unlock()
+                completionHandler(.cancel)
+                return
+            }
+        } else if http.statusCode == 200, start > Int64(RawDownloadPolicy.downloadChunkBytes) {
+            abortedEarly = true
+            earlyResult = .failure(APIError.serverError(statusCode: 501, message: Copy.Docs.updateMacForPreviews))
+            lock.unlock()
+            completionHandler(.cancel)
+            return
+        }
+        lock.unlock()
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        lock.lock()
+        if !(200...299).contains(status) {
+            let room = 64 * 1024 - buffer.count
+            if room > 0 { buffer.append(data.prefix(room)) }
+            let full = buffer.count >= 64 * 1024
+            if full {
+                abortedEarly = true
+                earlyResult = .failure(errorFactory(status, buffer))
+            }
+            lock.unlock()
+            if full { dataTask.cancel() }
+            return
+        }
+        var slice = data[...]
+        if status == 200, skipped < start {
+            let drop = min(Int64(slice.count), start - skipped)
+            slice = slice.dropFirst(Int(drop))
+            skipped += drop
+        }
+        if !slice.isEmpty {
+            let room = length - buffer.count
+            if room > 0 { buffer.append(slice.prefix(room)) }
+        }
+        let done = buffer.count >= length
+        if done {
+            abortedEarly = true
+            let total = status == 206
+                ? ContentRange.parse(headers["content-range"])?.total
+                : headers["content-length"].flatMap(Int64.init)
+            earlyResult = .success(RawByteRange(data: buffer, start: start, totalSize: total, contentType: headers["content-type"]))
+        }
+        lock.unlock()
+        if done { dataTask.cancel() }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        lock.lock()
+        let early = abortedEarly ? earlyResult : nil
+        let finalStatus = status
+        let finalHeaders = headers
+        let finalData = buffer
+        lock.unlock()
+        if let early {
+            finish(early)
+            return
+        }
+        if let error {
+            if (error as? URLError)?.code == .cancelled || Task.isCancelled {
+                finish(.failure(CancellationError()))
+            } else {
+                finish(.failure(APIError.networkError(error.localizedDescription)))
+            }
+            return
+        }
+        guard (200...299).contains(finalStatus) else {
+            finish(.failure(errorFactory(finalStatus, finalData)))
+            return
+        }
+        let total = finalStatus == 206
+            ? ContentRange.parse(finalHeaders["content-range"])?.total
+            : finalHeaders["content-length"].flatMap(Int64.init)
+        finish(.success(RawByteRange(data: finalData, start: start, totalSize: total, contentType: finalHeaders["content-type"])))
+    }
+}
