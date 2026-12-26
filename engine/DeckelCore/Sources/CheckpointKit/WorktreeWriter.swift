@@ -120,8 +120,13 @@ struct WorktreeWriter: Sendable {
     /// Moves something the safety checkpoint does not hold into quarantine and remembers where it went.
     private mutating func displace(_ path: String) throws {
         let live = try destination(for: path)
-        if WorktreeSnapshotter.isDirectory(live), containsRepository(live) {
+        let directory = WorktreeSnapshotter.isDirectory(live)
+        if directory, containsRepository(live) {
             throw DeckelError.invalidPath("\(path) contains a Git repository, so it was not replaced")
+        }
+        // Files can appear after the restore plan was checked.
+        if WorktreeSnapshotter.looksSecret(path) || (directory && WorktreeSnapshotter.containsSecret(in: live, relativeTo: path)) {
+            throw DeckelError.invalidPath("A private file is in the way. Nothing was moved from \(path).") // words: draft
         }
         let target = quarantinePath(for: path) + ".ignored"
         var info = stat()

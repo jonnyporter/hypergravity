@@ -1,3 +1,4 @@
+@testable import CheckpointKit
 import Foundation
 import DeckelCore
 import Testing
@@ -171,5 +172,28 @@ struct CheckpointSafetyTests {
         #expect(result.verified)
         #expect(result.restoredPaths.count == 3000)
         #expect(setup.text(paths[2999]) == "3000\n")
+    }
+}
+
+extension CheckpointSafetyTests {
+    @Test("Secrets created after planning stay in place when a file would replace the directory")
+    func lateSecretBlocksDisplacement() async throws {
+        let setup = try await Setup("late-secret", "")
+        defer { setup.fixture.cleanup() }
+        let staged = setup.fixture.base.appendingPathComponent("staged")
+        let quarantine = setup.fixture.base.appendingPathComponent("quarantine")
+        try FileManager.default.createDirectory(at: staged, withIntermediateDirectories: true)
+        try "replacement".write(to: staged.appendingPathComponent("output"), atomically: true, encoding: .utf8)
+        var writer = WorktreeWriter(
+            worktree: setup.worktree, stagedFiles: staged, quarantineRoot: quarantine,
+            useTrashForRemovals: false, knownToBackup: []
+        )
+        try ShellFixture.run("mkdir output; print -r -- hidden > output/.env", in: setup.repo)
+        #expect(throws: DeckelError.self) {
+            try writer.install("output", permissions: nil, keepExistingPermissions: false)
+        }
+        #expect(setup.text("output/.env") == "hidden\n")
+        #expect(writer.displaced.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: quarantine.path))
     }
 }
