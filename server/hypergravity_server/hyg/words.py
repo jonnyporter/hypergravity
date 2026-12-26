@@ -1241,3 +1241,164 @@ def rule_timed_out(rule_id: str) -> str:
         f"Timed out waiting for “{rule_id}”. It may still be running on your Mac. "
         f"Check with hyg rules show {rule_id} before retrying."
     )
+
+# ----------------------------------------------------- terminal, actions, space
+
+# Lines for `hyg help`. 80 characters in a line at most.
+# words: draft
+HELP_WITH_TERMINAL = """\
+Terminal and actions
+  hyg terminal         list or open a shell in a session copy, --json
+  hyg actions          list project actions, or run NAME
+  hyg setup            show copy setup status, --retry to run again
+  hyg space            show disk space used by copies, --clear"""
+
+# Shown when an older Mac helper returns 404 for terminal, action, setup, or space routes.
+# words: draft
+UPDATE_FOR_TERMINAL = "Update Hypergravity on your Mac to use the terminal."
+
+# Shared messages for commands needing a yes or no in a terminal.
+# words: draft
+NEEDS_CONFIRMATION = "Needs confirmation in a terminal."
+# words: draft
+NOTHING_CHANGED = "Nothing changed."
+
+# `hyg terminal` messages.
+# words: draft
+TERMINAL_EMPTY = "No terminals yet."
+# words: draft
+TERMINAL_PREVIOUS = "Previous output, shell ended"
+# words: draft
+TERMINAL_END_ASK = "End running shell?"
+# words: draft
+TERMINAL_NOT_ALLOWED = "Terminal access isn’t enabled for this phone."
+# words: draft
+TERMINAL_NOT_FOUND = "Terminal not found."
+# words: draft
+TERMINAL_BAD_ID = "That terminal ID isn’t valid."
+# words: draft
+TERMINAL_DISCONNECTED = "Lost connection to the terminal."
+# words: draft
+TERMINAL_USAGE = "Use hyg terminal [--list | --new [--title TEXT] | --id ID | --close ID [--keep-log]]."
+# words: draft
+TERMINAL_BAD_TITLE = "Enter a terminal title of 200 characters or fewer."
+# words: draft
+TERMINAL_BAD_FLAG_ID = "Name a terminal ID."
+
+
+# Shown when no terminal matches the ID given to `hyg terminal`.
+# words: draft
+def terminal_not_found(named: str) -> str:
+    return f"No terminal matches “{named}”. List all with hyg terminal --list."
+
+
+# Shown after `hyg terminal --close` closes a terminal tab.
+# words: draft
+def terminal_closed(terminal_id: str) -> str:
+    return f"Closed terminal {terminal_id}."
+
+
+# `hyg actions` messages.
+# words: draft
+ACTIONS_TITLE = "Actions"
+# words: draft
+ACTIONS_FROM_T3 = "From t3.json"
+# words: draft
+ACTIONS_SUGGESTED = "Suggested"
+# words: draft
+ACTIONS_EMPTY = "No actions configured. Add t3.json or use suggestions."
+# words: draft
+ACTIONS_USAGE = "Use hyg actions [--json] or hyg actions run NAME [--session ID] [--json]."
+# words: draft
+ACTIONS_RUN_USAGE = "Name the action to run: hyg actions run NAME."
+# words: draft
+ACTIONS_TRUST_NOTE = "Runs this exact command in the project folder. Changes to t3.json ask again."
+# words: draft
+ACTIONS_TRUST_NEEDS_TERMINAL = "Run hyg actions run in a terminal to approve this action."
+# words: draft
+ACTIONS_CANNOT_TRUST = "This action can’t be approved from this reply. Update Hypergravity and try again."
+# words: draft
+ACTIONS_NOT_TRUSTED = "not trusted"
+# words: draft
+ACTIONS_RUNS_ON_CREATE = "runs on new copy"
+
+
+# Shown when no action matches NAME in `hyg actions run NAME`.
+# words: draft
+def action_not_found(named: str) -> str:
+    return f"No action matches “{named}”. List all with hyg actions."
+
+
+# Confirmation question before approving and running an untrusted action.
+# words: draft
+def action_trust_ask(name: str) -> str:
+    return f"Allow “{name}” to run on your Mac?"
+
+
+# Shown after a foreground action exits non-zero.
+# words: draft
+def action_failed(name: str, exit_code: int | None) -> str:
+    if isinstance(exit_code, int) and not isinstance(exit_code, bool):
+        return f"{name} exited with code {exit_code}."
+    return f"{name} failed."
+
+
+# `hyg setup` messages.
+# words: draft
+SETUP_READY = "Copy setup ready"
+# words: draft
+SETUP_IDLE = "No copy setup has run yet"
+
+
+# Shown while copy setup is still running.
+# words: draft
+def setup_running(step: str | None) -> str:
+    return f"Setting up copy, running {step}" if step else "Setting up copy"
+
+
+# Shown when copy setup failed.
+# words: draft
+def setup_failed(why: str | None) -> str:
+    return f"Setup failed: {why}. Copy is ready." if why else "Setup failed. Copy is ready."
+
+
+# `hyg space` messages.
+# words: draft
+SPACE_EMPTY = "No extra copies on disk."
+# words: draft
+SPACE_NOTHING_TO_CLEAR = "No package or build caches to clear."
+# words: draft
+SPACE_CLEAR_NOTE = "Removes only reinstallable package and build folders. Uncommitted work stays untouched."
+
+
+# Headline for `hyg space`.
+# words: draft
+def space_summary(copies: int, size: str) -> str:
+    return f"1 copy uses {size}" if copies == 1 else f"{copies:,} copies use {size}"
+
+
+# Subline for `hyg space`.
+# words: draft
+def space_clearable(size: str) -> str:
+    return f"{size} in package and build folders, work stays safe"
+
+
+# Confirmation question before `hyg space --clear` removes caches.
+# words: draft
+def space_clear_ask(size: str, copies: int) -> str:
+    return f"Clear {size} from {count(copies, 'copy', 'copies')}?"
+
+
+# Shown when more cache folders exist beyond the top 10.
+# words: draft
+def space_and_more(number: int) -> str:
+    return f"and {number:,} more"
+
+
+# Shown after `hyg space --clear` deletes folders.
+# words: draft
+def space_cleared(size: str, folders: int) -> str:
+    return f"Cleared {size} from {count(folders, 'folder')}."
+
+SETUP_REVIEW = "Review setup commands with hyg setup --retry."  # words: draft
+ACTIONS_RUNS_ON_SETTLE = "runs when the work reaches main"  # words: draft

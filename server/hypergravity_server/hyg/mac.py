@@ -9,6 +9,7 @@ import subprocess
 import time
 from collections.abc import Callable
 from typing import Any, Self
+from urllib.parse import quote
 
 import httpx
 from websockets.asyncio.client import ClientConnection, connect
@@ -22,6 +23,7 @@ APP_VARIABLE = "HYPERGRAVITY_APP"
 # Overrides `/usr/bin/open` in tests so nothing launches a real window.
 OPEN_VARIABLE = "HYPERGRAVITY_OPEN"
 _START_SECONDS = 25.0
+KEY_CHANGED = "Hypergravity’s key changed. Quit and reopen Hypergravity, then try again."
 
 
 class HygProblem(Exception):
@@ -116,7 +118,7 @@ class Mac:
         except httpx.HTTPError as exc:
             raise HygProblem("Hypergravity stopped responding.") from exc
         if answer.status_code == 401:
-            raise HygProblem("Hypergravity’s key changed. Quit and reopen Hypergravity, then try again.")
+            raise HygProblem(KEY_CHANGED)
         try:
             body = answer.json()
         except ValueError:
@@ -146,6 +148,17 @@ class Mac:
         address = self.address.replace("http://", "ws://", 1)
         return connect(
             f"{address}/ws/sessions/{session_id}",
+            additional_headers=self._headers,
+            proxy=None,
+            max_size=None,
+            open_timeout=10,
+        )
+
+    def terminal(self, terminal_id: str) -> connect:
+        """Live output and input for a terminal tab."""
+        address = self.address.replace("http://", "ws://", 1)
+        return connect(
+            f"{address}/ws/terminal/{quote(terminal_id, safe='')}",
             additional_headers=self._headers,
             proxy=None,
             max_size=None,
