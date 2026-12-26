@@ -411,10 +411,18 @@ def said_nothing(check: str) -> Part:
 
 # Clear test-guard findings stopped landing and auto-fix.
 # words: draft
-def tests_bent(checks: int, paths: list[str]) -> Line:
-    if checks == 1:
-        return f"Stopped: 1 check changed in {files_named(paths)}"
-    return f"Stopped: {checks} checks changed in {files_named(paths)}"
+def tests_bent(checks: int, paths: list[str], kinds: set[str] | None = None) -> Line:
+    if kinds == {"check_weakened"}:
+        fact = f"{count(checks, 'check')} weakened"  # words: draft
+    elif kinds == {"test_skipped"}:
+        fact = f"{count(checks, 'test')} skipped"  # words: draft
+    elif kinds == {"test_removed"}:
+        fact = f"{count(checks, 'test')} removed"  # words: draft
+    elif kinds == {"check_removed"}:
+        fact = f"{count(checks, 'check')} removed"  # words: draft
+    else:
+        fact = f"{count(checks, 'check')} changed"
+    return f"Stopped: {fact} in {files_named(paths)}"
 
 
 # Chosen checks still fail after all automatic fix rounds ran.

@@ -565,7 +565,7 @@ def _untruncated_session_line(
     elif why == "tests_bent":
         blocked = [finding for finding in active_guard_findings(record) if finding.clear]
         if blocked:
-            raw_scrubbed = words.tests_bent(len(blocked), list(dict.fromkeys(scrub(f.path) for f in blocked)))
+            raw_scrubbed = words.tests_bent(len(blocked), list(dict.fromkeys(scrub(f.path) for f in blocked)), {f.kind for f in blocked})
     elif why == "request_open" and record is not None and record.request is not None and record.request.waits_for == "clash":
         raw_scrubbed = words.request_clashes(
             record.request.number,

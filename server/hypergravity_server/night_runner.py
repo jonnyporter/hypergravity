@@ -684,7 +684,7 @@ class NightRunner:
                 return _EvalDecision(
                     action="needs_you",
                     pending_kind="tests_bent",
-                    pending_text=words.tests_bent(len(blocked), paths),
+                    pending_text=words.tests_bent(len(blocked), paths, {f.kind for f in blocked}),
                 )
 
         if chosen:
@@ -801,7 +801,7 @@ class NightRunner:
                 return _EvalDecision(
                     action="needs_you",
                     pending_kind="tests_bent",
-                    pending_text=words.tests_bent(len(blocked), paths),
+                    pending_text=words.tests_bent(len(blocked), paths, {f.kind for f in blocked}),
                 )
 
         last_run = session.last_run

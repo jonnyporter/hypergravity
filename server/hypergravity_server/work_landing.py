@@ -801,7 +801,7 @@ class WorkLander:
         blocked = [finding for finding in report.findings if finding.clear]
         if blocked:
             paths = list(dict.fromkeys(without_secrets(finding.path) for finding in blocked))
-            raise GitProblem(without_secrets(words.tests_bent(len(blocked), paths)))
+            raise GitProblem(without_secrets(words.tests_bent(len(blocked), paths, {f.kind for f in blocked})))
 
     async def _run_branch_checks(
         self, source_tip: str, project: str, sandbox_policy: str

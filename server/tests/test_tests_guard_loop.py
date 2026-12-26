@@ -1199,3 +1199,17 @@ async def test_auto_fix_ignores_unrelated_error_and_stale_rollback(tmp_path: Pat
         assert record.fix_round == 0 and record.fix_tree is None
     finally:
         await keeper.close()
+
+
+@pytest.mark.parametrize(("kind", "fact"), [
+    ("check_weakened", "1 check weakened"),
+    ("test_skipped", "1 test skipped"),
+    ("test_removed", "1 test removed"),
+    ("check_removed", "1 check removed"),
+])
+def test_guard_headline_names_the_finding(kind: str, fact: str) -> None:
+    record = WorkRecord(
+        folder="/work/repo", root="/work/repo", facts=_facts(), guard_tree="tree-1",
+        guard_findings=[_finding(kind=kind), _finding(clear=False)],
+    )
+    assert work_of(_session(), record, Now()).line == f"Stopped: {fact} in auth.test.py"

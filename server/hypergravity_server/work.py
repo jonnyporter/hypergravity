@@ -991,7 +991,7 @@ def _tests_bent(record: WorkRecord, facts: dict[str, Any]) -> Work | None:
     return Work(
         state="needs_you",
         why="tests_bent",
-        line=words.tests_bent(len(blocked), paths),
+        line=words.tests_bent(len(blocked), paths, {f.kind for f in blocked}),
         next=_FIX_CHECKS,
         also=[_beside(_SHOW_CHANGES), _SHOW_CHECKS],
         **facts,
