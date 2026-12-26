@@ -208,6 +208,7 @@ async def test_a_second_session_waits_for_its_turn(make: Make) -> None:
     about = await models.about_loaded()
     assert about and (about["doing"], about["session_id"]) == ("writing", "first")
     assert about["unloads_at"] is None
+    assert about["memory_note"] == words.MEMORY_NOTE
     second = asyncio.create_task(ask(models))
     await asyncio.sleep(0.1)
     assert not second.done()
@@ -519,6 +520,42 @@ async def test_other_apps_get_the_memory_before_macos_runs_out(
     await models.unload_if_unused()
     # It was used a moment ago.
     assert await models.is_model_loaded("one")
+    models._loaded.used_at -= 61
+    await models.unload_if_unused()
+    assert models.went and models.went["line"] == words.UNLOADED_FOR_MEMORY
+
+
+async def test_an_answer_ends_when_the_model_does_not_stay_in_memory(
+    make: Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    models, share = make(), 0.0
+
+    def look(engine: llama.LlamaEngine) -> None:
+        engine.pushed_out = int(engine.found.size * share)
+
+    monkeypatch.setattr(llama.LlamaEngine, "look", look)
+    await models.load_model("one")
+    answer = asyncio.create_task(ask(models, "forever"))
+    while not models._loaded or models._loaded.doing != "writing":
+        await asyncio.sleep(0.01)
+    # Another app needs memory for a moment, and little of the model is read once more.
+    for share in (0.3, 0.3, 0.01, 0.3, 0.3):  # noqa: B007
+        await models.look_after_memory()
+    await asyncio.sleep(0.05)
+    assert not answer.done()
+    await models.look_after_memory()
+    with pytest.raises(EngineError, match="ran out of memory"):
+        await answer
+    assert models.went and models.went["line"] == words.OUT_OF_MEMORY
+    assert not await models.is_model_loaded("one")
+    # Nobody works with it, so nobody is told that an answer ended.
+    share = 0.0
+    await ask(models)
+    share = 0.3
+    for _ in range(service.TIMES_PUSHED_OUT + 1):
+        await models.look_after_memory()
+        await models.unload_if_unused()
+    assert await models.is_model_loaded("one") and models._loaded
     models._loaded.used_at -= 61
     await models.unload_if_unused()
     assert models.went and models.went["line"] == words.UNLOADED_FOR_MEMORY

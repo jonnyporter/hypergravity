@@ -6,9 +6,13 @@ PYTHONPATH=<engine>/lib/python3.13/site-packages python -m pytest tests/test_mlx
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import random
 import re
+import subprocess
+import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -157,6 +161,7 @@ def test_on_the_disk(tiny: Any, tmp_path: Path) -> None:
     again = tiny.fresh()
     notes, marks = again.read(file)
     assert notes["hello"] == "you" and [mark.length for mark in marks] == [300, 600]
+    assert [mark.back for mark in marks] == [first.back, state.mark().back] != [0, 0]
     other = words(50, seed=3)
     assert same(read(tiny, again, other), plain(tiny, [*tokens, *other])[-1])
     again.return_to(marks[0])
@@ -221,6 +226,32 @@ def written(machine: Any, tokens: list[int], *, guesser: Guesser, most: int = 15
     return new, writer
 
 
+def test_a_stop_while_the_next_token_is_on_its_way(tiny: Any) -> None:
+    tokens, state, new = words(200), tiny.fresh(), []
+    first = tiny.read(state, tokens, lambda done: None)
+    how = How(Guesser(Lookup(), Costs(), on=False), frozenset(), 50, lambda: len(new) >= 4)
+    for some in tiny.write(state, first, how).run():
+        new += some
+    assert len(new) == 4 and state.length == len(tokens) + 3
+    more = words(20, seed=9)
+    assert same(read(tiny, state, [new[-1], *more]), plain(tiny, [*tokens, *new, *more])[-1])
+
+
+def test_how_a_word_is_chosen() -> None:
+    from hypergravity_server.localmodels.mlx_worker.writing import Taste
+
+    logits = mx.random.normal((6, WORDS), key=mx.random.key(3)) * 2
+    assert Taste(0.8, top_p=0.0)(logits, 0).tolist() == mx.argmax(logits, axis=-1).tolist()
+    # A place has the same luck whether its row comes alone or with others.
+    for taste in (Taste(0.8, seed=5), Taste(1.0, 0.7, 20, seed=1 << 40)):
+        assert taste(logits, 7).tolist() == [taste(logits[row : row + 1], 7 + row).item() for row in range(6)]
+    # Each word comes as often as its chance says.
+    row = mx.array([[1.0, 0.0, 2.0, -1.0, 0.5, -30.0]])
+    many = mx.concatenate([Taste(0.7, seed=2)(mx.repeat(row, 1000, axis=0), 1000 * n) for n in range(20)])
+    found = [(many == word).mean().item() for word in range(6)]
+    assert max(abs(a - b) for a, b in zip(found, mx.softmax(row[0] / 0.7).tolist(), strict=True)) < 0.012
+
+
 def cheap() -> Costs:
     """Guesses cost nothing, so there are always some."""
     costs = Costs()
@@ -251,6 +282,38 @@ def test_guesses_change_nothing(tiny: Any, helped: Any, temperature: float) -> N
     assert with_text == alone and writer.guessed > 100
     with_helper, writer = written(helped, tokens, guesser=Guesser(Lookup(), cheap(), 7), **how)
     assert with_helper == alone
+
+
+def guesses_after(machine: Any, tokens: list[int], count: int) -> list[int]:
+    """What the helper says behind these when all but the last one were just read."""
+    state = machine.fresh()
+    machine.read(state, tokens[:-1], lambda done: None)
+    return machine.helper.guess(state, mx.array(tokens[-1:]), count).tolist()
+
+
+def test_a_mark_has_buffers_of_its_own() -> None:
+    """A part of an old one would keep all of that in memory."""
+    from hypergravity_server.localmodels.mlx_worker.state import _copy
+
+    whole = mx.random.normal((1, 1, 4000, 256))
+    mx.eval(whole)
+    part = _copy(whole[..., :10, :])
+    mx.eval(part)
+    before = mx.get_active_memory()
+    del whole
+    mx.synchronize()
+    time.sleep(0.05)
+    assert before - mx.get_active_memory() > 4000 * 256 * 4 * 0.9
+
+
+def test_the_helper_keeps_what_it_has_seen(helped: Any) -> None:
+    """Also when the answer ends while a token that nobody needs is on its way."""
+    tokens, state, new = words(90), helped.fresh(), []
+    first = helped.read(state, tokens, lambda done: None)
+    how = How(Guesser(Lookup(), Costs(), on=False), frozenset(), 50, lambda: len(new) >= 4)
+    for some in helped.write(state, first, how).run():
+        new += some
+    assert helped.helper.guess(state, mx.array(new[-1:]), 7).tolist() == guesses_after(helped, [*tokens, *new], 7)
 
 
 def test_it_ends_where_the_model_ends(tiny: Any) -> None:
@@ -324,7 +387,8 @@ def test_calls_are_never_broken(tiny: Any, helped: Any, begun: str) -> None:
 
     ends, most = frozenset([WORDS - 1]), 150
     names = set()
-    for seed in range(4):
+    # With the last two it happens to finish a call.
+    for seed in (0, 1, 5, 9):
         answers = []
         for machine, guess in ((tiny, False), (tiny, True), (helped, True)):
             guesser = Guesser(Lookup(), cheap(), machine.helper_most, on=guess)
@@ -370,3 +434,30 @@ def test_an_end_does_not_cut_a_call(tiny: Any) -> None:
                 finished += 1
                 assert tokens[-1] in ends and not rules.inside and set(calls[0][1]) >= {"colour", "often"}
     assert finished
+
+
+def test_it_starts_without_the_packages_that_the_app_leaves_out(tmp_path: Path) -> None:
+    """The app brings mlx-vlm along, but not all that mlx-vlm asks for at its front door."""
+    from tokenizers import Tokenizer
+    from tokenizers.models import WordLevel
+
+    without, model = tmp_path / "without", tmp_path / "model"
+    without.mkdir()
+    model.mkdir()
+    Tokenizer(WordLevel({"a": 0}, unk_token="a")).save(str(model / "tokenizer.json"))
+    for name in ("requests", "transformers", "huggingface_hub", "mlx_lm", "mlx_audio"):
+        (without / f"{name}.py").write_text("raise ImportError('not in the app')\n")
+    options = {
+        "packages": [str(without), str(Path(mx.__file__).parents[1])], "model": str(model),
+        "context": 4096, "helper": "", "marks": 2,
+    }
+    start = str(Path(machines.__file__).with_name("start.py"))
+    # It ends by itself when nobody holds its input open.
+    with subprocess.Popen(
+        [sys.executable, "-I", "-B", start, json.dumps(options)],
+        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+    ) as program:
+        assert program.stderr
+        told = program.stderr.read()
+    # It comes as far as looking for the weights, which are not there.
+    assert "in load_model" in told and "not in the app" not in told, told[-900:]

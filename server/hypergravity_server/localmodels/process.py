@@ -19,14 +19,15 @@ from collections import deque
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import suppress
 from dataclasses import dataclass
+from operator import gt
 from pathlib import Path
 from typing import Any
 
 from ..conversation import estimate
 from ..lmstudio import StreamEvent
-from . import sandbox, words
+from . import drives, sandbox, words
 from .find import Found
-from .mac import in_memory
+from .mac import look_at
 
 # A socket's whole path may have 103 characters.
 _LONGEST_FOLDER = 80
@@ -237,8 +238,12 @@ class Engine:
         self.context_length = context_length
         self.helper = helper
         self.child: Child | None = None
-        # How much of the files that it uses from where they are is in memory. See `look`.
+        # How much of the files that it uses from where they are is in memory, and how much of them was
+        # when it was looked the last time and is not any more. See `look`.
         self._from_files = 0
+        self.pushed_out = 0
+        self._seen: dict[str, tuple[int, bytes]] = {}
+        self._gave_up = ""
         # Everything that has to be the same for a file of `save` to be of use later. Noted now,
         # since the file of the model may be another one by the time something is saved.
         self.identity = self._describe()
@@ -332,9 +337,16 @@ class Engine:
     def look(self) -> None:
         """Finds out how much of these files is in memory. macOS does not count it as the program's
         own, and tells its size differently each time, depending on who has read the file."""
+        self.pushed_out = 0
         # A file that was moved away meanwhile stays in memory as long as the program uses it.
         with suppress(OSError):
-            self._from_files = sum(in_memory(Path(file)) for file in self._used_in_place())
+            seen = {file: drives.ask(file, look_at, Path(file)) for file in self._used_in_place()}
+            before, self._seen = self._seen, seen
+            self._from_files = sum(size * sum(now) // max(1, len(now)) for size, now in seen.values())
+            self.pushed_out = sum(
+                size * sum(map(gt, before[file][1], now)) // max(1, len(now))
+                for file, (size, now) in seen.items() if file in before
+            )
 
     def memory_bytes(self) -> int:
         """What the model takes now, all of it in memory. 0 when it is not running."""
@@ -351,6 +363,11 @@ class Engine:
         if self.child is not None:
             self.child.kill()
 
+    def give_up(self, why: str) -> None:
+        """The same, for a reason that a person is told."""
+        self._gave_up = why
+        self.cancel()
+
     async def _settle(self) -> None:
         """After its last word or a broken connection: waits a moment for its end, which tells the reason."""
         if self.child is not None:
@@ -358,6 +375,8 @@ class Engine:
                 await asyncio.wait_for(asyncio.shield(self.child.wait()), 2.0)
 
     def why_ended(self) -> EngineError:
+        if self._gave_up:
+            return EngineError(self._gave_up)
         out = self.child is not None and self.child.ran_out_of_memory()
         return EngineError(words.OUT_OF_MEMORY if out else words.ENGINE_STOPPED)
 

@@ -199,19 +199,18 @@ def _report() -> str:
         "    return lines", "", "",
         *source[355:],
     ]
-    return "\n".join(f"{number}: {line}" for number, line in enumerate(lines[:180], 1))
+    return "\n".join(["File: report.py (lines 1-180 of 180)", *lines[:180]])
 
 
 def outputs() -> list[str]:
     """What each of the first 11 steps gives back."""
     count = len(_TESTS.splitlines())
-    tests = "\n".join(f"{number}: {line}" for number, line in enumerate(_TESTS.splitlines(), 1))
     return [
         _LISTING,
-        f"File: graphlib.py (lines 1-250 of 250)\n{texts.numbered('graphlib.py')}",
-        f"File: tests/test_graphlib.py (lines 1-{count} of {count})\n{tests}",
+        texts.shown("graphlib.py"),
+        f"File: tests/test_graphlib.py (lines 1-{count} of {count})\n{_TESTS}",
         _FOUND, "Successfully edited graphlib.py", "Successfully wrote tests/test_levels.py", _FAILED,
-        f"File: report.py (lines 1-180 of 180)\n{_report()}",
+        _report(),
         "Successfully edited report.py", _PASSED, _DIFF,
     ]
 

@@ -6,6 +6,7 @@ import json
 import os
 import struct
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -351,6 +352,23 @@ def test_a_missing_drive_and_a_refused_folder_are_states(
     assert (drive / "models/me/x/away.gguf").exists()
 
 
+def test_a_part_of_a_larger_model_is_no_chat_model(tmp_path: Path) -> None:
+    music = tmp_path / "music/maker/song"
+    make_mlx(music / "lm")
+    make_mlx(tmp_path / "music/maker/chat")
+    lib = look(tmp_path)
+    lib.add_place(tmp_path / "music")
+    assert {Path(e.found.path).name for e in lib.look()} == {"lm", "chat"}
+    (music / "config.json").write_text('{"model": "song", "components": ["lm", "dit"]}')
+    lib._notes.known.clear()
+    assert {Path(e.found.path).name for e in lib.look()} == {"chat"}
+    assert [p.left_out for p in lib.places() if p.kind == "added"] == [1]
+    # Some makers have a description of their own, with the name of the part in it.
+    (music / "config.json").write_text('{"model": "song", "lm": {"made_by": "somebody"}}')
+    lib._notes.known.clear()
+    assert {Path(e.found.path).name for e in lib.look()} == {"chat"}
+
+
 def test_what_was_read_is_kept_until_the_file_changes(tmp_path: Path) -> None:
     file = make_gguf(lm(tmp_path) / "me/x/a-7B.gguf")
     places = find.known_places(tmp_path / "home", {})
@@ -410,7 +428,10 @@ def test_the_length_of_a_conversation_follows_the_free_memory() -> None:
     assert fit.longest(model, much) == 131072
     assert fit.longest(model, some) == 65536
     # Other apps have to give memory back, so it is no longer than what an agent needs.
-    assert fit.longest(model, little) == 32768 and fit.fits(model, 32768, little) == "tight"
+    given = fit.Room(limit=30 * GB, free=12 * GB, from_others=10 * GB)
+    assert fit.longest(model, given) == 32768 and fit.fits(model, 32768, given) == "tight"
+    # They can't give that much, or nobody knows. So it asks them for as little as possible.
+    assert fit.longest(model, replace(given, from_others=8 * GB)) == 8192 == fit.longest(model, little)
     assert fit.longest(model, fit.Room(limit=18 * GB, free=18 * GB)) == 0
     assert 160_000 < fit.most_possible(model, some) < 180_000
     model.context = 4096

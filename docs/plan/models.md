@@ -56,7 +56,7 @@ The helper starts one process for the model that is loaded and ends it when the 
 | `too_large` | Does not fit into this Mac, not even with a short conversation | nothing |
 | `downloading` | Being fetched, waiting or paused. `line` says which, `download_id` is for the buttons. Its `id` is not the name of a model yet | Pause or Resume, Cancel |
 | `incomplete` | Files are missing, a download was stopped | Download the rest, where the source is known |
-| `drive_missing` | It is on a drive that is not connected | nothing |
+| `drive_missing` | It is on a drive that is not connected, or that does not answer. `line` says which | nothing |
 | `no_access` | macOS does not let Hypergravity read the folder | Open the setting |
 | `unsupported` | No engine here can run it. `line` says why | nothing |
 
@@ -144,7 +144,8 @@ It goes on after a break, after the helper was away and after the Mac was off. T
 {
   "model_id": "qwen3.5-27b", "display_name": "Qwen3.5 27B", "engine": "mlx",
   "state": "loaded", "line": "Loaded",
-  "memory_bytes": 17850000000, "context_length": 65536, "context_used": 41200,
+  "memory_bytes": 17850000000, "memory_note": "Activity Monitor counts this full amount in Wired Memory. …",
+  "context_length": 65536, "context_used": 41200,
   "doing": null, "session_id": null,
   "read_per_second": 210.0, "write_per_second": 18.4,
   "unloads_at": "2026-12-25T18:12:00Z"
@@ -152,6 +153,8 @@ It goes on after a break, after the helper was away and after the Mac was off. T
 ```
 
 `state` is `loaded` or `loading`. While loading there is only `model_id`, `display_name`, `engine`, `state`, `progress` and `line`.
+
+`memory_note` says where a person finds the same number in the Activity Monitor. It belongs to the figure, as help when the pointer rests on it, or below it after a tap. LM Studio's models have none.
 
 `doing` is `reading`, `writing`, `preparing` (it reads the conversation in advance, so that the next message is answered sooner; a new message ends that at once) or null.
 
@@ -252,7 +255,10 @@ Every line is one JSON object. Orders have a number `id`, and each event carries
 - The weights are locked in memory while the model is loaded. macOS can't move them to the disk.
 - After `idle_minutes` without use the model is unloaded. What it had read is saved and read back with the next message. Measured with 9,200 tokens and a model of 16.5 GB: 5.3 seconds to the first word after a pause, loading included, instead of 50.
 - Saved is only what would take more than 12 seconds to read again, or 3 for the beginning that all sessions share, at most `keep_read_gb`, for 14 days, and never when less than 20 GB of the disk are free. All models together write at most 60 GB a day, which an SSD does not mind.
-- Before loading: weights, room for the conversation and working space against the limit of the graphics chip and what is free now. `tight` is allowed and said. `no` is not tried.
+- Before loading: weights, room for the conversation and working space against the limit of the graphics chip and what is free now. `no` is not tried. `tight` is allowed and said: other apps have to give memory back then, about half of what they use. The automatic length is one that they can make room for, or the shortest there is, and a helper model stays out.
+- When they can't give enough, macOS takes parts of the model's files out of memory and reads them from the drive again for every word. That is a hundred times slower, and slows down the whole Mac, while macOS still says that memory is free. So it is looked every 15 seconds whether parts of the model went out of memory. After three times in a row an answer ends with "The model ran out of memory", and a model that nobody uses is unloaded.
+- What a loaded model takes (`memory_bytes`) is counted, not estimated: the own memory of its program, and as much of the model's files as is in memory, those of the helper model included. That is what macOS keeps locked for it, within 0.4 GB, and it is the same whether the files were in memory before or not. Gemma 4 31B with weights of 18.7 GB: 22.3 GB after loading and 22.4 GB after an answer, while the locked memory of the Mac grew by 21.9 and 22.3 GB. An MLX model copies its weights, so all of it is the program's own: 8.2 GB, and 8.0 GB locked.
+- The Activity Monitor and `footprint` leave out files that are used where they are. For the same Gemma 4 they show 3.6 GB.
 - Models of the Inkling 2 family need working memory for each pair of words in llama.cpp, 9.8 GB for 65,536 tokens. They read 128 or 256 tokens at once instead of 512 where there is no room for that.
 
 ## Safety

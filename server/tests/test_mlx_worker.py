@@ -4,27 +4,22 @@ from __future__ import annotations
 
 import io
 import json
+import random
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from hypergravity_server.conversation import as_told, beginnings
-from hypergravity_server.localmodels.mlx_worker.drafts import (
-    NOTHING,
-    Costs,
-    Guesser,
-    Lookup,
-    without_numbers,
-)
+from hypergravity_server.localmodels.mlx_worker.drafts import NOTHING, Costs, Guesser, Lookup
 from hypergravity_server.localmodels.mlx_worker.kept import places
 from hypergravity_server.localmodels.mlx_worker.prompt import Piece, Refused, Template, common, fit, shared
 from hypergravity_server.localmodels.mlx_worker.wire import Wire
 from hypergravity_server.localmodels.mlx_worker.work import Known, Worker
 from hypergravity_server.models import Instructions
 from support.fake_mlx import Chat, Rule, Words
-
 
 TOOLS = [{
     "type": "function",
@@ -323,19 +318,54 @@ def test_the_helper_rests_where_it_is_of_no_use() -> None:
     for _ in range(100):
         plan = guesser.plan(100)
         guesser.learn(plan, 0, 0.06)
-    tried = sum(guesser.plan(100) is not NOTHING for _ in range(200))
+    tried = 0
+    for _ in range(200):
+        plan = guesser.plan(100)
+        guesser.learn(plan, 0, 0.06)
+        tried += plan is not NOTHING
     assert 0 < tried < 12
     # It is tried now and then, and comes back when it is right again.
-    for _ in range(2000):
+    for _ in range(80):
         plan = guesser.plan(100)
         guesser.learn(plan, plan.count, 0.06)
     assert guesser.plan(100).count > 4
 
 
-def test_line_numbers_go() -> None:
-    text = "\n".join(f"{n}: line {n}" for n in range(1, 9))
-    assert without_numbers(text) == "\n".join(f"line {n}" for n in range(1, 9))
-    assert without_numbers("no\nnumbers\nin\nthis\nfile\n") == ""
+def test_the_helper_waits_for_its_turn() -> None:
+    """The next token may be on its way already when the turn comes. Then the plan is made again after it."""
+    guesser = Guesser(Lookup(), Costs(), 15)
+    while (plan := guesser.plan(100)) is not NOTHING:
+        guesser.learn(plan, 0, 0.06)
+    while (plan := guesser.plan(100)) is NOTHING:
+        guesser.learn(plan, 0, 0.05)
+    assert guesser.plan(100) == plan and plan.source == "helper"
+    guesser.learn(plan, 0, 0.06)
+    assert guesser.plan(100) is NOTHING
+
+
+def test_a_slow_mac_is_no_reason_against_guesses() -> None:
+    """Hot, or busy with something else: one token takes longer too."""
+    for slower in (1.0, 2.5, 5.0):
+        guesser, costs = Guesser(Lookup(), Costs(), 15), Costs()
+        dice, made = random.Random(4), []
+        for _ in range(200):
+            plan = guesser.plan(100)
+            right = next((n for n in range(plan.count) if dice.random() > 0.85), plan.count)
+            guesser.learn(plan, right, slower * costs.of(plan.count + 1, plan.source == "helper"))
+            made.append(plan.count)
+        assert sum(count >= 5 for count in made) > 190
+
+
+@pytest.mark.parametrize("style", ["qwen", "json"])
+def test_a_file_is_found_as_it_looks_inside_a_call(style: str) -> None:
+    bench = Bench(lambda _: "All is well.\n</think>\n\nYes.<|im_end|>")
+    bench.worker._known = replace(bench.worker._known, style=style)
+    file = 'print("one")\nprint("two")\n'
+    bench.answer([SYSTEM, {"role": "user", "content": "Read it"}, {"role": "tool", "content": file}])
+    lookup, inside = bench.worker._kept.talks["one"].lookup, json.dumps(file)[1:-1] if style == "json" else file
+    words = bench.words.encode(inside)
+    lookup.begin(words[:6])
+    assert lookup.guess(4)[0] == words[6:10]
 
 
 def test_orders_and_stops() -> None:

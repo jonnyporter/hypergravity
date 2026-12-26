@@ -229,14 +229,14 @@ class State:
         for number, mark in enumerate(marks):
             for index, part in enumerate(mark.parts):
                 named |= {f"{number}.{index}.{n}": a for n, a in enumerate(part or ()) if a is not None}
-        lengths = ",".join(str(mark.length) for mark in marks)
-        mx.save_safetensors(str(file), named, {**notes, "marks": lengths, "spots": json.dumps(self.spots)})
+        places = json.dumps([(mark.length, mark.back) for mark in marks])
+        mx.save_safetensors(str(file), named, {**notes, "marks": places, "spots": json.dumps(self.spots)})
 
     def read(self, file: Path) -> tuple[dict[str, str], list[Mark]]:
         """Fills these empty caches from such a file. Gives back the notes and the marks."""
         named, notes = mx.load(str(file), return_metadata=True)
         caches = self._all()
-        marks = [Mark(int(length), [None] * len(caches)) for length in notes["marks"].split(",")]
+        marks = [Mark(length, [None] * len(caches), back) for length, back in json.loads(notes["marks"])]
         for index, cache in enumerate(caches):
             slots = len(cache.cache) if isinstance(cache, ArraysCache) else 2
             for number, mark in enumerate(marks):
@@ -252,15 +252,17 @@ class State:
 
 
 def _shorten(cache: Any, length: int) -> None:
+    """Back to so many tokens. The helper model may not have taken up all of them yet. Then there is nothing to do."""
     back = cache.offset - length
-    if isinstance(cache, Window) and (back < 0 or not cache.can_go_back(back)):
+    if back <= 0:
+        return
+    if isinstance(cache, Window) and not cache.can_go_back(back):
         cache.clear(length)
     else:
         cache.trim(back)
 
 
 def _copy(a: mx.array) -> mx.array:
-    """In a buffer of its own. A part of the old one would keep all of that in memory."""
-    room = mx.zeros(a.shape, a.dtype)
-    room[...] = a
-    return room
+    """In a buffer of its own. A part of the old one would keep all of that in memory, and MLX gives back
+    just that when all of a new array is set to it."""
+    return a + 0
