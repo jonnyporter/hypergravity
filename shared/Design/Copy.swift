@@ -5460,3 +5460,314 @@ struct ToolsWebEdit: Equatable, Sendable {
         )
     }
 }
+
+extension Copy {}
+
+// MARK: - Night shift and Week
+
+extension Copy {
+    enum Night {
+        private static func formatGB(_ value: Double, floor floorValue: Double? = nil) -> String {
+            let clamped = max(0, value)
+            let flooredTenths = floor((clamped + 1e-12) * 10.0) / 10.0
+            if clamped >= 99.95 {
+                if let floorValue, clamped < floorValue && flooredTenths < floorValue && clamped < 100.0 {
+                    return String(format: "%.1f", locale: CountWords.english, flooredTenths)
+                }
+                let flooredWhole = floor(clamped + 1e-12)
+                return flooredWhole.formatted(.number.precision(.fractionLength(0)).locale(CountWords.english))
+            }
+            return String(format: "%.1f", locale: CountWords.english, flooredTenths)
+        }
+
+        private static func formatFloorGB(_ value: Double) -> String {
+            let clamped = max(0, value)
+            if clamped >= 99.95 {
+                if abs(clamped - clamped.rounded()) < 1e-9 {
+                    return clamped.formatted(.number.precision(.fractionLength(0)).locale(CountWords.english))
+                }
+                return trimmedDecimal(clamped)
+            }
+            let oneDecimal = String(format: "%.1f", locale: CountWords.english, clamped)
+            if let parsed = Double(oneDecimal), abs(clamped - parsed) < 1e-9 {
+                return oneDecimal
+            }
+            return trimmedDecimal(clamped)
+        }
+
+        private static func trimmedDecimal(_ value: Double) -> String {
+            var text = String(format: "%.6f", locale: CountWords.english, value)
+            while text.hasSuffix("0") { text.removeLast() }
+            if text.hasSuffix(".") { text.removeLast() }
+            return text
+        }
+
+        // words: draft
+        static let title = "Night shift"
+        // words: draft
+        static let lastNight = "Last night"
+        // words: draft
+        static let queueForTonight = "Queue for tonight"
+        // words: draft
+        static let slashCommand = "/tonight"
+        // words: draft
+        static let addFromIssues = "Add from issues"
+        // words: draft
+        static let editMorningTime = "Edit morning time"
+        // words: draft
+        static let emptyQueue = "No tasks queued for tonight."
+        // words: draft
+        static let buildingPlan = "Building tonight’s plan"
+        // words: draft
+        static let planHeading = "Plan before starting"
+        // words: draft
+        static let notTouchedNote = "Will not touch: main merges, pushes, PR comments, .env, non-Git folders."
+        // words: draft
+        static let addedToTonight = "Added to tonight"
+        // words: draft
+        static let nonGitRefusal = "Night shift requires a Git project so each task runs in its own copy."
+        // words: draft
+        static let changeOnMac = "Change on your Mac."
+        // words: draft
+        static let olderHelper = "Update Hypergravity on your Mac to use Night shift and Week."
+        // words: draft
+        static let resumedAfterRestart = "Resumed after restart, kept saved changes in copy."
+        // words: draft
+        static let couldNotSave = "Couldn’t update Night shift. Your queue stayed unchanged."
+        // words: draft
+        static let morningTimeInvalid = "Choose a morning time between 4:00 AM and 11:00 AM."
+        // words: draft
+        static let diskFloorInvalid = "Choose a disk space floor between 1 GB and 100 GB."
+        // words: draft
+        static let planStale = "Tonight’s plan changed before starting. Review the updated plan."
+        // words: draft
+        static let fitsFree = "Fits, free"
+        // words: draft
+        static func fitsLeft(_ percent: Int) -> String { "Fits, \(CountWords.number(percent))% left" }
+        // words: draft
+        static let waitsLimitTight = "Waits, limit tight"
+        // words: draft
+        static let startNight = "Start night"
+        // words: draft
+        static let starting = "Starting"
+        // words: draft
+        static let pause = "Pause"
+        // words: draft
+        static let pausing = "Pausing"
+        // words: draft
+        static let resume = "Resume"
+        // words: draft
+        static let stop = "Stop"
+        // words: draft
+        static let stopping = "Stopping"
+        // words: draft
+        static let skip = "Skip"
+        // words: draft
+        static let save = "Save"
+        // words: draft
+        static let tryAgain = "Try again"
+        // words: draft
+        static let dismiss = "Dismiss"
+        // words: draft
+        static let openReport = "Open report"
+        // words: draft
+        static func reviewDecisions(_ count: Int) -> String {
+            count == 1 ? "Review 1 decision" : "Review \(CountWords.number(count)) decisions"
+        }
+        // words: draft
+        static func reviewShort(_ count: Int) -> String { "Review \(CountWords.number(count))" }
+        // words: draft
+        static func showAll(_ count: Int) -> String { "Show all \(CountWords.number(count))" }
+        // words: draft
+        static let showFewer = "Show fewer"
+        // words: draft
+        static func startConfirmTitle(_ count: Int) -> String {
+            "Start \(CountWords.number(count, "task", "tasks")) tonight?"
+        }
+        // words: draft
+        static let startConfirmNote = "Runs in separate copies. Never merges, pushes, or sends."
+        // words: draft
+        static func tonightSummary(tasks: Int, target: String?) -> String {
+            guard tasks > 0 else { return emptyQueue }
+            let countText = CountWords.number(tasks, "task", "tasks")
+            if let target, !target.isEmpty {
+                return "Tonight, \(countText) queued, morning target \(target)"
+            }
+            return "Tonight, \(countText) queued"
+        }
+        // words: draft
+        static func lastNightSummary(ready: Int, needsYou: Int, notDone: Int, usd: String? = nil) -> String {
+            var parts: [String] = []
+            if ready > 0 || (needsYou == 0 && notDone == 0) {
+                parts.append("\(CountWords.number(ready)) ready")
+            }
+            if needsYou > 0 {
+                parts.append("\(CountWords.number(needsYou)) \(needsYou == 1 ? "needs" : "need") you")
+            }
+            if notDone > 0 {
+                parts.append("\(CountWords.number(notDone)) not done")
+            }
+            if let usd, !usd.isEmpty {
+                parts.append(usd == "$0" ? "$0" : "about \(usd)")
+            }
+            return "Last night, " + parts.joined(separator: ", ")
+        }
+        // words: draft
+        static func homeUnreadStrip(ready: Int, needsYou: Int) -> String {
+            var parts: [String] = []
+            if ready > 0 { parts.append("\(CountWords.number(ready)) ready") }
+            if needsYou > 0 { parts.append("\(CountWords.number(needsYou)) \(needsYou == 1 ? "needs" : "need") you") }
+            parts.append(openReport)
+            return "Last night: " + parts.joined(separator: ", ")
+        }
+        // words: draft
+        static func reportCountsLine(ready: Int, needsYou: Int, notDone: Int) -> String {
+            var parts: [String] = []
+            if ready > 0 || (needsYou == 0 && notDone == 0) {
+                parts.append("\(CountWords.number(ready)) ready")
+            }
+            if needsYou > 0 {
+                parts.append("\(CountWords.number(needsYou)) \(needsYou == 1 ? "needs" : "need") you")
+            }
+            if notDone > 0 {
+                parts.append("\(CountWords.number(notDone)) not done")
+            }
+            return parts.joined(separator: ", ")
+        }
+        // words: draft
+        static let readyHeading = "Ready"
+        // words: draft
+        static let needsYouHeading = "Needs you"
+        // words: draft
+        static let notDoneHeading = "Not done"
+        // words: draft
+        static let costHeading = "What it cost"
+        // words: draft
+        static func localCost(tasks: Int) -> String {
+            "This Mac, \(CountWords.number(tasks, "task", "tasks")), $0"
+        }
+        // words: draft
+        static func agentCost(name: String, tasks: Int, usd: String) -> String {
+            "\(name), \(CountWords.number(tasks, "task", "tasks")), about \(usd) est."
+        }
+        // words: draft
+        static func totalTime(_ duration: String) -> String { "Total time \(duration)" }
+        // words: draft
+        static func asOf(_ time: String) -> String { "As of \(time)" }
+        // words: draft
+        static func stoppedAt(_ time: String) -> String { "Stopped at \(time)" }
+        // words: draft
+        static func pluggedInStoppedAt(_ time: String) -> String { "Plugged in, stopped at \(time)" }
+        // words: draft
+        static func diskLow(free: Double, floor: Double) -> String {
+            "Disk space fell to \(formatGB(free, floor: floor)) GB, floor is \(formatFloorGB(floor)) GB."
+        }
+        // words: draft
+        static func onBattery(percent: Int?) -> String {
+            guard let percent else { return "Mac unplugged, running on battery." }
+            return "Mac unplugged, battery at \(CountWords.number(percent))%."
+        }
+        // words: draft
+        static let tooWarm = "Mac too warm, waiting to cool down."
+        // words: draft
+        static let lowMemory = "Low memory, waiting before starting next task."
+    }
+
+    enum Week {
+        // words: draft
+        static let title = "Week"
+        // words: draft
+        static let empty = "No finished work in the last 7 days."
+        // words: draft
+        static let counting = "Counting this week"
+        // words: draft
+        static let inMainHeading = "In main"
+        // words: draft
+        static let waitingHeading = "Waiting"
+        // words: draft
+        static let caughtHeading = "Caught by checks"
+        // words: draft
+        static let reworkHeading = "Rework by agent"
+        // words: draft
+        static let spentHeading = "Spent"
+        // words: draft
+        static let alwaysHere = "Always here"
+        // words: draft
+        static let loadingSessions = "Loading sessions"
+        // words: draft
+        static let tryAgain = "Try again"
+        // words: draft
+        static let dismiss = "Dismiss"
+        // words: draft
+        static func showAll(_ count: Int) -> String { "Show all \(CountWords.number(count))" }
+        // words: draft
+        static let showFewer = "Show fewer"
+        // words: draft
+        static let olderHelper = "Update Hypergravity on your Mac to use Night shift and Week."
+        // words: draft
+        static func inMainLine(sessions: Int, lines: Int, branch: String = "main") -> String {
+            let sessionText = CountWords.number(sessions, "session", "sessions")
+            let base = "\(sessionText) reached \(branch)"
+            guard lines > 0 else { return base }
+            return "\(base), \(CountWords.lines(lines)) verified"
+        }
+        // words: draft
+        static func waitForYou(duration: String, command: String?, project: String?) -> String {
+            let cleanCommand = command?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleanProject = project?.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let cleanCommand, !cleanCommand.isEmpty else {
+                return "Sessions waited \(duration) for you."
+            }
+            let first = "Sessions waited \(duration) for you, mostly for `\(cleanCommand)`."
+            guard let cleanProject, !cleanProject.isEmpty else { return first }
+            return "\(first) Always allow it in \(cleanProject)?"
+        }
+        // words: draft
+        static func youWaited(duration: String, median: String?) -> String {
+            guard let median, !median.isEmpty else { return "You waited \(duration) for agents" }
+            return "You waited \(duration) for agents, \(median) median"
+        }
+        // words: draft
+        static func caughtLine(check: String, failures: Int, sessions: Int, removedTests: Int) -> String {
+            var parts: [String] = []
+            if failures > 0 {
+                let failText = CountWords.number(failures, "failure", "failures")
+                let sessionText = CountWords.number(sessions, "session", "sessions")
+                parts.append("\(check) caught \(failText) in \(sessionText)")
+            } else {
+                parts.append(check)
+            }
+            if removedTests > 0 {
+                parts.append("\(CountWords.number(removedTests, "removed test", "removed tests")) stopped")
+            }
+            return parts.joined(separator: ", ")
+        }
+        // words: draft
+        static func reworkLine(agent: String, inMain: Int, followUps: Int, undone: Int) -> String {
+            var parts = ["\(CountWords.number(inMain)) in main"]
+            if followUps > 0 {
+                let fixText = followUps == 1 ? "1 needed a follow-up fix" : "\(CountWords.number(followUps)) needed follow-up fixes"
+                parts.append(fixText)
+            }
+            if undone > 0 {
+                parts.append("\(CountWords.number(undone)) undone")
+            }
+            return "\(agent): " + parts.joined(separator: ", ")
+        }
+        // words: draft
+        static func spentLine(agent: String, read: String, cachePercent: Int?, usd: String?) -> String {
+            var parts = ["\(read) read"]
+            if let cachePercent, cachePercent > 0 {
+                parts.append("\(CountWords.number(cachePercent))% cached")
+            }
+            if let usd, !usd.isEmpty {
+                parts.append(usd == "$0" ? "$0" : "about \(usd)")
+            }
+            return "\(agent): " + parts.joined(separator: ", ")
+        }
+        // words: draft
+        static func localSpentLine(agent: String, read: String) -> String {
+            "\(agent): \(read) read, $0"
+        }
+    }
+}
