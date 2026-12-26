@@ -21,6 +21,7 @@ struct WorkScreen: View {
             page
         }
         .screen()
+        .environment(\.isMacInReach, chat.isInReach)
     }
 
     private var title: String {

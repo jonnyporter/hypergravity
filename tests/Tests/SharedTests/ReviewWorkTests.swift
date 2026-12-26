@@ -903,6 +903,132 @@ struct ReviewWorkTests {
         #expect(store.error(for: addedAnchor!) == nil)
         #expect(store.editing == otherAnchor)
     }
+
+    // MARK: - iPhone review and comment contracts
+
+    @Test func draftCommentsAndSingularCountsMatchContract() {
+        let draft = LineComment(id: "c1", path: "auth.test.ts", line: 42, side: .new, body: "Keep assertion")
+        let sent = LineComment(
+            id: "c2", path: "importer.py", line: 10, side: .new, body: "Old note", sentInMessageID: "m1"
+        )
+        let pending = [draft, sent].filter { $0.sentInMessageID == nil }
+        #expect(pending.map(\.id) == ["c1"])
+        #expect(Copy.Changes.commentCount(pending.count) == "1 line comment")
+        #expect(Copy.Changes.commentCount(2) == "2 line comments")
+        #expect(Copy.Agreed.decisionsCount(1) == "1 decision")
+        #expect(Copy.Agreed.decisionsCount(3) == "3 decisions")
+        #expect(Copy.Agreed.boundariesCount(1) == "1 boundary")
+        #expect(Copy.Agreed.boundariesCount(2) == "2 boundaries")
+        #expect(Copy.Review.readFirst(first: 40, total: 420) == "40 of 420 lines to read first")
+        #expect(Copy.Review.reviewWith("Claude Code") == "Review with Claude Code")
+        #expect(Copy.Review.reviewLocal == "Review locally")
+        #expect(Copy.Changes.takeBackAsk("auth.test.ts") == "Take back this part of auth.test.ts?")
+        #expect(Copy.Review.folded("moved") == Copy.Review.moved)
+        #expect(Copy.Review.fineWithReason(Copy.Review.moved) == "Fine, Moved code folded")
+    }
+
+    @Test func reviewOrderScalesToManyFilesAndKeepsBuckets() {
+        let files = (0..<200).map { ChangedFileItem(path: "file_\($0).swift", status: "M", isFine: $0 % 5 == 0) }
+        let findings = [GuardFinding(id: "g1", path: "file_195.swift", clear: true)]
+        let readFirst = ReadFirst(
+            total: 400,
+            places: [ReadFirst.Place(path: "file_101.swift", first: 1, last: 5)],
+            folded: [ReadFirst.Folded(path: "file_2.swift", lines: 10, why: "moved")],
+            touches: []
+        )
+        let sorted = ReviewOrder.sort(files, guardFindings: findings, readFirst: readFirst)
+        #expect(sorted.count == 200)
+        #expect(sorted.first?.path == "file_195.swift")
+        #expect(sorted[1].path == "file_101.swift")
+        #expect(sorted.last?.path == "file_2.swift")
+
+        let buckets = sorted.map { ReviewOrder.bucket(for: $0, guardFindings: findings, readFirst: readFirst) }
+        #expect(buckets == buckets.sorted())
+    }
+
+    @Test func readFirstTouchLabelsCoverContractKindsAndDeduplicate() {
+        let kinds = [
+            "auth", "money", "key", "database", "command", "address",
+            "package", "build", "agent", "deleted", "interface", "auth",
+        ]
+        let touches = kinds.enumerated().map { index, kind in
+            ReadFirst.Touch(kind: kind, path: "f\(index).swift", line: index + 1)
+        }
+        let readFirst = ReadFirst(total: 12, places: [], folded: [], touches: touches)
+        #expect(readFirst.touchLabels == [
+            Copy.Review.auth,
+            Copy.Review.money,
+            Copy.Review.key,
+            Copy.Review.database,
+            Copy.Review.command,
+            Copy.Review.network,
+            Copy.Review.packages,
+            Copy.Review.build,
+            Copy.Review.agent,
+            Copy.Review.deleted,
+            Copy.Review.interface,
+        ])
+    }
+
+    @Test func emptyContentHashBlocksPartUndo() {
+        let part = FilePart(id: "h1", header: "@@ -1,2 +1,2 @@", oldStart: 1, oldCount: 2, newStart: 1, newCount: 2)
+        let file = ChangedFileItem(path: "a.swift", status: "M", contentHash: "", parts: [part])
+        let target = PartActionTarget(file: file, part: part)
+        #expect(target != nil)
+        #expect(target?.canUndo == false)
+    }
+
+    @Test func draftStringsContainNoEmDashesOrExclamationMarks() {
+        let values = [
+            Copy.Changes.commentRemoved,
+            Copy.Changes.takeBackDone,
+            Copy.Changes.takeBackWorking,
+            Copy.Changes.takeBackFailed,
+            Copy.Changes.takeBackUndone,
+            Copy.Changes.undoingPart,
+            Copy.Changes.notFineChanged,
+            Copy.Changes.asOf("1:30 PM"),
+            Copy.Changes.connection,
+            Copy.Changes.tryAgain,
+            Copy.Changes.close,
+            Copy.Changes.done,
+            Copy.Changes.pendingCommentsHint,
+            Copy.Changes.closeFind,
+            Copy.Changes.dismiss,
+            Copy.Changes.takeBackDoneNote,
+            Copy.Changes.takeBackDoneNoteNoUndo,
+            Copy.Changes.takeBackUndoneNote,
+            Copy.Changes.sentCommentReadOnly,
+            Copy.Agreed.goalPlaceholder,
+            Copy.Agreed.decisionsPlaceholder,
+            Copy.Agreed.boundariesPlaceholder,
+            Copy.Agreed.checksPlaceholder,
+            Copy.Agreed.dismiss,
+            Copy.Agreed.loadLatest,
+            Copy.Agreed.opensDetails,
+            Copy.Review.readFirstLabel,
+            Copy.Review.readFirstHint("a.swift"),
+            Copy.Review.findPlaceholder,
+            Copy.Review.clear,
+            Copy.Review.showMore(5),
+            Copy.Review.reviewFailed,
+            Copy.Review.reviewCancelled,
+            Copy.Review.reviewSheetTitle("Codex"),
+            Copy.Review.reviewSheetLocalTitle,
+            Copy.Review.reviewSheetNote("Codex"),
+            Copy.Review.reviewSheetLocalNote,
+            Copy.Review.startReview,
+            Copy.Review.blockedBucket,
+            Copy.Review.flaggedBucket,
+            Copy.Review.otherBucket,
+            Copy.Review.fineBucket,
+            Copy.Review.noteOnLine(3),
+        ]
+        for value in values {
+            #expect(!value.contains("\u{2014}"))
+            #expect(!value.contains("!"))
+        }
+    }
 }
 
 @MainActor

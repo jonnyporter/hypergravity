@@ -762,6 +762,44 @@ enum Copy {
         static let commentSaving = "Saving"
         // words: draft
         static let commentEditHint = "Edits or removes comment"
+        // words: draft
+        static let commentRemoved = "Comment removed"
+        // words: draft
+        static let takeBackDone = "Part taken back"
+        // words: draft
+        static let takeBackWorking = "Taking back part"
+        // words: draft
+        static let takeBackFailed = "Couldn’t take back part"
+        // words: draft
+        static let takeBackUndone = "Part restored"
+        // words: draft
+        static let undoingPart = "Undoing"
+        // words: draft
+        static let notFineChanged = "File changed since it was marked fine."
+        // words: draft
+        static func asOf(_ time: String) -> String { "As of \(time)" }
+        // words: draft
+        static let connection = "Connection"
+        // words: draft
+        static let tryAgain = "Try again"
+        // words: draft
+        static let close = "Close"
+        // words: draft
+        static let done = "Done"
+        // words: draft
+        static let pendingCommentsHint = "Opens changes at the first commented line"
+        // words: draft
+        static let closeFind = "Close find"
+        // words: draft
+        static let dismiss = "Dismiss"
+        // words: draft
+        static let takeBackDoneNote = "Those uncommitted lines were removed. You can undo this right afterward."
+        // words: draft
+        static let takeBackDoneNoteNoUndo = "Those uncommitted lines were removed."
+        // words: draft
+        static let takeBackUndoneNote = "That part is back as it was."
+        // words: draft
+        static let sentCommentReadOnly = "Sent comments can’t be edited or removed."
     }
 
     // MARK: - Commit and pull request
@@ -2426,6 +2464,24 @@ enum Copy {
         static let cancel = "Cancel"
         // words: draft
         static let saving = "Saving"
+        // words: draft
+        static func decisionsCount(_ count: Int) -> String { CountWords.number(count, "decision", "decisions") }
+        // words: draft
+        static func boundariesCount(_ count: Int) -> String { CountWords.number(count, "boundary", "boundaries") }
+        // words: draft
+        static let goalPlaceholder = "What this work should accomplish"
+        // words: draft
+        static let decisionsPlaceholder = "One decision per line"
+        // words: draft
+        static let boundariesPlaceholder = "One boundary per line"
+        // words: draft
+        static let checksPlaceholder = "One check per line"
+        // words: draft
+        static let dismiss = "Dismiss"
+        // words: draft
+        static let loadLatest = "Load latest"
+        // words: draft
+        static let opensDetails = "Shows or hides agreed details"
     }
 
     enum Review {
@@ -2477,6 +2533,55 @@ enum Copy {
         static let rounds = "Automatic fix rounds"
         // words: draft
         static let roundsNote = "Sends failed checks back to the agent up to this many times."
+        // words: draft
+        static let readFirstLabel = "Read first"
+        // words: draft
+        static func readFirstHint(_ file: String) -> String { "Opens \(file)" }
+        // words: draft
+        static let findPlaceholder = "Find file or changed line"
+        // words: draft
+        static let clear = "Clear"
+        // words: draft
+        static func showMore(_ count: Int) -> String { "Show \(CountWords.number(count)) more" }
+        // words: draft
+        static let reviewFailed = "Review failed."
+        // words: draft
+        static let reviewCancelled = "Review stopped."
+        // words: draft
+        static func reviewSheetTitle(_ agent: String) -> String { "Review with \(agent)?" }
+        // words: draft
+        static let reviewSheetLocalTitle = "Review locally?"
+        // words: draft
+        static func reviewSheetNote(_ agent: String) -> String {
+            "Sends these changes to \(agent) in read-only mode to compare against the agreed goal."
+        }
+        // words: draft
+        static let reviewSheetLocalNote = "Uses the local model on your Mac in read-only mode. Nothing leaves your Mac."
+        // words: draft
+        static let startReview = "Review"
+        // words: draft
+        static func folded(_ why: String) -> String {
+            switch why {
+            case "moved": return moved
+            case "lock": return "Lock file folded"
+            case "generated": return "Generated file folded"
+            case "whitespace": return "Whitespace folded"
+            case "renamed": return "Renamed file folded"
+            default: return why
+            }
+        }
+        // words: draft
+        static let blockedBucket = "Blocked"
+        // words: draft
+        static let flaggedBucket = "Read first"
+        // words: draft
+        static let otherBucket = "Other files"
+        // words: draft
+        static let fineBucket = "Fine and folded"
+        // words: draft
+        static func fineWithReason(_ reason: String) -> String { "\(Copy.Changes.fine), \(reason)" }
+        // words: draft
+        static func noteOnLine(_ line: Int) -> String { "Line \(CountWords.number(line))" }
     }
 
     // MARK: - Merge queue, hooks, pull requests, issues, and line origin

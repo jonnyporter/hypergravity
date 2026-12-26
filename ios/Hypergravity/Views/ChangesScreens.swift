@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Everything in the folder that is not committed yet.
+/// Everything in the folder that is not committed yet, with read-first ordering, second-agent
+/// review, whitespace folding, find, line comments, server-hunk controls, and fine marks.
 struct ChangesScreen: View {
     @ObservedObject var chat: ChatModel
     @ObservedObject private var git: GitWork
@@ -8,84 +9,154 @@ struct ChangesScreen: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var navigator: Navigator
     @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var heightClass
+    @Environment(\.bottomSpace) private var bottomSpace
 
-    @State private var answer: WorkspaceChangesResponse?
     /// There is a message one can go back to.
     @State private var canRestore = false
-    @State private var problem: String?
     @State private var openPath: String?
+    @State private var openStartsExpanded = false
+    @State private var isFinding = false
+    @State private var findQuery = ""
+    @FocusState private var findFocused: Bool
+    @State private var expandedBuckets: Set<ReviewBucket> = []
+    @State private var showsAllReviewNotes = false
+    @State private var takingBack: TakeBackItem?
+    @State private var confirmingReview: ChatModel.ReviewTarget?
+    @State private var goesOn = false
+
+    private static let inlineLimit = 20
 
     init(chat: ChatModel) {
         self.chat = chat
         git = chat.git
     }
 
-    var body: some View {
-        VStack(spacing: 0) {
-            ScreenHead(title: chat.session.title, isQuiet: true)
-            ScreenPage {
-                VStack(alignment: .leading, spacing: 0) {
-                    heading
-                    if let answer {
-                        ForEach(Array(answer.files.enumerated()), id: \.element.id) { index, file in
-                            let isOpen = file.path == openPath
-                            FileRow(
-                                file: file, isOpen: isOpen,
-                                hasRule: index > 0 && answer.files[index - 1].path != openPath,
-                                onToggle: { openPath = isOpen ? nil : file.path },
-                                onShowFile: { navigator.open(.chatFile(chat, path: file.path)) }
-                            )
-                        }
-                        if answer.isGitRepo, canRestore {
-                            Button { navigator.open(.chatRestore(chat)) } label: {
-                                LinkRowLabel(
-                                    title: Copy.Restore.name, note: "Back to before an earlier message",
-                                    hasRule: !answer.files.isEmpty && answer.files.last?.path != openPath
-                                )
-                            }
-                            .buttonStyle(.row)
-                            .padding(.horizontal, Space.side)
-                            .accessibilityElement(children: .combine)
-                            .accessibilityAddTraits(.isButton)
-                        }
-                    }
-                }
-            } bottom: {
-                if let answer, answer.isGitRepo {
-                    if !answer.files.isEmpty {
-                        HStack(spacing: 12) {
-                            Button(ChoiceWords.askAgent) { navigator.ask(ChoiceWords.aboutChanges, in: chat) }
-                            .buttonStyle(.pill(.outlined))
-                            Button("Commit") { navigator.open(.chatCommit(chat)) }.buttonStyle(.pill())
-                        }
-                    } else if let state = git.state {
-                        next(state)
-                    }
-                }
-            }
-            .pullForNews { await load() }
-        }
-        .screen()
-        .task { if answer == nil { await load() } }
-        // Someone goes on working while this is open.
-        .onChange(of: chat.work?.changes) { _, _ in Task { await load() } }
+    private var answer: WorkspaceChangesResponse? { chat.changesResponse }
+    private var supportsStep3: Bool { chat.supportsStep3Changes }
+    private var currentReview: ChangeReview? { chat.currentReview }
+    private var isBottomInPage: Bool { typeSize.isAccessibilitySize || heightClass == .compact }
+
+    private var trimmedFind: String {
+        findQuery.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Everything is committed. What is left is on the next page, or there is nothing to press.
-    @ViewBuilder
-    private func next(_ state: GitState) -> some View {
-        let title: String? = switch state.next(hasChanges: false) {
-        case .push: "Push"
-        case .pullRequest: "Open pull request"
-        case let .bringBack(into: branch): "Merge into \(branch)"
-        case .branch, .commit, .nothing: nil
-        }
-        if let title {
-            Button(title) { navigator.open(.chatCommit(chat)) }.buttonStyle(.pill(.outlined))
-        } else if let made = state.pullRequest, let page = URL(string: made.url) {
-            Button("Pull request \(made.number)") { openURL(page) }.buttonStyle(.pill(.outlined))
+    private var orderedFiles: [ChangedFileItem] {
+        guard let answer else { return [] }
+        guard supportsStep3 else { return answer.files }
+        return ReviewOrder.sort(answer.files, guardFindings: answer.guardFindings, readFirst: answer.readFirst)
+    }
+
+    private var filteredFiles: [ChangedFileItem] {
+        let files = orderedFiles
+        guard isFinding, !trimmedFind.isEmpty, let answer else { return files }
+        return files.filter { file in
+            file.path.localizedCaseInsensitiveContains(trimmedFind)
+                || file.diff.localizedCaseInsensitiveContains(trimmedFind)
+                || answer.comments.contains { $0.path == file.path && $0.body.localizedCaseInsensitiveContains(trimmedFind) }
         }
     }
+
+    private var showsFindButton: Bool {
+        supportsStep3 && answer?.isGitRepo == true && answer?.files.isEmpty == false
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScreenHead(title: chat.session.title, isQuiet: true) {
+                if showsFindButton {
+                    Button(isFinding ? Copy.Changes.closeFind : Copy.Changes.find) {
+                        isFinding.toggle()
+                        if isFinding {
+                            findFocused = true
+                        } else {
+                            findQuery = ""
+                            findFocused = false
+                        }
+                    }
+                    .buttonStyle(.quiet(isFinding ? HG.accentText : HG.muted, .label, alignment: .trailing))
+                    .fixedSize()
+                }
+            }
+
+            ScrollViewReader { proxy in
+                VStack(spacing: 0) {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 0) {
+                            heading
+                            notices
+                            if isFinding, showsFindButton {
+                                findBar
+                            }
+                            if let answer {
+                                if supportsStep3, answer.isGitRepo, !answer.files.isEmpty {
+                                    reviewSummary(answer, proxy: proxy)
+                                }
+                                fileList(answer, proxy: proxy)
+                                if answer.isGitRepo, canRestore {
+                                    Button { navigator.open(.chatRestore(chat)) } label: {
+                                        LinkRowLabel(
+                                            title: Copy.Restore.name, note: "Back to before an earlier message",
+                                            hasRule: !filteredFiles.isEmpty && filteredFiles.last?.path != openPath
+                                        )
+                                    }
+                                    .buttonStyle(.row)
+                                    .padding(.horizontal, Space.side)
+                                    .accessibilityElement(children: .combine)
+                                    .accessibilityAddTraits(.isButton)
+                                }
+                            }
+                            if isBottomInPage {
+                                bottomActions
+                                    .padding(.horizontal, Space.side)
+                                    .padding(.top, 24)
+                            }
+                        }
+                        .frame(maxWidth: ScreenWidth.column, alignment: .leading)
+                        .frame(maxWidth: .infinity)
+                        .padding(.bottom, 24)
+                        .goesOnBelow($goesOn, room: 24)
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .scrollDismissesKeyboard(.interactively)
+                    .pullForNews { await load() }
+
+                    if !isBottomInPage {
+                        bottomActions
+                            .padding(.horizontal, Space.side)
+                            .padding(.top, 10)
+                            .padding(.bottom, bottomSpace)
+                            .frame(maxWidth: ScreenWidth.column)
+                            .frame(maxWidth: .infinity)
+                            .ruledOff(goesOn)
+                    }
+                }
+                .onAppear {
+                    applyFocus(proxy: proxy)
+                }
+                .onChange(of: chat.changesUpdatedAt) { _, _ in
+                    applyFocus(proxy: proxy)
+                }
+            }
+        }
+        .screen()
+        .environment(\.isMacInReach, chat.isInReach)
+        .task {
+            async let loading: () = load()
+            async let agents: () = appState.lookForAgents()
+            _ = await (loading, agents)
+        }
+        .onChange(of: chat.work?.changes) { _, _ in Task { await load() } }
+        .sheet(item: $takingBack) { item in
+            TakeBackPartSheet(chat: chat, item: item)
+        }
+        .sheet(item: $confirmingReview) { target in
+            ReviewConfirmSheet(chat: chat, target: target)
+        }
+    }
+
+    // MARK: - Heading and notices
 
     private var heading: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -95,15 +166,25 @@ struct ChangesScreen: View {
                 .accessibilityAddTraits(.isHeader)
             Group {
                 if let note { note }
-                if let left = chat.work?.changes?.leftOut, left.files > 0 { Text(Copy.Changes.leftOut(left.files, left.places ?? [])) }
+                if let left = chat.work?.changes?.leftOut, left.files > 0 {
+                    Text(Copy.Changes.leftOut(left.files, left.places ?? []))
+                }
             }
             .type(.small)
             .foregroundStyle(HG.muted)
-            if let problem {
+            if !chat.isInReach, answer != nil {
+                offlineRow
+            } else if let problem = chat.changesProblem {
                 ProblemText(problem)
-                Button("Try again") { Task { await load() } }
-                    .buttonStyle(.pill(.outlined, height: 48))
-                    .padding(.top, 8)
+                ButtonPair {
+                    Button(Copy.Changes.tryAgain) { Task { await load() } }
+                        .buttonStyle(.pill(.outlined, height: 48))
+                    if !chat.isInReach {
+                        Button(Copy.Changes.connection) { navigator.open(.connection) }
+                            .buttonStyle(.pill(.outlined, height: 48))
+                    }
+                }
+                .padding(.top, 8)
             }
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -113,8 +194,498 @@ struct ChangesScreen: View {
         .padding(.bottom, 16)
     }
 
+    private var offlineRow: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let updatedAt = chat.changesUpdatedAt {
+                Text(Copy.Changes.asOf(updatedAt.formatted(date: .omitted, time: .shortened)))
+                    .type(Sized.note)
+                    .foregroundStyle(HG.muted)
+            }
+            Flow(spacing: 16, lineSpacing: 4) {
+                Button(Copy.Changes.tryAgain) {
+                    chat.socket.reconnectNow()
+                    Task { await load() }
+                }
+                    .plainButton(HG.accentText)
+                Button(Copy.Changes.connection) { navigator.open(.connection) }
+                    .plainButton()
+            }
+        }
+        .padding(.top, 4)
+    }
+
+    @ViewBuilder
+    private var notices: some View {
+        if let problem = chat.changesActionProblem {
+            NoticeLine(text: problem, isProblem: true) { chat.changesActionProblem = nil }
+                .padding(.horizontal, Space.side)
+                .padding(.bottom, 8)
+        }
+        if chat.removedComment != nil {
+            let layout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                : AnyLayout(HStackLayout(spacing: 12))
+            layout {
+                Text(Copy.Changes.commentRemoved)
+                    .type(Sized.note)
+                    .foregroundStyle(HG.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Flow(spacing: 14, lineSpacing: 4) {
+                    Button(Copy.Changes.undoPart) {
+                        Task { await chat.restoreRemovedComment() }
+                    }
+                    .plainButton(HG.accentText, isStrong: true)
+                    .disabled(!chat.isInReach || chat.isRestoringComment)
+                    Button(Copy.Changes.dismiss) { chat.dismissRemovedComment() }
+                        .plainButton()
+                        .disabled(chat.isRestoringComment)
+                }
+                .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: true)
+            }
+            .padding(.horizontal, Space.side)
+            .padding(.bottom, 8)
+            .accessibilityElement(children: .contain)
+        }
+    }
+
+    private var findBar: some View {
+        HStack(spacing: 8) {
+            TextField(
+                "", text: $findQuery,
+                prompt: Text(Copy.Review.findPlaceholder).foregroundStyle(HG.dim)
+            )
+            .textFieldStyle(.plain)
+            .type(.body)
+            .foregroundStyle(HG.ink)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .submitLabel(.search)
+            .focused($findFocused)
+            .accessibilityLabel(Copy.Changes.find)
+            if !findQuery.isEmpty {
+                Button(Copy.Review.clear) {
+                    findQuery = ""
+                    findFocused = true
+                }
+                .buttonStyle(.quiet(HG.muted, .label))
+                .fixedSize()
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 44)
+        .background { RoundedRectangle(cornerRadius: 12).fill(HG.raised) }
+        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(findFocused ? HG.accent : HG.rule, lineWidth: 1).allowsHitTesting(false) }
+        .padding(.horizontal, Space.side)
+        .padding(.bottom, 12)
+    }
+
+    // MARK: - Read first and second-agent review
+
+    private func reviewSummary(_ answer: WorkspaceChangesResponse, proxy: ScrollViewProxy) -> some View {
+        let actionLayout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(Flow(spacing: 16, lineSpacing: 4))
+        return VStack(alignment: .leading, spacing: 10) {
+            if let readFirst = answer.readFirst {
+                let firstCount = readFirstLineCount(readFirst)
+                if firstCount > 0, readFirst.total > 0 {
+                    let line = Copy.Review.readFirst(first: firstCount, total: readFirst.total)
+                    if let firstPlace = readFirst.places.first,
+                       answer.files.contains(where: { $0.path == firstPlace.path }) {
+                        Button {
+                            openFile(firstPlace.path, expanded: true, proxy: proxy)
+                        } label: {
+                            Text(line)
+                                .type(Sized.note)
+                                .foregroundStyle(HG.muted)
+                                .multilineTextAlignment(.leading)
+                                .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                        }
+                        .buttonStyle(.row)
+                        .accessibilityHint(Copy.Review.readFirstHint(firstPlace.path))
+                    } else {
+                        Text(line)
+                            .type(Sized.note)
+                            .foregroundStyle(HG.muted)
+                    }
+                }
+                let touches = readFirst.touchLabels
+                if !touches.isEmpty {
+                    Text(touches.joined(separator: ", "))
+                        .type(Sized.note)
+                        .foregroundStyle(HG.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            actionLayout {
+                reviewActionButton(answer)
+                Button(chat.ignoreSpace ? Copy.Changes.showSpaces : Copy.Changes.hideSpaces) {
+                    Task { await chat.setIgnoreSpace(!chat.ignoreSpace) }
+                }
+                .plainButton()
+                .disabled(!chat.isInReach || chat.isReloadingSpaces)
+            }
+
+            if let problem = chat.reviewProblem {
+                WorkProblem(text: problem)
+            }
+
+            if let review = currentReview {
+                reviewNote(review, tree: answer.tree, proxy: proxy)
+            }
+        }
+        .padding(.horizontal, Space.side)
+        .padding(.bottom, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .bottom) { Rule() }
+    }
+
+    @ViewBuilder
+    private func reviewActionButton(_ answer: WorkspaceChangesResponse) -> some View {
+        let review = currentReview
+        if review?.state == .running {
+            let layout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                : AnyLayout(HStackLayout(alignment: .center, spacing: 8))
+            layout {
+                HStack(spacing: 8) {
+                    StatusMark(kind: .working, size: 12)
+                    Text(Copy.Review.reviewing)
+                        .type(Sized.note)
+                        .foregroundStyle(HG.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Button(Copy.Review.stop) {
+                    Task { await chat.cancelReview() }
+                }
+                .plainButton(HG.bad)
+                .disabled(!chat.isInReach || chat.isReviewBusy)
+            }
+        } else if let target = chat.reviewTarget {
+            let isStale = review?.isOutOfDate(for: answer.tree) == true
+            Button(isStale ? Copy.Review.reviewAgain : target.buttonTitle) {
+                confirmingReview = target
+            }
+            .plainButton(HG.accentText)
+            .disabled(!chat.isInReach || chat.isReviewBusy)
+        } else {
+            Text(Copy.Review.noAgent)
+                .type(Sized.note)
+                .foregroundStyle(HG.dim)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder
+    private func reviewNote(_ review: ChangeReview, tree: String?, proxy: ScrollViewProxy) -> some View {
+        let isStale = review.isOutOfDate(for: tree)
+        switch review.state {
+        case .idle, .running:
+            EmptyView()
+        case .failed:
+            Text(review.summary.isEmpty ? Copy.Review.reviewFailed : review.summary)
+                .type(Sized.note)
+                .foregroundStyle(HG.bad)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 4)
+                .overlay(alignment: .top) { Rule() }
+        case .cancelled:
+            Text(Copy.Review.reviewCancelled)
+                .type(Sized.note)
+                .foregroundStyle(HG.muted)
+                .padding(.top, 4)
+                .overlay(alignment: .top) { Rule() }
+        case .done:
+            if !review.summary.isEmpty || !review.notes.isEmpty {
+                let shownNotes = showsAllReviewNotes ? review.notes : Array(review.notes.prefix(Self.inlineLimit))
+                let hiddenNotes = max(0, review.notes.count - shownNotes.count)
+                VStack(alignment: .leading, spacing: 6) {
+                    if isStale {
+                        Text(Copy.Review.stale)
+                            .type(Sized.note)
+                            .foregroundStyle(HG.muted)
+                    }
+                    if !review.summary.isEmpty {
+                        Text(verbatim: review.summary)
+                            .type(Sized.note)
+                            .foregroundStyle(HG.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    ForEach(shownNotes) { note in
+                        Button {
+                            if chat.changesResponse?.files.contains(where: { $0.path == note.path }) == true {
+                                openFile(note.path, expanded: true, proxy: proxy)
+                            }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(verbatim: note.line.map { "\(note.path):\($0)" } ?? note.path)
+                                    .type(.monoSmall)
+                                    .foregroundStyle(HG.muted)
+                                    .lineLimit(1)
+                                    .truncationMode(.head)
+                                Text(verbatim: note.text)
+                                    .type(Sized.note)
+                                    .foregroundStyle(HG.ink)
+                                    .multilineTextAlignment(.leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        }
+                        .buttonStyle(.row)
+                    }
+                    if hiddenNotes > 0 {
+                        Button(Copy.Review.showMore(hiddenNotes)) { showsAllReviewNotes = true }
+                            .plainButton()
+                    }
+                }
+                .padding(.top, 10)
+                .opacity(isStale ? 0.6 : 1)
+                .overlay(alignment: .top) { Rule() }
+            }
+        }
+    }
+
+    // MARK: - File list
+
+    @ViewBuilder
+    private func fileList(_ answer: WorkspaceChangesResponse, proxy: ScrollViewProxy) -> some View {
+        let files = filteredFiles
+        if isFinding, !trimmedFind.isEmpty, files.isEmpty {
+            Text(Copy.Changes.noMatches)
+                .type(.small)
+                .foregroundStyle(HG.muted)
+                .padding(.horizontal, Space.side)
+                .padding(.vertical, 16)
+        } else if supportsStep3 {
+            let grouped = bucketedFiles(files, answer: answer)
+            ForEach(grouped, id: \.bucket) { group in
+                if grouped.count > 1 || group.bucket != .other {
+                    SectionLabel(bucketTitle(group.bucket))
+                        .padding(.horizontal, Space.side)
+                        .padding(.top, group.bucket == grouped.first?.bucket ? 14 : 20)
+                        .padding(.bottom, 4)
+                }
+                let isExpanded = expandedBuckets.contains(group.bucket)
+                let visible = isExpanded ? group.files : Array(group.files.prefix(Self.inlineLimit))
+                let hidden = max(0, group.files.count - visible.count)
+                ForEach(Array(visible.enumerated()), id: \.element.id) { index, file in
+                    fileRow(
+                        file,
+                        answer: answer,
+                        hasRule: index > 0 && visible[index - 1].path != openPath,
+                        proxy: proxy
+                    )
+                }
+                if hidden > 0 {
+                    Button(Copy.Review.showMore(hidden)) { expandedBuckets.insert(group.bucket) }
+                        .plainButton()
+                        .padding(.horizontal, Space.side)
+                }
+            }
+        } else {
+            ForEach(Array(files.enumerated()), id: \.element.id) { index, file in
+                fileRow(
+                    file,
+                    answer: answer,
+                    hasRule: index > 0 && files[index - 1].path != openPath,
+                    proxy: proxy
+                )
+            }
+        }
+    }
+
+    private func fileRow(_ file: ChangedFileItem, answer: WorkspaceChangesResponse, hasRule: Bool, proxy: ScrollViewProxy) -> some View {
+        let isOpen = file.path == openPath
+        let fileComments = answer.comments.filter { $0.path == file.path }
+        let fileFindings = answer.guardFindings.filter { $0.path == file.path }
+        let fileNotes = (currentReview?.notes ?? []).filter { $0.path == file.path }
+        let isReviewStale = currentReview?.isOutOfDate(for: answer.tree) == true
+        let reason = rowReason(for: file, answer: answer, findings: fileFindings)
+
+        return FileRow(
+            file: file,
+            isOpen: isOpen,
+            hasRule: hasRule,
+            reasonText: reason.text,
+            reasonIsBad: reason.isBad,
+            supportsStep3: supportsStep3,
+            startsExpanded: isOpen && openStartsExpanded,
+            isInReach: chat.isInReach,
+            inFlightPartIDs: chat.inFlightPartIDs,
+            isFineBusy: chat.inFlightFinePaths.contains(file.path),
+            comments: fileComments,
+            guardFindings: fileFindings,
+            reviewNotes: fileNotes,
+            isReviewStale: isReviewStale,
+            onToggle: {
+                openStartsExpanded = false
+                openPath = isOpen ? nil : file.path
+            },
+            onShowFile: { navigator.open(.chatFile(chat, path: file.path)) },
+            onTakeBackPart: { target in
+                takingBack = TakeBackItem(
+                    target: target,
+                    fileName: file.fileName,
+                    header: file.parts.first(where: { $0.id == target.partID })?.header ?? ""
+                )
+            },
+            onSetPartIncluded: { target, included in
+                Task { await chat.setPartIncluded(target, included: included) }
+            },
+            onCreateComment: { anchor, body in
+                await chat.createComment(anchor, body: body)
+            },
+            onUpdateComment: { comment, body in
+                await chat.updateComment(comment, body: body)
+            },
+            onDeleteComment: { comment in
+                await chat.deleteComment(comment)
+            },
+            onToggleFine: {
+                let targetFine = file.isFine != true
+                Task {
+                    let ok = await chat.setFileFine(file, fine: targetFine)
+                    if ok, targetFine, openPath == file.path {
+                        openPath = nil
+                        openStartsExpanded = false
+                    }
+                }
+            }
+        )
+        .id(file.path)
+    }
+
+    private func bucketedFiles(_ files: [ChangedFileItem], answer: WorkspaceChangesResponse) -> [(bucket: ReviewBucket, files: [ChangedFileItem])] {
+        let grouped = Dictionary(grouping: files) { file in
+            ReviewOrder.bucket(for: file, guardFindings: answer.guardFindings, readFirst: answer.readFirst)
+        }
+        return [ReviewBucket.blocked, .flagged, .other, .fine, .folded].compactMap { bucket in
+            guard let items = grouped[bucket], !items.isEmpty else { return nil }
+            return (bucket, items)
+        }
+    }
+
+    private func bucketTitle(_ bucket: ReviewBucket) -> String {
+        switch bucket {
+        case .blocked: return Copy.Review.blockedBucket
+        case .flagged: return Copy.Review.flaggedBucket
+        case .other: return Copy.Review.otherBucket
+        case .fine, .folded: return Copy.Review.fineBucket
+        }
+    }
+
+    private func rowReason(for file: ChangedFileItem, answer: WorkspaceChangesResponse, findings: [GuardFinding]) -> (text: String?, isBad: Bool) {
+        let clearCount = findings.filter(\.clear).count
+        if clearCount > 0 {
+            return (Copy.Checks.blocked(clearCount), true)
+        }
+        let foldedWhy = answer.readFirst?.folded.first(where: { $0.path == file.path }).map { Copy.Review.folded($0.why) }
+        if file.isFine == true {
+            if let foldedWhy { return (Copy.Review.fineWithReason(foldedWhy), false) }
+            return (Copy.Changes.fine, false)
+        }
+        if let readFirst = answer.readFirst {
+            let touchLabels = readFirst.touches.filter { $0.path == file.path }.map(\.label)
+            if !touchLabels.isEmpty {
+                var seen: Set<String> = []
+                let unique = touchLabels.filter { seen.insert($0).inserted }
+                return (unique.joined(separator: ", "), false)
+            }
+            if let place = readFirst.places.first(where: { $0.path == file.path }), !place.reason.isEmpty {
+                return (place.reason, false)
+            }
+            if let foldedWhy {
+                return (foldedWhy, false)
+            }
+        }
+        return (nil, false)
+    }
+
+    private func readFirstLineCount(_ readFirst: ReadFirst) -> Int {
+        struct Key: Hashable {
+            let path: String
+            let side: String
+        }
+        var byPlace: [Key: [ClosedRange<Int>]] = [:]
+        for place in readFirst.places {
+            let low = min(place.first, place.last)
+            let high = max(place.first, place.last)
+            byPlace[Key(path: place.path, side: place.side), default: []].append(low...high)
+        }
+        var sum = 0
+        for ranges in byPlace.values {
+            let sorted = ranges.sorted { ($0.lowerBound, $0.upperBound) < ($1.lowerBound, $1.upperBound) }
+            guard var current = sorted.first else { continue }
+            for next in sorted.dropFirst() {
+                if next.lowerBound <= current.upperBound + 1 {
+                    current = current.lowerBound...max(current.upperBound, next.upperBound)
+                } else {
+                    sum += current.upperBound - current.lowerBound + 1
+                    current = next
+                }
+            }
+            sum += current.upperBound - current.lowerBound + 1
+        }
+        return readFirst.total > 0 ? min(sum, readFirst.total) : sum
+    }
+
+    // MARK: - Bottom actions
+
+    @ViewBuilder
+    private var bottomActions: some View {
+        if let answer, answer.isGitRepo {
+            if !answer.files.isEmpty {
+                if chat.work?.reason == .testsBent, let fix = chat.work?.offers(.fixChecks) {
+                    VStack(spacing: 10) {
+                        Button(fix.title) { navigator.take(fix, in: chat) }
+                            .buttonStyle(.pill(.filled))
+                            .disabled(!chat.isInReach || chat.running != nil)
+                        ButtonPair(spacing: 12) {
+                            Button(ChoiceWords.askAgent) { navigator.ask(ChoiceWords.aboutChanges, in: chat) }
+                                .buttonStyle(.pill(.outlined))
+                            Button("Commit") { navigator.open(.chatCommit(chat)) }
+                                .buttonStyle(.pill(.outlined))
+                                .disabled(!chat.isInReach)
+                        }
+                    }
+                } else {
+                    ButtonPair(spacing: 12) {
+                        Button(ChoiceWords.askAgent) { navigator.ask(ChoiceWords.aboutChanges, in: chat) }
+                            .buttonStyle(.pill(.outlined))
+                        Button("Commit") { navigator.open(.chatCommit(chat)) }
+                            .buttonStyle(.pill())
+                            .disabled(!chat.isInReach)
+                    }
+                }
+            } else if let state = git.state {
+                next(state)
+            }
+        }
+    }
+
+    /// Everything is committed. What is left is on the next page, or there is nothing to press.
+    @ViewBuilder
+    private func next(_ state: GitState) -> some View {
+        let action: (title: String, isMerge: Bool)? = {
+            switch state.next(hasChanges: false) {
+            case .push: return ("Push", false)
+            case .pullRequest: return ("Open pull request", false)
+            case let .bringBack(into: branch): return ("Merge into \(branch)", true)
+            case .branch, .commit, .nothing: return nil
+            }
+        }()
+        if let action {
+            Button(action.title) { navigator.open(.chatCommit(chat)) }
+                .buttonStyle(.pill(.outlined))
+                .disabled(action.isMerge && !chat.isInReach)
+        } else if let made = state.pullRequest, let page = URL(string: made.url) {
+            Button("Pull request \(made.number)") { openURL(page) }.buttonStyle(.pill(.outlined))
+        }
+    }
+
     private var title: String {
-        guard let answer else { return problem == nil ? "Loading changes" : "Couldn’t load changes" }
+        guard let answer else { return chat.changesProblem == nil ? Copy.Changes.checking : "Couldn’t load changes" }
         if !answer.isGitRepo { return "No Git here" }
         if answer.files.isEmpty { return "No changes" }
         return "\(CountWords.files(answer.files.count)) changed"
@@ -137,41 +708,104 @@ struct ChangesScreen: View {
     }
 
     private func load() async {
-        problem = nil
-        do {
-            let fresh = try await chat.client.fetchSessionChanges(sessionID: chat.session.id)
-            answer = fresh
-            canRestore = !RestoreWork.messages(chat.socket.messages).isEmpty
-            if openPath == nil || !fresh.files.contains(where: { $0.path == openPath }) { openPath = fresh.files.first?.path }
-        } catch {
-            problem = appState.message(for: error)
-            return
+        let loaded = await chat.refreshChanges(silent: false)
+        canRestore = !RestoreWork.messages(chat.socket.messages).isEmpty
+        if let answer = chat.changesResponse {
+            if loaded {
+                chat.clearChangesFocusIfMissing(in: answer.files)
+            }
+            if answer.files.isEmpty {
+                isFinding = false
+                findQuery = ""
+                findFocused = false
+            }
+            if openPath == nil || !answer.files.contains(where: { $0.path == openPath }) {
+                openPath = orderedFiles.first?.path
+                openStartsExpanded = false
+            }
+            if answer.isGitRepo, answer.files.isEmpty { await git.look() }
         }
-        // Only then a button depends on it.
-        if answer?.isGitRepo == true, answer?.files.isEmpty == true { await git.look() }
+    }
+
+    private func applyFocus(proxy: ScrollViewProxy) {
+        guard let answer = chat.changesResponse,
+              let focus = chat.consumeChangesFocus(ifPresentIn: answer.files) else { return }
+        openFile(focus.path, expanded: focus.line != nil, proxy: proxy)
+    }
+
+    private func openFile(_ path: String, expanded: Bool, proxy: ScrollViewProxy) {
+        var needsLayout = false
+        if isFinding, !trimmedFind.isEmpty, !filteredFiles.contains(where: { $0.path == path }) {
+            isFinding = false
+            findQuery = ""
+            findFocused = false
+            needsLayout = true
+        }
+        if supportsStep3, let answer, let file = answer.files.first(where: { $0.path == path }) {
+            let bucket = ReviewOrder.bucket(for: file, guardFindings: answer.guardFindings, readFirst: answer.readFirst)
+            let bucketFiles = orderedFiles.filter {
+                ReviewOrder.bucket(for: $0, guardFindings: answer.guardFindings, readFirst: answer.readFirst) == bucket
+            }
+            if let index = bucketFiles.firstIndex(where: { $0.path == path }), index >= Self.inlineLimit,
+               expandedBuckets.insert(bucket).inserted {
+                needsLayout = true
+            }
+        }
+        openPath = path
+        openStartsExpanded = expanded
+        if needsLayout {
+            Task { @MainActor in
+                await Task.yield()
+                withAnimation { proxy.scrollTo(path, anchor: .top) }
+            }
+        } else {
+            withAnimation { proxy.scrollTo(path, anchor: .top) }
+        }
     }
 }
+
+// MARK: - File row and open file
 
 private struct FileRow: View {
     let file: ChangedFileItem
     let isOpen: Bool
     let hasRule: Bool
+    let reasonText: String?
+    let reasonIsBad: Bool
+    let supportsStep3: Bool
+    let startsExpanded: Bool
+    let isInReach: Bool
+    let inFlightPartIDs: Set<String>
+    let isFineBusy: Bool
+    let comments: [LineComment]
+    let guardFindings: [GuardFinding]
+    let reviewNotes: [ChangeReview.Note]
+    let isReviewStale: Bool
     let onToggle: () -> Void
     let onShowFile: () -> Void
+    let onTakeBackPart: (PartActionTarget) -> Void
+    let onSetPartIncluded: (PartActionTarget, Bool) -> Void
+    let onCreateComment: (DiffCommentAnchor, String) async -> String?
+    let onUpdateComment: (LineComment, String) async -> String?
+    let onDeleteComment: (LineComment) async -> String?
+    let onToggleFine: () -> Void
 
     var body: some View {
         let diff = FileDiff.cached(file.diff)
         VStack(spacing: 0) {
             Button(action: onToggle) {
                 HStack(spacing: 14) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(verbatim: file.fileName)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(verbatim: isOpen ? file.path : file.fileName)
                             .type(.mono)
                             .foregroundStyle(HG.ink)
                             .lineLimit(1)
-                            .truncationMode(.middle)
+                            .truncationMode(isOpen ? .head : .middle)
                         if !isOpen {
-                            Text(note(diff)).type(.label).foregroundStyle(HG.muted).lineLimit(1)
+                            Text(reasonText ?? note(diff))
+                                .type(.label)
+                                .foregroundStyle(reasonIsBad ? HG.bad : HG.muted)
+                                .lineLimit(1)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -184,7 +818,28 @@ private struct FileRow: View {
             .buttonStyle(.row)
             .accessibilityElement(children: .combine)
             .accessibilityHint(isOpen ? "Hides changes" : "Shows changes")
-            if isOpen { OpenFile(file: file, diff: diff, onShowFile: onShowFile) }
+            if isOpen {
+                OpenFile(
+                    file: file,
+                    diff: diff,
+                    supportsStep3: supportsStep3,
+                    startsExpanded: startsExpanded,
+                    isInReach: isInReach,
+                    inFlightPartIDs: inFlightPartIDs,
+                    isFineBusy: isFineBusy,
+                    comments: comments,
+                    guardFindings: guardFindings,
+                    reviewNotes: reviewNotes,
+                    isReviewStale: isReviewStale,
+                    onShowFile: onShowFile,
+                    onTakeBackPart: onTakeBackPart,
+                    onSetPartIncluded: onSetPartIncluded,
+                    onCreateComment: onCreateComment,
+                    onUpdateComment: onUpdateComment,
+                    onDeleteComment: onDeleteComment,
+                    onToggleFine: onToggleFine
+                )
+            }
         }
         .background { if isOpen { HG.code } }
         .overlay(alignment: .top) { if isOpen { Rule() } }
@@ -208,64 +863,430 @@ private struct FileRow: View {
     }
 }
 
-/// The lines of the open file, one place at a time.
+/// The lines of the open file. For Step 3 helpers, renders canonical `diff.places` with server-hunk
+/// actions and inline comments while keeping `diff.stops` strictly for navigating between places.
 private struct OpenFile: View {
     let file: ChangedFileItem
     let diff: FileDiff
+    let supportsStep3: Bool
+    let startsExpanded: Bool
+    let isInReach: Bool
+    let inFlightPartIDs: Set<String>
+    let isFineBusy: Bool
+    let comments: [LineComment]
+    let guardFindings: [GuardFinding]
+    let reviewNotes: [ChangeReview.Note]
+    let isReviewStale: Bool
     let onShowFile: () -> Void
+    let onTakeBackPart: (PartActionTarget) -> Void
+    let onSetPartIncluded: (PartActionTarget, Bool) -> Void
+    let onCreateComment: (DiffCommentAnchor, String) async -> String?
+    let onUpdateComment: (LineComment, String) async -> String?
+    let onDeleteComment: (LineComment) async -> String?
+    let onToggleFine: () -> Void
 
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var index = 0
-    @State private var showsAll = false
+    @State private var showsAll: Bool
+    @State private var showsAllFindings = false
+    @State private var showsAllNotes = false
 
-    private let limit = 24
+    private let legacyLimit = 24
+    private let step3Limit = 120
+    private let inlineCap = 20
+
+    init(
+        file: ChangedFileItem,
+        diff: FileDiff,
+        supportsStep3: Bool,
+        startsExpanded: Bool,
+        isInReach: Bool,
+        inFlightPartIDs: Set<String>,
+        isFineBusy: Bool,
+        comments: [LineComment],
+        guardFindings: [GuardFinding],
+        reviewNotes: [ChangeReview.Note],
+        isReviewStale: Bool,
+        onShowFile: @escaping () -> Void,
+        onTakeBackPart: @escaping (PartActionTarget) -> Void,
+        onSetPartIncluded: @escaping (PartActionTarget, Bool) -> Void,
+        onCreateComment: @escaping (DiffCommentAnchor, String) async -> String?,
+        onUpdateComment: @escaping (LineComment, String) async -> String?,
+        onDeleteComment: @escaping (LineComment) async -> String?,
+        onToggleFine: @escaping () -> Void
+    ) {
+        self.file = file
+        self.diff = diff
+        self.supportsStep3 = supportsStep3
+        self.startsExpanded = startsExpanded
+        self.isInReach = isInReach
+        self.inFlightPartIDs = inFlightPartIDs
+        self.isFineBusy = isFineBusy
+        self.comments = comments
+        self.guardFindings = guardFindings
+        self.reviewNotes = reviewNotes
+        self.isReviewStale = isReviewStale
+        self.onShowFile = onShowFile
+        self.onTakeBackPart = onTakeBackPart
+        self.onSetPartIncluded = onSetPartIncluded
+        self.onCreateComment = onCreateComment
+        self.onUpdateComment = onUpdateComment
+        self.onDeleteComment = onDeleteComment
+        self.onToggleFine = onToggleFine
+        _showsAll = State(initialValue: startsExpanded)
+    }
 
     var body: some View {
-        let place = diff.stops.indices.contains(index) ? diff.stops[index] : nil
+        let bindings = supportsStep3 ? DiffPartBinder.bind(places: diff.places, in: file) : [:]
+        let usesStep3Diff = supportsStep3 && (!bindings.isEmpty || !comments.isEmpty || file.contentHash != nil)
+
         VStack(alignment: .leading, spacing: 0) {
-            if let place {
-                let isCut = !showsAll && place.lines.count > limit + 4
-                DiffLines(places: [place], limit: isCut ? limit : nil, language: .of(path: file.path))
-                    .id("\(index) \(showsAll)")
-                    .padding(.top, 2)
-                    .padding(.bottom, isCut ? 0 : 14)
-                if isCut {
-                    Button("Show \(place.lines.count - limit) more lines") { showsAll = true }
-                        .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
-                        .padding(.horizontal, Space.side)
-                }
+            if !guardFindings.isEmpty {
+                findingsList
+            }
+            if !reviewNotes.isEmpty {
+                notesList
+            }
+            if usesStep3Diff {
+                step3Diff(bindings: bindings)
             } else {
-                Text("No line changes to show for this file.")
-                    .type(.small)
-                    .foregroundStyle(HG.muted)
-                    .padding(.horizontal, Space.side)
-                    .padding(.bottom, 14)
+                legacyDiff
             }
-            let hasFile = !file.status.contains("D")
-            if hasFile || diff.stops.count > 1 {
-                HStack(spacing: 14) {
-                    if hasFile {
-                        Button("Show full file", action: onShowFile).buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
-                    }
-                    Spacer(minLength: 0)
-                    if diff.stops.count > 1 {
-                        Button {
-                            index = (index + 1) % diff.stops.count
-                            showsAll = false
-                        } label: {
-                            HStack(spacing: 8) {
-                                Text("\(CountWords.number(index + 1)) of \(CountWords.number(diff.stops.count)) places")
-                                Chevron().foregroundStyle(HG.dim)
-                            }
-                        }
-                        .buttonStyle(.quiet(HG.muted, .label, alignment: .trailing))
-                        .accessibilityHint("Shows next change")
-                    }
-                }
-                .padding(.horizontal, Space.side)
-                .frame(minHeight: 46)
-                .overlay(alignment: .top) { Rule() }
-            }
+            fileActions(usesStep3Diff: usesStep3Diff)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onChange(of: startsExpanded) { _, expanded in
+            if expanded { showsAll = true }
+        }
+        .onChange(of: diff.stops.count) { _, count in
+            if index >= count { index = 0 }
+        }
+    }
+
+    @ViewBuilder
+    private var findingsList: some View {
+        let ordered = guardFindings.filter(\.clear) + guardFindings.filter { !$0.clear }
+        let shown = showsAllFindings ? ordered : Array(ordered.prefix(inlineCap))
+        let hidden = max(0, ordered.count - shown.count)
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(shown) { finding in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(finding.clear ? Copy.Checks.guardBlockedLabel : Copy.Checks.guardWarningLabel)
+                        .type(Sized.note)
+                        .foregroundStyle(finding.clear ? HG.bad : HG.muted)
+                    if !finding.fact.isEmpty {
+                        Text(verbatim: finding.fact)
+                            .type(Sized.note)
+                            .foregroundStyle(HG.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            if hidden > 0 {
+                Button(Copy.Review.showMore(hidden)) { showsAllFindings = true }
+                    .plainButton()
+            }
+        }
+        .padding(.horizontal, Space.side)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .bottom) { Rule() }
+    }
+
+    @ViewBuilder
+    private var notesList: some View {
+        let shown = showsAllNotes ? reviewNotes : Array(reviewNotes.prefix(inlineCap))
+        let hidden = max(0, reviewNotes.count - shown.count)
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(shown) { note in
+                VStack(alignment: .leading, spacing: 1) {
+                    if let line = note.line {
+                        Text(Copy.Review.noteOnLine(line))
+                            .type(Sized.note)
+                            .foregroundStyle(HG.muted)
+                    }
+                    Text(verbatim: note.text)
+                        .type(Sized.note)
+                        .foregroundStyle(HG.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if hidden > 0 {
+                Button(Copy.Review.showMore(hidden)) { showsAllNotes = true }
+                    .plainButton()
+            }
+        }
+        .padding(.horizontal, Space.side)
+        .padding(.vertical, 8)
+        .opacity(isReviewStale ? 0.6 : 1)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .bottom) { Rule() }
+    }
+
+    @ViewBuilder
+    private func step3Diff(bindings: [Int: BoundPart]) -> some View {
+        if diff.places.isEmpty {
+            emptyDiffText
+        } else {
+            let lineTotal = diff.lineCount
+            let isCut = !showsAll && lineTotal > step3Limit + 4
+            let actions = DiffPartActions(
+                isInReach: isInReach,
+                inFlightPartIDs: inFlightPartIDs,
+                onTakeBackPart: onTakeBackPart,
+                onSetPartIncluded: onSetPartIncluded,
+                onCreateComment: onCreateComment,
+                onUpdateComment: onUpdateComment,
+                onDeleteComment: onDeleteComment
+            )
+            DiffLines(
+                places: diff.places,
+                limit: isCut ? step3Limit : nil,
+                language: .of(path: file.path),
+                path: file.path,
+                partBindings: bindings,
+                comments: comments,
+                partActions: actions,
+                sidePadding: Space.side
+            )
+            .padding(.top, 2)
+            .padding(.bottom, isCut ? 0 : 10)
+            if isCut {
+                Button("Show \(CountWords.number(lineTotal - step3Limit)) more lines") { showsAll = true }
+                    .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
+                    .padding(.horizontal, Space.side)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var legacyDiff: some View {
+        let place = diff.stops.indices.contains(index) ? diff.stops[index] : nil
+        if let place {
+            let isCut = !showsAll && place.lines.count > legacyLimit + 4
+            DiffLines(places: [place], limit: isCut ? legacyLimit : nil, language: .of(path: file.path))
+                .id("\(index) \(showsAll)")
+                .padding(.top, 2)
+                .padding(.bottom, isCut ? 0 : 14)
+            if isCut {
+                Button("Show \(place.lines.count - legacyLimit) more lines") { showsAll = true }
+                    .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
+                    .padding(.horizontal, Space.side)
+            }
+        } else {
+            emptyDiffText
+        }
+    }
+
+    private var emptyDiffText: some View {
+        Text("No line changes to show for this file.")
+            .type(.small)
+            .foregroundStyle(HG.muted)
+            .padding(.horizontal, Space.side)
+            .padding(.bottom, 14)
+    }
+
+    @ViewBuilder
+    private func fileActions(usesStep3Diff: Bool) -> some View {
+        let hasFile = !file.status.contains("D")
+        // Clear guard findings must be fixed and re-run rather than marked fine.
+        let hasClearFinding = guardFindings.contains(where: \.clear)
+        let canMarkFine = supportsStep3 && !(file.contentHash ?? "").isEmpty && (!hasClearFinding || file.isFine == true)
+        // Step 3 renders all diff places together and DiffLines has no stop scroll anchors yet.
+        let showsStops = !usesStep3Diff && diff.stops.count > 1
+        if hasFile || canMarkFine || showsStops {
+            let layout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+                : AnyLayout(HStackLayout(spacing: 14))
+            layout {
+                if hasFile {
+                    Button("Show full file", action: onShowFile)
+                        .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
+                }
+                if canMarkFine {
+                    Button(file.isFine == true ? Copy.Changes.unmark : Copy.Changes.fine, action: onToggleFine)
+                        .plainButton(isFineBusy ? HG.dim : HG.muted)
+                        .disabled(!isInReach || isFineBusy)
+                }
+                if !typeSize.isAccessibilitySize {
+                    Spacer(minLength: 0)
+                }
+                if showsStops {
+                    let safeIndex = diff.stops.indices.contains(index) ? index : 0
+                    Button {
+                        index = (safeIndex + 1) % diff.stops.count
+                        showsAll = usesStep3Diff
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text("\(CountWords.number(safeIndex + 1)) of \(CountWords.number(diff.stops.count)) places")
+                            Chevron().foregroundStyle(HG.dim)
+                        }
+                    }
+                    .buttonStyle(.quiet(HG.muted, .label, alignment: .trailing))
+                    .accessibilityValue(diff.stops[safeIndex].lines.first?.number.map(Copy.Review.noteOnLine) ?? "")
+                    .accessibilityHint("Shows next change")
+                }
+            }
+            .padding(.horizontal, Space.side)
+            .frame(minHeight: 46)
+            .overlay(alignment: .top) { Rule() }
+        }
+    }
+}
+
+// MARK: - Sheets
+
+private struct TakeBackItem: Identifiable {
+    let target: PartActionTarget
+    let fileName: String
+    let header: String
+
+    var id: String { "\(target.path)::\(target.partID)" }
+}
+
+private struct TakeBackPartSheet: View {
+    @ObservedObject var chat: ChatModel
+    let item: TakeBackItem
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var phase: Phase = .confirm
+
+    private enum Phase {
+        case confirm
+        case takingBack
+        case done(undoRef: String?)
+        case undoing(undoRef: String)
+        case undone
+        case failed(wasUndoing: Bool, undoRef: String?, message: String)
+    }
+
+    private var isBusy: Bool {
+        switch phase {
+        case .takingBack, .undoing: return true
+        default: return false
+        }
+    }
+
+    var body: some View {
+        BottomSheet(title: title) {
+            SheetText(note)
+            if !item.header.isEmpty, case .confirm = phase {
+                Text(verbatim: item.header)
+                    .type(.monoSmall)
+                    .foregroundStyle(HG.muted)
+                    .padding(.top, 10)
+            }
+            actions
+                .padding(.top, 26)
+        }
+        .interactiveDismissDisabled(isBusy)
+    }
+
+    private var title: String {
+        switch phase {
+        case .confirm: return Copy.Changes.takeBackAsk(item.fileName)
+        case .takingBack: return Copy.Changes.takeBackWorking
+        case .done: return Copy.Changes.takeBackDone
+        case .undoing: return Copy.Changes.undoingPart
+        case .undone: return Copy.Changes.takeBackUndone
+        case let .failed(wasUndoing, _, _): return wasUndoing ? Copy.Restore.couldNotUndo : Copy.Changes.takeBackFailed
+        }
+    }
+
+    private var note: String {
+        switch phase {
+        case .confirm: return Copy.Changes.takeBackNote
+        case .takingBack, .undoing: return Copy.Restore.workingNote
+        case let .done(undoRef):
+            return (undoRef?.isEmpty == false) ? Copy.Changes.takeBackDoneNote : Copy.Changes.takeBackDoneNoteNoUndo
+        case .undone: return Copy.Changes.takeBackUndoneNote
+        case let .failed(_, _, message): return message
+        }
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        switch phase {
+        case .confirm:
+            VStack(spacing: 12) {
+                Button(Copy.Changes.takeBack) { takeBack() }
+                    .buttonStyle(.pill(.removing))
+                    .disabled(!chat.isInReach || !item.target.canUndo)
+                Button(Copy.Changes.commentCancel) { dismiss() }
+                    .buttonStyle(.pill(.outlined))
+            }
+        case .takingBack, .undoing:
+            EmptyView()
+        case let .done(undoRef):
+            VStack(spacing: 12) {
+                if let undoRef, !undoRef.isEmpty {
+                    Button(Copy.Changes.undoPart) { undo(undoRef) }
+                        .buttonStyle(.pill(.outlined))
+                        .disabled(!chat.isInReach)
+                }
+                Button(Copy.Changes.done) { dismiss() }
+                    .buttonStyle(.pill(.outlined))
+            }
+        case .undone:
+            Button(Copy.Changes.done) { dismiss() }
+                .buttonStyle(.pill(.outlined))
+        case let .failed(wasUndoing, undoRef, _):
+            VStack(spacing: 12) {
+                if wasUndoing, let undoRef, !undoRef.isEmpty {
+                    Button(Copy.Changes.tryAgain) { undo(undoRef) }
+                        .buttonStyle(.pill(.outlined))
+                        .disabled(!chat.isInReach)
+                }
+                Button(Copy.Changes.close) { dismiss() }
+                    .buttonStyle(.pill(.outlined))
+            }
+        }
+    }
+
+    private func takeBack() {
+        phase = .takingBack
+        Task {
+            switch await chat.undoPart(item.target) {
+            case let .success(answer):
+                phase = .done(undoRef: answer.undoRef)
+            case let .failure(message):
+                phase = .failed(wasUndoing: false, undoRef: nil, message: message)
+            }
+        }
+    }
+
+    private func undo(_ undoRef: String) {
+        phase = .undoing(undoRef: undoRef)
+        Task {
+            if let error = await chat.restorePartUndo(undoRef) {
+                phase = .failed(wasUndoing: true, undoRef: undoRef, message: error)
+            } else {
+                phase = .undone
+            }
+        }
+    }
+}
+
+private struct ReviewConfirmSheet: View {
+    @ObservedObject var chat: ChatModel
+    let target: ChatModel.ReviewTarget
+
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        BottomSheet(title: target.sheetTitle) {
+            SheetText(target.sheetNote)
+            VStack(spacing: 12) {
+                Button(Copy.Review.startReview) {
+                    dismiss()
+                    Task { await chat.startReview(target: target) }
+                }
+                .buttonStyle(.pill(.filled))
+                .disabled(!chat.isInReach || chat.isReviewBusy)
+                Button(Copy.Agreed.cancel) { dismiss() }
+                    .buttonStyle(.pill(.outlined))
+            }
+            .padding(.top, 26)
+        }
     }
 }

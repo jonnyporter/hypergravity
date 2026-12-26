@@ -21,6 +21,21 @@ final class ChatModel: ObservableObject, Hashable {
     @Published private(set) var sentCount = 0
     /// Lines added and removed in the folder since the last commit, once known.
     @Published private(set) var changes: (added: Int, removed: Int)?
+    /// Full changes answer including read-first data, guard findings, review, comments, and parts.
+    @Published private(set) var changesResponse: WorkspaceChangesResponse?
+    @Published private(set) var changesUpdatedAt: Date?
+    @Published private(set) var ignoreSpace = false
+    @Published private(set) var isLoadingChanges = false
+    @Published private(set) var isReloadingSpaces = false
+    @Published var changesProblem: String?
+    @Published var changesActionProblem: String?
+    @Published var reviewProblem: String?
+    @Published private(set) var isReviewBusy = false
+    @Published private(set) var inFlightPartIDs: Set<String> = []
+    @Published private(set) var inFlightFinePaths: Set<String> = []
+    @Published private(set) var removedComment: LineComment?
+    @Published private(set) var isRestoringComment = false
+    @Published private(set) var isStep3Unsupported = false
     /// A model that was asked for here and is not in memory yet.
     @Published private(set) var wantedModel: (id: String, context: Int)?
     @Published private(set) var loadProblem: String?
@@ -42,6 +57,28 @@ final class ChatModel: ObservableObject, Hashable {
     private(set) lazy var checks = ChecksWork(socket: socket, client: client)
     private(set) lazy var clash = ClashWork(sessionID: session.id, client: client)
     private(set) lazy var main = MainWork(client: client)
+    private(set) lazy var agreed = AgreedWork(sessionID: session.id, client: client)
+
+    struct ChangesFocus: Equatable {
+        let path: String
+        let line: Int?
+    }
+
+    struct ReviewTarget: Equatable, Identifiable {
+        /// `nil` for local-model sessions so the helper keeps the diff on this Mac.
+        let agentID: String?
+        let label: String
+        let buttonTitle: String
+        let sheetTitle: String
+        let sheetNote: String
+
+        var id: String { agentID ?? "local" }
+    }
+
+    enum PartUndoOutcome: Equatable, Sendable {
+        case success(PartUndoResponse)
+        case failure(String)
+    }
 
     private unowned let appState: AppState
     private unowned let tipJar: TipJarManager
@@ -64,6 +101,21 @@ final class ChatModel: ObservableObject, Hashable {
     private var isTipDue = false
     private var tipMessageID: String?
     private var countedMessageID: String?
+    private var latestReview: ChangeReview?
+    private var pendingChangesFocus: ChangesFocus?
+    private var changesClock: UInt64 = 0
+    /// Guards against an older `loadChanges` reply reverting a newer comment, part, or fine mutation.
+    private var changesMutationClock: UInt64 = 0
+    /// Guards against an older `loadChanges` reply overwriting a newer review state.
+    private var reviewClock: UInt64 = 0
+    /// Counts non-silent loads so overlapping silent refreshes cannot leave `isLoadingChanges` stuck true.
+    private var visibleChangesLoads = 0
+    /// Latest requested whitespace-folding value so background refreshes do not cancel an explicit toggle.
+    private var requestedIgnoreSpace = false
+    /// Tracks user and steer message IDs already seen so only new server confirmations reconcile drafts.
+    private var seenUserMessageIDs: Set<String> = []
+    private var seededUserMessages = false
+    private var lastReconciledRevision = -1
 
     nonisolated static func == (lhs: ChatModel, rhs: ChatModel) -> Bool { lhs === rhs }
     nonisolated func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
@@ -91,6 +143,7 @@ final class ChatModel: ObservableObject, Hashable {
         rebuild()
         socket.start()
         Task { await refreshChanges() }
+        Task { await agreed.look() }
     }
 
     func close() {
@@ -129,9 +182,15 @@ final class ChatModel: ObservableObject, Hashable {
         socket.onWorkUpdated = { [weak self] work in
             guard let self else { return }
             let hadChanges = confirmed.work?.changes
+            let hadChecks = confirmed.work?.checks
+            let hadWhy = confirmed.work?.why
             change { $0.work = work }
             appState.upsertLocalSession(confirmed)
             if work.changes != hadChanges { Task { await self.refreshChanges() } }
+            if work.checks != hadChecks || work.why != hadWhy { Task { await self.agreed.look() } }
+        }
+        socket.onReviewUpdated = { [weak self] review in
+            self?.applyReview(review)
         }
         socket.onModelLoaded = { [weak self] id in self?.modelLoaded(id) }
         socket.onModelLoadFailed = { [weak self] id in
@@ -153,6 +212,10 @@ final class ChatModel: ObservableObject, Hashable {
             .sink { [weak self] _ in self?.connectionChanged() }
             .store(in: &watchers)
         steps.objectWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &watchers)
+        agreed.objectWillChange
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &watchers)
@@ -179,17 +242,19 @@ final class ChatModel: ObservableObject, Hashable {
         let notice: SessionSocket.Notice?
         let hasHistory: Bool
         let work: Work?
+        let review: ChangeReview?
         let isSettling: Bool
     }
 
     private func connectionChanged() {
+        reconcileConfirmedUserMessages()
         guard isWatched else {
             let now = Glance(
                 state: socket.agentState, connection: socket.connectionState,
                 approvals: socket.pendingApprovals, questions: socket.pendingQuestions,
                 submitting: socket.submittingApprovalIDs.union(socket.submittingQuestionIDs),
                 plan: socket.planSteps, load: socket.modelLoadProgress, notice: socket.notice,
-                hasHistory: socket.hasHistory, work: socket.work, isSettling: socket.isSettling
+                hasHistory: socket.hasHistory, work: socket.work, review: socket.review, isSettling: socket.isSettling
             )
             guard now != lastSeen else { return }
             lastSeen = now
@@ -348,11 +413,481 @@ final class ChatModel: ObservableObject, Hashable {
         Task { await steps.run(action, work: work, approval: approval) }
     }
 
-    func refreshChanges() async {
-        guard let answer = try? await client.fetchSessionChanges(sessionID: session.id), answer.isGitRepo else { return }
-        let diffs = answer.files.map { FileDiff.cached($0.diff) }
+    @discardableResult
+    func refreshChanges(silent: Bool = true) async -> Bool {
+        await loadChanges(ignoreSpace: requestedIgnoreSpace, silent: silent, updatesIgnoreSpace: false)
+    }
+
+    @discardableResult
+    func setIgnoreSpace(_ hidden: Bool) async -> Bool {
+        guard hidden != ignoreSpace, !isReloadingSpaces else { return false }
+        isReloadingSpaces = true
+        requestedIgnoreSpace = hidden
+        defer { isReloadingSpaces = false }
+        return await loadChanges(ignoreSpace: hidden, silent: false, updatesIgnoreSpace: true)
+    }
+
+    @discardableResult
+    private func loadChanges(ignoreSpace requestedSpace: Bool, silent: Bool, updatesIgnoreSpace: Bool) async -> Bool {
+        changesClock &+= 1
+        let started = changesClock
+        let mutationAtStart = changesMutationClock
+        let reviewAtStart = reviewClock
+        if !silent {
+            visibleChangesLoads += 1
+            isLoadingChanges = true
+            changesProblem = nil
+        }
+        defer {
+            if !silent {
+                visibleChangesLoads = max(0, visibleChangesLoads - 1)
+                isLoadingChanges = visibleChangesLoads > 0
+            }
+        }
+        do {
+            let answer = try await client.fetchSessionChanges(sessionID: session.id, ignoreSpace: requestedSpace)
+            guard changesClock == started else { return false }
+            if mutationAtStart != changesMutationClock {
+                Task { await self.refreshChanges(silent: true) }
+                return false
+            }
+            if requestedSpace == requestedIgnoreSpace, ignoreSpace != requestedSpace {
+                ignoreSpace = requestedSpace
+            }
+            applyChanges(answer, reviewAtStart: reviewAtStart)
+            changesProblem = nil
+            return true
+        } catch {
+            guard changesClock == started else { return false }
+            let wasSpaceToggle = requestedSpace == requestedIgnoreSpace && requestedIgnoreSpace != ignoreSpace
+            if wasSpaceToggle || (updatesIgnoreSpace && requestedIgnoreSpace != ignoreSpace) {
+                requestedIgnoreSpace = ignoreSpace
+            }
+            guard !error.isCancellation else { return false }
+            if !silent || wasSpaceToggle {
+                changesProblem = appState.message(for: error)
+            }
+            return false
+        }
+    }
+
+    private func applyChanges(_ answer: WorkspaceChangesResponse, reviewAtStart: UInt64) {
+        var merged = answer
+        if reviewClock != reviewAtStart || answer.review == nil {
+            merged.review = latestReview ?? socket.review
+        } else if let review = answer.review {
+            latestReview = review
+        }
+        changesResponse = merged
+        changesUpdatedAt = Date()
+        guard merged.isGitRepo else { return }
+        let diffs = merged.files.map { FileDiff.cached($0.diff) }
         let sum = (added: diffs.reduce(0) { $0 + $1.added }, removed: diffs.reduce(0) { $0 + $1.removed })
         if changes == nil || changes! != sum { changes = sum }
+    }
+
+    private func applyReview(_ review: ChangeReview) {
+        reviewClock &+= 1
+        latestReview = review
+        if changesResponse != nil, changesResponse?.review != review {
+            changesResponse?.review = review
+        }
+    }
+
+    var currentReview: ChangeReview? {
+        changesResponse?.review ?? latestReview ?? socket.review
+    }
+
+    private static func hasStep3Metadata(in answer: WorkspaceChangesResponse) -> Bool {
+        answer.tree != nil
+            || answer.readFirst != nil
+            || answer.review != nil
+            || !answer.guardFindings.isEmpty
+            || !answer.comments.isEmpty
+            || answer.files.contains { $0.contentHash != nil || $0.isFine != nil || !$0.parts.isEmpty }
+    }
+
+    var supportsStep3Changes: Bool {
+        guard !isStep3Unsupported, let answer = changesResponse else { return false }
+        return Self.hasStep3Metadata(in: answer)
+    }
+
+    var pendingComments: [LineComment] {
+        (changesResponse?.comments ?? []).filter { $0.sentInMessageID == nil }
+    }
+
+    func focusChanges(path: String, line: Int? = nil) {
+        pendingChangesFocus = ChangesFocus(path: path, line: line)
+    }
+
+    func openChangesAtFirstComment() {
+        guard let first = pendingComments.first else { return }
+        focusChanges(path: first.path, line: first.line)
+    }
+
+    func consumeChangesFocus(ifPresentIn files: [ChangedFileItem]) -> ChangesFocus? {
+        guard let focus = pendingChangesFocus,
+              files.contains(where: { $0.path == focus.path }) else { return nil }
+        pendingChangesFocus = nil
+        return focus
+    }
+
+    func clearChangesFocusIfMissing(in files: [ChangedFileItem]) {
+        guard let focus = pendingChangesFocus,
+              !files.contains(where: { $0.path == focus.path }) else { return }
+        pendingChangesFocus = nil
+    }
+
+    /// Reconciles draft line comments only after the server confirms a user or steer message.
+    private func reconcileConfirmedUserMessages() {
+        guard socket.hasHistory else { return }
+        if seededUserMessages, socket.streamRevision == lastReconciledRevision { return }
+        lastReconciledRevision = socket.streamRevision
+        let userMessages = socket.messages.filter { $0.role == .user || $0.role == .steer }
+        if !seededUserMessages {
+            seenUserMessageIDs = Set(userMessages.map(\.id))
+            seededUserMessages = true
+            return
+        }
+        var updatedComments = changesResponse?.comments
+        var didChangeComments = false
+        var needsRefresh = false
+        for message in userMessages where !seenUserMessageIDs.contains(message.id) {
+            seenUserMessageIDs.insert(message.id)
+            guard message.wasAsked == nil else { continue }
+            if !message.comments.isEmpty, var comments = updatedComments {
+                let sentIDs = Set(message.comments.map(\.id))
+                for index in comments.indices where sentIDs.contains(comments[index].id) && comments[index].sentInMessageID == nil {
+                    comments[index].sentInMessageID = message.id
+                    didChangeComments = true
+                }
+                updatedComments = comments
+            }
+            if updatedComments?.contains(where: { $0.sentInMessageID == nil }) == true {
+                needsRefresh = true
+            }
+        }
+        if didChangeComments, let updatedComments {
+            changesMutationClock &+= 1
+            changesResponse?.comments = updatedComments
+        }
+        if needsRefresh {
+            Task { await self.refreshChanges(silent: true) }
+        }
+    }
+
+    var reviewTarget: ReviewTarget? {
+        if session.agentID == Worker.local {
+            return ReviewTarget(
+                agentID: nil,
+                label: appState.name(session.worker),
+                buttonTitle: Copy.Review.reviewLocal,
+                sheetTitle: Copy.Review.reviewSheetLocalTitle,
+                sheetNote: Copy.Review.reviewSheetLocalNote
+            )
+        }
+        let ready = appState.agents.filter { $0.state == .ready }
+        guard let reviewer = ready.first(where: { $0.id != session.agentID }) ?? ready.first else {
+            return nil
+        }
+        return ReviewTarget(
+            agentID: reviewer.id,
+            label: reviewer.name,
+            buttonTitle: Copy.Review.reviewWith(reviewer.name),
+            sheetTitle: Copy.Review.reviewSheetTitle(reviewer.name),
+            sheetNote: Copy.Review.reviewSheetNote(reviewer.name)
+        )
+    }
+
+    func startReview(target: ReviewTarget) async {
+        guard isInReach, !isReviewBusy else { return }
+        isReviewBusy = true
+        reviewProblem = nil
+        defer { isReviewBusy = false }
+        do {
+            let started = try await client.startReview(sessionID: session.id, agentID: target.agentID)
+            applyReview(started)
+        } catch {
+            guard !error.isCancellation else { return }
+            if isRouteMissing(error) {
+                isStep3Unsupported = true
+                return
+            }
+            if (error as? APIError)?.statusCode == 404 {
+                Task { await self.refreshChanges(silent: true) }
+            }
+            reviewProblem = appState.message(for: error)
+        }
+    }
+
+    func cancelReview() async {
+        guard isInReach, !isReviewBusy else { return }
+        isReviewBusy = true
+        reviewProblem = nil
+        defer { isReviewBusy = false }
+        do {
+            let cancelled = try await client.cancelReview(sessionID: session.id)
+            applyReview(cancelled)
+        } catch {
+            guard !error.isCancellation else { return }
+            if isRouteMissing(error) {
+                isStep3Unsupported = true
+                return
+            }
+            if (error as? APIError)?.statusCode == 404 {
+                Task { await self.refreshChanges(silent: true) }
+            }
+            reviewProblem = appState.message(for: error)
+        }
+    }
+
+    func createComment(_ anchor: DiffCommentAnchor, body: String) async -> String? {
+        guard isInReach else { return "Your Mac isn’t responding." }
+        do {
+            let created = try await client.createLineComment(sessionID: session.id, anchor.draft(body: body))
+            if changesResponse != nil, changesResponse?.comments.contains(where: { $0.id == created.id }) != true {
+                changesMutationClock &+= 1
+                changesResponse?.comments.append(created)
+            }
+            return nil
+        } catch {
+            guard !error.isCancellation else { return nil }
+            if isRouteMissing(error) {
+                isStep3Unsupported = true
+            } else if (error as? APIError)?.statusCode == 404 {
+                Task { await self.refreshChanges(silent: true) }
+            }
+            return appState.message(for: error)
+        }
+    }
+
+    func updateComment(_ comment: LineComment, body: String) async -> String? {
+        guard comment.sentInMessageID == nil else { return Copy.Changes.sentCommentReadOnly }
+        guard isInReach else { return "Your Mac isn’t responding." }
+        do {
+            let updated = try await client.updateLineComment(sessionID: session.id, commentID: comment.id, body: body)
+            if let index = changesResponse?.comments.firstIndex(where: { $0.id == updated.id }) {
+                changesMutationClock &+= 1
+                changesResponse?.comments[index] = updated
+            }
+            return nil
+        } catch {
+            guard !error.isCancellation else { return nil }
+            if isRouteMissing(error) {
+                isStep3Unsupported = true
+            } else if (error as? APIError)?.statusCode == 404 {
+                Task { await self.refreshChanges(silent: true) }
+            }
+            return appState.message(for: error)
+        }
+    }
+
+    func deleteComment(_ comment: LineComment) async -> String? {
+        guard comment.sentInMessageID == nil else { return Copy.Changes.sentCommentReadOnly }
+        guard isInReach else { return "Your Mac isn’t responding." }
+        do {
+            try await client.deleteLineComment(sessionID: session.id, commentID: comment.id)
+            if changesResponse != nil {
+                changesMutationClock &+= 1
+                changesResponse?.comments.removeAll { $0.id == comment.id }
+            }
+            removedComment = comment
+            changesActionProblem = nil
+            return nil
+        } catch {
+            guard !error.isCancellation else { return nil }
+            if isRouteMissing(error) {
+                isStep3Unsupported = true
+            } else if (error as? APIError)?.statusCode == 404 {
+                Task { await self.refreshChanges(silent: true) }
+            }
+            return appState.message(for: error)
+        }
+    }
+
+    func dismissRemovedComment() {
+        guard !isRestoringComment else { return }
+        removedComment = nil
+    }
+
+    func restoreRemovedComment() async {
+        guard !isRestoringComment,
+              let comment = removedComment,
+              comment.sentInMessageID == nil,
+              isInReach else { return }
+        isRestoringComment = true
+        defer { isRestoringComment = false }
+        do {
+            let draft = LineCommentDraft(
+                path: comment.path, line: comment.line, side: comment.side, excerpt: comment.excerpt, body: comment.body
+            )
+            let restored = try await client.createLineComment(sessionID: session.id, draft)
+            if changesResponse != nil, changesResponse?.comments.contains(where: { $0.id == restored.id }) != true {
+                changesMutationClock &+= 1
+                changesResponse?.comments.append(restored)
+            }
+            removedComment = nil
+            changesActionProblem = nil
+        } catch {
+            guard !error.isCancellation else { return }
+            changesActionProblem = appState.message(for: error)
+        }
+    }
+
+    func undoPart(_ target: PartActionTarget) async -> PartUndoOutcome {
+        guard isInReach else { return .failure("Your Mac isn’t responding.") }
+        guard target.canUndo else { return .failure(Copy.Changes.partChanged) }
+        guard !inFlightPartIDs.contains(target.partID) else { return .failure(Copy.Changes.takeBackWorking) }
+        inFlightPartIDs.insert(target.partID)
+        changesActionProblem = nil
+        defer { inFlightPartIDs.remove(target.partID) }
+        do {
+            let answer = try await client.undoPart(sessionID: session.id, target)
+            if let work = answer.work { socket.take(work) }
+            if let current = changesResponse {
+                changesMutationClock &+= 1
+                changesResponse = WorkspaceChangesResponse(
+                    isGitRepo: current.isGitRepo,
+                    branch: current.branch,
+                    files: answer.files,
+                    tree: current.tree,
+                    guardFindings: current.guardFindings,
+                    readFirst: current.readFirst,
+                    review: current.review,
+                    comments: current.comments
+                )
+            }
+            Task { await self.refreshChanges(silent: true) }
+            return .success(answer)
+        } catch {
+            if error.isCancellation {
+                return .failure(Copy.Changes.takeBackFailed)
+            }
+            if isRouteMissing(error) {
+                isStep3Unsupported = true
+            } else if let code = (error as? APIError)?.statusCode, code == 404 || code == 409 {
+                Task { await self.refreshChanges(silent: true) }
+            }
+            let message = appState.message(for: error) ?? Copy.Changes.partChanged
+            return .failure(message)
+        }
+    }
+
+    func restorePartUndo(_ undoRef: String) async -> String? {
+        guard isInReach else { return "Your Mac isn’t responding." }
+        do {
+            _ = try await client.goBack(sessionID: session.id, messageID: undoRef)
+            await refreshChanges(silent: true)
+            return nil
+        } catch {
+            guard !error.isCancellation else { return nil }
+            return appState.message(for: error) ?? Copy.Restore.couldNotUndo
+        }
+    }
+
+    func setPartIncluded(_ target: PartActionTarget, included: Bool) async {
+        guard isInReach, !inFlightPartIDs.contains(target.partID) else { return }
+        inFlightPartIDs.insert(target.partID)
+        changesActionProblem = nil
+        defer { inFlightPartIDs.remove(target.partID) }
+        do {
+            let response = try await client.setPartIncluded(sessionID: session.id, target, included: included)
+            applyExcludedParts(response.excludedParts)
+        } catch {
+            guard !error.isCancellation else { return }
+            if isRouteMissing(error) {
+                isStep3Unsupported = true
+                return
+            }
+            if (error as? APIError)?.statusCode == 404 {
+                Task { await self.refreshChanges(silent: true) }
+            }
+            changesActionProblem = appState.message(for: error)
+        }
+    }
+
+    private func applyExcludedParts(_ excluded: [String: [String]]) {
+        guard let current = changesResponse else { return }
+        let updatedFiles = current.files.map { file in
+            let ids = Set(excluded[file.path] ?? [])
+            var copy = file
+            copy.parts = file.parts.map { part in
+                var updated = part
+                updated.excluded = ids.contains(part.id)
+                return updated
+            }
+            return copy
+        }
+        changesMutationClock &+= 1
+        changesResponse = WorkspaceChangesResponse(
+            isGitRepo: current.isGitRepo,
+            branch: current.branch,
+            files: updatedFiles,
+            tree: current.tree,
+            guardFindings: current.guardFindings,
+            readFirst: current.readFirst,
+            review: current.review,
+            comments: current.comments
+        )
+    }
+
+    @discardableResult
+    func setFileFine(_ file: ChangedFileItem, fine: Bool) async -> Bool {
+        guard isInReach, !inFlightFinePaths.contains(file.path) else { return false }
+        guard let hash = file.contentHash, !hash.isEmpty else {
+            changesActionProblem = Copy.Changes.notFineChanged
+            return false
+        }
+        inFlightFinePaths.insert(file.path)
+        changesActionProblem = nil
+        defer { inFlightFinePaths.remove(file.path) }
+        do {
+            let response = try await client.setFileFine(sessionID: session.id, path: file.path, contentHash: hash, fine: fine)
+            if let current = changesResponse, let index = current.files.firstIndex(where: { $0.path == response.path }) {
+                changesMutationClock &+= 1
+                var files = current.files
+                files[index].isFine = response.isFine
+                if let newHash = response.contentHash { files[index].contentHash = newHash }
+                changesResponse = WorkspaceChangesResponse(
+                    isGitRepo: current.isGitRepo,
+                    branch: current.branch,
+                    files: files,
+                    tree: current.tree,
+                    guardFindings: current.guardFindings,
+                    readFirst: current.readFirst,
+                    review: current.review,
+                    comments: current.comments
+                )
+            }
+            return true
+        } catch {
+            guard !error.isCancellation else { return false }
+            if isRouteMissing(error) {
+                isStep3Unsupported = true
+                return false
+            }
+            if let code = (error as? APIError)?.statusCode, code == 404 || code == 409 {
+                Task { await self.refreshChanges(silent: true) }
+            }
+            changesActionProblem = appState.message(for: error)
+            return false
+        }
+    }
+
+    func answerQuick(_ option: String) {
+        guard isInReach, let question = need?.question, running == nil else { return }
+        let trimmed = option.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        Task { await socket.answerQuestion(questionID: question.id, answer: trimmed) }
+    }
+
+    private func isRouteMissing(_ error: Error) -> Bool {
+        guard let code = (error as? APIError)?.statusCode else { return false }
+        if code == 405 { return true }
+        guard code == 404 else { return false }
+        // On a Step 3 helper, 404 means the target resource is gone rather than the route missing.
+        guard let answer = changesResponse else { return true }
+        return !Self.hasStep3Metadata(in: answer)
     }
 
     // MARK: - Sending
@@ -382,7 +917,7 @@ final class ChatModel: ObservableObject, Hashable {
             } else {
                 arrived = await socket.sendMessage(content: words, images: sentPictures)
             }
-            guard !arrived else { return }
+            if arrived { return }
             if draft.isEmpty { draft = words }
             if pictures.isEmpty { pictures = sentPictures }
         }
@@ -484,6 +1019,7 @@ final class ChatModel: ObservableObject, Hashable {
         }
         Task {
             await refreshChanges()
+            await agreed.look()
             await appState.refreshSessions()
             if let fresh = appState.sessions.first(where: { $0.id == session.id }) { take(fresh) }
         }
