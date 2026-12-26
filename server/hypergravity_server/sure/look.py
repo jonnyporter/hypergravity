@@ -12,6 +12,7 @@ from typing import Any
 from fastapi import HTTPException, Request
 
 from .. import git_run, git_work, words
+from ..computer import words as computer_words
 from ..files.api import place_for
 from ..files.spots import Refused, find
 from ..words import clean_said
@@ -487,9 +488,18 @@ async def look(
     specific = path.get("what") or (body.get("model_id") if kind == "model" else None)
     if kind == "revoke_app" and body.get("owner"):
         specific = body.get("what")
-        owner = str(body["owner"])
-        session = await state.db.get_session(owner, include_deleted=True) if body.get("until") != "project" else None
+        owner, until = str(body["owner"]), str(body.get("until"))
+        session = await state.db.get_session(owner, include_deleted=True) if until != "project" else None
         view.facts.append(_short(session.title if session else owner))
+        duration = {"run": computer_words.ONCE, "session": computer_words.FOR_THE_TASK,
+                    "project": computer_words.IN_THE_PROJECT}
+        view.facts.append(duration.get(until, ""))
+        for who, grant in state.computer.allowed.grants():
+            if (who, grant["until"], grant["what"]) == (owner, until, str(specific).casefold()):
+                view.seen.append(grant)
+                view.facts.append(_short(specific))
+                specific = grant["line"]
+                break
     if not view.subject:
         view.subject = _short(body.get("name") or body.get("pid"))
     if specific:

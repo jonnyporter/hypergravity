@@ -12,6 +12,7 @@ from office import client, git, make_repo, own_surroundings
 from test_routes import _ROUTES
 
 from hypergravity_server import glance, words
+from hypergravity_server.computer import words as computer_words
 from hypergravity_server.sure.actions import CONDITIONAL, ROUTES, action
 
 CURRENT = {"X-Hypergravity-Sure": "1"}
@@ -35,6 +36,29 @@ def yes(view: dict[str, Any]) -> dict[str, str]:
 def test_names_match_registered_routes() -> None:
     assert not (ROUTES.keys() | CONDITIONAL) - _ROUTES.keys()
     assert not set(ROUTES.values()) - words.SURE_ACTIONS.keys()
+
+
+def test_revoke_one_app_permission_shows_which_one(client: TestClient, tmp_path: Path) -> None:
+    owner = session(client, tmp_path).split("/")[-1]
+    allowed = client.app.state.computer.allowed
+    what = "com.example.mail"
+    allowed.allow(owner, "", what, "Mail", "run")
+    allowed.allow(owner, "", what, "Mail", "session")
+    path = "/api/computer/revoke"
+    body = {"owner": owner, "what": what, "until": "session"}
+    result = client.post(path, json=body, headers=CURRENT)
+    assert result.status_code == 409
+    view = result.json()["sure"]
+    assert "Mail" in view["title"] and computer_words.FOR_THE_TASK in view["facts"]
+    assert len(allowed.grants()) == 2
+    allowed.allow(owner, "", what, "New Mail", "session")
+    stale = client.post(path, json=body, headers=yes(view))
+    assert stale.status_code == 409 and len(allowed.grants()) == 2
+    fresh = see(client, "POST", path, body)
+    assert "New Mail" in fresh["title"]
+    done = client.post(path, json=body, headers=yes(fresh))
+    assert [g["allowed"]["until"] for g in done.json()["grants"]] == ["run"]
+    assert client.post("/api/computer/stop", headers=CURRENT).status_code == 200
 
 
 def test_new_outside_text_retires_the_permission_to_restore_mode(client: TestClient, tmp_path: Path) -> None:

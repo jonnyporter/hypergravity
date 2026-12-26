@@ -1,5 +1,8 @@
 # Writes without a separate decision. Paths follow /api/. A new write needs a classification.
 
+# Emergency stop for agents working in apps. Leaves the work on disk.
+POST computer/stop
+
 # Cancel pending, unfinished or temporary work. No saved work is removed.
 DELETE agents/{}/sign-in pairing project/merge-all sessions/{}/checks sessions/{}/land sessions/{}/review
 DELETE places/{}/ports/{} rules/suggestions/{}

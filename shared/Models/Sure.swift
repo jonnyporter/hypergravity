@@ -136,6 +136,7 @@ struct Sure: Decodable, Equatable, Sendable {
         "PATCH /api/project/issues/{}": { _, _ in Choice(action: Copy.Sure.issue) },
         "PATCH /api/rules/{}": { _, _ in Choice(action: Copy.Sure.editRule) },
         "POST /api/agents/mcp/rotate": { _, _ in Choice(action: Copy.Sure.rotate) },
+        "POST /api/computer/revoke": { _, _ in Choice(action: Copy.Sure.revokeApp) },
         "POST /api/env/kept/{}/back": { _, _ in Choice(action: Copy.Sure.restore) },
         "POST /api/files/delete": { _, _ in Choice(action: Copy.Sure.file) },
         "POST /api/files/dropped/{}/back": { _, _ in Choice(action: Copy.Sure.restore) },

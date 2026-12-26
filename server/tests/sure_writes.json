@@ -34,6 +34,7 @@
   "POST /api/agents/mcp/requests/one": {"decision": "approve"},
   "POST /api/agents/mcp/rotate": {},
   "POST /api/approvals/one": {"decision": "approve_always"},
+  "POST /api/computer/revoke": {"owner": "one", "until": "session", "what": "com.example.Mail"},
   "POST /api/env/kept/one/back": {},
   "POST /api/env/paste": {"replaces": ["KEY"]},
   "POST /api/env/save": {"remove": ["KEY"]},
