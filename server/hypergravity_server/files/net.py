@@ -118,12 +118,61 @@ def _scrub_pins_value(values: Values, raw: Any) -> Any:
     return raw
 
 
+_ATTACHMENT_SCHEMA_KEYS = frozenset({"kind", "title", "source", "text"})
+
+
+def _scrub_attachments_node(values: Values, node: Any) -> Any:
+    if isinstance(node, str):
+        return values.out_of(node)
+    if isinstance(node, list):
+        cleaned = [_scrub_attachments_node(values, item) for item in node]
+        return node if all(a is b for a, b in zip(cleaned, node, strict=True)) else cleaned
+    if isinstance(node, dict):
+        changed = False
+        rebuilt: dict[Any, Any] = {}
+        for k, v in node.items():
+            new_k = (
+                values.out_of(k)
+                if isinstance(k, str) and k not in _ATTACHMENT_SCHEMA_KEYS
+                else k
+            )
+            new_v = _scrub_attachments_node(values, v)
+            if new_k is not k or new_v is not v:
+                changed = True
+            rebuilt[new_k] = new_v
+        return rebuilt if changed else node
+    return node
+
+
+def _scrub_attachments_value(values: Values, raw: Any) -> Any:
+    if isinstance(raw, str):
+        if not raw:
+            return raw
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            return values.out_of(raw)
+        cleaned = _scrub_attachments_node(values, parsed)
+        return raw if cleaned is parsed else json.dumps(cleaned, ensure_ascii=False)
+    if isinstance(raw, (list, dict)):
+        return _scrub_attachments_node(values, raw)
+    return raw
+
+
 def _scrub_pins_container(values: Values, container: dict[str, Any]) -> dict[str, Any]:
     updated: dict[str, Any] | None = None
     for key in ("pins", "pins_json"):
         if key in container:
             old_val = container[key]
             new_val = _scrub_pins_value(values, old_val)
+            if new_val is not old_val:
+                if updated is None:
+                    updated = dict(container)
+                updated[key] = new_val
+    for key in ("attachments", "attachments_json"):
+        if key in container:
+            old_val = container[key]
+            new_val = _scrub_attachments_value(values, old_val)
             if new_val is not old_val:
                 if updated is None:
                     updated = dict(container)
@@ -147,6 +196,8 @@ def _scrub_event_pins(values: Values, event: dict[str, Any]) -> dict[str, Any]:
 def _out_of(values: Values, thing: Any, key: str = "") -> Any:
     if key in ("pins", "pins_json"):
         return _scrub_pins_value(values, thing)
+    if key in ("attachments", "attachments_json"):
+        return _scrub_attachments_value(values, thing)
     if isinstance(thing, str):
         if key == "type" or key.endswith("id") or (clean := values.out_of(thing)) == thing:
             return thing
@@ -349,7 +400,7 @@ class Nets:
         )
         shared = self._shared_values()
         if is_from_a_person or "steer" in str(event["type"]):
-            # User and steer prose stays untouched, but pin metadata is always scrubbed.
+            # User and steer prose stays untouched, but pin and attachment metadata are always scrubbed.
             if net is not None:
                 net.look()
                 net.sync(shared)

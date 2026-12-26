@@ -9,17 +9,31 @@ What the project asks for stands before them, because it is the same for all ses
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import posixpath
 import re
 import unicodedata
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from .files.hiding import looks_secret
-from .models import CatalogSnapshot, ChatMessage, Instructions, PreviewPin, SessionSummary
+from .models import (
+    MAX_ATTACHMENT_SOURCE_CHARS,
+    MAX_ATTACHMENT_TEXT_BYTES,
+    MAX_ATTACHMENT_TITLE_CHARS,
+    MAX_MESSAGE_ATTACHMENTS,
+    CatalogSnapshot,
+    ChatMessage,
+    Instructions,
+    MessageAttachment,
+    PreviewPin,
+    SessionSummary,
+    clamp_utf8_bytes,
+)
 from .preview.store import _is_valid_image_data_url
+from .tools_web import strip_invisible_unicode, wrap_external_content
 
 if TYPE_CHECKING:
     from .work import Agreed
@@ -422,6 +436,63 @@ def pin_images(msg: ChatMessage) -> list[str]:
     ]
 
 
+_MAX_TAINT_ATTACHMENT_SOURCE_CHARS = 120
+
+
+def attachment_source(
+    attachment: MessageAttachment,
+    *,
+    scrub: Callable[[str], str] | None = None,
+) -> str:
+    """Return the canonical `<kind>:<source>` taint label for an attachment."""
+    apply_scrub = scrub or (lambda value: value)
+    prefix = f"{attachment.kind}:"
+
+    def _label(raw: str) -> str:
+        cleaned = strip_invisible_unicode(apply_scrub(raw)).strip()
+        if cleaned.lower().startswith(prefix):
+            cleaned = cleaned[len(prefix) :].strip()
+        return " ".join(cleaned.split())[:MAX_ATTACHMENT_SOURCE_CHARS]
+
+    label = _label(attachment.source) or _label(attachment.title) or "unknown"
+    full = f"{prefix}{label}"
+    if len(full) > _MAX_TAINT_ATTACHMENT_SOURCE_CHARS:
+        return full[: _MAX_TAINT_ATTACHMENT_SOURCE_CHARS - 1].rstrip() + "…"
+    return full
+
+
+def _escape_xml_text(text: str) -> str:
+    return strip_invisible_unicode(text).replace("<", "&lt;").replace(">", "&gt;")
+
+
+def told_attachments(
+    msg: ChatMessage,
+    *,
+    scrub: Callable[[str], str] | None = None,
+) -> str:
+    """Wrap message attachments as untrusted `<external_content>` blocks for agents."""
+    if not msg.attachments:
+        return ""
+    apply_scrub = scrub or (lambda value: value)
+    blocks: list[str] = []
+    for attachment in msg.attachments[:MAX_MESSAGE_ATTACHMENTS]:
+        source = attachment_source(attachment, scrub=apply_scrub)
+        title_text = " ".join(strip_invisible_unicode(apply_scrub(attachment.title)).split())[
+            :MAX_ATTACHMENT_TITLE_CHARS
+        ]
+        clean_title = title_text.replace("<", "&lt;").replace(">", "&gt;")
+        raw_body = clamp_utf8_bytes(apply_scrub(attachment.text), MAX_ATTACHMENT_TEXT_BYTES)
+        clean_body = _escape_xml_text(raw_body)
+        if title_text and title_text != source and f"{attachment.kind}:{title_text}" != source:
+            body = f"Title: {clean_title}\n{clean_body}" if clean_body else f"Title: {clean_title}"
+        else:
+            body = clean_body
+        # Size the wrapper after XML escaping so valid <= 16 KB text is never truncated.
+        limit = len(body) + len(html.escape(source, quote=True)) + 128
+        blocks.append(wrap_external_content(body, source, limit=limit))
+    return "\n\n".join(blocks)
+
+
 def _some(paths: list[str]) -> str:
     more = f" and {left} more" if (left := len(paths) - _MOST_NAMES) > 0 else ""
     return ", ".join(quoted(path) for path in paths[:_MOST_NAMES]) + more
@@ -464,7 +535,9 @@ def _said(msg: ChatMessage, is_vision: bool) -> str | list[dict[str, Any]]:
     text = msg.content
     if msg.role == "steer":
         text = f"[User steering update]: {text}" if text else "[User steering update]"
-    text = _below_each_other(told_by_hand(msg), told_comments(msg), told_pins(msg), text)
+    text = _below_each_other(
+        told_by_hand(msg), told_comments(msg), told_pins(msg), told_attachments(msg), text
+    )
     if msg.catalog is not None:
         text = _below_each_other(catalog_as_told(msg.catalog), text)
     if msg.instructions is not None:

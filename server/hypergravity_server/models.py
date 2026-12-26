@@ -128,12 +128,48 @@ class PlanStep(BaseModel):
     status: PlanStepStatus = "pending"
 
 
+MessageAttachmentKind = Literal["window"]
+MAX_MESSAGE_ATTACHMENTS = 4
+MAX_ATTACHMENT_TEXT_BYTES = 16 * 1024
+MAX_ATTACHMENT_TITLE_CHARS = 200
+MAX_ATTACHMENT_SOURCE_CHARS = 200
+
+
+def clamp_utf8_bytes(value: str, max_bytes: int = MAX_ATTACHMENT_TEXT_BYTES) -> str:
+    """Truncate `value` without splitting a multi-byte UTF-8 character."""
+    if max_bytes <= 0:
+        return ""
+    encoded = value.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return value
+    return encoded[:max_bytes].decode("utf-8", errors="ignore")
+
+
+class MessageAttachment(BaseModel):
+    """Structured context attached to a message or steer, such as a captured window.
+
+    Fields are left unclamped on construction so scrubbing always sees full secrets
+    before callers clamp values for storage or display.
+    """
+
+    kind: MessageAttachmentKind = "window"
+    title: str = ""
+    source: str = ""
+    text: str = ""
+
+
 class QueuedSteer(BaseModel):
     id: str
     content: str
     mode: SteerMode = "queue"
     image_data_urls: list[str] = Field(default_factory=list)
     created_at: str
+    attachments: list[MessageAttachment] = Field(default_factory=list)
+
+    @field_validator("attachments")
+    @classmethod
+    def _cap_attachments(cls, value: list[MessageAttachment]) -> list[MessageAttachment]:
+        return value[:MAX_MESSAGE_ATTACHMENTS]
 
 
 class UserQuestion(BaseModel):
@@ -275,11 +311,18 @@ class ChatMessage(BaseModel):
     comments: list[LineComment] = Field(default_factory=list)
     # Elements or simulator regions pointed at in Preview and sent with this message.
     pins: list[PreviewPin] = Field(default_factory=list)
+    # Structured attachments (such as captured windows) sent with this message.
+    attachments: list[MessageAttachment] = Field(default_factory=list)
 
     @field_validator("pins")
     @classmethod
     def _cap_pins(cls, value: list[PreviewPin]) -> list[PreviewPin]:
         return value[:MAX_PREVIEW_PINS]
+
+    @field_validator("attachments")
+    @classmethod
+    def _cap_attachments(cls, value: list[MessageAttachment]) -> list[MessageAttachment]:
+        return value[:MAX_MESSAGE_ATTACHMENTS]
 
 
 class ApprovalRequest(BaseModel):

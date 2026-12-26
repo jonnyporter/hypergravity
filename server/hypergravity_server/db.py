@@ -14,11 +14,16 @@ from pathlib import Path
 from typing import Any, Literal, TypeVar
 
 import aiosqlite
+from pydantic import ValidationError
 
 from .config import get_db_path
 from .conversation import is_secret_path
 from .files.hiding import looks_secret, without_secrets
 from .models import (
+    MAX_ATTACHMENT_SOURCE_CHARS,
+    MAX_ATTACHMENT_TEXT_BYTES,
+    MAX_ATTACHMENT_TITLE_CHARS,
+    MAX_MESSAGE_ATTACHMENTS,
     Asked,
     AgentMode,
     ApprovalRequest,
@@ -28,6 +33,7 @@ from .models import (
     Instructions,
     LastRun,
     LineComment,
+    MessageAttachment,
     PlanStep,
     ReasoningEffort,
     RunOutcome,
@@ -35,6 +41,7 @@ from .models import (
     SandboxPolicy,
     ToolCallItem,
     UserQuestion,
+    clamp_utf8_bytes,
 )
 from .preview.store import decode_pins, encode_pins, merge_pins_json
 
@@ -86,6 +93,7 @@ CREATE TABLE IF NOT EXISTS messages (
     catalog_json TEXT,
     by_hand_json TEXT,
     pins_json TEXT,
+    attachments_json TEXT,
     FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
 );
 
@@ -440,6 +448,7 @@ _MESSAGE_MIGRATIONS: tuple[tuple[str, str], ...] = (
     ("catalog_json", "TEXT"),
     ("by_hand_json", "TEXT"),
     ("pins_json", "TEXT"),
+    ("attachments_json", "TEXT"),
 )
 
 _APPROVAL_MIGRATIONS: tuple[tuple[str, str], ...] = (
@@ -652,6 +661,116 @@ def _index_sessions_sync(
 
 def _catalog(stored: str | None) -> CatalogSnapshot | None:
     return CatalogSnapshot.model_validate_json(stored) if stored else None
+
+
+_ATTACHMENT_SCHEMA_KEYS = frozenset({"kind", "title", "source", "text"})
+
+
+def _scrub_attachment_node(value: Any, scrub: Callable[[str], str]) -> Any:
+    if isinstance(value, str):
+        return scrub(value)
+    if isinstance(value, list):
+        return [_scrub_attachment_node(item, scrub) for item in value]
+    if isinstance(value, dict):
+        return {
+            (
+                scrub(key)
+                if isinstance(key, str) and key not in _ATTACHMENT_SCHEMA_KEYS
+                else key
+            ): _scrub_attachment_node(item, scrub)
+            for key, item in value.items()
+        }
+    return value
+
+
+def _scrub_attachment_entry(item: MessageAttachment, scrub: Callable[[str], str]) -> dict[str, Any]:
+    # Preserve literal `kind` on valid entries and clamp only after scrubbing full strings.
+    return {
+        "kind": item.kind,
+        "title": scrub(item.title)[:MAX_ATTACHMENT_TITLE_CHARS] if item.title else "",
+        "source": scrub(item.source)[:MAX_ATTACHMENT_SOURCE_CHARS] if item.source else "",
+        "text": clamp_utf8_bytes(scrub(item.text), MAX_ATTACHMENT_TEXT_BYTES) if item.text else "",
+    }
+
+
+def _encode_attachments(
+    attachments: list[MessageAttachment],
+    *,
+    scrub: Callable[[str], str],
+) -> str | None:
+    if not attachments:
+        return None
+    cleaned = [
+        _scrub_attachment_entry(item, scrub)
+        for item in attachments[:MAX_MESSAGE_ATTACHMENTS]
+    ]
+    return json.dumps(cleaned)
+
+
+def _decode_attachments(raw: str | None) -> list[MessageAttachment]:
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return []
+    if not isinstance(parsed, list):
+        return []
+    out: list[MessageAttachment] = []
+    for entry in parsed:
+        try:
+            item = (
+                entry
+                if isinstance(entry, MessageAttachment)
+                else MessageAttachment.model_validate(entry)
+            )
+        except ValidationError:
+            continue
+        out.append(
+            item.model_copy(
+                update={
+                    "title": item.title[:MAX_ATTACHMENT_TITLE_CHARS],
+                    "source": item.source[:MAX_ATTACHMENT_SOURCE_CHARS],
+                    "text": clamp_utf8_bytes(item.text, MAX_ATTACHMENT_TEXT_BYTES),
+                }
+            )
+        )
+        if len(out) >= MAX_MESSAGE_ATTACHMENTS:
+            break
+    return out
+
+
+def _merge_attachments_json(
+    existing_raw: str | None,
+    attachments: list[MessageAttachment],
+    *,
+    scrub: Callable[[str], str],
+) -> str | None:
+    new_dicts = [
+        _scrub_attachment_entry(item, scrub)
+        for item in attachments[:MAX_MESSAGE_ATTACHMENTS]
+    ]
+    if not existing_raw:
+        return json.dumps(new_dicts) if new_dicts else None
+    try:
+        parsed = json.loads(existing_raw)
+    except ValueError:
+        return json.dumps(new_dicts) if new_dicts else None
+    if not isinstance(parsed, list):
+        return json.dumps(new_dicts) if new_dicts else None
+    merged: list[Any] = []
+    next_idx = 0
+    for entry in parsed:
+        try:
+            entry if isinstance(entry, MessageAttachment) else MessageAttachment.model_validate(entry)
+        except ValidationError:
+            merged.append(_scrub_attachment_node(entry, scrub))
+            continue
+        if next_idx < len(new_dicts):
+            merged.append(new_dicts[next_idx])
+            next_idx += 1
+    merged.extend(new_dicts[next_idx:])
+    return json.dumps(merged) if merged else None
 
 
 def _row_to_line_comment(row: aiosqlite.Row) -> LineComment:
@@ -2028,17 +2147,20 @@ class Database:
 
         return await self._run_write(_op)
 
-    def _said(self, msg: ChatMessage) -> tuple[str, str | None, str, str | None]:
-        """The words, steps, and pins as they are kept. Pins are scrubbed even on user messages."""
+    def _said_body(self, msg: ChatMessage) -> tuple[str, str | None, str]:
         said = [msg.content, msg.reasoning_content, [tc.model_dump() for tc in msg.tool_calls]]
         is_handover = msg.asked is not None and msg.asked.do == "hand_over"
         if msg.role != "user" or is_handover:
             said = self.without_values(msg.session_id, said)
-        pins_json = encode_pins(
-            msg.pins,
-            scrub=lambda text: self.without_values(msg.session_id, text),
-        )
-        return said[0], said[1], json.dumps(said[2]), pins_json
+        return said[0], said[1], json.dumps(said[2])
+
+    def _said(self, msg: ChatMessage) -> tuple[str, str | None, str, str | None, str | None]:
+        """The words, steps, pins, and attachments as kept. Pins and attachments are scrubbed even on user messages."""
+        content, reasoning, tool_calls = self._said_body(msg)
+        scrubber = lambda text: self.without_values(msg.session_id, text)
+        pins_json = encode_pins(msg.pins, scrub=scrubber)
+        attachments_json = _encode_attachments(msg.attachments, scrub=scrubber)
+        return content, reasoning, tool_calls, pins_json, attachments_json
 
     async def add_line_comment(
         self,
@@ -2216,7 +2338,7 @@ class Database:
         if self.prepare_search is not None and msg.role in ("user", "assistant"):
             await self.prepare_search(msg.session_id)
         is_handover = msg.role == "user" and msg.asked is not None and msg.asked.do == "hand_over"
-        content, reasoning, tool_calls, pins_json = self._said(msg)
+        content, reasoning, tool_calls, pins_json, attachments_json = self._said(msg)
         catalog_json = (
             json.dumps(
                 {
@@ -2254,8 +2376,8 @@ class Database:
                         INSERT INTO messages (
                             id, session_id, role, content, reasoning_content,
                             thinking_seconds, image_data_urls_json, tool_calls_json,
-                            agent_mode, created_at, seq, asked_json, instructions_json, catalog_json, by_hand_json, pins_json
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            agent_mode, created_at, seq, asked_json, instructions_json, catalog_json, by_hand_json, pins_json, attachments_json
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             msg.id,
@@ -2274,6 +2396,7 @@ class Database:
                             catalog_json,
                             json.dumps(msg.by_hand) if msg.by_hand else None,
                             pins_json,
+                            attachments_json,
                         ),
                     )
                     attached: list[LineComment] = []
@@ -2354,6 +2477,10 @@ class Database:
                 scrubbed_pins = decode_pins(pins_json)
                 if scrubbed_pins != msg.pins:
                     msg_updates["pins"] = scrubbed_pins
+            if attachments_json is not None:
+                scrubbed_attachments = _decode_attachments(attachments_json)
+                if scrubbed_attachments != msg.attachments:
+                    msg_updates["attachments"] = scrubbed_attachments
             return msg.model_copy(update=msg_updates) if msg_updates else msg
 
         return await self._run_write(_op)
@@ -2362,7 +2489,7 @@ class Database:
         if self.prepare_search is not None and msg.role in ("user", "assistant"):
             await self.prepare_search(msg.session_id)
         is_handover = msg.role == "user" and msg.asked is not None and msg.asked.do == "hand_over"
-        content, reasoning, tool_calls, _ = self._said(msg)
+        content, reasoning, tool_calls = self._said_body(msg)
 
         async def _op() -> None:
             async with self._connect(isolation_level=None) as conn:
@@ -2370,22 +2497,29 @@ class Database:
                 await conn.execute("BEGIN IMMEDIATE")
                 try:
                     async with conn.execute(
-                        "SELECT pins_json FROM messages WHERE id = ?", (msg.id,)
+                        "SELECT pins_json, attachments_json FROM messages WHERE id = ?", (msg.id,)
                     ) as cur:
                         row = await cur.fetchone()
                     existing_pins_json = row[0] if row is not None else None
+                    existing_attachments_json = row[1] if row is not None else None
+                    scrubber = lambda text: self.without_values(msg.session_id, text)
                     pins_json = merge_pins_json(
                         existing_pins_json,
                         msg.pins,
-                        scrub=lambda text: self.without_values(msg.session_id, text),
+                        scrub=scrubber,
+                    )
+                    attachments_json = _merge_attachments_json(
+                        existing_attachments_json,
+                        msg.attachments,
+                        scrub=scrubber,
                     )
                     await conn.execute(
                         """
                         UPDATE messages
-                        SET content = ?, reasoning_content = ?, thinking_seconds = ?, tool_calls_json = ?, pins_json = ?
+                        SET content = ?, reasoning_content = ?, thinking_seconds = ?, tool_calls_json = ?, pins_json = ?, attachments_json = ?
                         WHERE id = ?
                         """,
-                        (content, reasoning, msg.thinking_seconds, tool_calls, pins_json, msg.id),
+                        (content, reasoning, msg.thinking_seconds, tool_calls, pins_json, attachments_json, msg.id),
                     )
                     if msg.role in ("user", "assistant"):
                         indexed_body = self.scrub_search(
@@ -2433,6 +2567,7 @@ class Database:
             by_hand=json.loads(row["by_hand_json"] or "[]"),
             comments=list(comments) if comments is not None else [],
             pins=decode_pins(row["pins_json"]),
+            attachments=_decode_attachments(row["attachments_json"]),
         )
 
     async def last_instructions(self, session_id: str) -> Instructions | None:

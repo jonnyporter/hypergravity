@@ -13,8 +13,10 @@ from typing import TYPE_CHECKING
 
 from ..conversation import (
     AGREED_MAX_CHARS,
+    attachment_source,
     pin_images,
     told_agreed,
+    told_attachments,
     told_by_hand,
     told_comments,
     told_pins,
@@ -313,7 +315,12 @@ def catching_up(
     for message in reversed(messages[start:]):
         words = "\n\n".join(
             part
-            for part in (told_comments(message), told_pins(message), message.content.strip())
+            for part in (
+                told_comments(message),
+                told_pins(message),
+                told_attachments(message, scrub=apply_scrub),
+                message.content.strip(),
+            )
             if part
         )
         done = [
@@ -404,11 +411,24 @@ async def _session_gone(runner: AgentRunner, session_id: str) -> bool:
     return False
 
 
+async def _taint_attachments(
+    runner: AgentRunner, session_id: str, messages: Sequence[ChatMessage]
+) -> None:
+    if runner.keeper is None:
+        return
+    for msg in messages:
+        for attachment in msg.attachments:
+            await runner.keeper.taint(session_id, attachment_source(attachment))
+
+
 async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -> None:
     """Raises what goes wrong. The caller writes it down, as it does for a local model."""
     session_id, agent_id = session.id, session.agent_id
     endpoint = resolve_endpoint(runner, agent_id)
     if endpoint is not None:
+        await _ensure_nets(runner, session)
+        history = await runner.db.list_messages(session_id)
+        await _taint_attachments(runner, session_id, history[-1:])
         await run_remote_api(runner, session, run_id, endpoint)
         return
     turn = AgentTurn(runner, session, run_id)
@@ -472,10 +492,17 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
         else:
             plan_steps, touched, failed_tries = (), (), ()
             scrub = lambda text: runner.nets.out_of(session_id, text)
+        await _taint_attachments(runner, session_id, new)
         body = "\n\n".join(
             part
             for m in new
-            for part in (told_by_hand(m), told_comments(m), told_pins(m), m.content)
+            for part in (
+                told_by_hand(m),
+                told_comments(m),
+                told_pins(m),
+                told_attachments(m, scrub=scrub),
+                m.content,
+            )
             if part
         )
         if is_handover_turn:

@@ -11,7 +11,7 @@ import os
 import re
 import time
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Sequence
 from contextlib import aclosing
 from dataclasses import dataclass, field
 from functools import partial
@@ -42,6 +42,10 @@ from .outcomes import Outcomes
 from .work_details import limit_of
 from .work import clean_taint_source
 from .models import (
+    MAX_ATTACHMENT_SOURCE_CHARS,
+    MAX_ATTACHMENT_TEXT_BYTES,
+    MAX_ATTACHMENT_TITLE_CHARS,
+    MAX_MESSAGE_ATTACHMENTS,
     Asked,
     UNNAMED_TITLES,
     title_for,
@@ -50,6 +54,7 @@ from .models import (
     Instructions,
     LastRun,
     LoadModelRequest,
+    MessageAttachment,
     PlanStep,
     PlanStepStatus,
     PreviewPin,
@@ -58,6 +63,7 @@ from .models import (
     SessionSummary,
     ToolCallItem,
     UserQuestion,
+    clamp_utf8_bytes,
 )
 from .projects import AllowedTool, Project
 from .preview.store import normalize_pins, scrub_pins
@@ -769,6 +775,58 @@ def _invalid_pin_message(exc: ValidationError) -> str:
 
 
 _PINS_SCAN_FAILED_ERROR = "Couldn’t check preview pins for secrets. Try again."  # words: draft
+_ATTACHMENTS_SCAN_FAILED_ERROR = (
+    "Couldn’t check attachments for secrets. Try again."  # words: draft
+)
+
+
+def _invalid_attachment_message(exc: ValidationError) -> str:
+    """Describe a rejected attachment without echoing raw input values."""
+    first = exc.errors()[0] if exc.errors() else None
+    if first is None:
+        return "Invalid message attachment."  # words: draft
+    parts = [
+        str(part)
+        for part in first.get("loc", ())
+        if isinstance(part, int) or part in MessageAttachment.model_fields
+    ]
+    return (
+        f"Invalid message attachment field: {'.'.join(parts)}."  # words: draft
+        if parts
+        else "Invalid message attachment."  # words: draft
+    )
+
+
+def _validate_raw_attachments(
+    attachments: Sequence[MessageAttachment | dict[str, Any]] | None,
+    *,
+    limit: int = MAX_MESSAGE_ATTACHMENTS,
+) -> list[dict[str, str]]:
+    """Validate fields without cutting `text` so secrets crossing 16 KB stay scrubbable."""
+    if not attachments or limit <= 0:
+        return []
+    out: list[dict[str, str]] = []
+    for raw in attachments:
+        if isinstance(raw, MessageAttachment):
+            data = raw.model_dump()
+        elif isinstance(raw, dict):
+            MessageAttachment.model_validate({**raw, "text": ""})
+            raw_text = raw.get("text", "")
+            if not isinstance(raw_text, str):
+                MessageAttachment.model_validate(raw)
+            data = {
+                "kind": str(raw.get("kind", "window")),
+                "title": str(raw.get("title", "")),
+                "source": str(raw.get("source", "")),
+                "text": raw_text,
+            }
+        else:
+            MessageAttachment.model_validate(raw)
+            continue
+        out.append(data)
+        if len(out) >= limit:
+            break
+    return out
 
 
 class AgentRunner:
@@ -1729,6 +1787,40 @@ class AgentRunner:
             out.append(pin)
         return out
 
+    def _scrub_session_attachments(
+        self,
+        session_id: str,
+        raw_attachments: Sequence[MessageAttachment | dict[str, Any]],
+        *,
+        extra_values: Values | None = None,
+    ) -> list[MessageAttachment]:
+        if not raw_attachments:
+            return []
+
+        def _scrub_text(text: str) -> str:
+            if not text:
+                return text
+            if extra_values is not None:
+                text = extra_values.out_of(text)
+            return self.nets.out_of(session_id, text)
+
+        out: list[MessageAttachment] = []
+        for item in raw_attachments[:MAX_MESSAGE_ATTACHMENTS]:
+            data = item.model_dump() if isinstance(item, MessageAttachment) else dict(item)
+            title = _scrub_text(str(data.get("title", "")))[:MAX_ATTACHMENT_TITLE_CHARS]
+            source = _scrub_text(str(data.get("source", "")))[:MAX_ATTACHMENT_SOURCE_CHARS]
+            text = clamp_utf8_bytes(
+                _scrub_text(str(data.get("text", ""))), MAX_ATTACHMENT_TEXT_BYTES
+            )
+            cleaned = {
+                "kind": data.get("kind", "window"),
+                "title": title,
+                "source": source,
+                "text": text,
+            }
+            out.append(MessageAttachment.model_validate(cleaned))
+        return out
+
     async def handle_steer(
         self,
         session_id: str,
@@ -1737,6 +1829,7 @@ class AgentRunner:
         images: list[str] | None = None,
         *,
         pins: list[PreviewPin | dict[str, Any]] | None = None,
+        attachments: Sequence[MessageAttachment | dict[str, Any]] | None = None,
     ) -> None:
         session = await self.db.get_session(session_id)
         if session is None:
@@ -1760,7 +1853,15 @@ class AgentRunner:
                 {"type": "error", "message": _invalid_pin_message(exc)},
             )
             return
-        if not cleaned and not cleaned_images and not normalized_pins:
+        try:
+            raw_attachments = _validate_raw_attachments(attachments)
+        except ValidationError as exc:
+            await self.broadcaster.broadcast(
+                session_id,
+                {"type": "error", "message": _invalid_attachment_message(exc)},
+            )
+            return
+        if not cleaned and not cleaned_images and not normalized_pins and not raw_attachments:
             await self.broadcaster.broadcast(
                 session_id,
                 {"type": "error", "message": "Message can’t be empty."},
@@ -1768,7 +1869,8 @@ class AgentRunner:
             return
 
         scrubbed_pins: list[PreviewPin] = []
-        if normalized_pins:
+        scrubbed_attachments: list[MessageAttachment] = []
+        if normalized_pins or raw_attachments:
             keys_learned = await self._learn_keys(session)
             if await self.db.get_session(session_id) is None:
                 self.nets.forget(session_id)
@@ -1776,14 +1878,27 @@ class AgentRunner:
                     session_id, {"type": "error", "message": "Session not found."}
                 )
                 return
-            if keys_learned:
-                scrubbed_pins = self._scrub_session_pins(session_id, normalized_pins)
+            if keys_learned and self.nets.knows(session_id):
+                if normalized_pins:
+                    scrubbed_pins = self._scrub_session_pins(session_id, normalized_pins)
+                if raw_attachments:
+                    scrubbed_attachments = self._scrub_session_attachments(
+                        session_id, raw_attachments
+                    )
             else:
-                logger.info("Omitting preview pins from steer because secret scan failed.")
+                if normalized_pins:
+                    logger.info("Omitting preview pins from steer because secret scan failed.")
+                if raw_attachments:
+                    logger.info("Omitting attachments from steer because secret scan failed.")
                 if not cleaned and not cleaned_images:
+                    error_msg = (
+                        _ATTACHMENTS_SCAN_FAILED_ERROR
+                        if raw_attachments and not normalized_pins
+                        else _PINS_SCAN_FAILED_ERROR
+                    )
                     await self.broadcaster.broadcast(
                         session_id,
-                        {"type": "error", "message": _PINS_SCAN_FAILED_ERROR},
+                        {"type": "error", "message": error_msg},
                     )
                     return
 
@@ -1814,6 +1929,7 @@ class AgentRunner:
                     mode=steer_mode,
                     image_data_urls=cleaned_images,
                     created_at=utc_now(),
+                    attachments=scrubbed_attachments,
                 )
                 rt.steer_queue.append(steer)
                 if scrubbed_pins:
@@ -1831,7 +1947,11 @@ class AgentRunner:
 
         if start_fresh:
             await self.handle_user_message(
-                session_id, cleaned, images=cleaned_images, pins=scrubbed_pins
+                session_id,
+                cleaned,
+                images=cleaned_images,
+                pins=scrubbed_pins,
+                attachments=scrubbed_attachments,
             )
             return
 
@@ -1884,13 +2004,13 @@ class AgentRunner:
         async with rt.lock:
             if not rt.steer_queue:
                 return []
-            has_pins = any(rt.steer_pins.get(item.id) for item in rt.steer_queue)
 
         session = await self.db.get_session(session_id)
         attach_comments = False
         fresh_values: Values | None = None
         scrub_comment: Callable[[str], str] | None = None
         pins_scan_failed = False
+        scan_done = False
         # Refresh before clearing `rt.steer_queue` so Stop or cancellation never drops queued steers.
         if session is not None and await self.db.list_line_comments(session_id):
             fresh_values = await self._refresh_comment_nets(session)
@@ -1905,7 +2025,26 @@ class AgentRunner:
                 scrub_comment = lambda text: self.nets.out_of(session_id, fresh_values.out_of(text))
             else:
                 pins_scan_failed = True
-        elif session is not None and has_pins:
+            scan_done = True
+
+        while True:
+            async with rt.lock:
+                if not rt.steer_queue:
+                    return []
+                needs_scan = (
+                    not scan_done
+                    and session is not None
+                    and any(
+                        bool(rt.steer_pins.get(item.id)) or bool(item.attachments)
+                        for item in rt.steer_queue
+                    )
+                )
+                if not needs_scan:
+                    pending = list(rt.steer_queue)
+                    pending_pins = {item.id: rt.steer_pins.pop(item.id, []) for item in pending}
+                    rt.steer_queue.clear()
+                    rt.steer_pins.clear()
+                    break
             if not await self._learn_keys(session):
                 pins_scan_failed = True
             if await self.db.get_session(session_id) is None:
@@ -1914,14 +2053,7 @@ class AgentRunner:
                     rt.steer_queue.clear()
                     rt.steer_pins.clear()
                 return []
-
-        async with rt.lock:
-            if not rt.steer_queue:
-                return []
-            pending = list(rt.steer_queue)
-            pending_pins = {item.id: rt.steer_pins.pop(item.id, []) for item in pending}
-            rt.steer_queue.clear()
-            rt.steer_pins.clear()
+            scan_done = True
 
         applied: list[ChatMessage] = []
         took_by_hand = False
@@ -1939,20 +2071,38 @@ class AgentRunner:
                 )
             else:
                 scrubbed_pins = []
+            raw_attachments = list(steer.attachments)
+            attachments_dropped = False
+            if raw_attachments and (pins_scan_failed or not self.nets.knows(session_id)):
+                logger.info("Omitting attachments from steer because secret scan failed.")
+                scrubbed_attachments: list[MessageAttachment] = []
+                attachments_dropped = True
+            elif raw_attachments:
+                scrubbed_attachments = self._scrub_session_attachments(
+                    session_id, raw_attachments, extra_values=fresh_values
+                )
+            else:
+                scrubbed_attachments = []
             if (
-                pins_dropped
+                (pins_dropped or attachments_dropped)
                 and not steer.content.strip()
                 and not steer.image_data_urls
                 and not scrubbed_pins
+                and not scrubbed_attachments
                 and not has_pending_comments
             ):
+                error_msg = (
+                    _ATTACHMENTS_SCAN_FAILED_ERROR
+                    if attachments_dropped and not pins_dropped
+                    else _PINS_SCAN_FAILED_ERROR
+                )
                 await self.broadcaster.broadcast(
                     session_id,
                     {"type": "steer_cancelled", "steer_id": steer.id},
                 )
                 await self.broadcaster.broadcast(
                     session_id,
-                    {"type": "error", "message": _PINS_SCAN_FAILED_ERROR},
+                    {"type": "error", "message": error_msg},
                 )
                 continue
             by_hand = (
@@ -1970,6 +2120,7 @@ class AgentRunner:
                 created_at=utc_now(),
                 by_hand=by_hand,
                 pins=scrubbed_pins,
+                attachments=scrubbed_attachments,
             )
             saved = await self.db.add_message(
                 steer_msg,
@@ -1980,6 +2131,9 @@ class AgentRunner:
                 break
             took_by_hand = True
             has_pending_comments = False
+            if saved.attachments and self.keeper is not None:
+                for attachment in saved.attachments:
+                    await self.keeper.taint(session_id, conversation.attachment_source(attachment))
             await self.broadcaster.broadcast(
                 session_id,
                 {
@@ -2133,6 +2287,7 @@ class AgentRunner:
         *,
         asked: Asked | None = None,
         pins: list[PreviewPin | dict[str, Any]] | None = None,
+        attachments: Sequence[MessageAttachment | dict[str, Any]] | None = None,
     ) -> None:
         try:
             normalized_pins = normalize_pins(pins)
@@ -2140,6 +2295,14 @@ class AgentRunner:
             await self.broadcaster.broadcast(
                 session_id,
                 {"type": "error", "message": _invalid_pin_message(exc)},
+            )
+            return
+        try:
+            raw_attachments = _validate_raw_attachments(attachments)
+        except ValidationError as exc:
+            await self.broadcaster.broadcast(
+                session_id,
+                {"type": "error", "message": _invalid_attachment_message(exc)},
             )
             return
 
@@ -2248,15 +2411,32 @@ class AgentRunner:
                 )
             else:
                 scrubbed_pins = []
+            attachments_dropped = False
+            if raw_attachments and (pins_scan_failed or not self.nets.knows(session_id)):
+                logger.info("Omitting attachments from message because secret scan failed.")
+                scrubbed_attachments: list[MessageAttachment] = []
+                attachments_dropped = True
+            elif raw_attachments:
+                scrubbed_attachments = self._scrub_session_attachments(
+                    session_id, raw_attachments, extra_values=fresh_values
+                )
+            else:
+                scrubbed_attachments = []
             if (
-                pins_dropped
+                (pins_dropped or attachments_dropped)
                 and not content.strip()
                 and not cleaned_images
                 and not scrubbed_pins
+                and not scrubbed_attachments
                 and not attach_comments
                 and asked is None
             ):
-                await self.finish_run(session_id, run_id, "error", _PINS_SCAN_FAILED_ERROR)
+                error_msg = (
+                    _ATTACHMENTS_SCAN_FAILED_ERROR
+                    if attachments_dropped and not pins_dropped
+                    else _PINS_SCAN_FAILED_ERROR
+                )
+                await self.finish_run(session_id, run_id, "error", error_msg)
                 return
             user_msg = ChatMessage(
                 id=str(uuid.uuid4()),
@@ -2270,6 +2450,7 @@ class AgentRunner:
                 instructions=await self._new_instructions(session),
                 by_hand=self.keeper.take_by_hand(session_id) if self.keeper is not None else [],
                 pins=scrubbed_pins,
+                attachments=scrubbed_attachments,
             )
             saved = await self.db.add_message(
                 user_msg, attach_comments=attach_comments, scrub=scrub_comment
@@ -2282,6 +2463,11 @@ class AgentRunner:
                         rt.active_started_at = None
                 return
             user_msg = saved
+            if user_msg.attachments and self.keeper is not None:
+                for attachment in user_msg.attachments:
+                    await self.keeper.taint(
+                        session_id, conversation.attachment_source(attachment)
+                    )
 
             if session.title in UNNAMED_TITLES and content.strip():
                 if not keys_learned or not self.nets.knows(session_id):

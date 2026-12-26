@@ -428,7 +428,15 @@ async def dispatch_ws_client_event(
         images = payload.get("images") or []
         if not isinstance(images, list):
             images = []
-        await agent.handle_user_message(session_id, content, images)
+        raw_attachments = payload.get("attachments")
+        if raw_attachments is None or raw_attachments == []:
+            await agent.handle_user_message(session_id, content, images)
+        elif not isinstance(raw_attachments, list):
+            await send_json({"type": "error", "message": "Invalid message attachment."})  # words: draft
+        else:
+            await agent.handle_user_message(
+                session_id, content, images, attachments=raw_attachments
+            )
     elif msg_type == "steer":
         if not has_rights(rights, "all"):
             await deny()
@@ -438,7 +446,15 @@ async def dispatch_ws_client_event(
         images = payload.get("images") or []
         if not isinstance(images, list):
             images = []
-        await agent.handle_steer(session_id, content, mode=mode, images=images)
+        raw_attachments = payload.get("attachments")
+        if raw_attachments is None or raw_attachments == []:
+            await agent.handle_steer(session_id, content, mode=mode, images=images)
+        elif not isinstance(raw_attachments, list):
+            await send_json({"type": "error", "message": "Invalid message attachment."})  # words: draft
+        else:
+            await agent.handle_steer(
+                session_id, content, mode=mode, images=images, attachments=raw_attachments
+            )
     elif msg_type == "cancel_steer":
         if not has_rights(rights, "all"):
             await deny()
