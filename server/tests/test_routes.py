@@ -81,6 +81,7 @@ _ROUTES = {
     "POST /api/sessions": 422,
     f"GET {_SESSION}": 404,
     f"DELETE {_SESSION}": 404,
+    f"POST {_SESSION}/undo-delete": 404,
     f"PATCH {_SESSION}": 422,
     f"GET {_SESSION}/file": 422,
     f"GET {_SESSION}/changes": 404,

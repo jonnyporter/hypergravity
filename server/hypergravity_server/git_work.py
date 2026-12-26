@@ -631,6 +631,8 @@ async def name_copy(folder: str, session_id: str, title: str) -> None:
 
 async def why_keep_copy(folder: str) -> str | None:
     """What would be lost with the copy, or `None` if nothing would."""
+    if not Path(folder).is_dir():
+        return None
     if await _ask(folder, "status", "--porcelain") != "":
         return "it has uncommitted changes"
     if await holds_repositories(await _do(folder, "rev-parse", "--show-toplevel")):
@@ -651,6 +653,27 @@ class Removed(BaseModel):
     only_there: str | None = None
 
 
+async def _ignored_only_here(root: str, common: str) -> tuple[str | None, list[Path]]:
+    code, ignored, err = await _run(
+        ["git", "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"], root
+    )
+    if code or err:
+        raise GitProblem(in_words(err))
+    return await asyncio.to_thread(
+        _only_here, Path(root), Path(common).parent, list(filter(None, ignored.split("\0")))
+    )
+
+
+async def only_in_copy(folder: str) -> str | None:
+    """The first ignored file that exists only in this copy, without moving or removing anything."""
+    if not is_our_copy(folder) or not Path(folder).is_dir():
+        return None
+    root = await _do(folder, "rev-parse", "--show-toplevel")
+    common = await _do(folder, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    only_there, _ = await _ignored_only_here(root, common)
+    return only_there
+
+
 async def remove_copy(folder: str, *, has_landed: bool = False) -> Removed | None:
     """Only if nothing is lost with it, otherwise `None`. The branch stays when it has commits of its
     own, also when what is in them was merged in another way."""
@@ -663,14 +686,7 @@ async def remove_copy(folder: str, *, has_landed: bool = False) -> Removed | Non
     common = await _do(folder, "rev-parse", "--path-format=absolute", "--git-common-dir")
     if await holds_repositories(root):
         return None
-    code, ignored, err = await _run(
-        ["git", "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"], root
-    )
-    if code or err:
-        raise GitProblem(in_words(err))
-    only_there, made = await asyncio.to_thread(
-        _only_here, Path(root), Path(common).parent, list(filter(None, ignored.split("\0")))
-    )
+    only_there, made = await _ignored_only_here(root, common)
     if only_there is not None:
         if await _ask(root, "status", "--porcelain", "--ignore-submodules=none") != "":
             return None

@@ -1566,3 +1566,21 @@ RESTORE_IN_PROGRESS: Sentence = "Restoring a checkpoint in this folder. Wait for
 # A checkpoint ID was not found in the project.
 # words: draft
 NO_SUCH_CHECKPOINT: Sentence = "Checkpoint not found."
+
+# ------------------------------------------------------------- list organization
+
+# Tried to archive a session while the agent, checks, or a merge are still running.
+# words: draft
+STOP_BEFORE_ARCHIVE: Sentence = "Stop this session before archiving it."
+
+# Tried to delete a session after a merge entered its final steps into main.
+# words: draft
+MERGE_IN_PROGRESS: Sentence = "Wait for the merge into main to finish before deleting."
+
+# Tried to undo a deletion after the grace period or after a restart purged the session.
+# words: draft
+CANNOT_RESTORE_SESSION: Sentence = "This session can no longer be restored."
+
+# Tried to snooze a session with a past or invalid timestamp.
+# words: draft
+BAD_LATER_TIME: Sentence = "Choose a future time, or until it needs you."

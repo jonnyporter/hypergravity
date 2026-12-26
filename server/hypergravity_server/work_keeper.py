@@ -26,7 +26,7 @@ from .git_work import current_branch, project_of, takes_pull_requests, tip_of
 from .hyg.words import given
 from .models import ApprovalRequest, LastRun, LeftOut, SessionSummary, ToolCallItem, Work, WorkAsks, WorkLanding
 from .projects import Projects
-from .work import Checking, CheckResult, Facts, Landed, Now, WorkRecord, work_of
+from .work import GOES_TO_ITS_END, Checking, CheckResult, Facts, Landed, Now, WorkRecord, work_of
 from .work_checkpoints import WorkCheckpoints
 from .work_checks import WorkChecker
 from .work_clashes import WorkClashes
@@ -105,6 +105,8 @@ class Live:
     saving: asyncio.Lock = field(default_factory=asyncio.Lock)
     told: Work | None = None
     is_telling: bool = False
+    last_work_state: str | None = None
+    last_work_event: str | None = None
 
 
 class WorkKeeper:
@@ -122,6 +124,8 @@ class WorkKeeper:
         self._work: set[asyncio.Task[Any]] = set()
         self._watched: list[str] = []
         self._comparing: set[str] = set()
+        self._paused: set[str] = set()
+        self._later_sessions: set[str] = set()
         self._watch_later: asyncio.Task[None] | None = None
         self.checker = WorkChecker(agent, engine, projects, self)
         self.checkpoints = WorkCheckpoints(agent, engine, self)
@@ -156,16 +160,37 @@ class WorkKeeper:
             asks=asks, asks_line=line, may_always=may_always and session.agent_mode not in ("ask", "plan"),
             checks=project.checks, checking=live.checking, checks_were_stopped=live.checks_were_stopped,
             landing=live.landing, lands_by_request=project.lands_by == "pull_request",
-            others=self.clashes.others_of(record) if record is not None else [],
+            others=(
+                [other for other in self.clashes.others_of(record) if other.id not in self._paused]
+                if record is not None
+                else []
+            ),
             helpers=self._helpers(session) if record is not None and record.limit is not None else [],
         )  # fmt: skip
         return work_of(session, record, now, scrub=lambda text: self._scrub_text(session.id, text))
 
     def with_work(self, session: SessionSummary) -> SessionSummary:
         """For someone who looks at it now."""
-        if self.live(session.id).is_stale:
+        if session.id not in self._paused and self.live(session.id).is_stale:
             self._look_later(session.id)
-        return session.model_copy(update={"work": self.work_for(session)})
+        work = self.work_for(session)
+        if session.later_until is not None:
+            self._later_sessions.add(session.id)
+            live = self.live(session.id)
+            if live.last_work_state is None:
+                live.last_work_state = work.state
+                live.last_work_event = work.event_id
+        else:
+            self._later_sessions.discard(session.id)
+        record = self._records.get(session.id)
+        branch = record.facts.branch if record is not None and record.facts is not None else None
+        return session.model_copy(
+            update={
+                "work": work,
+                "project_path": self.project_of(session),
+                "branch": branch,
+            }
+        )
 
     def is_own(self, session: SessionSummary, path: str) -> bool | None:
         """Whether the session itself changed a file. `None` when nobody took notes."""
@@ -190,10 +215,68 @@ class WorkKeeper:
 
     @property
     def records(self) -> dict[str, WorkRecord]:
-        return self._records
+        return {id: record for id, record in self._records.items() if id not in self._paused}
+
+    def is_paused(self, session_id: str) -> bool:
+        return session_id in self._paused
 
     def records_in(self, project: str) -> dict[str, WorkRecord]:
-        return {id: record for id, record in self._records.items() if record.project == project}
+        return {
+            id: record
+            for id, record in self._records.items()
+            if id not in self._paused and record.project == project
+        }
+
+    def is_landing_to_end(self, session_id: str) -> bool:
+        entry = self.lander._entry(session_id)
+        if entry is not None:
+            return entry.landing.step in GOES_TO_ITS_END
+        landing = self.live(session_id).landing
+        return landing is not None and landing.step in GOES_TO_ITS_END
+
+    def note_later(self, session: SessionSummary, work: Work | None = None) -> None:
+        """Tracks snoozed sessions and the state already present when snoozed."""
+        live = self.live(session.id)
+        if session.later_until is None:
+            self._later_sessions.discard(session.id)
+            return
+        self._later_sessions.add(session.id)
+        current = work if work is not None else self.work_for(self._agent.with_status(session))
+        live.last_work_state = current.state
+        live.last_work_event = current.event_id
+
+    def later_snapshot(self, session_id: str) -> tuple[str | None, str | None, bool]:
+        live = self.live(session_id)
+        return (live.last_work_state, live.last_work_event, session_id in self._later_sessions)
+
+    def track_later(self, session_id: str) -> None:
+        self._later_sessions.add(session_id)
+
+    def restore_later(
+        self, session_id: str, state: str | None, event: str | None, tracked: bool
+    ) -> None:
+        live = self.live(session_id)
+        live.last_work_state = state
+        live.last_work_event = event
+        if tracked:
+            self._later_sessions.add(session_id)
+        else:
+            self._later_sessions.discard(session_id)
+
+    async def wake_later(
+        self, session_id: str, *, expected_until: str
+    ) -> SessionSummary | None:
+        """Clears an expired `later_until` timestamp and notifies open listeners."""
+        cleared = await self._db.clear_later(session_id, expected_until=expected_until)
+        if cleared is None:
+            return None
+        self._later_sessions.discard(session_id)
+        if self._agent.broadcaster.has_listeners(session_id):
+            work = self.work_for(self._agent.with_status(cleared))
+            await self._agent.broadcaster.broadcast(
+                session_id, {"type": "work_updated", "work": work.model_dump()}
+            )
+        return cleared
 
     def project_of(self, session: SessionSummary) -> str:
         """The main folder of its repository, or its own folder where there is no Git."""
@@ -315,7 +398,7 @@ class WorkKeeper:
         """The sessions that go on by themselves, with the time."""
         found = []
         for id, record in self._records.items():
-            if record.limit is not None and record.limit.goes_on and record.limit.until:
+            if id not in self._paused and record.limit is not None and record.limit.goes_on and record.limit.until:
                 found.append((id, record.limit.until))
         return found
 
@@ -346,15 +429,23 @@ class WorkKeeper:
 
     async def start(self) -> None:
         self._records = {id: WorkRecord.model_validate_json(data) for id, data in (await self._db.load_work()).items()}
-        for session in await self._db.list_sessions():
+        sessions = await self._db.list_sessions()
+        live_ids = {session.id for session in sessions}
+        for session in sessions:
             self.live(session.id).title = session.title
         for id, record in self._records.items():
+            if id not in live_ids:
+                self._paused.add(id)
+                continue
             live = self.live(id)
             live.folder = record.folder
             if record.landing_pending:
                 record.seen = False
             # Anything can have happened while the helper was not running.
             live.is_stale = _is_open_work(record)
+        for session in sessions:
+            if session.later_until is not None:
+                self.note_later(session)
         self._watch()
         self.requests.begin()
 
@@ -388,11 +479,37 @@ class WorkKeeper:
         self._watch()
         self.tell(session_id)
 
+    def pause(self, session_id: str) -> None:
+        """Stops watching and emitting for a soft-deleted session while keeping its WorkRecord."""
+        self._paused.add(session_id)
+        if (live := self._lives.get(session_id)) is not None and live.later is not None:
+            live.later.cancel()
+            live.later = None
+        self._watch()
+        if (record := self._records.get(session_id)) is not None and record.project:
+            self.clashes.compare_later(record.project)
+
+    def resume(self, session_id: str) -> None:
+        """Resumes watching a restored session with its WorkRecord intact."""
+        self._paused.discard(session_id)
+        record = self._records.get(session_id)
+        if record is not None and _is_open_work(record):
+            self.live(session_id).is_stale = True
+            self._look_later(session_id)
+        self._watch()
+        if record is not None and record.project:
+            self.clashes.compare_later(record.project)
+        self.tell(session_id)
+
     def forget(self, session_id: str) -> None:
+        self._paused.discard(session_id)
+        self._later_sessions.discard(session_id)
         self.lander.drop(session_id)
         self.checker.drop(session_id)
         record = self._records.pop(session_id, None)
-        self._lives.pop(session_id, None)
+        live = self._lives.pop(session_id, None)
+        if live is not None and live.later is not None:
+            live.later.cancel()
         self._watch()
         if record is not None and record.is_copy and self.files is not None:
             self.files.forget(record.folder)
@@ -404,6 +521,8 @@ class WorkKeeper:
     async def before_message(self, session: SessionSummary, *, begins_run: bool) -> None:
         """Before an agent hears a message. Notes how the folder is, so that what it changes can be
         told from what others did before."""
+        if session.id in self._paused:
+            return
         live = self.live(session.id)
         record = self._records.get(session.id)
         if record is None or record.folder != session.workspace_path:
@@ -414,6 +533,8 @@ class WorkKeeper:
         if begins_run and self.notifications is not None:
             await self.notifications.on_run_started(session.id)
         async with live.noting:
+            if session.id in self._paused:
+                return
             if begins_run:
                 live.has_begun = True
                 live.run.clear()
@@ -425,7 +546,11 @@ class WorkKeeper:
                     await self._look_now(session.id, limit=_MOST_WAIT)
             elif live.steps:
                 return  # What the step under way changes is still to be told from what was before it.
+            if session.id in self._paused:
+                return
             self._note_folder(record, await self._touched(live), is_new=begins_run)
+            if session.id in self._paused:
+                return
             await self.save(session.id)
 
     def _note_folder(self, record: WorkRecord, found: dict[str, Any] | None, *, is_new: bool) -> None:
@@ -440,6 +565,8 @@ class WorkKeeper:
 
     async def noted(self, session_id: str, can_go_back: bool) -> None:
         """Whether the files can be put back to how they were before the last message."""
+        if session_id in self._paused:
+            return
         record = self._records.get(session_id)
         if record is not None and record.can_go_back != can_go_back:
             record.can_go_back = can_go_back
@@ -487,6 +614,8 @@ class WorkKeeper:
 
     def take_by_hand(self, session_id: str) -> list[str]:
         """For the next message."""
+        if session_id in self._paused:
+            return []
         record = self._records.get(session_id)
         if record is None or not record.by_hand:
             return []
@@ -726,6 +855,8 @@ class WorkKeeper:
 
     def _look_later(self, session_id: str) -> None:
         """Soon, but not more often than makes sense."""
+        if session_id in self._paused:
+            return
         live = self.live(session_id)
         if live.later is not None and not live.later.done():
             return
@@ -740,6 +871,8 @@ class WorkKeeper:
         live.later = self.in_background(later())
 
     def _look(self, session_id: str) -> None:
+        if session_id in self._paused:
+            return
         record, live = self._records.get(session_id), self.live(session_id)
         if record is None or not self._engine.is_there or not _has_work(record):
             live.is_looking = False
@@ -748,8 +881,12 @@ class WorkKeeper:
         self.in_background(self._look_now(session_id))
 
     async def _look_now(self, session_id: str, limit: float = 60) -> Facts | None:
+        if session_id in self._paused:
+            return None
         live, record = self.live(session_id), self._records[session_id]
         async with self.turn(record.project or record.folder):
+            if session_id in self._paused:
+                return None
             began, seen = time.monotonic(), set(live.unseen)
             live.is_stale = False
             asked: dict[str, Any] = {"path": record.folder, "target": record.target, "from": record.start}
@@ -772,37 +909,42 @@ class WorkKeeper:
                 logger.info("The folder of %s was not looked at: %s", session_id, exc)
                 answer, facts, live.is_stale = {}, None, True
             live.looked_at, live.look_took = time.monotonic(), time.monotonic() - began
-            live.is_looking = False
-        if self._records.get(session_id) is not record:
-            return None  # It was deleted, or works elsewhere now.
-        if record.start != asked["from"]:
-            # A new piece of work began meanwhile, and this is about the one before.
-            self._look_later(session_id)
-            return None
-        if facts is not None:
-            live.too_short = 0 if facts.landed.is_complete else live.too_short + 1
-            live.is_stale = live.is_stale or not facts.landed.is_complete
-            if 0 < live.too_short <= _LONG_LOOKS:
+        try:
+            if session_id in self._paused or self._records.get(session_id) is not record:
+                if session_id in self._paused:
+                    live.is_stale = True
+                return None  # It was deleted, paused, or works elsewhere now.
+            if record.start != asked["from"]:
+                # A new piece of work began meanwhile, and this is about the one before.
                 self._look_later(session_id)
-            live.unseen -= seen
-            _remember_proof(record, facts)
-            if facts.is_in_main and live.landing is None:
-                # The helper ended after the merge and before it could say so.
-                record.landing_pending = False
-            before, record.facts = record.facts, facts
-            record.project = answer.get("project") or record.project
-            if before is not None and record.request is not None:
-                # Another branch has a request of its own, and what was merged or closed was about just that commit.
-                is_over = record.request.state != "open" and before.tip != facts.tip
-                record.request = None if is_over or before.branch != facts.branch else record.request
-            if _needs_a_person(facts) and not _needs_a_person(before):
-                self.is_news(session_id)
-            if facts != before:
-                await self.save(session_id)
-                self._watch()
-                if record.project:
-                    self.clashes.compare_later(record.project)
-            self.requests.begin()
+                return None
+            if facts is not None:
+                live.too_short = 0 if facts.landed.is_complete else live.too_short + 1
+                live.is_stale = live.is_stale or not facts.landed.is_complete
+                if 0 < live.too_short <= _LONG_LOOKS:
+                    self._look_later(session_id)
+                live.unseen -= seen
+                _remember_proof(record, facts)
+                if facts.is_in_main and live.landing is None:
+                    # The helper ended after the merge and before it could say so.
+                    record.landing_pending = False
+                before, record.facts = record.facts, facts
+                record.project = answer.get("project") or record.project
+                if before is not None and record.request is not None:
+                    # Another branch has a request of its own, and what was merged or closed was about just that commit.
+                    is_over = record.request.state != "open" and before.tip != facts.tip
+                    record.request = None if is_over or before.branch != facts.branch else record.request
+                if _needs_a_person(facts) and not _needs_a_person(before):
+                    self.is_news(session_id)
+                if facts != before:
+                    await self.save(session_id)
+                    self._watch()
+                    if record.project:
+                        self.clashes.compare_later(record.project)
+                self.requests.begin()
+        finally:
+            # Clear only after save() finishes so settled reads cannot race a restart.
+            live.is_looking = False
         self.tell(session_id)
         return facts
 
@@ -830,7 +972,7 @@ class WorkKeeper:
         """The engine says that files or branches in a folder changed."""
         others = []
         for id, record in self._records.items():
-            if not _has_work(record):
+            if id in self._paused or not _has_work(record):
                 continue
             if folder == record.folder:
                 self._is_stale(id)
@@ -870,7 +1012,9 @@ class WorkKeeper:
         await asyncio.sleep(_PAUSE)
         self._watch_later = None
         folders: set[str] = set()
-        for record in self._records.values():
+        for id, record in self._records.items():
+            if id in self._paused:
+                continue
             if _is_open_work(record):
                 folders.update(filter(None, (record.folder, record.project)))
             elif _has_work(record) and record.project:
@@ -891,9 +1035,13 @@ class WorkKeeper:
 
     def tell(self, session_id: str) -> None:
         """Sends the new state to the apps that have the session open, and notifies push devices."""
+        if session_id in self._paused:
+            return
         live = self.live(session_id)
         if live.is_telling or (
-            not self._agent.broadcaster.has_listeners(session_id) and not self._should_track()
+            session_id not in self._later_sessions
+            and not self._agent.broadcaster.has_listeners(session_id)
+            and not self._should_track()
         ):
             return
         live.is_telling = True
@@ -901,10 +1049,35 @@ class WorkKeeper:
         async def tell() -> None:
             await asyncio.sleep(_TELL_AFTER)
             live.is_telling = False
+            if session_id in self._paused:
+                return
             session = await self._db.get_session(session_id)
             if session is None:
+                self._later_sessions.discard(session_id)
                 return
             work = self.work_for(self._agent.with_status(session))
+            if session.later_until is not None:
+                self._later_sessions.add(session_id)
+                entered_needs_you = (
+                    live.last_work_state is not None
+                    and work.state == "needs_you"
+                    and (
+                        live.last_work_state != "needs_you"
+                        or (work.event_id is not None and work.event_id != live.last_work_event)
+                    )
+                )
+                if entered_needs_you:
+                    cleared = await self._db.clear_later(
+                        session_id, expected_until=session.later_until
+                    )
+                    if cleared is None:
+                        return
+                    self._later_sessions.discard(session_id)
+                    session = cleared
+            else:
+                self._later_sessions.discard(session_id)
+            live.last_work_state = work.state
+            live.last_work_event = work.event_id
             if live.told is None or work.model_copy(update={"order": 0}) != live.told.model_copy(update={"order": 0}):
                 live.told = work
                 if self._agent.broadcaster.has_listeners(session_id):
@@ -927,7 +1100,7 @@ class WorkKeeper:
     async def save(self, session_id: str) -> None:
         # A slower earlier save must never overwrite the start or end of a landing.
         async with self.live(session_id).saving:
-            if (record := self._records.get(session_id)) is None:
+            if session_id in self._paused or (record := self._records.get(session_id)) is None:
                 return
             try:
                 await self._db.save_work(session_id, record.model_dump_json(exclude_defaults=True))

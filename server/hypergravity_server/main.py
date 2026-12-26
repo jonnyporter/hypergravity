@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import secrets
 import shutil
 import socket
+import time
 import uuid
 from collections.abc import Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -48,7 +51,7 @@ from .config import (
     normalize_wormhole_url,
     resolve_effective_wormhole_url,
 )
-from .db import Database
+from .db import Database, utc_now
 from .devices import Devices
 from .door import Door
 from .engine import Engine
@@ -66,6 +69,7 @@ from .git_work import (
     forget_snapshots,
     is_our_copy,
     make_copy,
+    only_in_copy,
     remove_copy,
     why_keep_copy,
 )
@@ -98,6 +102,111 @@ from .tools import (
 from .work_api import register_work_routes
 from .work_keeper import WorkKeeper
 from .work_steps import WorkSteps
+
+logger = logging.getLogger(__name__)
+
+UNDO_DELETE_SECONDS = 10.0
+UNDO_PURGE_RETRY_SECONDS = 1.0
+ARCHIVED_PAGE_SIZE = 50
+
+
+def _parse_later(raw: str) -> str | None:
+    value = raw.strip()
+    if value == "off":
+        return None
+    if value == "needs_you":
+        return "needs_you"
+    if "T" not in value and "t" not in value:
+        raise HTTPException(status_code=400, detail=words.BAD_LATER_TIME)
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00").replace("z", "+00:00"))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=words.BAD_LATER_TIME) from exc
+    if parsed.tzinfo is None:
+        raise HTTPException(status_code=400, detail=words.BAD_LATER_TIME)
+    utc = parsed.astimezone(UTC)
+    if utc <= datetime.now(UTC):
+        raise HTTPException(status_code=400, detail=words.BAD_LATER_TIME)
+    if utc.microsecond:
+        utc = utc.replace(microsecond=0) + timedelta(seconds=1)
+    return utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+async def _precheck_copy(session: SessionSummary) -> tuple[str | None, str | None]:
+    if not (session.copy_of and is_our_copy(session.workspace_path)):
+        return None, None
+    try:
+        if reason := await why_keep_copy(session.workspace_path):
+            return f"The copy was kept at {session.workspace_path} because {reason}.", None
+        if only_there := await only_in_copy(session.workspace_path):
+            return None, words.copy_in_trash(only_there)
+    except (GitProblem, OSError):
+        return None, None
+    return None, None
+
+
+async def _remove_session_files(
+    session: SessionSummary, agent: AgentRunner
+) -> tuple[str | None, str | None]:
+    kept: str | None = None
+    note: str | None = None
+    if session.copy_of and is_our_copy(session.workspace_path) and Path(session.workspace_path).is_dir():
+        try:
+            await agent.closed()
+            if reason := await why_keep_copy(session.workspace_path):
+                kept = f"The copy was kept at {session.workspace_path} because {reason}."
+            elif (removed := await remove_copy(session.workspace_path)) is None:
+                # words: draft
+                kept = f"The copy couldn’t be removed. It’s still at {session.workspace_path}."
+            elif removed.only_there:
+                note = words.copy_in_trash(removed.only_there)
+        except (GitProblem, OSError):
+            if Path(session.workspace_path).exists():
+                # words: draft
+                kept = f"The copy couldn’t be removed. It’s still at {session.workspace_path}."
+    try:
+        await forget_snapshots(session.copy_of or session.workspace_path, session.id)
+    except (GitProblem, OSError):
+        pass  # The session is gone, which is what was asked for.
+    return kept, note
+
+
+async def _purge_session(
+    app: FastAPI,
+    session_id: str,
+    *,
+    pre_kept: str | None = None,
+    pre_note: str | None = None,
+    broadcast: bool = True,
+    files_started: list[bool] | None = None,
+) -> tuple[str | None, str | None]:
+    database: Database = app.state.db
+    agent: AgentRunner = app.state.agent
+    work: WorkKeeper = app.state.work
+    if not await database.is_soft_deleted(session_id):
+        return None, None
+    session = await database.get_session(session_id, include_deleted=True)
+    if session is None:
+        return None, None
+    if files_started is not None:
+        files_started.append(True)
+    # Remove copy and snapshots before dropping the row so a crash retries on next startup.
+    kept, note = await _remove_session_files(session, agent)
+    deleted = await database.delete_session(session_id, only_deleted=True)
+    if not deleted:
+        return None, None
+    work.forget(session_id)
+    await app.state.notifications.on_session_deleted(session_id)
+    agent.nets.forget(session_id)
+    await app.state.lmstudio.forget(session_id)
+    if broadcast and ((kept and kept != pre_kept) or (note and note != pre_note)):
+        event: dict[str, Any] = {"type": "session_purged", "session_id": session_id}
+        if kept:
+            event["kept"] = kept
+        if note:
+            event["note"] = note
+        await agent.broadcaster.broadcast_all(event)
+    return kept, note
 
 
 def _token_matches(provided: str | None, expected: str) -> bool:
@@ -431,6 +540,12 @@ def create_app(
         await notifications.start()
         app.state.relay = relay
         app.state.notifications = notifications
+        app.state.pending_purges = {}
+        app.state.delete_tokens = {}
+        app.state.purging_sessions = set()
+        app.state.active_purges = set()
+        for deleted in await database.list_deleted_sessions():
+            await _purge_session(app, deleted.id, broadcast=False)
         relay.start()
         door = Door(app, devices, before)
         if network is not None:
@@ -457,6 +572,15 @@ def create_app(
             yield
         finally:
             door.close()
+            pending = list(app.state.pending_purges.values())
+            app.state.pending_purges.clear()
+            for task in pending:
+                task.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
+            active = list(app.state.active_purges)
+            if active:
+                await asyncio.gather(*active, return_exceptions=True)
             await notifications.close()
             await relay.stop()
             await devices.close()
@@ -648,13 +772,44 @@ def create_app(
         }
 
     @app.get("/api/sessions", dependencies=[Depends(require_auth)])
-    async def list_sessions(request: Request) -> dict[str, Any]:
+    async def list_sessions(
+        request: Request,
+        include_archived: bool = Query(default=False),
+        archived_only: bool = Query(default=False),
+        limit: int | None = Query(default=None, ge=1),
+        offset: int = Query(default=0, ge=0),
+    ) -> dict[str, Any]:
         database: Database = request.app.state.db
-        sessions = await database.list_sessions()
+        archived_count = await database.count_archived_sessions()
+        if archived_only:
+            page_limit = limit if limit is not None else ARCHIVED_PAGE_SIZE
+            rows = await database.list_sessions(
+                archived_only=True, limit=page_limit + 1, offset=offset
+            )
+            has_more = len(rows) > page_limit
+            return {
+                "sessions": [_as_it_is_now(s, request).model_dump() for s in rows[:page_limit]],
+                "archived_count": archived_count,
+                "has_more": has_more,
+            }
+        if limit is not None:
+            rows = await database.list_sessions(
+                include_archived=include_archived, limit=limit + 1, offset=offset
+            )
+            has_more = len(rows) > limit
+            return {
+                "sessions": [_as_it_is_now(s, request).model_dump() for s in rows[:limit]],
+                "archived_count": archived_count,
+                "has_more": has_more,
+            }
+        sessions = await database.list_sessions(
+            include_archived=include_archived, offset=offset
+        )
         return {
             "sessions": [
                 _as_it_is_now(s, request).model_dump() for s in sessions
-            ]
+            ],
+            "archived_count": archived_count,
         }
 
     @app.post("/api/sessions", dependencies=[Depends(require_auth)])
@@ -728,96 +883,285 @@ def create_app(
     ) -> SessionSummary:
         database: Database = request.app.state.db
         agent: AgentRunner = request.app.state.agent
+        work: WorkKeeper = request.app.state.work
+        steps: WorkSteps = request.app.state.steps
 
-        existing = await database.get_session(session_id)
-        if existing is None:
-            raise HTTPException(status_code=404, detail="Session not found")
+        async with steps.lock_for(session_id):
+            existing = await database.get_session(session_id)
+            if existing is None:
+                raise HTTPException(status_code=404, detail="Session not found")
 
-        updates = body.model_dump(exclude_none=True)
-        if updates.get("agent_id", existing.agent_id) != existing.agent_id:
-            if agent.is_running(session_id):
-                raise HTTPException(
-                    status_code=409,
-                    detail="The agent is still working. Stop it or wait for it to finish before switching.",
+            updates = body.model_dump(exclude_none=True)
+            later_changed = "later" in updates
+            if later_changed:
+                updates["later_until"] = _parse_later(updates.pop("later"))
+            want_archived: bool | None = updates.pop("archived", None)
+            if updates.get("agent_id", existing.agent_id) != existing.agent_id:
+                if agent.is_running(session_id):
+                    raise HTTPException(
+                        status_code=409,
+                        detail="The agent is still working. Stop it or wait for it to finish before switching.",
+                    )
+                # The names of one agent's models mean nothing to another.
+                updates.setdefault(
+                    "model_id",
+                    await default_model_of(updates["agent_id"], request.app),
                 )
-            # The names of one agent's models mean nothing to another.
-            updates.setdefault(
-                "model_id",
-                await default_model_of(updates["agent_id"], request.app),
+            workspace_changed = False
+            if "workspace_path" in updates:
+                ws_path = Path(updates["workspace_path"]).expanduser()
+                if not ws_path.is_dir():
+                    raise HTTPException(status_code=400, detail=_no_folder(ws_path, updates["workspace_path"]))
+                resolved_ws = str(ws_path.resolve())
+                if existing.copy_of and resolved_ws != existing.workspace_path:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="This session uses its own copy. Start a new session for another folder.",
+                    )
+                updates["workspace_path"] = resolved_ws
+                if resolved_ws != existing.workspace_path:
+                    workspace_changed = True
+                    # Never carry implicit session auto-approve across workspace changes (H04).
+                    if "auto_approve" not in updates:
+                        updates["auto_approve"] = False
+
+            if want_archived is True:
+                current = _as_it_is_now(existing, request)
+                live = work.live(session_id)
+                if (
+                    current.is_active
+                    or agent.is_running(session_id)
+                    or live.checking is not None
+                    or live.landing is not None
+                    or (current.work is not None and current.work.state == "working")
+                ):
+                    raise HTTPException(status_code=409, detail=words.STOP_BEFORE_ARCHIVE)
+                updates["archived_at"] = existing.archived_at or utc_now()
+            elif want_archived is False:
+                updates["archived_at"] = None
+
+            mode_changed_to_readonly = (
+                "agent_mode" in updates
+                and updates["agent_mode"] in ("ask", "plan")
+                and updates["agent_mode"] != existing.agent_mode
             )
-        workspace_changed = False
-        if "workspace_path" in updates:
-            ws_path = Path(updates["workspace_path"]).expanduser()
-            if not ws_path.is_dir():
-                raise HTTPException(status_code=400, detail=_no_folder(ws_path, updates["workspace_path"]))
-            resolved_ws = str(ws_path.resolve())
-            if existing.copy_of and resolved_ws != existing.workspace_path:
-                raise HTTPException(
-                    status_code=409,
-                    detail="This session uses its own copy. Start a new session for another folder.",
+            sandbox_policy_changed = (
+                "sandbox_policy" in updates
+                and updates["sandbox_policy"] != existing.sandbox_policy
+            )
+
+            later_primed = False
+            previous_later: tuple[str | None, str | None, bool] | None = None
+            if later_changed and updates["later_until"] is not None:
+                # Prime baseline before commit so an in-flight tell() does not clear the new snooze.
+                previous_later = work.later_snapshot(session_id)
+                current = _as_it_is_now(existing, request)
+                work.note_later(
+                    existing.model_copy(update={"later_until": updates["later_until"]}),
+                    current.work,
                 )
-            updates["workspace_path"] = resolved_ws
-            if resolved_ws != existing.workspace_path:
-                workspace_changed = True
-                # Never carry implicit session auto-approve across workspace changes (H04).
-                if "auto_approve" not in updates:
-                    updates["auto_approve"] = False
+                later_primed = True
 
-        mode_changed_to_readonly = (
-            "agent_mode" in updates
-            and updates["agent_mode"] in ("ask", "plan")
-            and updates["agent_mode"] != existing.agent_mode
-        )
-        sandbox_policy_changed = (
-            "sandbox_policy" in updates
-            and updates["sandbox_policy"] != existing.sandbox_policy
-        )
+            try:
+                updated = await database.update_session(session_id, **updates)
+            except BaseException:
+                if later_primed and previous_later is not None:
+                    work.restore_later(session_id, *previous_later)
+                raise
+            if updated is None:
+                if later_primed and previous_later is not None:
+                    work.restore_later(session_id, *previous_later)
+                raise HTTPException(status_code=404, detail="Session not found")
 
-        updated = await database.update_session(session_id, **updates)
-        if updated is None:
-            raise HTTPException(status_code=404, detail="Session not found")
+            if mode_changed_to_readonly or workspace_changed or sandbox_policy_changed:
+                await agent.notify_session_updated(
+                    session_id,
+                    mode_changed_to_readonly=mode_changed_to_readonly,
+                    workspace_changed=workspace_changed,
+                    sandbox_policy_changed=sandbox_policy_changed,
+                )
 
-        if mode_changed_to_readonly or workspace_changed or sandbox_policy_changed:
-            await agent.notify_session_updated(
-                session_id,
-                mode_changed_to_readonly=mode_changed_to_readonly,
-                workspace_changed=workspace_changed,
-                sandbox_policy_changed=sandbox_policy_changed,
-            )
-
-        return _as_it_is_now(updated, request)
+            shown = _as_it_is_now(updated, request)
+            if later_primed:
+                if updated.later_until is not None:
+                    work.track_later(session_id)
+            elif later_changed:
+                work.note_later(updated, shown.work)
+            return shown
 
     @app.delete("/api/sessions/{session_id}", dependencies=[Depends(require_auth)])
     async def delete_session(
-        session_id: str, request: Request
+        session_id: str,
+        request: Request,
+        undo: bool = Query(default=False),
     ) -> dict[str, Any]:
         database: Database = request.app.state.db
         agent: AgentRunner = request.app.state.agent
-        await agent.stop(session_id)
-        session = await database.get_session(session_id)
-        deleted = await database.delete_session(session_id)
-        if session is None or not deleted:
-            raise HTTPException(status_code=404, detail="Session not found")
-        request.app.state.work.forget(session_id)
-        await request.app.state.notifications.on_session_deleted(session_id)
-        agent.nets.forget(session_id)
-        await request.app.state.lmstudio.forget(session_id)
-        kept: str | None = None
-        note: str | None = None
-        try:
-            if session.copy_of and is_our_copy(session.workspace_path):
-                await agent.closed()
-                if reason := await why_keep_copy(session.workspace_path):
-                    kept = f"The copy was kept at {session.workspace_path} because {reason}."
-                elif (removed := await remove_copy(session.workspace_path)) is None:
-                    # words: draft
-                    kept = f"The copy couldn’t be removed. It’s still at {session.workspace_path}."
-                elif removed.only_there:
-                    note = words.copy_in_trash(removed.only_there)
-            await forget_snapshots(session.copy_of or session.workspace_path, session_id)
-        except (GitProblem, OSError):
-            pass  # The session is gone, which is what was asked for.
-        return {"deleted": True, **({"kept": kept} if kept else {}), **({"note": note} if note else {})}
+        work: WorkKeeper = request.app.state.work
+        steps: WorkSteps = request.app.state.steps
+        if not undo:
+            session = await database.get_session(session_id)
+            if session is None:
+                raise HTTPException(status_code=404, detail="Session not found")
+            await agent.stop(session_id)
+            deleted = await database.delete_session(session_id, only_live=True)
+            if not deleted:
+                raise HTTPException(status_code=404, detail="Session not found")
+            work.forget(session_id)
+            await request.app.state.notifications.on_session_deleted(session_id)
+            agent.nets.forget(session_id)
+            await request.app.state.lmstudio.forget(session_id)
+            kept, note = await _remove_session_files(session, agent)
+            return {
+                "deleted": True,
+                **({"kept": kept} if kept else {}),
+                **({"note": note} if note else {}),
+            }
+
+        delete_tokens: dict[str, str] = request.app.state.delete_tokens
+        pending_purges: dict[str, asyncio.Task[None]] = request.app.state.pending_purges
+        purging: set[str] = request.app.state.purging_sessions
+        active_purges: set[asyncio.Task[None]] = request.app.state.active_purges
+
+        async with steps.lock_for(session_id):
+            session = await database.get_session(session_id)
+            if session is None:
+                raise HTTPException(status_code=404, detail="Session not found")
+            if work.is_landing_to_end(session_id):
+                raise HTTPException(status_code=409, detail=words.MERGE_IN_PROGRESS)
+            await work.lander.stop(session_id)
+            if work.is_landing_to_end(session_id):
+                raise HTTPException(status_code=409, detail=words.MERGE_IN_PROGRESS)
+            work.pause(session_id)
+            committed = False
+            try:
+                await work.checker.stop(session_id)
+                if work.is_landing_to_end(session_id):
+                    raise HTTPException(status_code=409, detail=words.MERGE_IN_PROGRESS)
+                await agent.stop(session_id)
+                if work.is_landing_to_end(session_id):
+                    raise HTTPException(status_code=409, detail=words.MERGE_IN_PROGRESS)
+                delete_token = uuid.uuid4().hex
+                delete_tokens[session_id] = delete_token
+                deleted_at = utc_now()
+                deadline_mono = time.monotonic() + UNDO_DELETE_SECONDS
+                undo_until = (
+                    datetime.fromisoformat(deleted_at.replace("Z", "+00:00"))
+                    + timedelta(seconds=UNDO_DELETE_SECONDS)
+                ).strftime("%Y-%m-%dT%H:%M:%SZ")
+                soft = await database.soft_delete_session(session_id, deleted_at)
+                if soft is None:
+                    if delete_tokens.get(session_id) == delete_token:
+                        delete_tokens.pop(session_id, None)
+                    raise HTTPException(status_code=404, detail="Session not found")
+                precheck: dict[str, str | None] = {"kept": None, "note": None}
+
+                async def _delayed_purge() -> None:
+                    current = asyncio.current_task()
+                    wait = max(0.0, deadline_mono - time.monotonic())
+                    while True:
+                        try:
+                            await asyncio.sleep(wait)
+                        except asyncio.CancelledError:
+                            if pending_purges.get(session_id) is current:
+                                pending_purges.pop(session_id, None)
+                            raise
+                        if (
+                            pending_purges.get(session_id) is not current
+                            or delete_tokens.get(session_id) != delete_token
+                        ):
+                            return
+                        purging.add(session_id)
+                        if current is not None:
+                            active_purges.add(current)
+                        files_started: list[bool] = []
+                        try:
+                            await _purge_session(
+                                request.app,
+                                session_id,
+                                pre_kept=precheck["kept"],
+                                pre_note=precheck["note"],
+                                broadcast=True,
+                                files_started=files_started,
+                            )
+                        except asyncio.CancelledError:
+                            if not files_started:
+                                purging.discard(session_id)
+                            if pending_purges.get(session_id) is current:
+                                pending_purges.pop(session_id, None)
+                            raise
+                        except Exception:
+                            if not files_started:
+                                purging.discard(session_id)
+                                logger.exception(
+                                    "Retrying purge for deleted session %s", session_id
+                                )
+                                if (
+                                    pending_purges.get(session_id) is current
+                                    and delete_tokens.get(session_id) == delete_token
+                                ):
+                                    wait = UNDO_PURGE_RETRY_SECONDS
+                                    continue
+                            else:
+                                logger.exception(
+                                    "Could not purge deleted session %s", session_id
+                                )
+                            if pending_purges.get(session_id) is current:
+                                pending_purges.pop(session_id, None)
+                            return
+                        else:
+                            if pending_purges.get(session_id) is current:
+                                pending_purges.pop(session_id, None)
+                            purging.discard(session_id)
+                            if delete_tokens.get(session_id) == delete_token:
+                                delete_tokens.pop(session_id, None)
+                            return
+                        finally:
+                            if current is not None:
+                                active_purges.discard(current)
+
+                pending_purges[session_id] = asyncio.create_task(_delayed_purge())
+                committed = True
+            except BaseException:
+                if not committed:
+                    work.resume(session_id)
+                raise
+
+        kept, note = await _precheck_copy(soft)
+        still_deleted = await database.is_soft_deleted(session_id)
+        if not still_deleted or delete_tokens.get(session_id) != delete_token:
+            raise HTTPException(status_code=409, detail=words.NOT_OFFERED)
+        precheck["kept"] = kept
+        precheck["note"] = note
+        return {
+            "deleted": True,
+            "undo_until": undo_until,
+            **({"kept": kept} if kept else {}),
+            **({"note": note} if note else {}),
+        }
+
+    @app.post("/api/sessions/{session_id}/undo-delete", dependencies=[Depends(require_auth)])
+    async def undo_delete_session(session_id: str, request: Request) -> SessionSummary:
+        database: Database = request.app.state.db
+        work: WorkKeeper = request.app.state.work
+        steps: WorkSteps = request.app.state.steps
+        purging: set[str] = request.app.state.purging_sessions
+        pending_purges: dict[str, asyncio.Task[None]] = request.app.state.pending_purges
+        delete_tokens: dict[str, str] = request.app.state.delete_tokens
+
+        async with steps.lock_for(session_id):
+            if session_id in purging:
+                raise HTTPException(status_code=404, detail=words.CANNOT_RESTORE_SESSION)
+            delete_tokens.pop(session_id, None)
+            if task := pending_purges.pop(session_id, None):
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
+            restored = await database.restore_session(session_id)
+            if restored is None:
+                raise HTTPException(status_code=404, detail=words.CANNOT_RESTORE_SESSION)
+            work.resume(session_id)
+            return _as_it_is_now(restored, request)
 
     @app.get(
         "/api/sessions/{session_id}/changes", dependencies=[Depends(require_auth)]

@@ -269,6 +269,7 @@ class WorkAsks(BaseModel):
     id: str
     at_stake: bool = False
     fits_banner: bool = False
+    same_count: int = 0
 
 
 class LeftOut(BaseModel):
@@ -408,6 +409,11 @@ class SessionSummary(BaseModel):
     # `None` for a session from an older helper, or one that has not worked yet.
     last_run: LastRun | None = None
     work: Work | None = None
+    pinned: bool = False
+    later_until: str | None = None
+    archived_at: str | None = None
+    project_path: str | None = None
+    branch: str | None = None
 
     @property
     def is_in_copy(self) -> bool:
@@ -473,6 +479,9 @@ class UpdateSessionRequest(BaseModel):
     context_length: ContextLength | None = None
     auto_approve: bool | None = None
     workspace_path: str | None = None
+    pinned: bool | None = None
+    later: str | None = None
+    archived: bool | None = None
 
 
 class LoadModelRequest(BaseModel):

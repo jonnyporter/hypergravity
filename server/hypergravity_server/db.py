@@ -210,7 +210,14 @@ _SESSION_MIGRATIONS: list[tuple[str, str]] = [
     # What each other agent calls this conversation, and the last message it knows of.
     ("agent_refs_json", "TEXT NOT NULL DEFAULT '{}'"),
     ("copy_of", "TEXT"),
+    ("pinned", "INTEGER NOT NULL DEFAULT 0"),
+    ("later_until", "TEXT"),
+    ("archived_at", "TEXT"),
+    ("deleted_at", "TEXT"),
 ]
+
+_ORG_FIELDS = {"pinned", "later_until", "archived_at"}
+_NULLABLE_FIELDS = {"later_until", "archived_at"}
 
 # Stands in `run_outcome` while a run is under way. No client ever sees it.
 RUNNING = "running"
@@ -408,9 +415,13 @@ class Database:
 
     @staticmethod
     async def _find_session(
-        conn: aiosqlite.Connection, session_id: str
+        conn: aiosqlite.Connection,
+        session_id: str,
+        *,
+        include_deleted: bool = False,
     ) -> SessionSummary | None:
-        async with conn.execute(f"{_SESSIONS} WHERE id = ?", (session_id,)) as cur:
+        where = "WHERE id = ?" if include_deleted else "WHERE id = ? AND deleted_at IS NULL"
+        async with conn.execute(f"{_SESSIONS} {where}", (session_id,)) as cur:
             row = await cur.fetchone()
         return Database._row_to_session_summary(row) if row is not None else None
 
@@ -439,6 +450,9 @@ class Database:
             has_pending_approval=bool(row["has_approval"]),
             has_pending_question=bool(row["has_question"]),
             last_run=Database._row_to_last_run(row),
+            pinned=bool(row["pinned"]),
+            later_until=row["later_until"],
+            archived_at=row["archived_at"],
         )
 
     @staticmethod
@@ -453,23 +467,24 @@ class Database:
             ended_at=row["run_ended_at"],
         )
 
-    async def begin_run(self, session_id: str, started_at: str) -> None:
+    async def begin_run(self, session_id: str, started_at: str) -> bool:
         """Notes that it works, so that a helper that ends in the middle of it leaves a trace."""
 
-        async def _op() -> None:
+        async def _op() -> bool:
             async with self._connect() as conn:
                 await self._configure_conn(conn)
-                await conn.execute(
+                cur = await conn.execute(
                     """
                     UPDATE sessions SET run_outcome = ?, run_detail = NULL,
                         run_started_at = ?, run_ended_at = NULL
-                    WHERE id = ?
+                    WHERE id = ? AND deleted_at IS NULL
                     """,
                     (RUNNING, started_at, session_id),
                 )
                 await conn.commit()
+                return (cur.rowcount or 0) > 0
 
-        await self._run_write(_op)
+        return await self._run_write(_op)
 
     async def end_run(
         self, session_id: str, outcome: RunOutcome, detail: str | None = None
@@ -517,13 +532,73 @@ class Database:
 
         await self._run_write(_op)
 
-    async def list_sessions(self) -> list[SessionSummary]:
+    async def list_sessions(
+        self,
+        *,
+        include_archived: bool = True,
+        archived_only: bool = False,
+        include_deleted: bool = False,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> list[SessionSummary]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if not include_deleted:
+            clauses.append("deleted_at IS NULL")
+        if archived_only:
+            clauses.append("archived_at IS NOT NULL")
+        elif not include_archived:
+            clauses.append("archived_at IS NULL")
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        order = (
+            "ORDER BY archived_at DESC, updated_at DESC, rowid DESC"
+            if archived_only
+            else "ORDER BY updated_at DESC, rowid DESC"
+        )
+        tail = ""
+        if limit is not None:
+            tail = "LIMIT ? OFFSET ?"
+            params.extend((int(limit), max(0, int(offset))))
+        elif offset:
+            tail = "LIMIT -1 OFFSET ?"
+            params.append(max(0, int(offset)))
+        sql = f"{_SESSIONS} {where} {order} {tail}"
         async with self._connect() as conn:
             conn.row_factory = aiosqlite.Row
             await self._configure_conn(conn)
-            async with conn.execute(f"{_SESSIONS} ORDER BY updated_at DESC, rowid DESC") as cur:
+            async with conn.execute(sql, params) as cur:
                 rows = await cur.fetchall()
             return [self._row_to_session_summary(row) for row in rows]
+
+    async def list_deleted_sessions(self) -> list[SessionSummary]:
+        async with self._connect() as conn:
+            conn.row_factory = aiosqlite.Row
+            await self._configure_conn(conn)
+            async with conn.execute(
+                f"{_SESSIONS} WHERE deleted_at IS NOT NULL ORDER BY updated_at DESC, rowid DESC"
+            ) as cur:
+                rows = await cur.fetchall()
+            return [self._row_to_session_summary(row) for row in rows]
+
+    async def count_archived_sessions(self) -> int:
+        async with self._connect() as conn:
+            await self._configure_conn(conn)
+            async with conn.execute(
+                "SELECT COUNT(*) FROM sessions WHERE deleted_at IS NULL AND archived_at IS NOT NULL"
+            ) as cur:
+                row = await cur.fetchone()
+                return int(row[0]) if row else 0
+
+    async def sessions_waiting_later(self) -> list[tuple[str, str]]:
+        async with self._connect() as conn:
+            await self._configure_conn(conn)
+            async with conn.execute(
+                """
+                SELECT id, later_until FROM sessions
+                WHERE deleted_at IS NULL AND later_until IS NOT NULL AND later_until != 'needs_you'
+                """
+            ) as cur:
+                return [(str(row[0]), str(row[1])) for row in await cur.fetchall()]
 
     async def create_session(
         self,
@@ -579,11 +654,13 @@ class Database:
 
         return await self._run_write(_op)
 
-    async def get_session(self, session_id: str) -> SessionSummary | None:
+    async def get_session(
+        self, session_id: str, *, include_deleted: bool = False
+    ) -> SessionSummary | None:
         async with self._connect() as conn:
             conn.row_factory = aiosqlite.Row
             await self._configure_conn(conn)
-            return await self._find_session(conn, session_id)
+            return await self._find_session(conn, session_id, include_deleted=include_deleted)
 
     async def get_agent_ref(self, session_id: str, agent_id: str) -> tuple[str | None, str | None]:
         """What another agent calls this conversation, and the last message it knows of."""
@@ -625,6 +702,9 @@ class Database:
             "auto_approve",
             "workspace_path",
             "current_focus",
+            "pinned",
+            "later_until",
+            "archived_at",
         }
         fields: dict[str, Any] = {}
         for k, v in updates.items():
@@ -635,10 +715,10 @@ class Database:
                         for s in v
                     ]
                 )
+            elif k in _NULLABLE_FIELDS:
+                fields[k] = v
             elif k in allowed and v is not None:
-                if k == "auto_approve":
-                    fields[k] = int(v)
-                elif k == "context_length":
+                if k in ("auto_approve", "pinned", "context_length"):
                     fields[k] = int(v)
                 else:
                     fields[k] = v
@@ -650,22 +730,89 @@ class Database:
                 conn.row_factory = aiosqlite.Row
                 await self._configure_conn(conn)
                 async with conn.execute(
-                    "SELECT * FROM sessions WHERE id = ?", (session_id,)
+                    "SELECT * FROM sessions WHERE id = ? AND deleted_at IS NULL", (session_id,)
                 ) as cur:
                     existing = await cur.fetchone()
                 if existing is None:
                     return None
 
-                fields["updated_at"] = utc_now()
+                if not fields:
+                    return await self._find_session(conn, session_id)
+                if any(k not in _ORG_FIELDS for k in fields):
+                    fields["updated_at"] = utc_now()
                 set_clause = ", ".join(f"{col} = ?" for col in fields)
                 values = list(fields.values()) + [session_id]
                 await conn.execute(
-                    f"UPDATE sessions SET {set_clause} WHERE id = ?", values
+                    f"UPDATE sessions SET {set_clause} WHERE id = ? AND deleted_at IS NULL", values
                 )
                 await conn.commit()
                 return await self._find_session(conn, session_id)
 
         return await self._run_write(_op)
+
+    async def clear_later(
+        self, session_id: str, *, expected_until: str
+    ) -> SessionSummary | None:
+        async def _op() -> SessionSummary | None:
+            async with self._connect() as conn:
+                conn.row_factory = aiosqlite.Row
+                await self._configure_conn(conn)
+                cur = await conn.execute(
+                    """
+                    UPDATE sessions SET later_until = NULL
+                    WHERE id = ? AND later_until = ? AND deleted_at IS NULL
+                    """,
+                    (session_id, expected_until),
+                )
+                await conn.commit()
+                if not cur.rowcount:
+                    return None
+                return await self._find_session(conn, session_id)
+
+        return await self._run_write(_op)
+
+    async def soft_delete_session(
+        self, session_id: str, deleted_at: str
+    ) -> SessionSummary | None:
+        async def _op() -> SessionSummary | None:
+            async with self._connect() as conn:
+                conn.row_factory = aiosqlite.Row
+                await self._configure_conn(conn)
+                cur = await conn.execute(
+                    "UPDATE sessions SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL",
+                    (deleted_at, session_id),
+                )
+                await conn.commit()
+                if not cur.rowcount:
+                    return None
+                return await self._find_session(conn, session_id, include_deleted=True)
+
+        return await self._run_write(_op)
+
+    async def restore_session(self, session_id: str) -> SessionSummary | None:
+        async def _op() -> SessionSummary | None:
+            async with self._connect() as conn:
+                conn.row_factory = aiosqlite.Row
+                await self._configure_conn(conn)
+                cur = await conn.execute(
+                    "UPDATE sessions SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL",
+                    (session_id,),
+                )
+                await conn.commit()
+                if not cur.rowcount:
+                    return None
+                return await self._find_session(conn, session_id)
+
+        return await self._run_write(_op)
+
+    async def is_soft_deleted(self, session_id: str) -> bool:
+        async with self._connect() as conn:
+            await self._configure_conn(conn)
+            async with conn.execute(
+                "SELECT 1 FROM sessions WHERE id = ? AND deleted_at IS NOT NULL",
+                (session_id,),
+            ) as cur:
+                return await cur.fetchone() is not None
 
     async def update_plan(
         self, session_id: str, steps: list[PlanStep]
@@ -682,14 +829,14 @@ class Database:
                 conn.row_factory = aiosqlite.Row
                 await self._configure_conn(conn)
                 async with conn.execute(
-                    "SELECT * FROM sessions WHERE id = ?", (session_id,)
+                    "SELECT * FROM sessions WHERE id = ? AND deleted_at IS NULL", (session_id,)
                 ) as cur:
                     existing = await cur.fetchone()
                 if existing is None:
                     return None
 
                 await conn.execute(
-                    "UPDATE sessions SET current_focus = ?, updated_at = ? WHERE id = ?",
+                    "UPDATE sessions SET current_focus = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL",
                     (focus, utc_now(), session_id),
                 )
                 await conn.commit()
@@ -941,13 +1088,26 @@ class Database:
 
         await self._run_write(_op)
 
-    async def delete_session(self, session_id: str) -> bool:
+    async def delete_session(
+        self,
+        session_id: str,
+        *,
+        only_deleted: bool = False,
+        only_live: bool = False,
+    ) -> bool:
+        if only_deleted and only_live:
+            raise ValueError("Cannot set both only_deleted and only_live")
+        if only_deleted:
+            sql = "DELETE FROM sessions WHERE id = ? AND deleted_at IS NOT NULL"
+        elif only_live:
+            sql = "DELETE FROM sessions WHERE id = ? AND deleted_at IS NULL"
+        else:
+            sql = "DELETE FROM sessions WHERE id = ?"
+
         async def _op() -> bool:
             async with self._connect() as conn:
                 await self._configure_conn(conn)
-                cur = await conn.execute(
-                    "DELETE FROM sessions WHERE id = ?", (session_id,)
-                )
+                cur = await conn.execute(sql, (session_id,))
                 await conn.commit()
                 return cur.rowcount > 0
 
@@ -960,14 +1120,22 @@ class Database:
             said = self.without_values(msg.session_id, said)
         return said[0], said[1], json.dumps(said[2])
 
-    async def add_message(self, msg: ChatMessage) -> ChatMessage:
+    async def add_message(self, msg: ChatMessage) -> ChatMessage | None:
         content, reasoning, tool_calls = self._said(msg)
 
-        async def _op() -> ChatMessage:
+        async def _op() -> ChatMessage | None:
             async with self._connect(isolation_level=None) as conn:
                 await self._configure_conn(conn)
                 await conn.execute("BEGIN IMMEDIATE")
                 try:
+                    async with conn.execute(
+                        "SELECT 1 FROM sessions WHERE id = ? AND deleted_at IS NULL",
+                        (msg.session_id,),
+                    ) as cur:
+                        if await cur.fetchone() is None:
+                            await conn.execute("ROLLBACK")
+                            return None
+
                     async with conn.execute(
                         "SELECT COALESCE(MAX(seq), 0) FROM messages WHERE session_id = ?",
                         (msg.session_id,),
@@ -1000,10 +1168,16 @@ class Database:
                             json.dumps(msg.by_hand) if msg.by_hand else None,
                         ),
                     )
-                    await conn.execute(
-                        "UPDATE sessions SET updated_at = ? WHERE id = ?",
-                        (utc_now(), msg.session_id),
-                    )
+                    if msg.role == "user":
+                        await conn.execute(
+                            "UPDATE sessions SET updated_at = ?, later_until = NULL, archived_at = NULL WHERE id = ? AND deleted_at IS NULL",
+                            (utc_now(), msg.session_id),
+                        )
+                    else:
+                        await conn.execute(
+                            "UPDATE sessions SET updated_at = ? WHERE id = ? AND deleted_at IS NULL",
+                            (utc_now(), msg.session_id),
+                        )
                     await conn.execute("COMMIT")
                 except Exception:
                     await conn.execute("ROLLBACK")

@@ -64,8 +64,13 @@ class WorkSteps:
             self._clock.cancel()
             await asyncio.gather(self._clock, return_exceptions=True)
 
+    def lock_for(self, session_id: str) -> asyncio.Lock:
+        return self._locks.setdefault(session_id, asyncio.Lock())
+
     async def do(self, session: SessionSummary, wanted: StepRequest) -> None:
-        async with self._locks.setdefault(session.id, asyncio.Lock()):
+        async with self.lock_for(session.id):
+            if self._keeper.is_paused(session.id):
+                raise StepRefused(words.NOT_OFFERED)
             work = self._work(session)
             is_answer = wanted.do in ("allow", "refuse", "always_allow")
             if not _is_offered(wanted, work) and not is_answer:
@@ -148,6 +153,20 @@ class WorkSteps:
         """Looks at the time again and again, since a Mac that sleeps does not count the seconds."""
         while True:
             now, soonest = datetime.now(UTC), _LOOK_EVERY
+            try:
+                waiting_later = await self._agent.db.sessions_waiting_later()
+            except Exception:
+                logger.exception("Could not read sessions waiting for later")
+                waiting_later = []
+            for session_id, until in waiting_later:
+                try:
+                    left = (at - now).total_seconds() if (at := moment(until)) else 0.0
+                    if left > 0:
+                        soonest = min(soonest, left)
+                        continue
+                    await self._keeper.wake_later(session_id, expected_until=until)
+                except Exception:
+                    logger.exception("A session could not wake from later")
             for session_id, until in self._keeper.waiting_for_limits():
                 left = (at - now).total_seconds() + _LATER if (at := moment(until)) else 0.0
                 if left > 0:
