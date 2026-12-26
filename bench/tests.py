@@ -122,7 +122,7 @@ async def giving_back(engine: Tested, run: str, turn: int) -> AsyncIterator[Resu
     text, wish, wanted = _changed(turn)
     name = texts.SMALL[turn % 3]
     talk = [system(run), user(f"This is {name}:\n\n```python\n{text}```\n\n{wish} Give back the whole file in one block of code, and nothing else.")]
-    answer = await engine.ask(talk, None, 6000, f"c{run}")
+    answer = await engine.ask(talk, None, 12000, f"c{run}")
     yield "C give back a file", answer, {"right": _same_lines(answer.text, wanted)}
 
 
@@ -139,7 +139,7 @@ async def calling(engine: Tested, run: str, turn: int) -> AsyncIterator[Result]:
         {"role": "assistant", "content": "", "tool_calls": [looked]},
         {"role": "tool", "tool_call_id": "call_1", "content": texts.shown(name)},
     ]
-    answer = await engine.ask(talk, tools, 6000, f"d{run}")
+    answer = await engine.ask(talk, tools, 12000, f"d{run}")
     given = max((c["arguments"] for c in answer.calls), key=len, default="")
     yield "D the same as a call", answer, {"right": _same_lines(_argument(given, "content"), wanted)}
 
