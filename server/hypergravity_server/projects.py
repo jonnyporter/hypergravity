@@ -7,14 +7,68 @@ these choices, also the ones that work in a copy of their own.
 from __future__ import annotations
 
 import asyncio
+import unicodedata
 from collections.abc import Callable
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
 from .db import Database
+from .models import RepoKind
 
 MAX_ROUNDS = 3
+
+
+def is_git_name(name: str) -> bool:
+    plain = "".join(
+        ch for ch in unicodedata.normalize("NFKC", name) if unicodedata.category(ch) != "Cf"
+    )
+    return plain.casefold() == ".git"
+
+
+def normalize_rel_path(value: str) -> str:
+    if "\0" in value or not value:
+        raise ValueError("rel_path must not be empty or contain null bytes.")
+    raw = unicodedata.normalize("NFC", value)
+    if raw.startswith("/"):
+        raise ValueError("rel_path must be relative.")
+    parts = raw.split("/")
+    if any(part == ".." for part in parts):
+        raise ValueError("rel_path must not contain '..'.")
+    clean = [part for part in parts if part not in ("", ".")]
+    if any(is_git_name(part) for part in clean):
+        raise ValueError("rel_path cannot enter .git.")
+    return "/".join(clean) if clean else "."
+
+
+class ProjectRepo(BaseModel):
+    """One repository or plain folder configured inside a project. Per-repo checks stay in
+    `Projects.of(repo.path).checks`."""
+
+    id: str
+    name: str
+    rel_path: str
+    path: str
+    kind: RepoKind = "git"
+    target: str | None = None
+    remote: str | None = None
+    read_only: bool = False
+    parent_repo_id: str | None = None
+
+    @field_validator("rel_path")
+    @classmethod
+    def _clean_rel_path(cls, value: str) -> str:
+        return normalize_rel_path(value)
+
+
+class ProjectRepoChoice(BaseModel):
+    """Selection update for one repository inside a project."""
+
+    id: str | None = None
+    rel_path: str
+    included: bool = True
+    read_only: bool = False
+    target: str | None = None
 
 
 def clamp_rounds(value: int) -> int:
@@ -72,6 +126,7 @@ class Project(BaseModel):
     host_kind: Literal["github", "gitlab", "forgejo"] | None = None
     host_account: str | None = None
     branch_style: str | None = None
+    repos: list[ProjectRepo] = Field(default_factory=list)
 
     @field_validator("auto_trash_hours", mode="before")
     @classmethod

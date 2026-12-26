@@ -3,9 +3,17 @@
 from __future__ import annotations
 
 import re
+from enum import StrEnum
 from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, BaseModel, Field, model_serializer
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    Field,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from .efforts import ReasoningEffort
 
@@ -431,6 +439,16 @@ class WorkRequest(BaseModel):
 
 
 class WorkLanding(BaseModel):
+    class Step(StrEnum):
+        COMMIT = "commit"
+        COMPARE = "compare"
+        TAKE_IN = "take_in"
+        CHECK = "check"
+        PREPARE_MERGES = "prepare_merges"
+        APPLY_LOCAL = "apply_local"
+        MERGE = "merge"
+        PROVE = "prove"
+
     step: str
     line: str
     # 1 is its turn.
@@ -444,6 +462,28 @@ class WorkRace(BaseModel):
     id: str
     recommended: bool = False
     kept: bool = False
+
+
+RepoKind = Literal["git", "submodule", "plain"]
+
+
+class WorkRepo(BaseModel):
+    """Per-repository state inside a multi-repository session."""
+
+    id: str
+    name: str
+    rel_path: str
+    kind: RepoKind = "git"
+    read_only: bool = False
+    remote: str | None = None
+    changes: WorkChanges | None = None
+    checks: WorkChecks | None = None
+    clash: WorkClash | None = None
+    main: WorkMain | None = None
+    request: WorkRequest | None = None
+    push_state: str | None = None
+    push_error: str | None = None
+    parent_repo_id: str | None = None
 
 
 class Work(BaseModel):
@@ -472,6 +512,23 @@ class Work(BaseModel):
     # External sources read in this session, such as web hosts or MCP servers.
     outside_read: list[str] = Field(default_factory=list)
     event_id: str | None = None
+    # Always `None` for 0 or 1 repository so single-repo payloads stay unchanged.
+    repos: list[WorkRepo] | None = None
+
+    @field_validator("repos")
+    @classmethod
+    def _single_repo_is_none(cls, value: list[WorkRepo] | None) -> list[WorkRepo] | None:
+        if value is None or len(value) <= 1:
+            return None
+        return value
+
+    @model_serializer(mode="wrap")
+    def _dump(self, handler: Any, info: Any) -> dict[str, Any]:
+        # Omit `repos` when unset so single-repo JSON matches the existing format byte-for-byte.
+        out: dict[str, Any] = handler(self)
+        if self.repos is None:
+            out.pop("repos", None)
+        return out
 
 
 class SessionSummary(BaseModel):
@@ -540,11 +597,48 @@ class CreateSessionRequest(BaseModel):
     sandbox_policy: SandboxPolicy = "workspace"
     context_length: ContextLength = 0
     auto_approve: bool = False
+    # Optional repository IDs from `Project.repos`; omitted selects all writable Git repos.
+    repos: list[str] | None = None
+
+
+class RepoCommit(BaseModel):
+    repo_id: str = Field(min_length=1, max_length=200)
+    message: str = Field(min_length=1, max_length=20_000)
+
+    @field_validator("repo_id")
+    @classmethod
+    def _non_blank_id(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("repo_id must not be empty.")
+        return cleaned
+
+    @field_validator("message")
+    @classmethod
+    def _non_blank_message(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("message must not be empty.")
+        return value
 
 
 class CommitRequest(BaseModel):
-    message: str = Field(max_length=20_000)
+    message: str | None = Field(default=None, max_length=20_000)
     push: bool = False
+    repo_commits: list[RepoCommit] | None = None
+
+    @model_validator(mode="after")
+    def _require_message_or_repo_commits(self) -> CommitRequest:
+        has_message = bool(self.message and self.message.strip())
+        has_repo_commits = bool(self.repo_commits)
+        if not has_message and not has_repo_commits:
+            raise ValueError("Provide a non-empty message or repo_commits.")
+        if self.repo_commits:
+            seen: set[str] = set()
+            for entry in self.repo_commits:
+                if entry.repo_id in seen:
+                    raise ValueError(f"Duplicate repo_id in repo_commits: {entry.repo_id}")
+                seen.add(entry.repo_id)
+        return self
 
 
 class BranchRequest(BaseModel):

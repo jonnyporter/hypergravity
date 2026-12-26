@@ -194,6 +194,19 @@ CREATE TABLE IF NOT EXISTS merge_batches (
     updated_at TEXT
 );
 
+-- Active and finished multi-repository landings so recovery state survives restarts.
+CREATE TABLE IF NOT EXISTS multi_landings (
+    landing_id TEXT PRIMARY KEY,
+    session_id TEXT,
+    project TEXT,
+    phase TEXT,
+    state_json TEXT,
+    updated_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_multi_landings_session
+    ON multi_landings(session_id);
+
 CREATE TABLE IF NOT EXISTS agent_accounts (
     id TEXT PRIMARY KEY,
     kind TEXT NOT NULL,
@@ -2378,6 +2391,94 @@ class Database:
                 await self._configure_conn(conn)
                 cur = await conn.execute(
                     "DELETE FROM merge_batches WHERE batch_id = ?", (batch_id,)
+                )
+                await conn.commit()
+                return cur.rowcount > 0
+
+        return await self._run_write(_op)
+
+    # ------------------------------------------------------------------
+    # Multi-repository landings
+    # ------------------------------------------------------------------
+
+    async def save_multi_landing(
+        self,
+        landing_id: str,
+        session_id: str,
+        project: str,
+        phase: str,
+        state_json: str,
+        updated_at: str | None = None,
+    ) -> None:
+        stamp = updated_at or utc_now()
+        cleaned = self.without_values(session_id, state_json, "state_json")
+
+        async def _op() -> None:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                await conn.execute(
+                    """
+                    INSERT INTO multi_landings (
+                        landing_id, session_id, project, phase, state_json, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?)
+                    ON CONFLICT (landing_id) DO UPDATE SET
+                        session_id = excluded.session_id,
+                        project = excluded.project,
+                        phase = excluded.phase,
+                        state_json = excluded.state_json,
+                        updated_at = excluded.updated_at
+                    """,
+                    (landing_id, session_id, project, phase, cleaned, stamp),
+                )
+                await conn.commit()
+
+        await self._run_write(_op)
+
+    async def get_multi_landing(self, landing_id: str) -> dict[str, Any] | None:
+        async with self._connect() as conn:
+            conn.row_factory = aiosqlite.Row
+            await self._configure_conn(conn)
+            async with conn.execute(
+                "SELECT * FROM multi_landings WHERE landing_id = ?", (landing_id,)
+            ) as cur:
+                row = await cur.fetchone()
+            return dict(row) if row is not None else None
+
+    async def load_multi_landings(
+        self,
+        project: str | None = None,
+        *,
+        session_id: str | None = None,
+        phases: tuple[str, ...] | list[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if project is not None:
+            clauses.append("project = ?")
+            params.append(project)
+        if session_id is not None:
+            clauses.append("session_id = ?")
+            params.append(session_id)
+        if phases is not None:
+            if not phases:
+                return []
+            marks = ", ".join("?" for _ in phases)
+            clauses.append(f"phase IN ({marks})")
+            params.extend(phases)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        query = f"SELECT * FROM multi_landings {where} ORDER BY updated_at DESC, rowid DESC"
+        async with self._connect() as conn:
+            conn.row_factory = aiosqlite.Row
+            await self._configure_conn(conn)
+            async with conn.execute(query, params) as cur:
+                return [dict(row) for row in await cur.fetchall()]
+
+    async def delete_multi_landing(self, landing_id: str) -> bool:
+        async def _op() -> bool:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                cur = await conn.execute(
+                    "DELETE FROM multi_landings WHERE landing_id = ?", (landing_id,)
                 )
                 await conn.commit()
                 return cur.rowcount > 0
