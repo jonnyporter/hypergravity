@@ -183,3 +183,38 @@ def test_approving_a_different_action_does_nothing(client: TestClient, tmp_path:
     assert client.patch(path, json={"title": "Unseen"}, headers=approved).status_code == 409
     assert client.get(path).json()["session"]["title"] == title
     assert client.delete(path, headers=approved).status_code == 409
+
+
+def test_pull_preview_names_the_proposed_title_and_hides_secrets(client: TestClient, tmp_path: Path) -> None:
+    repo = make_repo(tmp_path / "plums")
+    git(repo, "switch", "-c", "fruit")
+    path = session(client, repo) + "/git/pull-request"
+    title = "Pick the plums"
+    view = see(client, "POST", path, {"title": title, "body": "Only for the request"})
+    assert title in view["facts"] and "fruit" in view["facts"]
+    assert "Only for the request" not in str(view)
+    secret = "a-local-value-for-this-test"
+    (repo / ".env").write_text(f"APP_PASSWORD={secret}")
+    view = see(client, "POST", path, {"title": "Pick " + secret})
+    assert secret not in str(view)
+
+
+def test_push_and_request_show_only_selected_repositories(client: TestClient, tmp_path: Path) -> None:
+    root = tmp_path / "fruit"
+    choices = []
+    for name in ["plums", "apples", "pears"]:
+        repo = make_repo(root / name)
+        git(repo, "remote", "add", "origin", str(tmp_path / (name + "-store")))
+        choices.append({"rel_path": name, "target": "main"})
+    project = client.patch("/api/project", params={"path": str(root)}, json={"repos": choices})
+    ids = {r["rel_path"]: r["id"] for r in project.json()["repos"]}
+    path = session(client, root)
+    repos = [{"repo_id": ids[name], "expected_tip": git(root / name, "rev-parse", "HEAD")}
+             for name in ["apples", "pears"]]
+    push = see(client, "POST", path + "/push-all", {"repos": repos})
+    assert "plums" not in str(push["facts"])
+    assert set(push["afterwards"].split(", ")) == {str(tmp_path / (n + "-store")) for n in ["apples", "pears"]}
+    items = [{**repos[0], "title": "Harvest apples"}]
+    pull = see(client, "POST", path + "/pull-requests", {"items": items})
+    assert "Harvest apples" in str(pull["facts"]) and pull["afterwards"] == str(tmp_path / "apples-store")
+    assert "pears" not in str(pull["facts"]) and "plums" not in str(pull["facts"])

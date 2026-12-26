@@ -78,7 +78,7 @@ def _files(path: Path) -> str:
     return result.hexdigest()
 
 
-async def _tree(root: str, view: View, target: str = "") -> None:
+async def _tree(root: str, view: View, target: str = "", *, sending: str | None = None) -> None:
     """Include local edits that arrived since the last work update, even without the Git engine."""
     if not os.path.isdir(root):
         view.seen.append(("missing", root))
@@ -105,15 +105,19 @@ async def _tree(root: str, view: View, target: str = "") -> None:
         view.warning = view.warning or words.SURE_DIRTY
     if view.kind in OUTSIDE and not view.push:
         send = view.branch if view.kind == "push" and view.branch else branch
+        if sending is not None:
+            send = sending
         remote = await git_work._remote_of(root, send)
         url = await git_work.push_destination(root, remote) if remote else None
         view.seen.append((send, remote, url))
-        if view.kind in {"push", "commit_push"}:
+        if sending is not None:
+            view.facts.append(_short(send))
+        elif view.kind in {"push", "commit_push"}:
             pushed = tip if send == branch else await git_work.tip_of(root, f"refs/heads/{send}")
             view.push = {"branch": send, "expected_tip": pushed or "", "expected_remote": url}
         if url:
             view.destinations.append(_short(url.split("?")[0]))
-    if not view.branch:
+    if not view.branch and sending is None:
         view.branch = target if view.kind in {"merge", "merge_all", "undo_merge"} else branch or ""
 
 
@@ -121,7 +125,7 @@ def _short(value: Any) -> str:
     return clean_said(str(value or ""))[:160]
 
 
-async def _session(request: Request, view: View, sid: str) -> None:
+async def _session(request: Request, view: View, sid: str, proposal: dict[str, Any] | None = None) -> None:
     state = request.app.state
     session = await state.db.get_session(sid)
     if session is None:
@@ -186,12 +190,45 @@ async def _session(request: Request, view: View, sid: str) -> None:
             view.warning = view.warning or words.sure_failed(checks.failed, checks.failed + checks.passed)
         elif status != "passed":
             view.warning = view.warning or words.SURE_CHECK_WARNING[status]
+    selected: dict[str, str] | None = None
+    proposal = proposal or {}
+    if view.kind in {"pull", "pulls"}:
+        folders = [folder for repo in record.repos for folder in (repo.path, repo.folder)] if record else []
+        scrub = await keeper.requests._project_scrubber(sid, project, session.workspace_path, *folders)
+        if scrub is None:
+            raise HTTPException(409, words.SURE_UNAVAILABLE)
+        if view.kind == "pulls":
+            from ..work_multi_requests import OpenAll
+
+            selected = {
+                entry.repo_id: clean_said(keeper._scrub_text(sid, scrub(entry.title)))
+                for entry in OpenAll.model_validate(proposal).items
+            }
+        elif isinstance(proposal.get("title"), str):
+            view.facts.append(clean_said(keeper._scrub_text(sid, scrub(proposal["title"]))))
     if multi:
         item["multi"] = True
+        if view.kind == "push":
+            from ..work_multi_requests import PushAll
+
+            selected = {entry.repo_id: "" for entry in PushAll.model_validate(proposal).repos}
         for repo in record.repos:
-            if repo.folder and not repo.read_only and repo.kind != "plain":
-                view.facts.append(_short(repo.rel_path))
-                await _tree(repo.folder, view, repo.target or "")
+            if not repo.folder or repo.read_only or repo.kind == "plain":
+                continue
+            if selected is not None and repo.id not in selected:
+                continue
+            name = _short(repo.rel_path)
+            sending = None
+            if selected is not None:
+                if title := selected[repo.id]:
+                    name = f"{name} · {title}"
+                latest = keeper.multi.latest.get(sid)
+                if view.kind == "push" and latest and repo.id in latest.applied_repos:
+                    sending = repo.target or ""
+                else:
+                    sending = await git_work.current_branch(repo.folder) or ""
+            view.facts.append(name)
+            await _tree(repo.folder, view, repo.target or "", sending=sending)
         if view.kind == "merge":
             view.undo, view.reversible = words.sure_undo_merge(view.branch or "main"), True
     else:
@@ -313,7 +350,7 @@ async def look(
             sid = asked["session_id"]
             view.facts.append(_short(state.work._scrub_text(sid, asked["summary"])))
     if sid:
-        await _session(request, view, sid)
+        await _session(request, view, sid, body)
         if route.endswith("/git/bring-back"):
             session = await state.db.get_session(sid)
             if session and session.copy_of:
