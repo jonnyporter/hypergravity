@@ -3386,6 +3386,7 @@ final class AppState: ObservableObject {
             guard !Task.isCancelled,
                   notificationChoiceGeneration == expectedChoiceGeneration,
                   notificationPermission == .notDetermined,
+                  !pushPrefs.hasAskedOnFirstMessage,
                   isPaired,
                   notificationChoice != .off else {
                 return

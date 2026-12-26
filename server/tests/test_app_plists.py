@@ -45,3 +45,15 @@ def test_signing_keeps_both_mac_permissions() -> None:
         assert rights["com.apple.security.automation.apple-events"] is True
     build = (ROOT / "mac/make-app.sh").read_text()
     assert build.index("hands/pack.sh") < build.index("Hypergravity Hands.app") < build.index("Hypergravity.entitlements")
+
+
+def test_phone_asks_for_alerts_only_after_the_mac_accepts_a_message():
+    app = ROOT / "ios/Hypergravity/App"
+    chat = (app / "ChatModel.swift").read_text()
+    send = chat.split("func send(_ steer:", 1)[1].split("\n    }", 1)[0]
+    prompt = "appState.requestNotificationPermissionIfNeededForFirstMessage()"
+    assert prompt in send
+    assert send.index("guard arrived else { return }") < send.index(prompt)
+    state = (app / "AppState.swift").read_text()
+    first_message = state.split("func requestNotificationPermissionIfNeededForFirstMessage()", 1)[1]
+    assert "guard isPaired, notificationChoice != .off, !pushPrefs.hasAskedOnFirstMessage" in first_message

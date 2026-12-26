@@ -518,6 +518,7 @@ describe("relay push endpoint", () => {
     assert.deepEqual(startCall.body, {
       aps: {
         timestamp: 1766706000,
+        "stale-date": 1766706900,
         event: "start",
         "content-state": {
           needs_you: 2,
@@ -536,10 +537,13 @@ describe("relay push endpoint", () => {
     assert.equal("attributes-type" in updateCall.body, false);
     assert.equal("attributes" in updateCall.body, false);
     assert.equal((updateCall.body.aps as Record<string, unknown>).event, "update");
+    const update = updateCall.body.aps as Record<string, number>;
+    assert.equal(update["stale-date"], update.timestamp + 900);
 
     assert.equal(endCall.headers["apns-topic"], `${CUSTOM_BUNDLE}.push-type.liveactivity`);
     assert.equal("attributes-type" in endCall.body, false);
     assert.equal((endCall.body.aps as Record<string, unknown>).event, "end");
+    assert.equal("stale-date" in (endCall.body.aps as object), false);
 
     const nullUpdatedAps = nullUpdatedCall.body.aps as Record<string, unknown>;
     assert.equal(typeof nullUpdatedAps.timestamp, "number");

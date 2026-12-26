@@ -226,6 +226,7 @@ export function buildApnsPayload(
     aps: {
       timestamp,
       event: push.live_event,
+      ...(push.live_event === "end" ? {} : { "stale-date": timestamp + 15 * 60 }),
       "content-state": liveState,
     },
   };

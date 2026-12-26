@@ -1118,6 +1118,7 @@ final class ChatModel: ObservableObject, Hashable {
                 arrived = await socket.sendMessage(content: words, images: sentPictures, pins: sentPins, audio: audio)
             }
             guard arrived else { return }
+            appState.requestNotificationPermissionIfNeededForFirstMessage()
             if draft == words && linkSource == source {
                 draft = ""
                 linkSource = nil
