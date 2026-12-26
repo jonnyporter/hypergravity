@@ -881,9 +881,10 @@ def test_the_routes_for_models(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
         assert here.patch("/api/models/settings", headers=key, json={"idle_minutes": -1}).status_code == 422
         status = here.get("/api/status", headers=key).json()
         assert status["model"] is None and status["lm_studio_online"] is True
-    with TestClient(app, client=("192.168.1.9", 1)) as phone:
-        assert phone.get("/api/models/settings", headers=key).json()["idle_minutes"] == 30
-        assert phone.patch("/api/models/settings", headers=key, json={}).status_code == 403
+    # The key of the Mac counts on the Mac alone. A phone has one of its own.
+    with TestClient(app, client=("192.168.1.9", 1)) as stranger:
+        assert stranger.get("/api/models/settings", headers=key).status_code == 403
+        assert stranger.patch("/api/models/settings", headers=key, json={}).status_code == 403
 
 
 # --- A tool call while it is written -----------------------------------------------------------

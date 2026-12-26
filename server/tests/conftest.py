@@ -9,6 +9,7 @@ import signal
 import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 import uvloop
@@ -26,11 +27,19 @@ _ON_THE_REAL_LOOP = {"test_attacks", "test_before", "test_channel", "test_relay"
 
 # One that waits for something that never comes would hold up all the others.
 _LONGEST_SECONDS = 180
+# What a stuck test leaves behind can hang as well while it is put away, and there an exception helps nobody.
+_LONGEST_CLEANING = 90
+
+
+def _end_the_run_soon(item: pytest.Item) -> None:
+    """Ends the whole run after 90 seconds, and says where every thread stands."""
+    faulthandler.dump_traceback_later(_LONGEST_CLEANING, exit=True, file=item.config.stash[fault_handler_stderr_fd_key])
 
 
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_call(item: pytest.Item) -> Iterator[None]:
     def too_long(*_: object) -> None:
+        _end_the_run_soon(item)  # The test may be inside of a `with` that never ends either.
         raise TimeoutError(f"{item.name} was not done after {_LONGEST_SECONDS} seconds")
 
     before = signal.signal(signal.SIGALRM, too_long)
@@ -40,16 +49,12 @@ def pytest_runtest_call(item: pytest.Item) -> Iterator[None]:
     finally:
         signal.alarm(0)
         signal.signal(signal.SIGALRM, before)
-
-
-# What a stuck test leaves behind can hang as well while it is put away, and there an exception helps nobody.
-_LONGEST_CLEANING = 90
+        faulthandler.cancel_dump_traceback_later()
 
 
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_teardown(item: pytest.Item) -> Iterator[None]:
-    """Ends the whole run after 90 seconds, and says where every thread stands."""
-    faulthandler.dump_traceback_later(_LONGEST_CLEANING, exit=True, file=item.config.stash[fault_handler_stderr_fd_key])
+    _end_the_run_soon(item)
     try:
         return (yield)
     finally:
@@ -96,6 +101,22 @@ def _mlx_as_it_was() -> Iterator[None]:
     if mx:
         mx.set_default_device(before)
         mx.clear_cache()
+
+
+@pytest.fixture(autouse=True)
+def _without_the_models_of_this_mac(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """What a test says doesn't depend on the models somebody has downloaded. A test that wants some gives a home of its own."""
+    from hypergravity_server.localmodels.library import Library
+
+    monkeypatch.setenv("HYPERGRAVITY_LMS_BIN", "none")
+    real = Library.__init__
+
+    def on_its_own(self: Library, folder: Path, **chosen: Any) -> None:
+        if chosen.get("home") is None:
+            chosen |= {"home": tmp_path_factory.mktemp("nobody"), "env": chosen.get("env") or {}, "use_spotlight": False}
+        real(self, folder, **chosen)
+
+    monkeypatch.setattr(Library, "__init__", on_its_own)
 
 
 @pytest.fixture(autouse=True)
