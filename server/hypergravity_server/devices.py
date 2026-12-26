@@ -105,6 +105,11 @@ class Devices:
         self._invitations[secret_id(secret)] = secret, now + INVITATION_SECONDS
         return encode_key(secret)
 
+    @property
+    def has_invitations(self) -> bool:
+        now = time.monotonic()
+        return any(until > now for _, until in self._invitations.values())
+
     def forget_invitations(self) -> None:
         self._invitations.clear()
 

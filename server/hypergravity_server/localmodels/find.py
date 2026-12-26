@@ -11,6 +11,7 @@ import logging
 import os
 import re
 import subprocess
+import unicodedata
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import asdict, dataclass, field
@@ -40,6 +41,7 @@ _NO_PLACE_FOR_MODELS_RE = re.compile(
     r"/(?:\.Trash(?:es)?|Backups\.backupdb|\.MobileBackups|node_modules|site-packages|Trash)/|"
     r"\.app/Contents/|^/System/|^/Library/|^/private/var/"
 )
+_TCC_FOLDERS = ("Desktop", "Documents", "Downloads")
 # Files that other apps write while they download.
 _PART_RE = re.compile(r"^(?:downloading_)?(.+\.gguf)\.(?:part|partial|incomplete|download|crdownload)$", re.IGNORECASE)
 # Models that find texts are often made from chat models and keep their family and template.
@@ -202,6 +204,111 @@ def known_places(home: Path | None = None, env: dict[str, str] | None = None) ->
         if state != GONE and all(path != p.folder for p in places):
             places.append(Place(name, path, state=state))
     return places
+
+
+_MAX_SYMLINK_STEPS = 40
+
+
+def collapse_leading_slashes(path: str) -> str:
+    """POSIX normpath keeps two leading slashes; collapse them before prefix checks."""
+    return "/" + path.lstrip("/") if path.startswith("//") else path
+
+
+def fold_path_part(part: str) -> str:
+    """Normalizes a path segment for case- and NFC/NFD-insensitive comparison."""
+    return unicodedata.normalize("NFC", part).casefold()
+
+
+def strip_data_prefix(parts: tuple[str, ...]) -> tuple[str, ...]:
+    """Strips a leading /System/Volumes/Data APFS firmlink prefix from folded segments."""
+    if len(parts) >= 3 and parts[:3] == ("system", "volumes", "data"):
+        return parts[3:]
+    return parts
+
+
+def _is_volumes_parts(parts: list[str]) -> bool:
+    folded = strip_data_prefix(tuple(fold_path_part(p) for p in parts))
+    return bool(folded) and folded[0] == "volumes"
+
+
+def _split_parts(path: str) -> list[str]:
+    return [part for part in path.split("/") if part]
+
+
+def walk_links_no_volumes(
+    path: str,
+    *,
+    stop_at: Callable[[list[str]], bool] | None = None,
+) -> tuple[str, bool, bool]:
+    """Expands symlinks left-to-right without collapsing `..` before readlink.
+
+    Returns `(resolved_path, stopped_early, hit_limit)`.
+    """
+    raw = collapse_leading_slashes(path)
+    if not raw.startswith("/"):
+        raw = collapse_leading_slashes(os.path.join(os.getcwd(), raw))
+    resolved: list[str] = []
+    pending: deque[str] = deque(_split_parts(raw))
+    steps = 0
+    while pending:
+        part = pending.popleft()
+        if part == ".":
+            continue
+        if part == "..":
+            if resolved:
+                resolved.pop()
+            continue
+        candidate_parts = [*resolved, part]
+        if stop_at is not None and stop_at(candidate_parts):
+            return "/" + "/".join([*candidate_parts, *pending]), True, False
+        if _is_volumes_parts(candidate_parts):
+            return "/" + "/".join([*candidate_parts, *pending]), True, False
+        candidate = "/" + "/".join(candidate_parts)
+        try:
+            target = os.readlink(candidate)
+        except OSError:
+            resolved.append(part)
+            continue
+        steps += 1
+        if steps > _MAX_SYMLINK_STEPS:
+            return "/" + "/".join([*candidate_parts, *pending]), True, True
+        if target.startswith("/"):
+            resolved.clear()
+            target_parts = _split_parts(collapse_leading_slashes(target))
+        else:
+            target_parts = _split_parts(target)
+        for item in reversed(target_parts):
+            pending.appendleft(item)
+    return "/" + "/".join(resolved), False, False
+
+
+def resolve_links_no_volumes(path: str) -> str:
+    """Expands symlinks with readlink only, stopping before /Volumes is touched."""
+    return walk_links_no_volumes(path)[0]
+
+
+def tcc_roots_for(home: Path) -> set[tuple[str, ...]]:
+    """Folded path prefixes for Desktop, Documents, and Downloads under `home`."""
+    base = collapse_leading_slashes(os.fspath(home))
+    home_forms = {base, resolve_links_no_volumes(base)}
+    roots: set[tuple[str, ...]] = set()
+    for form in home_forms:
+        parts = strip_data_prefix(tuple(fold_path_part(p) for p in form.split("/") if p))
+        for name in _TCC_FOLDERS:
+            roots.add(parts + (fold_path_part(name),))
+    return roots
+
+
+def is_guarded_path(path: Path | str, home: Path | None = None) -> bool:
+    """Whether a path enters Desktop, Documents, Downloads, or /Volumes without probing them."""
+    tcc_roots = tcc_roots_for(home if home is not None else Path.home())
+
+    def matches_tcc(parts: list[str]) -> bool:
+        folded = strip_data_prefix(tuple(fold_path_part(p) for p in parts))
+        return any(folded[: len(root)] == root for root in tcc_roots)
+
+    _, stopped, hit_limit = walk_links_no_volumes(os.fspath(path), stop_at=matches_tcc)
+    return stopped or hit_limit
 
 
 def ask_spotlight(pattern: str, limit: float = 8) -> list[Path]:
@@ -705,13 +812,17 @@ def find_models(
                 add(file, owner)
     if use_spotlight:
         read = [p.folder for p in places]
+        home = Path.home()
         for pattern in ("*.gguf", "*.safetensors"):
             for file in ask_spotlight(pattern):
                 # What lies in a known place was seen there, or left out there on purpose.
-                if not _NO_PLACE_FOR_MODELS_RE.search(str(file)) and not any(
-                    file.is_relative_to(folder) for folder in read
-                ):
-                    add(file, "")
+                if _NO_PLACE_FOR_MODELS_RE.search(str(file)):
+                    continue
+                if any(file.is_relative_to(folder) for folder in read):
+                    continue
+                if is_guarded_path(file, home):
+                    continue
+                add(file, "")
 
     models: dict[tuple[int, int], Found] = {}
 

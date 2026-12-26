@@ -64,6 +64,7 @@ from .files.keys import Keys
 from .files.losses import Losses
 from .files.pages import Files
 from .files.where import bring_keys
+from .first_start import register_first_start_routes
 from .git_api import register_git_routes
 from .git_work import (
     GitProblem,
@@ -261,8 +262,6 @@ def _build_quick_paths(default_workspace: str) -> list[dict[str, str]]:
     candidates = [
         ("Home" if default == home else default.name or "/", default),
         ("Developer", home / "Developer"),
-        ("Desktop", home / "Desktop"),
-        ("Documents", home / "Documents"),
         ("Home", home),
     ]
     seen: set[str] = set()
@@ -457,6 +456,66 @@ class RelayControl:
         self.start()
 
 
+class MdnsController:
+    """Starts `dns-sd -R` once when a phone can look for this Mac, and stops it on shutdown."""
+
+    def __init__(self, port: int, *, enabled: bool) -> None:
+        self._port = port
+        self._enabled = enabled
+        self._lock = asyncio.Lock()
+        self._proc: asyncio.subprocess.Process | None = None
+        self._closed = False
+
+    @property
+    def running(self) -> bool:
+        return self._proc is not None and self._proc.returncode is None
+
+    async def ensure_started(self) -> bool:
+        async with self._lock:
+            if self._closed or not self._enabled:
+                return False
+            if self._proc is not None and self._proc.returncode is None:
+                return True
+            if not shutil.which("dns-sd"):
+                return False
+            try:
+                self._proc = await asyncio.create_subprocess_exec(
+                    "dns-sd",
+                    "-R",
+                    "Hypergravity",
+                    "_hypergravity._tcp",
+                    "local",
+                    str(self._port),
+                    stdout=asyncio.subprocess.DEVNULL,
+                    stderr=asyncio.subprocess.DEVNULL,
+                )
+            except OSError:
+                self._proc = None
+                return False
+            return True
+
+    async def close(self) -> None:
+        async with self._lock:
+            self._closed = True
+            proc, self._proc = self._proc, None
+        if proc is not None and proc.returncode is None:
+            try:
+                proc.terminate()
+            except ProcessLookupError:
+                return
+            try:
+                await asyncio.wait_for(proc.wait(), timeout=2.0)
+            except (asyncio.TimeoutError, ProcessLookupError):
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
+                try:
+                    await asyncio.wait_for(proc.wait(), timeout=2.0)
+                except (asyncio.TimeoutError, ProcessLookupError):
+                    pass
+
+
 def create_app(
     *,
     config: ServerConfig,
@@ -563,22 +622,11 @@ def create_app(
         if network is not None:
             await door.open(network)
 
-        mdns_proc: asyncio.subprocess.Process | None = None
-        # Only when there is somebody to find.
-        if should_mdns and network is not None and shutil.which("dns-sd"):
-            try:
-                mdns_proc = await asyncio.create_subprocess_exec(
-                    "dns-sd",
-                    "-R",
-                    "Hypergravity",
-                    "_hypergravity._tcp",
-                    "local",
-                    str(cfg.port),
-                    stdout=asyncio.subprocess.DEVNULL,
-                    stderr=asyncio.subprocess.DEVNULL,
-                )
-            except OSError:
-                mdns_proc = None
+        mdns = MdnsController(cfg.port, enabled=should_mdns and network is not None)
+        app.state.mdns = mdns
+        # Only advertise when a phone is paired, expected from before, or holding a live code.
+        if devices.summary() or before.kept or devices.has_invitations:
+            await mdns.ensure_started()
 
         try:
             yield
@@ -607,15 +655,7 @@ def create_app(
             await work.close()
             await lm_client.close()
             await app.state.model_memory.close()
-            if mdns_proc is not None and mdns_proc.returncode is None:
-                mdns_proc.terminate()
-                try:
-                    await asyncio.wait_for(mdns_proc.wait(), timeout=2.0)
-                except (asyncio.TimeoutError, ProcessLookupError):
-                    try:
-                        mdns_proc.kill()
-                    except ProcessLookupError:
-                        pass
+            await mdns.close()
 
     app = FastAPI(title="Hypergravity", version=__version__, lifespan=lifespan, openapi_url=None)
 
@@ -659,6 +699,7 @@ def create_app(
     register_work_routes(app, require_auth)
     register_file_routes(app, require_auth, socket_is_allowed)
     register_model_routes(app, require_auth, require_this_mac)
+    register_first_start_routes(app, require_auth)
 
     @app.get("/health")
     async def health(request: Request) -> dict[str, str]:
@@ -679,6 +720,7 @@ def create_app(
     async def make_pairing_code(request: Request, response: Response) -> dict[str, Any]:
         """A new code, for one phone and for `seconds`. The codes made before still work too."""
         response.headers["Cache-Control"] = "no-store"
+        await request.app.state.mdns.ensure_started()
         return new_pairing_code(request.app.state.config, request.app.state.devices, await _places(request))
 
     @app.delete("/api/pairing", dependencies=[Depends(require_auth), Depends(require_this_mac)])

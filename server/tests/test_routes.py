@@ -68,6 +68,8 @@ _ROUTES = {
     "GET /api/workers": 200,
     "PATCH /api/workers/settings": _HERE,
     "GET /api/workspaces": 200,
+    "GET /api/workspaces/suggested": 200,
+    "GET /api/workspaces/starters": 422,
     "GET /api/projects": 200,
     "GET /api/project": 422,
     "PATCH /api/project": 422,

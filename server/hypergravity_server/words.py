@@ -1703,3 +1703,51 @@ def advice_used_up(recommended: str, plan_name: str, until: str | None) -> Line:
 # words: draft
 def advice_plenty(plan_name: str) -> Line:
     return f"{plan_name} has room for long work"
+
+
+# --------------------------------------------------------------- first start
+
+# Starter sentences shown below the message box before the first session message.
+# Labels are capped at 46 characters and never end with a period.
+
+
+# words: draft
+def continue_uncommitted(files: int) -> Part:
+    label = f"Continue with my {count(files, 'uncommitted change')}"
+    return label if len(label) <= 46 else "Continue with my uncommitted changes"
+
+
+# words: draft
+def continue_uncommitted_prompt(files: int) -> Message:
+    return f"Review my {count(files, 'uncommitted change')} in this folder and help finish what is left."
+
+
+# words: draft
+STARTER_LABELS: dict[str, Part] = {
+    "web_colors": "Change the colors on the main page",
+    "web_mobile": "Make this page work better on a phone",
+    "web_overview": "Explain how this site is put together",
+    "checks": "Explain why a check fails",
+    "tests": "Add tests for the newest changes",
+    "overview": "Explain how this project works",
+    "empty_web": "Create a small website here",
+    "empty_python": "Start a Python script in this folder",
+    "empty_project": "Set up a new project here",
+    "summarize": "Summarize the files in this folder",
+    "organize": "Clean up and organize these files",
+}
+
+# words: draft
+STARTER_PROMPTS: dict[str, Message] = {
+    "web_colors": "Suggest a new color palette and update the colors on the main page.",
+    "web_mobile": "Review the layout for small screens and make this page work better on a phone.",
+    "web_overview": "Explain the structure of this site and where the main pages and styles live.",
+    "checks": "Run the project checks and explain any failure you find.",
+    "tests": "Look at the newest changes in this project and add tests that cover them.",
+    "overview": "Explain the layout of this project and where the main files live.",
+    "empty_web": "Create a small website in this folder with an index page and clean styles.",
+    "empty_python": "Start a small Python script in this folder and explain how to run it.",
+    "empty_project": "Ask what I want to build, then set up a new project in this folder.",
+    "summarize": "Summarize the files in this folder and what each one is for.",
+    "organize": "Review the files in this folder and suggest how to clean up and organize them.",
+}
