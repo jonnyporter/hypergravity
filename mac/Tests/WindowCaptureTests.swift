@@ -358,6 +358,11 @@ final class WindowCaptureTests: XCTestCase {
         XCTAssertEqual(fake.captureCalls, callsBefore)
     }
 
+    func testWindowCaptureWaitsForColdRecognition() {
+        XCTAssertGreaterThan(WindowCapture.ocrTimeoutSeconds, 180)
+    }
+
+
     func testOCRReplyParserAndLineReader() {
         let ok = Data(#"{"id": 1, "ok": {"text": "Line 1\nLine 2"}}"#.utf8)
         XCTAssertEqual(WindowCapture.parseOCRReply(ok, expectedID: 1), "Line 1\nLine 2")

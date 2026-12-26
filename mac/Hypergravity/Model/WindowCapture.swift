@@ -647,7 +647,7 @@ final class WindowCapture {
     // MARK: - Optional `hypergravity-docs` OCR helper (d6-1a)
 
     nonisolated private static let maxOCRReplyBytes = 1_048_576
-    nonisolated private static let ocrTimeoutSeconds: TimeInterval = 30
+    nonisolated static let ocrTimeoutSeconds: TimeInterval = 180 + 15  // Cold Vision start plus process overhead.
 
     nonisolated static func docsHelperURL(bundle: Bundle = .main) -> URL? {
         bundle.resourceURL?.appendingPathComponent("helper/bin/hypergravity-docs")
