@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -19,8 +20,24 @@ from hypergravity_server.agents.claude_code import ClaudeCode
 from hypergravity_server.agents.codex import Codex
 from hypergravity_server.agents.programs import surroundings
 from hypergravity_server.agents.turn import AgentTurn
+from hypergravity_server.mcp_secrets import SecretValues
 from hypergravity_server.models import ApprovalRequest, ChatMessage, SessionSummary, ToolCallItem
 from hypergravity_server.tools import ToolExecutionResult, ToolPreview
+from hypergravity_server.tools_store import ServerRecord, ToolRecord
+
+
+def _outside_tools(rig: Rig, monkeypatch: pytest.MonkeyPatch, execute: Any) -> None:
+    tool = ToolRecord(name="list_issues", mode="allow", schema_hash="abc", allowed_schema_hash="abc")
+    server = ServerRecord(id="Linear", name="Linear", transport="stdio", command="fake", tools=[tool])
+    tools = SimpleNamespace(
+        config=SimpleNamespace(web=SimpleNamespace(enabled=True), servers=[server]),
+        _clients={server.id: object()},
+        _effective_state=lambda _: "ready",
+        secrets=SimpleNamespace(scrubber=SecretValues()),
+        scrub_text=lambda text: text,
+    )
+    monkeypatch.setattr(rig.desk.runner, "tools", tools)
+    monkeypatch.setattr(rig.desk.runner, "_execute_meta_tool", execute)
 
 
 def _tool_call(name: str, arguments: dict[str, Any]) -> ToolCallItem:
@@ -153,25 +170,13 @@ async def test_runner_gates_web_and_call_tool_when_tainted(
 async def _check_runner_gates_web_and_call_tool(
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    extra = {"web_search", "web_fetch", "call_tool"}
-    monkeypatch.setattr(agent_mod, "ALL_TOOLS", agent_mod.ALL_TOOLS | extra)
-    real_validate = agent_mod.validate_tool_arguments
-    monkeypatch.setattr(
-        agent_mod,
-        "validate_tool_arguments",
-        lambda name, args: args if name in extra else real_validate(name, args),
-    )
-    monkeypatch.setattr(
-        agent_mod,
-        "build_tool_preview",
-        lambda ws, name, args, **kw: ToolPreview(summary=f"Run {name}"),
-    )
     executed: list[str] = []
 
     async def fake_exec(workspace: Any, name: str, args: dict[str, Any], **_: Any) -> ToolExecutionResult:
         executed.append(name)
         return ToolExecutionResult(output="ok")
 
+    _outside_tools(rig, monkeypatch, fake_exec)
     monkeypatch.setattr(agent_mod, "execute_tool_detailed", fake_exec)
 
     cases = (
@@ -220,7 +225,8 @@ async def _check_runner_gates_web_and_call_tool(
     await rig.desk.runner._execute_single_tool_call(
         session_id=ask_session.id, run_id="ask", assistant_msg=msg, tc=tc
     )
-    assert tc.status == "rejected" and "read-only" in (tc.output or "")
+    assert tc.status == "rejected" and tc.output == words.WEB_READ_ONLY
+    assert executed == ["web_search", "web_fetch", "call_tool"]
 
 
 async def test_runner_rechecks_taint_after_approval_wait_and_before_exec(
@@ -377,20 +383,13 @@ async def test_missing_work_record_taints_before_next_tool_runs(
 async def _check_missing_work_record_taints(
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    extra = {"web_fetch"}
-    monkeypatch.setattr(agent_mod, "ALL_TOOLS", agent_mod.ALL_TOOLS | extra)
-    real_validate = agent_mod.validate_tool_arguments
-    monkeypatch.setattr(
-        agent_mod,
-        "validate_tool_arguments",
-        lambda name, args: args if name in extra else real_validate(name, args),
-    )
     executed: list[str] = []
 
     async def fake_exec(workspace: Any, name: str, args: dict[str, Any], **_: Any) -> ToolExecutionResult:
         executed.append(name)
         return ToolExecutionResult(output="ok")
 
+    _outside_tools(rig, monkeypatch, fake_exec)
     monkeypatch.setattr(agent_mod, "execute_tool_detailed", fake_exec)
 
     real_created = rig.keeper.created
@@ -989,22 +988,22 @@ async def test_approval_races_do_not_leave_pending_rows_or_stale_prompts(
 
         # Case A: agent.py pre-register taint race rejects without showing an un-prefixed prompt.
         pre_session = await rig.session(agent_id="local", agent_mode="agent")
-        real_taint_summary = rig.desk.runner._taint_summary
+        def taint_before_register(**kwargs: Any) -> ApprovalRequest:
+            request = ApprovalRequest(**kwargs)
+            record = rig.keeper.record_of(pre_session.id)
+            assert record is not None
+            record.tainted_by.append("race.example")
+            rig.desk.runner._rt(pre_session.id).policy_revision += 1
+            return request
 
-        def taint_before_register(session_id: str, summary: str, tainted: list[str]) -> str:
-            if session_id == pre_session.id and not rig.keeper.is_tainted(session_id):
-                rig.keeper.record_of(session_id).tainted_by.append("race.example")  # type: ignore[union-attr]
-                rig.desk.runner._rt(session_id).policy_revision += 1
-            return real_taint_summary(session_id, summary, tainted)
-
-        monkeypatch.setattr(rig.desk.runner, "_taint_summary", taint_before_register)
+        monkeypatch.setattr(agent_mod, "ApprovalRequest", taint_before_register)
         rig.desk.seen.events.clear()
         tc_pre = _tool_call("run_command", {"command": "echo pre_reg"})
         msg_pre = await _assistant_message(rig.desk.runner, pre_session, tc_pre)
         await rig.desk.runner._execute_single_tool_call(
             session_id=pre_session.id, run_id="r_pre", assistant_msg=msg_pre, tc=tc_pre
         )
-        monkeypatch.setattr(rig.desk.runner, "_taint_summary", real_taint_summary)
+        monkeypatch.setattr(agent_mod, "ApprovalRequest", ApprovalRequest)
         assert tc_pre.status == "rejected" and tc_pre.approval_id is None
         assert "outside content" in (tc_pre.output or "")
         assert rig.desk.event("approval_required") is None

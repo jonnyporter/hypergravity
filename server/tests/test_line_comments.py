@@ -14,7 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 from office import git, make_repo, own_surroundings  # noqa: F401
 
-from hypergravity_server import agent as agent_mod, words
+from hypergravity_server import words
 from hypergravity_server.agent import AgentRunner, ApprovalManager, SessionBroadcaster
 from hypergravity_server.agents.process import SessionGone
 from hypergravity_server.agents.run import catching_up, run_agent
@@ -335,8 +335,8 @@ async def test_comment_scrubber_forgets_net_if_session_deleted_during_begin(
         db: Database = app.state.db
         orig_begin = agent.nets.begin
 
-        async def delete_during_begin(session_id: str, *folders: str) -> None:
-            await orig_begin(session_id, *folders)
+        async def delete_during_begin(session_id: str, *folders: str, **kwargs: Any) -> None:
+            await orig_begin(session_id, *folders, **kwargs)
             await db.delete_session(session_id)
 
         # POST /comments with concurrent delete during nets.begin.
@@ -1093,10 +1093,10 @@ async def test_skips_comment_refresh_when_idle_and_keeps_steers_on_cancel(
     begin_calls = 0
     orig_begin = runner.nets.begin
 
-    async def count_begin(session_id: str, *folders: str) -> None:
+    async def count_begin(session_id: str, *folders: str, **kwargs: Any) -> None:
         nonlocal begin_calls
         begin_calls += 1
-        await orig_begin(session_id, *folders)
+        await orig_begin(session_id, *folders, **kwargs)
 
     async def noop_loop(session_id: str, run_id: str) -> None:
         return None
@@ -1220,9 +1220,9 @@ async def test_comment_refresh_failure_keeps_drafts_pending(
     assert secret not in str(events)
     assert secret not in str(await db.list_messages(session.id))
 
-    # Failure in _fresh_values during _drain_steers also keeps drafts pending.
+    # Failure in fresh_values during _drain_steers also keeps drafts pending.
     monkeypatch.setattr(runner.nets, "begin", orig_begin)
-    monkeypatch.setattr(agent_mod, "_fresh_values", fail_timeout)
+    monkeypatch.setattr(runner.nets, "fresh_values", fail_timeout)
     runner._rt(session.id).steer_queue.append(
         QueuedSteer(id="st-fc", content="Steer while scan fails", mode="queue", created_at=utc_now())
     )

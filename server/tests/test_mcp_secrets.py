@@ -17,7 +17,7 @@ import pytest
 from hypergravity_server import mcp_secrets
 from hypergravity_server.files import keeping
 from hypergravity_server.files import net as net_mod
-from hypergravity_server.files.net import Nets, get_global_values, set_global_values
+from hypergravity_server.files.net import Nets, get_global_values
 from hypergravity_server.mcp_secrets import (
     McpSecrets,
     RedactingFilter,
@@ -262,16 +262,14 @@ async def test_scrubber_feeds_nets_before_and_during_sessions(tmp_path: Path) ->
 
 def test_default_global_scrubber_is_wired_into_nets(tmp_path: Path) -> None:
     unique = f"mcp_global_{secrets.token_hex(12)}"
-    before = get_global_values()
-    try:
-        assert before is mcp_secrets.get_scrubber()
-        store = McpSecrets(tmp_path / "tools-secrets", key=lambda: KEY)
-        store.set_server_header("srv_global", "Authorization", f"Bearer {unique}")
-        nets = Nets()
-        assert unique not in nets.out_of("any", f"Bearer {unique}")
-        assert store.has(WEB_SCOPE) is False
-    finally:
-        set_global_values(before)
+    nets = Nets()
+    store = McpSecrets(tmp_path / "tools-secrets", key=lambda: KEY)
+    store.set_server_header("srv_global", "Authorization", f"Bearer {unique}")
+    values = get_global_values()
+    assert values is not None and unique not in values.out_of(unique)
+    assert unique not in mcp_secrets.get_scrubber().out_of(unique)
+    assert unique not in nets.out_of("any", f"Bearer {unique}")
+    assert store.has(WEB_SCOPE) is False
 
 
 async def test_begin_rebinds_fallback_streams_to_live_session_values(tmp_path: Path) -> None:

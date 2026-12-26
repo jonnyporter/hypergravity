@@ -313,7 +313,7 @@ async def test_db_said_scrubs_pins_json_even_for_user_messages(tmp_path: Path) -
             valid_other_pin,
         ],
     )
-    content, _, _, pins_json = db._said(user_msg)
+    content, _, _, pins_json, _ = db._said(user_msg)
     assert content == f"Please rotate {secret}"
     assert pins_json is not None and secret not in pins_json and alpha_secret not in pins_json
     parsed = json.loads(pins_json)
@@ -335,7 +335,7 @@ async def test_db_said_scrubs_pins_json_even_for_user_messages(tmp_path: Path) -
     # Ensure WEBP and GIF magic headers pass through unchanged as well.
     for url in (webp_crop, gif_crop):
         extra_msg = _user_msg(msg_id="m_extra", pins=[_pin(1, image_data_url=url)])
-        _, _, _, extra_json = db._said(extra_msg)
+        _, _, _, extra_json, _ = db._said(extra_msg)
         assert extra_json is not None and json.loads(extra_json)[0]["image_data_url"] == url
 
     saved = await db.add_message(user_msg)
@@ -365,7 +365,7 @@ async def test_db_said_scrubs_pins_json_even_for_user_messages(tmp_path: Path) -
         assert secret not in saved_pin.model_dump_json()
 
     steer_msg = _user_msg(msg_id="m2", role="steer", content=f"Steer {secret}", pins=[pin])
-    steer_content, _, _, steer_pins_json = db._said(steer_msg)
+    steer_content, _, _, steer_pins_json, _ = db._said(steer_msg)
     assert secret not in steer_content
     assert steer_pins_json is not None and secret not in steer_pins_json
 

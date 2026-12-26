@@ -195,9 +195,9 @@ async def test_handle_user_message_begins_nets_scrubs_and_caps_pins(
         orig_add = runner.db.add_message
         orig_broadcast = runner.broadcaster.broadcast
 
-        async def spy_begin(sid: str, *folders: str) -> None:
+        async def spy_begin(sid: str, *folders: str, **kwargs: Any) -> None:
             order.append("begin")
-            await orig_begin(sid, *folders)
+            await orig_begin(sid, *folders, **kwargs)
 
         async def spy_add(msg: ChatMessage, **kwargs: Any) -> ChatMessage | None:
             if msg.role == "user":

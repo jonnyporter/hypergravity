@@ -552,6 +552,8 @@ async def test_dispatch_ws_client_event_handles_attachments() -> None:
     sent: list[dict[str, Any]] = []
 
     class _FakeAgent:
+        keeper = None
+
         async def handle_user_message(self, *args: Any, **kwargs: Any) -> None:
             calls.append(("send", args, kwargs))
 
@@ -653,9 +655,9 @@ async def test_handle_user_message_order_scrub_boundary_wrap_and_taint_gate(
         orig_taint = runner.keeper.taint
         orig_broadcast = runner.broadcaster.broadcast
 
-        async def spy_begin(sid: str, *folders: str) -> None:
+        async def spy_begin(sid: str, *folders: str, **kwargs: Any) -> None:
             order.append("begin")
-            await orig_begin(sid, *folders)
+            await orig_begin(sid, *folders, **kwargs)
 
         async def spy_add(msg: ChatMessage, **kwargs: Any) -> ChatMessage | None:
             if msg.role == "user":
@@ -791,9 +793,9 @@ async def test_handle_steer_and_drain_steers_begin_nets_scrub_and_taint(
         orig_add = runner.db.add_message
         orig_broadcast = runner.broadcaster.broadcast
 
-        async def spy_begin(sid: str, *folders: str) -> None:
+        async def spy_begin(sid: str, *folders: str, **kwargs: Any) -> None:
             events_order.append("begin")
-            await orig_begin(sid, *folders)
+            await orig_begin(sid, *folders, **kwargs)
 
         async def spy_add(msg: ChatMessage, **kwargs: Any) -> ChatMessage | None:
             if msg.role == "steer":

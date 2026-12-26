@@ -245,7 +245,26 @@ def test_a_change_goes_into_the_copies_where_the_same_stood(mac: Mac) -> None:  
 
 
 def test_values_do_not_go_through_a_network_that_others_hear(tmp_path: Path) -> None:
-    with client_for(tmp_path, "192.168.1.20") as client:
+    with client_for(tmp_path, "127.0.0.1") as client:
+        remote = TestClient(client.app, headers=client.headers, client=("192.168.1.20", 50000))
+        mac = Mac(client, make_repo(tmp_path / "project"))  # noqa: F811
+        original = f"KEY={SECRET}\nPORT=3000\n"
+        (mac.repo / ".env").write_text(original)
+        for response in (
+            remote.get("/api/env", params=mac.here),
+            remote.post("/api/env/show", params=mac.here, json={"path": ".env", "name": "KEY"}),
+            remote.post("/api/env/save", params=mac.here, json={"path": ".env", "set": {"KEY": "x"}}),
+            remote.post("/api/env/paste", params=mac.here, json={"path": ".env", "text": "A=1"}),
+            remote.post("/api/env/save", params=mac.here, json={"path": ".env", "remove": ["PORT"]}),
+        ):
+            assert response.status_code == 403
+            assert SECRET not in response.text
+        assert (mac.repo / ".env").read_text() == original
+
+
+def test_value_guard_still_checks_authorized_requests(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("hypergravity_server.files.api.may_see_keys", lambda _: False)
+    with client_for(tmp_path, "127.0.0.1") as client:
         mac = Mac(client, make_repo(tmp_path / "project"))  # noqa: F811
         (mac.repo / ".env").write_text(f"KEY={SECRET}\nPORT=3000\n")
         assert names(ask(mac, place=mac.here))["KEY"]["value"] is None
