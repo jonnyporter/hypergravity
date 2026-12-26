@@ -197,3 +197,30 @@ extension CheckpointSafetyTests {
         #expect(!FileManager.default.fileExists(atPath: quarantine.path))
     }
 }
+
+extension CheckpointSafetyTests {
+    @Test("Checks on a saved version cannot read today's ignored secrets")
+    func historicalCopyOmitsSecrets() async throws {
+        let setup = try await Setup("past-check", "print -r -- 'private/' >> .gitignore")
+        defer { setup.fixture.cleanup() }
+        let checkpoint = try await setup.capture(patterns: [])
+        try ShellFixture.run("""
+            mkdir private
+            print -r -- hidden > private/.env
+            print -r -- key > private/prod.pem
+            print -r -- example > private/.env.example
+            """, in: setup.repo)
+        let scratch = setup.fixture.base.appendingPathComponent("scratch")
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        let copy = try await setup.coordinator.checkpoints.makeCopy(
+            of: setup.worktree, in: scratch, treeOID: checkpoint.treeOID
+        )
+        func exists(_ name: String) -> Bool {
+            FileManager.default.fileExists(atPath: copy.folder.appendingPathComponent(name).path)
+        }
+        #expect(!exists("private/.env"))
+        #expect(!exists("private/prod.pem"))
+        #expect(exists("private/.env.example"))
+        #expect(setup.text("private/.env") == "hidden\n")
+    }
+}

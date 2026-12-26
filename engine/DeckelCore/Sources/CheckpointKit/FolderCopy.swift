@@ -64,7 +64,27 @@ extension CheckpointService {
         for path in inner + modules.map(String.init) where Cloner.kind(of: "\(copy.path)/\(path)/.git") == S_IFREG { unlink("\(copy.path)/\(path)/.git") }
         // The staging area as in a fresh folder, so that Git shows there what is not committed.
         if let head = worktree.headOID { try await git.git(["read-tree", "-i", "-m", head]) } else { try? fm.removeItem(at: index) }
+        // A historical check must not inherit today's ignored credentials from a directory clone.
+        if wanted != nil { try Self.removePrivateFiles(from: copy.path) }
         return FolderCopy(folder: copy, treeOID: wanted ?? snapshot.treeOID)
+    }
+
+    private static func removePrivateFiles(from folder: String) throws {
+        let fm = FileManager.default
+        var pending = [folder]
+        while let directory = pending.popLast() {
+            try Task.checkCancellation()
+            for name in try fm.contentsOfDirectory(atPath: directory) {
+                if directory == folder && name == ".git" { continue }
+                let path = directory + "/" + name
+                if WorktreeSnapshotter.looksSecret(name) {
+                    try fm.removeItem(atPath: path)
+                } else if Cloner.kind(of: path) == S_IFDIR {
+                    // lstat keeps traversal inside the disposable copy, even with linked packages.
+                    pending.append(path)
+                }
+            }
+        }
     }
 
     /// Many programs ask Git for a version, a branch or a list of files. Here they can, and never write to the real repository.
