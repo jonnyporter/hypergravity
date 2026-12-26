@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from office import client, make_repo, own_surroundings  # noqa: F401
 
 from hypergravity_server.hyg.__main__ import read
-from hypergravity_server.hyg.commands import DONE, FAILED
+from hypergravity_server.hyg.commands import DONE, FAILED, Desk
 
 
 def test_read_validate_and_cancel_the_project_queue(client: TestClient, tmp_path: Path) -> None:
@@ -39,13 +39,18 @@ async def test_terminal_only_merges_the_tasks_that_were_shown(tmp_path: Path, as
     mac.get.side_effect = [project, project, {
         "batch_id": "b", "state": "halted", "reason": "Checks failed",
         "items": [{"session_id": "a", "line": "Combined check failed"}],
-    }]
+    }, {"sessions": []}]
     mac.post.return_value = {"batch_id": "b", "queued": ["a"]}
-    desk = SimpleNamespace(args=args, mac=mac, folder=tmp_path, screen=Mock(),
-                           confirm=AsyncMock(side_effect=[False, True]), sessions=AsyncMock(return_value=[]))
+    args.folder = str(tmp_path)
+    keyboard = AsyncMock()
+    keyboard.key.side_effect = ["n", "y"]
+    desk = Desk(mac, Mock(), keyboard, args)
     assert await command(desk) == FAILED
+    desk.screen.say.assert_any_call("First")
     mac.post.assert_not_awaited()
     assert await command(desk) == FAILED
+    assert keyboard.key.await_count == 2
+    mac.post.assert_awaited_once()
     assert mac.post.await_args.args == ("/api/project/merge-all", {
         "path": str(tmp_path), "target": "main", "sessions": [{"id": "a", "tip": "a1", "tree": "a2"}],
         "auto_resolve": False,
