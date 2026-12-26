@@ -6,57 +6,57 @@ import Foundation
 /// without pulling in `Copy.swift`.
 enum GlanceCopy {
     // Titles
-    static let statusTitle = "Hypergravity" // words: draft
-    static let limitsTitle = "Limits" // words: draft
-    static let customTitle = "Agent widgets" // words: draft
+    static var statusTitle: String { tr("GlanceCopy.statusTitle", "Hypergravity") } // words: draft
+    static var limitsTitle: String { tr("GlanceCopy.limitsTitle", "Limits") } // words: draft
+    static var customTitle: String { tr("GlanceCopy.customTitle", "Agent widgets") } // words: draft
 
     // Freshness and limits
     static func updated(_ time: String) -> String {
-        "Updated \(time)" // words: draft
+        tr("GlanceCopy.updated", "Updated {1}", "\(time)") // words: draft
     }
 
     static func asOf(_ time: String) -> String {
-        "As of \(time)" // words: draft
+        tr("GlanceCopy.asOf", "As of {1}", "\(time)") // words: draft
     }
 
     static func refreshFailed(_ time: String) -> String {
-        "As of \(time), couldn’t refresh" // words: draft
+        tr("GlanceCopy.refreshFailed", "As of {1}, couldn’t refresh", "\(time)") // words: draft
     }
 
-    static let refreshFailedNoTime = "Couldn’t refresh" // words: draft
+    static var refreshFailedNoTime: String { tr("GlanceCopy.refreshFailedNoTime", "Couldn’t refresh") } // words: draft
 
     static func outOfDate(_ time: String) -> String {
-        "Out of date, updated \(time)" // words: draft
+        tr("GlanceCopy.outOfDate", "Out of date, updated {1}", "\(time)") // words: draft
     }
 
     static func readAt(_ time: String) -> String {
-        "Read \(time)" // words: draft
+        tr("GlanceCopy.readAt", "Read {1}", "\(time)") // words: draft
     }
 
     static func leftPercent(_ pct: Int) -> String {
-        "\(max(0, min(100, pct)))% left" // words: draft
+        tr("GlanceCopy.leftPercent", "{1}% left", "\(max(0, min(100, pct)))") // words: draft
     }
 
     static func resets(_ when: String) -> String {
-        "Resets \(when)" // words: draft
+        tr("GlanceCopy.resets", "Resets {1}", "\(when)") // words: draft
     }
 
-    static let paceSaving = "Saving" // words: draft
-    static let pacePlenty = "Plenty" // words: draft
-    static let paceTight = "Tight" // words: draft
-    static let paceUsedUp = "Used up" // words: draft
+    static var paceSaving: String { tr("GlanceCopy.paceSaving", "Saving") } // words: draft
+    static var pacePlenty: String { tr("GlanceCopy.pacePlenty", "Plenty") } // words: draft
+    static var paceTight: String { tr("GlanceCopy.paceTight", "Tight") } // words: draft
+    static var paceUsedUp: String { tr("GlanceCopy.paceUsedUp", "Used up") } // words: draft
 
     // Counts
     static func needsYou(_ count: Int) -> String {
-        count == 1 ? "1 needs you" : "\(number(count)) need you" // words: draft
+        trPlural("GlanceCopy.needsYou", count, "{1} needs you", "{1} need you", "\(number(count))") // words: draft
     }
 
     static func working(_ count: Int) -> String {
-        "\(number(count)) working" // words: draft
+        tr("GlanceCopy.working", "{1} working", "\(number(count))") // words: draft
     }
 
     static func ready(_ count: Int) -> String {
-        "\(number(count)) ready" // words: draft
+        tr("GlanceCopy.ready", "{1} ready", "\(number(count))") // words: draft
     }
 
     static func countsSummary(needsYou: Int, working: Int, ready: Int) -> String {
@@ -68,99 +68,97 @@ enum GlanceCopy {
     }
 
     // Empty, loading, and locked states
-    static let noSessions = "No sessions waiting" // words: draft
-    static let noLimits = "No limits reported yet" // words: draft
-    static let noCustom = "No agent widget configured" // words: draft
-    static let lockedCustomNoTime = "Agent widget" // words: draft
+    static var noSessions: String { tr("GlanceCopy.noSessions", "No sessions waiting") } // words: draft
+    static var noLimits: String { tr("GlanceCopy.noLimits", "No limits reported yet") } // words: draft
+    static var noCustom: String { tr("GlanceCopy.noCustom", "No agent widget configured") } // words: draft
+    static var lockedCustomNoTime: String { tr("GlanceCopy.lockedCustomNoTime", "Agent widget") } // words: draft
 
     static func lockedCustom(_ time: String) -> String {
-        "Agent widget, \(time)" // words: draft
+        tr("GlanceCopy.lockedCustom", "Agent widget, {1}", "\(time)") // words: draft
     }
 
     #if os(macOS)
-    static let pairFirst = starting
+    static var pairFirst: String { starting }
     #else
-    static let pairFirst = "Pair your Mac in Hypergravity" // words: draft
+    static var pairFirst: String { tr("GlanceCopy.pairFirst", "Pair your Mac in Hypergravity") } // words: draft
     #endif
-    static let starting = "Starting Hypergravity" // words: draft
+    static var starting: String { tr("GlanceCopy.starting", "Starting Hypergravity") } // words: draft
 
     // Widget buttons
-    static let laterButton = "Later" // words: draft
-    static let bringBackButton = "Bring back" // words: draft
-    static let pinButton = "Pin" // words: draft
-    static let unpinButton = "Unpin" // words: draft
-    static let refreshButton = "Refresh" // words: draft
-    static let saving = "Saving" // words: draft
-    static let openApp = "Open Hypergravity" // words: draft
+    static var laterButton: String { tr("GlanceCopy.laterButton", "Later") } // words: draft
+    static var bringBackButton: String { tr("GlanceCopy.bringBackButton", "Bring back") } // words: draft
+    static var pinButton: String { tr("GlanceCopy.pinButton", "Pin") } // words: draft
+    static var unpinButton: String { tr("GlanceCopy.unpinButton", "Unpin") } // words: draft
+    static var refreshButton: String { tr("GlanceCopy.refreshButton", "Refresh") } // words: draft
+    static var saving: String { tr("GlanceCopy.saving", "Saving") } // words: draft
+    static var openApp: String { tr("GlanceCopy.openApp", "Open Hypergravity") } // words: draft
 
     // Agent widget status labels
-    static let widgetStatusWaiting = "Waiting" // words: draft
-    static let widgetStatusReady = "Ready" // words: draft
-    static let widgetStatusWorking = "Working" // words: draft
-    static let widgetStatusDone = "Done" // words: draft
-    static let widgetStatusFailed = "Failed" // words: draft
+    static var widgetStatusWaiting: String { tr("GlanceCopy.widgetStatusWaiting", "Waiting") } // words: draft
+    static var widgetStatusReady: String { tr("GlanceCopy.widgetStatusReady", "Ready") } // words: draft
+    static var widgetStatusWorking: String { tr("GlanceCopy.widgetStatusWorking", "Working") } // words: draft
+    static var widgetStatusDone: String { tr("GlanceCopy.widgetStatusDone", "Done") } // words: draft
+    static var widgetStatusFailed: String { tr("GlanceCopy.widgetStatusFailed", "Failed") } // words: draft
 
     // Settings
-    static let privacyHeading = "Widgets and Lock Screen" // words: draft
-    static let privacyToggle = "Show titles and file names on Lock Screen" // words: draft
-    static let privacyNote = "Hides code, commands, file names, and titles on locked screens." // words: draft
-    static let noCustomSaved = "No agent widgets saved." // words: draft
-    static let removeButton = "Remove" // words: draft
-    static let removeFailed = "Couldn’t remove widget." // words: draft
+    static var privacyHeading: String { tr("GlanceCopy.privacyHeading", "Widgets and Lock Screen") } // words: draft
+    static var privacyToggle: String { tr("GlanceCopy.privacyToggle", "Show titles and file names on Lock Screen") } // words: draft
+    static var privacyNote: String { tr("GlanceCopy.privacyNote", "Hides code, commands, file names, and titles on locked screens.") } // words: draft
+    static var noCustomSaved: String { tr("GlanceCopy.noCustomSaved", "No agent widgets saved.") } // words: draft
+    static var removeButton: String { tr("GlanceCopy.removeButton", "Remove") } // words: draft
+    static var removeFailed: String { tr("GlanceCopy.removeFailed", "Couldn’t remove widget.") } // words: draft
 
     static func updatedBy(_ by: String, _ time: String) -> String {
-        "Updated by \(by), \(time)" // words: draft
+        tr("GlanceCopy.updatedBy", "Updated by {1}, {2}", "\(by)", "\(time)") // words: draft
     }
 
     static func customCount(_ count: Int) -> String {
-        "\(number(count)) of 6 used" // words: draft
+        tr("GlanceCopy.customCount", "{1} of 6 used", "\(number(count))") // words: draft
     }
 
     static func removeWidgetAsk(_ slot: String) -> String {
-        "Remove \(slot)?" // words: draft
+        tr("GlanceCopy.removeWidgetAsk", "Remove {1}?", "\(slot)") // words: draft
     }
 
     // Links and prepared prompts
     static func linkSource(_ from: String) -> String {
-        "Draft filled from link. Source not verified: \(from). Review before sending." // words: draft
+        tr("GlanceCopy.linkSource", "Draft filled from link. Source not verified: {1}. Review before sending.", "\(from)") // words: draft
     }
 
-    static let linkSourceUnknown = "Draft filled from an external link. Source not verified. Review before sending." // words: draft
+    static var linkSourceUnknown: String { tr("GlanceCopy.linkSourceUnknown", "Draft filled from an external link. Source not verified. Review before sending.") } // words: draft
 
     static func linkUnknownProject(_ name: String) -> String {
-        "Couldn’t find project “\(name)”. Using your current folder instead." // words: draft
+        tr("GlanceCopy.linkUnknownProject", "Couldn’t find project “{1}”. Using your current folder instead.", "\(name)") // words: draft
     }
 
-    static let linkReplaceDraftTitle = "Replace your current draft?" // words: draft
-    static let linkReplaceDraft = "Replace" // words: draft
-    static let linkKeepDraft = "Keep draft" // words: draft
-    static let linkSessionGone = "That session is no longer available." // words: draft
-    static let linkInvalid = "Couldn’t open that link." // words: draft
-    static let linkClear = "Clear" // words: draft
-    static let linkMacUnreachable = "Can’t reach your Mac right now. Open this link again once connected." // words: draft
+    static var linkReplaceDraftTitle: String { tr("GlanceCopy.linkReplaceDraftTitle", "Replace your current draft?") } // words: draft
+    static var linkReplaceDraft: String { tr("GlanceCopy.linkReplaceDraft", "Replace") } // words: draft
+    static var linkKeepDraft: String { tr("GlanceCopy.linkKeepDraft", "Keep draft") } // words: draft
+    static var linkSessionGone: String { tr("GlanceCopy.linkSessionGone", "That session is no longer available.") } // words: draft
+    static var linkInvalid: String { tr("GlanceCopy.linkInvalid", "Couldn’t open that link.") } // words: draft
+    static var linkClear: String { tr("GlanceCopy.linkClear", "Clear") } // words: draft
+    static var linkMacUnreachable: String { tr("GlanceCopy.linkMacUnreachable", "Can’t reach your Mac right now. Open this link again once connected.") } // words: draft
 
     // Shortcuts and Siri
-    static let intentAlreadyAnswered = "Already answered. Nothing changed." // words: draft
-    static let intentNoAgent = "No ready agent on this Mac." // words: draft
-    static let intentNotPaired = "Not paired with a Mac yet." // words: draft
-    static let intentNeedsScreen = "Review this action in Hypergravity before allowing it." // words: draft
-    static let intentRequestFailed = "Couldn’t reach your Mac." // words: draft
+    static var intentAlreadyAnswered: String { tr("GlanceCopy.intentAlreadyAnswered", "Already answered. Nothing changed.") } // words: draft
+    static var intentNoAgent: String { tr("GlanceCopy.intentNoAgent", "No ready agent on this Mac.") } // words: draft
+    static var intentNotPaired: String { tr("GlanceCopy.intentNotPaired", "Not paired with a Mac yet.") } // words: draft
+    static var intentNeedsScreen: String { tr("GlanceCopy.intentNeedsScreen", "Review this action in Hypergravity before allowing it.") } // words: draft
+    static var intentRequestFailed: String { tr("GlanceCopy.intentRequestFailed", "Couldn’t reach your Mac.") } // words: draft
 
     static func intentCreateOnly(_ id: String) -> String {
-        "Created session, couldn’t send message." // words: draft
+        tr("GlanceCopy.intentCreateOnly", "Created session, couldn’t send message.") // words: draft
     }
 
     static func intentStarted(_ title: String, _ project: String) -> String {
-        "Started “\(title)” in \(project)" // words: draft
+        tr("GlanceCopy.intentStarted", "Started “{1}” in {2}", "\(title)", "\(project)") // words: draft
     }
 
     static func intentAllowed(_ cmd: String, _ title: String) -> String {
-        "Allowed `\(cmd)` in \(title)" // words: draft
+        tr("GlanceCopy.intentAllowed", "Allowed `{1}` in {2}", "\(cmd)", "\(title)") // words: draft
     }
 
-    private static let english = Locale(identifier: "en_US")
-
     private static func number(_ count: Int) -> String {
-        max(0, count).formatted(.number.locale(english))
+        max(0, count).formatted(.number.locale(AppLanguage.locale))
     }
 }

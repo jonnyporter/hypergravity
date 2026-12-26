@@ -1,0 +1,57 @@
+import Foundation
+import XCTest
+@testable import Shared
+
+final class LocalizationTests: XCTestCase {
+    func testBothTablesChangeWithoutCachingEnglish() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../shared/Resources").standardizedFileURL
+        var strings: [String: String] = [:]
+        for table in ["Localizable", "NotificationStrings"] {
+            let data = try Data(contentsOf: root.appendingPathComponent(table + ".xcstrings"))
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            for (key, value) in try XCTUnwrap(json["strings"] as? [String: [String: Any]]) {
+                let locales = try XCTUnwrap(value["localizations"] as? [String: [String: [String: String]]])
+                let en = try XCTUnwrap(locales["en"]?["stringUnit"]?["value"])
+                strings[key] = "[" + en + String(repeating: "~", count: (en.count + 2) / 3) + "]"
+            }
+        }
+        XCTAssertEqual(Copy.Row.allow, "Allow")
+        AppLanguage.$override.withValue(("xx", strings)) {
+            XCTAssertEqual(Copy.Row.allow, "[Allow~~]")
+            XCTAssertEqual(NotificationCopy.allow, "[Allow~~]")
+            XCTAssertTrue(GlanceCopy.needsYou(2).hasPrefix("[2 need you"))
+            XCTAssertTrue(CountWords.files(2).hasPrefix("[2 files"))
+        }
+        XCTAssertEqual(Copy.Row.allow, "Allow")
+    }
+
+    func testMissingOrDamagedTranslationAndLiteralArguments() {
+        for invalid in ["", " ", "Row.ended", "{1}", "{2}{2}", "{1} {2} {3}", "{1}{x}"] {
+            AppLanguage.$override.withValue(("de", ["Row.ended": invalid])) {
+                XCTAssertEqual(Copy.Row.ended("then", after: "1 s"), "then, took 1 s")
+                XCTAssertEqual(Copy.Row.allow, "Allow")
+            }
+        }
+        AppLanguage.$override.withValue(("de", ["Row.ended": "{2} / {1}"])) {
+            XCTAssertEqual(Copy.Row.ended("{2}", after: "%@"), "%@ / {2}")
+            XCTAssertEqual(MemoryWords.number(1.5), "1,5")
+        }
+    }
+
+    func testIntegerPlurals() {
+        for (tag, forms) in [
+            ("pl", ["many", "one", "few", "many", "many", "few"]),
+            ("ru", ["many", "one", "few", "many", "one", "few"]),
+            ("ja", Array(repeating: "other", count: 6))
+        ] {
+            XCTAssertEqual([0, 1, 2, 12, 21, 22].map { AppLanguage.form($0, in: tag) }, forms)
+        }
+    }
+
+    @MainActor func testLocaleFrame() throws {
+        let frame = try AppLanguage.$override.withValue(("pt-BR", [:])) { try SessionSocket.localeFrame() }
+        XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: frame),
+                       ["type": "set_locale", "locale": "pt-BR"])
+    }
+}

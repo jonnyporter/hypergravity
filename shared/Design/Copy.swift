@@ -16,81 +16,81 @@ enum Copy {
     enum Row {
         /// Where: the filled button. When: an approval is open and not all of its command or
         /// change is on screen, so it has to be opened first. Longest: 14.
-        static let look = "Review"
+        static var look: String { tr("Row.look", "Review") }
 
         /// Where: a button. When: an older helper on the Mac, which sends no words of its own,
         /// waits for a yes to a command or a change. Longest: 14.
-        static let allow = "Allow"
+        static var allow: String { tr("Row.allow", "Allow") }
 
         /// Where: plain words next to `allow`. When: the same. Says no to this one thing, and the
         /// agent goes on without it. Longest: 10.
-        static let refuse = "Deny"
+        static var refuse: String { tr("Row.refuse", "Deny") }
 
         /// Where: on the Mac the tip of the button "Always here" beside `allow`, on the page with
         /// the whole command one quiet line below it, and VoiceOver on both. When: the agent asks
         /// to run a command. From then on exactly this command runs in this project without
         /// asking, and nothing else does. Longest: 70.
-        static let alwaysNote = "“Always here” allows only this exact command in this project."
+        static var alwaysNote: String { tr("Row.alwaysNote", "“Always here” allows only this exact command in this project.") }
 
         /// Where: a button. When: the agent asked a question and waits. On the iPhone it opens
         /// the page with the question, on the Mac it sends what was chosen or typed. Longest: 14.
-        static let answer = "Answer"
+        static var answer: String { tr("Row.answer", "Answer") }
 
         /// Where: plain red words in the row. When: something is under way: the agent, the checks
         /// or a merge, or the agent has asked a question and nobody wants to answer it. Ends it at
         /// once. Longest: 10.
-        static let stop = "Stop"
+        static var stop: String { tr("Row.stop", "Stop") }
 
         /// Where: a button. When: the last run ended before the work was over. Asks the agent to
         /// finish what is still open. Longest: 14.
-        static let goOn = "Continue"
+        static var goOn: String { tr("Row.goOn", "Continue") }
 
         /// Where: the sentence. When: the agent waits for a person, but what it asks has not
         /// arrived on this device yet. Usually for less than a second. Longest: 40.
-        static let waits = "Waiting for you"
+        static var waits: String { tr("Row.waits", "Waiting for you") }
 
         /// Where: the sentence. When: the last question was answered, no files were changed, and
         /// the person is looking at the answer right now. Longest: 40.
-        static let answered = "Answered"
+        static var answered: String { tr("Row.answered", "Answered") }
 
         /// Where: the sentence. When: the connection to the Mac was lost while the agent was
         /// working. It probably goes on, but nobody knows. Longest: 60.
-        static let lostTouch = "Lost connection to Mac while working"
+        static var lostTouch: String { tr("Row.lostTouch", "Lost connection to Mac while working") }
 
         /// Where: the end of the sentence. When: the agent has a plan and works on one of its
         /// steps. `line` is what it does, such as "Writes `importer.py`". Longest addition: 18.
-        static func step(_ line: String, _ number: Int, of count: Int) -> String { "\(line), step \(number) of \(count)" }
+        static func step(_ line: String, _ number: Int, of count: Int) -> String { tr("Row.step", "{1}, step {2} of {3}", "\(line)", "\(number)", "\(count)") }
 
         /// Where: small, below the sentence. When something ended, and how long it took. `time`
         /// is "1:41 PM" or "3 Dec", `duration` is "2 min 10 s". Longest: 34.
-        static func ended(_ time: String, after duration: String) -> String { "\(time), took \(duration)" }
+        static func ended(_ time: String, after duration: String) -> String { tr("Row.ended", "{1}, took {2}", "\(time)", "\(duration)") }
 
         /// Where: VoiceOver only, for the button `stop`. Longest: 30.
-        static let stopSpoken = "Stop current action"
+        static var stopSpoken: String { tr("Row.stopSpoken", "Stop current action") }
 
         /// Where: VoiceOver only, as a hint on the sentence. When: a tap opens the whole command,
         /// change, question or list of steps. Longest: 60.
-        static let opensAll = "Shows full details"
+        static var opensAll: String { tr("Row.opensAll", "Shows full details") }
 
         /// Where: an error line above the message box. When: a button was pressed, but the
         /// session had moved on in the meantime, so nothing was done. The row already shows the
         /// new state. Longest: 120.
-        static let changedMeanwhile = "Session state changed, so nothing was done. Review the updated state."
+        static var changedMeanwhile: String { tr("Row.changedMeanwhile", "Session state changed, so nothing was done. Review the updated state.") }
     }
 
     // MARK: - The marks before a session
 
     /// Where: VoiceOver only, for the small mark before a title or a sentence. Longest each: 20.
     enum Mark {
-        static let working = "Working"
+        static var working: String { tr("Mark.working", "Working") }
         /// A person has to do something.
-        static let needsYou = "Needs you"
+        static var needsYou: String { tr("Mark.needsYou", "Needs you") }
         /// Finished, and there is something to do with it.
-        static let ready = "Ready"
-        static let done = "Done"
+        static var ready: String { tr("Mark.ready", "Ready") }
+        static var done: String { tr("Mark.done", "Done") }
         /// It ended before the work was over.
-        static let stopped = "Stopped"
-        static let failed = "Failed"
+        static var stopped: String { tr("Mark.stopped", "Stopped") }
+        static var failed: String { tr("Mark.failed", "Failed") }
     }
 
     // MARK: - The list of sessions

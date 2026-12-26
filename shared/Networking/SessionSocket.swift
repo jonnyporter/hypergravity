@@ -167,6 +167,12 @@ final class SessionSocket: ObservableObject {
     var onDownloadUpdated: ((ModelDownload) -> Void)?
     var onBrowserCommand: ((BrowserCommand) -> Void)?
 
+    private var languageObserver: NSObjectProtocol?
+
+    static func localeFrame() throws -> Data {
+        try JSONEncoder().encode(["type": "set_locale", "locale": AppLanguage.current])
+    }
+
     init(sessionID: String, apiClient: APIClient, initialActivityStartedAt: Date? = nil) {
         self.sessionID = sessionID
         self.apiClient = apiClient
@@ -179,9 +185,15 @@ final class SessionSocket: ObservableObject {
             delegate: redirectDelegate,
             delegateQueue: nil
         )
+        languageObserver = NotificationCenter.default.addObserver(
+            forName: AppLanguage.changed, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in try? await self?.sendEncodedEvent(Self.localeFrame()) }
+        }
     }
 
     deinit {
+        if let languageObserver { NotificationCenter.default.removeObserver(languageObserver) }
         deltaFlushTask?.cancel()
         connectTask?.cancel()
         receiveTask?.cancel()
@@ -876,6 +888,7 @@ final class SessionSocket: ObservableObject {
                 task.resume()
 
                 do {
+                    try await sendEncodedEvent(Self.localeFrame(), via: task)
                     try await sendEvent(.ping, via: task)
                     guard !Task.isCancelled,
                           generation == connectionGeneration,
@@ -968,6 +981,7 @@ final class SessionSocket: ObservableObject {
 
             // Verify the channel with an initial ping BEFORE publishing it into shared state,
             // and close ONLY the locally captured (client, channelID) if superseded (Astra #12).
+            try await sendEncodedEvent(Self.localeFrame(), via: client, channelID: channelID)
             try await sendEvent(.ping, via: client, channelID: channelID)
 
             guard !Task.isCancelled,

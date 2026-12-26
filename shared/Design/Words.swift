@@ -6,20 +6,19 @@ import Foundation
 enum MemoryWords {
     static func number(_ gigabytes: Double) -> String {
         let value = max(0, gigabytes)
-        return value.formatted(.number.precision(.fractionLength(value < 99.95 ? 0...1 : 0...0)).locale(CountWords.english))
+        return value.formatted(.number.precision(.fractionLength(value < 99.95 ? 0...1 : 0...0)).locale(AppLanguage.locale))
     }
 
-    static func gigabytes(_ gigabytes: Double) -> String { "\(number(gigabytes)) GB" }
+    static func gigabytes(_ gigabytes: Double) -> String { tr("MemoryWords.gigabytes", "{1} GB", "\(number(gigabytes))") }
 
     /// What the ring can't show: that the model is loaded and yet mostly on the disk, or that
     /// the whole Mac is short of memory.
     static func note(status: ServerStatus?, share: MemoryShare?) -> String? {
         if let share, share.isModelMostlyOnDisk {
-            return "The model is loaded, but macOS moved \(number(share.modelOnDisk)) of its \(gigabytes(share.model + share.modelOnDisk)) "
-                + "to disk while unused. The first reply takes longer."
+            return tr("MemoryWords.note", "The model is loaded, but macOS moved {1} of its {2} to disk while unused. The first reply takes longer.", "\(number(share.modelOnDisk))", "\(gigabytes(share.model + share.modelOnDisk))")
         }
         guard let swap = status?.swapUsedGB, swap >= 1 else { return nil }
-        return "Low memory. macOS moved \(gigabytes(swap)) to disk."
+        return tr("MemoryWords.note.2", "Low memory. macOS moved {1} to disk.", "\(gigabytes(swap))")
     }
 }
 
@@ -32,9 +31,9 @@ extension ModelInfo {
     /// One line on whether it can be used here.
     var fitText: String {
         // Without a size nobody can tell.
-        if sizeBytes <= 0 { return isVision ? "Size unknown, supports images" : "Size unknown" }
-        if !fitsInMemory { return "Too large for your Mac" }
-        return isVision ? "Fits, supports images" : "Fits"
+        if sizeBytes <= 0 { return isVision ? tr("ModelInfo.fitText", "Size unknown, supports images") : tr("ModelInfo.fitText.2", "Size unknown") }
+        if !fitsInMemory { return tr("ModelInfo.fitText.3", "Too large for your Mac") }
+        return isVision ? tr("ModelInfo.fitText.4", "Fits, supports images") : tr("ModelInfo.fitText.5", "Fits")
     }
 }
 
@@ -42,17 +41,17 @@ extension ModelInfo {
 
 /// Choices that are named the same on the Mac and on the phone.
 enum ChoiceWords {
-    static let ownCopy = "Work in a separate copy"
-    static let ownCopyNote = "Uses a separate folder and Git branch. Your files stay untouched until you merge."
+    static var ownCopy: String { tr("ChoiceWords.ownCopy", "Work in a separate copy") }
+    static var ownCopyNote: String { tr("ChoiceWords.ownCopyNote", "Uses a separate folder and Git branch. Your files stay untouched until you merge.") }
 
-    static let askAgent = "Ask agent"
-    static let aboutChanges = "About these changes: "
+    static var askAgent: String { tr("ChoiceWords.askAgent", "Ask agent") }
+    static var aboutChanges: String { "About these changes: " }
     static func aboutLost(_ branch: String) -> String { "About the lines missing from \(branch): " }
 
     /// In the empty message box. While the agent waits for a yes or an answer, that is given above
     /// the box, so the box does not speak of its work then.
     static func prompt(isWorking: Bool, isWaiting: Bool) -> String {
-        isWorking && !isWaiting ? "Queue or steer while working" : "Message the agent"
+        isWorking && !isWaiting ? tr("ChoiceWords.prompt", "Queue or steer while working") : tr("ChoiceWords.prompt.2", "Message the agent")
     }
 }
 
@@ -139,36 +138,35 @@ extension AgentMode {
 extension SandboxPolicy {
     var title: String {
         switch self {
-        case .workspace: return "This folder only"
-        case .readOnly: return "Nowhere"
-        case .unrestricted: return "Anywhere on your Mac"
+        case .workspace: return tr("SandboxPolicy.title", "This folder only")
+        case .readOnly: return tr("SandboxPolicy.title.2", "Nowhere")
+        case .unrestricted: return tr("SandboxPolicy.title.3", "Anywhere on your Mac")
         }
     }
 
     var note: String {
         switch self {
-        case .workspace: return "Plus standard build caches"
-        case .readOnly: return "Commands can read, not write"
-        case .unrestricted: return "Needed for Xcode, Docker, and Homebrew"
+        case .workspace: return tr("SandboxPolicy.note", "Plus standard build caches")
+        case .readOnly: return tr("SandboxPolicy.note.2", "Commands can read, not write")
+        case .unrestricted: return tr("SandboxPolicy.note.3", "Needed for Xcode, Docker, and Homebrew")
         }
     }
 
     /// For a line that sums up several choices.
     var summary: String {
         switch self {
-        case .workspace: return "Shell in this folder"
-        case .readOnly: return "Shell can only read"
-        case .unrestricted: return "Shell anywhere on your Mac"
+        case .workspace: return tr("SandboxPolicy.summary", "Shell in this folder")
+        case .readOnly: return tr("SandboxPolicy.summary.2", "Shell can only read")
+        case .unrestricted: return tr("SandboxPolicy.summary.3", "Shell anywhere on your Mac")
         }
     }
 
     /// What still holds when it works without asking.
     var autoNotice: String {
-        let start = "In Auto mode, the agent edits files and runs commands on your Mac without asking. "
         switch self {
-        case .workspace: return start + "Shell commands can only write in this folder, temporary folders, and build caches:"
-        case .readOnly: return start + "Shell commands still can’t write anywhere. The agent works in this folder:"
-        case .unrestricted: return start + "Shell commands can write anywhere on your Mac, not just in this folder:"
+        case .workspace: return tr("SandboxPolicy.autoNotice", "In Auto mode, the agent edits files and runs commands on your Mac without asking. Shell commands can only write in this folder, temporary folders, and build caches:")
+        case .readOnly: return tr("SandboxPolicy.autoNotice.2", "In Auto mode, the agent edits files and runs commands on your Mac without asking. Shell commands still can’t write anywhere. The agent works in this folder:")
+        case .unrestricted: return tr("SandboxPolicy.autoNotice.3", "In Auto mode, the agent edits files and runs commands on your Mac without asking. Shell commands can write anywhere on your Mac, not just in this folder:")
         }
     }
 }
@@ -176,16 +174,16 @@ extension SandboxPolicy {
 extension ReasoningEffort {
     var word: String {
         switch self {
-        case .none: return "Off"
-        case .on: return "On"
-        case .minimal: return "Minimal"
-        case .low: return "Low"
-        case .medium: return "Medium"
-        case .high: return "High"
-        case .xhigh: return "Extra high"
-        case .max: return "Max"
-        case .ultra: return "Ultra"
-        case .persistent: return "Persistent"
+        case .none: return tr("ReasoningEffort.word", "Off")
+        case .on: return tr("ReasoningEffort.word.2", "On")
+        case .minimal: return tr("ReasoningEffort.word.3", "Minimal")
+        case .low: return tr("ReasoningEffort.word.4", "Low")
+        case .medium: return tr("ReasoningEffort.word.5", "Medium")
+        case .high: return tr("ReasoningEffort.word.6", "High")
+        case .xhigh: return tr("ReasoningEffort.word.7", "Extra high")
+        case .max: return tr("ReasoningEffort.word.8", "Max")
+        case .ultra: return tr("ReasoningEffort.word.9", "Ultra")
+        case .persistent: return tr("ReasoningEffort.word.10", "Persistent")
         default:
             guard let first = rawValue.first else { return rawValue }
             return first.uppercased() + rawValue.dropFirst()
@@ -213,11 +211,11 @@ enum PathWords {
 
 enum MacWords {
     /// The switch in the Mac app, named the same on the phone.
-    static let opensAtStart = "Open at login"
+    static var opensAtStart: String { tr("MacWords.opensAtStart", "Open at login") }
     /// Before someone has logged in, macOS opens nothing.
-    static let opensAtStartNote = "Ready for your phone once you log in."
-    static let staysInMenuBar = "Stay in menu bar"
-    static let staysInMenuBarNote = "Keeps working in the menu bar for your phone when the window closes."
+    static var opensAtStartNote: String { tr("MacWords.opensAtStartNote", "Ready for your phone once you log in.") }
+    static var staysInMenuBar: String { tr("MacWords.staysInMenuBar", "Stay in menu bar") }
+    static var staysInMenuBarNote: String { tr("MacWords.staysInMenuBarNote", "Keeps working in the menu bar for your phone when the window closes.") }
 
     /// What sort of Mac it is, from its name on the network. The name itself is often long and
     /// may carry a person's name.
@@ -237,9 +235,9 @@ extension ActiveRoute {
     /// Where the connection runs now.
     var place: String {
         switch self {
-        case .lan: return "On Wi-Fi"
-        case .tailscale: return "Over Tailscale"
-        case .wormhole: return "Through the relay"
+        case .lan: return tr("ActiveRoute.place", "On Wi-Fi")
+        case .tailscale: return tr("ActiveRoute.place.2", "Over Tailscale")
+        case .wormhole: return tr("ActiveRoute.place.3", "Through the relay")
         }
     }
 }
@@ -256,28 +254,27 @@ enum SentenceWords {
 }
 
 enum CountWords {
-    /// The texts are English and so are those of the Mac, so the numbers in them do not follow the
-    /// region either.
+    /// Fixed locale for machine-readable decimal strings.
     static let english = Locale(identifier: "en_US")
 
     /// "1,200"
-    static func number(_ count: Int) -> String { count.formatted(.number.locale(english)) }
+    static func number(_ count: Int) -> String { count.formatted(.number.locale(AppLanguage.locale)) }
     /// "1 commit" or "1,200 commits"
     static func number(_ count: Int, _ one: String, _ many: String) -> String { "\(number(count)) \(count == 1 ? one : many)" }
 
-    static func files(_ count: Int) -> String { number(count, "file", "files") }
-    static func lines(_ count: Int) -> String { number(count, "line", "lines") }
-    static func commits(_ count: Int) -> String { number(count, "commit", "commits") }
+    static func files(_ count: Int) -> String { trPlural("CountWords.file", count, "{1} file", "{1} files", CountWords.number(count)) }
+    static func lines(_ count: Int) -> String { trPlural("CountWords.line", count, "{1} line", "{1} lines", CountWords.number(count)) }
+    static func commits(_ count: Int) -> String { trPlural("CountWords.commit", count, "{1} commit", "{1} commits", CountWords.number(count)) }
     /// Below a list that is cut.
-    static func more(_ count: Int) -> String { "and \(number(count)) more" }
+    static func more(_ count: Int) -> String { tr("CountWords.more", "and {1} more", "\(number(count))") }
 
     /// "9 lines added and 3 removed", leaving out what is zero.
     static func changes(added: Int, removed: Int) -> String {
         switch (added, removed) {
-        case (0, 0): return "No lines changed"
-        case (_, 0): return "\(lines(added)) added"
-        case (0, _): return "\(lines(removed)) removed"
-        default: return "\(lines(added)) added and \(number(removed)) removed"
+        case (0, 0): return tr("CountWords.changes", "No lines changed")
+        case (_, 0): return trPlural("CountWords.changes.2", added, "{1} line added", "{1} lines added", "\(CountWords.number(added))")
+        case (0, _): return trPlural("CountWords.changes.3", removed, "{1} line removed", "{1} lines removed", "\(CountWords.number(removed))")
+        default: return tr("CountWords.changes.4", "{1} added and {2} removed", "\(lines(added))", "\(number(removed))")
         }
     }
 }
@@ -312,12 +309,12 @@ enum TimestampFormatter {
 
     static func short(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
         if calendar.isDate(date, inSameDayAs: now) {
-            return date.formatted(date: .omitted, time: .shortened)
+            return date.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(AppLanguage.locale))
         }
         if calendar.isDate(date, equalTo: now, toGranularity: .year) {
-            return date.formatted(.dateTime.day().month(.abbreviated))
+            return date.formatted(.dateTime.day().month(.abbreviated).locale(AppLanguage.locale))
         }
-        return date.formatted(.dateTime.day().month(.abbreviated).year())
+        return date.formatted(.dateTime.day().month(.abbreviated).year().locale(AppLanguage.locale))
     }
 }
 
@@ -325,9 +322,9 @@ enum DurationFormatter {
     /// "4 s", "2 min 10 s".
     static func short(seconds: Double) -> String {
         let total = Int(max(0, seconds).rounded())
-        if total < 60 { return "\(max(total, 1)) s" }
+        if total < 60 { return tr("DurationFormatter.short", "{1} s", "\(max(total, 1))") }
         let rest = total % 60
-        return rest == 0 ? "\(total / 60) min" : "\(total / 60) min \(rest) s"
+        return rest == 0 ? tr("DurationFormatter.short.2", "{1} min", "\(total / 60)") : tr("DurationFormatter.short.3", "{1} min {2} s", "\(total / 60)", "\(rest)")
     }
 
     /// A running clock: "0:48", "1:02:10".
@@ -345,7 +342,7 @@ enum DurationFormatter {
 
     /// For VoiceOver, which would read a clock as a time of day.
     static func spoken(seconds: Double) -> String {
-        Duration.seconds(Int(max(0, seconds))).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide))
+        Duration.seconds(Int(max(0, seconds))).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide).locale(AppLanguage.locale))
     }
 }
 

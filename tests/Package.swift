@@ -17,7 +17,7 @@ let package = Package(
     targets: [
         // The apps compile the same sources into themselves.
         .target(name: "SwiftMath", path: "Sources/SwiftMath", exclude: ["LICENSE", "README.md"], resources: [.copy("mathFonts.bundle")]),
-        .target(name: "Shared", dependencies: ["SwiftMath"], path: "Sources/Shared", exclude: ["Fonts", "Shaders"], swiftSettings: headers, linkerSettings: link),
+        .target(name: "Shared", dependencies: ["SwiftMath"], path: "Sources/Shared", exclude: ["Fonts", "Shaders", "Resources"], swiftSettings: headers, linkerSettings: link),
         .testTarget(
             name: "SharedTests",
             dependencies: ["Shared"],

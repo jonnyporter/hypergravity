@@ -1,0 +1,1227 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "NotificationCopy.appName": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hypergravity"
+          }
+        }
+      }
+    },
+    "NotificationCopy.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notifications"
+          }
+        }
+      }
+    },
+    "NotificationCopy.alertMe": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alert me"
+          }
+        }
+      }
+    },
+    "NotificationCopy.needsYou": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Needs you"
+          }
+        }
+      }
+    },
+    "NotificationCopy.alsoReady": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Also ready"
+          }
+        }
+      }
+    },
+    "NotificationCopy.off": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off"
+          }
+        }
+      }
+    },
+    "NotificationCopy.needsYouNote": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alerts only when a session waits for your decision or hits a problem."
+          }
+        }
+      }
+    },
+    "NotificationCopy.alsoReadyNote": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alerts when a session needs you or finishes ready for review."
+          }
+        }
+      }
+    },
+    "NotificationCopy.offNote": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No alerts or badges on this device."
+          }
+        }
+      }
+    },
+    "NotificationCopy.closedHeading": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "While app is closed"
+          }
+        }
+      }
+    },
+    "NotificationCopy.readyRelay": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ready through the relay, encrypted end to end."
+          }
+        }
+      }
+    },
+    "NotificationCopy.checking": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking notification status."
+          }
+        }
+      }
+    },
+    "NotificationCopy.relayOff": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on “Reach this Mac from anywhere” on your Mac for alerts away from home."
+          }
+        }
+      }
+    },
+    "NotificationCopy.relayNoKey": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Push notifications aren’t active on the relay yet."
+          }
+        }
+      }
+    },
+    "NotificationCopy.oldMac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update Hypergravity on your Mac for notifications while closed."
+          }
+        }
+      }
+    },
+    "NotificationCopy.osOff": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notifications are off in Settings."
+          }
+        }
+      }
+    },
+    "NotificationCopy.openSettings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Settings"
+          }
+        }
+      }
+    },
+    "NotificationCopy.enable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow notifications"
+          }
+        }
+      }
+    },
+    "NotificationCopy.lockHeading": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lock Screen"
+          }
+        }
+      }
+    },
+    "NotificationCopy.lockNote": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Live Activity shows active work while sessions run or wait for you."
+          }
+        }
+      }
+    },
+    "NotificationCopy.liveStale": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can’t reach your Mac"
+          }
+        }
+      }
+    },
+    "NotificationCopy.allow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow"
+          }
+        }
+      }
+    },
+    "NotificationCopy.deny": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deny"
+          }
+        }
+      }
+    },
+    "NotificationCopy.alwaysHere": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Always here"
+          }
+        }
+      }
+    },
+    "NotificationCopy.review": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review"
+          }
+        }
+      }
+    },
+    "NotificationCopy.answer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Answer"
+          }
+        }
+      }
+    },
+    "NotificationCopy.fallbackBody": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Hypergravity to view update."
+          }
+        }
+      }
+    },
+    "NotificationCopy.actionFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t reach your Mac. Open Hypergravity to try again."
+          }
+        }
+      }
+    },
+    "NotificationCopy.faceReason": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm this approval"
+          }
+        }
+      }
+    },
+    "NotificationCopy.noPasscode": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set a passcode on this iPhone to approve this action."
+          }
+        }
+      }
+    },
+    "NotificationCopy.liveNeedsYou.one": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} needs you"
+          }
+        }
+      }
+    },
+    "NotificationCopy.liveNeedsYou.other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} need you"
+          }
+        }
+      }
+    },
+    "NotificationCopy.liveNeedsYou.few": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} need you"
+          }
+        }
+      }
+    },
+    "NotificationCopy.liveNeedsYou.many": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} need you"
+          }
+        }
+      }
+    },
+    "NotificationCopy.liveWorking": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} working"
+          }
+        }
+      }
+    },
+    "NotificationCopy.liveReady": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} ready"
+          }
+        }
+      }
+    },
+    "NotificationCopy.manyNeedYou.one": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} more session needs you"
+          }
+        }
+      }
+    },
+    "NotificationCopy.manyNeedYou.other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} more sessions need you"
+          }
+        }
+      }
+    },
+    "NotificationCopy.manyNeedYou.few": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} more sessions need you"
+          }
+        }
+      }
+    },
+    "NotificationCopy.manyNeedYou.many": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} more sessions need you"
+          }
+        }
+      }
+    },
+    "NotificationCopy.manyReady.one": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} session ready"
+          }
+        }
+      }
+    },
+    "NotificationCopy.manyReady.other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} sessions ready"
+          }
+        }
+      }
+    },
+    "NotificationCopy.manyReady.few": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} sessions ready"
+          }
+        }
+      }
+    },
+    "NotificationCopy.manyReady.many": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} sessions ready"
+          }
+        }
+      }
+    },
+    "GlanceCopy.statusTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hypergravity"
+          }
+        }
+      }
+    },
+    "GlanceCopy.limitsTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Limits"
+          }
+        }
+      }
+    },
+    "GlanceCopy.customTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent widgets"
+          }
+        }
+      }
+    },
+    "GlanceCopy.updated": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updated {1}"
+          }
+        }
+      }
+    },
+    "GlanceCopy.asOf": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "As of {1}"
+          }
+        }
+      }
+    },
+    "GlanceCopy.refreshFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "As of {1}, couldn’t refresh"
+          }
+        }
+      }
+    },
+    "GlanceCopy.refreshFailedNoTime": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t refresh"
+          }
+        }
+      }
+    },
+    "GlanceCopy.outOfDate": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Out of date, updated {1}"
+          }
+        }
+      }
+    },
+    "GlanceCopy.readAt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read {1}"
+          }
+        }
+      }
+    },
+    "GlanceCopy.leftPercent": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1}% left"
+          }
+        }
+      }
+    },
+    "GlanceCopy.resets": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resets {1}"
+          }
+        }
+      }
+    },
+    "GlanceCopy.paceSaving": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saving"
+          }
+        }
+      }
+    },
+    "GlanceCopy.pacePlenty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plenty"
+          }
+        }
+      }
+    },
+    "GlanceCopy.paceTight": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tight"
+          }
+        }
+      }
+    },
+    "GlanceCopy.paceUsedUp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Used up"
+          }
+        }
+      }
+    },
+    "GlanceCopy.needsYou.one": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} needs you"
+          }
+        }
+      }
+    },
+    "GlanceCopy.needsYou.other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} need you"
+          }
+        }
+      }
+    },
+    "GlanceCopy.needsYou.few": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} need you"
+          }
+        }
+      }
+    },
+    "GlanceCopy.needsYou.many": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} need you"
+          }
+        }
+      }
+    },
+    "GlanceCopy.working": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} working"
+          }
+        }
+      }
+    },
+    "GlanceCopy.ready": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} ready"
+          }
+        }
+      }
+    },
+    "GlanceCopy.noSessions": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No sessions waiting"
+          }
+        }
+      }
+    },
+    "GlanceCopy.noLimits": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No limits reported yet"
+          }
+        }
+      }
+    },
+    "GlanceCopy.noCustom": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No agent widget configured"
+          }
+        }
+      }
+    },
+    "GlanceCopy.lockedCustomNoTime": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent widget"
+          }
+        }
+      }
+    },
+    "GlanceCopy.lockedCustom": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent widget, {1}"
+          }
+        }
+      }
+    },
+    "GlanceCopy.pairFirst": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pair your Mac in Hypergravity"
+          }
+        }
+      }
+    },
+    "GlanceCopy.starting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Starting Hypergravity"
+          }
+        }
+      }
+    },
+    "GlanceCopy.laterButton": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Later"
+          }
+        }
+      }
+    },
+    "GlanceCopy.bringBackButton": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bring back"
+          }
+        }
+      }
+    },
+    "GlanceCopy.pinButton": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pin"
+          }
+        }
+      }
+    },
+    "GlanceCopy.unpinButton": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unpin"
+          }
+        }
+      }
+    },
+    "GlanceCopy.refreshButton": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refresh"
+          }
+        }
+      }
+    },
+    "GlanceCopy.saving": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saving"
+          }
+        }
+      }
+    },
+    "GlanceCopy.openApp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Hypergravity"
+          }
+        }
+      }
+    },
+    "GlanceCopy.widgetStatusWaiting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting"
+          }
+        }
+      }
+    },
+    "GlanceCopy.widgetStatusReady": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ready"
+          }
+        }
+      }
+    },
+    "GlanceCopy.widgetStatusWorking": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Working"
+          }
+        }
+      }
+    },
+    "GlanceCopy.widgetStatusDone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done"
+          }
+        }
+      }
+    },
+    "GlanceCopy.widgetStatusFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed"
+          }
+        }
+      }
+    },
+    "GlanceCopy.privacyHeading": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Widgets and Lock Screen"
+          }
+        }
+      }
+    },
+    "GlanceCopy.privacyToggle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show titles and file names on Lock Screen"
+          }
+        }
+      }
+    },
+    "GlanceCopy.privacyNote": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hides code, commands, file names, and titles on locked screens."
+          }
+        }
+      }
+    },
+    "GlanceCopy.noCustomSaved": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No agent widgets saved."
+          }
+        }
+      }
+    },
+    "GlanceCopy.removeButton": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove"
+          }
+        }
+      }
+    },
+    "GlanceCopy.removeFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t remove widget."
+          }
+        }
+      }
+    },
+    "GlanceCopy.updatedBy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updated by {1}, {2}"
+          }
+        }
+      }
+    },
+    "GlanceCopy.customCount": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} of 6 used"
+          }
+        }
+      }
+    },
+    "GlanceCopy.removeWidgetAsk": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove {1}?"
+          }
+        }
+      }
+    },
+    "GlanceCopy.linkSource": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Draft filled from link. Source not verified: {1}. Review before sending."
+          }
+        }
+      }
+    },
+    "GlanceCopy.linkSourceUnknown": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Draft filled from an external link. Source not verified. Review before sending."
+          }
+        }
+      }
+    },
+    "GlanceCopy.linkUnknownProject": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t find project “{1}”. Using your current folder instead."
+          }
+        }
+      }
+    },
+    "GlanceCopy.linkReplaceDraftTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replace your current draft?"
+          }
+        }
+      }
+    },
+    "GlanceCopy.linkReplaceDraft": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replace"
+          }
+        }
+      }
+    },
+    "GlanceCopy.linkKeepDraft": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep draft"
+          }
+        }
+      }
+    },
+    "GlanceCopy.linkSessionGone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "That session is no longer available."
+          }
+        }
+      }
+    },
+    "GlanceCopy.linkInvalid": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t open that link."
+          }
+        }
+      }
+    },
+    "GlanceCopy.linkClear": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear"
+          }
+        }
+      }
+    },
+    "GlanceCopy.linkMacUnreachable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can’t reach your Mac right now. Open this link again once connected."
+          }
+        }
+      }
+    },
+    "GlanceCopy.intentAlreadyAnswered": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Already answered. Nothing changed."
+          }
+        }
+      }
+    },
+    "GlanceCopy.intentNoAgent": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No ready agent on this Mac."
+          }
+        }
+      }
+    },
+    "GlanceCopy.intentNotPaired": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not paired with a Mac yet."
+          }
+        }
+      }
+    },
+    "GlanceCopy.intentNeedsScreen": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review this action in Hypergravity before allowing it."
+          }
+        }
+      }
+    },
+    "GlanceCopy.intentRequestFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t reach your Mac."
+          }
+        }
+      }
+    },
+    "GlanceCopy.intentCreateOnly": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Created session, couldn’t send message."
+          }
+        }
+      }
+    },
+    "GlanceCopy.intentStarted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Started “{1}” in {2}"
+          }
+        }
+      }
+    },
+    "GlanceCopy.intentAllowed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allowed `{1}` in {2}"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

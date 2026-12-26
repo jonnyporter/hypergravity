@@ -107,6 +107,8 @@ targets:
       - path: ../shared/Notifications/LiveState.swift
       - path: ../shared/Notifications/NotificationPolicy.swift
       - path: ../shared/Notifications/NotificationDecrypter.swift
+      - path: ../shared/Design/Localize.swift
+      - path: ../shared/Resources/NotificationStrings.xcstrings
       - path: ../shared/Design/NotificationCopy.swift
       - path: ../shared/Glance/GlanceSnapshot.swift
       - path: ../shared/Glance/AgentWidget.swift
@@ -156,6 +158,8 @@ targets:
       - path: ../shared/Glance/GlanceSnapshot.swift
       - path: ../shared/Glance/AgentWidget.swift
       - path: ../shared/Design/GlanceCopy.swift
+      - path: ../shared/Design/Localize.swift
+      - path: ../shared/Resources/NotificationStrings.xcstrings
       - path: ../shared/Design/NotificationCopy.swift
       - path: ../shared/Design/Colors.swift
       - path: ../shared/Design/Typography.swift

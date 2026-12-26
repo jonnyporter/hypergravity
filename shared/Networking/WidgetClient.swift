@@ -646,6 +646,7 @@ struct DefaultWidgetTransport: WidgetTransport {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout)
         request.httpMethod = method
         request.httpBody = body
+        request.setValue(AppLanguage.current, forHTTPHeaderField: "Accept-Language")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("Bearer \(credentials.token)", forHTTPHeaderField: "Authorization")
         if body != nil {
@@ -759,7 +760,7 @@ struct DefaultWidgetTransport: WidgetTransport {
         let intro = try Self.encodedIntro()
         line.write(try sealFrame(kind: "N", stream: 0, payload: intro, noise: noise))
 
-        var headers = ["Accept": "application/json"]
+        var headers = ["Accept": "application/json", "Accept-Language": AppLanguage.current]
         if body != nil {
             headers["Content-Type"] = "application/json"
         }
@@ -1076,6 +1077,7 @@ private final class WidgetRelayLine: WidgetLine, @unchecked Sendable {
             return nil
         }
         var request = URLRequest(url: url)
+        request.setValue(AppLanguage.current, forHTTPHeaderField: "Accept-Language")
         request.setValue("client", forHTTPHeaderField: "X-Wormhole-Role")
         request.setValue(proof, forHTTPHeaderField: "X-Wormhole-Auth")
         let config = URLSessionConfiguration.ephemeral

@@ -434,6 +434,7 @@ actor APIClient {
             throw APIError.invalidURL(path)
         }
         var request = URLRequest(url: url)
+        request.setValue(AppLanguage.current, forHTTPHeaderField: "Accept-Language")
         request.setValue("Bearer \(config.token)", forHTTPHeaderField: "Authorization")
         return .directWebSocket(request)
     }
@@ -604,7 +605,7 @@ actor APIClient {
         timeout: TimeInterval
     ) async throws -> (status: Int, data: Data) {
         let target = try Self.buildTarget(path: path, queryItems: queryItems)
-        var headers = ["Accept": "application/json"]
+        var headers = ["Accept": "application/json", "Accept-Language": AppLanguage.current]
         if bodyData != nil { headers["Content-Type"] = "application/json" }
 
         if let channel = try channel(for: route) {
