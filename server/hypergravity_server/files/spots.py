@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 
 from .. import words
+from ..config import is_config_file
 
 _LONGEST = 4096
 
@@ -154,10 +155,13 @@ def _as_on_disk(folder: int, name: str) -> str:
         return name
     try:
         found = os.path.basename(_path_of(there))
+        settings = is_config_file(there)
     except Refused:
         return name
     finally:
         os.close(there)
+    if settings:
+        raise Refused(403, words.FILE_NOT_ALLOWED)
     return found if plain(found) == plain(name) else name
 
 

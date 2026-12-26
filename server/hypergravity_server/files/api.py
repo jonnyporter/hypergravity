@@ -148,6 +148,10 @@ def register_file_routes(
     async def say_what_is_wrong(request: Request, exc: RequestValidationError) -> JSONResponse:
         """Without what was sent. There can be a key in it, and an app can write down what it hears."""
         told = [{part: error[part] for part in ("type", "loc", "msg") if part in error} for error in exc.errors()]
+        # Inside a mapping even the location contains what was sent. Name only the field.
+        for error in told:
+            if "loc" in error:
+                error["loc"] = error["loc"][:2]
         return JSONResponse({"detail": jsonable_encoder(told)}, status_code=422)
 
     def files(request: Request) -> Files:

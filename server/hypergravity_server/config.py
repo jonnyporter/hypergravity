@@ -271,6 +271,14 @@ def get_config_path() -> Path:
     return DEFAULT_CONFIG_DIR / "config.json"
 
 
+def is_config_file(file: int) -> bool:
+    """Also when a link or another spelling names the same file."""
+    try:
+        return os.path.samestat(get_config_path().stat(), os.fstat(file))
+    except FileNotFoundError:
+        return False
+
+
 def get_db_path() -> Path:
     env_path = os.environ.get("HYPERGRAVITY_DB")
     if env_path:

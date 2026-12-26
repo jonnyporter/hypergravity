@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import sys
 import time
 import unicodedata
 from collections.abc import Iterable
@@ -15,6 +16,7 @@ from .. import words
 from ..git_run import ask, end, run, start
 from ..git_work import TOOL_FOLDERS
 from ..work_keeper import WorkKeeper
+from . import disk
 from . import text as texts
 from .hiding import looks_secret
 from .pages import Files, Place, kind_of
@@ -279,7 +281,10 @@ def _with_lines(root: str, found: list[tuple[str, int, int, bytes]]) -> list[dic
     for path, number, column, match in found:
         if path not in lines:
             try:
-                lines[path] = Path(find(root, path).full).read_bytes().split(b"\n")
+                # A name can have become a link since Git saw it.
+                spot = find(root, path)
+                data = None if looks_secret(spot.path) else disk.read(spot, sys.maxsize).data
+                lines[path] = data.split(b"\n") if data is not None else []
             except (OSError, Refused):
                 lines[path] = []
         if number > len(lines[path]):

@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .config import get_config_path
+from .config import get_config_path, is_config_file
 from .files import disk
 from .files import text as texts
 from .files.hiding import CannotPutBack, looks_like_env, looks_secret, names_only, put_back, seen
@@ -672,6 +672,8 @@ def _open_workspace_file_readonly(
 
     try:
         st = os.fstat(file_fd)
+        if is_config_file(file_fd):
+            raise WorkspaceSecurityError("This file contains your Mac’s pairing key.")
         if stat.S_ISDIR(st.st_mode):
             raise IsADirectoryError(f"Not a file: {target_path}")
         if not stat.S_ISREG(st.st_mode):
@@ -978,6 +980,10 @@ async def search_files(
     if not query:
         raise ValueError("Search query must not be empty")
 
+    # If the settings could be here, check each open file before reading it.
+    settings = get_config_path().resolve()
+    if settings.is_relative_to(root) or (settings.exists() and settings.stat().st_nlink > 1):
+        return await asyncio.to_thread(_search_files_python, root, query, glob)
     rg_bin = shutil.which("rg")
     if rg_bin:
         base_cmd = [
