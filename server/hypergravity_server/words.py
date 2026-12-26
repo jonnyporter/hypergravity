@@ -1884,3 +1884,140 @@ BAD_PREVIEW_URL: Sentence = "Enter a valid http:// or https:// preview URL."
 # An action name or command is empty or invalid.
 # words: draft
 BAD_ACTION_FIELDS: Sentence = "Enter a name and command for the action."
+
+# ----------------------------------------------------------------- night shift
+
+# words: draft
+NIGHT_POWER_LABELS: dict[str, Part] = {
+    "ac": "plugged in",
+    "battery": "on battery",
+    "unknown": "power unknown",
+}
+
+# words: draft
+NIGHT_THERMAL_LABELS: dict[str, Part] = {
+    "nominal": "cool",
+    "fair": "fair",
+    "serious": "warm",
+    "critical": "too warm",
+    "unknown": "heat unknown",
+}
+
+# words: draft
+NIGHT_DISK_UNREADABLE: Sentence = "Can’t check free disk space, waiting before starting."
+
+# words: draft
+NIGHT_POWER_UNKNOWN: Sentence = "Can’t confirm AC power, running 1 task at a time."
+
+# words: draft
+NIGHT_THERMAL_CRITICAL: Sentence = "Mac too warm, waiting to cool down."
+
+# words: draft
+NIGHT_THERMAL_SERIOUS: Sentence = "Mac is warm, running 1 task at a time."
+
+# words: draft
+NIGHT_THERMAL_UNKNOWN: Sentence = "Can’t read Mac heat level, running 1 task at a time."
+
+# words: draft
+NIGHT_LOW_MEMORY: Sentence = "Low memory, waiting before starting next task."
+
+# words: draft
+NIGHT_LOW_MEMORY_LOCAL_PAUSED: Sentence = (
+    "Low memory, pausing local tasks and running 1 at a time."
+)
+
+# words: draft
+NIGHT_MEMORY_TIGHT: Sentence = "Low memory, running 1 task at a time."
+
+# words: draft
+NIGHT_MEMORY_UNKNOWN: Sentence = "Can’t read memory usage, running 1 task at a time."
+
+# words: draft
+NIGHT_MAC_IN_USE: Sentence = "Mac is in use, waiting until idle."
+
+# words: draft
+NIGHT_MAC_IN_USE_ONE: Sentence = "Mac is in use, running 1 task at a time."
+
+# words: draft
+NIGHT_IDLE_UNREADABLE: Sentence = "Can’t check Mac activity, waiting until idle."
+
+# words: draft
+NIGHT_IDLE_UNKNOWN: Sentence = "Can’t check Mac activity, running 1 task at a time."
+
+# words: draft
+NIGHT_ACTIVITY_IN_USE: Part = "in use"
+
+# words: draft
+NIGHT_ACTIVITY_UNKNOWN: Part = "activity unknown"
+
+# words: draft
+NIGHT_MEMORY_PART_UNKNOWN: Part = "memory unknown"
+
+
+def _night_gb(value: float) -> str:
+    return f"{value:,.0f}" if value >= 99.95 else f"{value:.1f}"
+
+
+def _night_floor_gb(value: float) -> str:
+    if value >= 99.95:
+        if abs(value - round(value)) < 1e-9:
+            return f"{value:,.0f}"
+        return f"{value:,.6f}".rstrip("0").rstrip(".")
+    one_decimal = f"{value:.1f}"
+    if abs(value - float(one_decimal)) < 1e-9:
+        return one_decimal
+    # Keep extra precision so non-tenth floors like 4.96 or 4.91 never round onto free_gb.
+    return f"{value:.6f}".rstrip("0").rstrip(".")
+
+
+# words: draft
+def night_disk_low(free_gb: float, floor_gb: float) -> Sentence:
+    return (
+        f"Disk space fell to {_night_gb(free_gb)} GB, "
+        f"floor is {_night_floor_gb(floor_gb)} GB."
+    )
+
+
+# words: draft
+def night_on_battery(percent: int | None) -> Sentence:
+    if percent is None:
+        return "Mac unplugged, running on battery."
+    return f"Mac unplugged, battery at {percent}%."
+
+
+# words: draft
+def night_battery_label(percent: int | None) -> Part:
+    return f"battery {percent}%" if percent is not None else NIGHT_POWER_LABELS["battery"]
+
+
+# words: draft
+def night_idle_label(seconds: float) -> Part:
+    return f"idle {span(seconds)}"
+
+
+# words: draft
+def night_memory_label(available_gb: float) -> Part:
+    return f"{_night_gb(available_gb)} GB memory free"
+
+
+# words: draft
+def night_power_summary(
+    disk_free_gb: float | None,
+    disk_floor_gb: float,
+    power_part: Part,
+    thermal_part: Part,
+    activity_part: Part,
+    memory_part: Part | None = None,
+) -> str:
+    if disk_free_gb is None:
+        disk_part = f"Disk space unknown (floor {_night_floor_gb(disk_floor_gb)} GB)"
+    else:
+        disk_part = (
+            f"Disk space {_night_gb(disk_free_gb)} GB free "
+            f"(floor {_night_floor_gb(disk_floor_gb)} GB)"
+        )
+    parts = [disk_part, power_part, thermal_part]
+    if memory_part:
+        parts.append(memory_part)
+    parts.append(activity_part)
+    return ", ".join(parts)
