@@ -22,6 +22,7 @@ import httpx
 from .config import get_total_memory_bytes, is_local_lm_studio_url
 from .hyg.words import span
 from .localmodels import words
+from .localmodels.find import CHAT, Notes, describe_folder, describe_gguf, read_json
 from .models import ModelInfo
 
 PREFERRED_MODEL_ORDER = {
@@ -240,8 +241,114 @@ def _items_from_rest(payload: Any) -> list[dict[str, Any]]:
     return items
 
 
+def _lm_studio_roots(home: Path) -> list[Path]:
+    chosen = read_json(home / ".lmstudio/settings.json").get("downloadsFolder")
+    candidates: list[str | Path] = [
+        chosen if isinstance(chosen, str) else "",
+        home / ".lmstudio/models",
+        home / ".cache/lm-studio/models",
+    ]
+    roots: list[Path] = []
+    for folder in candidates:
+        if not str(folder):
+            continue
+        path = Path(folder).expanduser()
+        try:
+            if path not in roots and path.is_dir():
+                roots.append(path)
+        except OSError:
+            continue
+    return roots
+
+
+def _lm_studio_index_paths(home: Path) -> dict[str, Path]:
+    """Maps LM Studio identifiers to the local file or folder in its own cache."""
+    index = read_json(home / ".lmstudio/.internal/model-index-cache.json").get("models")
+    paths: dict[str, Path] = {}
+    for model in index if isinstance(index, list) else []:
+        if not isinstance(model, dict):
+            continue
+        default_id = model.get("defaultIdentifier")
+        if not isinstance(default_id, str) or not default_id:
+            continue
+        also = model.get("autoIdentifiers")
+        names = [default_id, *(n for n in also if isinstance(n, str))] if isinstance(also, list) else [default_id]
+        target: Path | None = None
+        if str(model.get("format", "")).lower() == "gguf":
+            files = sorted(
+                (
+                    Path(f["absPath"])
+                    for f in (model.get("selfFiles") or [])
+                    if isinstance(f, dict) and isinstance(f.get("absPath"), str) and f["absPath"]
+                ),
+                key=lambda p: ("mmproj" in p.name.lower(), p),
+            )
+            target = files[0] if files else None
+        elif isinstance(folder := model.get("concreteModelDirAbsolutePath"), str) and folder:
+            target = Path(folder.rstrip("/"))
+        if target is not None:
+            for name in names:
+                paths.setdefault(name, target)
+    return paths
+
+
+def _resolve_lm_studio_path(
+    item: dict[str, Any], roots: list[Path], indexed: dict[str, Path]
+) -> Path | None:
+    model_id = str(item.get("modelKey") or item.get("id") or "")
+    if model_id and (cached := indexed.get(model_id)) is not None:
+        try:
+            if cached.exists():
+                return cached
+        except OSError:
+            pass
+    raw_path = item.get("path")
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        return None
+    candidate = Path(raw_path).expanduser()
+    if candidate.is_absolute():
+        try:
+            return candidate if candidate.exists() else None
+        except OSError:
+            return None
+    if ".." in candidate.parts:
+        return None
+    for root in roots:
+        try:
+            full = root / candidate
+            if full.exists():
+                return full
+        except OSError:
+            continue
+    return None
+
+
+def _efforts_at(path: Path | None, notes: Notes) -> list[str]:
+    if path is None:
+        return []
+    try:
+        if path.is_file():
+            found = notes.describe(path, path, describe_gguf) if path.suffix.lower() == ".gguf" else None
+            return list(found.efforts) if found is not None and found.job == CHAT else []
+        if path.is_dir():
+            config = path / "config.json"
+            if config.is_file():
+                found = notes.describe(path, config, describe_folder)
+                return list(found.efforts) if found is not None and found.job == CHAT else []
+            for candidate in sorted(f for f in path.iterdir() if f.is_file() and f.suffix.lower() == ".gguf"):
+                found = notes.describe(candidate, candidate, describe_gguf)
+                if found is not None and found.job == CHAT:
+                    return list(found.efforts)
+    except OSError:
+        return []
+    return []
+
+
 def _model_from_item(
-    item: dict[str, Any], loaded: set[str], total_mem_bytes: int
+    item: dict[str, Any],
+    loaded: set[str],
+    total_mem_bytes: int,
+    efforts: list[str] | None = None,
 ) -> ModelInfo | None:
     """One entry of `lms ls --json`. `None` for something that can't hold a conversation."""
     if item.get("type") in ("embedding", "embeddings"):
@@ -277,6 +384,7 @@ def _model_from_item(
         state="loaded" if is_loaded else "ready" if fits else "too_large",
         line=words.LOADED if is_loaded else words.READY if fits else words.TOO_LARGE,
         engine="lmstudio",
+        efforts=list(efforts) if efforts else [],
         context_max=context_max,
         fit="yes" if fits else "no",
     )
@@ -331,6 +439,7 @@ class AnswerReader:
         self.saw_done = False
         self._tools: dict[int, dict[str, str]] = {}
         self._data_lines: list[str] = []
+        self._saw_reasoning = False
 
     def line(self, raw_line: str) -> list[StreamEvent]:
         """One line of the stream. `saw_done` tells when nothing more will come."""
@@ -379,7 +488,11 @@ class AnswerReader:
         if reasoning is None:
             reasoning = delta.get("reasoning")
         if isinstance(reasoning, str) and reasoning:
-            emitted.append(StreamEvent(kind="reasoning_delta", text=reasoning))
+            if not self._saw_reasoning:
+                reasoning = reasoning.lstrip()
+            if reasoning:
+                self._saw_reasoning = True
+                emitted.append(StreamEvent(kind="reasoning_delta", text=reasoning))
         content = delta.get("content")
         if isinstance(content, str) and content:
             emitted.append(StreamEvent(kind="content_delta", text=content))
@@ -477,6 +590,7 @@ class LMStudioClient:
         self.loading: dict[str, object] | None = None
         # The last full entry of each model, for when only a list without sizes can be had.
         self._known_items: dict[str, dict[str, Any]] = {}
+        self._notes = Notes()
 
     # What only a helper with its own engines can answer, see localmodels/service.py.
 
@@ -780,6 +894,21 @@ class LMStudioClient:
             return None
         return [item for item in raw if isinstance(item, dict)]
 
+    def _read_local_efforts(self, items: list[dict[str, Any]]) -> dict[str, list[str]]:
+        home = Path.home()
+        roots = _lm_studio_roots(home)
+        indexed = _lm_studio_index_paths(home)
+        efforts: dict[str, list[str]] = {}
+        for item in items:
+            if item.get("type") in ("embedding", "embeddings"):
+                continue
+            model_id = str(item.get("modelKey") or item.get("id") or item.get("path") or "")
+            if not model_id:
+                continue
+            path = _resolve_lm_studio_path(item, roots, indexed)
+            efforts[model_id] = _efforts_at(path, self._notes)
+        return efforts
+
     async def list_models(self) -> list[ModelInfo]:
         loaded = set(await self.get_loaded_models())
         total_mem_bytes = get_total_memory_bytes()
@@ -791,9 +920,16 @@ class LMStudioClient:
             items = await self._fetch_plain_items()
             loaded |= {str(item["modelKey"]) for item in items if item.get("isLoaded")}
 
+        efforts_by_id = (
+            await asyncio.to_thread(self._read_local_efforts, items)
+            if is_local_lm_studio_url(self.base_url) and items
+            else {}
+        )
+
         models: list[ModelInfo] = []
         for item in items:
-            model = _model_from_item(item, loaded, total_mem_bytes)
+            model_id = str(item.get("modelKey") or item.get("id") or item.get("path") or "")
+            model = _model_from_item(item, loaded, total_mem_bytes, efforts_by_id.get(model_id))
             if model is None:
                 continue
             models.append(model)

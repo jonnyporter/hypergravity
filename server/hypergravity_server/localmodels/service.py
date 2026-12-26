@@ -354,7 +354,7 @@ class LocalModels(LMStudioClient):
 
     async def list_models(self) -> list[ModelInfo]:
         """What is known already. When it is old, a new look begins in the background."""
-        if self.library.looked_at is None and not self.library.entries():
+        if self.library.looked_at is None and (not self.library.entries() or self.library.is_stale):
             await self.look()
         elif self._age() > LOOK_AGAIN_AFTER:
             self.look_in_the_background()

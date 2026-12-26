@@ -24,7 +24,6 @@ from .agents import AGENT_NAMES, LOCAL_AGENT, AgentCatalog
 from .agents.run import run_agent
 from .db import Database, utc_now
 from .drafts import DraftFollower
-from .efforts import nearest as nearest_effort
 from .files import env
 from .files.hiding import without_secrets
 from .files.net import Nets
@@ -86,10 +85,16 @@ SUBSCRIBER_SEND_TIMEOUT_SECONDS = 5.0
 _APPROVAL_INVALIDATED = "__invalidated__"
 
 REASONING_STRENGTH_MAP: dict[str, int] = {
+    "none": 8,
+    "on": 8,
+    "minimal": 8,
     "low": 8,
     "medium": 32,
     "high": 256,
     "xhigh": 512,
+    "max": 512,
+    "ultra": 512,
+    "persistent": 512,
 }
 
 _VALID_PLAN_STATUSES: set[str] = {"pending", "in_progress", "done", "failed", "skipped"}
@@ -190,8 +195,9 @@ class ResolveOutcome:
 
 def build_system_prompt(session: SessionSummary) -> str:
     """For LM Studio. What our own engines get is in `conversation.py`."""
-    chosen = nearest_effort(session.reasoning_effort, list(REASONING_STRENGTH_MAP)) or "medium"
-    strength = REASONING_STRENGTH_MAP[chosen]
+    strength = REASONING_STRENGTH_MAP.get(
+        session.reasoning_effort, REASONING_STRENGTH_MAP["medium"]
+    )
     mode_note = MODE_INSTRUCTIONS.get(session.agent_mode, MODE_INSTRUCTIONS["agent"])
     return (
         f"Reasoning strength: {strength}.\n\n"

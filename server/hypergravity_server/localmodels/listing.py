@@ -60,6 +60,7 @@ def describe(
         engine=engine or None,
         uses_tools=found.uses_tools,
         thinks=found.thinks,
+        efforts=list(found.efforts),
         context_max=found.context or None,
         context_auto=context_auto or None,
         context_possible=(fit.most_possible(counted, room) or None) if engine and fits != "no" else None,

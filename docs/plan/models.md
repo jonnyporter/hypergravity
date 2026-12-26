@@ -34,6 +34,7 @@ The helper starts one process for the model that is loaded and ends it when the 
 | `progress` | 0 to 1 while `loading` or `downloading`, otherwise null |
 | `engine` | `mlx`, `llama`, `lmstudio`, or null where nothing here can run it |
 | `uses_tools`, `thinks` | Whether it can work as an agent, whether it thinks before it answers |
+| `efforts` | The thinking levels its template takes, from least to most (`["none", "on"]` for a switch alone). Empty when nobody can choose, or when LM Studio's files can't be read |
 | `context_max` | The longest conversation it was made for, in tokens, or null when the model names none. Also taken from LM Studio's `maxContextLength` |
 | `context_auto` | What it gets by itself on this Mac, up to 128K tokens or `context_max`. Null when it does not fit or nothing is known |
 | `context_possible` | The longest conversation that fits into this Mac at all, in tokens, with its helper model where one is used. Null when it does not fit at all or nothing is known |

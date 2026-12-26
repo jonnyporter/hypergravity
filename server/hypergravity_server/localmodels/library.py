@@ -39,7 +39,7 @@ from .process import Helper
 
 _FILE = "models.json"
 # Raise it when `Found` changes, so that everything is read again.
-_FORM = 9
+_FORM = 10
 # So many drives may hang at once before a look gives up.
 _MOST_SILENT = 5
 DEFAULTS: dict[str, Any] = {
@@ -162,6 +162,7 @@ class Library:
         self.engines = engines or Engines()
         self.use_spotlight = use_spotlight
         self.looked_at: float | None = None
+        self.is_stale = False
         self.own_folder = folder / "models"
         self._lock = threading.RLock()
         self._entries: list[Entry] = []
@@ -181,21 +182,29 @@ class Library:
         self._added = [p for p in added if isinstance(p, str)] if isinstance(added, list) else []
         self._notes = Notes()
         stored = data.get("models")
+        missing_efforts = False
         for item in stored if isinstance(stored, list) else []:
             try:
-                found = Found.from_dict(item["found"])
+                raw_found = item["found"]
+                if isinstance(raw_found, dict) and "efforts" not in raw_found:
+                    missing_efforts = True
+                found = Found.from_dict(raw_found)
                 entry = Entry(item["id"], found, item.get("title", ""), list(item["names"]))
             except (KeyError, TypeError):
                 continue
             entry.why = DRIVE_MISSING if drive_of(found.path) else self._why(found)
             entry.macos = self.engines.mlx_macos
             self._entries.append(entry)
+        self.is_stale = bool(self._entries) and (not same or missing_efforts)
         if not same:
             return
         notes = data.get("notes")
         for path, note in notes.items() if isinstance(notes, dict) else []:
             try:
                 mark, raw = note
+                if raw is not None and (not isinstance(raw, dict) or "efforts" not in raw):
+                    self.is_stale = True
+                    continue
                 self._notes.known[path] = (mark, Found.from_dict(raw) if raw else None)
             except (ValueError, TypeError):
                 continue
@@ -317,6 +326,7 @@ class Library:
             self._entries, self._places = entries, places
             self._helpers = [m for m in found if helpers.is_one(m)]
             self.looked_at = time.monotonic()
+            self.is_stale = False
             self._save()
             return list(entries)
 

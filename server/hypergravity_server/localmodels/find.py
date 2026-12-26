@@ -28,7 +28,7 @@ from .families import (
     quant_of,
     shown,
 )
-from . import drives
+from . import drives, thinking
 from .gguf import NotGguf, read_header
 
 logger = logging.getLogger(__name__)
@@ -102,6 +102,7 @@ class Found:
     sees_pictures: bool = False
     uses_tools: bool = False
     thinks: bool = False
+    efforts: list[str] = field(default_factory=list)
     missing: int = 0
     # All files with weights, and the file with the part that sees.
     files: list[str] = field(default_factory=list)
@@ -434,6 +435,7 @@ def describe_keys(keys: dict[str, Any], path: Path, size: int) -> Found:
     template = keys.get("tokenizer.chat_template")
     template = template if isinstance(template, str) else ""
     found.uses_tools, found.thinks = _reads_as_agent(template)
+    found.efforts = thinking.steps_of(template)
     if AHEAD_RE.match(stem) or (family != "clip" and other_job(family) == HELPER):
         found.job, found.shape = HELPER, _helper_shape(keys, family)
     elif keys.get("general.type") in ("adapter", "mmproj", "imatrix"):
@@ -491,6 +493,34 @@ def _is_part(folder: Path) -> bool:
     )
 
 
+def _template_text(given: Any) -> str:
+    if isinstance(given, str):
+        return given
+    if isinstance(given, list):
+        items = [one for one in given if isinstance(one, dict) and isinstance(one.get("template"), str)]
+        if items:
+            return next((one["template"] for one in items if one.get("name") == "default"), items[0]["template"])
+    return ""
+
+
+def _folder_template(folder: Path) -> str:
+    """The chat template as the MLX worker reads it: jinja first, then json, then tokenizer config."""
+    jinja = folder / "chat_template.jinja"
+    try:
+        drives.at(jinja)
+        if jinja.stat().st_size <= _SMALL_FILE:
+            if text := jinja.read_text("utf-8", "replace"):
+                return text
+    except drives.DriveSilent:
+        raise
+    except OSError:
+        pass
+    for name in ("chat_template.json", "tokenizer_config.json"):
+        if text := _template_text(read_json(folder / name).get("chat_template")):
+            return text
+    return ""
+
+
 def describe_folder(folder: Path) -> Found | None:
     """A model as a folder with a description and files with weights, the way MLX reads it."""
     config = read_json(folder / "config.json")
@@ -523,16 +553,9 @@ def describe_folder(folder: Path) -> Found | None:
     there = {f.name for f in weights if f.exists()}
     found.missing = len({str(n) for n in index.values()} - there) if index else int(not there)
 
-    template = ""
-    for name in ("chat_template.jinja", "chat_template.json", "tokenizer_config.json"):
-        try:
-            with open(folder / name, encoding="utf-8", errors="replace") as file:
-                text = file.read(_SMALL_FILE)
-        except OSError:
-            continue
-        # The settings of the tokenizer count only when a template is among them.
-        template += text if name != "tokenizer_config.json" or '"chat_template"' in text else ""
+    template = _folder_template(folder)
     found.uses_tools, found.thinks = _reads_as_agent(template)
+    found.efforts = thinking.steps_of(template)
     has_words = any((folder / n).exists() for n in ("tokenizer.json", "tokenizer.model", "tiktoken.model"))
     classes = " ".join(map(str, config.get("architectures") or [])) if isinstance(
         config.get("architectures"), list
