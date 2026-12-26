@@ -50,6 +50,8 @@ struct Work: Codable, Equatable, Hashable, Sendable {
     var byHand: [String] = []
     /// Stable identifier for deduplicating and clearing notifications across devices.
     var eventID: String? = nil
+    /// External hosts or items read in this session. While non-empty, actions ask first.
+    var outsideRead: [String] = []
 
     var reason: Reason? { Reason(rawValue: why) }
 
@@ -343,6 +345,7 @@ extension Work {
         case isSeen = "seen"
         case byHand = "by_hand"
         case eventID = "event_id"
+        case outsideRead = "outside_read"
     }
 
     init(from decoder: Decoder) throws {
@@ -364,6 +367,9 @@ extension Work {
         landing = c.kindly(.landing)
         byHand = (c.kindly(all: .byHand) as [String]).filter { !$0.isEmpty }
         eventID = c.kindly(.eventID)
+        outsideRead = (c.kindly(all: .outsideRead) as [String])
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
     }
 }
 
