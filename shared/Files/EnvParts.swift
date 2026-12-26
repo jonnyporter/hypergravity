@@ -45,7 +45,9 @@ struct EnvNotices: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if env.env == nil, let problem = env.problem {
+            if env.env == nil, let problem = env.problem, UpdateNote.isOne(problem) {
+                UpdateNote(text: problem) { env.load() }
+            } else if env.env == nil, let problem = env.problem {
                 FileNotice(text: problem, isBad: true) { Button(Copy.Files.tryAgain) { env.load() } }
             }
             if case .stopped(let why) = env.saving {

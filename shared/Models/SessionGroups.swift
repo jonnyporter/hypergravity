@@ -486,7 +486,7 @@ extension Work.State {
 
     fileprivate var oldTitle: String {
         switch self {
-        case .needsYou: return Copy.Screen.labelWaitingForYou
+        case .needsYou: return Copy.Screen.labelNeedsYou
         case .done: return Copy.Screen.labelEarlier
         case .ready, .working: return title
         }

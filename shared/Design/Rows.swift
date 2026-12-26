@@ -382,6 +382,27 @@ struct SwitchStyle: ToggleStyle {
 }
 
 /// A raised box with a few plain sentences.
+/// The Mac runs a helper that is too old for this. Nothing failed, so it is not red.
+struct UpdateNote: View {
+    let text: String
+    let retry: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            NoteBox(text: text)
+            Button(Copy.Files.tryAgain, action: retry)
+                .buttonStyle(.pill(.outlined, height: 44, fillsWidth: false))
+        }
+        .padding(.horizontal, Space.side)
+        .padding(.top, 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    static func isOne(_ problem: String) -> Bool {
+        [Copy.Docs.updateMacForFiles, Copy.Docs.updateMacForEnv, Copy.Transport.updateMac].contains(problem)
+    }
+}
+
 struct NoteBox: View {
     let text: String
 

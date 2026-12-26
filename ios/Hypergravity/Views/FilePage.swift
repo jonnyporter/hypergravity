@@ -106,6 +106,9 @@ private struct FileContent: View {
                 Text(Copy.Files.opening).type(.small).foregroundStyle(HG.muted)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .failed(let why) where UpdateNote.isOne(why):
+            UpdateNote(text: why) { work.retry() }
+                .frame(maxHeight: .infinity, alignment: .top)
         case .failed(let why):
             words(why, isBad: true) { Button(Copy.Files.tryAgain) { work.retry() }.buttonStyle(.pill(.outlined, height: 48)) }
         case .open:
@@ -225,7 +228,8 @@ struct FilesScreen: View {
                     } else {
                         line(Copy.Env.title, Copy.Env.whatItIs) { navigator.open(.chatEnv(chat)) }
                         Rule().padding(.horizontal, Space.side)
-                        if let problem = tree.problem { quiet(problem) } else if tree.isLoaded, tree.rows.isEmpty { quiet(Copy.Files.empty) }
+                        if let problem = tree.problem, UpdateNote.isOne(problem) { UpdateNote(text: problem) { Task { await tree.load() } } }
+                        else if let problem = tree.problem { quiet(problem) } else if tree.isLoaded, tree.rows.isEmpty { quiet(Copy.Files.empty) }
                         ForEach(tree.rows) { row in
                             TreeLine(row: row, isOpen: tree.open.contains(row.file.path)) {
                                 if row.file.isFolder { Task { await tree.toggle(row.file.path) } } else { open(row.file.path) }

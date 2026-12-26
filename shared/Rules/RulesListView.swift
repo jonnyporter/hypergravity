@@ -23,8 +23,10 @@ struct RulesListView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if let onOpenWeek {
-                        Button(Copy.Week.title, action: onOpenWeek)
-                            .buttonStyle(.quiet(HG.ink, .row, alignment: .leading))
+                        Button(action: onOpenWeek) {
+                            LinkRowLabel(title: Copy.Week.title, note: Copy.Week.rowNote, hasRule: false)
+                        }
+                        .buttonStyle(.row)
                         Rule()
                     }
                     if !model.isSupported {
@@ -318,7 +320,8 @@ struct RulesListView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
                         StatusMark(kind: .ready, size: 12)
-                        Text(item.displayTitle)
+                        // For a file it says where, and the line that would be added follows.
+                        Text(item.target == .rule ? item.displayTitle : suggestionNote(item))
                             .type(.rowStrong)
                             .foregroundStyle(HG.ink)
                             .lineLimit(2)
@@ -329,9 +332,10 @@ struct RulesListView: View {
                                 .foregroundStyle(HG.dim)
                         }
                     }
-                    Text(suggestionNote(item))
-                        .type(.small)
+                    Text(item.target == .rule ? suggestionNote(item) : item.sentence)
+                        .type(item.target == .rule ? .small : .monoSmall)
                         .foregroundStyle(HG.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.leading, 22)
                     if let sources = item.sourcesLine() {
                         Text(sources)

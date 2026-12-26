@@ -304,11 +304,13 @@ private struct BusyHome: View {
             .padding(.top, 12)
         }
 
-        if !appState.projects.isEmpty || !appState.supportsProjects {
+        let showsProjects = !appState.projects.isEmpty || !appState.supportsProjects
+        // Both on one line, so that what needs a person stays high up.
+        if showsProjects && appState.supportsRules {
+            pageLinks
+        } else if showsProjects {
             projectsRow
-        }
-
-        if appState.supportsRules {
+        } else if appState.supportsRules {
             rulesRow
         }
 
@@ -758,13 +760,47 @@ private struct BusyHome: View {
         .buttonStyle(.row)
     }
 
-    private var projectsRow: some View {
-        Button {
-            switch ProjectEntryRoute(appState.projects) {
-            case let .project(path): navigator.open(.project(path))
-            case .projects: navigator.open(.projects)
+    private var pageLinks: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 16) {
+                pageLink(Copy.Project.name, action: openProjects)
+                Spacer(minLength: 0)
+                pageLink(rulesLinkTitle) { navigator.open(.rules) }
             }
-        } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                pageLink(Copy.Project.name, action: openProjects)
+                pageLink(rulesLinkTitle) { navigator.open(.rules) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.top, 8)
+    }
+
+    private var rulesLinkTitle: String {
+        appState.rulesSummary.map { "\(Copy.Rules.title), \($0)" } ?? Copy.Rules.title
+    }
+
+    private func pageLink(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Text(title).type(.row).foregroundStyle(HG.ink).lineLimit(1)
+                Chevron().foregroundStyle(HG.dim)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.row)
+    }
+
+    private func openProjects() {
+        switch ProjectEntryRoute(appState.projects) {
+        case let .project(path): navigator.open(.project(path))
+        case .projects: navigator.open(.projects)
+        }
+    }
+
+    private var projectsRow: some View {
+        Button(action: openProjects) {
             LinkRowLabel(
                 title: Copy.Project.name,
                 note: appState.supportsProjects && appState.projects.count == 1 ? appState.projects[0].name : nil,

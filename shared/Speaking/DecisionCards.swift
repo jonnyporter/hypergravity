@@ -31,7 +31,7 @@ struct DecisionCards: View {
                     Text(verbatim: item.proof.text).type(.monoSmall).textSelection(.enabled)
                 }
                 if let note = item.proof.note { Text(note).foregroundStyle(HG.muted) }
-                if let reason = item.mustReadReason { Text(reason).foregroundStyle(HG.bad) }
+                if let reason = item.mustReadReason { Text(reason).foregroundStyle(reason == Copy.Decisions.mustReadChanges ? HG.muted : HG.bad) }
                 if let prompt = model.confirmation {
                     Text(prompt)
                 }

@@ -58,11 +58,21 @@ struct ProjectsScreen: View {
                     if !appState.supportsProjects {
                         WorkHead(title: Copy.Project.updateMac)
                     } else if appState.projects.isEmpty {
-                        Text(Copy.Screen.labelNoProjectsYet) // words: draft
-                            .type(Sized.row)
-                            .foregroundStyle(HG.muted)
-                            .padding(.horizontal, Space.side)
-                            .padding(.top, Sized.top)
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(Copy.Screen.labelNoProjectsYet) // words: draft
+                                .type(Sized.row)
+                                .foregroundStyle(HG.ink)
+                            Text(Copy.Screen.howAProjectGetsHere)
+                                .type(.small)
+                                .foregroundStyle(HG.muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Button(Copy.Screen.labelNewSession) { navigator.open(.newSession(NewSessionDraft())) }
+                                .buttonStyle(.pill(.filled, height: 48, fillsWidth: false))
+                                .padding(.top, 8)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, Space.side)
+                        .padding(.top, Sized.top)
                     } else {
                         VStack(alignment: .leading, spacing: 0) {
                             ForEach(Array(appState.projects.enumerated()), id: \.element.id) { index, project in

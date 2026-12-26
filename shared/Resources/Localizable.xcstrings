@@ -21214,7 +21214,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Waiting for you"
+            "value": "Needs you"
           }
         }
       }
@@ -33781,18 +33781,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Relay room"
-          }
-        }
-      },
-      "comment": "PairScreens.swift"
-    },
-    "Screen.labelWithoutTheMacAppRunInTerminal": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Without the Mac app, run in Terminal:\n"
           }
         }
       },
@@ -50919,6 +50907,61 @@
           "stringUnit": {
             "state": "translated",
             "value": "You can scan a new code to pair again. Cleared message drafts can’t be restored."
+          }
+        }
+      }
+    },
+    "Rules.missedPolicyHeading": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A run missed while the Mac slept"
+          }
+        }
+      }
+    },
+    "Rules.setUpByHand": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set it up by hand"
+          }
+        }
+      }
+    },
+    "Week.rowNote": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What got into main, what waits and what checks caught"
+          }
+        }
+      }
+    },
+    "Screen.howAProjectGetsHere": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A folder shows up here once you start a session in it."
+          }
+        }
+      }
+    },
+    "Screen.whereTheLinkIs": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Hypergravity on your Mac and choose “{1}”."
           }
         }
       }

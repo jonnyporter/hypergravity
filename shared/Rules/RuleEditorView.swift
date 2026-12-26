@@ -16,6 +16,10 @@ struct RuleEditorView: View {
     @State private var newFilterOp: RuleFilterOp = .eq
     @State private var newFilterValue = ""
     @State private var didSeedLists = false
+    /// A new rule starts as one sentence; the parts come with its preview, or on request.
+    @State private var showsParts = false
+
+    private var isWhole: Bool { showsParts || model.isEditing }
 
     private static let githubEvents: [RuleGitHubEvent] = [
         .issueOpened, .issueLabeled, .issueUpdated, .prOpened, .prUpdated, .prCheckFailed,
@@ -30,37 +34,46 @@ struct RuleEditorView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     sentenceBlock
-                    Rule()
-                    whenSection
-                    Rule()
-                    whereSection
-                    Rule()
-                    whoSection
-                    Rule()
-                    mayDoSection
-                    Rule()
-                    stopSection
-                    Rule()
-                    previewSummary
-                    NoteBox(text: Copy.Rules.limitsNote)
-                    if model.willPauseForWidening {
-                        NoteBox(text: Copy.Rules.wideningNote)
-                    }
-                    if let problem = model.problem {
-                        Text(problem)
-                            .type(.small)
-                            .foregroundStyle(HG.bad)
-                    }
-                    Button(model.isEditing ? Copy.Rules.saveChanges : Copy.Rules.turnOn) {
-                        syncListFieldsToDraft()
-                        Task {
-                            if let saved = await model.save() {
-                                onSaved(saved)
+                    if isWhole {
+                        whenSection
+                        Rule()
+                        whereSection
+                        Rule()
+                        whoSection
+                        Rule()
+                        mayDoSection
+                        Rule()
+                        stopSection
+                        Rule()
+                        previewSummary
+                        NoteBox(text: Copy.Rules.limitsNote)
+                        if model.willPauseForWidening {
+                            NoteBox(text: Copy.Rules.wideningNote)
+                        }
+                        if let problem = model.problem {
+                            Text(problem)
+                                .type(.small)
+                                .foregroundStyle(HG.bad)
+                        }
+                        Button(model.isEditing ? Copy.Rules.saveChanges : Copy.Rules.turnOn) {
+                            syncListFieldsToDraft()
+                            Task {
+                                if let saved = await model.save() {
+                                    onSaved(saved)
+                                }
                             }
                         }
+                        .buttonStyle(.pill(.filled, height: 52, fillsWidth: true))
+                        .disabled(model.isSaving || model.isPreviewing)
+                    } else {
+                        if let problem = model.problem {
+                            Text(problem)
+                                .type(.small)
+                                .foregroundStyle(HG.bad)
+                        }
+                        Button(Copy.Rules.setUpByHand) { showsParts = true }
+                            .buttonStyle(.quiet(HG.muted, .row, alignment: .leading))
                     }
-                    .buttonStyle(.pill(.filled, height: 52, fillsWidth: true))
-                    .disabled(model.isSaving || model.isPreviewing)
                 }
                 .padding(.horizontal, Space.side)
                 .padding(.vertical, 16)
@@ -133,10 +146,11 @@ struct RuleEditorView: View {
                     Task {
                         if await model.preview() {
                             seedListFieldsFromDraft()
+                            showsParts = true
                         }
                     }
                 }
-                .buttonStyle(.pill(.outlined, height: 44, fillsWidth: false))
+                .buttonStyle(.pill(isWhole ? .outlined : .filled, height: 44, fillsWidth: false))
                 .disabled(model.isPreviewing || model.sentence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                 if model.isPreviewing {
@@ -153,7 +167,7 @@ struct RuleEditorView: View {
                     .foregroundStyle(HG.muted)
             }
 
-            labeledField(Copy.Rules.nameLabel, text: $model.draft.name)
+            if isWhole { labeledField(Copy.Rules.nameLabel, text: $model.draft.name) }
         }
     }
 
@@ -199,11 +213,34 @@ struct RuleEditorView: View {
                         .accessibilityAddTraits(isOn ? .isSelected : [])
                 }
             }
+            #if os(iOS)
+            DatePicker(Copy.Rules.timeLabel, selection: time, displayedComponents: .hourAndMinute)
+                .type(.row)
+                .foregroundStyle(HG.ink)
+                .tint(HG.accent)
+            HStack {
+                Text(Copy.Rules.zoneLabel).type(.row).foregroundStyle(HG.ink)
+                Spacer(minLength: 8)
+                Picker(Copy.Rules.zoneLabel, selection: $model.draft.when.zone) {
+                    // What is written already stays on offer, also where the system does not know it.
+                    if !TimeZone.knownTimeZoneIdentifiers.contains(model.draft.when.zone) {
+                        Text(model.draft.when.zone).tag(model.draft.when.zone)
+                    }
+                    ForEach(TimeZone.knownTimeZoneIdentifiers, id: \.self) { Text($0).tag($0) }
+                }
+                .labelsHidden()
+                .tint(HG.accentText)
+            }
+            #else
             labeledField(Copy.Rules.timeLabel, text: Binding(
                 get: { model.draft.when.time ?? "" },
                 set: { model.draft.when.time = $0.isEmpty ? nil : $0 }
             ), isMono: true)
             labeledField(Copy.Rules.zoneLabel, text: $model.draft.when.zone, isMono: true)
+            #endif
+            Text(Copy.Rules.missedPolicyHeading)
+                .type(.label)
+                .foregroundStyle(HG.dim)
             SegmentRow(
                 label: Copy.Rules.missedPolicyLabel,
                 options: [RuleMissedPolicy.once, .skip],
@@ -213,6 +250,23 @@ struct RuleEditorView: View {
             }
         }
     }
+
+    #if os(iOS)
+    /// The rule keeps "08:00"; the system's picker wants a date.
+    private var time: Binding<Date> {
+        let calendar = Calendar.current
+        return Binding(
+            get: {
+                let parts = (model.draft.when.time ?? "09:00").split(separator: ":").compactMap { Int($0) }
+                return calendar.date(bySettingHour: parts.first ?? 9, minute: parts.count > 1 ? parts[1] : 0, second: 0, of: Date()) ?? Date()
+            },
+            set: {
+                let parts = calendar.dateComponents([.hour, .minute], from: $0)
+                model.draft.when.time = String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+            }
+        )
+    }
+    #endif
 
     private var localFields: some View {
         VStack(alignment: .leading, spacing: 10) {

@@ -151,7 +151,7 @@ struct ManualScreen: View {
                         line(Copy.Screen.labelRelayRoom, text: $pairing.room, example: "", field: .room)
                     }
                     if !appState.isPaired {
-                        (Text(Copy.Screen.labelWithoutTheMacAppRunInTerminal) + Text.code("./start-hypergravity.sh"))
+                        Text(Copy.Screen.whereTheLinkIs(Copy.Places.pairDevice))
                             .type(.label)
                             .foregroundStyle(HG.dim)
                     }

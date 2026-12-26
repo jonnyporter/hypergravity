@@ -70,7 +70,7 @@ struct SessionGroupTests {
             try Made.session("old", updated: "2026-12-24T12:00:00Z"), try Made.session("new", updated: "2026-12-25T12:00:00Z"),
             try Made.session("works", with: ["is_active": true, "active_state": "thinking"]), try Made.session("asks", with: ["has_pending_question": true]),
         ])
-        #expect(groups.groups.map(\.title) == ["Waiting for you", "Working", "Earlier"])
+        #expect(groups.groups.map(\.title) == ["Needs you", "Working", "Earlier"])
         #expect(groups.all.map(\.id) == ["asks", "works", "new", "old"])
     }
 

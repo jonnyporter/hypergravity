@@ -4578,7 +4578,7 @@ enum Copy {
         // words: draft
         static var showFewer: String { tr("Rules.showFewer", "Show fewer") }
         // words: draft
-        static var waitingSection: String { tr("Rules.waitingSection", "Waiting for you") }
+        static var waitingSection: String { tr("Rules.waitingSection", "Needs you") }
         // words: draft
         static var suggestionsSection: String { tr("Rules.suggestionsSection", "Suggestions") }
         // words: draft
@@ -4783,6 +4783,10 @@ enum Copy {
         static var zoneLabel: String { tr("Rules.zoneLabel", "Time zone") }
         // words: draft
         static var missedPolicyLabel: String { tr("Rules.missedPolicyLabel", "If Mac slept") }
+        // words: draft
+        static var missedPolicyHeading: String { tr("Rules.missedPolicyHeading", "A run missed while the Mac slept") }
+        // words: draft
+        static var setUpByHand: String { tr("Rules.setUpByHand", "Set it up by hand") }
         // words: draft
         static var missedOnceOption: String { tr("Rules.missedOnceOption", "Run once") }
         // words: draft
@@ -8111,6 +8115,8 @@ extension Copy {
         // words: draft
         static var title: String { tr("Week.title", "Week") }
         // words: draft
+        static var rowNote: String { tr("Week.rowNote", "What got into main, what waits and what checks caught") }
+        // words: draft
         static var empty: String { tr("Week.empty", "No finished work in the last 7 days.") }
         // words: draft
         static var counting: String { tr("Week.counting", "Counting this week") }
@@ -10401,6 +10407,8 @@ extension Copy {
         static var labelNoPhoneConnected: String { tr("Screen.labelNoPhoneConnected", "No phone connected") }
         static var labelNoPlanYet: String { tr("Screen.labelNoPlanYet", "No plan yet") }
         static var labelNoProjectsYet: String { tr("Screen.labelNoProjectsYet", "No projects yet") }
+        // words: draft
+        static var howAProjectGetsHere: String { tr("Screen.howAProjectGetsHere", "A folder shows up here once you start a session in it.") }
         static var labelNoSessionsWorking: String { tr("Screen.labelNoSessionsWorking", "No sessions working") }
         static var labelNoSkillsFoundAddAFolderOr: String { tr("Screen.labelNoSkillsFoundAddAFolderOr", "No skills found. Add a folder or place a SKILL.md in a project.") }
         static var labelNoToolsListedYet: String { tr("Screen.labelNoToolsListedYet", "No tools listed yet") }
@@ -10806,7 +10814,8 @@ extension Copy {
         static var labelWillBeRemoved: String { tr("Screen.labelWillBeRemoved", "Will be removed") }
         static var labelWillBeRestored: String { tr("Screen.labelWillBeRestored", "Will be restored") }
         static var labelWindow: String { tr("Screen.labelWindow", "Window") }
-        static var labelWithoutTheMacAppRunInTerminal: String { tr("Screen.labelWithoutTheMacAppRunInTerminal", "Without the Mac app, run in Terminal:\n") }
+        // words: draft
+        static func whereTheLinkIs(_ button: String) -> String { tr("Screen.whereTheLinkIs", "Open Hypergravity on your Mac and choose “{1}”.", "\(button)") }
         static var labelWorkFromYourPhone: String { tr("Screen.labelWorkFromYourPhone", "Work from your phone") }
         static var labelWorking: String { tr("Screen.labelWorking", "Working") }
         static var labelWorkspaceEditsAreAllowedUnapprovedCommandsWait: String { tr("Screen.labelWorkspaceEditsAreAllowedUnapprovedCommandsWait", "Workspace edits are allowed. Unapproved commands wait for you.") }
