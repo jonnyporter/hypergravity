@@ -774,7 +774,8 @@ def create_app(
                 if reason := await why_keep_copy(session.workspace_path):
                     kept = f"The copy was kept at {session.workspace_path} because {reason}."
                 elif (removed := await remove_copy(session.workspace_path)) is None:
-                    kept = f"The copy was kept at {session.workspace_path}."
+                    # words: draft
+                    kept = f"The copy couldn’t be removed. It’s still at {session.workspace_path}."
                 elif removed.only_there:
                     note = words.copy_in_trash(removed.only_there)
             await forget_snapshots(session.copy_of or session.workspace_path, session_id)

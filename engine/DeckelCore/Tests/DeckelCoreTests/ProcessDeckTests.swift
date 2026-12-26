@@ -144,7 +144,7 @@ struct ProcessDeckTests {
             s.close()
             sys.exit(0)
         signal.signal(signal.SIGTERM, handle_term)
-        while True:
+        for _ in range(600):  # so that nothing stays behind when the test is cut off
             time.sleep(0.2)
         """
 

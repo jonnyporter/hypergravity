@@ -86,9 +86,7 @@ def doing(state: str, detail: str | None, step: ToolCallItem | None, plan: str |
         # Before anything else is known about the step.
         line = _step(ToolCallItem(id="", name=rest, arguments_json="{}"))
     else:
-        end = "," if first.endswith(",") else ""
-        first = first.removesuffix(",")
-        line = words.WRITES_ANSWER if told == "Writing" else f"{words.DOES.get(first, first)}{end} {rest}".strip()
+        line = words.WRITES_ANSWER if told == "Writing" else told
     line = line or words.WORKS
     if not plan:
         return line_of(line)

@@ -14,8 +14,10 @@ from office import Desk, Office, client, desk, git, make_repo, needs_engine, off
 
 from hypergravity_server import git_work, words
 from hypergravity_server.engine import Engine, EngineGone, EngineProblem
+from hypergravity_server.models import SessionSummary, Work
 from hypergravity_server.projects import Projects
 from hypergravity_server.work_keeper import WorkKeeper
+
 
 async def test_from_the_question_to_the_change(office: Office) -> None:
     session = await office.desk.session("claude")
@@ -151,6 +153,88 @@ async def test_a_merge_that_drops_lines(office: Office) -> None:
     work = await office.until(session, lambda work: work.why == "lost")
     assert (work.state, work.line) == ("needs_you", words.lines_lost(1, "main"))
     assert work.next is not None and work.next.do == "show_lost"
+
+
+async def _squashed(office: Office) -> tuple[SessionSummary, Path]:
+    """A session whose work is in main as one commit, so that no merge names it."""
+    session = await office.copy()
+    copy = Path(session.workspace_path)
+    await office.writes(session)
+    put(copy, 5, "a line that matters")
+    await git_work.commit(str(copy), "Change it")
+    git(office.repo, "branch", "old")
+    git(office.repo, "merge", "-q", "--squash", git(copy, "branch", "--show-current"))
+    git(office.repo, "commit", "-qm", "Change it (#4)")
+    work = await office.until(session, lambda work: work.why == "in_main")
+    assert work.line == words.all_in_main(2, "main")
+    return session, copy
+
+
+def _drop_it(repo: Path) -> None:
+    """The merge of an old branch, in which somebody keeps the old line."""
+    git(repo, "checkout", "-q", "old")
+    (repo / "b.txt").write_text("other work\n")
+    git(repo, "commit", "-qam", "Other work")
+    git(repo, "checkout", "-q", "main")
+    git(repo, "merge", "-q", "--no-ff", "--no-commit", "old")
+    put(repo, 5, "line 5")
+    git(repo, "commit", "-qam", "Merge old")
+
+
+async def _somebody_goes_on(repo: Path) -> None:
+    """Long after anyone still watches a copy whose work is done."""
+    await asyncio.sleep(3)
+    (repo / "c.txt").write_text("somebody else\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "Somebody else")
+
+
+async def _is_seen_again(office: Office, session: SessionSummary) -> Work:
+    """After the next look at the folder as it is now."""
+    tip = git(Path(session.workspace_path), "rev-parse", "HEAD"), git(office.repo, "rev-parse", "main")
+    record = office.keeper._records[session.id]
+    return await office.until(session, lambda _: record.facts and (record.facts.tip, record.facts.target_tip) == tip)
+
+
+async def test_squashed_work_is_still_followed_after_main_was_taken_in(office: Office) -> None:
+    session, copy = await _squashed(office)
+    await _somebody_goes_on(office.repo)
+    git(copy, "merge", "-q", "--no-edit", "main")
+    office.keeper.look_soon(session.id)
+    work = await _is_seen_again(office, session)
+    assert (work.why, work.line) == ("in_main", words.all_in_main(2, "main"))
+    assert work.changes is not None and work.changes.files == 2
+
+    _drop_it(office.repo)
+    work = await office.until(session, lambda work: work.why == "lost")
+    assert (work.state, work.line, work.seen) == ("needs_you", words.lines_lost(1, "main"), False)
+
+
+async def test_what_was_in_main_is_asked_for_with_the_place_that_was_kept(office: Office) -> None:
+    """When the folder itself shows nothing of the work any more, and does not remember it either."""
+    session, copy = await _squashed(office)
+    kept = office.keeper._records[session.id].proven
+    git(copy, "reflog", "expire", "--expire=now", "--all")
+    git(copy, "reset", "-q", "--hard", "main")
+    await _somebody_goes_on(office.repo)
+    work = await _is_seen_again(office, session)
+    assert (work.why, work.line) == ("in_main", words.all_in_main(2, "main"))
+    assert office.keeper._records[session.id].proven == kept
+
+    _drop_it(office.repo)
+    work = await office.until(session, lambda work: work.why == "lost")
+    assert (work.state, work.line) == ("needs_you", words.lines_lost(1, "main"))
+
+    # When Git has cleaned the commit away, nobody can tell. That is not the same as being in main.
+    for ref in git(copy, "for-each-ref", "--format=%(refname)").splitlines():
+        if not ref.startswith("refs/heads/"):
+            git(copy, "update-ref", "-d", ref)
+    git(copy, "update-ref", "-d", "ORIG_HEAD")
+    git(copy, "reflog", "expire", "--expire=now", "--all")
+    git(copy, "prune", "--expire=now")
+    git(copy, "reset", "-q", "--hard", "main")
+    work = await office.until(session, lambda work: work.main is not None and work.main.state == "unclear")
+    assert work.line == words.merged_but_unclear("main")
 
 
 async def test_a_folder_without_git(office: Office, tmp_path: Path) -> None:

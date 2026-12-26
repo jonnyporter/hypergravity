@@ -24,7 +24,7 @@ from hypergravity_server import words as texts
 from hypergravity_server.engine import find_engine
 from hypergravity_server.hyg import words
 from hypergravity_server.hyg.__main__ import read
-from hypergravity_server.hyg.commands import find_download, find_session, in_folder, with_piped
+from hypergravity_server.hyg.commands import _spare_the_work, find_download, find_session, in_folder, with_piped
 from hypergravity_server.hyg.mac import HygProblem
 
 SUPPORT = Path(__file__).parent / "support"
@@ -49,6 +49,15 @@ def until(true: Callable[[], Any], seconds: float = 60) -> Any:
 def git(folder: Path, *args: str) -> str:
     who = ["-c", "user.name=Sam", "-c", "user.email=sam@example.com"]
     return subprocess.run(["git", *who, *args], cwd=folder, check=True, capture_output=True, text=True).stdout
+
+
+# Runs a script, and is gone as soon as nobody holds its input any more, also when the tests are cut off.
+ENDS_WITH_THE_TEST = """
+import os, runpy, sys, threading
+threading.Thread(target=lambda: (sys.stdin.buffer.read(), os._exit(0)), daemon=True).start()
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
 
 
 class Home:
@@ -79,7 +88,9 @@ class Home:
         }
         fake = [str(SUPPORT / "fake_lmstudio.py"), "--port", str(self.model_port), "--state", str(self.state), "--delay", "0.002"]
         self._running = [
-            subprocess.Popen([sys.executable, *fake], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL),
+            subprocess.Popen(
+                [sys.executable, "-c", ENDS_WITH_THE_TEST, *fake], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            ),
             subprocess.Popen(
                 [sys.executable, "-m", "hypergravity_server.cli", "--app-owned", "--no-lms-autostart", "--port", str(self.port)],
                 env=self.env, cwd=root, stdin=subprocess.PIPE, stdout=(root / "helper.log").open("wb"), stderr=subprocess.STDOUT,
@@ -305,6 +316,41 @@ def test_an_answer_from_the_phone_ends_the_question(home: Home) -> None:
     there.sees("Answered on another device.")
     there.sees("Ran touch made.txt")
     assert there.ends() == 0
+
+    # Also while the command still runs.
+    there = home.terminal(folder, "[run sleep 4]")
+    there.sees("Run this command?")
+    waiting = home.api("GET", f"/api/sessions/{home.last()['id']}")["pending_approvals"][0]
+    home.api("POST", f"/api/approvals/{waiting['id']}", json={"decision": "approve"})
+    there.sees("Answered on another device.", seconds=3)
+    there.sees("Ran sleep 4")
+    assert there.ends() == 0
+
+
+def test_a_stop_from_the_phone_is_no_answer(home: Home) -> None:
+    folder = home.folder("phone-stops")
+    there = home.terminal(folder, "[run touch made.txt]")
+    there.sees("Run this command?")
+    assert home.hyg(folder, "stop").returncode == 0
+    there.sees("touch made.txt, stopped")
+    there.ends()
+    assert "Answered on another device" not in there.text
+
+
+async def test_names_everyone_whose_model_goes() -> None:
+    asked = []
+
+    class Desk:
+        async def sessions(self) -> list[dict[str, Any]]:
+            return [{"title": title, "is_active": True, "agent_id": "local"} for title in ("Plums", "Pears", "Figs")]
+
+        async def confirm(self, question: str) -> bool:
+            asked.append(question)
+            return False
+
+    with pytest.raises(HygProblem):
+        await _spare_the_work(Desk())  # type: ignore[arg-type]
+    assert asked == ["“Plums” and 2 more are using the loaded model and will stop. Continue?"]
 
 
 def test_answer_a_question_with_its_number(home: Home) -> None:
@@ -533,10 +579,11 @@ def test_the_project_and_what_runs(home: Home) -> None:
     assert sides.returncode == 1 and '<     day = row.get("date")' in sides.stdout and '>     day = row["day"]' in sides.stdout, sides.stdout
     shown = home.hyg(folder, "project")
     assert shown.returncode == 0 and texts.on_their_way(1, 0, "main") in shown.stdout, shown.stdout + shown.stderr
-    assert "Another name" in shown.stdout and texts.HAS_ARRIVED in shown.stdout
+    assert "Another name" in shown.stdout and texts.has_arrived("main") in shown.stdout
     assert json.loads(home.hyg(folder, "project", "--json").stdout)["name"] == "whole"
 
-    server = subprocess.Popen(["/usr/bin/python3", "-m", "http.server", str(port := free_port()), "--bind", "127.0.0.1"], cwd=copy, stderr=subprocess.DEVNULL)
+    code = f"import socket, time; s = socket.create_server(('127.0.0.1', {(port := free_port())})); time.sleep(120)"
+    server = subprocess.Popen(["/usr/bin/python3", "-c", code], cwd=copy)
     try:
         until(lambda: f"port {port}" in home.hyg(folder, "running").stdout)
         assert home.hyg(folder, "running", "--stop", "1").returncode == 1

@@ -20,11 +20,13 @@ from hypergravity_server.work_checks import WrittenCheck
 from hypergravity_server.work_projects import ProjectChange, ProjectPicture, StopRequest
 from hypergravity_server.work_steps import StepRefused
 
+# Ends by itself when the tests are cut off: as soon as the folder is gone, or after two minutes.
 SERVER = """
-import socket, sys, time
+import os, socket, sys, time
 s = socket.socket(); s.bind(("127.0.0.1", 0)); s.listen()
 open("port", "w").write(str(s.getsockname()[1]))
-while True: time.sleep(0.2)
+end = time.time() + 120
+while time.time() < end and os.path.exists("port"): time.sleep(0.2)
 """
 
 
@@ -99,7 +101,7 @@ async def test_everything_in_a_project(office: Office) -> None:  # noqa: F811
     await office.until(limits, lambda work: work.why == "in_main")
     picture = await looked(office, has=lambda picture: any(piece.stage == "landed" and piece.session == limits.id for piece in picture.pieces))
     done = next(piece for piece in picture.pieces if piece.session == limits.id)
-    assert (done.stage, done.note, done.lies_around, bool(done.landed_at)) == ("landed", words.PIECE_ARRIVED, True, True)
+    assert (done.stage, done.note, done.lies_around, bool(done.landed_at)) == ("landed", words.piece_arrived("main"), True, True)
     await office.do(limits, "clean_up")
     picture = await looked(office, has=lambda picture: not any(piece.folder == limits.workspace_path for piece in picture.pieces))
     done = next(piece for piece in picture.pieces if piece.session == limits.id)

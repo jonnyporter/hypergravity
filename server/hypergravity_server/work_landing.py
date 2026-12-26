@@ -19,7 +19,7 @@ from .files.where import bring_keys
 from .git_run import GitProblem
 from .models import SessionSummary, WorkLanding
 from .projects import Projects
-from .work import Facts, WorkRecord
+from .work import GOES_TO_ITS_END, Facts, WorkRecord
 
 if TYPE_CHECKING:
     from .agent import AgentRunner
@@ -85,7 +85,7 @@ class WorkLander:
         entry = self._entry(session_id)
         if entry is None:
             return None
-        if entry.landing.step not in ("merge", "prove"):
+        if entry.landing.step not in GOES_TO_ITS_END:
             entry.stopped = True
             if entry.started and entry.task:
                 entry.task.cancel()
@@ -110,7 +110,7 @@ class WorkLander:
         await self._agent.closed()
         removed = await git_work.remove_copy(root, has_landed=True)
         if removed is None:
-            raise GitProblem(words.COPY_STAYS)
+            raise GitProblem(words.copy_stays(facts.target or "main"))
         await git_work.forget_snapshots(session.copy_of, session.id)
         await self._agent.db.update_session(session.id, workspace_path=session.copy_of)
         await self._keeper.has_no_copy(session.id, session.copy_of, in_trash=removed.only_there is not None)

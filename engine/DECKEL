@@ -36,6 +36,24 @@ Once it was in the target it stays there, and what a merge left out counts to th
                                        blank lines, lone brackets, spelling and permissions in a merge
   LandedWork/GitReader.swift           names of files are never patterns
 
+Finished work is followed through the history line by line, and text is only compared where there is no history
+  LandedWork/LandedPath.swift          new: where each line went from commit to commit, and which one took it out
+  LandedWork/LandedOrder.swift         new: lines that only changed places, which a diff can tell in two ways
+  LandedWork/LandedRun.swift           asks it for everything that the target contains, and is strict with the rest: whole
+                                       lines, at their place, as often as in the work, or a statement wrapped differently
+  LandedWork/LandedVerdict.swift, LandedWork/Segment.swift
+                                       whether whoever changed a line knew it, files taken from a branch without the work
+  LandedWork/FolderFacts.swift, LandedWork/PieceOfWork.swift, DeckelCore/WorkPieces.swift
+                                       every time that the work went into the target, not only the last one
+  LandedWork/FolderFacts.swift, LandedWork/Segment.swift, LandedWork/LandedPath.swift
+                                       work that went in as one commit is followed too, from where its copy took that in
+  LandedWork/LandedMainline.swift      new line breaks alone are no work of the main branch that a merge could drop
+  LandedWork/CanonicalText.swift       lines with their places, their neighbours and their heading, and whether only spacing
+                                       tells them apart
+  LandedWork/GitReader.swift           .gitattributes play no part in a comparison
+  GitWorkspace/DiffParser.swift        lines that are not UTF-8 stay different from each other
+  GateRunner/GateRunnerService.swift   names of folders that lie behind /private
+
 Every piece of work of a project, and what runs in it
   DeckelCore/WorkPieces.swift          new: one list of all pieces, from the report about main and the open folders.
                                        Deckel's app makes such a list itself, in App/Sources/DeckelApp/Work

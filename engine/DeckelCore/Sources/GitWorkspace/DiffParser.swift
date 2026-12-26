@@ -127,7 +127,7 @@ public enum DiffParser {
                             break
                         }
                         let marker = byteLines[i].first
-                        let content = String(decoding: byteLines[i].dropFirst(), as: UTF8.self)
+                        let content = self.text(byteLines[i].dropFirst())
                         if marker == UInt8(ascii: "+") {
                             diffLines.append(DiffLine(
                                 id: "\(resolvedPath)-\(hunkIndex)-\(lineSeq)",
@@ -224,6 +224,14 @@ public enum DiffParser {
         }
 
         return files
+    }
+
+    /// Old text files are not always UTF-8. One letter for each byte loses nothing then, and two different lines stay different.
+    public static func text(_ line: some Collection<UInt8>) -> String {
+        if line.allSatisfy({ $0 < 0x80 }) || String(data: Data(line), encoding: .utf8) != nil { return String(decoding: line, as: UTF8.self) }
+        var result = String.UnicodeScalarView()
+        for byte in line { result.append(Unicode.Scalar(byte)) }
+        return String(result)
     }
 
     /// Builds a valid single-hunk unified diff patch suitable for `git apply --cached` or `git apply -R`.

@@ -126,6 +126,17 @@ struct FolderTests {
         #expect(await talk.waits { news() == [talk.path(), talk.path("work")] })
     }
 
+    @Test("A change in the last moment before the list of folders is a new one is told, too")
+    func changeBeforeANewList() async throws {
+        let talk = try Talk("copy work")
+        _ = await talk.ask("watch", ["paths": [talk.path()]])
+        try await Task.sleep(for: .seconds(1.5))
+        let before = talk.said().count
+        try talk.run("git commit -q --allow-empty -m 'Main moves on'")
+        _ = await talk.ask("watch", ["paths": [talk.path(), talk.path("work")]])
+        #expect(await talk.waits { talk.said().dropFirst(before).contains { $0.event.words == "changed" && $0.path.words == talk.path() } })
+    }
+
     @Test("A repository with 20,000 files is read in under a second")
     func size() async throws {
         let talk = try Talk("""

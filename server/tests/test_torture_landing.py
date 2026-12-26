@@ -74,8 +74,31 @@ def marks(files: Files) -> set[str]:
     return {mark for file in shown(files).values() for mark in _MARK.findall(file.data.decode("latin-1"))}
 
 
-def paths_of(files: Files, unit: Unit) -> str:
+def path_of(files: Files, unit: Unit) -> str:
     return unit[1] if unit[0] == "file" else files["name", unit[1]]
+
+
+def found_in(folder: Path, files: Files, unit: Unit) -> Any:
+    """What stands in that place of a folder now."""
+    place = folder / path_of(files, unit)
+    if unit[0] == "file":
+        return File(files[unit].mode, place.read_bytes())
+    lines = place.read_text().split("\n")
+    last = lines.index(f"{unit[1]} {unit[2] + 1} begins here") if unit[2] + 1 < _ZONES else -1
+    return tuple(lines[lines.index(f"{unit[1]} {unit[2]} ends there") + 1 : last])
+
+
+def is_joined(base: Any, theirs: Any, mine: Any, found: Any) -> bool:
+    """Both changes together: every line that one has written, none that one has removed, in the order that both know."""
+
+    def lines(value: Any) -> list[str]:
+        text = value.data.decode("latin-1").splitlines() if isinstance(value, File) else value or ()
+        return [line for line in text if _MARK.search(line)]
+
+    old, one, other, new = lines(base), lines(theirs), lines(mine), lines(found)
+    if set(new) != {line for line in {*one, *other} if line not in old or (line in one and line in other)}:
+        return False
+    return len(set(new)) < len(new) or all([x for x in new if x in side] == [x for x in side if x in new] for side in (one, other))
 
 
 @dataclass(eq=False)
@@ -85,12 +108,22 @@ class Piece:
     base: Files
     files: Files
     at: str
+    start: str
     before: Files = field(default_factory=dict)
     # The lines it wrote, and those of others that it threw away without knowing them.
     marks: set[str] = field(default_factory=set)
     forgot: set[str] = field(default_factory=set)
+    # The files that main had changed as well when it took main in. What both made the same is the work of both.
+    shared: set[str] = field(default_factory=set)
+    # What it threw away of others when it took main in, whether it knew them or not.
+    dropped: set[Unit] = field(default_factory=set)
     has_merged: bool = False
-    merge: tuple[str, Files, Files] | None = None
+    # The commit that brought it in as a whole, with main before and after that.
+    landing: tuple[str, Files, Files] | None = None
+    is_merge: bool = False
+    # What a merge left out of it, with what main has there instead, and whether anything can be missing at all.
+    left_out: dict[Unit, Any] = field(default_factory=dict)
+    may_lack: bool = False
 
     @property
     def changed(self) -> list[Unit]:
@@ -130,13 +163,18 @@ class Story:
         new = list(lines)
         for _ in range(self.rng.randint(1, 4)):
             at = self.rng.randint(0, len(new))
-            match self.rng.choice(["add", "add", "add", "replace", "remove", "noise"]):
+            match self.rng.choice(["add"] * 6 + ["replace", "replace", "remove", "remove", "noise", "noise", "swap", "indent"]):
                 case "replace" if new:
                     new[at % len(new)] = self.line()
                 case "remove" if new:
                     del new[at % len(new)]
                 case "noise":
                     new.insert(at, self.rng.choice(_NOISE))
+                case "swap" if 0 < at < len(new):
+                    new[at - 1], new[at] = new[at], new[at - 1]
+                case "indent" if new:
+                    line = new[at % len(new)]
+                    new[at % len(new)] = line[4:] if line.startswith("    ") else line and "    " + line
                 case _:
                     new.insert(at, self.line())
         return tuple(new)
@@ -284,7 +322,7 @@ class Story:
     async def new_piece(self) -> None:
         number = len(self.pieces) + len(self.landed)
         folder = Path(await git_work.make_copy(str(self.repo), f"{number:02x}{self.seed % 0xFFFF:04x}"))
-        self.pieces.append(Piece(folder, self.main, self.main, self.tip))
+        self.pieces.append(Piece(folder, self.main, self.main, self.tip, self.tip))
 
     async def work(self, piece: Piece) -> None:
         new = self.change(piece.files)
@@ -298,11 +336,17 @@ class Story:
 
     async def take_main_in(self, piece: Piece) -> None:
         disputed = self.disputed(piece)
+        old, mine, theirs = shown(piece.base), shown(piece.files), shown(self.main)
+        piece.shared |= {path for path in old.keys() | mine.keys() if old.get(path) not in (mine.get(path), theirs.get(path))}
         try:
             await git_merge.take_in(str(piece.folder), "main")
-            if disputed:
-                self.wrong(f"Git joined what both have changed: {disputed}")
             new, forgot = self.joined(piece, lambda: "both")
+            for unit in disputed:
+                sides = piece.base.get(unit), self.main.get(unit), piece.files[unit]
+                # Git joins two changes in the same place when a line between them is as before.
+                new[unit] = found_in(piece.folder, new, unit) if unit[0] in ("zone", "file") and new[unit] else None
+                if not is_joined(*sides, new[unit]):
+                    self.wrong(f"Git joined what both have changed, and it is not both: {unit} {sides} {new[unit]}")
         except git_merge.Clash as clash:
             if not disputed:
                 self.wrong(f"a clash without a reason: {clash.files}")
@@ -313,6 +357,7 @@ class Story:
                 self.wrong("a merge without marks stays open")
         piece.has_merged = True
         piece.forgot |= forgot
+        piece.dropped |= {unit for unit in disputed if new[unit] != self.main.get(unit)}
         self.told.append(f"{piece.folder.name} takes main in{', forgets ' + str(len(forgot)) if forgot else ''}")
         piece.files, piece.base, piece.at = new, self.main, self.tip
         piece.note(piece.base)
@@ -352,7 +397,17 @@ class Story:
                 self.wrong(f"an open change of the person did not survive: {status}")
             await do(self.repo, "checkout", "HEAD", "--", "mine.txt")
         await self.is_now(new, "changed", f"the helper merges {piece.folder.name}", piece.forgot)
+        self.has_landed(piece, before, is_merge=True)
+
+    async def forward(self, piece: Piece) -> None:
+        """The branch takes main in, and then main is simply put where the branch is."""
+        if piece.at != self.tip:
+            await self.take_main_in(piece)
+        before = self.main
+        await do(self.repo, "merge", "-q", "--ff-only", await self.branch(piece))
+        await self.is_now(piece.files, "changed", f"main goes to where {piece.folder.name} is", piece.forgot)
         self.has_landed(piece, before)
+        piece.landing = None
 
     async def meets_open_files(self, piece: Piece, checked: str) -> None:
         """A file of the person in the place of one that would be written."""
@@ -396,16 +451,17 @@ class Story:
         await do(self.repo, "add", "-A")
         await do(self.repo, "commit", "-qm", f"Merge {piece.folder.name}")
         await self.is_now(new, "changed", f"a merge by hand of {piece.folder.name}", forgot | piece.forgot)
-        self.has_landed(piece, before)
+        self.has_landed(piece, before, is_merge=True)
 
     async def as_one_commit(self, piece: Piece) -> None:
         """Without a merge: squashed, or its commits picked one by one."""
         if self.disputed(piece) or piece.forgot:
             return await self.by_hand(piece)
-        branch, new = await self.branch(piece), self.joined(piece, lambda: "both")[0]
+        before, branch, new = self.main, await self.branch(piece), self.joined(piece, lambda: "both")[0]
         if shown(new) == shown(self.main):
             return await self.by_hand(piece)
-        if piece.has_merged or self.rng.random() < 0.5:
+        is_one = piece.has_merged or self.rng.random() < 0.5
+        if is_one:
             await do(self.repo, "merge", "-q", "--squash", branch)
             await do(self.repo, "commit", "-qm", f"All of {piece.folder.name}")
         else:
@@ -414,51 +470,70 @@ class Story:
                 await do(self.repo, "cherry-pick", "--abort")
                 return await self.by_hand(piece)
         await self.is_now(new, "changed", f"{piece.folder.name} without a merge")
-        self.has_landed(piece, None)
+        self.has_landed(piece, before)
+        if not is_one:
+            piece.landing = None
 
     async def branch(self, piece: Piece) -> str:
         return await do(piece.folder, "symbolic-ref", "--short", "HEAD")
 
-    def has_landed(self, piece: Piece, before: Files | None) -> None:
+    def has_landed(self, piece: Piece, before: Files, *, is_merge: bool = False) -> None:
         """What it wrote and what is not in main now never got there."""
         now = marks(self.main)
         piece.marks &= marks(piece.files)
         for mark in piece.marks - now:
             self.fate[mark] = "forgotten"
-        piece.merge = (self.tip, before, self.main) if before is not None else None
+        piece.landing, piece.is_merge = (self.tip, before, self.main), is_merge
+        left = [unit for unit in piece.changed if self.main.get(unit) != piece.files[unit]]
+        piece.may_lack = bool(left)
+        piece.left_out = {unit: before.get(unit) for unit in left if self.main.get(unit) == before.get(unit) == piece.base.get(unit)}
+        for other in self.landed:
+            for unit in other.before:
+                has_seen = piece.base.get(unit) == before.get(unit) and unit not in piece.dropped
+                other.may_lack |= self.main.get(unit) != before.get(unit) and not has_seen
         self.pieces.remove(piece)
         self.landed.append(piece)
         self.tally["landed"] += 1
 
     async def take_back(self) -> None:
-        """The revert of a merge, as long as nothing was changed there since."""
-        choices = [piece for piece in self.landed if piece.merge]
+        """The revert of a merge or of all of it in one commit, as long as nothing was changed there since."""
+        choices = [piece for piece in self.landed if piece.landing]
         if not choices:
             return
         piece = self.rng.choice(choices)
-        assert piece.merge
-        merge, before, after = piece.merge
+        assert piece.landing
+        commit, before, after = piece.landing
         units = [unit for unit in after if after[unit] != before.get(unit)]
         if not units or any(self.main.get(unit) != after[unit] for unit in units):
             return
-        await do(self.repo, "revert", "--no-edit", "-m", "1", merge)
-        await self.is_now(self.main | {unit: before.get(unit) for unit in units}, "taken back", f"the merge of {piece.folder.name} is reverted")
+        await do(self.repo, "revert", "--no-edit", *(["-m", "1"] if piece.is_merge else []), commit)
+        await self.is_now(
+            self.main | {unit: before.get(unit) for unit in units}, "taken back", f"the landing of {piece.folder.name} is reverted"
+        )
         self.tally["reverted"] += 1
-        piece.merge = None
+        piece.landing, piece.may_lack = None, True
 
     # What the engine says about it
 
     async def prove(self, piece: Piece) -> None:
         if self.engine is None:
             return
-        facts = await self.engine.ask("facts", path=str(piece.folder), target="main", limit=300)
+        facts = await self.engine.ask("facts", limit=300, path=str(piece.folder), target="main", **{"from": piece.start})
         state = facts["landed"]["state"]
+        # Its own files, and none of those that it only took in from others.
+        old, new = shown(piece.base), shown(piece.files)
+        own = {path for path in old.keys() | new.keys() if old.get(path) != new.get(path)}
+        files = {file["path"] for file in facts["files"]} | {file["old_path"] for file in facts["files"] if file.get("old_path")}
+        if not own <= files <= own | piece.shared:
+            self.wrong(f"{piece.folder.name} changed {sorted(own)}, and it says {sorted(files)}")
         gone = {mark for mark in piece.marks if self.fate.get(mark) in ("forgotten", "taken back")}
-        self.tally[f"{'lost' if gone else 'in main'}, said {state}"] += 1
-        if state != "lost" and not gone:
+        # Also what has no line of its own: a blank one, a mode, a name, something deleted that is still there.
+        left = {path_of(piece.files, unit) for unit, old in piece.left_out.items() if self.main.get(unit) == old}
+        self.tally[f"{'lost' if gone or left else 'maybe lost' if piece.may_lack else 'in main'}, said {state}"] += 1
+        if state != "lost" and not gone and not left:
             return
         name = piece.folder.name
-        if state != "lost" and piece.merge is None and state in ("open", "unclear") and not any(self.fate.get(mark) == "taken back" for mark in gone):
+        if state in ("open", "unclear") and not piece.is_merge and not any(self.fate.get(mark) == "taken back" for mark in gone):
             # Without a merge nobody knows that it was meant to be there, but it does not say that it is.
             return
         detail = await self.engine.ask("piece", path=str(self.repo), piece=f"worktree:{piece.folder}", target="main", limit=300)
@@ -472,16 +547,15 @@ class Story:
         if missed := gone - named:
             self.tally["missed"] += 1
             self.wrong(f"{name}: {len(missed)} lost lines are not named, it says {state} {said}: {sorted(missed)}")
+        elif missed := left - {lost["path"] for lost in detail["lost"]}:
+            self.tally["missed"] += 1
+            self.wrong(f"{name}: something is not in {sorted(missed)}, it says {state} {said}")
         if invented := named - gone:
             self.tally["false alarms"] += 1
             self.wrong(f"{name}: a false alarm about {[(mark, self.fate.get(mark)) for mark in sorted(invented)]}, it says {state} {said}")
-        elif state == "lost" and not gone and not self.has_silent_loss(piece):
+        elif state == "lost" and not gone and not piece.may_lack:
             self.tally["false alarms"] += 1
             self.wrong(f"{name}: a false alarm, it says {said}")
-
-    def has_silent_loss(self, piece: Piece) -> bool:
-        """Something without a mark is as it was before: a blank line, a mode, a name, or a line that it had deleted."""
-        return any(self.main.get(unit) != piece.files.get(unit) for unit in piece.before)
 
     async def clear_away(self, piece: Piece) -> None:
         private = self.rng.random() < 0.5
@@ -501,15 +575,18 @@ class Story:
     async def tell(self) -> None:
         await self.begin()
         for _ in range(self.rng.randint(8, 16)):
-            match self.rng.choice(["new", "new", "work", "work", "work", "helper", "helper", "hand", "commit", "person", "revert"]):
+            match self.rng.choice(
+                ["new", "new", "work", "work", "work", "helper", "helper", "hand", "hand", "commit", "forward", "person", "revert"]
+            ):
                 case "new" if len(self.pieces) < 4:
                     await self.new_piece()
                     await self.work(self.pieces[-1])
                 case "work" if self.pieces:
                     await self.work(self.rng.choice(self.pieces))
-                case "helper" | "hand" | "commit" as way if ready := [piece for piece in self.pieces if piece.changed]:
+                case "helper" | "hand" | "commit" | "forward" as way if ready := [piece for piece in self.pieces if piece.changed]:
                     piece = self.rng.choice(ready)
-                    await {"helper": self.by_helper, "hand": self.by_hand, "commit": self.as_one_commit}[way](piece)
+                    ways = {"helper": self.by_helper, "hand": self.by_hand, "commit": self.as_one_commit, "forward": self.forward}
+                    await ways[way](piece)
                     await self.prove(piece)
                 case "person":
                     await self.person_commits()

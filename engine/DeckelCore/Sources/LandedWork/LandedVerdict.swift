@@ -15,12 +15,20 @@ extension LandedRun {
         var restoresOldText = false
         /// The numbers of the lines that this is about. Nil means all of them.
         var only: Set<Int>?
+        /// Whoever made the commit had the lines in front of them, so a doubt is no more than that.
+        var isKnown = false
+        /// None of the commits of the target ever had it.
+        var neverArrived = false
+
+        /// A revert took it out again, although it had arrived.
+        var isTakenBack: Bool { isAnnounced && commit.map(LandedRun.isRevert) == true }
+        var isGone: Bool { status == .missing || isTakenBack }
     }
 
     func explain(_ pending: [Pending], segment: Segment) async throws -> [ChangeResult] {
-        let lostPaths = pending.flatMap { $0.lost.flatMap(\.historyPaths) }
-        guard !lostPaths.isEmpty else { return pending.map(\.result) }
-        let history = try await targetHistory(since: segment.fork, paths: lostPaths)
+        guard pending.contains(where: { !$0.lost.isEmpty }) else { return pending.map(\.result) }
+        let lostPaths = pending.flatMap { $0.lost.filter { $0.verdict == nil }.flatMap(\.historyPaths) }
+        let history = lostPaths.isEmpty ? [] : try await targetHistory(since: segment.fork, paths: lostPaths)
 
         var verdicts: [[Verdict]] = []
         for item in pending {
@@ -39,44 +47,96 @@ extension LandedRun {
 
         var results: [ChangeResult] = []
         for (item, list) in zip(pending, verdicts) {
-            var result = item.result
             let settled = list.map { settle($0, segment: segment, mostArrived: mostArrived, halfArrived: arrived * 2 >= total) }
-            if let worst = settled.min(by: { $0.status! < $1.status! }) {
-                if let hunk = item.hunk, !worst.isOldCopy {
-                    // Lines next to these that were only changed later are not part of the loss.
-                    let about = zip(item.lost, settled).filter { $1.status == worst.status }.map { lost, verdict in
-                        var part = lost
-                        if let only = verdict.only { part.lines.removeAll { !only.contains($0.number) } }
-                        return part
-                    }
-                    result = Self.pending(item.lost[0].change, hunk, about).result
-                }
-                result.status = segment.isGuess ? max(worst.status!, .unclear) : worst.status!
-                result.reason = worst.reason
-                result.later = worst.commit
-                result.isOldCopy = worst.isOldCopy
-                result.isAnnounced = worst.isAnnounced
-                result.isTakenBack = worst.isAnnounced && worst.commit.map(Self.isRevert) == true
-                for (lost, verdict) in zip(item.lost, settled) where !lost.isDeletion {
-                    // With all lines that say something, the empty ones between them have changed as well.
-                    let isWhole = lost.lines.count == lost.group.added.count(where: \.isSignificant)
-                    let count = verdict.only.map { lost.lines.count - $0.count } ?? (verdict.status == .changedLater ? lost.lines.count : 0)
-                    result.changed += isWhole && count == lost.lines.count ? lost.group.added.count : count
-                }
-                if result.status == .missing, DiffParser.isLockfile(path: item.result.path) {
-                    result.status = .unclear
-                    result.reason += " This is a lock file that tools rewrite, so it may still be right."
-                }
-            }
-            results.append(result)
+            if settled.isEmpty { results.append(item.result) }
+            for part in Self.parts(of: Array(zip(item.lost, settled))) { results.append(Self.result(of: part, in: item, isGuess: segment.isGuess)) }
         }
-        return try await nameOrigins(of: spreadOldCopies(results), segment: segment)
+        results = try await nameOrigins(of: spreadOldCopies(results), segment: segment)
+        return try await markIncluded(results, pending, segment: segment)
+    }
+
+    /// Which of the missing changes were made already when the rest of the work came into the target, so somebody left
+    /// them out. What was made after that is simply still open.
+    private func markIncluded(_ results: [ChangeResult], _ pending: [Pending], segment: Segment) async throws -> [ChangeResult] {
+        guard case .branch = segment.relation, let commits = segment.commits, results.contains(where: { $0.neverArrived && $0.status == .missing }) else { return results }
+        let own = try await history([commits], options: ["--no-merges", "-U0"], paths: pending.map(\.result.path))
+        var writers: [String: [[UInt8]: Int]] = [:]
+        for (index, commit) in own.enumerated() {
+            for file in commit.files {
+                for line in Self.lines(.addition, of: file.hunks) where writers[file.path]?[line.key] == nil { writers[file.path, default: [:]][line.key] = index }
+            }
+        }
+        // The newest commit of the work that the target got something from.
+        var newest = Int.max
+        for item in pending {
+            guard let hunk = item.hunk else {
+                if item.lost.isEmpty, let index = own.firstIndex(where: { $0.files.contains { $0.path == item.result.path } }) { newest = min(newest, index) }
+                continue
+            }
+            let gone = Set(item.lost.filter { !$0.isDeletion }.flatMap { $0.lines.map(\.number) })
+            for line in hunk.lines where line.kind == .addition && !gone.contains(line.newLineNumber ?? 0) {
+                let key = Canonical.line(line.text)
+                if Canonical.isDistinctive(key), let index = writers[item.result.path]?[key] { newest = min(newest, index) }
+            }
+        }
+        return results.map { result in
+            var marked = result
+            marked.wasIncluded = own.firstIndex { $0.oid == result.introducedBy?.oid }.map { $0 >= newest } ?? false
+            return marked
+        }
+    }
+
+    /// In one hunk, a merge can drop a line, a revert take back the next one, and somebody who knew it change the one
+    /// after that. So each commit that made lines go away gets a result of its own.
+    private static func parts(of settled: [(lost: Lost, verdict: Verdict)]) -> [[(lost: Lost, verdict: Verdict)]] {
+        var dropped: [[(lost: Lost, verdict: Verdict)]] = [], takenBack = dropped
+        func add(_ item: (lost: Lost, verdict: Verdict), to parts: inout [[(lost: Lost, verdict: Verdict)]]) {
+            if let same = parts.firstIndex(where: { $0[0].verdict.commit?.oid == item.verdict.commit?.oid }) { parts[same].append(item) } else { parts.append([item]) }
+        }
+        for item in settled where item.verdict.isGone { item.verdict.isTakenBack ? add(item, to: &takenBack) : add(item, to: &dropped) }
+        let others = settled.filter { !$0.verdict.isGone }
+        if dropped.isEmpty { return (others.isEmpty ? [] : [others]) + takenBack }
+        dropped[0] += others
+        return dropped + takenBack
+    }
+
+    private static func result(of parts: [(lost: Lost, verdict: Verdict)], in item: Pending, isGuess: Bool) -> ChangeResult {
+        let worst = parts.map(\.verdict).min { ($0.status!, $0.isKnown ? 1 : 0) < ($1.status!, $1.isKnown ? 1 : 0) }!
+        var result = item.result
+        if let hunk = item.hunk {
+            // Lines next to these that were only changed later are not part of the loss, unless an old copy undid them all.
+            let about = parts.filter { worst.isOldCopy || $0.verdict.status == worst.status }.map { lost, verdict in
+                var part = lost
+                if !worst.isOldCopy, let only = verdict.only { part.lines.removeAll { !only.contains($0.number) } }
+                return part
+            }
+            result = pending(item.lost[0].change, hunk, about).result
+        }
+        result.status = isGuess ? max(worst.status!, .unclear) : worst.status!
+        result.reason = worst.reason
+        result.later = worst.commit
+        result.isOldCopy = worst.isOldCopy
+        result.isAnnounced = worst.isAnnounced
+        result.isTakenBack = worst.isTakenBack
+        (result.isKnown, result.neverArrived) = (worst.isKnown, worst.neverArrived)
+        for (lost, verdict) in parts where !lost.isDeletion {
+            var part = lost
+            let isChange = verdict.status == .changedLater || (verdict.status == .unclear && verdict.isKnown)
+            part.lines.removeAll { verdict.only?.contains($0.number) ?? !isChange }
+            result.changed += part.lines.isEmpty ? 0 : part.block.count
+        }
+        if result.status == .missing, DiffParser.isLockfile(path: item.result.path) {
+            result.status = .unclear
+            result.reason += " This is a lock file that tools rewrite, so it may still be right."
+        }
+        return result
     }
 
     /// Turns "never arrived" into a status that fits the kind of work.
     private func settle(_ verdict: Verdict, segment: Segment, mostArrived: Bool, halfArrived: Bool) -> Verdict {
         guard verdict.status == nil else { return verdict }
         var result = verdict
+        result.neverArrived = true
         func set(_ status: LandedStatus, _ reason: String) {
             result.status = status
             result.reason = verdict.reason.isEmpty ? reason : "\(reason) \(verdict.reason)"
@@ -127,14 +187,27 @@ extension LandedRun {
     // MARK: - One change
 
     private func judge(_ lost: Lost, history: [HistoryCommit], segment: Segment, all: [Pending]) async throws -> Verdict {
+        if let verdict = lost.verdict { return verdict }
         if let kind = lost.wholeFile { return try await judgeWholeFile(lost, kind: kind, history: history, segment: segment) }
+        if lost.isLeftOut { return Verdict(reason: "\(targetName) still has the old text there.") }
         let paths = Set(lost.historyPaths)
+        if let order = lost.order { return try await judge(order, paths: paths, history: history) }
         if lost.isDeletion { return try await judgeDeletion(lost, paths: paths, history: history, segment: segment) }
 
         if lost.isOldText {
             // Only spacing or order changed. When the target still has the exact old lines, the change is not there.
             let old = Set(lost.group.removed.map(\.text))
-            if !lost.targetText.isEmpty, lost.targetText.allSatisfy(old.contains) { return Verdict(reason: "") }
+            let here = Dictionary(grouping: lost.targetText, by: Canonical.line)
+            let untouched = lost.lines.filter { line in here[line.key]?.allSatisfy(old.contains) == true }
+            if untouched.count == lost.lines.count || (!lost.targetText.isEmpty && lost.targetText.allSatisfy(old.contains)) {
+                return oldSpelling(lost, paths: paths, history: history)
+            }
+            if lost.lines.allSatisfy({ here[$0.key] != nil }) {
+                // The same words in the same place, spelled in a third way. That is what a formatter does.
+                return untouched.isEmpty
+                    ? Verdict(status: .changedLater, reason: "\(targetName) has these lines with other spacing.")
+                    : Verdict(reason: "", only: Set(untouched.map(\.number)))
+            }
             if try await targetHas(lost) {
                 return Verdict(status: .unclear, reason: "\(targetName) has these lines, but with other spacing or in another place.")
             }
@@ -153,6 +226,18 @@ extension LandedRun {
         if verdict.status == .unclear { verdict = Verdict(reason: "") }
         verdict.only = decision.dropped
         return verdict
+    }
+
+    /// The old spelling is there. The new one can have been there before that, and only the letters tell the two apart.
+    private func oldSpelling(_ lost: Lost, paths: Set<String>, history: [HistoryCommit]) -> Verdict {
+        let new = Set(lost.lines.map(\.text)).subtracting(lost.group.removed.map(\.text))
+        func net(_ file: DiffFile) -> Int {
+            file.hunks.lazy.flatMap(\.lines).filter { new.contains($0.text) }.reduce(0) { $0 + ($1.kind == .addition ? 1 : $1.kind == .deletion ? -1 : 0) }
+        }
+        guard !new.isEmpty, let back = Self.newest(history, touching: paths, where: { net($0) < 0 }),
+              Self.newest(Array(history[(back.index + 1)...]), touching: paths, where: { net($0) > 0 }) != nil else { return Verdict(reason: "") }
+        if back.commit.isMerge { return Verdict(status: .missing, reason: "Merge \(back.commit.title) wrote the old version over it.", commit: back.commit) }
+        return Self.takenBack(back.commit) ?? Verdict(status: .changedLater, reason: "Commit \(back.commit.title) wrote it the old way again.", commit: back.commit)
     }
 
     /// Nil when the merge dropped some of the lines.
@@ -315,7 +400,12 @@ extension LandedRun {
     }
 
     /// An ordinary commit removed the lines. Most of the time that is simply later work.
-    private func explainEdit(_ commit: HistoryCommit, _ file: DiffFile, lost: Lost, segment: Segment) async throws -> Verdict {
+    func explainEdit(_ commit: HistoryCommit, _ file: DiffFile, lost: Lost, segment: Segment) async throws -> Verdict {
+        if let branch = try await staleBranch(with: file.newBlobOID, at: file.path, since: commit, segment: segment) {
+            return Verdict(
+                status: .missing, reason: "Commit \(commit.title) took this file from \(branch), which never had these lines.", commit: commit, isOldCopy: true
+            )
+        }
         if Self.announcesRemoval(commit) {
             return Verdict(status: .changedLater, reason: "Commit \(commit.title) took it back.", commit: commit, isAnnounced: true)
         }
@@ -349,28 +439,41 @@ extension LandedRun {
         if lost.lines.allSatisfy({ Self.isImport($0.text) }) {
             return Verdict(status: .changedLater, reason: "Commit \(commit.title) removed this import.", commit: commit)
         }
-        if let verdict = try await undoing(commit, file, lost: lost) { return verdict }
+        if let verdict = try await undoing(commit, file, lost: lost, isReplaced: Self.isAnswered(lost.lines, keys: keys, in: hunks)) { return verdict }
         if lost.mostWasFound {
             return Verdict(status: .changedLater, reason: "Commit \(commit.title) edited this part.", commit: commit)
         }
         if file.isDeletedFile {
             return Verdict(status: .changedLater, reason: "Commit \(commit.title) deleted this file.", commit: commit)
         }
-        // Whoever made a commit on top of the finished work knew it. So this was wanted, whatever the message says.
-        if try await git.run(["merge-base", "--is-ancestor", segment.tip, commit.oid]).succeeded {
+        // Whoever makes a commit on top of the finished work has seen it.
+        if segment.canBeFollowed {
             return Verdict(
                 status: .changedLater, reason: "Commit \(commit.title) \(replacement.isEmpty ? "removed" : "replaced") these lines.", commit: commit
             )
         }
         if replacement.isEmpty {
-            return Verdict(status: .unclear, reason: "Commit \(commit.title) removed these lines and does not say why.", commit: commit)
+            return Verdict(status: .unclear, reason: "Commit \(commit.title) removed these lines and does not say why.", commit: commit, isKnown: true)
         }
         let words = Canonical.words(lost.lines.map(\.text))
         let kept = words.intersection(Canonical.words(replacement.map(\.text)))
         if kept.count * 10 < words.count * 3 {
-            return Verdict(status: .unclear, reason: "Commit \(commit.title) replaced these lines with something different.", commit: commit)
+            return Verdict(status: .unclear, reason: "Commit \(commit.title) replaced these lines with something different.", commit: commit, isKnown: true)
         }
         return Verdict(status: .changedLater, reason: "Commit \(commit.title) edited these lines.", commit: commit)
+    }
+
+    /// Whether the new text in these places stands for these lines, and not for others that were changed next to them.
+    private static func isAnswered(_ lines: [ChangeGroup.Line], keys: Set<[UInt8]>, in hunks: [DiffHunk]) -> Bool {
+        let own = lines.map { pieces(of: $0.text) }
+        return hunks.contains { hunk in
+            let others = Self.lines(.deletion, of: [hunk]).filter { line in !keys.contains(line.key) && !lines.contains { $0.key == line.key } }.map { pieces(of: $0.text) }
+            return Self.lines(.addition, of: [hunk]).contains { line in
+                let words = pieces(of: line.text)
+                func most(_ texts: [Set<String>]) -> Int { texts.map { $0.intersection(words).count }.max() ?? 0 }
+                return others.isEmpty || most(own) >= most(others)
+            }
+        }
     }
 
     /// A commit of another branch, or one that no branch holds any more, that removed these lines itself.
@@ -388,7 +491,7 @@ extension LandedRun {
 
     /// Did the commit put the file back to what it was before the work? An old copy of a file does that, and so does
     /// a person who changes their mind. Only the size of it, what else the commit does and its message tell them apart.
-    private func undoing(_ commit: HistoryCommit, _ file: DiffFile, lost: Lost) async throws -> Verdict? {
+    private func undoing(_ commit: HistoryCommit, _ file: DiffFile, lost: Lost, isReplaced: Bool = false) async throws -> Verdict? {
         guard !file.isDeletedFile, !file.isNewFile, !lost.change.isAdded else { return nil }
         let texts = try await files([lost.change.oldOID, lost.change.newOID, file.oldBlobOID, file.newBlobOID])
         guard let before = texts[lost.change.oldOID], let tip = texts[lost.change.newOID],
@@ -396,6 +499,8 @@ extension LandedRun {
         let added = tip.counts.keys.filter { Canonical.isSignificant($0) && before.countWrapped($0) == 0 && previous.countWrapped($0) > 0 }
         let removed = before.counts.keys.filter { Canonical.isSignificant($0) && tip.countWrapped($0) == 0 && previous.countWrapped($0) == 0 }
         guard added.allSatisfy({ after.countWrapped($0) == 0 }), removed.allSatisfy({ after.countWrapped($0) > 0 }) else { return nil }
+        // Something new in the place of lines that were only added is a new version of them. An old copy has nothing there.
+        if removed.isEmpty, isReplaced { return nil }
 
         let addsMore = Self.lines(.addition, of: file.hunks).contains { before.countWrapped($0.key) == 0 }
         let changesOthers = try await rawChanges(commit.parents.first ?? emptyTree, commit.oid).count > 1
@@ -412,7 +517,7 @@ extension LandedRun {
         guard added.count + removed.count >= 3, addsMore || changesOthers, !Self.isVague(commit) else {
             return Verdict(
                 status: .unclear, reason: "Commit \(commit.title) \(removed.isEmpty ? "removed these lines" : "put the old text back") and does not say why.",
-                commit: commit, restoresOldText: !removed.isEmpty
+                commit: commit, restoresOldText: !removed.isEmpty, isKnown: true
             )
         }
         return Verdict(
@@ -423,7 +528,7 @@ extension LandedRun {
     }
 
     /// An import that goes away was no longer needed. If it was, the program no longer builds.
-    private static func isImport(_ line: String) -> Bool {
+    static func isImport(_ line: String) -> Bool {
         line.trimmingCharacters(in: .whitespaces).firstMatch(of: /^(@\w+ +)?(import|#include|#import|using|use|require|from \S+ import)\b/) != nil
     }
 
@@ -547,39 +652,61 @@ extension LandedRun {
         }
         let commit = back.commit
         if commit.isMerge {
-            let side = commit.parents[1]
-            let range = try await mergeBase(commit.parents[0], side).map { "\($0)..\(side)" } ?? side
-            let own = try await self.history([range], options: ["--no-merges", "-U0"], paths: Array(paths))
-            if Self.newest(own, touching: paths, where: { Self.net(of: keys, in: $0) > 0 }) == nil {
+            if Self.newest(try await own(commit, paths: Array(paths)), touching: paths, where: { Self.net(of: keys, in: $0) > 0 }) == nil {
                 return weak(Verdict(status: .missing, reason: "Merge \(commit.title) brought back lines that this change had removed.", commit: commit))
             }
             return Verdict(status: .changedLater, reason: "Merge \(commit.title) added these lines again.", commit: commit)
         }
+        return try await explainReturn(commit, back.file, lost: lost)
+    }
+
+    /// An ordinary commit brought back lines that the work had taken out.
+    func explainReturn(_ commit: HistoryCommit, _ file: DiffFile, lost: Lost) async throws -> Verdict {
         if Self.announcesRemoval(commit) {
             return Verdict(status: .changedLater, reason: "Commit \(commit.title) took it back.", commit: commit, isAnnounced: true)
         }
-        if let verdict = try await undoing(commit, back.file, lost: lost) { return verdict }
-        return Verdict(status: .unclear, reason: "Commit \(commit.title) added these lines again and does not say why.", commit: commit)
+        if let verdict = try await undoing(commit, file, lost: lost) { return verdict }
+        return Verdict(status: .unclear, reason: "Commit \(commit.title) added these lines again and does not say why.", commit: commit, isKnown: true)
+    }
+
+    /// The commits that a merge brought in, with what they changed in these files.
+    private func own(_ merge: HistoryCommit, paths: [String]) async throws -> [HistoryCommit] {
+        let side = merge.parents[1]
+        let range = try await mergeBase(merge.parents[0], side).map { "\($0)..\(side)" } ?? side
+        return try await history([range], options: ["--no-merges", "-U0"], paths: paths)
     }
 
     // MARK: - Files as a whole
+
+    /// Git writes down a file that becomes a link as a deleted one and a new one.
+    private static func oneFile(_ files: [DiffFile]) -> DiffFile? {
+        guard files.count == 2, let old = files.first(where: \.isDeletedFile), let new = files.first(where: \.isNewFile) else { return files.first }
+        return DiffFile(
+            id: new.id, path: new.path, layer: new.layer, status: .modified, oldBlobOID: old.oldBlobOID, newBlobOID: new.newBlobOID, hunks: old.hunks + new.hunks
+        )
+    }
 
     private func judgeWholeFile(_ lost: Lost, kind: LandedChangeKind, history: [HistoryCommit], segment: Segment) async throws -> Verdict {
         let change = lost.change
         let entry = targetTree[change.path]
         let touching = history.enumerated().compactMap { index, commit in
-            commit.files.first { $0.path == change.path }.map { (index: index, commit: commit, file: $0) }
+            Self.oneFile(commit.files.filter { $0.path == change.path }).map { (index: index, commit: commit, file: $0) }
         }
         switch kind {
         case .mode:
             let arrived = touching.first { $0.file.newMode == change.newMode && ($0.file.changedModes != nil || $0.file.isNewFile) }
-            if arrived != nil, let later = touching.first(where: { $0.file.changedModes?.old == change.newMode }) {
-                return Verdict(status: .changedLater, reason: "Commit \(later.commit.title) changed the permissions again.", commit: later.commit)
+            if arrived != nil, let later = touching.first(where: { $0.file.changedModes?.old == change.newMode })?.commit {
+                if let back = Self.takenBack(later) { return back }
+                if later.isMerge, try await !own(later, paths: [change.path]).contains(where: { $0.files.contains { $0.changedModes?.old == change.newMode } }) {
+                    return Verdict(status: .missing, reason: "Merge \(later.title) put the old permissions back.", commit: later)
+                }
+                return Verdict(status: .changedLater, reason: "Commit \(later.title) changed the permissions again.", commit: later)
             }
-            return Verdict(reason: "\(targetName) still has the old permissions.")
+            return Verdict(reason: "\(targetName) has other permissions there.")
 
         case .rename:
             if let later = touching.first(where: { $0.file.isDeletedFile }) {
+                if let back = Self.takenBack(later.commit) { return back }
                 return Verdict(status: .unclear, reason: "Commit \(later.commit.title) moved it back or deleted it.", commit: later.commit)
             }
             return Verdict(reason: "\(targetName) still has the file under its old name.")
@@ -588,9 +715,11 @@ extension LandedRun {
             guard let entry else { return Verdict(status: .landed, reason: "") }
             if let deleted = touching.first(where: { $0.file.isDeletedFile }), let back = touching.first, back.index < deleted.index {
                 if back.commit.isMerge { return Verdict(status: .missing, reason: "Merge \(back.commit.title) brought back a file that this change had deleted.", commit: back.commit) }
-                let announced = Self.announcesRemoval(back.commit)
+                if let verdict = Self.takenBack(back.commit) { return verdict }
+                let isOther = back.file.newBlobOID != change.oldOID
                 return Verdict(
-                    status: announced ? .changedLater : .unclear, reason: "Commit \(back.commit.title) added this file again.", commit: back.commit, isAnnounced: announced
+                    status: isOther ? .changedLater : .unclear, reason: "Commit \(back.commit.title) added \(isOther ? "another file under this name" : "this file again").",
+                    commit: back.commit
                 )
             }
             if entry.oid == change.oldOID { return Verdict(reason: "\(targetName) still has the file that this change deleted.") }
@@ -629,9 +758,7 @@ extension LandedRun {
                 )
             }
             if later.commit.isMerge {
-                let side = later.commit.parents[1]
-                let range = try await mergeBase(later.commit.parents[0], side).map { "\($0)..\(side)" } ?? side
-                let known = try await self.history([range], options: ["--no-merges", "-U0"], paths: [change.path])
+                let known = try await own(later.commit, paths: [change.path])
                     .contains { $0.files.contains { $0.oldBlobOID == change.newOID || $0.newBlobOID == change.newOID } }
                 if !known {
                     return Verdict(status: .missing, reason: "Merge \(later.commit.title) replaced it with a version that was made without it.", commit: later.commit)

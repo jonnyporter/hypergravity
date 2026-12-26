@@ -145,6 +145,6 @@ extension Engine {
 
     func piece(_ question: Question) async throws -> Answer {
         let id = try question.needed(question.piece, "a piece of work")
-        return PieceAnswer(try await core.piece(id, of: question.place(), target: question.target))
+        return PieceAnswer(try await core.piece(id, of: question.place(), target: question.target, start: question.from))
     }
 }

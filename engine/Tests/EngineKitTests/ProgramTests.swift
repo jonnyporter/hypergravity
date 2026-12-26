@@ -4,13 +4,15 @@ import Testing
 
 @Suite("What runs in a folder", .serialized)
 struct ProgramTests {
-    /// Serves a port, or does not listen when it is asked to end.
+    /// Serves a port, or does not listen when it is asked to end. When the test is cut off, it ends by itself: as soon as the
+    /// folder is gone, or after two minutes.
     private static let server = """
-    import signal, socket, sys, time
+    import os, signal, socket, sys, time
     if "stubborn" in sys.argv: signal.signal(signal.SIGTERM, signal.SIG_IGN)
     s = socket.socket(); s.bind(("127.0.0.1", 0)); s.listen()
     open(sys.argv[1], "w").write(str(s.getsockname()[1]))
-    while True: time.sleep(0.2)
+    end = time.time() + 120
+    while time.time() < end and os.path.exists(sys.argv[1]): time.sleep(0.2)
     """
 
     /// Starts something in a folder that goes on after the shell has ended, as an agent's server does.

@@ -344,19 +344,21 @@ async def refuse_keys_in(folder: str, base: str, tip: str) -> None:
 
 
 async def check_repositories(folder: str, only: list[str] | None = None) -> None:
-    """Git adds just a commit number for another repository, even if files there are open."""
+    """Git adds just the number of a commit for another repository, even if files there are open, and nobody
+    who gets that number has the repository, unless Git knows it as a submodule."""
     told = await _do(
         folder, "status", "--porcelain=v2", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=none"
     )
     for entry in told.split("\0"):
         if entry.startswith("? ") and entry.endswith("/"):
-            path = entry[2:-1]
-        elif entry.startswith("1 ") and entry.split(" ", 3)[2].startswith("S"):
-            path = entry.split(" ", 8)[-1]
+            # words: draft
+            path, how = entry[2:-1], "Move it out of this project, or add it to .gitignore."
+        elif entry.startswith("1 ") and re.fullmatch(r"S.(M.|.U)", entry.split(" ", 3)[2]):
+            path, how = entry.split(" ", 8)[-1], "Commit changes there first."
         else:
             continue
         if only is None or any(file == path or file.startswith(path + "/") for file in only):
-            raise GitProblem(f"{path} is a separate Git repository. Nothing was committed. Commit changes there first.")
+            raise GitProblem(f"{path} is a separate Git repository. Nothing was committed. {how}")
 
 
 async def _commit_only(folder: str, message: str, paths: list[str]) -> str:
@@ -411,6 +413,9 @@ async def open_pull_request(folder: str, title: str, body: str, *, draft: bool) 
     if state.pull_request and state.pull_request.state == "OPEN":
         await push(folder)
         return state.pull_request
+    if state.branch is None:
+        # words: draft
+        raise GitProblem("This folder isn’t on a branch. No pull request was opened. Create a branch first.")
     if state.branch == state.main_branch:
         raise GitProblem(f"You’re on {state.branch}. Create a branch first.")
     if not state.can_open_pull_request:
@@ -429,7 +434,7 @@ async def open_pull_request(folder: str, title: str, body: str, *, draft: bool) 
     words += ["--head", state.branch or ""] + (["--draft"] if draft else [])
     code, out, err = await _run(words, folder, given=body, limit=60)
     if code != 0:
-        raise GitProblem(in_words(err or out))
+        raise GitProblem(_said_by_gh(err or out))
     if made := await _pull_request(folder):
         return made
     url = next((w for w in out.split() if w.startswith("https://")), "")
@@ -437,6 +442,16 @@ async def open_pull_request(folder: str, title: str, body: str, *, draft: bool) 
     return PullRequest(
         url=url, number=int(number) if number.isdigit() else 0, state="OPEN", title=title.strip()
     )
+
+
+def _said_by_gh(text: str) -> str:
+    """What the program of GitHub says is not what Git says, also when both mean the sign-in."""
+    if "gh auth" in text or "HTTP 401" in text:
+        # words: draft
+        return "You’re not signed in to GitHub. Run `gh auth login` in Terminal, then try again."
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    # words: draft
+    return " ".join(lines[-4:])[:600] or "GitHub didn’t open the pull request and gave no reason."
 
 
 # A copy of its own
@@ -557,8 +572,12 @@ async def bring_back(folder: str, original: str) -> str:
     """Merges what was committed in a copy into the branch the original folder is on. Nothing
     stays half done: if both have changed the same lines, all is as before."""
     state = await state_of(folder, copy_of=original)
-    if state.branch is None or state.original_branch is None:
-        raise GitProblem("One of the folders isn’t on a branch.")
+    if state.branch is None:
+        # words: draft
+        raise GitProblem("The copy isn’t on a branch. Nothing was merged. Create a branch there first.")
+    if state.original_branch is None:
+        # words: draft
+        raise GitProblem(f"{Path(original).name} isn’t on a branch. Nothing was merged. Switch to a branch there first.")
     if await _do(folder, "status", "--porcelain"):
         raise GitProblem("Commit the changes first.")
     if state.ahead_of_original == 0:
@@ -606,6 +625,9 @@ async def why_keep_copy(folder: str) -> str | None:
     """What would be lost with the copy, or `None` if nothing would."""
     if await _ask(folder, "status", "--porcelain") != "":
         return "it has uncommitted changes"
+    if await holds_repositories(await _do(folder, "rev-parse", "--show-toplevel")):
+        # words: draft
+        return "it contains another Git repository"
     branch = await _ask(folder, "symbolic-ref", "--short", "HEAD")
     others = [f"--exclude={branch}"] if branch else []
     alone = await _ask(

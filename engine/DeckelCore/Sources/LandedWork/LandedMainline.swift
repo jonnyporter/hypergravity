@@ -25,10 +25,11 @@ extension LandedRun {
                     text = try await files([renamed.newOID])[renamed.newOID]
                 }
                 for hunk in file.hunks {
-                    guard let group = ChangeGroup.split(hunk).first else { continue }
+                    // New line breaks alone are no work that a merge could throw away.
+                    guard let group = ChangeGroup.split(hunk).first, !group.isLayout else { continue }
                     let replaced = Set(group.removed.map(\.key))
                     let absent = group.added.filter { $0.isSignificant && !replaced.contains($0.key) && (text?.countWrapped($0.key) ?? 0) == 0 }
-                    let gone = Self.withoutRewrapped(absent, of: group.added) { (text?.occurrences(of: $0) ?? 0) > 0 }
+                    let gone = Self.withoutRewrapped(absent, of: group.added) { text?.places(of: $0).isEmpty == false }
                     guard gone.contains(where: { Canonical.isDistinctive($0.key) }) else { continue }
                     let keys = Set(gone.map(\.key))
                     // Most lines were edited by ordinary commits. Only the suspicious ones deserve a closer look.

@@ -57,10 +57,10 @@ async def two_that_clash(office: Office) -> tuple[SessionSummary, SessionSummary
 
 
 async def test_both_hear_of_it_within_ten_seconds(office: Office) -> None:
-    began = time.monotonic()
     one, two = await two_that_clash(office)
+    changed = time.monotonic()
     works = [await office.until(session, lambda work: work.clash and work.clash.state == "lines") for session in (one, two)]
-    assert time.monotonic() - began < 10
+    assert time.monotonic() - changed < 10
     assert with_whom(works[0]) == [("Router", "lines", ["a.txt"], False)]
     assert with_whom(works[1]) == [("Rate limits", "lines", ["a.txt"], False)]
     # It holds nobody up. Whoever goes first has no problem.

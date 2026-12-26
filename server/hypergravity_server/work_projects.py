@@ -269,7 +269,11 @@ class WorkProjects:
 
     async def piece(self, path: str, id: str) -> PieceInFull:
         root = await project_of(path)
-        return PieceInFull(**await self._engine.ask("piece", path=root, piece=id, target=self._target_of(root), limit=90))
+        # Only the session knows where its work began, when parts of it went into main at different times.
+        folder = id.removeprefix("worktree:")
+        record = next((record for record in self._keeper.records_in(root).values() if record.is_copy and record.root == folder), None)
+        given = {"target": record.target, "from": record.start} if record else {"target": self._target_of(root)}
+        return PieceInFull(**await self._engine.ask("piece", path=root, piece=id, limit=90, **given))
 
     async def change(self, path: str, wanted: ProjectChange) -> ProjectPicture:
         root = await project_of(path)
@@ -390,7 +394,7 @@ class WorkProjects:
             is_over = entry["stage"] == "landed" and entry["id"].startswith(("worktree:", "branch:")) and entry.get("folder") != root
             lies_around = is_over or entry["kind"] in ("stash", "saved", "dropped")
             known = {key: value for key, value in entry.items() if key in Piece.model_fields and key not in ("title", "clash")}
-            pieces.append(Piece(**known, title=title, note=_note(entry), lies_around=lies_around, session=session))
+            pieces.append(Piece(**known, title=title, note=_note(entry, answer["target"]), lies_around=lies_around, session=session))
         for piece, entry in zip(pieces, answer["pieces"], strict=True):
             if (clash := entry.get("clash")) and clash["piece"] in titles:
                 piece.clash = PieceClash(piece=clash["piece"], title=titles[clash["piece"]], files=clash["files"])
@@ -436,7 +440,7 @@ def _title(piece: dict[str, Any], target: str) -> str:
     return words.changes_on(branch)
 
 
-def _note(piece: dict[str, Any]) -> str:
+def _note(piece: dict[str, Any], target: str) -> str:
     if not piece["is_complete"] and piece["stage"] == "landed":
         return words.NOT_COMPARED
     match piece["stage"]:
@@ -448,4 +452,4 @@ def _note(piece: dict[str, Any]) -> str:
             return words.ONLY_IN_STASH if piece["kind"] == "stash" else words.piece_is_open(max(1, piece["open_files"]))
         case "unclear":
             return words.PIECE_IS_UNCLEAR
-    return words.PIECE_CHANGED_LATER if piece["changed_later"] else words.PIECE_ARRIVED
+    return words.piece_changed_later(target) if piece["changed_later"] else words.piece_arrived(target)

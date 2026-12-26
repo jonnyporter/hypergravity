@@ -376,7 +376,8 @@ private struct PathNames: Sendable {
     let names: [String]
 
     init(of path: String) {
-        names = [path] + (path.hasPrefix("/private/") ? [String(path.dropFirst("/private".count))] : [])
+        let short = path.hasPrefix("/private/") ? String(path.dropFirst("/private".count)) : path
+        names = ["/private" + short, short]
     }
 
     func shortened(_ text: String) -> String {

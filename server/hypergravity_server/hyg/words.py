@@ -64,6 +64,14 @@ def count(number: int, one: str, many: str | None = None) -> str:
     return f"{number:,} {one if number == 1 else many or one + 's'}"
 
 
+def number_of_gigabytes(value: float) -> str:
+    return f"{value:.0f}" if value >= 99.95 else f"{value:.1f}".removesuffix(".0")
+
+
+def gigabytes(value: float) -> str:
+    return f"{number_of_gigabytes(value)} GB"
+
+
 def moment(stamp: str | None) -> datetime | None:
     try:
         return datetime.fromisoformat((stamp or "").replace("Z", "+00:00")).astimezone()

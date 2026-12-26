@@ -40,6 +40,25 @@ struct Segment: Sendable {
     var paths: [String]?
     /// Only these lines matter, by file. Nil means all.
     var onlyLines: [String: Set<[UInt8]>]?
+    /// Where the work went on to after this. What it changed itself until then is no longer part of it.
+    var last: String?
+    /// The commits that it made after this.
+    var later: Set<String> = []
+    /// The target has the tip among its ancestors although no merge names it.
+    var isContained = false
+    /// A commit of the target that had this work without a merge that names it, because it was merged as one commit or picked.
+    /// What that commit did not have is no part of this.
+    var heldBy: String?
+    /// The commit where the way to the target begins, unless it is the tip.
+    var entry: String?
+
+    /// True when every line can be followed from one commit to the next, up to the target.
+    var canBeFollowed: Bool {
+        if case .merged = relation { return true }
+        return isContained || heldBy != nil
+    }
+
+    var start: String { heldBy ?? entry ?? tip }
 }
 
 /// One file of a comparison between two trees.
@@ -105,6 +124,15 @@ struct ChangeResult: Sendable {
     var isAnnounced = false
     /// True when that commit is a revert, so the lines are gone although they had arrived.
     var isTakenBack = false
+    /// True when whoever made the later commit had these lines in front of them.
+    var isKnown = false
+    /// True when none of the commits of the target ever had it.
+    var neverArrived = false
+    /// True when the target got something from the same commit, or from a later one of the work.
+    var wasIncluded = false
+
+    /// It arrived, and somebody who knew it changed it.
+    var isChange: Bool { status == .changedLater || (status == .unclear && isKnown) }
 }
 
 /// Added and removed lines that stand together.
@@ -116,24 +144,40 @@ struct ChangeGroup: Sendable {
         var isSignificant: Bool
     }
 
+    /// The line of the new file where the group begins.
+    var position = 0
     var removed: [Line] = []
     var added: [Line] = []
 
+    /// Only blank lines and lone brackets.
+    var isSilent: Bool { !removed.contains(where: \.isSignificant) && !added.contains(where: \.isSignificant) }
+
+    /// The same words as before, with other line breaks, spacing or brackets.
+    var isLayout: Bool {
+        func words(_ lines: [Line]) -> [UInt8] { lines.flatMap(\.key).filter { !"()[]{}".utf8.contains($0) } }
+        return !removed.isEmpty && !added.isEmpty && words(removed) == words(added)
+    }
+
     static func split(_ hunk: DiffHunk) -> [ChangeGroup] {
         var groups: [ChangeGroup] = []
-        var current = ChangeGroup()
+        // Where the new file has no lines, Git names the one before.
+        var next = hunk.newCount == 0 ? hunk.newStart + 1 : hunk.newStart
+        var current = ChangeGroup(position: next)
         func make(_ number: Int?, _ text: String) -> Line {
             let key = Canonical.line(text)
             return Line(number: number ?? 0, text: text, key: key, isSignificant: Canonical.isSignificant(key))
         }
         for line in hunk.lines {
             switch line.kind {
-            case .addition: current.added.append(make(line.newLineNumber, line.text))
+            case .addition:
+                current.added.append(make(line.newLineNumber, line.text))
+                next += 1
             case .deletion: current.removed.append(make(line.oldLineNumber, line.text))
             case .noNewline: break
             case .context:
                 if !current.added.isEmpty || !current.removed.isEmpty { groups.append(current) }
-                current = ChangeGroup()
+                next += 1
+                current = ChangeGroup(position: next)
             }
         }
         if !current.added.isEmpty || !current.removed.isEmpty { groups.append(current) }
@@ -145,25 +189,43 @@ struct ChangeGroup: Sendable {
 struct Alignment: Sendable {
     /// Lines of the tip that the target does not have in that place.
     private(set) var lost: Set<Int> = []
-    private var regions: [(lines: Set<Int>, targetText: [String])] = []
+    private var regions: [(position: Int, lines: Set<Int>, targetText: [String])] = []
+    private var added: Set<[UInt8]> = []
     /// The target has no such file, so nothing lines up.
     var isWhole = false
 
-    init(_ file: DiffFile?) {
-        for hunk in file?.hunks ?? [] {
+    init(_ hunks: [DiffHunk]) {
+        for hunk in hunks {
             let gone = Set(hunk.lines.filter { $0.kind == .deletion }.compactMap(\.oldLineNumber))
             lost.formUnion(gone)
-            regions.append((gone, hunk.lines.filter { $0.kind == .addition }.map(\.text)))
+            let position = hunk.oldCount == 0 ? hunk.oldStart + 1 : hunk.oldStart
+            let texts = hunk.lines.filter { $0.kind == .addition }.map(\.text)
+            regions.append((position, gone, texts))
+            added.formUnion(texts.map { Canonical.line($0) })
         }
     }
 
     static let noFile: Alignment = {
-        var result = Alignment(nil)
+        var result = Alignment([])
         result.isWhole = true
         return result
     }()
 
     func isLost(_ line: ChangeGroup.Line) -> Bool { isWhole || lost.contains(line.number) }
+
+    /// True when the target has, to the letter, what stood here before this change.
+    func isUntouched(by group: ChangeGroup) -> Bool {
+        let added = Set(group.added.map(\.number)), old = group.removed.map(\.text)
+        return regions.contains { $0.position == group.position && $0.lines == added && $0.targetText == old }
+    }
+
+    /// What the target has between two lines of the tip, and next to them.
+    func newText(from first: Int, to end: Int) -> [String] {
+        regions.filter { $0.position <= end && $0.position + $0.lines.count >= first }.flatMap(\.targetText)
+    }
+
+    /// True when the target has a new line with these words somewhere in the file.
+    func adds(_ key: [UInt8]) -> Bool { added.contains(key) }
 
     /// What the target has where these lines should be.
     func targetText(at lines: [ChangeGroup.Line]) -> [String] {

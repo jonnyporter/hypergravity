@@ -258,8 +258,9 @@ class Follower:
             self._note(self._screen.dim(f"· Thought for {round(seconds)} s"), "step")
 
     def _step(self, tool: dict[str, Any]) -> None:
-        if tool["id"] == self._asked_about and tool["status"] not in _OPEN:
-            self._forget_question(None)
+        if tool["id"] == self._asked_about and tool["status"] not in _ASKS:
+            # Stopped or skipped, nobody answered. The line of the step says what became of it.
+            self._forget_question(None, quietly=step_of(tool).rest not in ("", ", denied"))
         if tool["status"] in _OPEN:
             self._running[tool["id"]] = tool
             if tool["status"] == "running" and tool["name"] not in _SHOWN_ELSEWHERE:
@@ -512,7 +513,8 @@ class Follower:
         )
 
 
-_OPEN = ("running", "pending_approval", "waiting_answer")
+_ASKS = ("pending_approval", "waiting_answer")
+_OPEN = ("running", *_ASKS)
 _FACTS = ("checks", "clash", "main")
 
 

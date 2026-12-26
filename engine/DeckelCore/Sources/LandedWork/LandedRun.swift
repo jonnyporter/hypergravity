@@ -8,6 +8,8 @@ import GitWorkspace
 /// there, and which commit took it away? Only the second step needs history, so most work is settled by the first.
 actor LandedRun {
     let git: GitReader
+    /// The same, for files that others may have made large.
+    let wide: GitReader
     let target: HistoryCommit
     let targetName: String
     let emptyTree: String
@@ -39,13 +41,35 @@ actor LandedRun {
     private var indexing: Task<Void, any Error>?
     private(set) var couldNotSearchEverything = false
 
+    // What is known about the way of finished work through the history. See LandedPath.swift.
+    var routes: [String: Route?] = [:]
+    var editCache: [String: [String: [Edit]]] = [:]
+    var baseCache: [String: [String]] = [:]
+    var newLineCache: [String: [[UInt8]: [NewLine]]] = [:]
+    /// Which line of the work has taken which new line, so that two never share one.
+    var claims: [String: String] = [:]
+    /// All files that are looked at, to read them in one go.
+    var followed: Set<String> = []
+    /// Lines that were counted for a stretch and are no part of it, by its tip and by file: the work replaced them itself
+    /// before it ended, or the target did not have them yet.
+    var uncounted: [String: [String: LineCount]] = [:]
+    /// The files of which the target had something without a merge that names the work.
+    var heldPaths: Set<String> = []
+    var branches: [(tip: String, name: String)]?
+    var branchBlobs: [String: [String: [Int]]] = [:]
+
     static let maxTextBytes = 2 * 1024 * 1024
     static let maxIndexedBytes = 96 * 1024 * 1024
     static let maxFilesPerSegment = 4000
     static let shownLines = 200
 
     init(git: GitReader, target: HistoryCommit, targetName: String, emptyTree: String, tree: [String: TreeEntry]) {
+        var git = git
+        git.attributeSource = emptyTree
         self.git = git
+        var wide = git
+        wide.largestText = 16
+        self.wide = wide
         self.target = target
         self.targetName = targetName
         self.emptyTree = emptyTree
@@ -210,6 +234,10 @@ actor LandedRun {
         var targetText: [String] = []
         /// The text itself is not new, only its spacing or its place.
         var isOldText = false
+        /// A merge has the old text here to the letter, and so does the target.
+        var isLeftOut = false
+        /// The lines are there, but in the order from before the work.
+        var order: Reordering?
         /// Only a short line was compared, in a file that others changed too.
         var isWeak = false
         /// For changes that are about a file as a whole.
@@ -217,7 +245,14 @@ actor LandedRun {
 
         /// Lines that did not exist before this work.
         var novel: Set<[UInt8]> = []
+        /// Why they are gone, when that is known already.
+        var verdict: Verdict?
 
+        /// With every line that says something, the blank ones between them are meant as well.
+        var block: [ChangeGroup.Line] {
+            let side = isDeletion ? group.removed : group.added
+            return lines.count == side.count(where: \.isSignificant) ? side : lines
+        }
         var keys: [[UInt8]] { lines.map(\.key) }
         /// The lines to look for in history. Something like "return result" is in every commit and proves nothing.
         var tellingKeys: Set<[UInt8]> {
@@ -241,17 +276,15 @@ actor LandedRun {
         var changes = try await rawChanges(base, segment.tip)
         if let paths = segment.paths.map(Set.init) { changes = changes.filter { paths.contains($0.path) } }
         guard changes.count <= Self.maxFilesPerSegment else { throw LandedStop.tooLarge }
+        if segment.canBeFollowed { return try await explain(try await follow(changes, of: segment, base: base), segment: segment) }
 
         var pending: [Pending] = []
         var texts: [RawChange] = []
         var renames: [String: String]?
         for change in changes {
             let entry = targetTree[change.path]
-            func whole(_ kind: LandedChangeKind, targetPath: String? = nil) {
-                pending.append(Pending(
-                    result: ChangeResult(path: change.path, kind: kind, status: .missing, header: Self.wholeFileHeader(kind, change), keys: ["\(kind.rawValue)\0\(change.path)\0\(change.newOID)"]),
-                    lost: [Lost(change: change, targetPath: targetPath ?? (entry == nil ? nil : change.path), wholeFile: kind)]
-                ))
+            func whole(_ kind: LandedChangeKind) {
+                pending.append(Self.whole(kind, change, Lost(change: change, targetPath: entry == nil ? nil : change.path, wholeFile: kind)))
             }
             if change.isDeleted {
                 entry == nil ? pending.append(Self.found(change)) : whole(change.isSubmodule ? .submodule : .deletedFile)
@@ -261,11 +294,18 @@ actor LandedRun {
                 entry?.oid == change.newOID ? pending.append(Self.found(change)) : whole(.submodule)
                 continue
             }
-            if !change.isAdded, change.oldMode != change.newMode, let entry, entry.mode != change.newMode { whole(.mode) }
+            // A file that became a link is told by what it holds.
+            let isOtherKind = !change.isAdded && change.oldMode.prefix(3) != change.newMode.prefix(3)
+            if change.oldMode != change.newMode, !isOtherKind, let entry, entry.mode != change.newMode { whole(.mode) }
             if entry?.oid == change.newOID { pending.append(Self.found(change)); continue }
             if entry == nil {
-                // The same file under another name. An empty file says nothing about names.
-                if targetPathsByOID[change.newOID] != nil, targetTree[targetPathsByOID[change.newOID]![0]]!.size > 0 {
+                // The same file under another name. An empty file says nothing about names, and neither does a copy that was
+                // there before the work.
+                var isElsewhere = false
+                for path in (targetPathsByOID[change.newOID] ?? []).prefix(20) where !isElsewhere && targetTree[path]!.size > 0 {
+                    isElsewhere = try await cachedLine(["rev-parse", "--verify", "-q", "\(base):\(path)"]) != change.newOID
+                }
+                if isElsewhere {
                     let onlyRenamed = change.isRenamed && change.newOID == change.oldOID
                     // A rename that did not happen: the target still has the file under its old name.
                     if onlyRenamed, let old = change.oldPath, targetTree[old]?.oid == change.oldOID { whole(.rename) } else { pending.append(Self.found(change)) }
@@ -275,7 +315,7 @@ actor LandedRun {
             }
             if change.newOID == change.oldOID { continue }
             // A file that became a link, or the other way round, cannot be compared by lines.
-            if !change.isAdded, change.oldMode.prefix(3) != change.newMode.prefix(3) { whole(.binary); continue }
+            if isOtherKind { whole(.binary); continue }
             texts.append(change)
         }
 
@@ -306,13 +346,11 @@ actor LandedRun {
             try git.checkTime()
             let targetPath = targetPaths[change.path]
             guard let patch = patches[change.path] else { continue }
-            if patch.isBinary || (patch.hunks.isEmpty && change.isAdded) {
+            let isSilent = !patch.hunks.contains { $0.lines.contains { $0.kind == .addition && Canonical.isSignificant(Canonical.line($0.text)) } }
+            if patch.isBinary || (change.isAdded && isSilent && (patch.hunks.isEmpty || targetPath == nil)) {
                 let kind: LandedChangeKind = patch.isBinary ? .binary : .newFile
                 if targetPath != nil, !patch.isBinary { pending.append(Self.found(change)); continue }
-                pending.append(Pending(
-                    result: ChangeResult(path: change.path, kind: kind, status: .missing, header: Self.wholeFileHeader(kind, change), keys: ["\(kind.rawValue)\0\(change.path)\0\(change.newOID)"]),
-                    lost: [Lost(change: change, targetPath: targetPath, wholeFile: kind)]
-                ))
+                pending.append(Self.whole(kind, change, Lost(change: change, targetPath: targetPath, wholeFile: kind)))
                 continue
             }
             let texts = FileTexts(
@@ -321,19 +359,45 @@ actor LandedRun {
                 alignment: alignments[change.path] ?? .noFile,
                 targetIsBefore: targetPath.flatMap { targetTree[$0]?.oid } == change.oldOID
             )
+            var orders: [Reordering] = []
+            if let before = texts.before, let tip = texts.tip, let there = texts.target, Reordering.areLikely(in: patch) {
+                orders = Reordering.all(in: patch, from: before, to: tip).filter { $0.isUndone(in: there) }
+            }
             for hunk in patch.hunks {
                 var lost: [Lost] = []
                 for group in ChangeGroup.split(hunk) {
-                    guard var item = Self.compare(group, texts) else { continue }
-                    item.change = change
-                    item.targetPath = targetPath
-                    if !item.isDeletion, let hit = try await findElsewhere(item.keys, since: base, except: targetPath) {
-                        item.lines.removeAll { hit.found.contains($0.key) || Canonical.isGeneric($0.key) }
-                        item.novel.subtract(hit.found)
-                        item.foundIn = hit.path
-                        item.mostWasFound = true
+                    let back = orders.filter { $0.covers(group) }
+                    for order in back {
+                        let lines = group.added.filter { line in order.lines.contains { $0.number == line.number } }
+                        if !lines.isEmpty { lost.append(Lost(change: change, targetPath: targetPath, group: group, lines: lines, order: order)) }
                     }
-                    if !item.lines.isEmpty { lost.append(item) }
+                    if targetPath == change.path, try await isLeftOut(group, of: change.path, segment: segment, now: texts.alignment) {
+                        let isDeletion = group.added.isEmpty
+                        lost.append(Lost(
+                            change: change, targetPath: targetPath, group: group, lines: isDeletion ? group.removed : group.added, isDeletion: isDeletion,
+                            isLeftOut: true
+                        ))
+                        continue
+                    }
+                    for var item in Self.compare(group, texts) {
+                        item.change = change
+                        item.targetPath = targetPath
+                        item.lines.removeAll { line in back.contains { $0.lines.contains { $0.key == line.key } } }
+                        if item.lines.isEmpty { continue }
+                        if !item.isDeletion, item.verdict == nil, let hit = try await findElsewhere(item.keys, since: base, except: targetPath) {
+                            // Short lines only count together with a neighbour that moved as well.
+                            let all = group.added.filter(\.isSignificant)
+                            item.lines.removeAll { line in
+                                if hit.found.contains(line.key) { return true }
+                                guard !Canonical.isDistinctive(line.key), let place = all.firstIndex(where: { $0.number == line.number }) else { return false }
+                                return [place - 1, place + 1].contains { all.indices.contains($0) && hit.found.contains(all[$0].key) }
+                            }
+                            item.novel.subtract(hit.found)
+                            item.foundIn = hit.path
+                            item.mostWasFound = true
+                        }
+                        if !item.lines.isEmpty { lost.append(item) }
+                    }
                 }
                 pending.append(Self.pending(change, hunk, lost))
             }
@@ -341,14 +405,26 @@ actor LandedRun {
         return try await explain(pending, segment: segment)
     }
 
-    private static func found(_ change: RawChange) -> Pending {
+    /// Whether a merge left out a change to blank lines or lone brackets. Without a merge nobody can tell that from
+    /// what a formatter does, and a formatter does not write the exact old text either.
+    func isLeftOut(_ group: ChangeGroup, of path: String, segment: Segment, now: Alignment) async throws -> Bool {
+        guard group.isSilent, now.isUntouched(by: group), case .merged(let merge) = segment.relation, merge.isMerge else { return false }
+        return Alignment(try await hunks(from: segment.tip, to: merge.oid, path: path)).isUntouched(by: group)
+    }
+
+    static func found(_ change: RawChange) -> Pending {
         Pending(result: ChangeResult(path: change.path, kind: .text, status: .landed), lost: [])
+    }
+
+    static func whole(_ kind: LandedChangeKind, _ change: RawChange, _ lost: Lost) -> Pending {
+        let keys: Set<String> = ["\(kind.rawValue)\0\(change.path)\0\(change.newOID)"]
+        return Pending(result: ChangeResult(path: change.path, kind: kind, status: .missing, header: wholeFileHeader(kind, change), keys: keys), lost: [lost])
     }
 
     private static func wholeFileHeader(_ kind: LandedChangeKind, _ change: RawChange) -> String {
         switch kind {
         case .rename: return "renamed from \(change.oldPath ?? "?")"
-        case .mode: return "permissions \(change.oldMode.suffix(3)) to \(change.newMode.suffix(3))"
+        case .mode: return "permissions \(change.isAdded ? "" : "\(change.oldMode.suffix(3)) to ")\(change.newMode.suffix(3))"
         case .deletedFile: return "file deleted"
         case .binary: return change.isAdded ? "new binary or very large file" : "binary or very large file changed"
         case .submodule: return change.isDeleted ? "submodule removed" : "submodule at \(change.newOID.prefix(8))"
@@ -361,9 +437,9 @@ actor LandedRun {
         var result = ChangeResult(
             path: change.path, kind: change.isAdded ? .newFile : (onlyRemoves ? .deletedLines : .text), status: lost.isEmpty ? .landed : .missing
         )
-        guard !lost.isEmpty else { return Pending(result: result, lost: []) }
-        let added = Set(lost.filter { !$0.isDeletion }.flatMap { $0.lines.map(\.number) })
-        let removed = Set(lost.filter(\.isDeletion).flatMap { $0.lines.map(\.number) })
+        guard !lost.isEmpty else { return Pending(result: result, lost: [], hunk: hunk) }
+        let added = Set(lost.filter { !$0.isDeletion }.flatMap { $0.block.map(\.number) })
+        let removed = Set(lost.filter(\.isDeletion).flatMap { $0.block.map(\.number) })
         var lines = hunk.lines.compactMap { line -> LandedLine? in
             switch line.kind {
             case .noNewline: return nil
@@ -372,7 +448,11 @@ actor LandedRun {
             case .deletion: return LandedLine(kind: .removed, text: line.text, isMissing: removed.contains(line.oldLineNumber ?? -1))
             }
         }
-        result.count = lines.count(where: \.isMissing)
+        // The old line that stands in the place of a new one is part of the same loss.
+        result.count = Dictionary(grouping: lost, by: \.group.position).values.reduce(0) { sum, parts in
+            let new = parts.filter { !$0.isDeletion }
+            return sum + (new.isEmpty ? parts : new).reduce(0) { $0 + $1.block.count }
+        }
         if lines.count > shownLines {
             // Keep the part that matters in view.
             let first = max(0, (lines.firstIndex(where: \.isMissing) ?? 0) - 3)
@@ -385,7 +465,7 @@ actor LandedRun {
         return Pending(result: result, lost: lost, hunk: hunk)
     }
 
-    private func patches(base: String, tip: String, for changes: [RawChange]) async throws -> [String: DiffFile] {
+    func patches(base: String, tip: String, for changes: [RawChange]) async throws -> [String: DiffFile] {
         guard !changes.isEmpty else { return [:] }
         let paths = changes.flatMap { [$0.path] + ($0.oldPath.map { [$0] } ?? []) }
         let files = try await git.diff(base, tip, options: ["-U3", "-M"], paths: paths)
@@ -396,14 +476,16 @@ actor LandedRun {
         var result: [String: Alignment] = [:]
         let samePlace = changes.filter { targetPaths[$0.path] == $0.path && targetTree[$0.path]?.mode.prefix(3) == $0.newMode.prefix(3) }.map(\.path)
         if !samePlace.isEmpty {
-            for file in try await git.diff(tip, target.oid, options: ["-U0", "--no-renames"], paths: samePlace) { result[file.path] = Alignment(file) }
+            for file in try await wide.diff(tip, target.oid, options: ["-U0", "--no-renames"], paths: samePlace) {
+                result[file.path] = file.isBinary ? .noFile : Alignment(file.hunks)
+            }
             // No difference at all means that everything lines up.
-            for path in samePlace where result[path] == nil { result[path] = Alignment(nil) }
+            for path in samePlace where result[path] == nil { result[path] = Alignment([]) }
         }
         for change in changes {
             guard let moved = targetPaths[change.path], moved != change.path, let oid = targetTree[moved]?.oid else { continue }
             let output = try await git.data(["diff", "-U0"] + GitReader.diffFormat + [change.newOID, oid])
-            result[change.path] = Alignment(DiffParser.parseUnifiedDiff(output, layer: .working, worktreeID: "", approvals: []).first)
+            result[change.path] = Alignment(DiffParser.parseUnifiedDiff(output, layer: .working, worktreeID: "", approvals: []).first?.hunks ?? [])
         }
         return result
     }
@@ -416,50 +498,72 @@ actor LandedRun {
         var targetIsBefore: Bool
     }
 
-    /// Compares one block of a change with the target's version of the file. Nil means it is there.
-    private static func compare(_ group: ChangeGroup, _ texts: FileTexts) -> Lost? {
+    /// Compares one block of a change with the target's version of the file, and returns what is not there. Without a common
+    /// history only the text itself can tell. So a line has to stand there as a whole, or its neighbours have to hold the rest.
+    private static func compare(_ group: ChangeGroup, _ texts: FileTexts) -> [Lost] {
         let nothing = RawChange(path: "", oldMode: "", newMode: "", oldOID: "", newOID: "")
-        var lost = Lost(change: nothing, group: group)
+        var result: [Lost] = []
         func before(_ key: [UInt8]) -> Int { texts.before?.countWrapped(key) ?? 0 }
         func tip(_ key: [UInt8]) -> Int { texts.tip?.countWrapped(key) ?? 1 }
         func now(_ key: [UInt8]) -> Int { texts.target?.countWrapped(key) ?? 0 }
 
-        let added = group.added.filter(\.isSignificant)
-        guard !added.isEmpty else {
-            // Lines were only taken out. The work arrived when the target has fewer of them, too.
-            let gone = group.removed.filter { $0.isSignificant && tip($0.key) < before($0.key) }
-            guard !gone.isEmpty, texts.target != nil else { return nil }
-            let stillThere = gone.filter { now($0.key) > tip($0.key) }
-            guard !stillThere.isEmpty, stillThere.count * 2 >= gone.count else { return nil }
-            lost.lines = stillThere
-            lost.isDeletion = true
-            lost.isWeak = !texts.targetIsBefore && !stillThere.contains { Canonical.isDistinctive($0.key) }
-            return lost
+        let added = group.added.filter(\.isSignificant), words = Set(added.map(\.key))
+        // The work arrived when the target has fewer of the old lines, too.
+        let gone = group.removed.filter { $0.isSignificant && !words.contains($0.key) && tip($0.key) < before($0.key) }
+        if !gone.isEmpty, texts.target != nil {
+            var stillThere = gone.filter { now($0.key) > tip($0.key) }
+            if added.isEmpty {
+                if stillThere.count * 2 < gone.count { stillThere = [] }
+            } else {
+                // Next to the new lines they stand where they stood before.
+                let around = Set(texts.alignment.newText(from: group.position, to: group.position + group.added.count).map { Canonical.line($0) })
+                stillThere.removeAll { !around.contains($0.key) }
+            }
+            if !stillThere.isEmpty {
+                var lost = Lost(change: nothing, group: group, lines: stillThere, isDeletion: true)
+                lost.isWeak = !texts.targetIsBefore && !stillThere.contains { Canonical.isDistinctive($0.key) }
+                result.append(lost)
+            }
         }
 
         var open = added.filter(texts.alignment.isLost)
-        guard !open.isEmpty else { return nil }
+        guard !open.isEmpty else { return result }
+        var lost = Lost(change: nothing, group: group)
         lost.targetText = texts.alignment.targetText(at: open)
-
-        if let target = texts.target {
-            // The same text with other spacing or line breaks, or further up or down. It has to be there
-            // at least as often as in the work, and it must not have been there before.
-            func arrived(_ needle: [UInt8], _ count: (CanonicalFile) -> Int) -> Bool {
-                let inTip = texts.tip.map(count) ?? 1
-                return inTip > (texts.before.map(count) ?? 0) && count(target) >= inTip
-            }
-            open = withoutRewrapped(open, of: group.added) { joined in arrived(joined) { $0.occurrences(of: joined) } }
-            open.removeAll { line in arrived(line.key) { $0.countWrapped(line.key) } }
-            // Lines such as "return" only count together with their neighbours.
-            if open.count < added.count, open.allSatisfy({ Canonical.isGeneric($0.key) }) { return nil }
+        var altered: [ChangeGroup.Line] = []
+        open.removeAll { line in
+            guard let isSame = isThere(line, texts) else { return false }
+            if !isSame { altered.append(line) }
+            return true
         }
-        guard !open.isEmpty else { return nil }
+        if !altered.isEmpty {
+            let verdict = Verdict(status: .changedLater, reason: "These lines are there with other punctuation.")
+            result.append(Lost(change: nothing, group: group, lines: altered, verdict: verdict))
+        }
+        guard !open.isEmpty else { return result }
         lost.lines = open
         lost.novel = Set(open.map(\.key).filter { before($0) == 0 })
         let allNovel = Set(added.map(\.key).filter { before($0) == 0 })
         lost.mostWasFound = !allNovel.isEmpty && (allNovel.count - lost.novel.count) * 2 >= allNovel.count
         lost.isOldText = open.allSatisfy { tip($0.key) <= before($0.key) }
-        return lost
+        return result + [lost]
+    }
+
+    /// The same text with other spacing or line breaks, or further up or down. It has to be there at least as often as in
+    /// the work, and it must not have been there before. False means that only its punctuation is another one.
+    private static func isThere(_ line: ChangeGroup.Line, _ texts: FileTexts) -> Bool? {
+        guard let tip = texts.tip, let target = texts.target, let index = tip.index(of: line.number) else { return nil }
+        let letters = Canonical.letters(line.text.utf8)
+        var result: Bool?
+        for match in tip.same(index...index, in: target) {
+            let text = tip.text(match.own), count = tip.places(of: text).count
+            guard count > (texts.before?.places(of: text).count ?? 0), target.places(of: text).count >= count else { continue }
+            let isWrapped = match.own.count > 1 || match.other.count > 1
+            guard isWrapped || isImport(line.text) || isSamePlace(tip, index, target, match.other.lowerBound) else { continue }
+            if target.hasLetters(letters, in: match.other, isWrapped: isWrapped) { return true }
+            result = false
+        }
+        return result
     }
 
     /// Leaves out lines whose text is there with other line breaks.
