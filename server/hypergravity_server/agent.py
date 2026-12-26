@@ -1639,7 +1639,10 @@ class AgentRunner:
     def get_runtime_detail(self, session_id: str) -> str | None:
         is_active, _ = self.get_runtime_status(session_id)
         rt = self._runtimes.get(session_id)
-        return (rt.active_detail or None) if is_active and rt is not None else None
+        if not is_active or rt is None or not rt.active_detail:
+            return None
+        # New secrets can become known while the same status is on screen.
+        return self.nets.out_of(session_id, rt.active_detail)
 
     def get_runtime_started_at(self, session_id: str) -> str | None:
         is_active, _ = self.get_runtime_status(session_id)
@@ -1663,7 +1666,10 @@ class AgentRunner:
         if rt is None:
             return []
         return [
-            item.model_copy(update={"pins": list(rt.steer_pins.get(item.id, []))})
+            item.model_copy(update={
+                "pins": self._scrub_session_pins(session_id, rt.steer_pins.get(item.id, [])),
+                "attachments": self._scrub_session_attachments(session_id, item.attachments),
+            })
             for item in rt.steer_queue
         ]
 
@@ -1676,7 +1682,7 @@ class AgentRunner:
     ) -> None:
         rt = self._rt(session_id)
         rt.active_state = state
-        rt.active_detail = detail
+        rt.active_detail = self.nets.out_of(session_id, detail)
         if state == "idle":
             rt.active_started_at = None
         elif rt.active_started_at is None:
