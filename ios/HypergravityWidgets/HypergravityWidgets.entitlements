@@ -6,5 +6,9 @@
 	<array>
 		<string>group.net.oovra.hypergravity</string>
 	</array>
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)net.oovra.hypergravity.shared</string>
+	</array>
 </dict>
 </plist>

@@ -146,6 +146,7 @@ final class WindowModel {
 
     var showsSidebar = true
     var isSearching = false
+    var isImporting = false
     var ask: Ask?
     var new = NewSession() {
         didSet {
@@ -203,6 +204,7 @@ final class WindowModel {
 
     func show(_ id: String) {
         isSearching = false
+        isImporting = false
         guard !isSingle else { return }
         if sessionID != id {
             openApproval = nil
@@ -226,6 +228,7 @@ final class WindowModel {
 
     func show(_ id: String, messageID: String?) {
         isSearching = false
+        isImporting = false
         if isSingle {
             if sessionID == id { setTargetMessage(messageID) }
             return
@@ -256,6 +259,7 @@ final class WindowModel {
 
     func showProject(_ path: String) {
         isSearching = false
+        isImporting = false
         guard !isSingle else { return }
         let normalized = Self.normalizedProjectPath(path)
         if projectPath != normalized {
@@ -270,6 +274,7 @@ final class WindowModel {
 
     func startNew(folder: String? = nil, mode: AgentMode = .agent) {
         isSearching = false
+        isImporting = false
         guard !isSingle else { return }
         if let folder { new.folder = folder }
         if new.text.isEmpty, new.pictures.isEmpty { new.mode = mode }
@@ -284,6 +289,7 @@ final class WindowModel {
 
     func showMac(_ page: MacPage = .overview) {
         isSearching = false
+        isImporting = false
         guard !isSingle else { return }
         whyLine = nil
         messageTarget = nil
@@ -292,6 +298,28 @@ final class WindowModel {
         targetMessageID = nil
         macPage = page
         place = .mac
+    }
+
+    func openImports() {
+        guard !isSingle else { return }
+        isSearching = false
+        isImporting = true
+    }
+
+    /// Opens StartView prefilled with a cached redacted summary when an original file was removed.
+    func startImportSummaryDraft(for item: ImportedConversation) {
+        guard !isSingle else { return }
+        isSearching = false
+        isImporting = false
+        if !item.project.isEmpty { new.folder = item.project }
+        new.text = ImportSheetModel.summaryDraft(for: item)
+        whyLine = nil
+        messageTarget = nil
+        openApproval = nil
+        projectSide = nil
+        targetMessageID = nil
+        place = .start
+        focus()
     }
 
     func focus() { focusRequest += 1 }

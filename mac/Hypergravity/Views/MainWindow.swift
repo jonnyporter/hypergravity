@@ -66,9 +66,17 @@ struct MainWindow: View {
             }
         }
         .sheet(item: $window.ask) { AskView(ask: $0) }
+        .background {
+            Color.clear
+                .sheet(isPresented: $window.isImporting) {
+                    ImportView()
+                        .environment(app)
+                        .environment(window)
+                }
+        }
         .onDrop(of: [.fileURL], isTargeted: nil) { drop($0) }
         .onExitCommand {
-            guard !window.isSearching, window.finding == nil, window.ask == nil,
+            guard !window.isSearching, !window.isImporting, window.finding == nil, window.ask == nil,
                   let path = window.projectPath,
                   let side = window.projectSide,
                   let work = app.projectWork(for: path) else {

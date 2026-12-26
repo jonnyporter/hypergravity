@@ -10,6 +10,7 @@ struct StartView: View {
     @State private var starters: [FolderStarter] = FirstStartState.fallbackStarters(for: "").starters
     @State private var isLoadingStarters = false
     @State private var hasChosenMode = false
+    @State private var importEntry = ImportEntryModel()
 
     var body: some View {
         @Bindable var window = window
@@ -50,6 +51,9 @@ struct StartView: View {
                         }
                         if !starters.isEmpty {
                             startersSection
+                        }
+                        if importEntry.showsLink {
+                            importLinkSection
                         }
                     }
                     .frame(maxWidth: 720, alignment: .leading)
@@ -99,6 +103,19 @@ struct StartView: View {
         }
         .task(id: "\(selectedFolder ?? "")|\(app.isConnected)") {
             await loadStarters(for: selectedFolder)
+        }
+        .task(id: "\(app.isConnected)|\(app.isOldHelper)|\(app.connectionGeneration)|\(window.isImporting)") {
+            guard app.isConnected, !app.isOldHelper else {
+                importEntry.reset()
+                return
+            }
+            guard !window.isImporting else { return }
+            await importEntry.probe(
+                helper: app.client,
+                isConnected: app.isConnected,
+                isOldHelper: app.isOldHelper,
+                connectionGeneration: app.connectionGeneration
+            )
         }
         .onChange(of: window.makeQueuedDraft(fallbackFolder: selectedFolder)) { _, _ in
             window.disarmQueuedStartIfNeeded(fallbackFolder: selectedFolder)
@@ -513,6 +530,28 @@ struct StartView: View {
             Rule()
         }
         .opacity(isLoadingStarters ? 0.5 : 1)
+    }
+
+    private var importLinkSection: some View {
+        Button {
+            window.openImports()
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(Copy.MovingIn.importLink)
+                if let count = importEntry.countText {
+                    Text(verbatim: count)
+                        .type(.macMonoSmall)
+                        .foregroundStyle(HG.dim)
+                }
+            }
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(.macQuiet(HG.muted, .macRow, height: 34))
+        .overlay(alignment: .top) {
+            if starters.isEmpty { Rule() }
+        }
+        .overlay(alignment: .bottom) { Rule() }
     }
 
     // MARK: - Footer and MessageBox
