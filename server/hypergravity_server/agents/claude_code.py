@@ -97,13 +97,22 @@ class ClaudeCode:
 
     def _arguments(self, session: SessionSummary, found: Iterable[str] = ()) -> list[str]:
         mode, policy = session.agent_mode, session.sandbox_policy
-        # With the key it could approve its own steps.
-        key = str(get_config_path().resolve())
+        # With the key or external MCP files it could approve steps or call external tools.
+        config_path = get_config_path()
+        key = str(config_path.resolve())
+        config_dir = config_path.parent.resolve()
+        mcp_token = str((config_dir / "mcp-token").resolve())
+        mcp_json = str((config_dir / "mcp.json").resolve())
+        deny_paths = list(dict.fromkeys((key, mcp_token, mcp_json)))
         settings: dict[str, Any] = {
             "showThinkingSummaries": True,
             "permissions": {
                 "allow": [f"mcp__{SERVER_NAME}__{KEY_TOOL_NAME}"],
-                "deny": [f"Read(/{key})", f"Edit(/{key})"],
+                "deny": [
+                    rule
+                    for path in deny_paths
+                    for rule in (f"Read(/{path})", f"Edit(/{path})")
+                ],
             },
         }
         if mode == "auto" and policy == "workspace":
@@ -111,7 +120,7 @@ class ClaudeCode:
             settings["sandbox"] = {
                 "enabled": True,
                 "autoAllowBashIfSandboxed": True,
-                "filesystem": {"denyRead": [key]},
+                "filesystem": {"denyRead": deny_paths},
             }
         # Changes of files come here in every mode, and `may` settles them.
         permission = "plan" if mode == "plan" else "default"

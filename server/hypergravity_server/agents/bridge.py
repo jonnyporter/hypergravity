@@ -8,6 +8,7 @@ while a session works.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import secrets
 from collections.abc import Awaitable, Callable
@@ -17,10 +18,19 @@ SERVER_NAME = "hypergravity"
 TOOL_NAME = "ask_person"
 KEY_TOOL_NAME = "ask_for_key"
 _LARGEST_BODY = 64 * 1024 * 1024
+_READ_TIMEOUT = 15.0
 _LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
+_REQUEST_TOKEN_VERSION: contextvars.ContextVar[int | None] = contextvars.ContextVar(
+    "mcp_token_version", default=None
+)
+
+
+def request_token_version() -> int | None:
+    return _REQUEST_TOKEN_VERSION.get()
 
 Answerer = Callable[[str, dict[str, Any], str], Awaitable[dict[str, Any]]]
 KeyAsker = Callable[[str, str], Awaitable[str]]
+CallerCheck = Callable[[str, int], Awaitable[str | None]]
 
 
 class PermissionBridge:
@@ -29,20 +39,73 @@ class PermissionBridge:
         answer: Answerer | None = None,
         *,
         ask_for_key: KeyAsker | None = None,
+        authorization: str | None = None,
+        check_caller: CallerCheck | None = None,
+        server_name: str = SERVER_NAME,
+        error_message: str = "Could not ask the person.",
+        read_timeout: float | None = None,
     ) -> None:
         self._answer = answer
         self._ask_for_key = ask_for_key
-        self._authorization = f"Bearer {secrets.token_urlsafe(32)}"
+        self._check_caller = check_caller
+        self._server_name = server_name
+        self._error_message = error_message
+        self._read_timeout = read_timeout
+        self._fixed_authorization = authorization is not None
+        self._authorization = (
+            f"Bearer {authorization}"
+            if authorization is not None
+            else f"Bearer {secrets.token_urlsafe(32)}"
+        )
+        self._token_version = 0
         self._server: asyncio.Server | None = None
         self._open: set[asyncio.Task[None]] = set()
+        self._authenticated: set[asyncio.Task[None]] = set()
+        self._task_versions: dict[asyncio.Task[None], int] = {}
+
+    @property
+    def token_version(self) -> int:
+        return self._token_version
+
+    def set_token(self, token: str) -> None:
+        self._authorization = f"Bearer {token}"
+        self._fixed_authorization = True
+        self._token_version += 1
+
+    def set_caller_check(self, check_caller: CallerCheck | None) -> None:
+        self._check_caller = check_caller
+
+    async def cancel_stale(self) -> None:
+        """Cancel active handlers authenticated under a revoked token without closing the socket."""
+        current = self._token_version
+        stale = [
+            task
+            for task in list(self._open)
+            if (ver := self._task_versions.get(task)) is not None and ver != current
+        ]
+        for task in stale:
+            task.cancel()
+        if stale:
+            await asyncio.gather(*stale, return_exceptions=True)
 
     async def start(self) -> None:
-        self._authorization = f"Bearer {secrets.token_urlsafe(32)}"
+        if not self._fixed_authorization:
+            self._authorization = f"Bearer {secrets.token_urlsafe(32)}"
         self._server = await asyncio.start_server(self._accept, "127.0.0.1", 0)
 
     @property
     def is_running(self) -> bool:
         return self._server is not None
+
+    @property
+    def port(self) -> int | None:
+        if self._server is None or not self._server.sockets:
+            return None
+        return int(self._server.sockets[0].getsockname()[1])
+
+    @property
+    def connected_clients(self) -> int:
+        return len(self._authenticated)
 
     @property
     def url(self) -> str:
@@ -77,6 +140,8 @@ class PermissionBridge:
         self._open.add(task)
         try:
             await self._serve(reader, writer)
+        except TimeoutError:
+            writer.transport.abort()
         except (asyncio.IncompleteReadError, ConnectionError, ValueError):
             pass
         except asyncio.CancelledError:
@@ -84,10 +149,14 @@ class PermissionBridge:
             raise
         finally:
             self._open.discard(task)
+            self._authenticated.discard(task)
+            self._task_versions.pop(task, None)
             writer.close()
 
     async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        head = (await reader.readuntil(b"\r\n\r\n")).decode("latin-1")
+        timeout = _READ_TIMEOUT if self._read_timeout is None else self._read_timeout
+        async with asyncio.timeout(timeout):
+            head = (await reader.readuntil(b"\r\n\r\n")).decode("latin-1")
         first, *lines = head.split("\r\n")
         method, path, _ = first.split(" ", 2)
         headers = {
@@ -95,8 +164,16 @@ class PermissionBridge:
             for name, _, value in (line.partition(":") for line in lines if line)
         }
 
-        async def finish(status: str) -> None:
-            writer.write(f"HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".encode())
+        async def finish(status: str, detail: str | None = None) -> None:
+            if detail is None:
+                writer.write(f"HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".encode())
+            else:
+                payload = json.dumps({"detail": detail}).encode("utf-8")
+                writer.write(
+                    f"HTTP/1.1 {status}\r\nContent-Type: application/json\r\n"
+                    f"Content-Length: {len(payload)}\r\nConnection: close\r\n\r\n".encode()
+                    + payload
+                )
             await writer.drain()
 
         if path != "/mcp":
@@ -109,10 +186,28 @@ class PermissionBridge:
             return await finish("405 Method Not Allowed")
         if not secrets.compare_digest(headers.get("authorization", "").encode(), self._authorization.encode()):
             return await finish("401 Unauthorized")
-        body = await _read_body(reader, headers)
+        token_version = self._token_version
+        current_task = asyncio.current_task()
+        if current_task is not None:
+            self._task_versions[current_task] = token_version
+        if self._check_caller is not None:
+            peer = writer.get_extra_info("peername")
+            peer_host, peer_port = (
+                (str(peer[0]), int(peer[1])) if isinstance(peer, tuple) and len(peer) >= 2 else ("", 0)
+            )
+            if problem := await self._check_caller(peer_host, peer_port):
+                return await finish("403 Forbidden", problem)
+        if self._token_version != token_version:
+            return await finish("401 Unauthorized")
+        async with asyncio.timeout(timeout):
+            body = await _read_body(reader, headers)
         if body is None:
             return await finish("413 Content Too Large")
+        if self._token_version != token_version:
+            return await finish("401 Unauthorized")
         message = json.loads(body)
+        if current_task is not None:
+            self._authenticated.add(current_task)
         if not isinstance(message, dict) or "id" not in message:
             return await finish("202 Accepted")
 
@@ -121,14 +216,22 @@ class PermissionBridge:
             b"Cache-Control: no-cache\r\nConnection: close\r\n\r\n"
         )
         await writer.drain()
-        work = asyncio.create_task(self._reply(message))
+        ctx_token = _REQUEST_TOKEN_VERSION.set(token_version)
+        try:
+            work = asyncio.create_task(self._reply(message))
+        finally:
+            _REQUEST_TOKEN_VERSION.reset(ctx_token)
         try:
             # A person may need an hour. A sign of life keeps the connection from being given up.
             while not (await asyncio.wait({work}, timeout=10))[0]:
+                if self._token_version != token_version:
+                    return
                 writer.write(b": waiting\n\n")
                 await writer.drain()
+            if self._token_version != token_version:
+                return
             if work.exception():
-                result: dict[str, Any] = {"error": {"code": -32603, "message": "Could not ask the person."}}
+                result: dict[str, Any] = {"error": {"code": -32603, "message": self._error_message}}
             else:
                 result = work.result()
             data = json.dumps({"jsonrpc": "2.0", "id": message["id"], **result})
@@ -195,7 +298,7 @@ class PermissionBridge:
                 "result": {
                     "protocolVersion": params.get("protocolVersion") or "2025-06-18",
                     "capabilities": {"tools": {}},
-                    "serverInfo": {"name": SERVER_NAME, "version": "1"},
+                    "serverInfo": {"name": self._server_name, "version": "1"},
                 }
             }
         if method == "ping":

@@ -283,8 +283,10 @@ def register_overview_routes(
                     siblings.append(member)
                 if siblings:
                     same_in_project[entry["id"]] = siblings
+        external_requests = await database.list_pending_external_mcp_requests()
         return {
             "approvals": [a.model_dump() for a in approvals],
             "questions": [q.model_dump() for q in questions],
             "same_in_project": same_in_project,
+            "external_requests": external_requests,
         }

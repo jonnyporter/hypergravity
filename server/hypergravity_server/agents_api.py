@@ -13,7 +13,7 @@ import uuid
 from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path as FilePath
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
 import httpx
@@ -28,9 +28,14 @@ from .agents.checks import EndpointProtocol, check
 from .agents.endpoint_url import EndpointURLError, endpoint_api_url, validate_endpoint_url
 from .agents.keychain import KeychainError, KeychainStore
 from .agents.programs import Place, create_account_dir, path_marks, search_path, surroundings
+from .agents.external_mcp import ExternalMcpError, ExternalMcpServer
 from .agents.setup import Where
 from .db import Database
+from .git_run import GitProblem
+from .lifecycle import STARTED_BY_APP
+from .local_api import require_this_mac
 from .models import AGENT_ID_PATTERN, is_valid_agent_id
+from .work_steps import StepRefused
 
 AgentId = Annotated[str, Path(pattern=AGENT_ID_PATTERN)]
 Guard = Callable[..., Any]
@@ -239,6 +244,15 @@ async def _has_running_session(agent_id: str, runner: Any, db: Database) -> bool
     return any(session.agent_id == agent_id and runner.is_running(session.id) for session in sessions)
 
 
+class McpUpdateRequest(BaseModel):
+    enabled: bool
+
+
+class ResolveMcpRequest(BaseModel):
+    decision: Literal["approve", "reject"] | None = None
+    answer: str | None = Field(default=None, max_length=20_000)
+
+
 async def _checked_agent_id(id: str, catalog: AgentCatalog) -> str:
     if not is_valid_agent_id(id) or not await catalog.knows(id):
         raise HTTPException(status_code=422, detail="Invalid agent ID.")
@@ -252,6 +266,7 @@ def register_agent_routes(
     only_here = [Depends(require_auth), Depends(require_this_mac)]
     only_here_no_store = [*only_here, Depends(_no_store)]
     mutation_lock = asyncio.Lock()
+    mac_guards = [Depends(require_auth), Depends(require_this_mac)]
 
     @app.get("/api/agents", dependencies=guards)
     async def list_agents(
@@ -749,6 +764,52 @@ def register_agent_routes(
             content={"ok": True, "models": models, "detail": None},
             headers=_NO_STORE,
         )
+
+    @app.get("/api/agents/mcp", dependencies=guards)
+    async def get_mcp(request: Request) -> dict[str, Any]:
+        mcp: ExternalMcpServer = request.app.state.work.external_mcp
+        return mcp.status()
+
+    @app.patch("/api/agents/mcp", dependencies=mac_guards)
+    async def update_mcp(
+        body: McpUpdateRequest, request: Request, response: Response
+    ) -> dict[str, Any]:
+        response.headers["Cache-Control"] = "no-store"
+        mcp: ExternalMcpServer = request.app.state.work.external_mcp
+        mcp.set_started_by_app(getattr(request.app.state, "started_by", None) == STARTED_BY_APP)
+        return await mcp.set_enabled(body.enabled)
+
+    @app.post("/api/agents/mcp/rotate", dependencies=mac_guards)
+    async def rotate_mcp(request: Request, response: Response) -> dict[str, bool]:
+        response.headers["Cache-Control"] = "no-store"
+        mcp: ExternalMcpServer = request.app.state.work.external_mcp
+        mcp.set_started_by_app(getattr(request.app.state, "started_by", None) == STARTED_BY_APP)
+        await mcp.rotate_token()
+        return {"rotated": True}
+
+    @app.post("/api/agents/mcp/requests/{id}", dependencies=guards)
+    async def resolve_mcp_request(
+        id: Annotated[str, Path(min_length=1, max_length=100)],
+        body: ResolveMcpRequest,
+        request: Request,
+    ) -> dict[str, Any]:
+        mcp: ExternalMcpServer = request.app.state.work.external_mcp
+
+        async def start_land(session_id: str, message: str | None) -> None:
+            try:
+                await request.app.state.steps.land_external(session_id, message)
+            except StepRefused as exc:
+                raise GitProblem(str(exc)) from exc
+
+        try:
+            return await mcp.resolve_request(
+                id,
+                decision=body.decision,
+                answer=body.answer,
+                start_land=start_land,
+            )
+        except ExternalMcpError as exc:
+            raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
 
     @app.post("/api/agents/{id}/sign-in", dependencies=guards, response_model=AgentInfo)
     async def sign_in(id: AgentId, body: SignInRequest, request: Request) -> Any:

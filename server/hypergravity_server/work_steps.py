@@ -84,6 +84,21 @@ class WorkSteps:
     def lock_for(self, session_id: str) -> asyncio.Lock:
         return self._locks.setdefault(session_id, asyncio.Lock())
 
+    async def land_external(self, session_id: str, message: str | None) -> None:
+        """Starts a landing approved via external MCP under the session's lock."""
+        async with self.lock_for(session_id):
+            if self._keeper.is_paused(session_id):
+                raise StepRefused(words.NOT_OFFERED)
+            session = await self._agent.db.get_session(session_id)
+            if session is None:
+                raise StepRefused(words.NOT_OFFERED)
+            if problem := await self._keeper.external_bring_in_problem(session):
+                raise StepRefused(problem)
+            try:
+                await self._keeper.lander.start(session, message)
+            except git_work.GitProblem as exc:
+                raise StepRefused(str(exc)) from exc
+
     async def do(self, session: SessionSummary, wanted: StepRequest) -> None:
         also: tuple[str, str, str, str, list[str]] | None = None
         async with self.lock_for(session.id):

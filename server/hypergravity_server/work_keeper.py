@@ -23,13 +23,14 @@ from urllib.parse import urlparse
 
 from . import words
 from .agents.catalog import AGENT_NAMES
+from .agents.external_mcp import ExternalMcpServer
 from .engine import Engine, EngineProblem
 from .files.hiding import without_secrets
 from .git_merge import with_marks
-from .git_work import current_branch, project_of, takes_pull_requests, tip_of
+from .git_work import _main_branch, current_branch, project_of, takes_pull_requests, tip_of
 from .hyg.words import given
 from .models import ApprovalRequest, Asked, LastRun, LeftOut, SessionSummary, ToolCallItem, Work, WorkAsks, WorkLanding
-from .projects import AllowedTool, Project, Projects
+from .projects import AllowedTool, ChosenCheck, Project, Projects
 from .work import (
     GOES_TO_ITS_END,
     MAX_TAINT_SOURCES,
@@ -178,6 +179,7 @@ class WorkKeeper:
         self.lander = WorkLander(agent, projects, self)
         self.projects = WorkProjects(agent, engine, projects, self)
         self.requests = WorkRequests(agent, self)
+        self.external_mcp = ExternalMcpServer(agent, engine, self)
         # Files that a person changes by hand. They come by themselves when they are there.
         self.files: Files | None = None
         self.notifications: Notifications | None = None
@@ -462,6 +464,45 @@ class WorkKeeper:
             session_id, project, key, include_tainted_source=True
         ):
             self.tell(other_id)
+
+    def chosen_checks(self, project: str) -> list[ChosenCheck]:
+        """Checks explicitly chosen by a person for `project`."""
+        return list(self._chosen.of(project).checks)
+
+    async def external_bring_in_problem(self, session: SessionSummary) -> str | None:
+        """Why an external `bring_in` request may not land this session now, or `None`."""
+        if self.is_paused(session.id):
+            return words.NOT_OFFERED
+        record = self._records.get(session.id)
+        if record is None:
+            return words.NOT_OFFERED
+        if self._agent.is_running(session.id):
+            return words.STOP_BEFORE_MERGE
+        live = self.live(session.id)
+        if live.checking is not None:
+            return words.CHECKS_ARE_RUNNING
+        if live.landing is not None or self.lander._entry(session.id) is not None:
+            return words.NOT_OFFERED
+        project = record.project or self.project_of(session)
+        if self.checkpoints.is_restoring(project):
+            return words.RESTORE_IN_PROGRESS
+        facts = record.facts
+        if facts is not None and facts.is_on_target:
+            return words.ALREADY_ON_TARGET
+        folder = record.root or record.folder or session.workspace_path
+        branch = await current_branch(folder)
+        target = (
+            (facts.target if facts is not None and facts.target else None)
+            or record.target
+            or await _main_branch(project)
+        )
+        if branch and target and branch == target:
+            return words.ALREADY_ON_TARGET
+        if not record.is_copy and (not branch or not target):
+            return words.ALREADY_ON_TARGET
+        if facts is not None and (facts.is_in_main or not facts.files):
+            return words.NOT_OFFERED
+        return None
 
     def project_of(self, session: SessionSummary) -> str:
         """The main folder of its repository, or its own folder where there is no Git."""
@@ -907,8 +948,10 @@ class WorkKeeper:
                 self.note_later(session)
         self._watch()
         self.requests.begin()
+        await self.external_mcp.start()
 
     async def close(self) -> None:
+        await self.external_mcp.close()
         for task in list(self._work):
             task.cancel()
         await asyncio.gather(*self._work, return_exceptions=True)

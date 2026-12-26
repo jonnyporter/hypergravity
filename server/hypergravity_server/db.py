@@ -274,6 +274,28 @@ CREATE TABLE IF NOT EXISTS search_meta (
 CREATE TABLE IF NOT EXISTS search_backfilled (
     session_id TEXT PRIMARY KEY
 );
+
+CREATE TABLE IF NOT EXISTS mcp_settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    enabled INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS external_mcp_requests (
+    id TEXT PRIMARY KEY,
+    project_path TEXT NOT NULL,
+    session_id TEXT,
+    kind TEXT NOT NULL,
+    prompt TEXT NOT NULL,
+    options_json TEXT NOT NULL,
+    message TEXT,
+    status TEXT NOT NULL,
+    answer TEXT,
+    created_at TEXT NOT NULL,
+    resolved_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_external_mcp_requests_status
+    ON external_mcp_requests(status);
 """
 
 _SESSION_MIGRATIONS: list[tuple[str, str]] = [
@@ -3294,5 +3316,255 @@ class Database:
                 cur = await conn.execute("DELETE FROM agent_endpoints WHERE id = ?", (id,))
                 await conn.commit()
                 return (cur.rowcount or 0) > 0
+
+        return await self._run_write(_op)
+
+    # ------------------------------------------------------------------
+    # External MCP settings and requests
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _row_to_external_mcp_request(row: aiosqlite.Row) -> dict[str, Any]:
+        raw_options = json.loads(row["options_json"] or "[]")
+        options = [str(item) for item in raw_options] if isinstance(raw_options, list) else []
+        return {
+            "id": str(row["id"]),
+            "project_path": str(row["project_path"]),
+            "session_id": str(row["session_id"]) if row["session_id"] is not None else None,
+            "kind": str(row["kind"]),
+            "prompt": str(row["prompt"]),
+            "options": options,
+            "message": str(row["message"]) if row["message"] is not None else None,
+            "status": str(row["status"]),
+            "answer": str(row["answer"]) if row["answer"] is not None else None,
+            "created_at": str(row["created_at"]),
+            "resolved_at": str(row["resolved_at"]) if row["resolved_at"] is not None else None,
+        }
+
+    async def get_mcp_enabled(self) -> bool:
+        async with self._connect() as conn:
+            await self._configure_conn(conn)
+            async with conn.execute("SELECT enabled FROM mcp_settings WHERE id = 1") as cur:
+                row = await cur.fetchone()
+            return bool(row[0]) if row is not None else False
+
+    async def set_mcp_enabled(self, enabled: bool) -> None:
+        async def _op() -> None:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                await conn.execute(
+                    """
+                    INSERT INTO mcp_settings (id, enabled) VALUES (1, ?)
+                    ON CONFLICT (id) DO UPDATE SET enabled = excluded.enabled
+                    """,
+                    (int(bool(enabled)),),
+                )
+                await conn.commit()
+
+        await self._run_write(_op)
+
+    async def create_external_mcp_request(
+        self,
+        *,
+        request_id: str,
+        project_path: str,
+        session_id: str | None,
+        kind: str,
+        prompt: str,
+        options: list[str] | None = None,
+        message: str | None = None,
+        status: str = "pending",
+    ) -> dict[str, Any]:
+        cleaned_prompt = without_secrets(
+            str(self.without_values(session_id, prompt)) if session_id else prompt
+        )
+        cleaned_options = [
+            without_secrets(str(self.without_values(session_id, opt)) if session_id else opt)
+            for opt in (options or [])
+        ]
+        cleaned_message = (
+            without_secrets(str(self.without_values(session_id, message)) if session_id else message)
+            if message is not None
+            else None
+        )
+        now = utc_now()
+
+        async def _op() -> dict[str, Any]:
+            async with self._connect() as conn:
+                conn.row_factory = aiosqlite.Row
+                await self._configure_conn(conn)
+                await conn.execute(
+                    """
+                    INSERT INTO external_mcp_requests (
+                        id, project_path, session_id, kind, prompt,
+                        options_json, message, status, answer, created_at, resolved_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL)
+                    """,
+                    (
+                        request_id,
+                        project_path,
+                        session_id,
+                        kind,
+                        cleaned_prompt,
+                        json.dumps(cleaned_options),
+                        cleaned_message,
+                        status,
+                        now,
+                    ),
+                )
+                await conn.commit()
+                async with conn.execute(
+                    "SELECT * FROM external_mcp_requests WHERE id = ?",
+                    (request_id,),
+                ) as cur:
+                    row = await cur.fetchone()
+                assert row is not None
+                return self._row_to_external_mcp_request(row)
+
+        return await self._run_write(_op)
+
+    async def get_external_mcp_request(self, request_id: str) -> dict[str, Any] | None:
+        async with self._connect() as conn:
+            conn.row_factory = aiosqlite.Row
+            await self._configure_conn(conn)
+            async with conn.execute(
+                "SELECT * FROM external_mcp_requests WHERE id = ?",
+                (request_id,),
+            ) as cur:
+                row = await cur.fetchone()
+            return self._row_to_external_mcp_request(row) if row is not None else None
+
+    async def list_pending_external_mcp_requests(self) -> list[dict[str, Any]]:
+        async with self._connect() as conn:
+            conn.row_factory = aiosqlite.Row
+            await self._configure_conn(conn)
+            async with conn.execute(
+                """
+                SELECT * FROM external_mcp_requests
+                WHERE status = 'pending'
+                ORDER BY created_at ASC, rowid ASC
+                """
+            ) as cur:
+                rows = await cur.fetchall()
+            return [self._row_to_external_mcp_request(row) for row in rows]
+
+    async def claim_external_mcp_request(
+        self,
+        request_id: str,
+        *,
+        status: str,
+        answer: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Atomically transition a pending external MCP request to a resolved state."""
+        cleaned_answer = without_secrets(answer) if answer is not None else None
+        now = utc_now()
+
+        async def _op() -> dict[str, Any] | None:
+            async with self._connect(isolation_level=None) as conn:
+                conn.row_factory = aiosqlite.Row
+                await self._configure_conn(conn)
+                await conn.execute("BEGIN IMMEDIATE")
+                try:
+                    cur = await conn.execute(
+                        """
+                        UPDATE external_mcp_requests
+                        SET status = ?, answer = ?, resolved_at = ?
+                        WHERE id = ? AND status = 'pending'
+                        """,
+                        (status, cleaned_answer, now, request_id),
+                    )
+                    if cur.rowcount != 1:
+                        await conn.execute("ROLLBACK")
+                        return None
+                    async with conn.execute(
+                        "SELECT * FROM external_mcp_requests WHERE id = ?",
+                        (request_id,),
+                    ) as found:
+                        row = await found.fetchone()
+                    await conn.execute("COMMIT")
+                    return self._row_to_external_mcp_request(row) if row is not None else None
+                except Exception:
+                    await conn.execute("ROLLBACK")
+                    raise
+
+        return await self._run_write(_op)
+
+    async def cancel_external_mcp_request(self, request_id: str) -> bool:
+        now = utc_now()
+
+        async def _op() -> bool:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                cur = await conn.execute(
+                    """
+                    UPDATE external_mcp_requests
+                    SET status = 'cancelled', resolved_at = ?
+                    WHERE id = ? AND status = 'pending'
+                    """,
+                    (now, request_id),
+                )
+                await conn.commit()
+                return cur.rowcount == 1
+
+        return await self._run_write(_op)
+
+    async def cancel_pending_external_mcp_requests(self) -> int:
+        now = utc_now()
+
+        async def _op() -> int:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                cur = await conn.execute(
+                    """
+                    UPDATE external_mcp_requests
+                    SET status = 'cancelled', resolved_at = ?
+                    WHERE status = 'pending'
+                    """,
+                    (now,),
+                )
+                await conn.commit()
+                return cur.rowcount or 0
+
+        return await self._run_write(_op)
+
+    async def update_external_mcp_request_status(
+        self,
+        request_id: str,
+        *,
+        status: str,
+        expected_status: str,
+        answer: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Atomically transition an external MCP request from `expected_status` to `status`."""
+        cleaned_answer = without_secrets(answer) if answer is not None else None
+        now = utc_now()
+
+        async def _op() -> dict[str, Any] | None:
+            async with self._connect(isolation_level=None) as conn:
+                conn.row_factory = aiosqlite.Row
+                await self._configure_conn(conn)
+                await conn.execute("BEGIN IMMEDIATE")
+                try:
+                    cur = await conn.execute(
+                        """
+                        UPDATE external_mcp_requests
+                        SET status = ?, answer = ?, resolved_at = ?
+                        WHERE id = ? AND status = ?
+                        """,
+                        (status, cleaned_answer, now, request_id, expected_status),
+                    )
+                    if cur.rowcount != 1:
+                        await conn.execute("ROLLBACK")
+                        return None
+                    async with conn.execute(
+                        "SELECT * FROM external_mcp_requests WHERE id = ?",
+                        (request_id,),
+                    ) as found:
+                        row = await found.fetchone()
+                    await conn.execute("COMMIT")
+                    return self._row_to_external_mcp_request(row) if row is not None else None
+                except Exception:
+                    await conn.execute("ROLLBACK")
+                    raise
 
         return await self._run_write(_op)

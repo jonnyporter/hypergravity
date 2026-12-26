@@ -1814,6 +1814,40 @@ def many_ready(number: int) -> Line:
     return f"{count(number, 'session')} ready"
 
 
+# ------------------------------------------------------- external agents (MCP)
+
+
+# Shown in Needs you when an external agent asks Hypergravity to merge a branch.
+# words: draft
+def external_bring_in(branch: str) -> Line:
+    return f"Waiting to merge {branch} for an external agent"
+
+
+# Someone answered an external MCP request that is no longer open.
+# words: draft
+NO_SUCH_EXTERNAL_REQUEST: Sentence = "This request is no longer waiting for an answer."
+
+# An external agent called bring_in on a folder without a matching session or copy.
+# words: draft
+NO_SESSION_FOR_COPY: Sentence = "No session or copy exists for this folder."
+
+# Someone sent a blank answer for an external ask_person request.
+# words: draft
+EMPTY_EXTERNAL_ANSWER: Sentence = "Enter an answer."
+
+# Someone sent an invalid or missing decision for an external bring_in request.
+# words: draft
+BAD_EXTERNAL_DECISION: Sentence = "Choose approve or reject."
+
+# An external agent asked to merge a session while the agent is still running.
+# words: draft
+STOP_BEFORE_MERGE: Sentence = "The agent is still working. Stop it or wait for it to finish before merging."
+
+# An external agent asked to merge a session that is already on its target branch.
+# words: draft
+ALREADY_ON_TARGET: Sentence = "This session is already on its target branch."
+
+
 # Shown by `hyg status` when push alerts are ready for paired iPhones.
 # words: draft
 def push_ready(phones: int) -> Sentence:
