@@ -48,9 +48,10 @@ struct SidePanel: View {
         let requestNumber = now.work?.request?.number ?? conversation.git.state?.pullRequest?.number
         let shown = WindowModel.Side.tabs(
             open: open,
-            hasPlan: !Standing.plan(session, socket).isEmpty,
+            hasPlan: !Standing.plan(session, socket).isEmpty || now.work?.group != nil,
             hasChecks: now.work?.checks != nil,
-            hasRequest: requestNumber != nil
+            hasRequest: requestNumber != nil,
+            hasRace: now.work?.race != nil
         )
         return HStack(spacing: 18) {
             ForEach(shown, id: \.self) { side in
@@ -179,7 +180,21 @@ struct SidePanel: View {
                     )
                 }
             }
-        case .plan: PlanPage(steps: Standing.plan(session, socket), isWorking: socket.agentState.isActive)
+        case .plan:
+            PlanPage(
+                session: session,
+                steps: Standing.plan(session, socket),
+                isWorking: socket.agentState.isActive,
+                groupRef: now.work?.group,
+                isGitRepo: conversation.changes?.isGitRepo ?? conversation.git.state?.isRepo ?? false,
+                isQuiet: isQuiet
+            )
+        case .race:
+            RacePanelView(
+                raceID: now.work?.race?.id,
+                session: session,
+                isQuiet: isQuiet
+            )
         case .files: FilesPage(session: session)
         case .env: EnvSide(session: session)
         case .request:
@@ -1340,8 +1355,12 @@ struct ChangedFile: View {
 // MARK: - Plan
 
 private struct PlanPage: View {
+    let session: SessionSummary
     let steps: [PlanStep]
     let isWorking: Bool
+    let groupRef: Work.Group?
+    let isGitRepo: Bool
+    let isQuiet: Bool
 
     var body: some View {
         ScrollView {
@@ -1359,13 +1378,20 @@ private struct PlanPage: View {
                         ForEach(Array(steps.enumerated()), id: \.offset) { _, step in PlanRow(step: step, isWorking: isWorking) }
                     }
                     .padding(.top, 16)
-                } else {
+                } else if groupRef == nil {
                     Text("No plan yet").type(.macTitle).foregroundStyle(HG.ink)
                     Text("The agent writes a plan for longer work, or when you choose Plan.")
                         .type(.macRow)
                         .foregroundStyle(HG.muted)
                         .padding(.top, 6)
                 }
+                PlanGroupSection(
+                    session: session,
+                    steps: steps,
+                    groupRef: groupRef,
+                    isGitRepo: isGitRepo,
+                    isQuiet: isQuiet
+                )
             }
             .padding(20)
             .frame(maxWidth: .infinity, alignment: .leading)

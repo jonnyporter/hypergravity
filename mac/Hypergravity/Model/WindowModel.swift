@@ -36,6 +36,8 @@ final class WindowModel {
         case clash, main
         /// Shown when a session has a pull request, or while it is open.
         case request
+        /// Shown when a session belongs to a race, or while it is open.
+        case race
 
         init(_ place: WorkPlace) {
             switch place {
@@ -52,7 +54,7 @@ final class WindowModel {
             case .checks: return .checks
             case .clash: return .clash
             case .main: return .main
-            case .files, .env, .plan, .request: return nil
+            case .files, .env, .plan, .request, .race: return nil
             }
         }
 
@@ -68,11 +70,12 @@ final class WindowModel {
             case .clash: return Copy.Clash.name
             case .main: return Copy.Main.name(branch ?? "main")
             case .request: return requestNumber.map(Copy.PullRequest.tab) ?? Copy.PullRequest.fallbackTab
+            case .race: return "Race" // words: draft
             }
         }
 
-        /// The tabs of the panel. Plan, checks, and pull request tabs only appear when available.
-        static func tabs(open: Side, hasPlan: Bool, hasChecks: Bool, hasRequest: Bool = false) -> [Side] {
+        /// The tabs of the panel. Plan, checks, race, and pull request tabs only appear when available.
+        static func tabs(open: Side, hasPlan: Bool, hasChecks: Bool, hasRequest: Bool = false, hasRace: Bool = false) -> [Side] {
             var order: [Side] = []
             if hasRequest || open == .request {
                 order.append(.request)
@@ -85,6 +88,8 @@ final class WindowModel {
                     if hasChecks || open == side { order.append(side) }
                 case .plan:
                     if hasPlan || open == side { order.append(side) }
+                case .race:
+                    if hasRace || open == side { order.append(side) }
                 case .clash, .main:
                     if open == side { order.append(side) }
                 case .request:
@@ -125,6 +130,7 @@ final class WindowModel {
     /// The approval whose box in the conversation is in sight, all of it.
     private(set) var boxInSight: String?
     private(set) var answerRequest = 0
+    private(set) var agreedToggleRequest = 0
     @ObservationIgnored private var waiting: ApprovalRequest?
     /// The approval that can be answered from here, and since when.
     @ObservationIgnored private var seen: (id: String, since: ContinuousClock.Instant)?
@@ -219,7 +225,7 @@ final class WindowModel {
             finding = nil
             gitForm = .commit
             // These are about something that the other session may not have.
-            if side == .clash || side == .main || side == .request { side = nil }
+            if side == .clash || side == .main || side == .request || side == .race { side = nil }
         }
         projectSide = nil
         place = .session(id)
@@ -452,6 +458,9 @@ final class WindowModel {
 
     /// Leads to the open question, where nothing is chosen or typed yet.
     func askForAnswer() { answerRequest += 1 }
+
+    /// Requests toggling the Agreed bar inside the open conversation.
+    func toggleAgreed() { agreedToggleRequest += 1 }
 
     /// All of it was on screen for a moment. Only then may a key answer it, so that a key
     /// meant for something else does not approve what has just appeared.

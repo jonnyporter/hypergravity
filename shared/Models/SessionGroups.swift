@@ -304,8 +304,9 @@ struct SessionGroups: Equatable, Sendable {
 
     /// Collapses split-plan parts in `group` into one roof entry under the plan's worst state,
     /// then applies `fewDone` / `fewPerProject` limits to the folded entries.
-    func entries(in group: Group, with openID: String? = nil) -> [Entry] {
+    func entries(in group: Group, with openID: String? = nil, expanded: Bool = false) -> [Entry] {
         let folded = allEntries(in: group)
+        if expanded { return folded }
         let limit: Int
         let isProject: Bool
         switch group.kind {
@@ -341,7 +342,7 @@ struct SessionGroups: Equatable, Sendable {
                 result.append(.session(session))
                 continue
             }
-            guard shouldShow(roof, in: group.kind) else { continue }
+            guard Self.shouldShow(roof, in: group.kind) else { continue }
             if emittedPlans.insert(groupID).inserted {
                 result.append(.plan(roof))
             }
@@ -349,7 +350,7 @@ struct SessionGroups: Equatable, Sendable {
         return result
     }
 
-    private func shouldShow(_ roof: PlanRoof, in kind: Group.Kind) -> Bool {
+    static func shouldShow(_ roof: PlanRoof, in kind: Group.Kind) -> Bool {
         switch kind {
         case .project:
             return true

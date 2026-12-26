@@ -171,6 +171,16 @@ enum AppCommand: String, CaseIterable, Identifiable {
         keys: Copy.Docs.captureShortcutHint
     )
 
+    /// Wired in `ConversationView` until `s3-7b` connects the `MainMenu` View entry and `Desk` handler.
+    static let agreedShortcut = KeyboardShortcut("6", modifiers: [.command, .option])
+    static let agreedKeys = text(agreedShortcut)
+    static let agreed = UnboundAction(
+        id: "agreed",
+        title: Copy.Agreed.label,
+        explanation: Copy.Agreed.opensDetails,
+        keys: agreedKeys
+    )
+
     static func text(_ shortcut: KeyboardShortcut) -> String {
         var text = ""
         if shortcut.modifiers.contains(.control) { text += "⌃" }

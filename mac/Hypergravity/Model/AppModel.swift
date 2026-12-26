@@ -47,6 +47,19 @@ final class AppModel {
     private(set) var isMutatingAgent = false
     private(set) var testingEndpointIDs: Set<String> = []
     private(set) var endpointTestResults: [String: EndpointTestResponse] = [:]
+    /// Live pacing, outcome record, cost ledger, and stop guard settings from `GET /api/workers`.
+    private(set) var workers: WorkersResponse?
+    private(set) var workersSupport: APIClient.WorkersSupport = .unavailable
+    var workersSupported: Bool { workersSupport == .supported }
+    private(set) var isLoadingWorkers = false
+    private(set) var workersPathFilter: String?
+    var workersProblem: String?
+    private(set) var isSavingWorkerSettings = false
+    var workerSettingsProblem: String?
+    private(set) var planGroups: [GroupSummary] = []
+    private(set) var groupsSupported = false
+    private(set) var racesByID: [String: RaceComparison] = [:]
+    private(set) var racesSupported = false
     /// With the choices just made, whether the helper has confirmed them or not.
     private(set) var sessions: [SessionSummary] = []
     private(set) var groups = SessionGroups([])
@@ -179,6 +192,13 @@ final class AppModel {
     @ObservationIgnored private var phoneTerminalTokens: [String: Int] = [:]
     @ObservationIgnored private var phonesFetchSeq = 0
     @ObservationIgnored private var phoneMutationSeqByID: [String: Int] = [:]
+    @ObservationIgnored private var eventsSocket: EventsSocket?
+    @ObservationIgnored private var workersLoadEpoch = 0
+    @ObservationIgnored private var workerSettingsEpoch = 0
+    @ObservationIgnored private var activeWorkersDays = 7
+    @ObservationIgnored private var pendingWorkersPathFilter: String?
+    @ObservationIgnored private var hasPendingWorkersPathFilter = false
+    @ObservationIgnored private var openRaceWatchers: [String: Int] = [:]
 
     init(supervisor: HelperSupervisor? = nil, preferences: Preferences? = nil, login: LoginItem? = nil) {
         self.supervisor = supervisor ?? HelperSupervisor()
@@ -210,6 +230,20 @@ final class AppModel {
         phonesFetchSeq
     }
 
+    func setConnectedForTesting(_ connected: Bool) {
+        isConnected = connected
+    }
+
+    func setEventsSocketForTesting(_ socket: EventsSocket?) {
+        eventsSocket?.clearCallbacks()
+        eventsSocket?.stop()
+        eventsSocket = socket
+    }
+
+    func eventsSocketIsUnsupportedForTesting() -> Bool {
+        eventsSocket?.isUnsupported == true
+    }
+
     func setHolderForTesting(_ id: String, count: Int) {
         holders[id] = count > 0 ? count : nil
     }
@@ -228,6 +262,25 @@ final class AppModel {
 
     func archivedGenerationForTesting() -> Int {
         archivedGeneration
+    }
+
+    func setWorkersForTesting(_ response: WorkersResponse?, support: APIClient.WorkersSupport) {
+        workers = response
+        workersSupport = support
+        if support == .supported {
+            groupsSupported = true
+            racesSupported = true
+        }
+    }
+
+    func setPlanGroupsForTesting(_ groups: [GroupSummary], supported: Bool = true) {
+        planGroups = groups
+        groupsSupported = supported
+    }
+
+    func setRacesForTesting(_ races: [String: RaceComparison], supported: Bool = true) {
+        racesByID = races
+        racesSupported = supported
     }
     #endif
 
@@ -264,6 +317,7 @@ final class AppModel {
         conversations = [:]
         projectWorks = [:]
         projectExtrasByPath = [:]
+        stopEventsSocket()
         await supervisor.stop()
     }
 
@@ -388,6 +442,23 @@ final class AppModel {
         isMutatingAgent = false
         testingEndpointIDs = []
         endpointTestResults = [:]
+        workersLoadEpoch += 1
+        workerSettingsEpoch += 1
+        workers = nil
+        workersSupport = .unavailable
+        isLoadingWorkers = false
+        workersPathFilter = nil
+        pendingWorkersPathFilter = nil
+        hasPendingWorkersPathFilter = false
+        workersProblem = nil
+        isSavingWorkerSettings = false
+        workerSettingsProblem = nil
+        planGroups = []
+        groupsSupported = false
+        racesByID = [:]
+        racesSupported = false
+        openRaceWatchers = [:]
+        stopEventsSocket()
     }
 
     private func lost(_ error: Error) {
@@ -684,6 +755,9 @@ final class AppModel {
         }
         if let new = try? await agents { take(new) }
         if !hasOverview { hasOverview = true }
+        if visibleWindows > 0, workersSupport != .unsupported, !isSavingWorkerSettings, !isLoadingWorkers {
+            await loadWorkers(days: activeWorkersDays, useCurrentFilter: true, silent: true)
+        }
         guard !isOldHelper else { return }
         let phonesGeneration = connectionGeneration
         let phonesSeq = phonesFetchSeq
@@ -1167,6 +1241,393 @@ final class AppModel {
             phoneTerminalProblem = Self.phoneTerminalError(for: error)
             await lookForPhones()
         }
+    }
+
+    // MARK: - Workers, limits, races, and groups
+
+    func workerEntry(for agentID: String) -> WorkerEntry? {
+        workers?.agents.first { $0.id == agentID }
+    }
+
+    func group(id: String) -> GroupSummary? {
+        planGroups.first { $0.id == id }
+    }
+
+    func loadWorkers(
+        path: String? = nil,
+        days: Int = 7,
+        useCurrentFilter: Bool = false,
+        silent: Bool = false
+    ) async {
+        guard let client, !isOldHelper else {
+            if isOldHelper {
+                workers = nil
+                workersSupport = .unsupported
+                workersProblem = nil
+            }
+            return
+        }
+        if silent && isLoadingWorkers { return }
+        let targetPath = useCurrentFilter
+            ? (hasPendingWorkersPathFilter ? pendingWorkersPathFilter : workersPathFilter)
+            : path
+        let generation = connectionGeneration
+        workersLoadEpoch += 1
+        let epoch = workersLoadEpoch
+        let settingsEpoch = workerSettingsEpoch
+        if !silent {
+            isLoadingWorkers = true
+            pendingWorkersPathFilter = targetPath
+            hasPendingWorkersPathFilter = true
+            workersProblem = nil
+        }
+        defer {
+            if workersLoadEpoch == epoch && connectionGeneration == generation {
+                isLoadingWorkers = false
+                hasPendingWorkersPathFilter = false
+                pendingWorkersPathFilter = nil
+            }
+        }
+        do {
+            let response = try await client.fetchWorkers(path: targetPath, days: days)
+            guard workersLoadEpoch == epoch && connectionGeneration == generation, !Task.isCancelled else { return }
+            var merged = response
+            // Keep an in-flight or just-applied optimistic settings update instead of overwriting it with an older poll.
+            if workerSettingsEpoch != settingsEpoch, let existing = workers {
+                merged.settings = existing.settings
+            }
+            workers = merged
+            workersSupport = .supported
+            workersPathFilter = targetPath
+            activeWorkersDays = days
+            if !silent { workersProblem = nil }
+            ensureEventsSocket()
+        } catch let error as APIError where error.statusCode == 404 || error.statusCode == 405 {
+            guard workersLoadEpoch == epoch && connectionGeneration == generation else { return }
+            workers = nil
+            workersSupport = .unsupported
+            workersProblem = nil
+            groupsSupported = false
+            racesSupported = false
+            stopEventsSocket()
+        } catch {
+            guard !error.isCancellation, workersLoadEpoch == epoch && connectionGeneration == generation else { return }
+            if !silent {
+                workersProblem = error.localizedDescription
+            }
+        }
+    }
+
+    func updateWorkerSwitch(handOverAuto: Bool? = nil, suggestLocalWhenLow: Bool? = nil) async {
+        guard workersSupported, let client, let current = workers, !isSavingWorkerSettings else { return }
+        let generation = connectionGeneration
+        let previous = current.settings
+        var optimistic = previous
+        if let handOverAuto { optimistic.handOverAuto = handOverAuto }
+        if let suggestLocalWhenLow { optimistic.suggestLocalWhenLow = suggestLocalWhenLow }
+        workers?.settings = optimistic
+        workerSettingsProblem = nil
+        isSavingWorkerSettings = true
+        workerSettingsEpoch += 1
+        let update = WorkerSettingsUpdate(
+            handOverAuto: handOverAuto,
+            suggestLocalWhenLow: suggestLocalWhenLow
+        )
+        defer {
+            if connectionGeneration == generation { isSavingWorkerSettings = false }
+        }
+        do {
+            let saved = try await client.updateWorkerSettings(update)
+            guard connectionGeneration == generation else { return }
+            workers?.settings = saved
+        } catch {
+            guard connectionGeneration == generation else { return }
+            workers?.settings = previous
+            if !error.isCancellation {
+                if let code = (error as? APIError)?.statusCode, code == 403 || code == 404 || code == 405 {
+                    workerSettingsProblem = Copy.Workers.changeDefaultsOnMac
+                } else {
+                    workerSettingsProblem = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    func saveWorkerSettings(_ update: WorkerSettingsUpdate) async -> String? {
+        guard workersSupported, let client else { return Copy.Workers.changeDefaultsOnMac }
+        if let guards = update.guards, !guards.isValid {
+            return "Check guard limits and try again." // words: draft
+        }
+        let generation = connectionGeneration
+        isSavingWorkerSettings = true
+        workerSettingsEpoch += 1
+        defer {
+            if connectionGeneration == generation { isSavingWorkerSettings = false }
+        }
+        do {
+            let saved = try await client.updateWorkerSettings(update)
+            guard connectionGeneration == generation else { return nil }
+            workers?.settings = saved
+            workerSettingsProblem = nil
+            return nil
+        } catch {
+            guard !error.isCancellation else { return nil }
+            if let code = (error as? APIError)?.statusCode, code == 403 || code == 404 || code == 405 {
+                return Copy.Workers.changeDefaultsOnMac
+            }
+            return error.localizedDescription
+        }
+    }
+
+    func loadWorkerRuns(
+        agent: String?,
+        path: String?,
+        limit: Int = 50,
+        offset: Int = 0
+    ) async throws -> WorkerRunsResponse {
+        guard workersSupported, let client else {
+            throw APIError.serverError(statusCode: 404, message: "")
+        }
+        return try await client.fetchWorkerRuns(agent: agent, path: path, limit: limit, offset: offset)
+    }
+
+    @discardableResult
+    func cleanHandOver(sessionID: String, to worker: Worker, conversation: Conversation) async -> Bool {
+        guard workersSupported, let client else { return false }
+        let targetName = worker.isLocal ? "This Mac" : AgentInfo.name(of: worker.agentID, in: agents)
+        let shown = conversation.socket.work ?? session(sessionID)?.work
+        do {
+            if let updated = try await client.carryOutStep(
+                .cleanSwitch,
+                sessionID: sessionID,
+                shown: shown,
+                agent: worker.agentID,
+                clean: true
+            ) {
+                conversation.socket.take(updated)
+                take(updated, for: sessionID)
+            }
+            conversation.socket.putAwayNotice()
+            clearRequestProblem()
+            refresh()
+            return true
+        } catch APIError.refused(let reason, let updated) {
+            conversation.socket.take(updated)
+            take(updated, for: sessionID)
+            problem = reason.isEmpty ? Copy.Row.changedMeanwhile : reason
+            refresh()
+            return false
+        } catch {
+            guard !error.isCancellation else { return false }
+            let message = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+            problem = message.isEmpty ? Copy.Workers.handOverFailed(targetName) : message
+            refresh()
+            return false
+        }
+    }
+
+    func createRace(_ request: CreateRaceRequest) async throws -> RaceComparison {
+        guard workersSupported, let client else {
+            throw APIError.serverError(statusCode: 404, message: "")
+        }
+        let generation = connectionGeneration
+        let created = try await client.createRace(request)
+        guard connectionGeneration == generation else { return created }
+        racesSupported = true
+        racesByID[created.id] = created
+        ensureEventsSocket(forceRetry: true)
+        eventsSocket?.seed(race: created)
+        var fetched: [SessionSummary] = []
+        for entry in created.entries {
+            if let detail = try? await client.fetchSessionDetail(id: entry.sessionID) {
+                fetched.append(detail.session)
+            }
+        }
+        if connectionGeneration == generation, !fetched.isEmpty {
+            savedCount += 1
+            for session in fetched.reversed() where !deleting.contains(session.id) {
+                replace(session)
+            }
+        }
+        refresh()
+        return created
+    }
+
+    func loadRace(id: String) async throws -> RaceComparison {
+        guard let client else {
+            throw APIError.notConfigured
+        }
+        do {
+            let fetched = try await client.fetchRace(id: id)
+            racesSupported = true
+            racesByID[fetched.id] = fetched
+            ensureEventsSocket(forceRetry: true)
+            eventsSocket?.seed(race: fetched)
+            return fetched
+        } catch let error as APIError where error.statusCode == 404 || error.statusCode == 405 {
+            if error.isMissingRoute || error.statusCode == 405 {
+                racesSupported = false
+            }
+            throw error
+        }
+    }
+
+    func keepRace(id: String, sessionID: String) async throws -> RaceComparison {
+        guard let client else { throw APIError.notConfigured }
+        let updated = try await client.keepRace(id: id, sessionID: sessionID)
+        racesByID[updated.id] = updated
+        eventsSocket?.seed(race: updated)
+        refresh()
+        return updated
+    }
+
+    func removeRaceLoser(id: String) async throws -> RaceComparison {
+        guard let client else { throw APIError.notConfigured }
+        let updated = try await client.removeRaceLoser(id: id, confirm: true)
+        racesByID[updated.id] = updated
+        eventsSocket?.seed(race: updated)
+        refresh()
+        return updated
+    }
+
+    func watchRace(id: String) {
+        openRaceWatchers[id, default: 0] += 1
+        ensureEventsSocket(forceRetry: true)
+        eventsSocket?.openRaceID = id
+    }
+
+    func stopWatchingRace(id: String) {
+        let next = max(0, openRaceWatchers[id, default: 0] - 1)
+        if next == 0 {
+            openRaceWatchers.removeValue(forKey: id)
+        } else {
+            openRaceWatchers[id] = next
+        }
+        if eventsSocket?.openRaceID == id {
+            eventsSocket?.openRaceID = openRaceWatchers.keys.sorted().first
+        }
+    }
+
+    func loadGroups() async {
+        guard let client, !isOldHelper else { return }
+        let generation = connectionGeneration
+        do {
+            let fetched = try await client.fetchGroups()
+            guard connectionGeneration == generation, !Task.isCancelled else { return }
+            groupsSupported = true
+            planGroups = fetched
+            ensureEventsSocket(forceRetry: true)
+            eventsSocket?.seed(groups: fetched)
+        } catch let error as APIError where error.statusCode == 404 || error.statusCode == 405 {
+            guard connectionGeneration == generation else { return }
+            groupsSupported = false
+            planGroups = []
+        } catch {
+            // Keep existing groups across transient failures.
+        }
+    }
+
+    func loadGroup(id: String) async throws -> GroupSummary {
+        guard let client else { throw APIError.notConfigured }
+        do {
+            let fetched = try await client.fetchGroup(id: id)
+            groupsSupported = true
+            upsertPlanGroup(fetched)
+            ensureEventsSocket(forceRetry: true)
+            return fetched
+        } catch let error as APIError where error.statusCode == 404 || error.statusCode == 405 {
+            if error.isMissingRoute || error.statusCode == 405 {
+                groupsSupported = false
+            }
+            throw error
+        }
+    }
+
+    func proposeGroup(_ request: GroupProposeRequest) async throws -> GroupSummary {
+        guard workersSupported, let client else {
+            throw APIError.serverError(statusCode: 404, message: "")
+        }
+        let draft = try await client.proposeGroup(request)
+        groupsSupported = true
+        upsertPlanGroup(draft)
+        return draft
+    }
+
+    func updateGroup(id: String, _ patch: GroupPatchRequest) async throws -> GroupSummary {
+        guard let client else { throw APIError.notConfigured }
+        let updated = try await client.updateGroup(id: id, patch)
+        upsertPlanGroup(updated)
+        return updated
+    }
+
+    func startGroup(id: String) async throws -> GroupSummary {
+        guard let client else { throw APIError.notConfigured }
+        let started = try await client.startGroup(id: id)
+        upsertPlanGroup(started)
+        ensureEventsSocket(forceRetry: true)
+        refresh()
+        return started
+    }
+
+    func landGroup(id: String) async throws -> GroupSummary {
+        guard let client else { throw APIError.notConfigured }
+        let updated = try await client.landGroup(id: id)
+        upsertPlanGroup(updated)
+        refresh()
+        return updated
+    }
+
+    private func upsertPlanGroup(_ updated: GroupSummary) {
+        if let idx = planGroups.firstIndex(where: { $0.id == updated.id }) {
+            planGroups[idx] = planGroups[idx].merging(updated)
+        } else {
+            planGroups.append(updated)
+        }
+        eventsSocket?.seed(groups: planGroups)
+    }
+
+    static func shouldStartEventsSocket(isUnsupported: Bool, forceRetry: Bool) -> Bool {
+        forceRetry || !isUnsupported
+    }
+
+    private func ensureEventsSocket(forceRetry: Bool = false) {
+        guard let client, isConnected, workersSupported || groupsSupported || racesSupported else { return }
+        if !Self.shouldStartEventsSocket(isUnsupported: eventsSocket?.isUnsupported == true, forceRetry: forceRetry) {
+            return
+        }
+        if eventsSocket == nil {
+            let socket = EventsSocket(client: client)
+            socket.seed(groups: planGroups)
+            for race in racesByID.values {
+                socket.seed(race: race)
+            }
+            socket.openRaceID = openRaceWatchers.keys.sorted().first
+            socket.onGroupUpdated = { [weak self] updated in
+                guard let self else { return }
+                if let idx = self.planGroups.firstIndex(where: { $0.id == updated.id }) {
+                    self.planGroups[idx] = self.planGroups[idx].merging(updated)
+                } else {
+                    self.planGroups.append(updated)
+                }
+                self.refresh()
+            }
+            socket.onRaceUpdated = { [weak self] updated in
+                guard let self else { return }
+                if let existing = self.racesByID[updated.id] {
+                    self.racesByID[updated.id] = existing.merging(updated)
+                } else {
+                    self.racesByID[updated.id] = updated
+                }
+            }
+            eventsSocket = socket
+        }
+        eventsSocket?.start()
+    }
+
+    private func stopEventsSocket() {
+        eventsSocket?.clearCallbacks()
+        eventsSocket?.stop()
+        eventsSocket = nil
     }
 
     // MARK: - Words and values for the views

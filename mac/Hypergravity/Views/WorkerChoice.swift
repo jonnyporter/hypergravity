@@ -10,6 +10,9 @@ struct WorkerChoice: View {
     var isWorking = false
     @Binding var effort: ReasoningEffort
     @Binding var context: Int
+    var isGitRepo = false
+    var onCleanHandOver: ((Worker) -> Void)? = nil
+    var onStartRace: (() -> Void)? = nil
     let onChoose: (Worker) -> Void
 
     @State private var remotePlaces: [PlaceInfo] = []
@@ -33,7 +36,12 @@ struct WorkerChoice: View {
                         }
                     }
                 }
-                WorkerList(worker: worker, isWorking: isWorking, close: close) { chosen in
+                WorkerList(
+                    worker: worker,
+                    isWorking: isWorking,
+                    close: close,
+                    onCleanHandOver: onCleanHandOver
+                ) { chosen in
                     onChoose(chosen)
                     close()
                 }
@@ -46,6 +54,15 @@ struct WorkerChoice: View {
                 if worker?.isLocal ?? true {
                     let model = worker.flatMap { chosen in app.models.first { $0.id == chosen.modelID } }
                     ContextChooser(context: $context, scale: ContextScale(model))
+                }
+                if app.workersSupported, isGitRepo, let onStartRace {
+                    Rule()
+                    Button(Copy.Workers.startRace) {
+                        close()
+                        onStartRace()
+                    }
+                    .buttonStyle(.macQuiet(HG.accentText))
+                    .disabled(isWorking)
                 }
             }
             .lengthFieldScope(fieldArea)
@@ -72,6 +89,7 @@ private struct WorkerList: View {
     let worker: Worker?
     let isWorking: Bool
     let close: () -> Void
+    var onCleanHandOver: ((Worker) -> Void)? = nil
     let onChoose: (Worker) -> Void
 
     /// Whose models are shown. In segment mode, defaults to the current worker's agent.
@@ -119,8 +137,20 @@ private struct WorkerList: View {
         }
         Group {
             if let agent = app.agents.first(where: { $0.id == place }) {
-                AgentModels(agent: agent, models: agent.models, worker: worker, onChoose: onChoose)
-                    .id(agent.id)
+                AgentModels(
+                    agent: agent,
+                    models: agent.models,
+                    worker: worker,
+                    isWorking: isWorking,
+                    onCleanHandOver: onCleanHandOver.map { action in
+                        { target in
+                            action(target)
+                            close()
+                        }
+                    },
+                    onChoose: onChoose
+                )
+                .id(agent.id)
             } else {
                 local(app.models)
             }
@@ -156,8 +186,20 @@ private struct WorkerList: View {
                     case let .local(models):
                         local(models)
                     case let .agent(agent, matchedModels):
-                        AgentModels(agent: agent, models: matchedModels, worker: worker, onChoose: onChoose)
-                            .id(agent.id)
+                        AgentModels(
+                            agent: agent,
+                            models: matchedModels,
+                            worker: worker,
+                            isWorking: isWorking,
+                            onCleanHandOver: onCleanHandOver.map { action in
+                                { target in
+                                    action(target)
+                                    close()
+                                }
+                            },
+                            onChoose: onChoose
+                        )
+                        .id(agent.id)
                     }
                 }
                 .disabled(isWorking && place != worker?.agentID)
@@ -434,6 +476,32 @@ private struct WorkerList: View {
             .frame(maxHeight: 280)
             .scrollBounceBehavior(.basedOnSize)
         }
+        if app.workersSupported,
+           app.workers?.settings.suggestLocalWhenLow == true,
+           let advice = app.workers?.advice,
+           advice.worker == Worker.local,
+           let line = advice.line, !line.isEmpty {
+            Text(line)
+                .type(.macNote)
+                .foregroundStyle(HG.ink)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        if app.workersSupported, let onCleanHandOver, worker != nil {
+            let localTarget: Worker? = {
+                if let worker, worker.isLocal { return worker }
+                return (models.first(where: { $0.loaded }) ?? models.first(where: { $0.fitsInMemory }))
+                    .map { Worker(modelID: $0.id) }
+            }()
+            if let localTarget {
+                Rule()
+                Button(Copy.Workers.cleanHandOver) {
+                    onCleanHandOver(localTarget)
+                    close()
+                }
+                .buttonStyle(.macQuiet(HG.accentText))
+                .disabled(isWorking)
+            }
+        }
         if !window.isSingle {
             Rule()
             Button("Models and memory") {
@@ -452,14 +520,25 @@ private struct AgentModels: View {
     let agent: AgentInfo
     let models: [AgentInfo.Model]
     let worker: Worker?
+    var isWorking = false
+    var onCleanHandOver: ((Worker) -> Void)? = nil
     let onChoose: (Worker) -> Void
 
     @State private var showsOlder: Bool
 
-    init(agent: AgentInfo, models: [AgentInfo.Model], worker: Worker?, onChoose: @escaping (Worker) -> Void) {
+    init(
+        agent: AgentInfo,
+        models: [AgentInfo.Model],
+        worker: Worker?,
+        isWorking: Bool = false,
+        onCleanHandOver: ((Worker) -> Void)? = nil,
+        onChoose: @escaping (Worker) -> Void
+    ) {
         self.agent = agent
         self.models = models
         self.worker = worker
+        self.isWorking = isWorking
+        self.onCleanHandOver = onCleanHandOver
         self.onChoose = onChoose
         _showsOlder = State(initialValue: agent.usesOlderModel(for: worker))
     }
@@ -575,10 +654,47 @@ private struct AgentModels: View {
         .frame(maxHeight: 280)
         .scrollBounceBehavior(.basedOnSize)
         Rule()
+        let workerEntry = app.workerEntry(for: agent.id)
+        let advice = app.workers?.advice
+        let routineLine: String? = {
+            guard app.workersSupported,
+                  app.workers?.settings.suggestLocalWhenLow == true,
+                  let advice,
+                  advice.plan == agent.id,
+                  let line = advice.line, !line.isEmpty else {
+                return nil
+            }
+            return line
+        }()
         VStack(alignment: .leading, spacing: 4) {
             Text(AgentInfo.note(agent.displayName)).padding(.bottom, agent.usage.isEmpty ? 0 : 6)
-            ForEach(Array(agent.usage.enumerated()), id: \.offset) { _, usage in
-                Text(usage.words()).foregroundStyle(HG.ink)
+            if app.workersSupported {
+                if let usageLine = workerEntry?.usageLine() {
+                    Text(usageLine).foregroundStyle(HG.ink)
+                } else {
+                    ForEach(Array(agent.usage.enumerated()), id: \.offset) { _, usage in
+                        Text(usage.remainingWords()).foregroundStyle(HG.ink)
+                    }
+                }
+                if let outlook = workerEntry?.outlook {
+                    Text(outlook.paceLine()).foregroundStyle(HG.muted)
+                }
+                if let routineLine {
+                    Text(routineLine).foregroundStyle(HG.ink)
+                }
+                if let onCleanHandOver, worker != nil {
+                    let target = (worker?.agentID == agent.id ? worker : nil) ?? agent.worker
+                    Button(Copy.Workers.cleanHandOver) {
+                        onCleanHandOver(target)
+                    }
+                    .buttonStyle(.macQuiet(HG.accentText, .macNote, height: 24))
+                    .disabled(isWorking)
+                    .padding(.top, 4)
+                }
+            } else {
+                ForEach(Array(agent.usage.enumerated()), id: \.offset) { _, usage in
+                    Text(usage.words()).foregroundStyle(HG.ink)
+                }
             }
             ForEach(Array(agent.notes.enumerated()), id: \.offset) { _, note in
                 Text.marked(note, code: Sized.mono, HG.muted)

@@ -77,6 +77,15 @@ private struct MacOverview: View {
     @State private var showsFoldersSheet = false
     @State private var agentsRouteReturned404 = false
     @State private var copiedUpdateCommand: String?
+    @State private var showsGuardSettings = false
+    @State private var expandedWorkerIDs: Set<String> = []
+    @State private var runsTarget: RunsTarget?
+
+    private struct RunsTarget: Identifiable {
+        let agentID: String?
+        let title: String
+        var id: String { agentID ?? "all" }
+    }
 
     private var work: ModelsWork? { app.modelsWork }
 
@@ -97,7 +106,22 @@ private struct MacOverview: View {
         work?.problem ?? app.problem
     }
 
+    private var currentProjectPath: String? {
+        window.projectPath ?? app.newestProjectPath ?? app.suggestedFolder
+    }
+
+    private var activeProjectName: String? {
+        guard let filtered = app.workersPathFilter, !filtered.isEmpty else { return nil }
+        return PathWords.name(filtered)
+    }
+
+    private var workersLoadKey: String {
+        let running = app.supervisor.running
+        return "\(app.connectionGeneration)|\(app.isConnected)|\(app.isOldHelper)|\(running?.port ?? 0)|\(running?.serverID ?? "")"
+    }
+
     var body: some View {
+        let helperNotice = HelperNotice(app.supervisor.state)
         VStack(spacing: 0) {
             TopBar(hasRule: false) {
                 Text(Copy.Places.title).type(.macBar).foregroundStyle(HG.ink)
@@ -117,7 +141,10 @@ private struct MacOverview: View {
                     .frame(maxWidth: .infinity)
                     .padding(.bottom, 28)
 
-                    if let problem = topProblem {
+                    if let helperNotice {
+                        NoticeView(notice: helperNotice)
+                            .padding(.bottom, 20)
+                    } else if let problem = topProblem {
                         ProblemLine(text: problem) {
                             work?.dismissProblem()
                             app.problem = nil
@@ -126,7 +153,19 @@ private struct MacOverview: View {
                     }
                     PlacesView().padding(.bottom, 28)
                     agentsSection
+                        .padding(.bottom, app.workersSupported ? 0 : 28)
+                    if app.workersSupported {
+                        WorkersSwitchesSection()
+                            .padding(.bottom, 28)
+                        WorkersUsageSection(currentProjectPath: currentProjectPath) { agentID, title in
+                            runsTarget = RunsTarget(agentID: agentID, title: title)
+                        }
                         .padding(.bottom, 28)
+                        WorkersGuardsSection {
+                            showsGuardSettings = true
+                        }
+                        .padding(.bottom, 28)
+                    }
                     if let work, work.hasLoaded, app.usesLMStudio, app.modelServer != .noModels {
                         ModelNotice().padding(.bottom, 20)
                     }
@@ -144,6 +183,10 @@ private struct MacOverview: View {
             }
         }
         .onAppear { app.refresh(all: true) }
+        .task(id: workersLoadKey) {
+            guard app.isConnected, !app.isOldHelper else { return }
+            await app.loadWorkers(days: 7, useCurrentFilter: true)
+        }
         .onChange(of: app.supervisor.running) { _, _ in
             agentsRouteReturned404 = false
         }
@@ -182,6 +225,21 @@ private struct MacOverview: View {
         .sheet(isPresented: $showsFoldersSheet) {
             if let work = app.modelsWork {
                 ModelFoldersSheet(work: work)
+            }
+        }
+        .sheet(isPresented: $showsGuardSettings) {
+            if let settings = app.workers?.settings {
+                let ids = (app.workers?.agents.map(\.id) ?? app.agents.map(\.id)) + [Worker.local]
+                GuardSettingsSheet(settings: settings, availableAgentIDs: ids)
+            }
+        }
+        .sheet(item: $runsTarget) { target in
+            WorkerRunsSheet(
+                agentID: target.agentID,
+                title: target.title,
+                projectPath: app.workersPathFilter
+            ) { sessionID in
+                window.show(sessionID)
             }
         }
     }
@@ -279,16 +337,21 @@ private struct MacOverview: View {
 
     @ViewBuilder
     private var agentsSection: some View {
+        let heading = app.workersSupported ? Copy.Workers.heading : Copy.FirstStart.agentsHeading
         VStack(alignment: .leading, spacing: 0) {
             if typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 4) {
-                    MacLabel(Copy.FirstStart.agentsHeading)
-                    manageAgentsLink
+                    MacLabel(heading)
+                    HStack(spacing: 12) {
+                        lookAgainLink
+                        manageAgentsLink
+                    }
                 }
                 .padding(.bottom, 6)
             } else {
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    MacLabel(Copy.FirstStart.agentsHeading)
+                    MacLabel(heading)
+                    lookAgainLink
                     manageAgentsLink
                 }
                 .padding(.bottom, 6)
@@ -323,6 +386,18 @@ private struct MacOverview: View {
         }
     }
 
+    private var lookAgainLink: some View {
+        Button("Look again") { // words: draft
+            Task {
+                await app.lookForAgents()
+                await app.loadWorkers(days: 7, useCurrentFilter: true)
+            }
+        }
+        .buttonStyle(.macQuiet(HG.accentText))
+        .disabled(!app.isConnected || app.isLoadingWorkers)
+        .fixedSize()
+    }
+
     private var manageAgentsLink: some View {
         Button(Copy.Agents.manage) { Desk.shared.openSettings(.agents) }
             .buttonStyle(.macQuiet(HG.accentText))
@@ -331,6 +406,24 @@ private struct MacOverview: View {
 
     private func agentRow(_ agent: AgentInfo) -> some View {
         let summary = AgentRowSummary(agent)
+        let workerEntry = app.workerEntry(for: agent.id)
+        let isExpanded = expandedWorkerIDs.contains(agent.id)
+        let advice = app.workers?.advice
+        let routineLine: String? = {
+            guard app.workersSupported,
+                  app.workers?.settings.suggestLocalWhenLow == true,
+                  let advice,
+                  advice.plan == agent.id,
+                  let line = advice.line,
+                  !line.isEmpty else {
+                return nil
+            }
+            return line
+        }()
+        let record = workerEntry?.record
+        let showsWorkerLines = app.workersSupported && agent.state == .ready
+        let checkingWorkers = app.isLoadingWorkers && app.workers == nil && !app.agents.isEmpty && app.workersSupport != .unsupported
+
         return VStack(alignment: .leading, spacing: 8) {
             if typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 2) {
@@ -374,7 +467,72 @@ private struct MacOverview: View {
                     .foregroundStyle(HG.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if summary.showsUsage {
+            if checkingWorkers && !agent.usage.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(Copy.Workers.checkingStatus)
+                    ForEach(Array(agent.usage.enumerated()), id: \.offset) { _, usage in
+                        Text(usage.remainingWords())
+                            .opacity(0.6)
+                    }
+                }
+                .type(.macNote)
+                .foregroundStyle(HG.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            } else if showsWorkerLines {
+                VStack(alignment: .leading, spacing: 4) {
+                    if let usageLine = workerEntry?.usageLine() {
+                        Text(usageLine)
+                    } else {
+                        ForEach(Array(agent.usage.enumerated()), id: \.offset) { _, usage in
+                            Text(usage.remainingWords())
+                        }
+                    }
+                    if let outlook = workerEntry?.outlook {
+                        Text(outlook.paceLine())
+                    }
+                    if let routineLine {
+                        Text(routineLine).foregroundStyle(HG.ink)
+                    }
+                    if let record {
+                        if record.sessions > 0 {
+                            Button {
+                                runsTarget = RunsTarget(agentID: agent.id, title: summary.title)
+                            } label: {
+                                Text(record.line(projectName: activeProjectName))
+                                    .multilineTextAlignment(.leading)
+                            }
+                            .buttonStyle(.macQuiet(HG.muted, .macNote, height: 22))
+                        } else {
+                            Text(Copy.Workers.noFinishedSessions)
+                        }
+                    }
+                    if isExpanded, let cost = workerEntry?.cost {
+                        Text(cost.line(isLocal: false))
+                    }
+                    ForEach(Array(agent.notes.enumerated()), id: \.offset) { _, note in
+                        Text.marked(note, code: Sized.mono, HG.muted)
+                    }
+                    if (workerEntry?.usage.count ?? 0) > 1 || workerEntry?.cost != nil {
+                        Button {
+                            if isExpanded { expandedWorkerIDs.remove(agent.id) } else { expandedWorkerIDs.insert(agent.id) }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(isExpanded ? "Show less" : "Show details") // words: draft
+                                Chevron(direction: isExpanded ? .up : .down, width: 5, lineWidth: 1.3)
+                            }
+                        }
+                        .buttonStyle(.macQuiet(HG.dim, .macNote, height: 20))
+                        if isExpanded, let extras = workerEntry?.usage.dropFirst(), !extras.isEmpty {
+                            ForEach(Array(extras.enumerated()), id: \.offset) { _, usage in
+                                Text(usage.remainingWords())
+                            }
+                        }
+                    }
+                }
+                .type(.macNote)
+                .foregroundStyle(HG.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            } else if summary.showsUsage {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(Array(agent.usage.enumerated()), id: \.offset) { _, usage in
                         Text(usage.words())
@@ -557,7 +715,7 @@ private struct MacOverview: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if canGetModel {
                     Button(Copy.Models.getAModel) { window.macPage = .getModel }
-                        .buttonStyle(.macPill())
+                        .buttonStyle(.macPill(isFilled: false))
                 }
             }
             .padding(.vertical, 16)

@@ -3855,6 +3855,554 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(clearsAfterConfirm[0].confirm, true)
         XCTAssertEqual(clearsAfterConfirm[0].folders, ["copy-1/node_modules"])
     }
+
+    // MARK: - Limits, hand-over, guards, races, and split plans
+
+    func testAgreedShortcutIsUnboundAndDoesNotCollide() throws {
+        let app = try makeApp()
+        let built = MainMenu(desk: Desk(app: app)).buildMenu()
+        XCTAssertEqual(AppCommand.agreedKeys, "⌥⌘6")
+        XCTAssertEqual(AppCommand.agreed.keys, "⌥⌘6")
+
+        var used: Set<String> = Set(AppCommand.allCases.map(\.keys))
+        func walk(_ menu: NSMenu) {
+            for item in menu.items {
+                if let key = MainMenu.shortcutText(for: item) { used.insert(key) }
+                if let submenu = item.submenu { walk(submenu) }
+            }
+        }
+        walk(built.bar)
+        XCTAssertFalse(used.contains(AppCommand.agreedKeys))
+    }
+
+    func testWindowModelRaceTabAndAgreedToggle() {
+        XCTAssertEqual(
+            WindowModel.Side.tabs(open: .changes, hasPlan: false, hasChecks: false, hasRace: false),
+            [.changes, .files, .env]
+        )
+        XCTAssertEqual(
+            WindowModel.Side.tabs(open: .changes, hasPlan: false, hasChecks: false, hasRace: true),
+            [.changes, .files, .env, .race]
+        )
+        XCTAssertEqual(
+            WindowModel.Side.tabs(open: .race, hasPlan: false, hasChecks: false, hasRace: false),
+            [.changes, .files, .env, .race]
+        )
+
+        let window = WindowModel()
+        window.show("a")
+        window.open(.race)
+        XCTAssertEqual(window.side, .race)
+        window.show("b")
+        XCTAssertNil(window.side)
+
+        let before = window.agreedToggleRequest
+        window.toggleAgreed()
+        XCTAssertEqual(window.agreedToggleRequest, before + 1)
+    }
+
+    func testGuardSettingsDraftValidatesBoundsAndReorders() {
+        let settings = WorkerSettings(
+            handOverAuto: false,
+            suggestLocalWhenLow: true,
+            fallbackOrder: ["codex", "antigravity", "local"],
+            guards: GuardSettings(noProgressShare: 0.025)
+        )
+        var draft = GuardSettingsDraft(settings: settings, availableAgentIDs: ["claude", "codex", "local"])
+        XCTAssertTrue(draft.isValid)
+        XCTAssertEqual(draft.fallbackOrder, ["codex", "antigravity", "local"])
+        XCTAssertEqual(draft.unrankedAgentIDs, ["claude"])
+        XCTAssertEqual(draft.noProgressShare, "0.025")
+        XCTAssertFalse(draft.hasChanges(from: settings))
+        XCTAssertNil(draft.makeUpdate(from: settings))
+
+        draft.addFallback("claude")
+        XCTAssertEqual(draft.fallbackOrder, ["codex", "antigravity", "local", "claude"])
+        XCTAssertTrue(draft.unrankedAgentIDs.isEmpty)
+        XCTAssertTrue(draft.hasChanges(from: settings))
+        XCTAssertEqual(draft.makeUpdate(from: settings)?.fallbackOrder, ["codex", "antigravity", "local", "claude"])
+
+        draft.removeFallback(at: 3)
+        XCTAssertEqual(draft.fallbackOrder, ["codex", "antigravity", "local"])
+        XCTAssertEqual(draft.unrankedAgentIDs, ["claude"])
+        XCTAssertFalse(draft.hasChanges(from: settings))
+
+        draft.sameErrorLimit = "1"
+        draft.minFreeDiskGB = "51"
+        XCTAssertFalse(draft.isValid)
+        XCTAssertNotNil(draft.fieldErrors()["same_error_limit"])
+        XCTAssertNotNil(draft.fieldErrors()["min_free_disk_gb"])
+        XCTAssertNil(draft.makeUpdate(from: settings))
+
+        draft.sameErrorLimit = "5"
+        draft.minFreeDiskGB = "3.5"
+        draft.moveFallback(from: 2, by: -1)
+        XCTAssertEqual(draft.fallbackOrder, ["codex", "local", "antigravity"])
+        XCTAssertTrue(draft.isValid)
+        XCTAssertTrue(draft.hasChanges(from: settings))
+
+        let update = draft.makeUpdate(from: settings)
+        XCTAssertEqual(update?.guards?.sameErrorLimit, 5)
+        XCTAssertEqual(update?.guards?.noProgressShare, 0.025)
+        XCTAssertEqual(update?.guards?.minFreeDiskGB, 3.5)
+        XCTAssertEqual(update?.fallbackOrder, ["codex", "local", "antigravity"])
+    }
+
+    func testRaceDraftValidationAndAutoModeClamp() {
+        let claude = AgentInfo(id: "claude", name: "Claude Code", state: .ready)
+        let codex = AgentInfo(id: "codex", name: "Codex", state: .ready)
+        let signedOut = AgentInfo(id: "antigravity", name: "Antigravity", state: .signedOut)
+        let local = localModel("qwen-14b", state: .loaded)
+        let options = RaceDraft.availableWorkers(agents: [claude, codex, signedOut], models: [local])
+        XCTAssertEqual(options.map(\.agentID), ["claude", "codex", Worker.local])
+
+        let pair = RaceDraft.defaultPair(from: options)
+        XCTAssertEqual(pair.first?.agentID, "claude")
+        XCTAssertEqual(pair.second?.agentID, "codex")
+
+        XCTAssertEqual(
+            RaceDraft.validationMessage(first: pair.first, second: pair.second, prompt: "Fix", isGitRepo: false),
+            Copy.Workers.raceNeedsGit
+        )
+        XCTAssertFalse(RaceDraft.canStart(first: pair.first, second: pair.second, prompt: "Fix", isGitRepo: true, workersSupported: false))
+        XCTAssertFalse(RaceDraft.canStart(first: pair.first, second: pair.first, prompt: "Fix", isGitRepo: true, workersSupported: true))
+        XCTAssertFalse(RaceDraft.canStart(first: pair.first, second: pair.second, prompt: "  ", isGitRepo: true, workersSupported: true))
+        XCTAssertTrue(RaceDraft.canStart(first: pair.first, second: pair.second, prompt: "Add retry", isGitRepo: true, workersSupported: true))
+
+        let req = RaceDraft.makeRequest(project: "/work/harbor-api", prompt: " Add retry ", first: pair.first!, second: pair.second!, mode: .auto)
+        XCTAssertEqual(req.prompt, "Add retry")
+        XCTAssertEqual(req.agentMode, .agent)
+        XCTAssertEqual(req.agents.count, 2)
+    }
+
+    func testSplitPlanPolicyDetectsCyclesAndGatesLanding() {
+        let cyclic = GroupSummary(id: "g1", title: "Split", state: "draft", parts: [
+            .init(id: "p1", title: "One", agentID: "codex", after: ["p2"]),
+            .init(id: "p2", title: "Two", agentID: "claude", after: ["p1"]),
+        ])
+        XCTAssertTrue(SplitPlanPolicy.hasCycle(in: cyclic.parts))
+        XCTAssertFalse(SplitPlanPolicy.canStart(group: cyclic, readyAgentIDs: ["codex", "claude"], hasReadyLocalModel: false))
+
+        let valid = GroupSummary(id: "g2", title: "Split", state: "draft", parts: [
+            .init(id: "p1", title: "Parse", agentID: "codex", after: []),
+            .init(id: "p2", title: "Wire", agentID: Worker.local, after: ["p1"]),
+        ])
+        XCTAssertFalse(SplitPlanPolicy.hasCycle(in: valid.parts))
+        XCTAssertFalse(SplitPlanPolicy.canStart(group: valid, readyAgentIDs: ["codex"], hasReadyLocalModel: false))
+        XCTAssertTrue(SplitPlanPolicy.canStart(group: valid, readyAgentIDs: ["codex"], hasReadyLocalModel: true))
+        XCTAssertFalse(SplitPlanPolicy.canLand(group: valid))
+
+        var ready = valid
+        ready.state = "ready"
+        XCTAssertTrue(SplitPlanPolicy.canLand(group: ready))
+
+        var landed = ready
+        landed.state = "landed"
+        XCTAssertFalse(SplitPlanPolicy.canLand(group: landed))
+
+        XCTAssertEqual(SplitPlanPolicy.stateMark(for: .needsYou), .waiting)
+        XCTAssertEqual(SplitPlanPolicy.partMark(for: "in_group"), .arrived)
+
+        let claudePart = GroupSummary.Part(id: "p1", title: "Parse", agentID: "claude", modelID: "claude-opus-4-6")
+        let sameAgent = SplitPlanPolicy.assigningAgent("claude", to: claudePart)
+        XCTAssertEqual(sameAgent.agentID, "claude")
+        XCTAssertEqual(sameAgent.modelID, "claude-opus-4-6")
+        let switchedToCodex = SplitPlanPolicy.assigningAgent("codex", to: claudePart)
+        XCTAssertEqual(switchedToCodex.agentID, "codex")
+        XCTAssertEqual(switchedToCodex.modelID, Worker.anyModel)
+        let switchedToLocal = SplitPlanPolicy.assigningAgent(Worker.local, to: claudePart)
+        XCTAssertEqual(switchedToLocal.agentID, Worker.local)
+        XCTAssertEqual(switchedToLocal.modelID, Worker.anyModel)
+    }
+
+    func testFoldedPlanEntriesHandlesUnsupportedSingleAndMultiPartGroups() {
+        let row = WorkRow(
+            mark: .waiting,
+            line: "Limit reached",
+            next: .step(Work.Step(.switch, "Use Codex", agentID: "codex")),
+            also: [
+                .step(Work.Step(.wait, "Resume at 4:00 PM")),
+                .step(Work.Step(.cleanSwitch, "Clean hand-over", agentID: "codex")),
+            ]
+        )
+        let filtered = FoldedPlanEntries.filteredRow(row, workersSupported: false)
+        XCTAssertEqual(filtered.also.compactMap(\.action), [.wait])
+        XCTAssertEqual(FoldedPlanEntries.filteredRow(row, workersSupported: true).also.compactMap(\.action), [.wait, .cleanSwitch])
+
+        var single = session("solo-part", active: true, state: .thinking)
+        single.work = Work(
+            state: .working,
+            why: "writing",
+            line: "Working",
+            group: Work.Group(id: "g-one", title: "One part", part: 1, of: 1)
+        )
+        let singleSnapshot = SessionGroups([single])
+        let workingGroup = singleSnapshot.groups.first { $0.kind == .state(.working) }!
+        let resolvedSingle = FoldedPlanEntries.resolve(in: workingGroup, from: singleSnapshot, openID: nil, expanded: false)
+        XCTAssertEqual(resolvedSingle, [.session(single)])
+
+        var p1 = session("p1", active: true, state: .thinking)
+        p1.work = Work(state: .working, why: "writing", line: "P1", group: Work.Group(id: "g-two", title: "Search rewrite", part: 1, of: 2))
+        var p2 = session("p2", active: false, state: .idle)
+        p2.work = Work(state: .needsYou, why: "guard", line: "Stopped", group: Work.Group(id: "g-two", title: "Search rewrite", part: 2, of: 2))
+        let multiSnapshot = SessionGroups([p1, p2])
+        let needsGroup = multiSnapshot.groups.first { $0.kind == .state(.needsYou) }!
+        let emptyWorking = multiSnapshot.groups.first { $0.kind == .state(.working) }!
+        let resolvedNeeds = FoldedPlanEntries.resolve(in: needsGroup, from: multiSnapshot, openID: nil, expanded: false)
+        let resolvedWorking = FoldedPlanEntries.resolve(in: emptyWorking, from: multiSnapshot, openID: nil, expanded: false)
+        XCTAssertEqual(resolvedNeeds.count, 1)
+        if case let .plan(roof) = resolvedNeeds[0] {
+            XCTAssertEqual(FoldedPlanEntries.headerTitle(for: roof), "Search rewrite (2 parts)")
+        } else {
+            XCTFail("Expected folded plan roof")
+        }
+        XCTAssertTrue(resolvedWorking.isEmpty)
+
+        var donePart = session("dp1", updated: "2026-01-02T12:00:00Z", active: false, state: .idle)
+        donePart.work = Work(state: .done, why: "finished", line: "Done", group: Work.Group(id: "g-active", title: "Active split", part: 1, of: 2))
+        var needsPart = session("dp2", updated: "2026-01-02T12:01:00Z", active: false, state: .idle)
+        needsPart.work = Work(state: .needsYou, why: "guard", line: "Stopped", group: Work.Group(id: "g-active", title: "Active split", part: 2, of: 2))
+        let standaloneDone = (1...6).map { index -> SessionSummary in
+            var item = session("done-\(index)", updated: "2026-01-02T10:0\(index):00Z", active: false, state: .idle)
+            item.work = Work(state: .done, why: "finished", line: "Done")
+            return item
+        }
+        let mixedSnapshot = SessionGroups([donePart, needsPart] + standaloneDone)
+        let doneGroup = mixedSnapshot.groups.first { $0.kind == .state(.done) }!
+        XCTAssertTrue(FoldedPlanEntries.hidesSome(in: doneGroup, from: mixedSnapshot, openID: nil))
+        let collapsedDone = FoldedPlanEntries.resolve(in: doneGroup, from: mixedSnapshot, openID: nil, expanded: false)
+        XCTAssertEqual(collapsedDone.count, SessionGroups.fewDone)
+        let expandedDone = FoldedPlanEntries.resolve(in: doneGroup, from: mixedSnapshot, openID: nil, expanded: true)
+        XCTAssertEqual(expandedDone.count, 6)
+        XCTAssertFalse(expandedDone.contains { entry in
+            if case let .plan(roof) = entry { return roof.id == "g-active" }
+            return false
+        })
+    }
+
+    func testFrozenPlansKeepRoofsVisibleAndPreserveKeptState() {
+        var freeze = ListFreeze()
+        var frozenPlans = FoldedPlanEntries.FrozenPlans()
+
+        var p1 = session("p1", active: true, state: .thinking)
+        p1.work = Work(state: .working, why: "writing", line: "P1", group: Work.Group(id: "g1", title: "Split", part: 1, of: 2))
+        var p2 = session("p2", active: true, state: .thinking)
+        p2.work = Work(state: .working, why: "writing", line: "P2", group: Work.Group(id: "g1", title: "Split", part: 2, of: 2))
+        let liveInitial = SessionGroups([p1, p2])
+        let initialDisplayed = freeze.display(liveInitial)
+        frozenPlans.update(displayed: initialDisplayed, live: liveInitial, isFrozen: false)
+
+        freeze.begin(.hover)
+        p1.work = Work(state: .needsYou, why: "guard", line: "Stopped", group: Work.Group(id: "g1", title: "Split", part: 1, of: 2))
+        let liveMoved = SessionGroups([p1, p2])
+        let frozenDisplayed = freeze.display(liveMoved)
+        frozenPlans.update(displayed: frozenDisplayed, live: liveMoved, isFrozen: frozenDisplayed != liveMoved.groups)
+        let workingGroup = frozenDisplayed.first { $0.kind == .state(.working) }!
+        XCTAssertNil(frozenDisplayed.first { $0.kind == .state(.needsYou) })
+        let workingEntries = FoldedPlanEntries.resolve(in: workingGroup, from: frozenPlans, openID: nil, expanded: false)
+        XCTAssertEqual(workingEntries.count, 1)
+        if case let .plan(roof) = workingEntries[0] {
+            XCTAssertEqual(roof.id, "g1")
+            XCTAssertEqual(roof.state, .working)
+        } else {
+            XCTFail("Expected frozen plan roof to stay visible in Working")
+        }
+
+        // Verify `kept:` holds a `.ready` plan in Ready while frozen and diverging from live.
+        var readyFreeze = ListFreeze()
+        var readyPlans = FoldedPlanEntries.FrozenPlans()
+        var r1 = session("r1", active: false, state: .idle)
+        r1.work = Work(state: .done, why: "finished", line: "Done", group: Work.Group(id: "g-kept", title: "Kept split", part: 1, of: 2))
+        var r2 = session("r2", active: false, state: .idle)
+        r2.work = Work(state: .done, why: "finished", line: "Done", group: Work.Group(id: "g-kept", title: "Kept split", part: 2, of: 2))
+        let kept: [String: Work] = ["r1": Work(state: .ready, why: "finished", line: "Ready")]
+        let readyInitial = SessionGroups([r1, r2], kept: kept)
+        readyPlans.update(displayed: readyFreeze.display(readyInitial), live: readyInitial, isFrozen: false)
+
+        readyFreeze.begin(.hover)
+        var extra = session("x1", active: false, state: .idle, approval: true)
+        extra.work = Work(state: .needsYou, why: "approval", line: "Approve")
+        let readyLive = SessionGroups([r1, r2, extra], kept: kept)
+        let readyDisplayed = readyFreeze.display(readyLive)
+        readyPlans.update(displayed: readyDisplayed, live: readyLive, isFrozen: readyDisplayed != readyLive.groups)
+        let readyGroup = readyDisplayed.first { $0.kind == .state(.ready) }!
+        let readyEntries = FoldedPlanEntries.resolve(in: readyGroup, from: readyPlans, openID: nil, expanded: false)
+        XCTAssertEqual(readyEntries.count, 1)
+        if case let .plan(roof) = readyEntries[0] {
+            XCTAssertEqual(roof.id, "g-kept")
+            XCTAssertEqual(roof.state, .ready)
+        } else {
+            XCTFail("Expected kept plan roof to stay in Ready while frozen")
+        }
+    }
+
+    func testHandOverTranscriptMetaAppliesLatestMetadataOnly() {
+        var older = ChatMessage(id: "m1", sessionID: "s1", role: .user, content: "brief 1")
+        older.asked = Asked(step: Asked.handOver)
+        var latest = ChatMessage(id: "m2", sessionID: "s1", role: .user, content: "brief 2")
+        latest.asked = Asked(step: Asked.handOver)
+        let handover = Work.Handover(fromAgent: "claude", toAgent: "codex", step: "step 4 of 6", keptAttempts: 3)
+
+        let latestID = HandOverTranscriptMeta.latestHandOverMessageID(in: [older, latest])
+        XCTAssertEqual(latestID, "m2")
+        XCTAssertEqual(
+            HandOverTranscriptMeta.summaryLine(asked: older.wasAsked!, handover: handover, isLatest: false, agents: []),
+            Copy.Asked.handOver
+        )
+        XCTAssertEqual(
+            HandOverTranscriptMeta.summaryLine(asked: latest.wasAsked!, handover: handover, isLatest: true, agents: []),
+            "Handed over to Codex at step 4 of 6, kept goal and 3 failed attempts"
+        )
+        XCTAssertEqual(
+            HandOverTranscriptMeta.summaryLine(asked: Asked(step: Asked.handOver, clean: true), handover: handover, isLatest: true, agents: []),
+            "Started clean with Codex, kept agreed goal"
+        )
+    }
+
+    func testAppModelWorkersLifecycle404RollbackAndFilterPreservation() async throws {
+        let app = try makeApp()
+        let port404 = 19501
+        let config404 = URLSessionConfiguration.ephemeral
+        config404.protocolClasses = [StubWorkersURLProtocol.self]
+        StubWorkersURLProtocol.register(port: port404) { request in
+            if request.url?.path == "/health" {
+                return (200, Data(#"{"status":"ok","app":"Hypergravity","hostname":"Test","version":"1.0"}"#.utf8))
+            }
+            return (404, Data(#"{"detail":"Not found"}"#.utf8))
+        }
+        defer { StubWorkersURLProtocol.unregister(port: port404) }
+        app.setClientForTesting(APIClient(config: ConnectionConfig(macName: "Test", lanURL: "http://127.0.0.1:\(port404)", token: "t"), urlSessionConfiguration: config404))
+
+        await app.loadWorkers(path: "/work/harbor-api", days: 7)
+        XCTAssertEqual(app.workersSupport, .unsupported)
+        XCTAssertFalse(app.workersSupported)
+        XCTAssertNil(app.workers)
+        XCTAssertNil(app.workersProblem)
+
+        let portLive = 19502
+        let configLive = URLSessionConfiguration.ephemeral
+        configLive.protocolClasses = [StubWorkersURLProtocol.self]
+        let failSwitch = WorkerTestFlag()
+        let failFilter = WorkerTestFlag()
+        StubWorkersURLProtocol.register(port: portLive) { request in
+            let path = request.url?.path ?? ""
+            if path == "/health" {
+                return (200, Data(#"{"status":"ok","app":"Hypergravity","hostname":"Test","version":"1.0"}"#.utf8))
+            }
+            if path == "/api/workers" && (request.httpMethod ?? "GET") == "GET" {
+                if failFilter.value {
+                    return (500, Data(#"{"detail":"Temporary failure"}"#.utf8))
+                }
+                return (200, Data(#"{"agents":[{"id":"claude","name":"Claude Code","state":"ready"}],"settings":{"hand_over_auto":false,"suggest_local_when_low":true,"fallback_order":["codex"],"guards":{}}}"#.utf8))
+            }
+            if path == "/api/workers/settings" && request.httpMethod == "PATCH" {
+                if failSwitch.value {
+                    return (403, Data(#"{"detail":"Mac only"}"#.utf8))
+                }
+                return (200, Data(#"{"hand_over_auto":true,"suggest_local_when_low":true,"fallback_order":["codex"],"guards":{}}"#.utf8))
+            }
+            return (404, Data(#"{"detail":"Not found"}"#.utf8))
+        }
+        defer { StubWorkersURLProtocol.unregister(port: portLive) }
+        app.setClientForTesting(APIClient(config: ConnectionConfig(macName: "Test", lanURL: "http://127.0.0.1:\(portLive)", token: "t"), urlSessionConfiguration: configLive))
+
+        await app.loadWorkers(path: "/work/harbor-api", days: 7)
+        XCTAssertTrue(app.workersSupported)
+        XCTAssertEqual(app.workers?.settings.handOverAuto, false)
+        XCTAssertEqual(app.workersPathFilter, "/work/harbor-api")
+
+        failFilter.value = true
+        await app.loadWorkers(path: nil, days: 7)
+        XCTAssertEqual(app.workersPathFilter, "/work/harbor-api")
+        XCTAssertNotNil(app.workersProblem)
+
+        failSwitch.value = true
+        await app.updateWorkerSwitch(handOverAuto: true)
+        XCTAssertEqual(app.workers?.settings.handOverAuto, false)
+        XCTAssertEqual(app.workerSettingsProblem, Copy.Workers.changeDefaultsOnMac)
+
+        failSwitch.value = false
+        await app.updateWorkerSwitch(handOverAuto: true)
+        XCTAssertEqual(app.workers?.settings.handOverAuto, true)
+        XCTAssertNil(app.workerSettingsProblem)
+
+        let badGuardError = await app.saveWorkerSettings(WorkerSettingsUpdate(guards: GuardSettings(sameErrorLimit: 1)))
+        XCTAssertNotNil(badGuardError)
+    }
+
+    func testCreateRaceCachesCreatedSessionsBeforeReturn() async throws {
+        let app = try makeApp()
+        let port = 19503
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StubWorkersURLProtocol.self]
+        func sessionDetailJSON(_ id: String) -> Data {
+            let summary: [String: Any] = [
+                "id": id,
+                "title": id,
+                "workspace_path": "/work/harbor-api",
+                "agent_id": id == "rs1" ? "claude" : "codex",
+                "model_id": "default",
+                "reasoning_effort": "medium",
+                "agent_mode": "agent",
+                "sandbox_policy": "workspace",
+                "context_length": 32768,
+                "auto_approve": false,
+                "plan_steps": [],
+                "created_at": "2026-01-02T10:00:00Z",
+                "updated_at": "2026-01-02T10:00:00Z",
+                "message_count": 0,
+                "has_pending_approval": false,
+                "has_pending_question": false,
+                "is_active": true,
+                "active_state": "thinking",
+            ]
+            let payload: [String: Any] = [
+                "session": summary,
+                "messages": [],
+                "pending_approvals": [],
+                "pending_questions": [],
+                "queued_steers": [],
+                "is_active": true,
+                "active_state": "thinking",
+            ]
+            return try! JSONSerialization.data(withJSONObject: payload)
+        }
+        let rs1Detail = sessionDetailJSON("rs1")
+        let rs2Detail = sessionDetailJSON("rs2")
+        StubWorkersURLProtocol.register(port: port) { request in
+            let path = request.url?.path ?? ""
+            if path == "/health" {
+                return (200, Data(#"{"status":"ok","app":"Hypergravity","hostname":"Test","version":"1.0"}"#.utf8))
+            }
+            if path == "/api/workers" {
+                return (200, Data(#"{"agents":[{"id":"claude","name":"Claude Code","state":"ready"},{"id":"codex","name":"Codex","state":"ready"}],"settings":{"hand_over_auto":false,"suggest_local_when_low":true,"fallback_order":[],"guards":{}}}"#.utf8))
+            }
+            if path == "/api/races" && request.httpMethod == "POST" {
+                return (200, Data(#"{"id":"r1","project":"/work/harbor-api","entries":[{"session_id":"rs1","agent_id":"claude"},{"session_id":"rs2","agent_id":"codex"}]}"#.utf8))
+            }
+            if path == "/api/sessions/rs1" { return (200, rs1Detail) }
+            if path == "/api/sessions/rs2" { return (200, rs2Detail) }
+            return (404, Data(#"{"detail":"Not found"}"#.utf8))
+        }
+        defer { StubWorkersURLProtocol.unregister(port: port) }
+        app.setClientForTesting(APIClient(config: ConnectionConfig(macName: "Test", lanURL: "http://127.0.0.1:\(port)", token: "t"), urlSessionConfiguration: config))
+
+        await app.loadWorkers(path: nil, days: 7)
+        let req = CreateRaceRequest(
+            project: "/work/harbor-api",
+            prompt: "Add retry",
+            agents: [.init(agentID: "claude"), .init(agentID: "codex")]
+        )
+        let created = try await app.createRace(req)
+        XCTAssertEqual(created.id, "r1")
+        XCTAssertNotNil(app.session("rs1"))
+        XCTAssertNotNil(app.session("rs2"))
+        XCTAssertTrue(app.openableSessionIDs.contains("rs1"))
+        XCTAssertTrue(app.openableSessionIDs.contains("rs2"))
+    }
+
+    func testBackgroundWorkersPollDoesNotDiscardFilterClick() async throws {
+        let app = try makeApp()
+        let port = 19504
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StubWorkersURLProtocol.self]
+        let holdHarbor = WorkerTestFlag()
+        let harborEntered = WorkerTestFlag()
+        let releaseHarbor = WorkerTestLatch()
+        let workersRequests = WorkerTestCounter()
+        StubWorkersURLProtocol.register(port: port) { request in
+            let path = request.url?.path ?? ""
+            if path == "/health" {
+                return (200, Data(#"{"status":"ok","app":"Hypergravity","hostname":"Test","version":"1.0"}"#.utf8))
+            }
+            if path == "/api/workers" {
+                workersRequests.increment()
+                if holdHarbor.value, request.url?.query?.contains("harbor-api") == true {
+                    harborEntered.value = true
+                    releaseHarbor.wait(timeout: 5)
+                }
+                return (200, Data(#"{"agents":[{"id":"claude","name":"Claude Code","state":"ready"}],"settings":{"hand_over_auto":false,"suggest_local_when_low":true,"fallback_order":[],"guards":{}}}"#.utf8))
+            }
+            return (404, Data(#"{"detail":"Not found"}"#.utf8))
+        }
+        defer {
+            releaseHarbor.signal()
+            StubWorkersURLProtocol.unregister(port: port)
+        }
+        app.setClientForTesting(APIClient(config: ConnectionConfig(macName: "Test", lanURL: "http://127.0.0.1:\(port)", token: "t"), urlSessionConfiguration: config))
+
+        await app.loadWorkers(path: nil, days: 7)
+        XCTAssertNil(app.workersPathFilter)
+        let beforeClick = workersRequests.value
+
+        holdHarbor.value = true
+        let filterTask = Task {
+            await app.loadWorkers(path: "/work/harbor-api", days: 7)
+        }
+        for _ in 0..<200 where !harborEntered.value {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertTrue(harborEntered.value)
+        XCTAssertTrue(app.isLoadingWorkers)
+
+        // Simulate a background refresh firing while the user's filter request is still in flight.
+        await app.loadWorkers(days: 7, useCurrentFilter: true, silent: true)
+        XCTAssertEqual(workersRequests.value, beforeClick + 1)
+
+        releaseHarbor.signal()
+        await filterTask.value
+        XCTAssertEqual(app.workersPathFilter, "/work/harbor-api")
+        XCTAssertFalse(app.isLoadingWorkers)
+    }
+
+    func testEventsSocketDoesNotLoopAfter404() async throws {
+        XCTAssertFalse(AppModel.shouldStartEventsSocket(isUnsupported: true, forceRetry: false))
+        XCTAssertTrue(AppModel.shouldStartEventsSocket(isUnsupported: true, forceRetry: true))
+        XCTAssertTrue(AppModel.shouldStartEventsSocket(isUnsupported: false, forceRetry: false))
+
+        let app = try makeApp()
+        let port = 19505
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StubWorkersURLProtocol.self]
+        let groupRequests = WorkerTestCounter()
+        StubWorkersURLProtocol.register(port: port) { request in
+            let path = request.url?.path ?? ""
+            if path == "/health" {
+                return (200, Data(#"{"status":"ok","app":"Hypergravity","hostname":"Test","version":"1.0"}"#.utf8))
+            }
+            if path == "/api/workers" {
+                return (200, Data(#"{"agents":[{"id":"claude","name":"Claude Code","state":"ready"}],"settings":{"hand_over_auto":false,"suggest_local_when_low":true,"fallback_order":[],"guards":{}}}"#.utf8))
+            }
+            if path == "/api/groups" {
+                groupRequests.increment()
+                return (404, Data(#"{"detail":"Not found"}"#.utf8))
+            }
+            return (404, Data(#"{"detail":"Not found"}"#.utf8))
+        }
+        let client = APIClient(config: ConnectionConfig(macName: "Test", lanURL: "http://127.0.0.1:\(port)", token: "t"), urlSessionConfiguration: config)
+        app.setClientForTesting(client)
+        app.setConnectedForTesting(true)
+        let socket = EventsSocket(client: client)
+        await socket.pollOnce()
+        XCTAssertTrue(socket.isUnsupported)
+        XCTAssertEqual(groupRequests.value, 1)
+
+        app.setEventsSocketForTesting(socket)
+        defer {
+            app.setEventsSocketForTesting(nil)
+            app.setConnectedForTesting(false)
+            StubWorkersURLProtocol.unregister(port: port)
+        }
+
+        await app.loadWorkers(path: nil, days: 7)
+        XCTAssertTrue(app.eventsSocketIsUnsupportedForTesting())
+        XCTAssertEqual(groupRequests.value, 1)
+
+        // Explicit race watch is allowed to retry the socket.
+        app.watchRace(id: "r1")
+        XCTAssertFalse(app.eventsSocketIsUnsupportedForTesting())
+        app.stopWatchingRace(id: "r1")
+    }
 }
 
 private actor AsyncGate {
@@ -4465,4 +5013,79 @@ private actor FakeModelsHelper: ModelsHelper {
         return downloads
     }
     func changeDownload(id: String, action: DownloadAction) async throws -> ModelDownload { downloads[0] }
+}
+
+private final class WorkerTestFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var raw = false
+
+    var value: Bool {
+        get { lock.withLock { raw } }
+        set { lock.withLock { raw = newValue } }
+    }
+}
+
+private final class WorkerTestCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var raw = 0
+
+    var value: Int { lock.withLock { raw } }
+
+    func increment() {
+        lock.withLock { raw += 1 }
+    }
+}
+
+private final class WorkerTestLatch: @unchecked Sendable {
+    private let semaphore = DispatchSemaphore(value: 0)
+
+    func signal() {
+        semaphore.signal()
+    }
+
+    func wait(timeout: TimeInterval) {
+        _ = semaphore.wait(timeout: .now() + timeout)
+    }
+}
+
+private final class StubWorkersURLProtocol: URLProtocol {
+    typealias Handler = @Sendable (URLRequest) -> (Int, Data)
+
+    private static let lock = NSLock()
+    private static var handlers: [Int: Handler] = [:]
+
+    static func register(port: Int, handler: @escaping Handler) {
+        lock.withLock { handlers[port] = handler }
+    }
+
+    static func unregister(port: Int) {
+        lock.withLock { handlers.removeValue(forKey: port) }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        guard let port = request.url?.port else { return false }
+        return lock.withLock { handlers[port] != nil }
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let port = request.url?.port,
+              let handler = Self.lock.withLock({ Self.handlers[port] }) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
+            return
+        }
+        let (status, data) = handler(request)
+        let response = HTTPURLResponse(
+            url: request.url!,
+            statusCode: status,
+            httpVersion: "HTTP/1.1",
+            headerFields: ["Content-Type": "application/json"]
+        )!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: data)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }

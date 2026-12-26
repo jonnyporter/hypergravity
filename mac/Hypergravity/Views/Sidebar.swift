@@ -12,6 +12,7 @@ struct Sidebar: View {
     @State private var freeze = MacListFreeze()
     @State private var workOverrides = MacWorkOverrides()
     @State private var expandedGroups: Set<String> = []
+    @State private var expandedPlanGroups: Set<String> = []
     @State private var collapsedProjects: Set<String> = []
     @State private var showsLater = false
     @State private var showsArchived = false
@@ -151,6 +152,14 @@ struct Sidebar: View {
         .onChange(of: app.archivedCount ?? 0) { _, count in
             if count == 0 { showsArchived = false }
         }
+        .onChange(of: window.sessionID) { _, id in
+            guard let id, let groupID = app.session(id)?.work?.group?.id else { return }
+            expandedPlanGroups.insert(groupID)
+        }
+        .task(id: app.groups.planRoofs.isEmpty ? "" : "\(app.isConnected)|\(app.connectionGeneration)") {
+            guard app.isConnected, !app.groups.planRoofs.isEmpty else { return }
+            await app.loadGroups()
+        }
     }
 
     // MARK: - Fixed header
@@ -265,70 +274,69 @@ struct Sidebar: View {
                     return false
                 }()
                 let isCollapsed = isProject && collapsedProjects.contains(group.id)
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    groupHeading(group, isProject: isProject, isCollapsed: isCollapsed)
-                        .padding(.horizontal, 20)
-                        .padding(.bottom, isCollapsed ? 0 : 4)
-                    if !isCollapsed {
-                        ForEach(shown(group)) { session in
-                            let effective = workOverrides.effective(session)
-                            let isDone = effective.work.map { $0.state == .done } ?? (!effective.isActive && !effective.isWaiting)
-                            SessionRow(
-                                session: effective,
-                                liveWork: session.work,
-                                isOpen: window.sessionID == session.id,
-                                lines: isDone ? 1 : 3,
-                                showsActions: true,
-                                isFirstFilled: false,
-                                rowProblem: rowProblems[session.id],
-                                onProblem: { rowProblems[session.id] = $0 },
-                                onWork: { updated, basedOn in
-                                    workOverrides.apply(updated, for: session.id, basedOn: basedOn)
-                                },
-                                onInteract: { freeze.touch() },
-                                onEditingChange: { freeze.setEditing(session.id, isEditing: $0) },
-                                onOpenApproval: { approval in
-                                    window.show(session.id)
-                                    window.look(at: approval)
-                                },
-                                onOpenQuestion: {
-                                    window.show(session.id)
-                                    window.askForAnswer()
-                                },
-                                onOpenPlace: { place in
-                                    window.show(session.id)
-                                    window.open(WindowModel.Side(place))
-                                },
-                                onOpenRestore: {
-                                    window.show(session.id)
-                                    window.ask = .restore(session.id, before: nil)
-                                },
-                                onOpenPullRequest: { step in
-                                    window.show(session.id)
-                                    window.showPullRequest(for: step)
-                                },
-                                onUserChange: { sessionID in
-                                    freeze.applyUserChange(app.groups, sessionID: sessionID)
-                                },
-                                onOpen: {
-                                    freeze.touch()
-                                    window.show(session.id)
-                                }
-                            )
-                            .padding(.horizontal, 10)
-                        }
-                        if group.hidesSome(with: window.sessionID) {
-                            let isExpanded = expandedGroups.contains(group.id)
-                            Button(isExpanded ? Copy.List.fewer : Copy.List.all(group.sessions.count)) {
-                                freeze.touch()
-                                if isExpanded {
-                                    expandedGroups.remove(group.id)
-                                } else {
-                                    expandedGroups.insert(group.id)
+                let entries = freeze.hasDisplayed
+                    ? FoldedPlanEntries.resolve(
+                        in: group,
+                        from: freeze.foldedPlans,
+                        openID: window.sessionID,
+                        expanded: expandedGroups.contains(group.id)
+                    )
+                    : FoldedPlanEntries.resolve(
+                        in: group,
+                        from: app.groups,
+                        openID: window.sessionID,
+                        expanded: expandedGroups.contains(group.id)
+                    )
+                if !entries.isEmpty {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        groupHeading(group, isProject: isProject, isCollapsed: isCollapsed)
+                            .padding(.horizontal, 20)
+                            .padding(.bottom, isCollapsed ? 0 : 4)
+                        if !isCollapsed {
+                            ForEach(entries) { entry in
+                                switch entry {
+                                case let .session(session):
+                                    sidebarSessionRow(session, indent: 0)
+                                case let .plan(roof):
+                                    let isPlanOpen = expandedPlanGroups.contains(roof.id)
+                                    let liveLine = app.group(id: roof.id)?.line
+                                    let summary = (liveLine?.isEmpty == false ? liveLine! : roof.summary)
+                                    PlanGroupRow(
+                                        roof: roof,
+                                        summary: summary,
+                                        isExpanded: isPlanOpen
+                                    ) {
+                                        freeze.touch()
+                                        if isPlanOpen {
+                                            expandedPlanGroups.remove(roof.id)
+                                        } else {
+                                            expandedPlanGroups.insert(roof.id)
+                                        }
+                                    }
+                                    .padding(.horizontal, 10)
+                                    if isPlanOpen {
+                                        ForEach(roof.sessions) { child in
+                                            sidebarSessionRow(child, indent: 18)
+                                        }
+                                    }
                                 }
                             }
-                            .buttonStyle(.macQuiet())
-                            .padding(.leading, 46)
+                            let hidesSome = freeze.hasDisplayed
+                                ? FoldedPlanEntries.hidesSome(in: group, from: freeze.foldedPlans, openID: window.sessionID)
+                                : FoldedPlanEntries.hidesSome(in: group, from: app.groups, openID: window.sessionID)
+                            if hidesSome {
+                                let isExpanded = expandedGroups.contains(group.id)
+                                Button(isExpanded ? Copy.List.fewer : Copy.List.all(group.sessions.count)) {
+                                    freeze.touch()
+                                    if isExpanded {
+                                        expandedGroups.remove(group.id)
+                                    } else {
+                                        expandedGroups.insert(group.id)
+                                    }
+                                }
+                                .buttonStyle(.macQuiet())
+                                .padding(.leading, 46)
+                            }
                         }
                     }
                 }
@@ -341,6 +349,63 @@ struct Sidebar: View {
             }
         }
         .padding(.top, 4)
+    }
+
+    private func sidebarSessionRow(_ session: SessionSummary, indent: CGFloat) -> some View {
+        let effective = workOverrides.effective(session)
+        let isDone = effective.work.map { $0.state == .done } ?? (!effective.isActive && !effective.isWaiting)
+        return SessionRow(
+            session: effective,
+            liveWork: session.work,
+            isOpen: window.sessionID == session.id,
+            lines: isDone ? 1 : 3,
+            showsActions: true,
+            isFirstFilled: false,
+            rowProblem: rowProblems[session.id],
+            onProblem: { rowProblems[session.id] = $0 },
+            onWork: { updated, basedOn in
+                workOverrides.apply(updated, for: session.id, basedOn: basedOn)
+            },
+            onInteract: { freeze.touch() },
+            onEditingChange: { freeze.setEditing(session.id, isEditing: $0) },
+            onOpenApproval: { approval in
+                window.show(session.id)
+                window.look(at: approval)
+            },
+            onOpenQuestion: {
+                window.show(session.id)
+                window.askForAnswer()
+            },
+            onOpenPlace: { place in
+                window.show(session.id)
+                window.open(WindowModel.Side(place))
+            },
+            onOpenRestore: {
+                window.show(session.id)
+                window.ask = .restore(session.id, before: nil)
+            },
+            onOpenPullRequest: { step in
+                window.show(session.id)
+                window.showPullRequest(for: step)
+            },
+            onOpenRace: {
+                window.show(session.id)
+                window.open(.race)
+            },
+            onOpenPlan: {
+                window.show(session.id)
+                window.open(.plan)
+            },
+            onUserChange: { sessionID in
+                freeze.applyUserChange(app.groups, sessionID: sessionID)
+            },
+            onOpen: {
+                freeze.touch()
+                window.show(session.id)
+            }
+        )
+        .padding(.leading, indent)
+        .padding(.horizontal, 10)
     }
 
     @ViewBuilder
@@ -365,11 +430,6 @@ struct Sidebar: View {
         } else {
             MacLabel(group.title)
         }
-    }
-
-    /// The one that is open always has its place, however old it is.
-    private func shown(_ group: SessionGroups.Group) -> [SessionSummary] {
-        expandedGroups.contains(group.id) ? group.sessions : group.few(with: window.sessionID)
     }
 
     // MARK: - Later and Archived
@@ -562,6 +622,7 @@ private struct SidebarScrollOffsetKey: PreferenceKey {
 final class MacListFreeze {
     private var freeze = ListFreeze()
     private(set) var groups: [SessionGroups.Group] = []
+    private(set) var foldedPlans = FoldedPlanEntries.FrozenPlans()
     private(set) var pendingCount = 0
     private(set) var hasDisplayed = false
     @ObservationIgnored private var latestLive = SessionGroups([])
@@ -590,6 +651,7 @@ final class MacListFreeze {
         } else if groups != next {
             groups = next
         }
+        foldedPlans.update(displayed: next, live: live, isFrozen: next != live.groups)
         if pendingCount != nextPending {
             pendingCount = nextPending
         }
@@ -649,11 +711,16 @@ final class MacListFreeze {
                 groups = next
             }
         }
+        foldedPlans.update(displayed: next, live: live, isFrozen: false)
         pendingCount = freeze.pendingCount
         scheduleThawIfNeeded()
     }
 
     func applyUserChange(_ live: SessionGroups, sessionID: String) {
+        let affectedGroupIDs = Set(
+            groups.flatMap(\.sessions).filter { $0.id == sessionID }.compactMap { $0.work?.group?.id }
+            + live.all.filter { $0.id == sessionID }.compactMap { $0.work?.group?.id }
+        )
         latestLive = live
         freeze.applyUserChange(live, sessionID: sessionID)
         let next = freeze.display(live)
@@ -661,6 +728,12 @@ final class MacListFreeze {
         if groups != next {
             groups = next
         }
+        foldedPlans.update(
+            displayed: next,
+            live: live,
+            isFrozen: next != live.groups,
+            resetGroupIDs: affectedGroupIDs
+        )
         pendingCount = freeze.pendingCount
         scheduleThawIfNeeded()
     }
@@ -741,6 +814,7 @@ enum MacStepRunner {
         onProblem: (String?) -> Void
     ) async {
         guard let client = app.client else { return }
+        if action == .cleanSwitch && !app.workersSupported { return }
         let shown = action == .stop ? nil : session.work
         do {
             let updated: Work?
@@ -941,6 +1015,8 @@ struct SessionRow: View {
     var onOpenPlace: ((WorkPlace) -> Void)?
     var onOpenRestore: (() -> Void)?
     var onOpenPullRequest: ((Work.Step) -> Void)?
+    var onOpenRace: (() -> Void)?
+    var onOpenPlan: (() -> Void)?
     var onUserChange: ((String) -> Void)?
     let onOpen: () -> Void
 
@@ -1073,6 +1149,12 @@ struct SessionRow: View {
                     },
                     onOpenPullRequest: { step in
                         if let onOpenPullRequest { onOpenPullRequest(step) } else { onOpen() }
+                    },
+                    onOpenRace: {
+                        if let onOpenRace { onOpenRace() } else { onOpen() }
+                    },
+                    onOpenPlan: {
+                        if let onOpenPlan { onOpenPlan() } else { onOpen() }
                     }
                 )
             } else if showsActions, let rowProblem {
@@ -1164,6 +1246,8 @@ struct SessionActionControls: View {
     let onOpenPlace: (WorkPlace) -> Void
     let onOpenRestore: () -> Void
     let onOpenPullRequest: (Work.Step) -> Void
+    var onOpenRace: (() -> Void)? = nil
+    var onOpenPlan: (() -> Void)? = nil
 
     @State private var guardState = RowActionGuard()
     @State private var busyLabel: String?
@@ -1190,7 +1274,7 @@ struct SessionActionControls: View {
         case let .question(plan):
             return [ListRowActions.guardKey(for: session, action: .answer, question: plan.question)]
         case let .work(plan):
-            return ([plan.next].compactMap { $0 } + plan.also)
+            return FoldedPlanEntries.visibleSteps(([plan.next].compactMap { $0 } + plan.also), workersSupported: app.workersSupported)
                 .compactMap(\.action)
                 .filter { $0 != .stop }
                 .map { ListRowActions.guardKey(for: session, action: $0) }
@@ -1427,15 +1511,17 @@ struct SessionActionControls: View {
 
     @ViewBuilder
     private func workControls(_ plan: ListRowActions.WorkPlan, isBusy: Bool) -> some View {
-        let nextIsStop = plan.next?.action == .stop
-        let alsoHasStop = plan.also.contains { $0.action == .stop }
+        let visibleNext = plan.next.flatMap { FoldedPlanEntries.visibleSteps([$0], workersSupported: app.workersSupported).first }
+        let visibleAlso = FoldedPlanEntries.visibleSteps(plan.also, workersSupported: app.workersSupported)
+        let nextIsStop = visibleNext?.action == .stop
+        let alsoHasStop = visibleAlso.contains { $0.action == .stop }
         let showsExtraStop = plan.showsStop && !nextIsStop && !alsoHasStop && (isHovered || busyLabel == Copy.List.stopping || typeSize.isAccessibilitySize)
-        if plan.next != nil || !plan.also.isEmpty || showsExtraStop {
+        if visibleNext != nil || !visibleAlso.isEmpty || showsExtraStop {
             FlowRow(spacing: 8, lineSpacing: 6) {
-                if let next = plan.next {
+                if let next = visibleNext {
                     stepButton(next, isPrimary: true, isBusy: isBusy)
                 }
-                ForEach(plan.also) { step in
+                ForEach(visibleAlso) { step in
                     stepButton(step, isPrimary: false, isBusy: isBusy)
                 }
                 if showsExtraStop {
@@ -1535,6 +1621,17 @@ struct SessionActionControls: View {
             return
         }
         guard let action = step.action else { return }
+        if action == .keepRace || action == .removeLoser {
+            onInteract()
+            if let onOpenRace { onOpenRace() } else { onOpen() }
+            return
+        }
+        if action == .splitPlan || action == .startGroup || action == .landGroup {
+            onInteract()
+            if let onOpenPlan { onOpenPlan() } else { onOpen() }
+            return
+        }
+        if action == .cleanSwitch && !app.workersSupported { return }
         if action != .stop {
             let key = ListRowActions.guardKey(for: session, action: action)
             guard guardState.allows(action, for: key, at: .now) else { return }

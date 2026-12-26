@@ -19,6 +19,7 @@ struct ConversationView: View {
     @State private var isConfirmingResetCare = false
     @State private var isResettingCare = false
     @State private var resetCareProblem: String?
+    @State private var showsStartRace = false
 
     static let column: CGFloat = 720
     static let defaultVisibleStepCount = 7
@@ -46,7 +47,8 @@ struct ConversationView: View {
                 checks: conversation.checks,
                 agents: app.agents,
                 projectPath: session.copyOf ?? session.workspacePath,
-                isInReach: now.isInReach
+                isInReach: now.isInReach,
+                toggleRequest: window.agreedToggleRequest
             )
             if let plan, window.side != .plan || window.openApproval != nil {
                 // Here the strip opens the panel at the right, not a list in place.
@@ -113,6 +115,24 @@ struct ConversationView: View {
             ResetCareSheet(isBusy: isResettingCare) {
                 Task { await resetCare() }
             }
+        }
+        .sheet(isPresented: $showsStartRace) {
+            StartRaceSheet(
+                projectPath: session.effectiveProjectPath,
+                initialPrompt: conversation.draft,
+                isGitRepo: conversation.changes?.isGitRepo ?? conversation.git.state?.isRepo ?? false
+            ) { race in
+                if let firstID = race.entries.first?.sessionID, app.session(firstID) != nil {
+                    window.show(firstID)
+                    window.open(.race)
+                }
+            }
+        }
+        .onKeyPress(characters: CharacterSet(charactersIn: "6")) { press in
+            let mods = press.modifiers.intersection([.command, .control, .option, .shift])
+            guard mods == [.command, .option] else { return .ignored }
+            window.toggleAgreed()
+            return .handled
         }
     }
 
@@ -352,6 +372,7 @@ struct ConversationView: View {
     private func transcript(_ now: Standing) -> some View {
         let items = items
         let hidden = earlier.hidden(of: items.count)
+        let latestHandOverID = HandOverTranscriptMeta.latestHandOverMessageID(in: socket.messages)
         let jumpKey = JumpKey(
             messageID: window.targetMessageID,
             nonce: window.targetMessageNonce,
@@ -380,7 +401,10 @@ struct ConversationView: View {
                             sessionID: session.id,
                             item: item,
                             seconds: conversation.seconds,
-                            visibleStepCount: visibleSteps
+                            visibleStepCount: visibleSteps,
+                            handover: now.work?.handover,
+                            latestHandOverID: latestHandOverID,
+                            agents: app.agents
                         )
                         .id(item.id)
                     }
@@ -652,11 +676,19 @@ struct ConversationView: View {
             }
             // Two answers need the room while it works, and nothing else can change then.
             if !isSteering {
+                let isGitRepo = conversation.changes?.isGitRepo ?? conversation.git.state?.isRepo ?? false
                 WorkerChoice(
                     worker: session.worker,
                     isWorking: isWorking,
                     effort: value(\.reasoningEffort) { SessionChanges(effort: $0) },
-                    context: value(\.contextLength) { SessionChanges(context: $0) }
+                    context: value(\.contextLength) { SessionChanges(context: $0) },
+                    isGitRepo: isGitRepo,
+                    onCleanHandOver: app.workersSupported ? { chosen in
+                        Task { await app.cleanHandOver(sessionID: session.id, to: chosen, conversation: conversation) }
+                    } : nil,
+                    onStartRace: app.workersSupported ? {
+                        showsStartRace = true
+                    } : nil
                 ) { change(SessionChanges(worker: $0)) }
                 SessionFolder(session: session) { change(SessionChanges(folder: $0)) }
             }
@@ -806,6 +838,7 @@ private struct AgreedStrip: View {
     let agents: [AgentInfo]
     let projectPath: String
     let isInReach: Bool
+    var toggleRequest: Int = 0
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var isExpanded = false
@@ -823,6 +856,10 @@ private struct AgreedStrip: View {
             .padding(.horizontal, 24)
             .frame(maxWidth: .infinity)
             .overlay(alignment: .bottom) { Rule() }
+            .onChange(of: toggleRequest) { _, _ in
+                guard isExpanded || isInReach else { return }
+                toggle(agreed)
+            }
         }
     }
 
@@ -1112,7 +1149,8 @@ private struct NextStep: View {
     @State private var multiRepoModel: MultiRepoChangesModel?
 
     var body: some View {
-        if let row = now.row {
+        if let rawRow = now.row {
+            let row = FoldedPlanEntries.filteredRow(rawRow, workersSupported: app.workersSupported)
             WorkRowView(
                 row: row,
                 running: steps.running ?? now.sending,
@@ -1129,9 +1167,16 @@ private struct NextStep: View {
             ) { choice in
                 switch choice {
                 case let .step(step):
-                    if now.work?.isMultiRepo == true,
-                       let client = app.client,
-                       let sheet = MultiRepoActionRouting.confirmSheet(for: step, in: now.work) {
+                    if step.action == .cleanSwitch {
+                        guard app.workersSupported else { return }
+                        Task { _ = await conversation.steps.run(.cleanSwitch, work: now.work) }
+                    } else if step.action == .keepRace || step.action == .removeLoser {
+                        window.open(.race)
+                    } else if step.action == .splitPlan || step.action == .startGroup || step.action == .landGroup {
+                        window.open(.plan)
+                    } else if now.work?.isMultiRepo == true,
+                              let client = app.client,
+                              let sheet = MultiRepoActionRouting.confirmSheet(for: step, in: now.work) {
                         presentMultiRepoSheet(sheet, work: now.work, client: client)
                     } else {
                         window.take(step, now, in: conversation, app)
@@ -1292,6 +1337,9 @@ private struct TranscriptItemView: View {
     let item: TranscriptItem
     let seconds: [String: Double]
     var visibleStepCount: Int = ConversationView.defaultVisibleStepCount
+    var handover: Work.Handover? = nil
+    var latestHandOverID: String? = nil
+    var agents: [AgentInfo] = []
 
     var body: some View {
         switch item {
@@ -1300,14 +1348,24 @@ private struct TranscriptItemView: View {
                 .equatable()
                 .contextMenu { Button("Copy answer") { Clipboard.copy(message.content) } }
         case let .message(message):
-            SentMessage(
-                message: message,
-                note: message.role == .steer ? "Sent while working" : nil,
-                maxWidth: 480
-            )
-            .contextMenu {
-                Button("Copy message") { Clipboard.copy(message.content) }
-                Button("Restore files to before this…") { window.ask = .restore(sessionID, before: message.id) }
+            if let asked = message.wasAsked, asked.isHandOver {
+                HandOverLine(
+                    message: message,
+                    asked: asked,
+                    handover: handover,
+                    isLatest: message.id == latestHandOverID,
+                    agents: agents
+                )
+            } else {
+                SentMessage(
+                    message: message,
+                    note: message.role == .steer ? "Sent while working" : nil,
+                    maxWidth: 480
+                )
+                .contextMenu {
+                    Button("Copy message") { Clipboard.copy(message.content) }
+                    Button("Restore files to before this…") { window.ask = .restore(sessionID, before: message.id) }
+                }
             }
         case let .activity(activity):
             StepList(steps: activity.steps, seconds: seconds, visibleCount: visibleStepCount)
