@@ -75,7 +75,7 @@ class Window(RotatingKVCache):
     def update_and_fetch(self, keys: mx.array, values: mx.array) -> tuple[mx.array, mx.array]:
         new = keys.shape[2]
         if self.keys is None or self._idx + new + self._behind > self.keys.shape[2]:
-            self._move(keys, values)
+            self._move(new, keys, values)
         end = self._idx + new
         self.keys[..., self._idx : end, :] = keys
         self.values[..., self._idx : end, :] = values
@@ -83,9 +83,15 @@ class Window(RotatingKVCache):
         first = max(0, end - new - (self.max_size - 1))
         return self.keys[..., first:end, :], self.values[..., first:end, :]
 
-    def _move(self, keys: mx.array, values: mx.array) -> None:
+    def make_room(self, new: int) -> None:
+        """For rows that come in more than one part. Without it a later part could push out what is needed for going
+        back before the first."""
+        if self.keys is not None and self._idx + new + self._behind > self.keys.shape[2]:
+            self._move(new, self.keys, self.values)
+
+    def _move(self, new: int, keys: mx.array, values: mx.array) -> None:
         kept = min(self._idx, self.max_size - 1 + BACK)
-        size = -(-(kept + max(keys.shape[2] + self._behind, _ROOM)) // 256) * 256
+        size = -(-(kept + max(new + self._behind, _ROOM)) // 256) * 256
         self.keys = _longer(self.keys, self._idx - kept, self._idx, size, keys)
         self.values = _longer(self.values, self._idx - kept, self._idx, size, values)
         self._idx = kept
@@ -166,8 +172,8 @@ class SinkWindow(Window, AttentionSinkKVCache):
         self._written = max(self._written, end)
         return found
 
-    def _move(self, keys: mx.array, values: mx.array) -> None:
-        super()._move(keys, values)
+    def _move(self, new: int, keys: mx.array, values: mx.array) -> None:
+        super()._move(new, keys, values)
         self._written = self._idx
 
     def with_sink(self, length: int) -> tuple[mx.array, mx.array]:
