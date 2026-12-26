@@ -127,13 +127,30 @@ private struct BusyHome: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var tipJar: TipJarManager
     @EnvironmentObject private var navigator: Navigator
+    @Environment(\.scenePhase) private var scenePhase
+    @StateObject private var events = WorkersEventsController()
     @State private var problems: [String: String] = [:]
     @State private var toDelete: SessionSummary?
     /// Of what is done, only the newest few are shown at first.
     @State private var showsAllDone = false
+    @State private var expandedPlanIDs: Set<String> = []
+
+    private var hasLinkedWork: Bool {
+        appState.sessions.contains { $0.work?.group != nil || $0.work?.race != nil }
+    }
+
+    private var presentedWorkersSheet: Binding<WorkersSheetTarget?> {
+        Binding(
+            get: { navigator.path.isEmpty ? navigator.workersSheet : nil },
+            set: { next in
+                if next == nil { navigator.closeWorkersSheet() }
+            }
+        )
+    }
 
     var body: some View {
-        let groups = SessionGroups(appState.sessions).groups
+        let sessionGroups = SessionGroups(appState.sessions)
+        let groups = sessionGroups.visibleGroups
         List {
             Group {
                 MacHero(isCovered: isCovered)
@@ -145,15 +162,40 @@ private struct BusyHome: View {
                 }
 
                 ForEach(groups) { group in
+                    let isFirstGroup = group.id == groups.first?.id
+                    let entries = WorkersGroupEntries.entries(in: group, from: sessionGroups, showsAll: showsAllDone)
                     SectionLabel(group.title)
-                        .padding(.top, group.id == groups.first?.id ? 14 : 22)
+                        .padding(.top, isFirstGroup ? 14 : 22)
                         .padding(.bottom, 8)
-                    ForEach(Array((showsAllDone ? group.sessions : group.few()).enumerated()), id: \.element.id) { place, session in
-                        row(session, place: place, isFirst: group.id == groups.first?.id && place == 0)
-                            .deletable { toDelete = session }
+                    ForEach(Array(entries.enumerated()), id: \.element.id) { place, entry in
+                        switch entry {
+                        case let .session(session):
+                            row(session, place: place, isFirst: isFirstGroup && place == 0)
+                                .deletable { toDelete = session }
+                            if let race = session.work?.race {
+                                raceBadgeRow(race, sessionID: session.id)
+                            }
+                        case let .plan(roof):
+                            let isExpanded = expandedPlanIDs.contains(roof.id)
+                            GroupRoofRow(
+                                roof: roof,
+                                liveGroup: events.groupsByID[roof.id],
+                                isExpanded: isExpanded,
+                                onToggle: { togglePlan(roof.id) },
+                                onOpenGroup: { navigator.openWorkersSheet(.group(id: roof.id, sessionID: nil)) }
+                            )
+                            if isExpanded {
+                                ForEach(Array(roof.sessions.enumerated()), id: \.element.id) { childPlace, child in
+                                    row(child, place: childPlace, isFirst: false)
+                                        .padding(.leading, 20)
+                                        .deletable { toDelete = child }
+                                }
+                            }
+                        }
                     }
-                    if group.hidesSome {
-                        Button(showsAllDone ? Copy.List.fewer : Copy.List.all(group.sessions.count)) { showsAllDone.toggle() }
+                    if sessionGroups.hidesEntries(in: group) {
+                        let total = WorkersGroupEntries.expandedEntryCount(in: group, from: sessionGroups)
+                        Button(showsAllDone ? Copy.List.fewer : Copy.List.all(total)) { showsAllDone.toggle() }
                             .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
                             .padding(.leading, SessionRow.indent)
                     }
@@ -170,6 +212,21 @@ private struct BusyHome: View {
         .scrollContentBackground(.hidden)
         .contentMargins(.bottom, 24, for: .scrollContent)
         .pullForNews { await appState.refreshAll() }
+        .task(id: "\(scenePhase == .active && !isCovered && hasLinkedWork)-\(appState.pairingGeneration)-\(appState.networkGeneration)") {
+            events.attach(
+                client: appState.apiClient,
+                pairingGeneration: appState.pairingGeneration,
+                networkGeneration: appState.networkGeneration,
+                isActive: scenePhase == .active && !isCovered && hasLinkedWork
+            )
+        }
+        .onDisappear { events.stop() }
+        .sheet(item: presentedWorkersSheet) { target in
+            WorkersSheetHost(target: target)
+                .environmentObject(appState)
+                .environmentObject(tipJar)
+                .environmentObject(navigator)
+        }
         .confirmationDialog(
             "Delete “\(toDelete?.title ?? "this session")”?",
             isPresented: Binding(get: { toDelete != nil }, set: { if !$0 { toDelete = nil } }),
@@ -183,6 +240,29 @@ private struct BusyHome: View {
         } message: { session in
             Text(Copy.Delete.note(isWorking: session.isActive, isInCopy: session.isInCopy))
         }
+    }
+
+    private func togglePlan(_ id: String) {
+        if expandedPlanIDs.contains(id) {
+            expandedPlanIDs.remove(id)
+        } else {
+            expandedPlanIDs.insert(id)
+        }
+    }
+
+    private func raceBadgeRow(_ race: Work.Race, sessionID: String) -> some View {
+        let badge = Copy.Workers.raceBadge(recommended: race.recommended, kept: race.kept)
+        let label = badge.map { "\(Copy.Workers.raceHeading), \($0)" } ?? Copy.Workers.viewRace
+        return Button {
+            navigator.openWorkersSheet(.race(id: race.id, sessionID: sessionID))
+        } label: {
+            Text(label)
+                .type(.label)
+                .foregroundStyle(HG.accentText)
+                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                .padding(.leading, SessionRow.indent)
+        }
+        .buttonStyle(.row)
     }
 
     private var projectsRow: some View {
@@ -238,6 +318,67 @@ private extension View {
             Button("Delete", action: delete).tint(HG.bad)
         }
         .contextMenu { Button("Delete", role: .destructive, action: delete) }
+    }
+}
+
+private struct GroupRoofRow: View {
+    let roof: SessionGroups.PlanRoof
+    let liveGroup: GroupSummary?
+    let isExpanded: Bool
+    let onToggle: () -> Void
+    let onOpenGroup: () -> Void
+
+    var body: some View {
+        let subtitle = WorkersGroupEntries.planRowSubtitle(roof: roof, liveGroup: liveGroup)
+        let title = Copy.Workers.planTitle(roof.title, parts: roof.totalParts)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 10) {
+                Button(action: onToggle) {
+                    HStack(alignment: .firstTextBaseline, spacing: 14) {
+                        StatusMark(kind: mark(for: roof.state), size: 14)
+                            .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1.5 }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(title)
+                                .type(.rowStrong)
+                                .foregroundStyle(HG.ink)
+                                .lineLimit(2)
+                                .truncationMode(.tail)
+                            if !subtitle.isEmpty {
+                                Text(subtitle)
+                                    .type(.label)
+                                    .foregroundStyle(HG.muted)
+                                    .lineLimit(2)
+                                    .truncationMode(.tail)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        Chevron(direction: isExpanded ? .up : .down, width: 8, lineWidth: 1.5)
+                            .foregroundStyle(HG.dim)
+                    }
+                    .padding(.vertical, 10)
+                    .frame(minHeight: 58)
+                }
+                .buttonStyle(.row)
+                .accessibilityElement(children: .combine)
+                .accessibilityValue(isExpanded ? Copy.Files.isOpen : Copy.Files.isClosed)
+            }
+            if isExpanded {
+                Button(Copy.Workers.viewGroup, action: onOpenGroup)
+                    .buttonStyle(.quiet(HG.accentText, .label, alignment: .leading))
+                    .padding(.leading, SessionRow.indent)
+                    .padding(.bottom, 6)
+            }
+        }
+        .overlay(alignment: .top) { Rule() }
+    }
+
+    private func mark(for state: Work.State) -> StatusMark.Kind {
+        switch state {
+        case .needsYou: return .waiting
+        case .ready: return .ready
+        case .working: return .working
+        case .done: return .done
+        }
     }
 }
 

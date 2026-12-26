@@ -16,6 +16,8 @@ enum Route: Hashable {
     case project(String)
     case projectPiece(path: String, pieceID: String)
     case projectCheckpoint(path: String, checkpoint: ProjectCheckpoint)
+    case race(String)
+    case group(String)
     case newSession(NewSessionDraft)
     case folder(NewSessionDraft)
     case modelForNew(NewSessionDraft)
@@ -71,31 +73,63 @@ struct WhyLineTarget: Equatable, Hashable, Identifiable {
     var id: String { "\(path)\u{1F}\(file)\u{1F}\(line)\u{1F}\(sessionID ?? "")" }
 }
 
+/// Sheet targets for limits, races, split plans, and session history over relay.
+enum WorkersSheetTarget: Equatable, Hashable, Identifiable {
+    case race(id: String, sessionID: String?)
+    case startRace(project: String, defaultAgentID: String?, isGitRepo: Bool)
+    case group(id: String, sessionID: String?)
+    case splitPlan(sessionID: String, project: String, isGitRepo: Bool?)
+    case workerRuns(agentID: String?, agentName: String, path: String?)
+
+    var id: String {
+        switch self {
+        case let .race(id, sessionID): return "race:\(id):\(sessionID ?? "")"
+        case let .startRace(project, defaultAgentID, isGitRepo): return "startRace:\(project):\(defaultAgentID ?? ""):\(isGitRepo)"
+        case let .group(id, sessionID): return "group:\(id):\(sessionID ?? "")"
+        case let .splitPlan(sessionID, project, isGitRepo):
+            return "splitPlan:\(sessionID):\(project):\(isGitRepo.map(String.init) ?? "unknown")"
+        case let .workerRuns(agentID, agentName, path): return "runs:\(agentID ?? "all"):\(agentName):\(path ?? "")"
+        }
+    }
+}
+
 @MainActor
 final class Navigator: ObservableObject {
     @Published var path: [Route] = [] {
         didSet {
             closeChats(notIn: path, before: oldValue)
             if path.last != .mac, agentDetailID != nil { agentDetailID = nil }
+            if path.last != oldValue.last, workersSheet != nil { workersSheet = nil }
         }
     }
     /// Agent shown in `AgentDetailSheet`, kept off `Route` so presentation stays a sheet over `MacScreen`.
     @Published var agentDetailID: String?
+    /// Active Race, Split plan, or session history sheet owned by the topmost screen.
+    @Published var workersSheet: WorkersSheetTarget?
     private var sessionOpenTask: Task<Void, Never>?
 
-    func open(_ route: Route) { path.append(route) }
+    func open(_ route: Route) {
+        workersSheet = nil
+        path.append(route)
+    }
 
     func openAgent(_ id: String) { agentDetailID = id }
 
     func closeAgent() { agentDetailID = nil }
 
+    func openWorkersSheet(_ target: WorkersSheetTarget) { workersSheet = target }
+
+    func closeWorkersSheet() { workersSheet = nil }
+
     func back() {
+        workersSheet = nil
         if !path.isEmpty { path.removeLast() }
     }
 
     func home() {
         cancelSessionOpen()
         agentDetailID = nil
+        workersSheet = nil
         path = []
     }
 
@@ -184,6 +218,30 @@ final class Navigator: ObservableObject {
         if step.action == .openRequest {
             openRequest(in: chat)
             return
+        }
+        switch WorkersNavAction.takePlan(for: step.action, work: chat.work) {
+        case let .open(.race(id)):
+            openWorkersSheet(.race(id: id, sessionID: chat.session.id))
+            return
+        case let .open(.group(id)):
+            openWorkersSheet(.group(id: id, sessionID: chat.session.id))
+            return
+        case .open(.splitPlan):
+            let project = chat.session.copyOf ?? chat.session.workspacePath
+            openWorkersSheet(.splitPlan(
+                sessionID: chat.session.id,
+                project: project,
+                isGitRepo: GroupViewState.inferredIsGitRepo(
+                    changesIsGitRepo: chat.changesResponse?.isGitRepo,
+                    isInCopy: chat.session.isInCopy,
+                    hasMain: chat.work?.main != nil
+                )
+            ))
+            return
+        case .blocked:
+            return
+        case .passthrough:
+            break
         }
         switch WorkSteps.place(of: step, in: chat.work) {
         case .answer:

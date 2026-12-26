@@ -3,6 +3,7 @@ import SwiftUI
 /// The Mac: its memory, its agents, and the models it has.
 struct MacScreen: View {
     @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var tipJar: TipJarManager
     @EnvironmentObject private var navigator: Navigator
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -21,6 +22,12 @@ struct MacScreen: View {
     @State private var isToolsSupported = false
     @State private var toolsGeneration: UInt64 = 0
     @State private var showsTools = false
+    @State private var workersResponse: WorkersResponse?
+    @State private var workersSupport: APIClient.WorkersSupport?
+    @State private var isLoadingWorkers = false
+    @State private var workersProblem: String?
+    @State private var workersGeneration: UInt64 = 0
+    @State private var runsTarget: WorkersSheetTarget?
 
     private var mac: String { MacWords.kind(appState.connectionConfig?.macName ?? "") }
     private var work: ModelsWork? { appState.modelsWork }
@@ -96,15 +103,29 @@ struct MacScreen: View {
             guard watchesLive else { return }
             await watchAgents()
         }
-        .task(id: "\(watchesLive)-\(appState.pairingGeneration)") {
+        .task(id: "\(watchesLive)-\(appState.pairingGeneration)-\(appState.networkGeneration)") {
             guard watchesLive else { return }
-            await refreshToolsOnce()
+            async let toolsTask: Void = refreshToolsOnce()
+            async let workersTask: Void = refreshWorkersOnce()
+            _ = await (toolsTask, workersTask)
         }
         .onChange(of: appState.pairingGeneration) { _, _ in
             toolsGeneration &+= 1
             toolsSnapshot = nil
             isToolsSupported = false
             showsTools = false
+            workersGeneration &+= 1
+            workersResponse = nil
+            workersSupport = nil
+            isLoadingWorkers = false
+            workersProblem = nil
+            runsTarget = nil
+        }
+        .sheet(item: $runsTarget) { target in
+            WorkersSheetHost(target: target)
+                .environmentObject(appState)
+                .environmentObject(tipJar)
+                .environmentObject(navigator)
         }
         .fullScreenCover(isPresented: $showsTools) {
             ToolsFlowView()
@@ -188,6 +209,7 @@ struct MacScreen: View {
                 agentsSection
                     .padding(.horizontal, Space.side)
                     .padding(.top, 26)
+                workersExtraSections
                 toolsSection
             }
         }
@@ -195,7 +217,151 @@ struct MacScreen: View {
             await appState.refreshModelsAndStatus()
             if appState.isConnected {
                 await refreshAgentsOnce(again: true)
+                await refreshWorkersOnce()
                 await refreshToolsOnce()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var workersExtraSections: some View {
+        let supportFlag: Bool? = workersSupport.map { $0 == .supported }
+        if WorkersScreenState.showsUsageSection(support: supportFlag, isLoading: isLoadingWorkers) {
+            VStack(alignment: .leading, spacing: 26) {
+                usageSection
+                if workersSupport == .supported {
+                    routingDefaultsSection
+                }
+            }
+            .padding(.horizontal, Space.side)
+            .padding(.top, 26)
+        }
+    }
+
+    private var usageSection: some View {
+        let entries = workersResponse?.agents ?? []
+        let state = WorkersScreenState.costSectionState(isLoading: isLoadingWorkers, agents: entries)
+        return VStack(alignment: .leading, spacing: 0) {
+            SectionLabel(Copy.Workers.usageHeading)
+                .padding(.bottom, 8)
+            if let workersProblem {
+                NoticeLine(text: workersProblem, isProblem: true) { self.workersProblem = nil }
+                    .padding(.bottom, 8)
+            }
+            Group {
+                switch state {
+                case .loading:
+                    HStack(spacing: 12) {
+                        StatusMark(kind: .working, size: 14)
+                        Text(Copy.Workers.loadingUsage)
+                            .type(.small)
+                            .foregroundStyle(HG.muted)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+                    .overlay(alignment: .top) { Rule() }
+                    .overlay(alignment: .bottom) { Rule() }
+                case .empty:
+                    agentsNotice(Copy.Workers.noUsageRecorded)
+                case .rows:
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                            usageRow(entry, hasRule: index > 0)
+                        }
+                        Rule()
+                    }
+                }
+            }
+            .opacity(workersProblem != nil ? 0.6 : 1)
+        }
+    }
+
+    @ViewBuilder
+    private func usageRow(_ entry: WorkerEntry, hasRule: Bool) -> some View {
+        let costLine = entry.cost?.line(isLocal: entry.isLocal) ?? Copy.Workers.noCostReported
+        let name = entry.isLocal ? Copy.Agents.pickerLocal(on: .phone) : entry.name
+        let hasHistory = WorkersScreenState.hasRecordedUsage(entry) || (entry.record?.sessions ?? 0) > 0
+        if hasHistory {
+            Button {
+                runsTarget = .workerRuns(agentID: entry.id, agentName: name, path: nil)
+            } label: {
+                LinkRowLabel(title: name, note: costLine, minHeight: 58, hasRule: hasRule)
+            }
+            .buttonStyle(.row)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+        } else {
+            LinkRowLabel(title: name, note: costLine, minHeight: 58, hasRule: hasRule, hasArrow: false)
+                .accessibilityElement(children: .combine)
+        }
+    }
+
+    private var routingDefaultsSection: some View {
+        let settings = workersResponse?.settings ?? WorkerSettings()
+        return VStack(alignment: .leading, spacing: 0) {
+            WorkersReadOnlySwitchRow(
+                title: Copy.Workers.autoHandOver,
+                isOn: settings.handOverAuto,
+                hasRule: false
+            )
+            WorkersReadOnlySwitchRow(
+                title: Copy.Workers.suggestLocal,
+                isOn: settings.suggestLocalWhenLow,
+                hasRule: true
+            )
+            LinkRowLabel(
+                title: Copy.Workers.stopGuards,
+                note: settings.guards.summaryLine,
+                minHeight: 56,
+                hasRule: true,
+                hasArrow: false
+            )
+            .accessibilityElement(children: .combine)
+            Rule()
+            Text(Copy.Workers.changeDefaultsOnMac)
+                .type(.label)
+                .foregroundStyle(HG.dim)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 10)
+        }
+    }
+
+    private func refreshWorkersOnce() async {
+        guard let client = appState.apiClient else { return }
+        let expectedGeneration = appState.pairingGeneration
+        workersGeneration &+= 1
+        let requestGeneration = workersGeneration
+        isLoadingWorkers = true
+        defer {
+            if requestGeneration == workersGeneration {
+                isLoadingWorkers = false
+            }
+        }
+        do {
+            let response = try await client.fetchWorkers(days: 7)
+            guard !Task.isCancelled,
+                  appState.pairingGeneration == expectedGeneration,
+                  appState.apiClient === client,
+                  requestGeneration == workersGeneration else { return }
+            workersSupport = .supported
+            workersResponse = response
+            workersProblem = nil
+        } catch let error as APIError where error.statusCode == 404 || error.statusCode == 405 {
+            guard appState.pairingGeneration == expectedGeneration,
+                  appState.apiClient === client,
+                  requestGeneration == workersGeneration else { return }
+            workersSupport = .unsupported
+            workersResponse = nil
+            workersProblem = nil
+        } catch {
+            guard !error.isCancellation,
+                  appState.pairingGeneration == expectedGeneration,
+                  appState.apiClient === client,
+                  requestGeneration == workersGeneration else { return }
+            if workersResponse == nil {
+                workersSupport = .unavailable
+                workersProblem = nil
+            } else {
+                workersProblem = appState.message(for: error) ?? error.localizedDescription
             }
         }
     }
@@ -241,8 +407,9 @@ struct MacScreen: View {
     }
 
     private var agentsSection: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SectionLabel(Copy.FirstStart.agentsHeading)
+        let heading = workersSupport == .supported ? Copy.Workers.heading : Copy.FirstStart.agentsHeading
+        return VStack(alignment: .leading, spacing: 0) {
+            SectionLabel(heading)
                 .padding(.bottom, 8)
 
             if case .unsupported = effectiveAgentsState {
@@ -312,17 +479,26 @@ struct MacScreen: View {
 
     private func agentRow(_ agent: AgentInfo) -> some View {
         let note = Copy.Agents.rowNote(for: agent, on: .phone)
+        let entry = workersSupport == .supported ? workersResponse?.agents.first { $0.id == agent.id } : nil
+        let suggestLocal = workersResponse?.settings.suggestLocalWhenLow ?? true
         return HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 agentHeader(agent)
-                if agent.state == .ready {
-                    if let note {
+                if agent.state == .ready || (agent.state == .checking && entry != nil) {
+                    if agent.state == .ready, let note {
                         Text(note)
                             .type(.label)
                             .foregroundStyle(HG.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    if !agent.usage.isEmpty || !agent.notes.isEmpty {
+                    if let entry {
+                        workerEntryDetails(
+                            entry,
+                            agent: agent,
+                            suggestLocal: suggestLocal,
+                            isAgentChecking: agent.state == .checking
+                        )
+                    } else if !agent.usage.isEmpty || !agent.notes.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
                             ForEach(Array(agent.usage.enumerated()), id: \.offset) { _, usage in
                                 Text(usage.words())
@@ -349,6 +525,46 @@ struct MacScreen: View {
         .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
         .overlay(alignment: .top) { Rule() }
         .contentShape(Rectangle())
+    }
+
+    private func workerEntryDetails(_ entry: WorkerEntry, agent: AgentInfo, suggestLocal: Bool, isAgentChecking: Bool = false) -> some View {
+        let isChecking = isAgentChecking || entry.state == .checking
+        let extraUsages = Array(entry.usage.dropFirst())
+        let advice = WorkersScreenState.adviceLine(
+            for: entry,
+            advice: workersResponse?.advice,
+            suggestLocalWhenLow: suggestLocal
+        )
+        let recordLine = entry.record?.line(projectName: nil) ?? Copy.Workers.noFinishedSessions
+        return VStack(alignment: .leading, spacing: 4) {
+            if isChecking {
+                Text(Copy.Workers.checkingStatus)
+                    .foregroundStyle(HG.muted)
+            }
+            if let usageLine = entry.usageLine() {
+                Text(usageLine)
+                    .opacity(isChecking ? 0.6 : 1)
+            }
+            ForEach(Array(extraUsages.enumerated()), id: \.offset) { _, usage in
+                Text(usage.remainingWords())
+                    .opacity(isChecking ? 0.6 : 1)
+            }
+            if let outlook = entry.outlook {
+                Text(outlook.paceLine())
+                    .opacity(isChecking ? 0.6 : 1)
+            }
+            if let advice {
+                Text(advice)
+            }
+            Text(recordLine)
+                .foregroundStyle(HG.dim)
+            ForEach(Array(agent.notes.enumerated()), id: \.offset) { _, item in
+                Text.marked(item, code: Sized.mono, HG.muted)
+            }
+        }
+        .type(.label)
+        .foregroundStyle(HG.muted)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder
@@ -409,11 +625,21 @@ struct MacScreen: View {
                     try? await Task.sleep(for: .seconds(2))
                     continue
                 }
+                let previousAgents = displayedAgents
                 applyAgentsResult(result)
-                if case let .loaded(found) = result,
-                   found.contains(where: { $0.looksByItself || $0.state == .checking || $0.signIn != nil }) {
-                    try? await Task.sleep(for: .seconds(2))
-                    continue
+                if case let .loaded(found) = result {
+                    if workersSupport != .unsupported,
+                       WorkersScreenState.shouldRefreshWorkers(
+                           previousAgents: previousAgents,
+                           updatedAgents: found,
+                           workersAgents: workersResponse?.agents ?? []
+                       ) {
+                        Task { await refreshWorkersOnce() }
+                    }
+                    if found.contains(where: { $0.looksByItself || $0.state == .checking || $0.signIn != nil }) {
+                        try? await Task.sleep(for: .seconds(2))
+                        continue
+                    }
                 }
                 return
             } catch {

@@ -9,14 +9,45 @@ struct WorkScreen: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var tipJar: TipJarManager
     @EnvironmentObject private var navigator: Navigator
-    @State private var mainTab: MainTab = .main
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var selectedTab: WorkTab = .primary
+    @State private var workersSupported = false
 
-    private enum MainTab: Hashable {
-        case request, main
+    private enum WorkTab: Hashable {
+        case request, primary, race, plan
     }
 
-    private var activePR: Work.Request? {
-        place == .main ? chat.work?.request : nil
+    private var isOnTop: Bool { navigator.path.last == .chatWork(chat, place) }
+    private var activePR: Work.Request? { place == .main ? chat.work?.request : nil }
+    private var activeRace: Work.Race? { chat.work?.race }
+    private var activeGroup: Work.Group? { chat.work?.group }
+    private var planSteps: [PlanStep] {
+        chat.socket.planSteps.isEmpty ? chat.session.planSteps : chat.socket.planSteps
+    }
+    private var canSplitPlan: Bool {
+        GroupViewState.canSplitPlan(
+            isWorkersSupported: workersSupported,
+            hasGroup: activeGroup != nil,
+            planStepCount: planSteps.count,
+            isGitRepo: chat.changesResponse?.isGitRepo
+        )
+    }
+    private var canStartRace: Bool {
+        workersSupported && chat.changesResponse?.isGitRepo == true && activeRace == nil
+    }
+    private var availableTabs: [WorkTab] {
+        var tabs: [WorkTab] = activePR != nil ? [.request, .primary] : [.primary]
+        if activeRace != nil { tabs.append(.race) }
+        if activeGroup != nil { tabs.append(.plan) }
+        return tabs
+    }
+    private var presentedWorkersSheet: Binding<WorkersSheetTarget?> {
+        Binding(
+            get: { isOnTop ? navigator.workersSheet : nil },
+            set: { next in
+                if next == nil { navigator.closeWorkersSheet() }
+            }
+        )
     }
 
     var body: some View {
@@ -28,19 +59,22 @@ struct WorkScreen: View {
                     .padding(.horizontal, Space.side)
                     .frame(maxWidth: ScreenWidth.column)
             }
-            if let pr = activePR {
+            if availableTabs.count > 1 {
                 SegmentRow(
-                    label: Copy.PullRequest.tab(pr.number),
-                    options: [MainTab.request, .main],
-                    selection: $mainTab
+                    label: tabTitle(selectedTab),
+                    options: availableTabs,
+                    selection: $selectedTab
                 ) { tab in
-                    tab == .request ? Copy.PullRequest.tab(pr.number) : Copy.Main.name(chat.work?.main?.branch ?? "main")
+                    tabTitle(tab)
                 }
                 .padding(.horizontal, Space.side)
                 .padding(.top, 8)
                 .frame(maxWidth: ScreenWidth.column)
             }
-            if let approval = chat.need?.approval, approval.isHook, activePR == nil || mainTab == .main {
+            if selectedTab == .primary, canSplitPlan || canStartRace {
+                workersActionsBar
+            }
+            if let approval = chat.need?.approval, approval.isHook, selectedTab == .primary {
                 HookApprovalRow(
                     approval: approval,
                     work: chat.work,
@@ -58,17 +92,84 @@ struct WorkScreen: View {
         }
         .screen()
         .environment(\.isMacInReach, chat.isInReach)
+        .task(id: "\(appState.pairingGeneration)-\(appState.networkGeneration)-\(scenePhase == .active)-\(chat.session.id)") {
+            guard scenePhase == .active else { return }
+            let support = await chat.client.probeWorkers()
+            if support != .unavailable {
+                workersSupported = (support == .supported)
+            }
+        }
+        .onChange(of: appState.pairingGeneration) { _, _ in
+            workersSupported = false
+        }
+        .onChange(of: availableTabs) { _, tabs in
+            if !tabs.contains(selectedTab) { selectedTab = .primary }
+        }
+        .sheet(item: presentedWorkersSheet) { target in
+            WorkersSheetHost(target: target, chat: chat)
+                .environmentObject(appState)
+                .environmentObject(tipJar)
+                .environmentObject(navigator)
+        }
+    }
+
+    private var workersActionsBar: some View {
+        let project = chat.session.copyOf ?? chat.session.workspacePath
+        return HStack(spacing: 16) {
+            if canStartRace {
+                Button(Copy.Workers.startRace) {
+                    navigator.openWorkersSheet(.startRace(
+                        project: project,
+                        defaultAgentID: chat.session.worker.agentID,
+                        isGitRepo: true
+                    ))
+                }
+                .buttonStyle(.quiet(HG.accentText, .label, alignment: .leading))
+                .fixedSize()
+            }
+            if canSplitPlan {
+                Button(Copy.Workers.splitPlan) {
+                    navigator.openWorkersSheet(.splitPlan(
+                        sessionID: chat.session.id,
+                        project: project,
+                        isGitRepo: true
+                    ))
+                }
+                .buttonStyle(.quiet(HG.accentText, .label, alignment: .leading))
+                .fixedSize()
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, Space.side)
+        .frame(maxWidth: ScreenWidth.column)
+    }
+
+    private func tabTitle(_ tab: WorkTab) -> String {
+        switch tab {
+        case .request:
+            return activePR.map { Copy.PullRequest.tab($0.number) } ?? "PR"
+        case .primary:
+            switch place {
+            case .changes, .checks: return Copy.Checks.name
+            case .clash: return Copy.Clash.name
+            case .main: return Copy.Main.name(chat.work?.main?.branch ?? "main")
+            }
+        case .race:
+            return Copy.Workers.raceHeading
+        case .plan:
+            return Copy.Workers.splitPlanHeading
+        }
     }
 
     private var title: String {
-        switch place {
-        case .changes, .checks: return Copy.Checks.name
-        case .clash: return Copy.Clash.name
-        case .main:
-            if mainTab == .request, let pr = activePR {
-                return Copy.PullRequest.tab(pr.number)
-            }
-            return Copy.Main.name(chat.work?.main?.branch ?? "main")
+        switch selectedTab {
+        case .race: return Copy.Workers.raceHeading
+        case .plan: return activeGroup?.title.isEmpty == false ? activeGroup!.title : Copy.Workers.splitPlanHeading
+        case .request:
+            if let pr = activePR { return Copy.PullRequest.tab(pr.number) }
+            return tabTitle(.primary)
+        case .primary:
+            return tabTitle(.primary)
         }
     }
 
@@ -77,36 +178,46 @@ struct WorkScreen: View {
         let session = chat.session
         // For a copy, the folder it was made from is the project.
         let path = session.copyOf ?? session.workspacePath
-        switch place {
-        case .changes, .checks:
-            ChecksView(
-                checks: chat.checks, work: chat.work, project: session.workspaceName, path: path,
-                running: chat.steps.running, onStep: take
-            )
-        case .clash:
-            ClashView(
-                clash: chat.clash, work: chat.work, ourName: "\(session.title), \(appState.name(session.worker))",
-                running: chat.steps.running, onStep: take
-            )
-        case .main:
-            if mainTab == .request, let pr = activePR {
-                RequestScreenContent(
-                    chat: chat,
-                    fallbackRequest: pr,
-                    projectPath: path,
-                    showsSocketNotice: false,
-                    onOpenFile: { filePath, line in navigator.open(.chatFile(chat, path: filePath, line: line)) },
-                    onOpenMessage: { sessionID, _ in navigator.openSession(id: sessionID, in: appState, tipJar: tipJar) },
-                    onOpenCommit: { navigator.open(.chatCommit(chat, forRequest: false)) }
+        if selectedTab == .race, let race = activeRace {
+            RaceComparisonView(raceID: race.id, isActive: isOnTop) { sessionID in
+                navigator.openSession(id: sessionID, in: appState, tipJar: tipJar)
+            }
+        } else if selectedTab == .plan, let group = activeGroup {
+            GroupDetailView(groupID: group.id, isActive: isOnTop) { sessionID in
+                navigator.openSession(id: sessionID, in: appState, tipJar: tipJar)
+            }
+        } else {
+            switch place {
+            case .changes, .checks:
+                ChecksView(
+                    checks: chat.checks, work: chat.work, project: session.workspaceName, path: path,
+                    running: chat.steps.running, onStep: take
                 )
-            } else if let work = chat.work {
-                let showsHook = chat.need?.approval?.isHook == true
-                MainView(
-                    main: chat.main, work: work, path: path, isOwnCopy: session.isInCopy, isQuiet: showsHook, running: chat.steps.running,
-                    onAsk: { navigator.ask(ChoiceWords.aboutLost(work.main?.branch ?? "main"), in: chat) }, onStep: take
+            case .clash:
+                ClashView(
+                    clash: chat.clash, work: chat.work, ourName: "\(session.title), \(appState.name(session.worker))",
+                    running: chat.steps.running, onStep: take
                 )
-            } else {
-                Spacer(minLength: 0)
+            case .main:
+                if selectedTab == .request, let pr = activePR {
+                    RequestScreenContent(
+                        chat: chat,
+                        fallbackRequest: pr,
+                        projectPath: path,
+                        showsSocketNotice: false,
+                        onOpenFile: { filePath, line in navigator.open(.chatFile(chat, path: filePath, line: line)) },
+                        onOpenMessage: { sessionID, _ in navigator.openSession(id: sessionID, in: appState, tipJar: tipJar) },
+                        onOpenCommit: { navigator.open(.chatCommit(chat, forRequest: false)) }
+                    )
+                } else if let work = chat.work {
+                    let showsHook = chat.need?.approval?.isHook == true
+                    MainView(
+                        main: chat.main, work: work, path: path, isOwnCopy: session.isInCopy, isQuiet: showsHook, running: chat.steps.running,
+                        onAsk: { navigator.ask(ChoiceWords.aboutLost(work.main?.branch ?? "main"), in: chat) }, onStep: take
+                    )
+                } else {
+                    Spacer(minLength: 0)
+                }
             }
         }
     }

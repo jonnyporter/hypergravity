@@ -199,6 +199,8 @@ struct RouteScreen: View {
         case let .project(path): ProjectScreen(path: path)
         case let .projectPiece(path, pieceID): ProjectPieceScreen(path: path, pieceID: pieceID)
         case let .projectCheckpoint(path, checkpoint): ProjectCheckpointScreen(path: path, checkpoint: checkpoint)
+        case let .race(id): RaceScreen(raceID: id)
+        case let .group(id): GroupScreen(groupID: id)
         case let .newSession(draft): NewSessionScreen(draft: draft)
         case let .folder(draft):
             FolderScreen(start: draft.folder) { folder in

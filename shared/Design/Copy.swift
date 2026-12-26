@@ -3780,6 +3780,109 @@ enum Copy {
             if let usd { parts.append("about \(usd) if billed by API") }
             return parts.joined(separator: ", ")
         }
+        // words: draft
+        static let raceHeading = "Race"
+        // words: draft
+        static let splitPlanHeading = "Split plan"
+        // words: draft
+        static let recommended = "Recommended"
+        // words: draft
+        static let kept = "Kept"
+        // words: draft
+        static let removeLoserTitle = "Remove the other copy?"
+        // words: draft
+        static let removeLoserNote = "Moves the other copy to Trash and archives its session. Race results stay saved."
+        // words: draft
+        static let removeLoserConfirm = "Remove copy"
+        // words: draft
+        static let racesUnavailable = "Races aren’t available with this Mac version."
+        // words: draft
+        static let groupsUnavailable = "Split plans aren’t available with this Mac version."
+        // words: draft
+        static let runsUnavailable = "Session history isn’t available with this Mac version."
+        // words: draft
+        static let updateMacForWorkers = "Update Hypergravity on your Mac to see pacing, records, and usage."
+        // words: draft
+        static let viewSessions = "Sessions"
+        // words: draft
+        static let viewGroup = "View plan"
+        // words: draft
+        static let viewRace = "View race"
+        // words: draft
+        static let loadingRace = "Loading race"
+        // words: draft
+        static let loadingGroup = "Loading plan"
+        // words: draft
+        static let draftingParts = "Drafting parts"
+        // words: draft
+        static let startingRace = "Starting 2 copies"
+        // words: draft
+        static let removingCopy = "Removing copy"
+        // words: draft
+        static let racePromptPlaceholder = "Describe the task for both agents"
+        // words: draft
+        static let raceNeedTwoAgents = "Choose two ready agents to compare."
+        // words: draft
+        static let racePromptRequired = "Enter a task before starting."
+        // words: draft
+        static let raceFirstAgent = "First agent"
+        // words: draft
+        static let raceSecondAgent = "Second agent"
+        // words: draft
+        static let touchesLabel = "Touches"
+        // words: draft
+        static let afterLabel = "After"
+        // words: draft
+        static let agentLabel = "Agent"
+        // words: draft
+        static let readOnlyOn = "On"
+        // words: draft
+        static let readOnlyOff = "Off"
+        // words: draft
+        static let cancel = "Cancel"
+        // words: draft
+        static let done = "Done"
+        // words: draft
+        static let tryAgain = "Try again"
+        // words: draft
+        static let close = "Close"
+        // words: draft
+        static let showMore = "Show more"
+        // words: draft
+        static func planTitle(_ title: String, parts: Int) -> String {
+            parts > 1 ? "\(title) (\(CountWords.number(parts)) parts)" : title
+        }
+        // words: draft
+        static func partProgress(_ part: Int, of total: Int) -> String {
+            guard part > 0, total > 0 else { return "" }
+            return "Part \(CountWords.number(part)) of \(CountWords.number(total))"
+        }
+        // words: draft
+        static func groupWaitsFor(_ title: String) -> String { "Waiting for \(title)" }
+        // words: draft
+        static func stageLabel(_ stage: String) -> String {
+            switch stage {
+            case "draft": return "Draft"
+            case "waiting": return "Waiting"
+            case "starting": return "Starting"
+            case "working": return "Working"
+            case "landing": return "Merging"
+            case "ready": return "Ready"
+            case "needs_you": return "Needs you"
+            case "failed": return "Failed"
+            case "blocked": return "Blocked"
+            case "done": return "Done"
+            case "merged": return "Merged" // words: draft
+            case "landed": return "In main"
+            default: return stage
+            }
+        }
+        // words: draft
+        static func raceBadge(recommended: Bool, kept: Bool) -> String? {
+            if kept { return Self.kept }
+            if recommended { return Self.recommended }
+            return nil
+        }
     }
 
     // MARK: - Places, device rights, and guest links
@@ -6466,5 +6569,467 @@ extension Copy {
         static func localSpentLine(agent: String, read: String) -> String {
             "\(agent): \(read) read, $0"
         }
+    }
+}
+
+// MARK: - View-free iPhone limits, hand-over, race, and group decisions
+
+enum WorkersScreenState {
+    enum DisplayMode: Equatable, Sendable {
+        case checking
+        case agentsOnly
+        case limits
+    }
+
+    enum CostSectionState: Equatable, Sendable {
+        case loading
+        case empty
+        case rows
+    }
+
+    static func displayMode(isSupported: Bool?, hasAgents: Bool) -> DisplayMode {
+        if isSupported == true { return .limits }
+        if isSupported == false || hasAgents { return .agentsOnly }
+        return .checking
+    }
+
+    static func showsUsageSection(support: Bool?, isLoading: Bool) -> Bool {
+        support == true || (support == nil && isLoading)
+    }
+
+    static func hasRecordedUsage(_ agent: WorkerEntry) -> Bool {
+        guard let cost = agent.cost else { return false }
+        return cost.tokensIn > 0 || cost.tokensOut > 0 || cost.estimatedUSD != nil
+    }
+
+    static func costSectionState(isLoading: Bool, agents: [WorkerEntry]) -> CostSectionState {
+        if isLoading && agents.isEmpty { return .loading }
+        if agents.contains(where: { hasRecordedUsage($0) || ($0.record?.sessions ?? 0) > 0 }) {
+            return .rows
+        }
+        return .empty
+    }
+
+    static func adviceLine(
+        for entry: WorkerEntry,
+        advice: WorkerAdvice?,
+        suggestLocalWhenLow: Bool
+    ) -> String? {
+        guard suggestLocalWhenLow,
+              let line = advice?.line?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !line.isEmpty else {
+            return nil
+        }
+        if let plan = advice?.plan, !plan.isEmpty {
+            return plan == entry.id ? line : nil
+        }
+        return entry.isLocal ? line : nil
+    }
+
+    static func shouldRefreshWorkers(
+        previousAgents: [AgentInfo],
+        updatedAgents: [AgentInfo],
+        workersAgents: [WorkerEntry] = []
+    ) -> Bool {
+        let previousByID = Dictionary(previousAgents.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let workerStateByID = Dictionary(workersAgents.map { ($0.id, $0.state) }, uniquingKeysWith: { first, _ in first })
+        for agent in updatedAgents {
+            if let workerState = workerStateByID[agent.id], workerState == .checking && agent.state != .checking {
+                return true
+            }
+            guard let previous = previousByID[agent.id] else {
+                if !previousAgents.isEmpty { return true }
+                continue
+            }
+            if previous.state != agent.state || previous.usage != agent.usage {
+                return true
+            }
+        }
+        return !previousAgents.isEmpty && previousAgents.count != updatedAgents.count
+    }
+}
+
+enum HandOverTranscriptLine {
+    static func latestHandOverMessageID(in messages: [ChatMessage]) -> String? {
+        messages.last(where: { $0.wasAsked?.isHandOver == true })?.id
+    }
+
+    static func line(
+        for message: ChatMessage,
+        handover: Work.Handover?,
+        isLatestHandOver: Bool,
+        agents: [AgentInfo],
+        device: AgentInfo.Device = .this
+    ) -> String {
+        let isClean = message.wasAsked?.clean ?? false
+        guard isLatestHandOver, let handover, handover.clean == isClean else {
+            return isClean ? Copy.Asked.handOverClean : Copy.Asked.handOver
+        }
+        return bannerLine(handover: handover, agents: agents, device: device)
+    }
+
+    static func bannerLine(
+        handover: Work.Handover,
+        agents: [AgentInfo],
+        device: AgentInfo.Device = .this
+    ) -> String {
+        let rawTarget = handover.toAgent.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawTarget.isEmpty else {
+            return handover.clean ? Copy.Asked.handOverClean : Copy.Asked.handOver
+        }
+        let targetName = rawTarget == Worker.local
+            ? Copy.Agents.pickerLocal(on: device)
+            : AgentInfo.name(of: rawTarget, in: agents)
+        if handover.clean {
+            return Copy.Asked.handOverClean(to: targetName)
+        }
+        return Copy.Asked.handOver(to: targetName, step: handover.step, keptAttempts: handover.keptAttempts)
+    }
+
+    static func shouldShowStandaloneBanner(messages: [ChatMessage], handover: Work.Handover?) -> Bool {
+        handover != nil && latestHandOverMessageID(in: messages) == nil
+    }
+
+    static func activeTargetAgentID(running: Work.Action?, work: Work?) -> String {
+        let preferred: Work.Action = running == .cleanSwitch ? .cleanSwitch : .switch
+        let fallback: Work.Action = preferred == .cleanSwitch ? .switch : .cleanSwitch
+        return work?.offers(preferred)?.agentID
+            ?? work?.offers(fallback)?.agentID
+            ?? work?.next?.agentID
+            ?? work?.handover?.toAgent
+            ?? ""
+    }
+
+    /// `work.handover` carries no handover ID or timestamp, so its step may belong to an earlier switch.
+    static func activeStep(running _: Work.Action?, work _: Work?) -> String? {
+        nil
+    }
+}
+
+enum WorkersGroupEntries {
+    /// Returns folded entries for `group`, lifting `SessionGroups`'s `.done` cap when `showsAll` is true.
+    static func entries(
+        in group: SessionGroups.Group,
+        from groups: SessionGroups,
+        showsAll: Bool
+    ) -> [SessionGroups.Entry] {
+        guard showsAll else { return groups.entries(in: group) }
+        var result: [SessionGroups.Entry] = []
+        var emittedPlans: Set<String> = []
+        for session in group.sessions {
+            guard let groupID = session.work?.group?.id, let roof = groups.planRoof(id: groupID) else {
+                result.append(.session(session))
+                continue
+            }
+            guard shouldShow(roof, in: group.kind) else { continue }
+            if emittedPlans.insert(groupID).inserted {
+                result.append(.plan(roof))
+            }
+        }
+        return result
+    }
+
+    static func planRowSubtitle(roof: SessionGroups.PlanRoof, liveGroup: GroupSummary?) -> String {
+        if let liveGroup, liveGroup.id == roof.id {
+            let trimmed = liveGroup.line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return trimmed }
+        }
+        return roof.summary
+    }
+
+    static func expandedEntryCount(in group: SessionGroups.Group, from groups: SessionGroups) -> Int {
+        entries(in: group, from: groups, showsAll: true).count
+    }
+
+    private static func shouldShow(_ roof: SessionGroups.PlanRoof, in kind: SessionGroups.Group.Kind) -> Bool {
+        switch kind {
+        case .project:
+            return true
+        case .pinned:
+            return roof.state != .needsYou && roof.sessions.contains(where: \.pinned)
+        case let .state(bucket):
+            let belongsInPinned = roof.state != .needsYou && roof.sessions.contains(where: \.pinned)
+            return !belongsInPinned && roof.state == bucket
+        }
+    }
+}
+
+enum RaceViewState {
+    static func primaryKeepEntry(in race: RaceComparison) -> RaceComparison.Entry? {
+        guard !race.isDecided else { return nil }
+        return race.recommendedEntry ?? race.entries.first
+    }
+
+    static func secondaryKeepEntries(in race: RaceComparison) -> [RaceComparison.Entry] {
+        guard let primary = primaryKeepEntry(in: race) else { return [] }
+        return race.entries.filter { $0.sessionID != primary.sessionID }
+    }
+
+    static func removableLoser(in race: RaceComparison) -> RaceComparison.Entry? {
+        guard race.isDecided else { return nil }
+        return race.entries.first { $0.sessionID != race.keptSessionID && !$0.copyRemoved }
+    }
+
+    static func shouldStackColumns(entryCount: Int, isAccessibilitySize: Bool) -> Bool {
+        entryCount != 2 || isAccessibilitySize
+    }
+
+    static func displayName(
+        for agentID: String,
+        in agents: [AgentInfo],
+        device: AgentInfo.Device = .this
+    ) -> String {
+        if agentID == Worker.local {
+            return Copy.Agents.pickerLocal(on: device)
+        }
+        return AgentInfo.name(of: agentID, in: agents)
+    }
+
+    static func reconciledSelection(
+        first: String,
+        second: String,
+        defaultAgentID: String?,
+        availableIDs: [String]
+    ) -> (first: String, second: String) {
+        let resolvedFirst: String
+        if availableIDs.contains(first) {
+            resolvedFirst = first
+        } else if let defaultAgentID, availableIDs.contains(defaultAgentID) {
+            resolvedFirst = defaultAgentID
+        } else {
+            resolvedFirst = availableIDs.first ?? ""
+        }
+        let resolvedSecond: String
+        if availableIDs.contains(second), second != resolvedFirst {
+            resolvedSecond = second
+        } else {
+            resolvedSecond = availableIDs.first { $0 != resolvedFirst } ?? ""
+        }
+        return (resolvedFirst, resolvedSecond)
+    }
+
+    static func startValidationError(
+        isGitRepo: Bool,
+        isSupported: Bool,
+        prompt: String,
+        firstAgentID: String?,
+        secondAgentID: String?,
+        availableAgentIDs: Set<String>? = nil
+    ) -> String? {
+        guard isSupported else { return Copy.Workers.racesUnavailable }
+        guard isGitRepo else { return Copy.Workers.raceNeedsGit }
+        let first = firstAgentID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let second = secondAgentID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !first.isEmpty, !second.isEmpty, first != second else {
+            return Copy.Workers.raceNeedTwoAgents
+        }
+        if let availableAgentIDs, !availableAgentIDs.contains(first) || !availableAgentIDs.contains(second) {
+            return Copy.Workers.raceNeedTwoAgents
+        }
+        guard !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return Copy.Workers.racePromptRequired
+        }
+        return nil
+    }
+
+    struct SocketUpdateResult: Equatable, Sendable {
+        let race: RaceComparison?
+        let shouldReload: Bool
+        let cancelsInFlightLoad: Bool
+    }
+
+    static func applySocketUpdate(
+        _ update: RaceComparison,
+        current: RaceComparison?,
+        isLoading: Bool,
+        isBusy: Bool,
+        isUnsupported: Bool,
+        hasProblem: Bool
+    ) -> SocketUpdateResult {
+        let isPartial = update.entries.isEmpty
+        if let current {
+            let merged = current.merging(update)
+            let changed = merged != current
+            let shouldReload = isPartial && changed && !isLoading && !isBusy && !isUnsupported
+            return SocketUpdateResult(
+                race: changed ? merged : current,
+                shouldReload: shouldReload,
+                cancelsInFlightLoad: !isPartial && changed && !isBusy
+            )
+        }
+        guard !isPartial else {
+            let shouldReload = !isLoading && !isUnsupported && !hasProblem
+            return SocketUpdateResult(race: nil, shouldReload: shouldReload, cancelsInFlightLoad: false)
+        }
+        return SocketUpdateResult(race: update, shouldReload: false, cancelsInFlightLoad: !isBusy)
+    }
+
+    struct ReplyResult: Equatable, Sendable {
+        let race: RaceComparison
+        let shouldReload: Bool
+    }
+
+    static func resolveReply(_ reply: RaceComparison, live: RaceComparison?) -> ReplyResult {
+        guard let live else { return ReplyResult(race: reply, shouldReload: false) }
+        let merged = reply.merging(live)
+        let keptChanged = live.keptSessionID.map { $0 != reply.keptSessionID } ?? false
+        let recommendedChanged = live.recommendedSessionID.map { $0 != reply.recommendedSessionID } ?? false
+        let shouldReload = live.entries.isEmpty && (keptChanged || recommendedChanged)
+        return ReplyResult(race: merged, shouldReload: shouldReload)
+    }
+}
+
+enum GroupViewState {
+    struct AgentChoice: Equatable, Identifiable, Sendable {
+        let id: String
+        let name: String
+    }
+
+    static func isDraft(_ group: GroupSummary) -> Bool {
+        group.state == "draft"
+    }
+
+    static func canStart(_ group: GroupSummary, isConnected: Bool) -> Bool {
+        isDraft(group) && isConnected && !group.parts.isEmpty
+    }
+
+    static func canMerge(_ group: GroupSummary, isConnected: Bool) -> Bool {
+        guard isConnected, !isDraft(group), group.state != "landed", group.state != "done" else {
+            return false
+        }
+        let allMerged = !group.parts.isEmpty && group.parts.allSatisfy { $0.stage == "merged" }
+        return group.workState == .ready || (group.state == "failed" && allMerged)
+    }
+
+    static func shouldApplySocketState(_ socketState: String, over currentState: String) -> Bool {
+        if socketState.isEmpty { return false }
+        if currentState == "landed" && socketState != "landed" { return false }
+        if currentState != "draft" && socketState == "draft" { return false }
+        return true
+    }
+
+    static func merge(_ base: GroupSummary, with update: GroupSummary) -> GroupSummary {
+        if !update.state.isEmpty && !shouldApplySocketState(update.state, over: base.state) {
+            return base
+        }
+        return base.merging(update)
+    }
+
+    struct SocketUpdateResult: Equatable, Sendable {
+        let group: GroupSummary?
+        let shouldReload: Bool
+        let cancelsInFlightLoad: Bool
+    }
+
+    static func applySocketUpdate(
+        _ update: GroupSummary,
+        current: GroupSummary?,
+        isLoading: Bool,
+        isBusy: Bool,
+        isUnsupported: Bool,
+        hasProblem: Bool
+    ) -> SocketUpdateResult {
+        let isPartial = update.parts.isEmpty
+        if let current {
+            let merged = merge(current, with: update)
+            let changed = merged != current
+            let shouldReload = isPartial && changed && !isLoading && !isBusy && !isUnsupported
+            return SocketUpdateResult(
+                group: changed ? merged : current,
+                shouldReload: shouldReload,
+                cancelsInFlightLoad: !isPartial && changed && !isBusy
+            )
+        }
+        guard !isPartial else {
+            let shouldReload = !isLoading && !isUnsupported && !hasProblem
+            return SocketUpdateResult(group: nil, shouldReload: shouldReload, cancelsInFlightLoad: false)
+        }
+        return SocketUpdateResult(group: update, shouldReload: false, cancelsInFlightLoad: !isBusy)
+    }
+
+    struct ReplyResult: Equatable, Sendable {
+        let group: GroupSummary
+        let shouldReload: Bool
+    }
+
+    static func resolveReply(_ reply: GroupSummary, live: GroupSummary?) -> ReplyResult {
+        guard let live else { return ReplyResult(group: reply, shouldReload: false) }
+        let merged = merge(reply, with: live)
+        let appliedLiveState = shouldApplySocketState(live.state, over: reply.state)
+        let shouldReload = live.parts.isEmpty && appliedLiveState && (
+            live.state != reply.state || (!live.line.isEmpty && live.line != reply.line)
+        )
+        return ReplyResult(group: merged, shouldReload: shouldReload)
+    }
+
+    static func canSplitPlan(
+        isWorkersSupported: Bool,
+        hasGroup: Bool,
+        planStepCount: Int,
+        isGitRepo: Bool?
+    ) -> Bool {
+        isWorkersSupported && !hasGroup && planStepCount >= 2 && isGitRepo == true
+    }
+
+    static func inferredIsGitRepo(changesIsGitRepo: Bool?, isInCopy: Bool, hasMain: Bool) -> Bool? {
+        if let changesIsGitRepo { return changesIsGitRepo }
+        if isInCopy || hasMain { return true }
+        return nil
+    }
+
+    static func availableAgentChoices(
+        agents: [AgentInfo],
+        hasLocalModel: Bool,
+        device: AgentInfo.Device = .this
+    ) -> [AgentChoice] {
+        var choices = agents
+            .filter { $0.state == .ready }
+            .map { AgentChoice(id: $0.id, name: $0.displayName) }
+        if hasLocalModel {
+            choices.append(AgentChoice(id: Worker.local, name: Copy.Agents.pickerLocal(on: device)))
+        }
+        return choices
+    }
+
+    static func dependencyTitles(for part: GroupSummary.Part, in parts: [GroupSummary.Part]) -> [String] {
+        let byID = Dictionary(parts.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
+        return part.after.map { id in
+            if let title = byID[id], !title.isEmpty { return title }
+            return id
+        }
+    }
+}
+
+enum WorkersNavAction: Equatable, Sendable {
+    enum TakePlan: Equatable, Sendable {
+        case open(WorkersNavAction)
+        case blocked
+        case passthrough
+    }
+
+    case race(String)
+    case group(String)
+    case splitPlan
+
+    static func takePlan(for action: Work.Action?, work: Work?) -> TakePlan {
+        switch action {
+        case .keepRace?, .removeLoser?:
+            guard let id = work?.race?.id, !id.isEmpty else { return .blocked }
+            return .open(.race(id))
+        case .startGroup?, .landGroup?:
+            guard let id = work?.group?.id, !id.isEmpty else { return .blocked }
+            return .open(.group(id))
+        case .splitPlan?:
+            return .open(.splitPlan)
+        default:
+            return .passthrough
+        }
+    }
+
+    static func route(for action: Work.Action?, work: Work?) -> WorkersNavAction? {
+        if case let .open(navAction) = takePlan(for: action, work: work) {
+            return navAction
+        }
+        return nil
     }
 }

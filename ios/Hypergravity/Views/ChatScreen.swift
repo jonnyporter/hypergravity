@@ -18,11 +18,39 @@ struct ChatScreen: View {
     @State private var confirmsResetCare = false
     @State private var isResettingCare = false
     @State private var resetCareError: String?
+    @State private var workersSupported = false
 
     private var isOnTop: Bool { navigator.path.last == .chat(chat) }
 
     /// While the keyboard is open on a small phone, or with very large text.
     private var isTight: Bool { isTyping && (typeSize.isAccessibilitySize || height < 440) }
+
+    private var planSteps: [PlanStep] {
+        chat.socket.planSteps.isEmpty ? chat.session.planSteps : chat.socket.planSteps
+    }
+
+    private var canSplitPlan: Bool {
+        GroupViewState.canSplitPlan(
+            isWorkersSupported: workersSupported,
+            hasGroup: chat.work?.group != nil,
+            planStepCount: planSteps.count,
+            isGitRepo: chat.changesResponse?.isGitRepo
+        )
+    }
+
+    private var presentedWorkersSheet: Binding<WorkersSheetTarget?> {
+        Binding(
+            get: { isOnTop ? navigator.workersSheet : nil },
+            set: { next in
+                if next == nil { navigator.closeWorkersSheet() }
+            }
+        )
+    }
+
+    private var handoverTargetName: String {
+        let raw = HandOverTranscriptLine.activeTargetAgentID(running: chat.running, work: chat.work)
+        return raw.isEmpty ? "another agent" : RaceViewState.displayName(for: raw, in: appState.agents, device: .phone)
+    }
 
     var body: some View {
         let look = WorkSteps.Look(chat.work, isHere: isOnTop && scenePhase == .active && !showsReach && !showsTip)
@@ -30,6 +58,22 @@ struct ChatScreen: View {
             head
             if !isTight, !chat.agreed.isUnsupported, chat.agreed.agreed != nil {
                 AgreedStrip(agreed: chat.agreed, isInReach: chat.isInReach)
+            }
+            if !isTight {
+                if chat.running == .switch || chat.running == .cleanSwitch {
+                    HandingOverBanner(
+                        targetName: handoverTargetName,
+                        step: HandOverTranscriptLine.activeStep(running: chat.running, work: chat.work)
+                    )
+                } else if HandOverTranscriptLine.shouldShowStandaloneBanner(
+                    messages: chat.socket.messages,
+                    handover: chat.work?.handover
+                ), let handover = chat.work?.handover {
+                    HandOverNoticeLine(handover: handover, agents: appState.agents)
+                }
+                if chat.work?.race != nil || chat.work?.group != nil || canSplitPlan {
+                    workersContextStrip
+                }
             }
             Conversation(chat: chat, onResetCare: { confirmsResetCare = true })
             if !isTight {
@@ -65,9 +109,25 @@ struct ChatScreen: View {
             try? await Task.sleep(for: WorkSteps.glance)
             if !Task.isCancelled { await chat.steps.look(at: chat.work) }
         }
+        .task(id: "\(appState.pairingGeneration)-\(appState.networkGeneration)-\(scenePhase == .active)-\(chat.session.id)") {
+            guard scenePhase == .active else { return }
+            let support = await chat.client.probeWorkers()
+            if support != .unavailable {
+                workersSupported = (support == .supported)
+            }
+        }
+        .onChange(of: appState.pairingGeneration) { _, _ in
+            workersSupported = false
+        }
         // A sheet does not always inherit these, and would crash without them.
         .sheet(isPresented: $showsReach) { ReachSheet(chat: chat).environmentObject(navigator) }
         .sheet(isPresented: $showsTip, onDismiss: tipJar.dismissPrompt) { TipScreen().environmentObject(tipJar) }
+        .sheet(item: presentedWorkersSheet) { target in
+            WorkersSheetHost(target: target, chat: chat)
+                .environmentObject(appState)
+                .environmentObject(tipJar)
+                .environmentObject(navigator)
+        }
         .onChange(of: chat.work?.outsideRead) { _, sources in
             if sources?.isEmpty != false { resetCareError = nil }
         }
@@ -184,6 +244,89 @@ struct ChatScreen: View {
     private var agentName: String {
         let worker = chat.session.worker
         return worker.isLocal ? appState.name(worker) : AgentInfo.name(of: worker.agentID, in: appState.agents)
+    }
+
+    private var workersContextStrip: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let race = chat.work?.race {
+                let badge = Copy.Workers.raceBadge(recommended: race.recommended, kept: race.kept)
+                Button {
+                    navigator.openWorkersSheet(.race(id: race.id, sessionID: chat.session.id))
+                } label: {
+                    HStack(spacing: 10) {
+                        Text(Copy.Workers.raceHeading)
+                            .type(.label)
+                            .foregroundStyle(HG.ink)
+                        if let badge {
+                            Text(badge)
+                                .type(.label)
+                                .foregroundStyle(race.kept ? HG.accentText : HG.muted)
+                        }
+                        Spacer(minLength: 8)
+                        Chevron().foregroundStyle(HG.dim)
+                    }
+                    .frame(minHeight: 40)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.row)
+            }
+            if let group = chat.work?.group {
+                let partText = Copy.Workers.partProgress(group.part, of: group.of)
+                let noteParts = [partText, group.waitsFor.map(Copy.Workers.groupWaitsFor)]
+                    .compactMap { $0 }
+                    .filter { !$0.isEmpty }
+                Button {
+                    navigator.openWorkersSheet(.group(id: group.id, sessionID: chat.session.id))
+                } label: {
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(group.title.isEmpty ? Copy.Workers.splitPlanHeading : group.title)
+                                .type(.label)
+                                .foregroundStyle(HG.ink)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            if !noteParts.isEmpty {
+                                Text(noteParts.joined(separator: ", "))
+                                    .type(.label)
+                                    .foregroundStyle(HG.muted)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            }
+                        }
+                        Spacer(minLength: 8)
+                        Chevron().foregroundStyle(HG.dim)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.row)
+                .overlay(alignment: .top) { if chat.work?.race != nil { Rule() } }
+            } else if canSplitPlan {
+                Button {
+                    navigator.openWorkersSheet(.splitPlan(
+                        sessionID: chat.session.id,
+                        project: chat.session.copyOf ?? chat.session.workspacePath,
+                        isGitRepo: true
+                    ))
+                } label: {
+                    HStack(spacing: 10) {
+                        Text(Copy.Workers.splitPlan)
+                            .type(.label)
+                            .foregroundStyle(HG.accentText)
+                        Spacer(minLength: 8)
+                        Chevron().foregroundStyle(HG.dim)
+                    }
+                    .frame(minHeight: 40)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.row)
+                .overlay(alignment: .top) { if chat.work?.race != nil { Rule() } }
+            }
+        }
+        .padding(.horizontal, Space.side)
+        .frame(maxWidth: ScreenWidth.column)
+        .frame(maxWidth: .infinity)
+        .overlay(alignment: .bottom) { Rule() }
     }
 
     private func place(_ worker: String) -> String {
@@ -597,6 +740,7 @@ private struct Conversation: View {
     @ObservedObject var chat: ChatModel
     let onResetCare: () -> Void
 
+    @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var navigator: Navigator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -674,6 +818,13 @@ private struct Conversation: View {
         case let .message(message):
             if message.role == .assistant {
                 MessageText(text: message.content).equatable()
+            } else if message.wasAsked?.isHandOver == true {
+                HandOverMessageRow(
+                    message: message,
+                    handover: chat.work?.handover,
+                    isLatestHandOver: message.id == HandOverTranscriptLine.latestHandOverMessageID(in: chat.socket.messages),
+                    agents: appState.agents
+                )
             } else {
                 SentMessage(
                     message: message,

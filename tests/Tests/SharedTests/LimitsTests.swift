@@ -876,6 +876,417 @@ struct LimitsTests {
         #expect(transientHelper.groupsFetchCount == 0)
         transientSocket.stop()
     }
+
+    // MARK: - iPhone UI state helpers
+
+    @Test func workersScreenStateHandlesUnsupportedAndAdvice() {
+        #expect(WorkersScreenState.displayMode(isSupported: nil, hasAgents: false) == .checking)
+        #expect(WorkersScreenState.displayMode(isSupported: nil, hasAgents: true) == .agentsOnly)
+        #expect(WorkersScreenState.displayMode(isSupported: false, hasAgents: false) == .agentsOnly)
+        #expect(WorkersScreenState.displayMode(isSupported: true, hasAgents: true) == .limits)
+        #expect(WorkersScreenState.showsUsageSection(support: nil, isLoading: true))
+        #expect(!WorkersScreenState.showsUsageSection(support: nil, isLoading: false))
+        #expect(!WorkersScreenState.showsUsageSection(support: false, isLoading: true))
+        #expect(WorkersScreenState.showsUsageSection(support: true, isLoading: false))
+
+        #expect(WorkersScreenState.costSectionState(isLoading: true, agents: []) == .loading)
+        let emptyAgent = WorkerEntry(id: "claude", name: "Claude Code")
+        #expect(WorkersScreenState.costSectionState(isLoading: false, agents: [emptyAgent]) == .empty)
+        let usedAgent = WorkerEntry(
+            id: "codex",
+            name: "Codex",
+            cost: WorkerCost(tokensIn: 1000, estimatedUSD: 0.25)
+        )
+        #expect(WorkersScreenState.costSectionState(isLoading: false, agents: [emptyAgent, usedAgent]) == .rows)
+
+        let localAgent = WorkerEntry(id: Worker.local, name: "Your Mac")
+        let advice = WorkerAdvice(worker: Worker.local, because: "saving", plan: "claude", line: "Small fixes suggest Qwen3 14B")
+        #expect(WorkersScreenState.adviceLine(for: emptyAgent, advice: advice, suggestLocalWhenLow: true) == "Small fixes suggest Qwen3 14B")
+        #expect(WorkersScreenState.adviceLine(for: usedAgent, advice: advice, suggestLocalWhenLow: true) == nil)
+        #expect(WorkersScreenState.adviceLine(for: emptyAgent, advice: advice, suggestLocalWhenLow: false) == nil)
+        let planlessAdvice = WorkerAdvice(worker: Worker.local, because: "saving", line: "Use local model")
+        #expect(WorkersScreenState.adviceLine(for: localAgent, advice: planlessAdvice, suggestLocalWhenLow: true) == "Use local model")
+        #expect(WorkersScreenState.adviceLine(for: emptyAgent, advice: planlessAdvice, suggestLocalWhenLow: true) == nil)
+    }
+
+    @Test func handOverTranscriptLineSelectsLatestMatchingDetails() throws {
+        var first = ChatMessage(id: "m1", sessionID: "s1", role: .user, content: "first brief")
+        first.asked = Asked(step: Asked.handOver, clean: false)
+        var second = ChatMessage(id: "m2", sessionID: "s1", role: .user, content: "second brief")
+        second.asked = Asked(step: Asked.handOver, clean: false)
+        var cleanMsg = ChatMessage(id: "m3", sessionID: "s1", role: .user, content: "clean brief")
+        cleanMsg.asked = Asked(step: Asked.handOver, clean: true)
+        let plain = ChatMessage(id: "m4", sessionID: "s1", role: .user, content: "Hello")
+
+        let agents = [AgentInfo(id: "codex", name: "Codex")]
+        let handover = Work.Handover(fromAgent: "claude", toAgent: "codex", step: "step 4 of 6", keptAttempts: 3, clean: false)
+
+        #expect(HandOverTranscriptLine.latestHandOverMessageID(in: [first, second, plain]) == "m2")
+        #expect(HandOverTranscriptLine.line(for: first, handover: handover, isLatestHandOver: false, agents: agents, device: .phone) == Copy.Asked.handOver)
+        #expect(HandOverTranscriptLine.line(for: second, handover: handover, isLatestHandOver: true, agents: agents, device: .phone) == "Handed over to Codex at step 4 of 6, kept goal and 3 failed attempts")
+        #expect(HandOverTranscriptLine.line(for: cleanMsg, handover: handover, isLatestHandOver: true, agents: agents, device: .phone) == Copy.Asked.handOverClean)
+        #expect(!HandOverTranscriptLine.shouldShowStandaloneBanner(messages: [first, second], handover: handover))
+        #expect(HandOverTranscriptLine.shouldShowStandaloneBanner(messages: [plain], handover: handover))
+
+        let localHandover = Work.Handover(fromAgent: "claude", toAgent: Worker.local, clean: true)
+        #expect(HandOverTranscriptLine.bannerLine(handover: localHandover, agents: agents, device: .phone) == "Started clean with Your Mac, kept agreed goal")
+        let emptyTarget = Work.Handover(fromAgent: "claude", toAgent: "")
+        #expect(HandOverTranscriptLine.bannerLine(handover: emptyTarget, agents: agents, device: .phone) == Copy.Asked.handOver)
+
+        let dualOfferWork = try Made.work("ready", "checked", "Ready", [
+            "handover": ["from_agent": "claude", "to_agent": "codex", "step": "step 2 of 6", "clean": false],
+            "next": ["do": "switch", "agent": "codex", "title": "Hand over"],
+            "also": [["do": "clean_switch", "agent": Worker.local, "title": "Clean hand-over"]],
+        ])
+        #expect(HandOverTranscriptLine.activeTargetAgentID(running: .cleanSwitch, work: dualOfferWork) == Worker.local)
+        #expect(HandOverTranscriptLine.activeTargetAgentID(running: .switch, work: dualOfferWork) == "codex")
+        #expect(HandOverTranscriptLine.activeStep(running: .cleanSwitch, work: dualOfferWork) == nil)
+        #expect(HandOverTranscriptLine.activeStep(running: .switch, work: dualOfferWork) == nil)
+    }
+
+    @Test func workersGroupEntriesExpandsAllFoldedDoneRowsAndUsesLiveSummary() throws {
+        func donePart(_ id: String, num: Int) throws -> SessionSummary {
+            let work = try Made.work("done", "in_main", "Part \(num)", [
+                "group": ["id": "grp-done", "title": "Cleanup", "part": num, "of": 2],
+            ])
+            return try Made.session(id, work: work, updated: "2026-12-25T12:0\(num):00Z")
+        }
+        let sessions = [
+            try donePart("g1", num: 1),
+            try donePart("g2", num: 2),
+            try Made.session("s1", work: Made.work("done", "in_main", "In main"), updated: "2026-12-25T12:11:00Z"),
+            try Made.session("s2", work: Made.work("done", "in_main", "In main"), updated: "2026-12-25T12:12:00Z"),
+            try Made.session("s3", work: Made.work("done", "in_main", "In main"), updated: "2026-12-25T12:13:00Z"),
+            try Made.session("s4", work: Made.work("done", "in_main", "In main"), updated: "2026-12-25T12:14:00Z"),
+            try Made.session("s5", work: Made.work("done", "in_main", "In main"), updated: "2026-12-25T12:15:00Z"),
+        ]
+        let grouped = SessionGroups(sessions)
+        let doneGroup = try #require(grouped.visibleGroups.first { $0.kind == .state(.done) })
+        let collapsed = WorkersGroupEntries.entries(in: doneGroup, from: grouped, showsAll: false)
+        let expanded = WorkersGroupEntries.entries(in: doneGroup, from: grouped, showsAll: true)
+        #expect(collapsed.count == 5)
+        #expect(expanded.count == 6)
+
+        let roof = try #require(grouped.planRoof(id: "grp-done"))
+        let live = GroupSummary(id: "grp-done", state: "done", line: "2 done, merged")
+        #expect(WorkersGroupEntries.planRowSubtitle(roof: roof, liveGroup: live) == "2 done, merged")
+        #expect(WorkersGroupEntries.planRowSubtitle(roof: roof, liveGroup: GroupSummary(id: "other", line: "Ignored")) == roof.summary)
+        #expect(Copy.Workers.planTitle("Cleanup", parts: 1) == "Cleanup")
+        #expect(Copy.Workers.planTitle("Cleanup", parts: 4) == "Cleanup (4 parts)")
+    }
+
+    @Test func raceGroupAndNavActionDecisionsGuardOfflineAndUnsupported() throws {
+        let undecided = RaceComparison(
+            id: "r1",
+            recommendedSessionID: "s-codex",
+            entries: [
+                .init(sessionID: "s-claude", agentID: "claude", checksPassed: 32, checksFailed: 2),
+                .init(sessionID: "s-codex", agentID: "codex", checksPassed: 34, checksFailed: 0),
+            ]
+        )
+        #expect(RaceViewState.primaryKeepEntry(in: undecided)?.sessionID == "s-codex")
+        #expect(RaceViewState.secondaryKeepEntries(in: undecided).map(\.sessionID) == ["s-claude"])
+        #expect(RaceViewState.removableLoser(in: undecided) == nil)
+        #expect(!RaceViewState.shouldStackColumns(entryCount: 2, isAccessibilitySize: false))
+        #expect(RaceViewState.shouldStackColumns(entryCount: 2, isAccessibilitySize: true))
+        #expect(RaceViewState.shouldStackColumns(entryCount: 3, isAccessibilitySize: false))
+
+        var decided = undecided
+        decided.keptSessionID = "s-codex"
+        #expect(RaceViewState.primaryKeepEntry(in: decided) == nil)
+        #expect(RaceViewState.removableLoser(in: decided)?.sessionID == "s-claude")
+        decided.entries[0].copyRemoved = true
+        #expect(RaceViewState.removableLoser(in: decided) == nil)
+
+        #expect(RaceViewState.startValidationError(isGitRepo: true, isSupported: false, prompt: "Fix", firstAgentID: "codex", secondAgentID: "claude") == Copy.Workers.racesUnavailable)
+        #expect(RaceViewState.startValidationError(isGitRepo: false, isSupported: true, prompt: "Fix", firstAgentID: "codex", secondAgentID: "claude") == Copy.Workers.raceNeedsGit)
+        #expect(RaceViewState.startValidationError(isGitRepo: true, isSupported: true, prompt: "Fix", firstAgentID: "codex", secondAgentID: "codex") == Copy.Workers.raceNeedTwoAgents)
+        #expect(RaceViewState.startValidationError(isGitRepo: true, isSupported: true, prompt: "   ", firstAgentID: "codex", secondAgentID: "claude") == Copy.Workers.racePromptRequired)
+        #expect(RaceViewState.startValidationError(isGitRepo: true, isSupported: true, prompt: "Fix", firstAgentID: "codex", secondAgentID: "claude") == nil)
+        #expect(RaceViewState.startValidationError(
+            isGitRepo: true,
+            isSupported: true,
+            prompt: "Fix",
+            firstAgentID: "claude",
+            secondAgentID: "codex",
+            availableAgentIDs: ["codex", "antigravity"]
+        ) == Copy.Workers.raceNeedTwoAgents)
+        #expect(RaceViewState.startValidationError(
+            isGitRepo: true,
+            isSupported: true,
+            prompt: "Fix",
+            firstAgentID: "codex",
+            secondAgentID: "antigravity",
+            availableAgentIDs: ["codex", "antigravity"]
+        ) == nil)
+        let reseeded = RaceViewState.reconciledSelection(
+            first: "claude",
+            second: "codex",
+            defaultAgentID: "claude",
+            availableIDs: ["codex", "antigravity"]
+        )
+        #expect(reseeded.first == "codex")
+        #expect(reseeded.second == "antigravity")
+        let keptValid = RaceViewState.reconciledSelection(
+            first: "antigravity",
+            second: "codex",
+            defaultAgentID: "claude",
+            availableIDs: ["codex", "antigravity"]
+        )
+        #expect(keptValid.first == "antigravity")
+        #expect(keptValid.second == "codex")
+        let displayAgents = [AgentInfo(id: "codex", name: "Codex")]
+        #expect(RaceViewState.displayName(for: Worker.local, in: displayAgents, device: .phone) == "Your Mac")
+        #expect(RaceViewState.displayName(for: Worker.local, in: displayAgents, device: .mac) == "This Mac")
+        #expect(RaceViewState.displayName(for: "codex", in: displayAgents, device: .phone) == "Codex")
+
+        let draft = GroupSummary(id: "g1", state: "draft", parts: [.init(id: "p1", title: "Parse"), .init(id: "p2", title: "Wire", after: ["p1"])])
+        #expect(GroupViewState.isDraft(draft))
+        #expect(GroupViewState.canStart(draft, isConnected: true))
+        #expect(!GroupViewState.canStart(draft, isConnected: false))
+        #expect(!GroupViewState.canMerge(draft, isConnected: true))
+        #expect(GroupViewState.dependencyTitles(for: draft.parts[1], in: draft.parts) == ["Parse"])
+
+        let ready = GroupSummary(id: "g1", state: "ready", parts: draft.parts)
+        #expect(GroupViewState.canMerge(ready, isConnected: true))
+        #expect(!GroupViewState.canMerge(ready, isConnected: false))
+        let landed = GroupSummary(id: "g1", state: "landed", parts: draft.parts)
+        #expect(!GroupViewState.canMerge(landed, isConnected: true))
+
+        #expect(!GroupViewState.canSplitPlan(isWorkersSupported: false, hasGroup: false, planStepCount: 3, isGitRepo: true))
+        #expect(!GroupViewState.canSplitPlan(isWorkersSupported: true, hasGroup: true, planStepCount: 3, isGitRepo: true))
+        #expect(!GroupViewState.canSplitPlan(isWorkersSupported: true, hasGroup: false, planStepCount: 1, isGitRepo: true))
+        #expect(!GroupViewState.canSplitPlan(isWorkersSupported: true, hasGroup: false, planStepCount: 3, isGitRepo: nil))
+        #expect(!GroupViewState.canSplitPlan(isWorkersSupported: true, hasGroup: false, planStepCount: 3, isGitRepo: false))
+        #expect(GroupViewState.canSplitPlan(isWorkersSupported: true, hasGroup: false, planStepCount: 3, isGitRepo: true))
+        #expect(GroupViewState.inferredIsGitRepo(changesIsGitRepo: false, isInCopy: true, hasMain: true) == false)
+        #expect(GroupViewState.inferredIsGitRepo(changesIsGitRepo: true, isInCopy: false, hasMain: false) == true)
+        #expect(GroupViewState.inferredIsGitRepo(changesIsGitRepo: nil, isInCopy: true, hasMain: false) == true)
+        #expect(GroupViewState.inferredIsGitRepo(changesIsGitRepo: nil, isInCopy: false, hasMain: true) == true)
+        #expect(GroupViewState.inferredIsGitRepo(changesIsGitRepo: nil, isInCopy: false, hasMain: false) == nil)
+
+        let workWithLinks = try Made.work("ready", "checked", "Ready", [
+            "race": ["id": "race-9f1c"],
+            "group": ["id": "grp-4a2b", "title": "Search", "part": 1, "of": 2],
+        ])
+        #expect(WorkersNavAction.route(for: .keepRace, work: workWithLinks) == .race("race-9f1c"))
+        #expect(WorkersNavAction.route(for: .removeLoser, work: workWithLinks) == .race("race-9f1c"))
+        #expect(WorkersNavAction.route(for: .startGroup, work: workWithLinks) == .group("grp-4a2b"))
+        #expect(WorkersNavAction.route(for: .landGroup, work: workWithLinks) == .group("grp-4a2b"))
+        #expect(WorkersNavAction.route(for: .splitPlan, work: workWithLinks) == .splitPlan)
+        #expect(WorkersNavAction.route(for: .cleanSwitch, work: workWithLinks) == nil)
+        #expect(WorkersNavAction.route(for: .keepRace, work: nil) == nil)
+        #expect(WorkersNavAction.takePlan(for: .keepRace, work: nil) == .blocked)
+        #expect(WorkersNavAction.takePlan(for: .removeLoser, work: nil) == .blocked)
+        #expect(WorkersNavAction.takePlan(for: .startGroup, work: nil) == .blocked)
+        #expect(WorkersNavAction.takePlan(for: .landGroup, work: nil) == .blocked)
+        #expect(WorkersNavAction.takePlan(for: .keepRace, work: workWithLinks) == .open(.race("race-9f1c")))
+        #expect(WorkersNavAction.takePlan(for: .splitPlan, work: nil) == .open(.splitPlan))
+        #expect(WorkersNavAction.takePlan(for: .cleanSwitch, work: workWithLinks) == .passthrough)
+
+        #expect(Copy.Workers.partProgress(2, of: 4) == "Part 2 of 4")
+        #expect(Copy.Workers.partProgress(0, of: 4) == "")
+        #expect(Copy.Workers.groupWaitsFor("Parse input") == "Waiting for Parse input")
+        #expect(Copy.Workers.stageLabel("done") == "Done")
+        #expect(Copy.Workers.stageLabel("merged") == "Merged")
+        #expect(Copy.Workers.stageLabel("landed") == "In main")
+        #expect(Copy.Workers.raceBadge(recommended: true, kept: false) == Copy.Workers.recommended)
+        #expect(Copy.Workers.raceBadge(recommended: true, kept: true) == Copy.Workers.kept)
+        #expect(Copy.Workers.raceBadge(recommended: false, kept: false) == nil)
+    }
+
+    @Test func partialSocketUpdatesPreserveInitialLoadsAndMutationReplies() {
+        let partialRace = RaceComparison(
+            id: "r1",
+            project: "/work/harbor-api",
+            keptSessionID: "s-codex",
+            recommendedSessionID: "s-codex"
+        )
+        let raceDuringLoad = RaceViewState.applySocketUpdate(
+            partialRace,
+            current: nil,
+            isLoading: true,
+            isBusy: false,
+            isUnsupported: false,
+            hasProblem: false
+        )
+        #expect(raceDuringLoad.race == nil)
+        #expect(!raceDuringLoad.shouldReload)
+        #expect(!raceDuringLoad.cancelsInFlightLoad)
+
+        let fullRace = RaceComparison(
+            id: "r1",
+            project: "/work/harbor-api",
+            baseCommit: "abc",
+            keptSessionID: nil,
+            recommendedSessionID: "s-codex",
+            whyRecommended: "Passed all checks.",
+            entries: [
+                .init(sessionID: "s-codex", agentID: "codex", checksPassed: 34),
+                .init(sessionID: "s-claude", agentID: "claude", checksPassed: 32, checksFailed: 2),
+            ]
+        )
+        let loadedRace = RaceViewState.resolveReply(fullRace, live: partialRace)
+        #expect(loadedRace.race.entries.count == 2)
+        #expect(loadedRace.race.keptSessionID == "s-codex")
+        #expect(loadedRace.race.whyRecommended == "Passed all checks.")
+        #expect(loadedRace.shouldReload)
+
+        var removedRace = fullRace
+        removedRace.keptSessionID = "s-codex"
+        removedRace.entries[1].copyRemoved = true
+        let raceDuringRemove = RaceViewState.applySocketUpdate(
+            partialRace,
+            current: RaceComparison(
+                id: "r1",
+                project: "/work/harbor-api",
+                keptSessionID: "s-codex",
+                recommendedSessionID: "s-codex",
+                entries: fullRace.entries
+            ),
+            isLoading: false,
+            isBusy: true,
+            isUnsupported: false,
+            hasProblem: false
+        )
+        #expect(!raceDuringRemove.cancelsInFlightLoad)
+        #expect(!raceDuringRemove.shouldReload)
+        let afterRemove = RaceViewState.resolveReply(removedRace, live: partialRace)
+        #expect(afterRemove.race.entries[1].copyRemoved)
+        #expect(!afterRemove.shouldReload)
+        let sparseRaceEvent = RaceComparison(id: "r1", project: "/work/harbor-api")
+        let afterSparse = RaceViewState.resolveReply(removedRace, live: sparseRaceEvent)
+        #expect(afterSparse.race.keptSessionID == "s-codex")
+        #expect(!afterSparse.shouldReload)
+
+        let partialGroup = GroupSummary(
+            id: "g1",
+            project: "",
+            title: "",
+            target: "",
+            state: "ready",
+            line: "2 merged"
+        )
+        let groupDuringLoad = GroupViewState.applySocketUpdate(
+            partialGroup,
+            current: nil,
+            isLoading: true,
+            isBusy: false,
+            isUnsupported: false,
+            hasProblem: false
+        )
+        #expect(groupDuringLoad.group == nil)
+        #expect(!groupDuringLoad.shouldReload)
+        #expect(!groupDuringLoad.cancelsInFlightLoad)
+
+        let fullGroup = GroupSummary(
+            id: "g1",
+            project: "/work/harbor-api",
+            title: "Search rewrite",
+            target: "trunk",
+            integrationBranch: "hyg/group-g1",
+            state: "working",
+            line: "1 working, 1 merged",
+            parts: [
+                .init(id: "p1", sessionID: "s1", title: "Parse", stage: "merged"),
+                .init(id: "p2", sessionID: "s2", title: "Wire", stage: "working"),
+            ]
+        )
+        let loadedGroup = GroupViewState.resolveReply(fullGroup, live: partialGroup)
+        #expect(loadedGroup.group.title == "Search rewrite")
+        #expect(loadedGroup.group.displayTarget == "trunk")
+        #expect(loadedGroup.group.parts.count == 2)
+        #expect(loadedGroup.group.state == "ready")
+        #expect(loadedGroup.group.line == "2 merged")
+        #expect(loadedGroup.shouldReload)
+
+        let landedGroup = GroupSummary(
+            id: "g1",
+            project: "/work/harbor-api",
+            title: "Search rewrite",
+            target: "main",
+            integrationBranch: "hyg/group-g1",
+            state: "landed",
+            line: "Merged",
+            parts: [
+                .init(id: "p1", sessionID: "s1", title: "Parse", stage: "landed"),
+                .init(id: "p2", sessionID: "s2", title: "Wire", stage: "landed"),
+            ]
+        )
+        let staleLanding = GroupSummary(id: "g1", state: "landing", line: "Merging")
+        let afterLand = GroupViewState.resolveReply(landedGroup, live: staleLanding)
+        #expect(afterLand.group.state == "landed")
+        #expect(afterLand.group.line == "Merged")
+        #expect(afterLand.group.parts.allSatisfy { $0.stage == "landed" })
+        #expect(!afterLand.shouldReload)
+
+        let staleDraft = GroupSummary(id: "g1", state: "draft", line: "2 parts")
+        let afterStart = GroupViewState.resolveReply(fullGroup, live: staleDraft)
+        #expect(afterStart.group.state == "working")
+        #expect(afterStart.group.parts.allSatisfy { $0.sessionID != nil })
+        #expect(!afterStart.shouldReload)
+    }
+
+    @Test func groupCanMergeAllowsRetryingFailedWhenAllPartsMerged() {
+        let mergedParts = [
+            GroupSummary.Part(id: "p1", sessionID: "s1", title: "Parse", stage: "merged"),
+            GroupSummary.Part(id: "p2", sessionID: "s2", title: "Wire", stage: "merged"),
+        ]
+        let failedAllMerged = GroupSummary(id: "g1", state: "failed", parts: mergedParts)
+        #expect(GroupViewState.canMerge(failedAllMerged, isConnected: true))
+        #expect(!GroupViewState.canMerge(failedAllMerged, isConnected: false))
+
+        let failedIncomplete = GroupSummary(
+            id: "g1",
+            state: "failed",
+            parts: [mergedParts[0], .init(id: "p2", sessionID: "s2", title: "Wire", stage: "failed")]
+        )
+        #expect(!GroupViewState.canMerge(failedIncomplete, isConnected: true))
+        #expect(!GroupViewState.canMerge(GroupSummary(id: "g1", state: "failed", parts: []), isConnected: true))
+    }
+
+    @Test func workersRefreshAndDoneCountReflectActualState() throws {
+        let checking = AgentInfo(id: "claude", name: "Claude Code", state: .checking)
+        let ready = AgentInfo(id: "claude", name: "Claude Code", state: .ready)
+        let readyWithUsage = AgentInfo(
+            id: "claude",
+            name: "Claude Code",
+            state: .ready,
+            usage: [.init(name: "5 hours", used: 0.4, resetsAt: nil)]
+        )
+        #expect(WorkersScreenState.shouldRefreshWorkers(previousAgents: [checking], updatedAgents: [ready]))
+        #expect(WorkersScreenState.shouldRefreshWorkers(previousAgents: [ready], updatedAgents: [readyWithUsage]))
+        #expect(!WorkersScreenState.shouldRefreshWorkers(previousAgents: [ready], updatedAgents: [ready]))
+        #expect(!WorkersScreenState.shouldRefreshWorkers(previousAgents: [], updatedAgents: [ready]))
+        #expect(WorkersScreenState.shouldRefreshWorkers(
+            previousAgents: [],
+            updatedAgents: [ready],
+            workersAgents: [WorkerEntry(id: "claude", name: "Claude Code", state: .checking)]
+        ))
+
+        func part(_ id: String, state: String, num: Int) throws -> SessionSummary {
+            let work = try Made.work(state, state == "done" ? "in_main" : "writing", "Part \(num)", [
+                "group": ["id": "grp-mixed", "title": "Mixed", "part": num, "of": 2],
+            ])
+            return try Made.session(id, work: work, updated: "2026-12-25T12:0\(num):00Z")
+        }
+        var sessions = [
+            try part("m1", state: "working", num: 1),
+            try part("m2", state: "done", num: 2),
+        ]
+        for idx in 1...6 {
+            sessions.append(try Made.session(
+                "solo-\(idx)",
+                work: Made.work("done", "in_main", "In main"),
+                updated: "2026-12-25T11:0\(idx):00Z"
+            ))
+        }
+        let grouped = SessionGroups(sessions)
+        let doneGroup = try #require(grouped.visibleGroups.first { $0.kind == .state(.done) })
+        #expect(doneGroup.sessions.count == 7)
+        #expect(grouped.hidesEntries(in: doneGroup))
+        #expect(WorkersGroupEntries.expandedEntryCount(in: doneGroup, from: grouped) == 6)
+    }
 }
 
 // MARK: - Test doubles
