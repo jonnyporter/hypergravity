@@ -1,8 +1,7 @@
 """The place where Claude Code asks whether it may do something.
 
 Claude Code hands such questions to a tool of an MCP server. This is that server, with that one
-tool. It listens on this Mac only, on a port of its own, under an address nobody can guess, and
-only while a session works.
+tool. It listens on this Mac only, with a key of its own, and only while a session works.
 """
 
 from __future__ import annotations
@@ -23,7 +22,7 @@ Answerer = Callable[[str, dict[str, Any], str], Awaitable[dict[str, Any]]]
 class PermissionBridge:
     def __init__(self, answer: Answerer) -> None:
         self._answer = answer
-        self._path = f"/{secrets.token_urlsafe(32)}"
+        self._authorization = f"Bearer {secrets.token_urlsafe(32)}"
         self._server: asyncio.Server | None = None
         self._open: set[asyncio.Task[None]] = set()
 
@@ -34,15 +33,18 @@ class PermissionBridge:
     def config(self) -> dict[str, Any]:
         assert self._server is not None
         port = self._server.sockets[0].getsockname()[1]
-        url = f"http://127.0.0.1:{port}{self._path}"
-        return {"mcpServers": {SERVER_NAME: {"type": "http", "url": url}}}
+        url = f"http://127.0.0.1:{port}/mcp"
+        headers = {"Authorization": self._authorization}
+        return {"mcpServers": {SERVER_NAME: {"type": "http", "url": url, "headers": headers}}}
 
     async def close(self) -> None:
+        if self._server is not None:
+            self._server.close()
         for task in self._open:
             task.cancel()
         await asyncio.gather(*self._open, return_exceptions=True)
         if self._server is not None:
-            self._server.close()
+            await self._server.wait_closed()
 
     async def _accept(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         task = asyncio.current_task()
@@ -69,13 +71,14 @@ class PermissionBridge:
             writer.write(f"HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".encode())
             await writer.drain()
 
-        if not secrets.compare_digest(path.encode(), self._path.encode()):
+        if path != "/mcp":
             return await finish("404 Not Found")
-        # A web page cannot get here: it does not know the address, and it always says who it is.
         if "origin" in headers:
             return await finish("403 Forbidden")
         if method != "POST":
             return await finish("405 Method Not Allowed")
+        if not secrets.compare_digest(headers.get("authorization", "").encode(), self._authorization.encode()):
+            return await finish("401 Unauthorized")
         size = int(headers.get("content-length") or 0)
         if size > _LARGEST_BODY:
             return await finish("413 Content Too Large")
@@ -94,8 +97,8 @@ class PermissionBridge:
             while not (await asyncio.wait({work}, timeout=10))[0]:
                 writer.write(b": waiting\n\n")
                 await writer.drain()
-            if problem := work.exception():
-                result: dict[str, Any] = {"error": {"code": -32603, "message": str(problem)}}
+            if work.exception():
+                result: dict[str, Any] = {"error": {"code": -32603, "message": "Could not ask for permission."}}
             else:
                 result = work.result()
             data = json.dumps({"jsonrpc": "2.0", "id": message["id"], **result})

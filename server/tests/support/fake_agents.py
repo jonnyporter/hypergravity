@@ -78,7 +78,7 @@ def write_file(text: str = "new\n") -> None:
 # Claude Code
 
 
-def ask_permission(url: str, name: str, given: dict[str, Any], id: str) -> dict[str, Any]:
+def ask_permission(server: dict[str, Any], name: str, given: dict[str, Any], id: str) -> dict[str, Any]:
     body = {
         "jsonrpc": "2.0",
         "id": 1,
@@ -89,7 +89,7 @@ def ask_permission(url: str, name: str, given: dict[str, Any], id: str) -> dict[
         },
     }
     request = urllib.request.Request(
-        url, json.dumps(body).encode(), {"Content-Type": "application/json"}
+        server["url"], json.dumps(body).encode(), {"Content-Type": "application/json", **server["headers"]}
     )
     with urllib.request.urlopen(request, timeout=60) as reply:
         for raw in reply:
@@ -131,7 +131,7 @@ def claude() -> None:
         sys.exit("No conversation found with session ID: forgotten")
     session = resumed or "claude-1"
     config = json.loads(Path(args[args.index("--mcp-config") + 1]).read_text())
-    url = config["mcpServers"]["hypergravity"]["url"]
+    server = config["mcpServers"]["hypergravity"]
     count = 0
 
     def assistant(id: str, *content: dict[str, Any]) -> None:
@@ -172,7 +172,7 @@ def claude() -> None:
         if word.startswith("run "):
             given = {"command": word.removeprefix("run ")}
             assistant(f"m{count}a", {"type": "tool_use", "id": f"c{count}", "name": "Bash", "input": given})
-            if ask_permission(url, "Bash", given, f"c{count}")["behavior"] == "allow":
+            if ask_permission(server, "Bash", given, f"c{count}")["behavior"] == "allow":
                 ran = subprocess.run(given["command"], shell=True, capture_output=True, text=True)
                 result(f"c{count}", ran.stdout + ran.stderr, ran.returncode != 0)
             else:
@@ -186,7 +186,7 @@ def claude() -> None:
             file = FILE if word == "write" else ".git/hooks/post-commit"
             given = {"file_path": str(Path(os.getcwd(), file)), "content": "new\n"}
             assistant(f"m{count}a", {"type": "tool_use", "id": "t1", "name": "Write", "input": given})
-            if ask_permission(url, "Write", given, "t1")["behavior"] == "allow":
+            if ask_permission(server, "Write", given, "t1")["behavior"] == "allow":
                 write_file()
                 result("t1", "File created")
             else:
@@ -201,7 +201,7 @@ def claude() -> None:
                 ]
             }
             assistant(f"m{count}a", {"type": "tool_use", "id": "t2", "name": "AskUserQuestion", "input": given})
-            ask_permission(url, "AskUserQuestion", given, "t2")
+            ask_permission(server, "AskUserQuestion", given, "t2")
         windows = {"five_hour": {"utilization": 0.25, "resetsAt": 1}}
         out({"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": windows}})
         say(f"m{count}b", "", told("says", f"Done with {word}."))
