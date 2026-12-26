@@ -15,7 +15,7 @@ from typing import cast
 from .. import __version__
 from .. import words as texts
 from . import commands as c
-from . import files, tools, work
+from . import files, mcp, tools, work
 from . import words as hyg_words
 from .mac import HygProblem, Mac
 from .screen import Keyboard, Screen
@@ -34,7 +34,7 @@ hyg, Hypergravity in Terminal
   git diff | hyg "review this"    include piped input with your message
 
 Session options
-  -a, --agent NAME     claude, codex, antigravity, or mac (model on this Mac)
+  -a, --agent NAME     agent ID from hyg agents, or mac (model on this Mac)
   -m, --model NAME     choose a model, part of the name is enough
       --mode MODE      ask, plan, agent (asks first), or auto (never asks)
       --copy           work in a separate copy on a new Git branch
@@ -71,6 +71,7 @@ Changes
 This Mac
   hyg status           model, memory, relay, and running sessions
   hyg agents           list available agents, sign-in NAME to sign in
+  hyg mcp              connect external agents over MCP, --skill for guide
   hyg models           list models on this Mac
   hyg load NAME        {load_context}
   hyg unload
@@ -133,7 +134,7 @@ class _Parser(argparse.ArgumentParser):
 
 def _session_choices(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("words", nargs="*")
-    parser.add_argument("-a", "--agent", choices=sorted(c.AGENTS))
+    parser.add_argument("-a", "--agent", type=c.agent_choice)
     parser.add_argument("-m", "--model")
     parser.add_argument("--mode", choices=list(c.MODES))
     parser.add_argument("--copy", action="store_true")
@@ -144,7 +145,7 @@ def _session_choices(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--json", action="store_true")
 
 
-Action = c.Command | Callable[[argparse.Namespace], int]
+Action = c.Command | Callable[[argparse.Namespace], int] | Callable[[argparse.Namespace, Screen], int]
 
 
 def _parsers() -> dict[str, tuple[argparse.ArgumentParser, Action]]:
@@ -269,6 +270,9 @@ def _parsers() -> dict[str, tuple[argparse.ArgumentParser, Action]]:
     tools_parser.add_argument("--client-id", dest="client_id")
     tools_parser.add_argument("--scope", choices=("global", "project"))
     tools_parser.add_argument("--timeout", type=int)
+    mcp_parser = _Parser(prog="hyg mcp", add_help=False, allow_abbrev=False)
+    mcp_parser.add_argument("--skill", action="store_true")
+    made["mcp"] = (mcp_parser, mcp.run)
     return made
 
 
@@ -319,6 +323,8 @@ def _start(args: argparse.Namespace, command: Action, screen: Screen) -> int:
         if command is files.edit:
             asyncio.run(Mac.check_before_edit())
             return files.edit(args)
+        if command is mcp.run:
+            return mcp.run(args, screen)
         if command is work.project and args.open:
             asyncio.run(work.check_before_open())
             return work.open_project(args)
@@ -393,6 +399,10 @@ def talk(first: argparse.Namespace, screen: Screen) -> int:
                 _, args, command = read([name, *shlex.split(rest[0] if rest else "")])
             except (HygProblem, ValueError) as exc:
                 screen.say(str(exc))
+                continue
+            if command is mcp.run and not args.skill:
+                # words: draft
+                screen.say("Run hyg mcp from an MCP client, not inside an interactive session. For setup steps: /mcp --skill.")
                 continue
             if session and hasattr(args, "session") and not args.session and not (name == "archive" and args.undo):
                 args.session = [session]

@@ -21,6 +21,7 @@ import httpx
 
 from .. import words as texts
 from ..efforts import is_effort
+from ..models import is_valid_agent_id
 from . import words as hyg_words
 from .follow import DONE, FAILED, Follower, mark_of, proof_of
 from .mac import HygProblem, Mac, NeedsYes, open_app
@@ -41,8 +42,48 @@ from .words import (
     when,
 )
 
-AGENTS = {"claude": "claude", "claude-code": "claude", "codex": "codex", "antigravity": "antigravity", "agy": "antigravity", "mac": "local", "local": "local"}
+AGENTS = {
+    "claude": "claude",
+    "claude-code": "claude",
+    "codex": "codex",
+    "antigravity": "antigravity",
+    "agy": "antigravity",
+    "opencode": "opencode",
+    "kiro": "kiro",
+    "copilot": "copilot",
+    "grok": "grok",
+    "mac": "local",
+    "local": "local",
+}
 GO_ON = "Continue with the remaining work."
+
+
+def resolve_agent_id(raw: str | None) -> str | None:
+    """Resolves an agent alias or catalog ID, returning None when omitted."""
+    if not raw:
+        return None
+    wanted = raw.strip().lower()
+    if mapped := AGENTS.get(wanted):
+        return mapped
+    if is_valid_agent_id(wanted):
+        return wanted
+    # words: draft
+    raise HygProblem(f"Invalid agent ID “{plain(raw, strict=True)}”.")
+
+
+def agent_choice(raw: str) -> str:
+    """Validates `-a/--agent` values against aliases and catalog ID syntax."""
+    wanted = raw.strip().lower()
+    if mapped := AGENTS.get(wanted):
+        return mapped
+    if is_valid_agent_id(wanted):
+        return wanted
+    raise argparse.ArgumentTypeError(f"invalid agent ID {plain(raw, strict=True)!r}")
+
+
+def _agent_title(agent: dict[str, Any]) -> str:
+    label = agent.get("label")
+    return f"{agent['name']}, {label}" if label else str(agent["name"])
 _MOST_PIPED = 400_000
 _CONTEXT_RE = re.compile(
     r"^(?:(?P<whole>[1-9]\d{0,2}(?:,\d{3})+|\d+)|(?P<num>\d+(?:\.\d+)?)(?P<unit>[kKmM]))$",
@@ -238,13 +279,14 @@ async def all_agents(mac: Mac) -> list[dict[str, Any]]:
 
 def why_not(agent: dict[str, Any]) -> str:
     """What is in the way, for somebody in a terminal. In the apps a button helps with some of it."""
-    if agent["state"] == "signed_out" and agent["sign_in_on"]:
+    if agent["state"] == "signed_out" and agent.get("sign_in_on"):
         return f"{agent['name']} isn’t signed in. Run hyg agents sign-in {agent['id']}."
-    if agent["state"] == "missing":
-        return f"{agent['detail']} Install: {agent['install']['command']}"
-    if agent["install"]:
-        return f"{agent['detail']} Download: {agent['install']['page']}"
-    return agent["detail"] or f"{agent['name']} isn’t responding."
+    install = agent.get("install")
+    if agent["state"] == "missing" and install:
+        return f"{agent['detail']} Install: {install['command']}"
+    if install:
+        return f"{agent['detail']} Download: {install['page']}"
+    return agent.get("detail") or f"{agent['name']} isn’t responding."
 
 
 _READY_AGENT_ORDER = ("claude", "codex", "antigravity")
@@ -438,8 +480,9 @@ async def worker_name(mac: Mac, session: dict[str, Any]) -> str:
         return next((m["display_name"] for m in models if m["id"] == session["model_id"]), session["model_id"])
     for agent in (await mac.get("/api/agents"))["agents"]:
         if agent["id"] == session["agent_id"]:
+            title = _agent_title(agent)
             model = next((m["name"] for m in agent["models"] if m["id"] == session["model_id"]), session["model_id"])
-            return agent["name"] if model in ("", "default") else f"{agent['name']}, {model}"
+            return title if model in ("", "default") else f"{title}, {model}"
     return str(session["agent_id"])
 
 
@@ -534,7 +577,7 @@ async def begin(desk: Desk) -> dict[str, Any]:
     """A new session in this folder, with what was chosen on the command line."""
     args, mac = desk.args, desk.mac
     sessions = await desk.sessions()
-    agent, model = await choose_worker(mac, AGENTS.get(args.agent or ""), args.model, sessions)
+    agent, model = await choose_worker(mac, resolve_agent_id(args.agent), args.model, sessions)
     if args.effort is not None:
         await check_effort(mac, agent, model, args.effort)
     body = {
@@ -605,7 +648,7 @@ async def go(desk: Desk) -> int:
     session = await desk.session()
     changes: dict[str, Any] = {}
     if args.agent or args.model:
-        agent = AGENTS.get(args.agent or "") or (session["agent_id"] if args.model else None)
+        agent = resolve_agent_id(args.agent) or (session["agent_id"] if args.model else None)
         agent, model = await choose_worker(desk.mac, agent, args.model, [])
         changes["agent_id"] = agent
         if model:
@@ -1400,13 +1443,14 @@ async def agents(desk: Desk) -> int:
     found = await all_agents(desk.mac)
     screen.status(None)
     for agent in found:
+        title = _agent_title(agent)
         if agent["state"] != "ready":
-            screen.tell(f"{screen.bold(agent['name'])}  {why_not(agent).removeprefix(agent['name']).strip()}")
+            screen.tell(f"{screen.bold(title)}  {why_not(agent).removeprefix(agent['name']).strip()}")
             continue
         words = ["ready", f"{agent['plan']} plan" if agent["plan"] else ""]
         words.append(f"from the {agent['found_in']} app" if agent["found_in"] else "")
         words += [f"{round(u['used'] * 100)}% of {u['name'].lower()} used" for u in agent["usage"]]
-        screen.tell(f"{screen.bold(agent['name'])}  {', '.join(w for w in words if w)}")
+        screen.tell(f"{screen.bold(title)}  {', '.join(w for w in words if w)}")
         if agent["models"]:
             names = ", ".join(m["name"] for m in agent["models"])
             screen.tell(f"  {screen.dim(f'hyg -a {agent["id"]} -m …: {names}')}")
@@ -1415,17 +1459,56 @@ async def agents(desk: Desk) -> int:
     return DONE
 
 
+_MAX_SIGN_IN_CHOICES = 8
+_REJECTED_422 = "Hypergravity returned error 422."
+_LEGACY_AGENTS = frozenset({"claude", "codex", "antigravity"})
+_NEWER_AGENTS = frozenset({"opencode", "kiro", "copilot", "grok"})
+
+
+async def _sign_in_choices(desk: Desk) -> str:
+    try:
+        available = (await desk.mac.get("/api/agents"))["agents"]
+    except HygProblem:
+        return "codex, antigravity, or claude"
+    choices = [
+        str(a["id"])
+        for a in available
+        if a.get("id") and a["id"] != "local" and a.get("kind") not in ("api", "acp")
+    ]
+    shown = choices[:_MAX_SIGN_IN_CHOICES]
+    if len(choices) > _MAX_SIGN_IN_CHOICES:
+        return f"{', '.join(shown)}, or another ID from hyg agents"
+    if len(shown) > 1:
+        return f"{', '.join(shown[:-1])}, or {shown[-1]}"
+    return shown[0] if shown else "codex, antigravity, or claude"
+
+
 async def _sign_in(desk: Desk, named: str) -> int:
     """Starts the maker's own way to sign in, and stays until it is done."""
-    screen, id = desk.screen, AGENTS.get(named.lower(), "local")
-    if id == "local":
-        raise HygProblem(f"Unknown agent “{named}”. Choose codex, antigravity, or claude.")
+    screen = desk.screen
+    wanted = named.strip().lower()
+    id = AGENTS.get(wanted, wanted)
+    shown_name = plain(named, strict=True)
+    if id == "local" or not is_valid_agent_id(id):
+        raise HygProblem(f"Unknown agent “{shown_name}”. Choose codex, antigravity, or claude.")
     # From another computer nobody sees a page that opens here.
     on = "phone" if desk.args.code or "SSH_CONNECTION" in os.environ else "mac"
     screen.status("Requesting sign-in")
     ticking = asyncio.create_task(_ticks(screen))
     try:
-        agent = await desk.mac.post(f"/api/agents/{id}/sign-in", {"on": on}, limit=60)
+        try:
+            agent = await desk.mac.post(f"/api/agents/{id}/sign-in", {"on": on}, limit=60)
+        except HygProblem as exc:
+            if str(exc) == "Invalid agent ID.":
+                options = await _sign_in_choices(desk)
+                raise HygProblem(f"Unknown agent “{shown_name}”. Choose {options}.") from exc
+            if str(exc) == _REJECTED_422:
+                if ":" in id or id in _NEWER_AGENTS:
+                    raise HygProblem(_OLD_HELPER) from exc
+                if id not in _LEGACY_AGENTS:
+                    options = await _sign_in_choices(desk)
+                    raise HygProblem(f"Unknown agent “{shown_name}”. Choose {options}.") from exc
+            raise
         shown = None
         while agent["state"] != "ready":
             now = agent["sign_in"]
@@ -1439,7 +1522,9 @@ async def _sign_in(desk: Desk, named: str) -> int:
                 screen.status("Waiting, Ctrl-C to cancel")
             await asyncio.sleep(1)
             found = (await desk.mac.get("/api/agents?in_view=true"))["agents"]
-            agent = next(a for a in found if a["id"] == id)
+            agent = next((a for a in found if a["id"] == id), None)
+            if agent is None:
+                raise HygProblem(f"{id} isn’t available here.")
     except asyncio.CancelledError:
         with contextlib.suppress(HygProblem):
             await desk.mac.delete(f"/api/agents/{id}/sign-in")
@@ -1447,7 +1532,7 @@ async def _sign_in(desk: Desk, named: str) -> int:
     finally:
         ticking.cancel()
         screen.status(None)
-    screen.tell(f"{screen.bold(agent['name'])}  ready")
+    screen.tell(f"{screen.bold(_agent_title(agent))}  ready")
     return DONE
 
 
