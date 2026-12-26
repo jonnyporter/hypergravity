@@ -442,7 +442,7 @@ async def perform(desk: Desk) -> int:
         return DONE
     if route.name == "session send" and args.image:
         data["images"] = _images(args.image)
-    if route.name in {"session reset-care", "simulators tap"}:
+    if route.name == "simulators tap":
         target = words.plain(path.split("/")[3], strict=True)
         if not await desk.confirm(words.more_confirm(route.name, target)):
             return FAILED
@@ -455,7 +455,8 @@ async def perform(desk: Desk) -> int:
             raise HygProblem(words.MORE_INPUT) from exc
         if len(data["text"].encode()) > 4_000_000:
             raise HygProblem(words.MORE_INPUT)
-    local = route.name in _LOCAL and not data.get("clear")
+    key_change = route.name == "endpoints edit" and (data.get("clear_key") or data.get("replace_key"))
+    local = route.name in _LOCAL and not data.get("clear") and not key_change
     if local or (route.name == "web set" and not data.keys() & {"enabled", "allowed_domains", "blocked_domains"}):
         target = next((str(data[k]) for k in ("name", "label", "path", "provider") if k in data), "")
         if not await desk.confirm(words.more_confirm(route.name, words.one_line(target or path, 160))):

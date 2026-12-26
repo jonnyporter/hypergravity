@@ -1,0 +1,41 @@
+# Writes without a separate decision. Paths follow /api/. A new write needs a classification.
+
+# Cancel pending, unfinished or temporary work. No saved work is removed.
+DELETE agents/{}/sign-in pairing project/merge-all sessions/{}/checks sessions/{}/land sessions/{}/review
+DELETE places/{}/ports/{} rules/suggestions/{}
+POST models/load/cancel night/pause rules/suggestions/{}/never rules/suggestions/{}/snooze
+
+# Ordinary messages, local edits, drafts and answers. Saving checks the file version.
+PATCH sessions/{}/agreed sessions/{}/comments/{} sessions/{}/parts/include sessions/{}/steers/{}
+POST env/make env/show files/new files/rename files/undo guests/suggest project/issues questions/{}
+POST rules/{}/steps/{}/decide secrets/{} sessions/{}/comments sessions/{}/messages sessions/{}/suggestions/{}
+PUT files/save sessions/{}/fine widgets/{}
+
+# Local settings, organization, notifications and presence. Auto has its own local mode question.
+DELETE devices/me/push
+PATCH groups/{} models/settings night/settings sessions/{} settings workers/settings
+POST night/plan/reorder night/report/seen night/tasks presence sessions/{}/seen sessions/{}/undo-delete
+PUT devices/me/push keys
+
+# Start work in front of the person. A branch here is a fresh branch. Keeping a winner keeps both copies.
+POST groups groups/propose groups/{}/start imports/scan imports/{}/continue project/checkpoints project/init
+POST races races/{}/keep sessions sessions/import-phone sessions/{}/fix sessions/{}/git/branch
+POST sessions/{}/git/draft sessions/{}/review simulators/boot simulators/{}/tap terminals terminals/{}/excerpt
+
+# Configure, test or sign in. System and provider permission prompts belong to their owners.
+POST agents/accounts agents/acp agents/endpoints agents/endpoints/{}/test agents/{}/sign-in
+POST computer/permissions hosts/{}/sign-in places/ssh tools/servers/{}/retry tools/servers/{}/secret
+POST tools/servers/{}/sign-in tools/skill-folders tools/skills/{}/reveal
+
+# Local models. Unloading has a local question when in use.
+POST lmstudio/start models/downloads models/helper models/load models/places models/reveal models/unload
+
+# Read a preview, offer a suggestion, or carry out part of a transfer approved at its origin.
+POST places/move/abort places/move/finalize places/move/receive project/checkpoints/{}/preview
+POST requests/open rules/preview rules/suggestions sure tools/mcp-app/call
+
+# Preview page traffic, proof and reporting sign-in state. Clearing cookies asks in the Mac app.
+DELETE sessions/{}/preview/proxy/{}/{}
+PATCH sessions/{}/preview/proxy/{}/{}
+POST preview/sign-in sessions/{}/browser/result sessions/{}/preview/proxy/{}/{} sessions/{}/proof
+PUT sessions/{}/preview/proxy/{}/{}

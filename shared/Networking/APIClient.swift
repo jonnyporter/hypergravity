@@ -788,7 +788,9 @@ actor APIClient {
         body: Data?,
         timeout: TimeInterval = 30
     ) async throws -> (status: Int, headers: [String: String], body: Data) {
-        guard target.hasPrefix("/api/sessions/"), config.isConfigured else { throw APIError.notConfigured }
+        guard PreviewAddress.isProxyTarget(target), config.isConfigured else { throw APIError.notConfigured }
+        var headers = headers
+        headers["X-Hypergravity-Sure"] = "1"
         let routes = orderedRoutes()
         let isRead = ["GET", "HEAD", "OPTIONS"].contains(method)
         var failures: [Error] = []

@@ -6,6 +6,16 @@ import Testing
 @Suite struct PreviewBrowsingTests {
     let ports = [5173]
 
+    @Test func onlyTheProxyCanCarryAPageRequest() {
+        let prefix = "/api/sessions/a/"
+        #expect(PreviewAddress.isProxyTarget(prefix + "preview/proxy/5173/?n=1"))
+        #expect(PreviewAddress.isProxyTarget(prefix + "preview/proxy/5173/some/page"))
+        for path in ["land", "git/push", "preview/proxy/5173/../../../land",
+                     "preview/proxy/5173/%2e%2e/land", "preview/proxy/99999/"] {
+            #expect(!PreviewAddress.isProxyTarget(prefix + path))
+        }
+    }
+
     @Test func onlyProjectPortsReachTheHelper() {
         let page = URL(string: "hg-preview://port-5173/src/main.js?v=1")!
         #expect(PreviewAddress.helperTarget(sessionID: "s1", url: page, allowedPorts: ports)

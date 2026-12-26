@@ -18,7 +18,7 @@ from hypergravity_server.hyg.__main__ import HELP, main, read
 from hypergravity_server.hyg.commands import Desk
 from hypergravity_server.hyg.mac import HygProblem, Mac
 from hypergravity_server.hyg.more import _ROUTES, help_for
-from hypergravity_server.hyg.screen import Screen
+from hypergravity_server.hyg.screen import Keyboard, Screen
 
 
 async def request(*args: str) -> httpx.Request:
@@ -235,6 +235,42 @@ async def test_real_files_and_undo(client: TestClient, tmp_path: Path) -> None:
     assert not (project / "notes").exists()
     await run("undo", "--undo", deleted["undo"])
     assert (project / "notes").read_text() == "Hello"
+
+
+@pytest.mark.parametrize("argv", [
+    ["session", "reset-care", "--session", "abc123"],
+    ["endpoints", "edit", "one", "--clear-key", "true"],
+    ["endpoints", "edit", "one", "--replace-key", "true"],
+])
+async def test_one_question_with_the_helper_facts(argv: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    events: list[str] = []
+
+    class Keys(Keyboard):
+        async def key(self, allowed: str, *, wait: float = 0.6) -> str:
+            events.append("asked")
+            return "y"
+
+    async def secret(label: str) -> str:
+        return "test-only"
+
+    def reply(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/api/sessions":
+            return httpx.Response(200, json={"sessions": [
+                {"id": "abc123", "updated_at": "today", "workspace_path": str(Path.cwd()), "title": "Example"},
+            ]})
+        if req.url.path == "/api/sure":
+            events.append("preview")
+            return httpx.Response(200, json={"required": True, "title": "Continue?", "facts": ["Example"], "code": "one"})
+        assert req.headers["X-Hypergravity-Code"] == "one"
+        events.append("sent")
+        return httpx.Response(200, json={"ok": True})
+
+    monkeypatch.setattr("hypergravity_server.hyg.more._private_input", secret)
+    _, args, command = read(argv)
+    connection = httpx.AsyncClient(transport=httpx.MockTransport(reply), base_url="http://test")
+    async with Mac("http://test", "test", client=connection) as mac:
+        assert await command(Desk(mac, Screen(io.StringIO(), io.StringIO()), Keys(-1), args)) == 0
+    assert events == ["preview", "asked", "sent"]
 
 
 async def test_private_settings(monkeypatch: pytest.MonkeyPatch) -> None:

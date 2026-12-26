@@ -12,6 +12,7 @@ ROUTES = {
     "POST /api/sessions/{session_id}/git/push": "push",
     "POST /api/sessions/{session_id}/git/pull-request": "pull",
     "POST /api/sessions/{session_id}/clean-up": "copy",
+    "POST /api/sessions/{session_id}/reset-care": "restore_mode",
     "POST /api/sessions/{session_id}/push-all": "push",
     "POST /api/sessions/{session_id}/pull-requests": "pulls",
     "POST /api/sessions/{session_id}/undo-merge": "undo_merge",
@@ -82,6 +83,7 @@ REQUESTS = {
     "ready": "ready", "auto_merge": "auto_merge", "reviewers": "reviewers", "update_base": "base",
 }
 CONDITIONAL = {
+    "PATCH /api/agents/endpoints/{id}",
     "POST /api/models/trash", "POST /api/hosts/{kind}/token",
     "PATCH /api/tools/web", "PATCH /api/tools/skills/{id}", "POST /api/tools/web/secret",
     "POST /api/rules/pause-all", "POST /api/agents/mcp/requests/{id}",
@@ -105,6 +107,8 @@ def action(route: str, path: dict[str, str], body: dict[str, Any]) -> str | None
         return ROUTES[route]
     if route not in CONDITIONAL:
         return None
+    if route == "PATCH /api/agents/endpoints/{id}":
+        return "keys" if enabled(body.get("clear_key")) or body.get("api_key") else None
     if route == "POST /api/models/trash":
         # The first call only asks for size and other owners.
         return "model" if enabled(body.get("confirmed")) else None

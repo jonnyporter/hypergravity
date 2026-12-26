@@ -37,6 +37,46 @@ def test_names_match_registered_routes() -> None:
     assert not set(ROUTES.values()) - words.SURE_ACTIONS.keys()
 
 
+def test_new_outside_text_retires_the_permission_to_restore_mode(client: TestClient, tmp_path: Path) -> None:
+    assert client.portal
+    path = session(client, tmp_path)
+    sid = path.rsplit("/", 1)[-1]
+    keeper = client.app.state.work
+    assert client.portal.call(keeper.taint, sid, "first.example")
+    target = path + "/reset-care"
+    first = see(client, "POST", target)
+    assert "first.example" in first["facts"]
+    assert client.portal.call(keeper.taint, sid, "second.example")
+    stopped = client.post(target, headers=yes(first))
+    assert stopped.status_code == 409
+    fresh = stopped.json()["sure"]
+    assert "second.example" in fresh["facts"]
+    assert keeper.is_tainted(sid)
+    assert client.post(target, headers=yes(fresh)).is_success
+    assert not keeper.is_tainted(sid)
+
+
+def test_endpoint_review_hides_keys_and_notices_a_changed_endpoint(client: TestClient) -> None:
+    assert client.portal
+    db = client.app.state.db
+    client.portal.call(db.create_agent_endpoint, "api:fruit", "Fruit", "openai", "https://example.test",
+                       "test", [], "private-reference")
+    target = "/api/agents/endpoints/api:fruit"
+    assert not see(client, "PATCH", target, {"name": "Updated"})["required"]
+    replace = see(client, "PATCH", target, {"api_key": "private-value"})
+    assert "Fruit" in replace["title"] and "private-" not in str(replace)
+    first = see(client, "PATCH", target, {"clear_key": True})
+    assert "private-" not in str(first)
+
+    async def renamed() -> None:
+        await db.update_agent_endpoint("api:fruit", name="Changed")
+
+    client.portal.call(renamed)
+    stopped = client.patch(target, json={"clear_key": True}, headers=yes(first))
+    assert stopped.status_code == 409
+    assert "Changed" in stopped.json()["sure"]["title"]
+
+
 def test_a_new_widget_in_the_same_slot_is_not_deleted(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     now = 1_800_000_000
     monkeypatch.setattr(glance, "time", SimpleNamespace(time=lambda: now))

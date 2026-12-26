@@ -16,7 +16,6 @@ struct ConversationView: View {
     @State private var earlier = TranscriptWindow()
     @State private var completedRefreshTargetKey: String?
     @State private var expandedActivityIDs: Set<String> = []
-    @State private var isConfirmingResetCare = false
     @State private var isResettingCare = false
     @State private var resetCareProblem: String?
     @State private var showsStartRace = false
@@ -47,7 +46,7 @@ struct ConversationView: View {
                     problem: resetCareProblem,
                     isInReach: now.isInReach,
                     isBusy: isResettingCare,
-                    onReset: { isConfirmingResetCare = true },
+                    onReset: { Task { await resetCare() } },
                     onDismissProblem: { resetCareProblem = nil }
                 )
             }
@@ -155,18 +154,11 @@ struct ConversationView: View {
         }
         .onChange(of: isWorking) { _, new in if !new { Task { await conversation.loadChanges() } } }
         .onChange(of: session.id) { _, _ in
-            isConfirmingResetCare = false
             resetCareProblem = nil
         }
         .onChange(of: now.work?.outsideRead.isEmpty ?? true) { _, isEmpty in
             if isEmpty {
-                isConfirmingResetCare = false
                 resetCareProblem = nil
-            }
-        }
-        .sheet(isPresented: $isConfirmingResetCare) {
-            ResetCareSheet(isBusy: isResettingCare) {
-                Task { await resetCare() }
             }
         }
         .sheet(isPresented: $showsStartRace) {
@@ -192,7 +184,6 @@ struct ConversationView: View {
     private func resetCare() async {
         guard !isResettingCare else { return }
         guard let client = app.client else {
-            isConfirmingResetCare = false
             resetCareProblem = Copy.Tools.updateMac
             return
         }
@@ -201,17 +192,14 @@ struct ConversationView: View {
         switch await ResetCareRunner.run(sessionID: session.id, helper: client) {
         case let .cleared(updated):
             resetCareProblem = nil
-            isConfirmingResetCare = false
             if let updated {
                 socket.take(updated)
             } else {
                 await socket.refreshHistoryNow()
             }
         case let .unsupported(message):
-            isConfirmingResetCare = false
             resetCareProblem = message
         case let .failed(message):
-            isConfirmingResetCare = false
             if !message.isEmpty { resetCareProblem = message }
         }
     }
@@ -483,7 +471,7 @@ struct ConversationView: View {
                                 ApprovalTaintLine(
                                     line: ApprovalTaintText.line(source: firstSource, action: ApprovalText(approval).line),
                                     isDisabled: !now.isInReach || isResettingCare,
-                                    onReset: { isConfirmingResetCare = true }
+                                    onReset: { Task { await resetCare() } }
                                 )
                             }
                             ApprovalBox(approval: approval, folder: session.workspacePath, isInSight: inSight(approval.id)) { window.look(at: approval) }
@@ -919,46 +907,6 @@ private struct ApprovalTaintLine: View {
                 .fixedSize()
         }
         .padding(.horizontal, 4)
-    }
-}
-
-private struct ResetCareSheet: View {
-    @Environment(\.dismiss) private var dismiss
-
-    let isBusy: Bool
-    let onConfirm: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(Copy.Tools.resetCareTitle)
-                .type(.macTitle)
-                .foregroundStyle(HG.ink)
-                .accessibilityAddTraits(.isHeader)
-            Text(Copy.Tools.resetCareNote)
-                .type(.macBody)
-                .foregroundStyle(HG.muted)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 8)
-            HStack(spacing: 10) {
-                Spacer()
-                Button(Copy.Tools.cancel) { dismiss() }
-                    .buttonStyle(.macPill(isFilled: false))
-                    .keyboardShortcut(.cancelAction)
-                Button(Copy.Tools.resetCare) {
-                    onConfirm()
-                    dismiss()
-                }
-                .buttonStyle(.macPill(isFilled: true))
-                .keyboardShortcut(.defaultAction)
-                .disabled(isBusy)
-            }
-            .padding(.top, 22)
-        }
-        .padding(26)
-        .frame(width: 420, alignment: .leading)
-        .background(HG.raised)
-        .preferredColorScheme(.dark)
-        .tint(HG.accent)
     }
 }
 

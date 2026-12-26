@@ -85,6 +85,7 @@ def main() -> int:
     ok, output = run(
         SERVER, sys.executable, "-m", "pytest", "-qs", "--tb=short",
         "tests/test_client_inventory.py", "tests/test_wire_events.py", "tests/test_wire_words.py",
+        "tests/test_sure_inventory.py",
         "tests/test_purge_event.py", "tests/test_project_links.py", "tests/test_project_contract.py",
         "tests/test_step_contract.py", "tests/test_worker_contract.py", "tests/test_worker_history.py",
         "tests/test_device_contract.py", "tests/test_race_cost.py", "tests/test_undo_place.py",

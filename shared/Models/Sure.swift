@@ -107,6 +107,11 @@ struct Sure: Decodable, Equatable, Sendable {
         "DELETE /api/agents/accounts/{}": { _, _ in Choice(action: Copy.Sure.account) },
         "DELETE /api/agents/acp/{}": { _, _ in Choice(action: Copy.Sure.agent) },
         "DELETE /api/agents/endpoints/{}": { _, _ in Choice(action: Copy.Sure.endpoint) },
+        "PATCH /api/agents/endpoints/{}": { body, _ in
+            body["clear_key"] as? Bool == true || body["api_key"] is String
+                ? Choice(action: Copy.Sure.keys, destructive: true) : nil
+        },
+        "POST /api/sessions/{}/reset-care": { _, _ in Choice(action: Copy.Tools.resetCare) },
         "DELETE /api/devices/me": { _, _ in Choice(action: Copy.Sure.unpair) },
         "DELETE /api/devices/{}": { _, _ in Choice(action: Copy.Sure.device) },
         "DELETE /api/files/dropped/{}": { _, _ in Choice(action: Copy.Sure.lines, destructive: true) },

@@ -193,6 +193,7 @@ final class PreviewTests: XCTestCase {
             path: "/api/preview/sign-in",
             body: Data("{}".utf8)
         )
+        XCTAssertEqual(withSecret.value(forHTTPHeaderField: "X-Hypergravity-Sure"), "1")
         XCTAssertEqual(withSecret.value(forHTTPHeaderField: "Authorization"), "Bearer tok")
         XCTAssertEqual(withSecret.value(forHTTPHeaderField: MacAppRequestBuilder.headerName), "ephemeral-secret")
 

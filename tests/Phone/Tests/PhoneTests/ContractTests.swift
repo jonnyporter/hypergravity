@@ -2,7 +2,7 @@ import XCTest
 @testable import Phone
 
 @MainActor
-func confirmForTest(_ prompt: SurePrompt) async throws -> Sure? {
+let confirmForTest: SurePrompt.Present = { prompt in
     await prompt.load()
     if prompt.finished { return nil }
     XCTAssertTrue(prompt.ready)

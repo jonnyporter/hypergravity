@@ -15,7 +15,6 @@ struct ChatScreen: View {
     @State private var showsReach = false
     @State private var showsTip = false
     @State private var cameFromBackground = false
-    @State private var confirmsResetCare = false
     @State private var isResettingCare = false
     @State private var resetCareError: String?
     @State private var workersSupported = false
@@ -40,7 +39,7 @@ struct ChatScreen: View {
 
     private var showsComposer: Bool {
         isOnTop && isWritableHere && !showsTip && !showsShareSheet && !showsMoveSheet && !showsReach
-            && !confirmsResetCare && navigator.workersSheet == nil && presentedTerminal.wrappedValue == nil
+            && !isResettingCare && navigator.workersSheet == nil && presentedTerminal.wrappedValue == nil
     }
 
     /// While the keyboard is open on a small phone, or with very large text.
@@ -176,7 +175,7 @@ struct ChatScreen: View {
                     workersContextStrip
                 }
             }
-            Conversation(chat: chat, onResetCare: { confirmsResetCare = true })
+            Conversation(chat: chat, onResetCare: { Task { await resetCare() } })
             if !isTight {
                 PendingCommentsStrip(count: chat.pendingComments.count) {
                     chat.openChangesAtFirstComment()
@@ -331,13 +330,6 @@ struct ChatScreen: View {
         }
         .onChange(of: chat.work?.outsideRead) { _, sources in
             if sources?.isEmpty != false { resetCareError = nil }
-        }
-        .sheet(isPresented: $confirmsResetCare) {
-            SureLocal(Sure(title: Copy.Tools.resetCareTitle, action: Copy.Tools.resetCare,
-                           facts: [Copy.Tools.resetCareNote], undo: Copy.Sure.undo,
-                           reversible: false, destructive: false)) {
-                Task { await resetCare() }
-            }
         }
     }
 
@@ -578,7 +570,7 @@ struct ChatScreen: View {
                     showsExternalNote: !chat.session.worker.isLocal,
                     isResetting: isResettingCare,
                     error: resetCareError,
-                    onReset: { confirmsResetCare = true }
+                    onReset: { Task { await resetCare() } }
                 )
                 .overlay(alignment: .top) { Rule() }
             }

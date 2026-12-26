@@ -47,6 +47,16 @@ enum PreviewAddress {
         return "/ws/sessions/\(session)/preview/proxy/\(port)/\(rest)"
     }
 
+    /// Only requests through the project proxy can skip the helper's usual request builder.
+    static func isProxyTarget(_ target: String) -> Bool {
+        let path = String(target.prefix { $0 != "?" })
+        let parts = path.split(separator: "/", maxSplits: 7, omittingEmptySubsequences: false)
+        guard parts.count == 8, parts[0].isEmpty, parts[1] == "api", parts[2] == "sessions",
+              !parts[3].isEmpty, parts[4] == "preview", parts[5] == "proxy",
+              let port = Int(parts[6]), (1...65535).contains(port) else { return false }
+        return isSafePath(path)
+    }
+
     static func isSafePath(_ encoded: String) -> Bool {
         let lower = encoded.lowercased()
         guard !lower.contains("\\"), !lower.contains("%2f"), !lower.contains("%5c"), !lower.contains("%00") else {

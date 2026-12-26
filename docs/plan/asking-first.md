@@ -50,7 +50,8 @@ The table records the starting points on the common branch. “Some” means tha
 | Remove or replace environment keys, copy everywhere, restore old values | Keys in Files, hyg | Some | Ask without showing values |
 | Remove copy or its merged branch, discard other run in a race | Work, project, race comparison on both, hyg | Some | Ask with the copy that goes |
 | Delete session now or after Undo expires | Lists and session menus on both | Some | Ask, keep Undo when offered |
-| Remove project from list, clear generated folders, remove import index or widget | Project list, storage, widgets on both, import on Mac, hyg | Some | Ask locally for the list, helper for storage |
+| Remove a project from the list | Projects come from the sessions | No separate command | Ask before deleting a session, including its project’s last one |
+| Clear generated folders, remove import index or widget | Storage, widgets on both, import on Mac, hyg | Some | Ask with the affected items |
 | Delete model, remove model folder, discard download | Model settings on both, hyg | Some | Ask, keep the Trash and any other owners visible |
 | Remove server, skill folder, account, adapter, endpoint or place, sign out | Settings, tools and places on both, hyg | Some | Ask |
 | Stop program or tool server, end terminal | Project, tools, terminal on both, hyg | Some | Ask with name or process |
@@ -59,6 +60,8 @@ The table records the starting points on the common branch. “Some” means tha
 | Pair with all rights or replace pairing key | Mac settings, places, hyg | Some | Ask before making the invitation |
 | Change device access or terminal rights, remove device, disconnect | Device settings on Mac, connection on phone | Some | Ask with device |
 | Start or end guest link | Guest share, places, hyg | Some | Ask with session or link |
+| Restore session mode after reading outside text | Conversation on both, hyg | Some | Ask with the sources |
+| Replace or clear an endpoint key | Settings, hyg | Some | Ask with the endpoint name and keep the value private |
 | Trust hook, allow all file changes in a session, always allow, allow site or remove lasting permission | Approval card, Work, project permissions, hyg | Some | Ask with permission |
 | Turn on use of other apps, add or remove allowed app or site | Computer controls, hyg | Some | Ask |
 | Trust project checks, setup or actions, enable actions on creation or completion | Checks, project actions, terminal, hyg | Some | Ask |
@@ -69,6 +72,12 @@ The table records the starting points on the common branch. “Some” means tha
 | Write and send a message, issue, reply, comment or terminal input | Composer, Issues, Changes, terminal, hyg | Form | Keep destination on form |
 | Save edits, create a file, create a branch, commit on own branch, start a check, run a trusted action | Files, Git, project, Work, hyg | Immediate | No extra question |
 | Start a draft, plan, rule switched off or session, change a filter | Both, hyg | Immediate | No extra question |
+
+## When adding a write
+
+Classify the method and path in `sure/actions.py` or record why it can stay immediate in `server/tests/immediate_writes.txt`. For a question, add the matching draft in `shared/Models/Sure.swift` and a concrete example in `server/tests/sure_writes.json`. Use `one` for parameters and `merge` for the request action. Use a body that needs a decision. The regular calls check reads both clients and exercises the terminal with a transport that refuses to do the deed. SureTests cancels each example in both Swift send methods and checks that only the preview went out.
+
+Voice reads the same facts before the second yes. Widgets only pin and snooze. The preview proxy carries page traffic. The Mac preview reports its local state, and asks locally before it clears a sign-in. The phone's own model connection and the terminal MCP bridge have separate destinations. The inventory tests list those transports and check for new ones.
 
 ## Changes while a question is open
 

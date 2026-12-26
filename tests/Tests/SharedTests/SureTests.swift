@@ -55,6 +55,36 @@ struct SureTests {
                          urlSessionConfiguration: session, presenter: review)
     }
 
+    @Test func everySeriousWriteWaitsForTheSheet() async throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: root.appendingPathComponent("server/tests/sure_writes.json"))
+        let writes = try JSONDecoder().decode([String: JSONValue].self, from: data)
+        let api = client { prompt in
+            await prompt.load()
+            #expect(prompt.ready)
+            throw CancellationError()
+        }
+        for (request, body) in writes {
+            let parts = request.split(separator: " ", maxSplits: 1)
+            let method = String(parts[0]), path = String(parts[1])
+            for raw in [true, false] {
+                QuestionTransport.clear()
+                do {
+                    if raw {
+                        _ = try await api.sendStatus(method: method, path: path, body: body)
+                    } else {
+                        let _: JSONValue = try await api.send(method: method, path: path, body: body)
+                    }
+                    Issue.record("Sent \(request) after Cancel")
+                } catch is CancellationError {}
+                let sent = QuestionTransport.sent.filter { $0.httpMethod != "GET" }
+                #expect(sent.compactMap { $0.url?.path } == ["/api/sure"], "\(request)")
+                #expect(sent.first?.value(forHTTPHeaderField: "X-Hypergravity-Sure") == "1")
+            }
+        }
+    }
+
     @Test func newFactsNeedAnotherYes() async throws {
         let client = client { prompt in
             await prompt.load()
@@ -178,6 +208,9 @@ struct SureTests {
         #expect(draft("POST", "/api/approvals/b", #"{"decision":"approve"}"#) == nil)
         #expect(draft("POST", "/api/sessions/a/request/merge") != nil)
         #expect(draft("POST", "/api/sessions/a/request/reply") == nil)
+        #expect(draft("POST", "/api/sessions/a/reset-care") != nil)
+        #expect(draft("PATCH", "/api/agents/endpoints/a", #"{"clear_key":true}"#) != nil)
+        #expect(draft("PATCH", "/api/agents/endpoints/a", #"{"name":"A"}"#) == nil)
         #expect(draft("DELETE", "/api/agents/a/sign-in") == nil)
         #expect(draft("POST", "/api/env/save", #"{"set":{"KEY":"new"}}"#) != nil)
         #expect(draft("POST", "/api/env/save", #"{"set":{"KEY":"new"},"only_new":true}"#) == nil)

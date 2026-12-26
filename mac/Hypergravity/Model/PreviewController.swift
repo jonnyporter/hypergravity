@@ -679,6 +679,7 @@ enum MacAppRequestBuilder {
             timeoutInterval: timeout
         )
         request.httpMethod = method
+        request.setValue("1", forHTTPHeaderField: "X-Hypergravity-Sure")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if !bearerToken.isEmpty {
             request.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")

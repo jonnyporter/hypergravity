@@ -4424,7 +4424,9 @@ def joined_clash(path: str, start: int, ours: int, theirs: int, sha: str, undone
                 path=path, lines=lines, sha=sha)
 
 
+SURE_MODE = _i.Word("SURE_MODE", "Commands and sends will follow your session mode again.")  # words: draft
 SURE_ACTIONS = {
+    "restore_mode": _i.Word("sure.actions.restore_mode", "Restore session mode"),  # words: draft
     "all_edits": _i.Word("sure.actions.all_edits", "Allow all file changes in this session"),  # words: draft
     "widget": _i.Word("sure.actions.widget", "Remove widget"),  # words: draft
     "edit_server": _i.Word("sure.actions.edit_server", "Change tool server"),  # words: draft

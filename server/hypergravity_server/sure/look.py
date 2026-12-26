@@ -140,6 +140,10 @@ async def _session(request: Request, view: View, sid: str, proposal: dict[str, A
     view.facts.extend([title, _short(Path(project).name)])
     item = dict(id=sid, title=title, project=_short(Path(project).name))
     view.tasks.append(item)
+    if view.kind == "restore_mode":
+        sources = keeper.tainted_by(sid)
+        view.seen.append((sources, keeper.allowed_origins(sid)))
+        view.facts.extend([words.SURE_MODE, *map(_short, sources)])
     if view.kind not in GIT:
         if view.kind == "delete_session" and session.is_in_copy:
             view.facts.append(words.SURE_AFTER_COPY)
@@ -299,9 +303,9 @@ async def look(
         if term := await state.db.get_terminal(terminal):
             view.seen.append((term.id, term.status, term.created_at, term.title))
             view.subject, sid = _short(term.title), term.session_id
-    if kind in {"account", "agent", "endpoint"}:
+    if kind in {"account", "agent", "endpoint"} or route == "/api/agents/endpoints/{id}":
         get = {"account": state.db.get_agent_account, "agent": state.db.get_agent_acp,
-               "endpoint": state.db.get_agent_endpoint}[kind]
+               "endpoint": state.db.get_agent_endpoint, "keys": state.db.get_agent_endpoint}[kind]
         if item := await get(path["id"]):
             view.seen.append(asdict(item))
             view.subject = _short(getattr(item, "label", None) or item.name)

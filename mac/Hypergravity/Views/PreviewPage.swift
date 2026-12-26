@@ -673,6 +673,7 @@ private struct PreviewSignInSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Bindable var controller: PreviewController
     @State private var originInput = ""
+    @State private var clearing: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -721,7 +722,7 @@ private struct PreviewSignInSheet: View {
                                 .truncationMode(.middle)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             Button(Copy.Preview.clearSignIn) {
-                                Task { await controller.clearSignIn(origin: origin) }
+                                clearing = origin
                             }
                             .buttonStyle(.macQuiet(HG.bad, .macNote, height: 24))
                             .disabled(controller.isMutatingSignIn)
@@ -748,6 +749,15 @@ private struct PreviewSignInSheet: View {
         }
         .padding(24)
         .frame(width: 440, alignment: .leading)
+        .sheet(isPresented: Binding(get: { clearing != nil }, set: { if !$0 { clearing = nil } })) {
+            if let origin = clearing {
+                let action = Copy.Preview.clearSignIn
+                SureLocal(Sure(title: Copy.Sure.question(action), action: action, facts: [origin],
+                               undo: Copy.Sure.undo, reversible: false, destructive: true)) {
+                    Task { await controller.clearSignIn(origin: origin) }
+                }
+            }
+        }
         .background(HG.raised)
         .preferredColorScheme(.dark)
         .tint(HG.accent)
