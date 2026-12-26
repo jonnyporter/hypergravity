@@ -20,7 +20,8 @@ from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field, field_validator
 
-from . import copy_setup, words
+from . import copy_setup, multi_repos, words
+from .projects import ProjectRepo, ProjectRepoChoice
 from .agents.programs import find_program, search_path
 from .db import utc_now
 from .engine import Engine, EngineGone, EngineProblem
@@ -186,6 +187,7 @@ class Program(BaseModel):
     project: str
     # The session in whose copy it runs.
     session: str | None = None
+    repo_id: str | None = None
     ports: list[int]
     # Percent of one core, and bytes.
     cpu: float
@@ -216,6 +218,7 @@ class ProjectHost(BaseModel):
 
 
 class ProjectChange(HostBinding):
+    repos: list[ProjectRepoChoice] | None = Field(default=None, max_length=200)
     @field_validator("tracker_kind")
     @classmethod
     def _tracker(cls, value: str | None) -> str | None:
@@ -290,6 +293,8 @@ class ProjectChange(HostBinding):
 
 
 class ProjectPicture(HostBinding):
+    repos: list[ProjectRepo] = Field(default_factory=list)
+    discovered_repos: list[ProjectRepo] = Field(default_factory=list)
     path: str
     name: str
     has_git: bool
@@ -391,6 +396,13 @@ class WorkProjects:
             auto_trash_hours=chosen.auto_trash_hours, strip_agent_names=chosen.strip_agent_names,
             fetch_before_merge=chosen.fetch_before_merge, host=host,
         )  # fmt: skip
+        picture.repos = chosen.repos
+        try:
+            discovered = await multi_repos.discover_repos(root, existing=chosen.repos)
+            if len(discovered) > 1 or chosen.repos:
+                picture.discovered_repos = discovered
+        except (multi_repos.RepoError, GitProblem, OSError):
+            pass
         if has_git is None:
             return picture
         if not tip or not self._engine.is_there:
@@ -443,6 +455,14 @@ class WorkProjects:
 
     async def change(self, path: str, wanted: ProjectChange) -> ProjectPicture:
         root = await project_of(path)
+        repos = None
+        if wanted.repos is not None:
+            try:
+                repos = await multi_repos.apply_repo_choices(root, wanted.repos, existing=self._chosen.of(root).repos)
+            except multi_repos.RepoPathError as exc:
+                raise ProjectForbidden(words.NO_KNOWN_PROJECT) from exc
+            except multi_repos.RepoError as exc:
+                raise GitProblem(words.NOT_OFFERED) from exc
         if wanted.checks is not None:
             await self._keeper.checker.choose_in(root, root, wanted.checks)
         values: dict[str, Any] = wanted.model_dump(
@@ -457,6 +477,8 @@ class WorkProjects:
             values.update(binding)
         if "auto_trash_hours" in wanted.model_fields_set:
             values["auto_trash_hours"] = wanted.auto_trash_hours
+        if repos is not None:
+            values["repos"] = repos
         removed = set(wanted.no_longer_allowed or ())
         added: list[str] = []
         if wanted.add_always_allowed:
@@ -543,7 +565,10 @@ class WorkProjects:
             note = words.LEFT_OVER if entry["is_left_over"] else None
             if note is None and entry["runs_away"]:
                 note = words.uses_much(round(entry["cpu"] / 100, 1), round(entry["memory"] / 1024**3, 1))
-            found.append(Program(**entry, project=project, session=session, note=note))
+            record = self._keeper.record_of(session) if session else None
+            repos = record.repos if record else self._chosen.of(project).repos
+            rid = next((r.id for r in repos if entry["folder"] in (r.path, getattr(r, "folder", None))), None)
+            found.append(Program(**entry, project=project, session=session, note=note, repo_id=rid))
         return found
 
     async def stop(self, wanted: StopRequest) -> Stopped:
@@ -625,6 +650,11 @@ class WorkProjects:
                 found.setdefault(project, (project, None))
                 if session.is_in_copy:
                     found[session.workspace_path] = (project, session.id)
+                    if record := self._keeper.record_of(session.id):
+                        for r in record.repos:
+                            if r.folder:
+                                found[r.folder] = (project, session.id)
+                            found.setdefault(r.path, (project, None))
         for action in await self._agent.db.list_running_actions():
             if projects is None or action.project in projects:
                 found.setdefault(action.folder, (action.project, action.session_id))

@@ -153,16 +153,25 @@ class WorkClashes:
 
     # Both sides of each place
 
-    async def places(self, session: SessionSummary, other_id: str | None) -> ClashPlaces:
+    async def places(self, session: SessionSummary, other_id: str | None, *, repo: str | None = None) -> ClashPlaces:
         """With another session, or with the branch where the work should end up."""
         record = self._keeper.record_of(session.id)
         other = self._keeper.record_of(other_id) if other_id else None
         target = record.facts.target if record is not None and record.facts is not None else None
+        root = _root(record) if record else None
         with_what = target if other_id is None else _root(other) if other is not None else None
+        if record and len(record.repos) >= 2:
+            own = next((r for r in record.repos if r.id == repo and r.folder), None)
+            if not own:
+                raise GitProblem(words.NOT_OFFERED)
+            root = own.folder
+            with_what = own.target if not other_id else next(
+                (r.folder for r in other.repos if r.path == own.path and r.folder), None
+            ) if other else None
         if record is None or with_what is None:
             raise GitProblem(words.ENGINE_SAYS["not_comparable"])
         try:
-            answer = await self._engine.ask("clash", path=_root(record), other=with_what)
+            answer = await self._engine.ask("clash", path=root, other=with_what)
         except EngineProblem as exc:
             raise GitProblem(str(exc)) from exc
 
@@ -194,9 +203,24 @@ class WorkClashes:
         """Takes main in, so that the agent sees both sides in its files, and tells it what main
         wanted there. One round, and the checks run after it."""
         record = self._keeper.record_of(session.id)
-        if record is None or record.facts is None or record.facts.target is None:
+        if record is None:
             raise GitProblem(words.NOT_OFFERED)
-        root, branch = _root(record), record.facts.target
+        part = None
+        if len(record.repos) >= 2:
+            self._keeper.multi.record(session.id)
+            await self._keeper.refresh_repos(session.id, record)
+            latest = self._keeper.multi.latest.get(session.id)
+            part = next((r for r in record.repos if r.folder and not r.read_only and r.facts and (
+                r.facts.clash or latest and r.id in latest.clash_repos
+            )), None)
+            if not part or not part.target:
+                raise GitProblem(words.NOT_OFFERED)
+            root, branch = part.folder, part.target
+        elif record.facts and record.facts.target:
+            root, branch = _root(record), record.facts.target
+        else:
+            raise GitProblem(words.NOT_OFFERED)
+        tracking = part or record
         if interactive or record.resolving_clash:
             hook_kwargs = await self._keeper.git_options(session.id, root, git_merge._ALL_MERGE_HOOKS)
         else:
@@ -214,12 +238,13 @@ class WorkClashes:
                     only=None if record.is_copy else record.touched,
                     **hook_kwargs,
                 )
-                await self._keeper.committed(session, sha)
+                if part is None:
+                    await self._keeper.committed(session, sha)
             except git_work.NothingToCommit:
                 pass
         disputed = await git_merge.begin_merge(root, branch, **hook_kwargs)
         if not disputed:
-            left = await git_merge.with_marks(root, record.sorted_out)
+            left = await git_merge.with_marks(root, tracking.sorted_out)
             disputed = [git_merge.Disputed(path, "marks") for path in left]
         if not disputed:
             # Someone has done it by hand, or main has changed again.
@@ -230,10 +255,12 @@ class WorkClashes:
         clean_goals = await self._scrub_texts(session, record, goals) if goals else []
         if titles:
             titles = await self._scrub_texts(session, record, titles)
-        record.sorted_out = sorted({*record.sorted_out, *paths})
+        tracking.sorted_out = sorted({*tracking.sorted_out, *paths})
         await self._keeper.save(session.id)
         self._keeper.live(session.id).checks_follow = True
-        disputed_lines = [words.disputed_file(file.path, file.how, branch) for file in disputed]
+        prefix = part.rel_path + "/" if part and part.rel_path != "." else ""
+        disputed_lines = [words.disputed_file(prefix + file.path, file.how, branch) for file in disputed]
+        disputed_lines = await self._scrub_texts(session, record, disputed_lines)
         if clean_goals:
             message = words.fix_clash_message(branch, disputed_lines, titles, goals=clean_goals)
         else:
@@ -244,6 +271,19 @@ class WorkClashes:
         """After a run in which an agent was to sort something out. As long as both sides stand in a
         file, the merge stays open and the session needs a person."""
         record = self._keeper.record_of(session_id)
+        if record and len(record.repos) >= 2 and not any(record.excluded_parts.values()):
+            for r in record.repos:
+                if not r.folder or r.read_only or not r.sorted_out or not await git_merge.is_merging(r.folder):
+                    continue
+                try:
+                    opts = await self._keeper.git_options(session_id, r.folder, git_merge._ALL_MERGE_HOOKS)
+                    await git_merge.conclude_merge(r.folder, None, **opts)
+                    if not await git_merge.is_merging(r.folder):
+                        r.sorted_out = []
+                        await self._keeper.multi.resolved(session_id, r.id, checks=False)
+                except GitProblem:
+                    logger.info("A merge stays open")
+            return
         if record is None or not record.sorted_out or any(record.excluded_parts.values()):
             return
         try:

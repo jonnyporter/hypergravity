@@ -181,6 +181,9 @@ class WorkSteps:
     async def _do(
         self, session: SessionSummary, wanted: StepRequest, work: Work
     ) -> tuple[str, str, str, str, list[str]] | None:
+        record = self._keeper.record_of(session.id)
+        if record and len(record.repos) >= 2 and wanted.do in ("land", "commit", "push"):
+            raise StepRefused(words.NOT_OFFERED)
         match wanted.do:
             case "allow" | "refuse" | "always_allow" | "allow_site":
                 assert work.asks is not None

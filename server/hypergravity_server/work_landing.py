@@ -928,8 +928,10 @@ class WorkLander:
             raise GitProblem(words.NOT_OFFERED)
         if await self._is_blocked_by_group(session.id):
             raise GitProblem(words.GROUP_PART_STILL_IN_GROUP)
-        if self._entry(session.id) is not None or record.resolving_clash or len(record.repos) >= 2:
+        if self._entry(session.id) is not None or record.resolving_clash:
             raise GitProblem(words.NOT_OFFERED)
+        if len(record.repos) >= 2:
+            return await self._keeper.multi.clean_up(session, always_trash=always_trash)
         facts = await self._keeper.look(session.id)
         if facts is None or not facts.is_in_main:
             raise GitProblem(words.NOT_OFFERED)
@@ -984,6 +986,8 @@ class WorkLander:
         # The resolver itself starts a run. Only a separate message supersedes it.
         if not any(b.resolving.get(session.id) is asyncio.current_task() for b in self._batches.values()):
             await self.stop(session.id)
+        if (record := self._keeper.record_of(session.id)) and len(record.repos) >= 2:
+            return await self._keeper.multi.recreate(session, record)
         if session.copy_of is None or session.is_in_copy:
             return session
         folder = await git_work.make_copy(session.copy_of, session.id)

@@ -1,3 +1,0 @@
-POST /api/sessions/{}/pull-requests m6-6a
-POST /api/sessions/{}/push-all m6-6a
-POST /api/sessions/{}/undo-merge m6-6a

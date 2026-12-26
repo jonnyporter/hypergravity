@@ -835,3 +835,16 @@ struct MultiRepoTests {
         }
     }
 }
+
+
+@Test func repositoryApprovalKeepsTheReviewedTips() throws {
+    let data = Data(#"{"id":"api","tip":"source","tree":"tree","target_tip":"target","landing_state":"merged"}"#.utf8)
+    let work = try JSONDecoder().decode(WorkRepo.self, from: data)
+    let files = try JSONDecoder().decode(RepoChanges.self, from: data)
+    #expect(work.tip == "source" && files.tip == work.tip)
+    #expect(work.tree == "tree" && files.tree == work.tree)
+    #expect(work.targetTip == "target" && files.targetTip == work.targetTip)
+    #expect(work.landingState == "merged" && files.landingState == work.landingState)
+    let old = try JSONDecoder().decode(RepoChanges.self, from: Data(#"{"id":"api"}"#.utf8))
+    #expect(old.tip == nil && old.targetTip == nil && old.landingState == nil)
+}

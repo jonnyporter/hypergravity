@@ -96,7 +96,7 @@ from .work import (
     work_of,
 )
 from .work_checkpoints import WorkCheckpoints
-from .work_checks import WorkChecker
+from .work_checks import CheckProblem, WorkChecker
 from .work_clashes import WorkClashes
 from .work_details import Guard, Limit, fits_banner, is_at_stake, limit_of, line_of, moment, question_of, stake_of
 from .work_multi_lander import WorkMultiLander, writable
@@ -200,6 +200,8 @@ class Live:
     handover: WorkHandover | None = None
     # The checks that run, whether a person stopped the last ones, and whether they run after the next run in any case.
     checking: Checking | None = None
+    repo_checks: dict[str, Checking] = field(default_factory=dict)
+    blocked_checks: dict[str, tuple[str | None, dict[str, CheckResult]]] = field(default_factory=dict)
     checks_were_stopped: bool = False
     checks_follow: bool = False
     # Eligible to start an automatic check fix round after this check run finishes.
@@ -421,7 +423,8 @@ class WorkKeeper:
 
             now.multi_landing = latest.summary() if latest else None
             now.repo_now = {
-                r.id: RepoNow(checks=self._chosen.of(r.path).checks, is_looking=live.is_looking)
+                r.id: RepoNow(checks=self._chosen.of(r.path).checks, is_looking=live.is_looking,
+                              checking=live.repo_checks.get(r.id), checks_were_stopped=live.checks_were_stopped)
                 for r in record.repos
             }
         work = work_of(session, record, now, scrub=lambda text: self._scrub_text(session.id, text))
@@ -532,6 +535,8 @@ class WorkKeeper:
         }
 
     def is_landing_to_end(self, session_id: str) -> bool:
+        if session_id in self.multi.tasks:
+            return self.multi.latest[session_id].phase not in ("preparing", "prepared")
         entry = self.lander._entry(session_id)
         if entry is not None:
             return entry.landing.step in GOES_TO_ITS_END
@@ -2492,7 +2497,7 @@ class WorkKeeper:
         live.is_looking = self._engine.is_there and (record.is_copy or bool(record.touched))
         record.run_files = len(live.run)
         self.checker.drop(session_id)
-        if run.outcome == "completed" and (live.run or live.commands):
+        if len(record.repos) < 2 and run.outcome == "completed" and (live.run or live.commands):
             # Set at once, so that it does not look finished for a moment before they run.
             live.checking = self.checker.after_run(session_id, record.project)
         self.is_news(session_id)
@@ -2513,6 +2518,13 @@ class WorkKeeper:
         record.run_files = len(live.run)
         if run.outcome == "completed":
             await self.clashes.conclude(session_id)
+            if len(record.repos) >= 2 and (record.run_files or live.checks_follow):
+                follow, live.checks_follow = live.checks_follow, False
+                if session := await self._db.get_session(session_id):
+                    try:
+                        await self.checker.start_multi(session, None, None, automatic=not follow)
+                    except CheckProblem:
+                        pass
         waits_again, live.waits_again = live.waits_again, False
         should_auto_handover = False
         limit: Limit | None = None
@@ -2535,7 +2547,9 @@ class WorkKeeper:
                 ):
                     should_auto_handover = True
         await self.save(session_id)
-        if (checking := live.checking) is None:
+        if live.repo_checks:
+            self.tell(session_id)
+        elif (checking := live.checking) is None:
             live.auto_fix_eligible = False
             self._look(session_id)
         else:
@@ -2940,9 +2954,20 @@ class WorkKeeper:
         return facts
 
     async def refresh_repos(self, sid: str, record: WorkRecord) -> None:
+        if not record.is_copy:
+            self.live(sid).is_looking = self.live(sid).is_stale = False
+            return
+
         async def refresh(repo: RepoRecord) -> None:
             try:
-                repo.facts = await self.repo_facts(repo)
+                facts = await self.repo_facts(repo)
+                if blocked := live.blocked_checks.get(repo.id):
+                    tree, results = blocked
+                    if tree == facts.tree:
+                        facts.results = [c for c in facts.results if c.check not in results] + list(results.values())
+                    else:
+                        live.blocked_checks.pop(repo.id, None)
+                repo.facts = facts
             except (EngineProblem, GitProblem):
                 repo.facts = None
 

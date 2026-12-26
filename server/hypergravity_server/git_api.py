@@ -10,7 +10,7 @@ from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 
-from . import git_work, words
+from . import git_multi, git_work, words
 from .git_work import GitProblem, GitState, PullRequest, Restore
 from .models import (
     BranchRequest,
@@ -70,12 +70,37 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
         )
 
     @app.post("/api/sessions/{session_id}/git/commit", dependencies=all_guards)
-    async def commit(session: Session, body: CommitRequest, request: Request) -> dict[str, str | None]:
+    async def commit(session: Session, body: CommitRequest, request: Request) -> dict[str, Any]:
         _ensure_writable(session, request)
         async with _session_lock(request, session.id):
             _ensure_writable(session, request)
             keeper = request.app.state.work
             record = keeper.record_of(session.id)
+            if record and len(record.repos) >= 2:
+                if (not record.is_copy or not body.repo_commits or body.push or body.message or any(record.excluded_parts.values())
+                        or session.id in keeper.multi.tasks or request.app.state.agent.is_running(session.id)):
+                    raise HTTPException(409, words.NOT_OFFERED)
+                selected = {row.repo_id: row.message for row in body.repo_commits}
+                repos = {r.id: r for r in record.repos if r.folder and not r.read_only and r.kind != "plain"}
+                scrub = await keeper.requests._project_scrubber(
+                    session.id, record.project, *(p for r in record.repos for p in (r.folder, r.path))
+                )
+                if (not scrub or any(scrub(m) != m for m in selected.values())
+                        or len(selected) != len(body.repo_commits) or not selected.keys() <= repos.keys()):
+                    raise HTTPException(409, words.NOT_OFFERED)
+                hooks = {}
+                for rid in selected:
+                    opts = await tried(keeper.git_options(session.id, repos[rid].folder, git_work.COMMIT_HOOKS))
+                    hooks[rid] = opts.get("approved_hooks", {})
+                result = await tried(git_multi.commit_multi(
+                    record.repos, selected, approved_hooks_by_repo=hooks,
+                    strip_agent_names=keeper._chosen.of(keeper.project_of(session)).strip_agent_names,
+                ))
+                await keeper.refresh_repos(session.id, record)
+                return {"commits": result.commits,
+                        "failed": {k: keeper._scrub_text(session.id, v) for k, v in result.failed.items()}}
+            if body.repo_commits is not None or not body.message:
+                raise HTTPException(409, words.NOT_OFFERED)
             only = None if session.is_in_copy else keeper.own_files(session.id)
             excluded_parts = (
                 {path: list(ids) for path, ids in record.excluded_parts.items() if ids}
@@ -117,6 +142,8 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
         _ensure_writable(session, request)
         async with _session_lock(request, session.id):
             _ensure_writable(session, request)
+            if (record := request.app.state.work.record_of(session.id)) and len(record.repos) >= 2:
+                raise HTTPException(409, words.NOT_OFFERED)
             opts = await tried(request.app.state.work.git_options(session.id, session.workspace_path, git_work.PUSH_HOOKS))
             pushed = await tried(git_work.push(session.workspace_path, **opts))
             request.app.state.work.look_soon(session.id)
@@ -127,6 +154,8 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
         _ensure_writable(session, request)
         async with _session_lock(request, session.id):
             _ensure_writable(session, request)
+            if (record := request.app.state.work.record_of(session.id)) and len(record.repos) >= 2:
+                raise HTTPException(409, words.NOT_OFFERED)
             if session.copy_of is None or not session.is_in_copy:
                 raise HTTPException(status_code=409, detail="This session doesn’t have a copy.")
             opts = await tried(request.app.state.work.git_options(session.id, session.copy_of, git_work.MERGE_HOOKS))
@@ -139,6 +168,8 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
         _ensure_writable(session, request)
         async with _session_lock(request, session.id):
             _ensure_writable(session, request)
+            if (record := request.app.state.work.record_of(session.id)) and len(record.repos) >= 2:
+                raise HTTPException(409, words.NOT_OFFERED)
             return {"branch": await tried(git_work.new_branch(session.workspace_path, body.name))}
 
     @app.post("/api/sessions/{session_id}/git/pull-request", dependencies=all_guards)
@@ -146,6 +177,8 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
         _ensure_writable(session, request)
         async with _session_lock(request, session.id):
             _ensure_writable(session, request)
+            if (record := request.app.state.work.record_of(session.id)) and len(record.repos) >= 2:
+                raise HTTPException(409, words.NOT_OFFERED)
             keeper = request.app.state.work
             cfg = keeper._chosen.of(keeper.project_of(session))
             opts = await tried(keeper.git_options(session.id, session.workspace_path, git_work.PUSH_HOOKS))
@@ -161,12 +194,14 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
 
     @app.get("/api/sessions/{session_id}/restore", dependencies=look_guards)
     async def look_back(
-        session: Session, message_id: Annotated[str, Query(pattern=r"^[A-Za-z0-9-]{1,64}$")]
-    ) -> Restore:
+        session: Session, request: Request, message_id: Annotated[str, Query(pattern=r"^[A-Za-z0-9-]{1,64}$")]
+    ) -> Restore | git_multi.MultiRestore:
+        if (record := request.app.state.work.record_of(session.id)) and len(record.repos) >= 2:
+            return await tried(git_multi.look_back_multi(record.repos, session.id, message_id))
         return await tried(git_work.look_back(session.workspace_path, session.id, message_id))
 
     @app.post("/api/sessions/{session_id}/restore", dependencies=all_guards)
-    async def go_back(session: Session, body: RestoreRequest, request: Request) -> Restore:
+    async def go_back(session: Session, body: RestoreRequest, request: Request) -> Restore | git_multi.MultiRestore:
         _ensure_writable(session, request)
         async with _session_lock(request, session.id):
             _ensure_writable(session, request)
@@ -177,7 +212,14 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
                     raise HTTPException(
                         status_code=409, detail=f"“{other.title}” is working in this folder. Stop it first."
                     )
-            found = await tried(git_work.go_back(session.workspace_path, session.id, body.message_id))
+            keeper = request.app.state.work
+            if (record := keeper.record_of(session.id)) and len(record.repos) >= 2:
+                if not record.is_copy or session.id in keeper.multi.tasks:
+                    raise HTTPException(409, words.NOT_OFFERED)
+                found = await tried(git_multi.go_back_multi(record.repos, session.id, body.message_id))
+                await keeper.refresh_repos(session.id, record)
+            else:
+                found = await tried(git_work.go_back(session.workspace_path, session.id, body.message_id))
             if found.files:
                 project_path = request.app.state.work.project_of(session)
                 extra = [session.workspace_path]

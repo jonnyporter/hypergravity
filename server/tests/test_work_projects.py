@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
 import subprocess
 import sys
 import time
@@ -395,7 +396,8 @@ async def test_host_discovers_signed_in_accounts_for_all_hosts(  # noqa: F811
     tool.chmod(0o755)
 
     async def fake_path() -> str:
-        return f"{programs}:/usr/bin:/bin"
+        git_bin = Path(shutil.which("git") or "/usr/bin/git").parent
+        return f"{programs}:{git_bin}:/usr/bin:/bin"
 
     monkeypatch.setattr(work_projects, "search_path", fake_path)
     monkeypatch.setattr(git_run, "search_path", fake_path)
@@ -417,7 +419,7 @@ def test_only_the_mac_can_change_cleanup_hooks_and_accounts(
     monkeypatch.setattr("hypergravity_server.local_api.is_this_mac", lambda _: False)
     for change in (
         {"auto_trash_hours": None}, {"strip_agent_names": True}, {"host_kind": "gitlab"},
-        {"host_account": None}, {"revoke_hooks": "all"},
+        {"host_account": None}, {"revoke_hooks": "all"}, {"repos": []},
     ):
         answer = client.patch("/api/project", params={"path": str(repo)}, json=change)
         assert answer.status_code == 403, answer.text

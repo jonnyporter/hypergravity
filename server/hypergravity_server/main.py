@@ -164,6 +164,8 @@ from .host_keys import keys as host_keys
 from .project_api import register_project_routes
 from .workers_api import register_worker_routes
 from .work_keeper import WorkKeeper
+from . import git_multi, work_multi_api
+from .work import RepoRecord
 from .work_review import changes_for
 from .work_steps import WorkSteps
 
@@ -215,10 +217,20 @@ async def _remove_session_files(
     *,
     project_root: str | None = None,
     projects: Projects | None = None,
+    repos: list[RepoRecord] | None = None,
 ) -> tuple[str | None, str | None]:
     kept: str | None = None
     note: str | None = None
-    if session.copy_of and is_our_copy(session.workspace_path) and Path(session.workspace_path).is_dir():
+    if repos and len(repos) >= 2:
+        if session.is_in_copy:
+            try:
+                removed = await git_multi.remove_multi_copy(session.workspace_path, repos)
+                if removed is None or removed.kept:
+                    kept = session.workspace_path
+            except (GitProblem, OSError):
+                kept = session.workspace_path
+        await git_multi.forget_multi_snapshots(repos, session.id)
+    elif session.copy_of and is_our_copy(session.workspace_path) and Path(session.workspace_path).is_dir():
         try:
             await agent.closed()
             if reason := await why_keep_copy(session.workspace_path):
@@ -290,6 +302,7 @@ async def _purge_session(
         agent,
         project_root=work.project_of(session),
         projects=app.state.projects,
+        repos=record.repos if (record := work.record_of(session_id)) else None,
     )
     guests = getattr(app.state, "guests", None)
     guest_proof_hashes = (
@@ -1401,6 +1414,7 @@ def create_app(
     register_agent_routes(app, require_auth, require_this_mac)
     register_worker_routes(app, require_auth, require_this_mac)
     register_work_routes(app, require_auth)
+    work_multi_api.register_multi_routes(app, require_auth)
     register_project_routes(app, require_auth)
     register_host_routes(app, require_auth)
     register_preview_routes(app, require_auth, require_this_mac, socket_is_allowed)
@@ -1624,7 +1638,18 @@ def create_app(
             except GitProblem as exc:
                 raise HTTPException(409, str(exc)) from exc
         copy_of: str | None = None
-        if body.own_copy:
+        repos: list[RepoRecord] = []
+        keeper: WorkKeeper = request.app.state.work
+        configured = keeper._chosen.of(folder).repos
+        if body.repos is not None and not configured:
+            raise HTTPException(409, words.NOT_OFFERED)
+        if len(configured) >= 2 or body.repos is not None:
+            copy_of = folder
+            try:
+                folder, repos, copy_of = await keeper.multi.copies(folder, session_id, body.repos)
+            except GitProblem as exc:
+                raise HTTPException(409, words.NOT_OFFERED) from exc
+        elif body.own_copy:
             copy_of = folder
             try:
                 folder = await make_copy(folder, session_id)
@@ -1649,10 +1674,17 @@ def create_app(
                 auto_approve=body.auto_approve,
             )
         except BaseException:
-            if copy_of is not None:
+            if repos:
+                await git_multi.remove_multi_copy(folder, repos)
+            elif copy_of is not None:
                 await request.app.state.work.cancel_setup(session_id, folder)
             raise
-        await request.app.state.work.created(session)
+        await keeper.created(session)
+        if repos:
+            record = keeper.records[session_id]
+            record.repos, record.project = repos, copy_of
+            await keeper.refresh_repos(session_id, record)
+            keeper._watch()
         if issue_source:
             await request.app.state.work.taint(session.id, issue_source)
         return _as_it_is_now(session, request)
@@ -1829,6 +1861,9 @@ def create_app(
                     raise HTTPException(status_code=404, detail="Session not found")
                 if lock_reason := work.move_lock_reason(session_id):
                     raise HTTPException(status_code=409, detail=lock_reason)
+                if work.is_landing_to_end(session_id) or session_id in work.multi.tasks:
+                    raise HTTPException(409, words.MERGE_IN_PROGRESS)
+                repos = record.repos if (record := work.record_of(session_id)) else None
                 await agent.stop(session_id)
                 guest_proof_hashes = await request.app.state.guests.collect_session_proof_hashes(session_id)
                 deleted = await database.delete_session(session_id, only_live=True)
@@ -1856,6 +1891,7 @@ def create_app(
                 agent,
                 project_root=project_root,
                 projects=request.app.state.projects,
+                repos=repos,
             )
             return {
                 "deleted": True,
@@ -1874,7 +1910,7 @@ def create_app(
                 raise HTTPException(status_code=404, detail="Session not found")
             if lock_reason := work.move_lock_reason(session_id):
                 raise HTTPException(status_code=409, detail=lock_reason)
-            if work.is_landing_to_end(session_id):
+            if work.is_landing_to_end(session_id) or session_id in work.multi.tasks:
                 raise HTTPException(status_code=409, detail=words.MERGE_IN_PROGRESS)
             await work.lander.stop(session_id)
             if work.is_landing_to_end(session_id):
@@ -2026,6 +2062,9 @@ def create_app(
         if session is None:
             raise HTTPException(status_code=404, detail="Session not found")
         try:
+            keeper = request.app.state.work
+            if (record := keeper.record_of(session.id)) and len(record.repos) >= 2:
+                return await work_multi_api.changes(keeper, session, record, ignore_space)
             changes = await changes_for(
                 session,
                 db=database,

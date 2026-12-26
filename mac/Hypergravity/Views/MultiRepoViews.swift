@@ -282,9 +282,11 @@ struct MultiRepoPushPlan: Equatable, Sendable {
         repos = MultiRepo.commitOrder(MultiRepo.pushableRepos(in: workRepos).filter(MultiRepoWorkFilter.needsPush))
     }
 
-    /// `WorkRepo` does not carry a commit tip in `MultiRepo.swift`, so `expectedTip` stays empty here.
     func request() -> PushAllRequest {
-        PushAllRequest(repos: repos.map { PushAllRequest.Item(repoID: $0.id, expectedTip: "") })
+        PushAllRequest(repos: repos.map { repo in
+            let expected = repo.landingState == "merged" ? repo.targetTip : repo.tip
+            return PushAllRequest.Item(repoID: repo.id, expectedTip: expected ?? "")
+        })
     }
 
     func partialBanner(for response: PushAllResponse) -> String? {
@@ -334,7 +336,8 @@ struct MultiRepoPullRequestDrafts: Equatable, Sendable {
                 checks: repo.checks,
                 clash: repo.clash,
                 main: repo.main,
-                parentRepoID: repo.parentRepoID
+                parentRepoID: repo.parentRepoID,
+                tip: repo.tip, tree: repo.tree, targetTip: repo.targetTip, landingState: repo.landingState
             )
         }
         return MultiRepo.commitOrder(
@@ -363,7 +366,6 @@ struct MultiRepoPullRequestDrafts: Equatable, Sendable {
         !repos.isEmpty && missingTitles(for: repos).isEmpty
     }
 
-    /// `WorkRepo` does not carry a commit tip in `MultiRepo.swift`, so `expectedTip` stays empty here.
     func request(for repos: [WorkRepo]) -> MultiRepoPullRequestsRequest {
         MultiRepoPullRequestsRequest(
             items: repos.map { repo in
@@ -373,7 +375,7 @@ struct MultiRepoPullRequestDrafts: Equatable, Sendable {
                     title: draft.title.trimmingCharacters(in: .whitespacesAndNewlines),
                     body: draft.body.trimmingCharacters(in: .whitespacesAndNewlines),
                     draft: draft.isDraft,
-                    expectedTip: ""
+                    expectedTip: repo.tip ?? ""
                 )
             }
         )
@@ -423,7 +425,7 @@ struct MultiRepoUndoPlan: Equatable, Sendable {
     }
 
     init(work: Work) {
-        let trimmedLandingID = (work.landing?.landingID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedLandingID = (work.landingID ?? work.landing?.landingID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         landingID = trimmedLandingID
         let baseEligibility = work.undoMergeEligibility
         if baseEligibility.isAllowed && trimmedLandingID.isEmpty {
@@ -434,14 +436,16 @@ struct MultiRepoUndoPlan: Equatable, Sendable {
         let repos = work.repos ?? []
         names = MultiRepo.displayNames(for: repos)
         affectedRepos = MultiRepo.participatingRepos(in: repos).filter { repo in
+            if let state = repo.landingState { return state == "merged" }
             guard let state = repo.main?.state else { return false }
             return state == .inMain || state == .unclear || state == .lost
         }
     }
 
-    /// `WorkRepo` does not carry target branch tips in `MultiRepo.swift`, so `expectedTips` stays empty here.
     func request() -> UndoMergeRequest {
-        UndoMergeRequest(landingID: landingID, expectedTips: [:], onlySafe: eligibility.onlySafe)
+        var tips: [String: String] = [:]
+        for repo in affectedRepos { tips[repo.id] = repo.targetTip }
+        return UndoMergeRequest(landingID: landingID, expectedTips: tips, onlySafe: eligibility.onlySafe)
     }
 }
 
@@ -685,7 +689,8 @@ final class MultiRepoChangesModel: ObservableObject {
                     checks: repo.checks,
                     clash: repo.clash,
                     main: repo.main,
-                    parentRepoID: repo.parentRepoID
+                    parentRepoID: repo.parentRepoID,
+                    tip: repo.tip, tree: repo.tree, targetTip: repo.targetTip, landingState: repo.landingState
                 )
             }
         }
@@ -875,7 +880,6 @@ final class MultiRepoChangesModel: ObservableObject {
         }
     }
 
-    /// `RepoChanges` does not carry commit tips or tree hashes in `MultiRepo.swift`, so `expectedTips` is omitted.
     func landAll(why: String?, sessionTitle: String = "") async -> (work: Work?, succeeded: Bool) {
         guard !isBusy else { return (nil, false) }
         guard response != nil else {
@@ -892,10 +896,16 @@ final class MultiRepoChangesModel: ObservableObject {
         problem = nil
         defer { isBusy = false }
         let messages = commitMessages.landMessages(for: repos)
+        var tips: [String: RepoExpectedTip] = [:]
+        for repo in repos where repo.isGitRepo && !repo.readOnly && !repo.isPlain {
+            if let tip = repo.tip, let tree = repo.tree {
+                tips[repo.id] = RepoExpectedTip(tip: tip, tree: tree, targetTip: repo.targetTip)
+            }
+        }
         let request = MultiRepoLandRequest(
             why: why,
             repoMessages: messages.isEmpty ? nil : messages,
-            expectedTips: nil
+            expectedTips: tips.isEmpty ? nil : tips
         )
         do {
             let updated = try await client.landRepos(sessionID: sessionID, request)
@@ -1124,7 +1134,8 @@ struct MultiRepoMergeConfirmSheet: View {
                     readOnly: repo.readOnly,
                     isGitRepo: repo.isGit,
                     main: repo.main,
-                    parentRepoID: repo.parentRepoID
+                    parentRepoID: repo.parentRepoID,
+                    tip: repo.tip, tree: repo.tree, targetTip: repo.targetTip, landingState: repo.landingState
                 )
             }
         let names = MultiRepo.displayNames(for: participants)

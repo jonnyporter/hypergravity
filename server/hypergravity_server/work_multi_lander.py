@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, Field
 
-from . import git_merge, git_multi, git_work, words
+from . import git_merge, git_multi, git_work, multi_repos, words
 from .engine import EngineProblem
 from .git_run import GitProblem, ask, do
 from .git_work import tip_of
@@ -112,6 +112,104 @@ class WorkMultiLander:
         self.tasks: dict[str, asyncio.Task[None]] = {}
         self._starting: set[str] = set()
 
+    async def copies(self, root: str, sid: str, ids: list[str] | None) -> tuple[str, list[RepoRecord], str]:
+        project = self.keeper._chosen.of(root)
+        try:
+            selected = multi_repos.select_session_repos(project.repos, ids)
+            if ids is None:
+                selected.extend(r for r in project.repos if r.read_only or r.kind == "plain")
+            if not any(not r.read_only and r.kind != "plain" for r in selected):
+                raise GitProblem(words.NOT_OFFERED)
+            if len(selected) == 1:
+                r = selected[0]
+                if r.read_only or r.kind != "git":
+                    raise GitProblem(words.NOT_OFFERED)
+                return await git_work.make_copy(r.path, sid), [], r.path
+            result = await git_multi.make_multi_copy(
+                root, sid, selected, nets=self.keeper._agent.nets,
+                approved_actions={r.id: self.keeper._chosen.of(r.path).approved_actions for r in selected},
+                approved_layout={r.id: self.keeper._chosen.of(r.path).approved_layout for r in selected},
+            )
+        except multi_repos.RepoError as exc:
+            raise GitProblem(words.NOT_OFFERED) from exc
+        repos = []
+        for r in selected:
+            folder = result.folders.get(r.id, "")
+            start = await git_work.tip_of(folder, "HEAD") if folder else None
+            repos.append(RepoRecord(**r.model_dump(), folder=folder, start=start))
+        return result.copy_root, repos, root
+
+    async def recreate(self, session: SessionSummary, record: WorkRecord) -> SessionSummary:
+        sid = session.id
+        if sid in self.tasks or record.landing_pending:
+            raise GitProblem(words.MERGE_IN_PROGRESS)
+        if session.is_in_copy:
+            return session
+        project = session.copy_of
+        if not project:
+            raise GitProblem(words.NOT_OFFERED)
+        chosen = {r.id: r for r in self.keeper._chosen.of(project).repos}
+        repos = writable(record)
+        if any(r.id not in chosen or r.path != chosen[r.id].path or r.target != chosen[r.id].target for r in repos):
+            raise GitProblem(words.NOT_OFFERED)
+        folder, children, _ = await self.copies(project, sid, [r.id for r in repos])
+        updated = await self.db.update_session(sid, workspace_path=folder)
+        if not updated:
+            raise GitProblem(words.NOT_OFFERED)
+        if not children:
+            await self.keeper.created(updated)
+            return updated
+        record.folder, record.repos, record.is_copy = folder, children, True
+        record.landing_id, record.root, record.in_trash = None, None, False
+        self.latest.pop(sid, None)
+        self.keeper.live(sid).folder = folder
+        await self.keeper.refresh_repos(sid, record)
+        self.keeper._watch()
+        return updated
+
+    async def resolved(self, sid: str, key: str, *, checks: bool) -> None:
+        latest = self.latest.get(sid)
+        if latest and latest.phase == "aborted":
+            j = latest.model_copy(deep=True)
+            failed = j.failed_check_repos if checks else j.clash_repos
+            if key in failed:
+                failed.remove(key)
+                j.errors.pop(key, None)
+                await self.save(j, "aborted")
+
+    async def clean_up(self, session: SessionSummary, *, always_trash: bool) -> None:
+        sid = session.id
+        record = self.record(sid)
+        project = session.copy_of
+        if not project or record.folder != session.workspace_path or not record.is_copy:
+            raise GitProblem(words.NOT_OFFERED)
+        repos = writable(record)
+        async with self.locked(repos):
+            latest = self.latest.get(sid)
+            if latest and latest.phase not in ("landed", "aborted", "rolled_back"):
+                raise GitProblem(words.NOT_OFFERED)
+            await self.keeper.refresh_repos(sid, record)
+            if (not any(r.is_in_main for r in repos) or any(
+                not r.facts or r.facts.open_files or (r.facts.files or r.facts.commits) and not r.is_in_main
+                for r in repos
+            )):
+                raise GitProblem(words.NOT_OFFERED)
+            try:
+                running = await self.keeper.projects.running_strict([project])
+            except EngineProblem as exc:
+                raise GitProblem(words.NOT_OFFERED) from exc
+            if any(p.session == sid for p in running) or self.record(sid) is not record:
+                raise GitProblem(words.NOT_OFFERED)
+            await self.keeper._agent.closed()
+            removed = await git_multi.remove_multi_copy(
+                record.folder, record.repos, has_landed=True, always_trash=always_trash,
+            )
+            if removed is None or removed.kept:
+                raise GitProblem(words.NOT_OFFERED)
+            await git_multi.forget_multi_snapshots(record.repos, sid)
+            await self.db.update_session(sid, workspace_path=project)
+            await self.keeper.has_no_copy(sid, project, in_trash=removed.in_trash)
+
     @asynccontextmanager
     async def locked(self, repos: list[RepoRecord]) -> AsyncIterator[None]:
         async with AsyncExitStack() as stack:
@@ -157,10 +255,12 @@ class WorkMultiLander:
                 j.states[r.id] = "moved"
         j.applied_repos = [key for key, state in j.states.items() if state == "merged"]
 
-    async def _revert(self, repos: list[RepoRecord], j: Journal) -> None:
+    async def _revert(
+        self, repos: list[RepoRecord], j: Journal, *, keep: frozenset[str] = frozenset()
+    ) -> None:
         for r in reversed(repos):
             key = r.id
-            if key not in j.applied_repos:
+            if key in keep or key not in j.applied_repos:
                 continue
             try:
                 if await self._state(r, j) != "merged":
@@ -181,8 +281,7 @@ class WorkMultiLander:
         sid = session.id
         record = self.record(sid)
         j = self.latest.get(sid)
-        if (not j or j.landing_id != landing_id or j.phase != ("partial" if only_safe else "landed")
-                or any(v in ("pushed", "unknown") for v in j.push_results.values())):
+        if not j or j.landing_id != landing_id or j.phase != ("partial" if only_safe else "landed"):
             raise GitProblem(words.NOT_OFFERED)
         repos = [r for r in writable(record) if r.id in j.repos]
         async with self.locked(repos):
@@ -190,6 +289,21 @@ class WorkMultiLander:
                 raise GitProblem(words.NOT_OFFERED)
             j = j.model_copy(deep=True)
             await self.inspect(repos, j)
+            for r in repos:
+                if not only_safe and j.states[r.id] == "moved":
+                    raise GitProblem(words.multi_undo_moved_blocked(r.name, j.targets[r.id]))
+                if not only_safe and j.states[r.id] == "dirty":
+                    raise GitProblem(words.multi_unsafe_note([r.name], j.targets[r.id]))
+                if r.id not in j.applied_repos:
+                    continue
+                if j.push_results.get(r.id) == "unknown":
+                    raise GitProblem(words.NOT_OFFERED)
+                remote = await do(
+                    r.path, "for-each-ref", "--count=1", "--format=%(refname:short)",
+                    "--contains", j.prepared_merges[r.id], "refs/remotes/",
+                )
+                if remote or j.push_results.get(r.id) == "pushed":
+                    raise GitProblem(words.multi_undo_push_blocked(r.name, remote.split("/")[0] or "remote"))
             safe = {key: j.prepared_merges[key] for key in j.applied_repos}
             if (not safe or any(tips.get(k) != v for k, v in safe.items())
                     or not only_safe and (len(safe) != len(repos) or set(tips) != set(safe))):
@@ -200,7 +314,7 @@ class WorkMultiLander:
 
     def record(self, sid: str) -> WorkRecord:
         record = self.keeper.record_of(sid)
-        if (not record or len(record.repos) < 2 or sid in self.tasks or self.keeper.is_paused(sid)
+        if (not record or not record.is_copy or len(record.repos) < 2 or sid in self.tasks or self.keeper.is_paused(sid)
                 or self.keeper._agent.is_running(sid) or record.excluded_parts or self.keeper.live(sid).checking):
             raise GitProblem(words.NOT_OFFERED)
         return record
@@ -304,6 +418,31 @@ class WorkMultiLander:
                 or self.record(sid) is not record):
             raise GitProblem(words.NOT_OFFERED)
         j = Journal(session_id=sid, project=self.keeper.project_of(session), repos=[r.id for r in repos])
+        latest = self.latest.get(sid)
+        if latest and latest.phase == "partial" and latest.repos:
+            # A retry extends the same unit of undo. Never roll back the earlier
+            # successes as a side effect of an unsuccessful retry.
+            previous = latest.model_copy(deep=True)
+            participants = [r for r in all_repos if r.id in previous.repos]
+            await self.inspect(participants, previous)
+            if (set(previous.states.values()) - {"merged", "not_merged"}
+                    or set(previous.repos) != set(previous.states)):
+                raise GitProblem(words.BATCH_FILES_CHANGED)
+            for r in participants:
+                if r.id not in previous.applied_repos:
+                    continue
+                if (r.id in j.repos or r.id not in expected or not r.is_in_main
+                        or expected[r.id].tip != previous.sources[r.id]):
+                    raise GitProblem(words.BATCH_FILES_CHANGED)
+                j.applied_repos.append(r.id)
+                j.states[r.id] = "merged"
+                for attr in ("targets", "before_target_tips", "before_source_tips", "sources",
+                             "prepared_merges", "manifests", "detached", "push_results"):
+                    saved = getattr(previous, attr)
+                    if r.id in saved:
+                        getattr(j, attr)[r.id] = saved[r.id]
+            included = set(j.applied_repos) | set(j.repos)
+            j.repos = [r.id for r in all_repos if r.id in included]
         for r in repos:
             assert r.facts and r.facts.target and r.facts.target_tip and r.facts.tip
             j.targets[r.id] = r.facts.target
@@ -347,9 +486,11 @@ class WorkMultiLander:
     ) -> None:
         sid = session.id
         r = repos[0]
+        participants = [r for r in writable(record) if r.id in j.repos]
+        keep = frozenset(j.applied_repos)
         try:
-            async with self.locked(repos):
-                for r in repos:
+            async with self.locked(participants):
+                for r in participants:
                     if not expected[r.id].matches(await self.keeper.repo_facts(r)):
                         raise GitProblem(words.BATCH_FILES_CHANGED)
                 for r in repos:
@@ -380,6 +521,9 @@ class WorkMultiLander:
                     except git_merge.Moved:
                         if attempt == _TRIES - 1:
                             raise
+                for r in participants:
+                    if r.id in keep and await self._state(r, j) != "merged":
+                        raise GitProblem(words.BATCH_FILES_CHANGED)
                 await self.save(j, "prepared")
                 self.show(j, "apply_local")
                 await self.save(j, "applying")
@@ -391,17 +535,17 @@ class WorkMultiLander:
                         await self.save(j, "applying")
                 except Exception:
                     j.errors[r.id] = words.NOT_OFFERED
-                    await self.inspect(repos, j)
-                    await self._revert(repos, j)
+                    await self.inspect(participants, j)
+                    await self._revert(participants, j, keep=keep)
                     return
                 self.show(j, "prove")
-                await self._prove(repos, j)
+                await self._prove(participants, j)
         except (asyncio.CancelledError, Exception) as exc:
             logger.info("Merge stopped (%s)", type(exc).__name__)
             if not (j.errors or j.clash_repos or j.failed_check_repos):
                 j.errors[r.id] = words.NOT_OFFERED
-            if j.phase in ("applying", "proving"):
-                await self.inspect(repos, j)
+            if keep or j.phase in ("applying", "proving"):
+                await self.inspect(participants, j)
                 await self.save(j, "partial")
             else:
                 await self.save(j, "aborted")
@@ -420,8 +564,10 @@ class WorkMultiLander:
 
     async def prepare(self, session: SessionSummary, repos: list[RepoRecord], j: Journal) -> dict[str, dict[str, str]]:
         hooks = {}
-        j.prepared_merges.clear()
-        j.manifests.clear()
+        for r in repos:
+            j.prepared_merges.pop(r.id, None)
+            j.manifests.pop(r.id, None)
+            j.detached.pop(r.id, None)
         for r in repos:
             key = r.id
             self.show(j, "compare", r.name)

@@ -358,3 +358,89 @@ async def test_switching_branches_during_apply_cannot_advance_the_other_branch(
     assert j.phase == "rolled_back" and j.reverted_repos == [api.id]
     assert targets(repos) == before
     assert git(Path(app.path), "rev-parse", "elsewhere") == before[app.id]
+
+
+async def test_cleanup_waits_for_all_repositories_then_recreates_the_layout(
+    office: Office, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest.mock import AsyncMock
+
+    from hypergravity_server.engine import EngineProblem
+    from hypergravity_server.projects import ProjectRepo
+
+    k = office.keeper
+    root = tmp_path / "pool"
+    session, repos = await group(k, root)
+    project_repos = [ProjectRepo.model_validate(r.model_dump()) for r in repos]
+    await k._chosen.change(str(root), repos=project_repos)
+    folder = Path(session.workspace_path)
+    with pytest.raises(GitProblem):
+        await k.lander.clean_up(session)
+    j = await merge(k, session, repos)
+    assert j.phase == "landed"
+    monkeypatch.setattr(k.projects, "running_strict", AsyncMock(side_effect=EngineProblem("Timeout")))
+    with pytest.raises(GitProblem):
+        await k.lander.clean_up(session)
+    monkeypatch.setattr(k.projects, "running_strict", AsyncMock(return_value=[]))
+    stray = folder / "web" / "mine"
+    stray.write_text("Please keep")
+    with pytest.raises(GitProblem):
+        await k.lander.clean_up(session)
+    assert stray.read_text() == "Please keep"
+    stray.unlink()
+    await k.lander.clean_up(session)
+    assert not folder.exists()
+    original = await k._db.get_session(session.id)
+    assert original and original.workspace_path == str(root)
+    reopened = await k.lander.made_ready(original)
+    assert reopened.is_in_copy and reopened.workspace_path != str(root)
+    assert all(Path(reopened.workspace_path, r.name, "a.txt").exists() for r in repos)
+    assert not k.records[session.id].landing_id and session.id not in k.multi.latest
+
+
+async def test_retry_keeps_the_first_merge_in_the_same_undo(
+    office: Office, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    k = office.keeper
+    session, repos = await group(k, tmp_path / "both")
+    before = targets(repos)
+    apply = k.multi.apply
+
+    async def stop(r: RepoRecord, j: Journal, hooks: dict[str, str]) -> None:
+        if r.id == "app":
+            raise GitProblem("Busy")
+        await apply(r, j, hooks)
+
+    async def busy(*args: Any) -> None:
+        raise GitProblem("Busy")
+
+    with monkeypatch.context() as changes:
+        changes.setattr(k.multi, "apply", stop)
+        changes.setattr(git_multi, "revert_moved", busy)
+        j = await merge(k, session, repos)
+    assert j.phase == "partial" and j.applied_repos == ["api"]
+    api = targets(repos)["api"]
+    assert api != before["api"]
+    with monkeypatch.context() as changes:
+        changes.setattr(k.multi, "apply", stop)
+        failed = await merge(k, session, repos)
+    assert failed.phase == "partial" and targets(repos)["api"] == api
+    retried = await merge(k, session, repos)
+    assert retried.phase == "landed" and retried.prepared_merges["api"] == api
+    await k.multi.undo(session, retried.landing_id, retried.prepared_merges, False)
+    assert targets(repos) == before
+
+
+async def test_a_push_outside_the_helper_stops_undo_before_either_write(office: Office, tmp_path: Path) -> None:
+    k = office.keeper
+    session, repos = await group(k, tmp_path / "both")
+    j = await merge(k, session, repos)
+    assert j.phase == "landed"
+    merged = targets(repos)
+    server = tmp_path / "remote.git"
+    git(tmp_path, "init", "--bare", str(server))
+    git(Path(repos[1].path), "remote", "add", "origin", str(server))
+    git(Path(repos[1].path), "push", "-q", "origin", "main")
+    with pytest.raises(GitProblem, match="app"):
+        await k.multi.undo(session, j.landing_id, j.prepared_merges, False)
+    assert targets(repos) == merged

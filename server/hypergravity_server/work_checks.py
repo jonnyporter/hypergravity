@@ -36,6 +36,7 @@ from .tests_guard import Finding, compare
 from .tests_guard.compare import _CODE, _HELPS, _SHELL, _is_test
 from .tools import WorkspaceSecurityError, command_profile
 from .week_report import CheckEventDraft, WeekStore
+from .work import RepoRecord
 from .work import (
     Checking,
     CheckResult,
@@ -240,7 +241,80 @@ class WorkChecker:
 
     # Running
 
+    async def listed_repo(self, sid: str, repo: RepoRecord) -> CheckList:
+        listed = await self.listed_in(repo.path, repo.folder)
+        run = self._keeper.live(sid).repo_checks.get(repo.id)
+        results = {result.check: result for result in repo.facts.results} if repo.facts else {}
+        for check in listed.checks:
+            if run and check.id in {one.id for one in run.open_ones}:
+                check.result = ListedResult(
+                    state="waiting" if check.id in run.waiting else "running", at=run.at or None,
+                    output=run.output.get(check.id, ""), line=words.runs_checks(check.name, 0),
+                )
+            elif (result := results.get(check.id)) and (check.result is None or result.state == "blocked"):
+                check.result = _shown(check, result, None, is_old=False)
+        return listed
+
+    async def start_multi(
+        self, session: SessionSummary, repo: str | None, only: str | None, *, automatic: bool = False
+    ) -> None:
+        sid = session.id
+        record = self._keeper.records[sid]
+        if not record.is_copy or sid in self._rounds or sid in self._keeper.multi.tasks or self._agent.is_running(sid):
+            raise CheckProblem(words.CHECKS_ARE_RUNNING)
+        await self._keeper.refresh_repos(sid, record)
+        choices = {}
+        for r in record.repos:
+            if not r.folder or r.read_only or r.kind == "plain" or (repo and repo != r.id):
+                continue
+            project = self._projects.of(r.path)
+            if automatic and not project.checks_by_itself:
+                continue
+            checks = [c for c in project.checks if only is None or c.id == only]
+            if checks and r.facts and (r.facts.files or r.facts.commits):
+                choices[r.id] = Checking(checks=checks)
+        if not choices:
+            raise CheckProblem(words.NO_CHECKS_CHOSEN)
+        if sid in self._rounds:
+            raise CheckProblem(words.CHECKS_ARE_RUNNING)
+        live = self._keeper.live(sid)
+        live.repo_checks = choices
+        live.checking = next(iter(choices.values()))
+        live.checks_were_stopped = False
+
+        async def run_all() -> None:
+            try:
+                await self._agent.nets.begin(sid, *(p for r in record.repos for p in (r.path, r.folder) if p))
+                for r in record.repos:
+                    if checking := choices.get(r.id):
+                        live.checking = checking
+                        sub = session.model_copy(update={"workspace_path": r.folder})
+                        tree = r.facts.tree if r.facts else None
+                        for check in checking.checks:
+                            await self._one(sub, checking, check)
+                        blocked = {k: c for k, c in checking.ended.items() if c.state == "blocked"}
+                        live.blocked_checks[r.id] = (tree, blocked)
+                        if only is None and all(c.state == "passed" for c in checking.ended.values()):
+                            await self._keeper.multi.resolved(sid, r.id, checks=True)
+            finally:
+                await self._keeper.refresh_repos(sid, record)
+
+        task = self._rounds[sid] = self._keeper.in_background(run_all())
+
+        def done(_: object) -> None:
+            if self._rounds.get(sid) is task:
+                del self._rounds[sid]
+                live.repo_checks = {}
+                live.checking = None
+                self._keeper.tell(sid)
+
+        task.add_done_callback(done)
+        self._keeper.tell(sid)
+
     async def start(self, session: SessionSummary, only: str | None = None) -> None:
+        if (record := self._keeper.record_of(session.id)) and len(record.repos) >= 2:
+            await self.start_multi(session, None, only)
+            return
         """Those of the chosen ones that have not passed, all of them if they have, or one of the
         list. What they say comes later."""
         if session.id in self._rounds:
@@ -807,6 +881,20 @@ class WorkChecker:
             for result in (facts.results if facts else ())
             if result.check in chosen and result.state != "passed"
         ]  # fmt: skip
+        if record and len(record.repos) >= 2:
+            if session.id in self._keeper.multi.tasks:
+                raise CheckProblem(words.NOT_OFFERED)
+            failed.clear()
+            latest = self._keeper.multi.latest.get(session.id)
+            for r in record.repos:
+                if not r.folder or r.read_only or not r.facts:
+                    continue
+                selected = self._projects.of(r.path).checks
+                bad = {result.check for result in r.facts.results if result.state != "passed"}
+                for check in selected:
+                    if check.id in bad or latest and r.id in latest.failed_check_repos:
+                        failed.append(words.failed_check(check.command, os.path.join(r.rel_path, check.folder or ""), 0, 0, None))
+            failed = [self._keeper._scrub_text(session.id, line) for line in failed]
         findings = _guard_notes(active_guard_findings(record))
         if not failed and not findings:
             raise CheckProblem(words.NOT_OFFERED)

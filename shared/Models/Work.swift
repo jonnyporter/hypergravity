@@ -53,6 +53,7 @@ struct Work: Codable, Equatable, Hashable, Sendable {
     var group: Group? = nil
     /// Per-repository status for multi-repository projects; `nil` for single-repository projects.
     var repos: [WorkRepo]? = nil
+    var landingID: String? = nil
     /// Files changed by hand since the last message. The next message takes them along.
     var byHand: [String] = []
     /// Stable identifier for deduplicating and clearing notifications across devices.
@@ -436,6 +437,7 @@ extension Work {
     enum CodingKeys: String, CodingKey {
         case state, why, line, next, also, order, asks, changes, checks, clash, main, request, limit, landing
         case `guard`, handover, race, group, repos
+        case landingID = "landing_id"
         case isSeen = "seen"
         case byHand = "by_hand"
         case eventID = "event_id"
@@ -464,6 +466,7 @@ extension Work {
         handover = c.kindly(.handover)
         race = c.kindly(.race)
         group = c.kindly(.group)
+        landingID = c.kindly(.landingID)
         if c.contains(.repos), (try? c.decodeNil(forKey: .repos)) != true,
            let rawRepos: [Kindly<WorkRepo>] = c.kindly(.repos) {
             let decoded = rawRepos.compactMap(\.value)

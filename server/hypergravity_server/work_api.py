@@ -20,6 +20,8 @@ from .clients import is_this_mac
 from .conversation import is_secret_path, normalize_comment_path
 from .engine import EngineProblem
 from .git_api import Session
+from .work_multi_api import checked
+from .work_multi_lander import Expected
 from .git_run import GitProblem
 from .git_work import project_of
 from .groups import (
@@ -90,13 +92,22 @@ from .work_steps import StepRefused, StepRequest, WorkSteps
 
 
 class CheckRequest(BaseModel):
+    repo: str | None = None
     # One of the list, or all that are chosen.
     check: str | None = Field(default=None, max_length=100)
     # Chooses these for the project, and no others, and runs them.
     trust: list[str | WrittenCheck] | None = Field(default=None, max_length=50)
 
 
+class RepoChecks(CheckList):
+    id: str
+    name: str
+    rel_path: str
+    has_changes: bool
+
+
 class CheckAnswer(CheckList):
+    repos: list[RepoChecks] | None = None
     work: Work | None
 
 
@@ -105,6 +116,9 @@ class FixRequest(BaseModel):
 
 
 class LandRequest(BaseModel):
+    why: str | None = None
+    repo_messages: dict[str, str] | None = None
+    expected_tips: dict[str, Expected] | None = None
     # For the commit, if something is open. Otherwise it is the title.
     message: str | None = Field(default=None, max_length=20_000)
 
@@ -452,7 +466,16 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
     async def run_checks(session: Session, body: CheckRequest, request: Request) -> CheckAnswer:
         checker = request.app.state.work.checker
         try:
-            if body.trust is None:
+            keeper = request.app.state.work
+            if (record := keeper.record_of(session.id)) and len(record.repos) >= 2:
+                if body.trust is not None:
+                    selected = next((r for r in record.repos if r.id == body.repo and r.folder and not r.read_only), None)
+                    if not selected:
+                        raise CheckProblem(words.NOT_OFFERED)
+                    await checker.choose_in(selected.path, selected.folder, body.trust)
+                if body.trust is None or body.trust:
+                    await checker.start_multi(session, body.repo, body.check)
+            elif body.trust is None:
                 await checker.start(session, body.check)
             elif await checker.choose(session, body.trust) and not request.app.state.agent.is_running(session.id):
                 checker.drop(session.id)
@@ -468,11 +491,12 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
 
     @app.get("/api/sessions/{session_id}/clash", dependencies=look_guards)
     async def get_clash(
-        session: Session, request: Request, other: Annotated[str | None, Query(alias="with", max_length=100)] = None
+        session: Session, request: Request, other: Annotated[str | None, Query(alias="with", max_length=100)] = None,
+        repo: str | None = None,
     ) -> ClashPlaces:
         """Both sides of every place, with another session, or with main."""
         try:
-            return await request.app.state.work.clashes.places(session, other)
+            return await request.app.state.work.clashes.places(session, other, repo=repo)
         except GitProblem as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
@@ -484,10 +508,22 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
     @app.post("/api/sessions/{session_id}/land", dependencies=all_guards, response_model=Work)
     async def land(session: Session, body: LandRequest, request: Request) -> Any:
         """Sends it on its way into main. How far it is stands in `landing`."""
+        keeper: WorkKeeper = request.app.state.work
+        if (record := keeper.record_of(session.id)) and len(record.repos) >= 2:
+            async with request.app.state.steps.lock_for(session.id):
+                if keeper.move_lock_reason(session.id) or body.why and keeper.work_for(session).why != body.why:
+                    raise HTTPException(409, words.NOT_OFFERED)
+                failure = await checked(keeper, session, keeper.multi.start(
+                    session, body.expected_tips or {}, body.repo_messages or {}
+                ))
+                return failure or keeper.work_for(session)
+        if body.expected_tips or body.repo_messages:
+            raise HTTPException(409, words.NOT_OFFERED)
         return await do_step(session, StepRequest(do="land", message=body.message), request)
 
     @app.delete("/api/sessions/{session_id}/land", dependencies=[*answer_guards, Depends(writable_session)])
     async def do_not_land(session: Session, request: Request) -> Work | None:
+        request.app.state.work.multi.cancel(session.id)
         await request.app.state.work.lander.stop(session.id)
         return (await as_it_is_now(session, request)).work
 
@@ -524,7 +560,7 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
 
     @app.patch("/api/project", dependencies=all_guards)
     async def change_project(path: ProjectFolder, body: ProjectChange, request: Request) -> ProjectPicture:
-        mac_fields = {"auto_trash_hours", "strip_agent_names", "revoke_hooks"}
+        mac_fields = {"repos", "auto_trash_hours", "strip_agent_names", "revoke_hooks"}
         mac_fields.update({"tracker_url", "host_url", "tracker_account", "host_account", "host_kind", "tracker_kind"})
         if body.model_fields_set & mac_fields:
             await require_this_mac(request)
@@ -799,7 +835,18 @@ async def _comment_scrubber(
 
 async def _checks(session: SessionSummary, request: Request) -> CheckAnswer:
     try:
-        listed = await request.app.state.work.checker.listed(session)
+        keeper = request.app.state.work
+        if (record := keeper.record_of(session.id)) and len(record.repos) >= 2:
+            await keeper.refresh_repos(session.id, record)
+            repos = []
+            for r in record.repos:
+                listed = CheckList(checks=[], by_itself=False)
+                if record.is_copy and r.folder and not r.read_only and r.kind != "plain":
+                    listed = await keeper.checker.listed_repo(session.id, r)
+                repos.append(RepoChecks(**listed.model_dump(), id=r.id, name=r.name, rel_path=r.rel_path,
+                                        has_changes=bool(r.facts and (r.facts.files or r.facts.commits))))
+            return CheckAnswer(checks=[], by_itself=False, repos=repos, work=keeper.work_for(session))
+        listed = await keeper.checker.listed(session)
     except CheckProblem as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return CheckAnswer(**listed.model_dump(), work=(await as_it_is_now(session, request)).work)

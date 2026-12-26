@@ -166,6 +166,10 @@ struct WorkRepo: Codable, Equatable, Hashable, Identifiable, Sendable {
     var pushState: String?
     var pushError: String?
     var parentRepoID: String?
+    var tip: String?
+    var tree: String?
+    var targetTip: String?
+    var landingState: String?
 
     var knownKind: RepoKind? { RepoKind(rawValue: kind) }
     var isPlain: Bool { knownKind == .plain }
@@ -184,6 +188,9 @@ struct WorkRepo: Codable, Equatable, Hashable, Identifiable, Sendable {
         case pushState = "push_state"
         case pushError = "push_error"
         case parentRepoID = "parent_repo_id"
+        case tip, tree
+        case targetTip = "target_tip"
+        case landingState = "landing_state"
     }
 
     init(
@@ -200,7 +207,11 @@ struct WorkRepo: Codable, Equatable, Hashable, Identifiable, Sendable {
         request: Work.Request? = nil,
         pushState: String? = nil,
         pushError: String? = nil,
-        parentRepoID: String? = nil
+        parentRepoID: String? = nil,
+        tip: String? = nil,
+        tree: String? = nil,
+        targetTip: String? = nil,
+        landingState: String? = nil
     ) {
         let resolvedRel = relPath ?? name ?? id
         let resolvedName = name ?? (resolvedRel.isEmpty ? id : PathWords.name(resolvedRel))
@@ -218,6 +229,10 @@ struct WorkRepo: Codable, Equatable, Hashable, Identifiable, Sendable {
         self.pushState = pushState
         self.pushError = pushError
         self.parentRepoID = parentRepoID
+        self.tip = tip
+        self.tree = tree
+        self.targetTip = targetTip
+        self.landingState = landingState
     }
 
     init(from decoder: Decoder) throws {
@@ -247,6 +262,10 @@ struct WorkRepo: Codable, Equatable, Hashable, Identifiable, Sendable {
         pushState = c.kindly(.pushState)
         pushError = c.kindly(.pushError)
         parentRepoID = c.kindly(.parentRepoID)
+        tip = c.kindly(.tip)
+        tree = c.kindly(.tree)
+        targetTip = c.kindly(.targetTip)
+        landingState = c.kindly(.landingState)
     }
 }
 
@@ -267,6 +286,10 @@ struct RepoChanges: Codable, Equatable, Identifiable, Sendable {
     var main: Work.Main?
     var defaultMessage: String?
     var parentRepoID: String?
+    var tip: String?
+    var tree: String?
+    var targetTip: String?
+    var landingState: String?
 
     var knownKind: RepoKind? { RepoKind(rawValue: kind) }
     var isPlain: Bool { knownKind == .plain || !isGitRepo }
@@ -282,6 +305,9 @@ struct RepoChanges: Codable, Equatable, Identifiable, Sendable {
         case isGitRepo = "is_git_repo"
         case defaultMessage = "default_message"
         case parentRepoID = "parent_repo_id"
+        case tip, tree
+        case targetTip = "target_tip"
+        case landingState = "landing_state"
     }
 
     init(
@@ -299,7 +325,11 @@ struct RepoChanges: Codable, Equatable, Identifiable, Sendable {
         clash: Work.Clash? = nil,
         main: Work.Main? = nil,
         defaultMessage: String? = nil,
-        parentRepoID: String? = nil
+        parentRepoID: String? = nil,
+        tip: String? = nil,
+        tree: String? = nil,
+        targetTip: String? = nil,
+        landingState: String? = nil
     ) {
         let resolvedRel = relPath ?? name ?? id
         let resolvedName = name ?? (resolvedRel.isEmpty ? id : PathWords.name(resolvedRel))
@@ -318,6 +348,10 @@ struct RepoChanges: Codable, Equatable, Identifiable, Sendable {
         self.main = main
         self.defaultMessage = defaultMessage
         self.parentRepoID = parentRepoID
+        self.tip = tip
+        self.tree = tree
+        self.targetTip = targetTip
+        self.landingState = landingState
     }
 
     init(from decoder: Decoder) throws {
@@ -348,6 +382,10 @@ struct RepoChanges: Codable, Equatable, Identifiable, Sendable {
         main = c.kindly(.main)
         defaultMessage = c.kindly(.defaultMessage)
         parentRepoID = c.kindly(.parentRepoID)
+        tip = c.kindly(.tip)
+        tree = c.kindly(.tree)
+        targetTip = c.kindly(.targetTip)
+        landingState = c.kindly(.landingState)
     }
 }
 
@@ -1244,13 +1282,17 @@ enum MultiRepo {
             return .blocked(reason: Copy.Multi.undoWhileVerifying)
         }
         let merged = participants.filter { repo in
+            if let state = repo.landingState { return state == "merged" }
             guard let state = repo.main?.state else { return false }
             return state == .inMain || state == .unclear || state == .lost
         }
         guard !merged.isEmpty else {
             return .blocked(reason: Copy.Multi.undoNothingMerged)
         }
-        let isPartial = participants.contains { $0.main?.state == .open }
+        let isPartial = participants.contains { repo in
+            if let state = repo.landingState { return state != "merged" }
+            return repo.main?.state == .open
+        }
         let names = displayNames(for: repos)
         let pushed = merged.filter(\.isPushed)
         if let firstPushed = pushed.first, !isPartial || pushed.count == merged.count {
