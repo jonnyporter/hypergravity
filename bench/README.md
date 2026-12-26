@@ -80,3 +80,16 @@ PYTHONPATH=$PWD:<folder with mlx> .venv/bin/python -B ../bench/long.py "<folder 
 - `--rows usual` keeps 16-bit rows; `--rows long` packs older full-attention rows in 8-bit parts (available for QuickMuse models on the GPU). The default uses `usual` up to 131,072 tokens and `long` above when supported.
 - Before a length whose rows would not fit in free memory minus 2 GB, it prints one line and stops. If free memory falls below 1.5 GB in the middle, it exits with 75 so other apps are never pushed out of memory.
 - `--check` reads about 40,000 tokens of this repository's files twice, with `usual` and with `long` using a small `PART` so nearly all of it is packed, and prints three numbers over the last 2,000 places: how often the top next word matches, the mean log-probability difference of the true next word, and the largest difference.
+
+## How full-layer attention is spread
+
+`rows.py` reads whole modules of Python's standard library up to about `--tokens` tokens (with both chips where that works) and captures rotated queries, all kept keys and values, and the attention output before the last projection on `--layers` evenly spaced full-attention layers during the last `--ask` tokens.
+
+```sh
+PYTHONPATH=<folder with mlx>/lib/python3.13/site-packages \
+    server/.venv/bin/python -B bench/rows.py "<folder of the model>" \
+    --out rows_out --tokens 65536 --layers 4 --ask 2048 --seed 1
+```
+
+- For each chosen layer it writes `layer-NN.safetensors` with `queries`, `keys`, and `values` as the model has them plus `answers` recomputed with 32-bit softmax, and prints the largest row relative difference against what the engine gave back.
+- It writes `facts.json` and prints a table over 256 sampled rows per layer: the share of 64-, 256-, and 1,024-key tiles needed for 99 %, 99.9 %, and 99.99 % of the weight (mean, worst tenth, and key-head group at 99.9 %), the weight on the first 64 tokens, the last 4,096, and the rest, and the share of 256-key tiles left out safely (< 0.001 weight) using 16, 32, or 64 rotated key directions or a tile middle and radius.
