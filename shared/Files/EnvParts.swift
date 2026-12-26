@@ -95,7 +95,7 @@ private struct EnvSection: View {
     private var nameWidth: CGFloat? {
         guard width >= 340 else { return nil }
         let longest = (file.names.map(\.name) + missing.map(\.name)).map(\.count).max() ?? 0
-        return min(max(CGFloat(longest) * 7.6 + 4, 110), (width - Sized.side * 2) * 0.5)
+        return min(max(CGFloat(longest) * 7.9 + 4, 110), (width - Sized.side * 2) * 0.5)
     }
 
     var body: some View {

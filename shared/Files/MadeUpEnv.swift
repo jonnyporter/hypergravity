@@ -25,6 +25,9 @@ actor MadeUpEnv: EnvService {
     func set(delay: Duration) { self.delay = delay }
     /// The next answers come without the names that the code reads, and take this long.
     func search(_ count: Int, each: Duration) { (searches, wait) = (count, each) }
+    /// No answer of a search comes as long as this is on.
+    func hold(_ isOn: Bool) { isHeld = isOn }
+    private var isHeld = false
     private var searches = 0
     private var wait: Duration = .zero
     private var atOnce = 0
@@ -98,6 +101,7 @@ actor MadeUpEnv: EnvService {
         searches -= 1
         // The first answer comes at once.
         if !isFirst { try? await Task.sleep(for: wait) }
+        while isHeld, !isFirst { try? await Task.sleep(for: .milliseconds(5)) }
         var place = now
         (place.missing, place.isSearching) = (place.missing.filter { $0.why != .code }, true)
         return place

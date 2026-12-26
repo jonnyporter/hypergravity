@@ -181,17 +181,18 @@ import Testing
     }
 
     /// What the code reads is found later, and nobody waits for that.
-    @Test func aSearchHoldsNothingUp() async throws {
+    @Test(.timeLimit(.minutes(1))) func aSearchHoldsNothingUp() async throws {
         let helper = MadeUpEnv([".env": "KEY=old\n"], missing: [MissingName(name: "LATE", into: ".env", why: .code)])
-        await helper.search(3, each: .milliseconds(150))
+        await helper.search(3, each: .zero)
+        await helper.hold(true)
         let env = await open(helper)
-        #expect(env.env?.missing.isEmpty == true)
-        let start = ContinuousClock.now
         try env.save(row(env, "KEY"), "new")
+        // This would never end if the search came first.
         await env.settled()
-        #expect(ContinuousClock.now - start < .milliseconds(120))
         #expect(await helper.texts[".env"] == "KEY=new\n")
-        for _ in 0..<100 where env.env?.missing.isEmpty == true { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(env.env?.missing.isEmpty == true)
+        await helper.hold(false)
+        for _ in 0..<1_000 where env.env?.missing.isEmpty == true { try await Task.sleep(for: .milliseconds(20)) }
         #expect(env.env?.missing.map(\.name) == ["LATE"])
         #expect(await helper.mostAtOnce == 1)
     }
