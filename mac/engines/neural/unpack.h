@@ -5,9 +5,10 @@
 
 enum { GROUP = 64, HIGH = 64, WIDE = 512 };
 
-// Numbers of 16 bits as MLX keeps them (the upper half of a float), as floats.
-static inline float brain(uint16_t half) {
-    union { uint32_t bits; float value; } one = {.bits = (uint32_t)half << 16};
+// A number of 16 bits, of either kind: the usual one, or the upper half of a float.
+static inline float wide_of(const uint16_t *number, int upper) {
+    if (!upper) return *(const float16_t *)number;
+    union { uint32_t bits; float value; } one = {.bits = (uint32_t)*number << 16};
     return one.value;
 }
 
@@ -50,8 +51,8 @@ static inline void turn_eight(const float16_t *from, long across, float16_t *to,
 }
 
 // `rows` and `columns` of a packed matrix, from `row` and `column` on. `wide` is its number of columns, `step` how
-// far two rows of the result lie apart, in numbers. Everything is a multiple of 64.
-static void unpack_turned(const uint8_t *w, const uint16_t *s, const uint16_t *b, long wide, long row, long rows, long column, long columns,
+// far two rows of the result lie apart, in numbers. Everything is a multiple of 64. `upper` tells the kind of the scales.
+static void unpack_turned(const uint8_t *w, const uint16_t *s, const uint16_t *b, int upper, long wide, long row, long rows, long column, long columns,
                           float scale, float16_t *out, long step, int threads) {
     const long strips = rows / HIGH;
     dispatch_apply((size_t)threads, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t thread) {
@@ -63,7 +64,7 @@ static void unpack_turned(const uint8_t *w, const uint16_t *s, const uint16_t *b
                     const long from = (row + strip * HIGH + r) * wide + column + c;
                     for (long g = 0; g < some; g += GROUP) {
                         const long group = (from + g) / GROUP;
-                        unpack_group(w + (from + g) / 2, brain(s[group]) * scale, brain(b[group]) * scale, part + r * WIDE + g);
+                        unpack_group(w + (from + g) / 2, wide_of(s + group, upper) * scale, wide_of(b + group, upper) * scale, part + r * WIDE + g);
                     }
                 }
                 for (long r = 0; r < HIGH; r += 8)

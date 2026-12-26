@@ -330,7 +330,7 @@ def fits(layers: Sequence[Any]) -> bool:
     def plain(part: Any) -> bool:
         return (
             isinstance(part, nn.QuantizedLinear) and part.bits == 4 and part.group_size == 64 and part.mode == "affine"
-            and "bias" not in part and part.scales.dtype == mx.bfloat16
+            and "bias" not in part and part.scales.dtype in (mx.float16, mx.bfloat16)
         )
 
     return all(

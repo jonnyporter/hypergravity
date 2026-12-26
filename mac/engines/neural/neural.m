@@ -176,8 +176,13 @@ typedef struct {
     const void *weights, *scales, *biases;
     long wide, row, rows, column, columns;
     float scale;
+    // Whether the scales are the upper halves of floats.
+    int upper;
     void *memory;
 } Part;
+
+// So that a library of another build is not taken for the right one.
+OUT long neural_size_of_part(void) { return sizeof(Part); }
 
 // Unpacks the weights of a step, as soon as nobody needs those of the step `before` any more.
 OUT int neural_fill(void *one, long step, long before, const Part *parts, long count, int threads) {
@@ -185,7 +190,7 @@ OUT int neural_fill(void *one, long step, long before, const Part *parts, long c
     if (until(board, before, board->users)) return OVER;
     for (const Part *p = parts; p < parts + count; ++p) {
         CVPixelBufferLockBaseAddress(p->memory, 0);
-        unpack_turned(p->weights, p->scales, p->biases, p->wide, p->row, p->rows, p->column, p->columns, p->scale,
+        unpack_turned(p->weights, p->scales, p->biases, p->upper, p->wide, p->row, p->rows, p->column, p->columns, p->scale,
                       CVPixelBufferGetBaseAddress(p->memory), (long)CVPixelBufferGetBytesPerRow(p->memory) / 2, threads);
         CVPixelBufferUnlockBaseAddress(p->memory, 0);
     }

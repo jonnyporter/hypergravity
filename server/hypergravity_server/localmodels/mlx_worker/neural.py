@@ -26,7 +26,7 @@ class _Part(c.Structure):
     _fields_ = (
         ("weights", c.c_void_p), ("scales", c.c_void_p), ("biases", c.c_void_p),
         ("wide", c.c_long), ("row", c.c_long), ("rows", c.c_long), ("column", c.c_long), ("columns", c.c_long),
-        ("scale", c.c_float), ("memory", c.c_void_p),
+        ("scale", c.c_float), ("upper", c.c_int), ("memory", c.c_void_p),
     )
 
 
@@ -39,6 +39,8 @@ def _library() -> Any:
         found = c.CDLL(str(file))
     except OSError as why:
         raise NoNeural(str(why)) from None
+    if not hasattr(found, "neural_size_of_part") or found.neural_size_of_part() != c.sizeof(_Part):
+        raise NoNeural("The library for it is from another build.")
     thing, many, why = c.c_void_p, c.c_long, (c.c_char_p, c.c_long)
     for name, back, takes in (
         ("neural_program", thing, (c.c_char_p, many, *why)), ("neural_memory", thing, (many, many)),
@@ -96,11 +98,11 @@ class Packed:
         # MLX and the processor use the same memory. These keep it there.
         self._parts = [np.array(layer.weight, copy=False)]
         self._parts += [np.array(mx.view(a, mx.uint16), copy=False) for a in (layer.scales, layer.biases)]
-        self._wide = layer.weight.shape[1] * 8
+        self._wide, self._upper = layer.weight.shape[1] * 8, layer.scales.dtype == mx.bfloat16
 
     def part(self, row: int, rows: int, column: int, columns: int, scale: float, memory: Memory) -> _Part:
         """Some rows and columns, turned and times `scale`."""
-        return _Part(*(a.ctypes.data for a in self._parts), self._wide, row, rows, column, columns, scale, memory.at)
+        return _Part(*(a.ctypes.data for a in self._parts), self._wide, row, rows, column, columns, scale, self._upper, memory.at)
 
 
 class Way(NamedTuple):
