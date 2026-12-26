@@ -3870,3 +3870,139 @@ private final class PresenceBackgroundAssertion {
     func end() {}
     #endif
 }
+
+/// Loads and updates project actions and copy disk space without breaking older helpers (404).
+@MainActor
+final class ProjectActionsSpaceModel: ObservableObject {
+    let path: String
+    private let client: any ProjectHelper & TerminalHelper
+
+    @Published private(set) var state = ProjectActionsSpaceState()
+    private var actionsGeneration = 0
+    private var spaceGeneration = 0
+
+    init(path: String, client: any ProjectHelper & TerminalHelper) {
+        self.path = path
+        self.client = client
+    }
+
+    func loadAll() async {
+        async let actionsTask: Void = loadActions()
+        async let spaceTask: Void = loadSpace()
+        _ = await (actionsTask, spaceTask)
+    }
+
+    func loadActions() async {
+        actionsGeneration += 1
+        let generation = actionsGeneration
+        state.isLoadingActions = true
+        defer {
+            if actionsGeneration == generation { state.isLoadingActions = false }
+        }
+        do {
+            let result = try await client.fetchProjectActionsStatus(path: path)
+            guard actionsGeneration == generation else { return }
+            state.applyActionsResult(result)
+        } catch {
+            guard actionsGeneration == generation, !error.isCancellation else { return }
+            state.applyActionsError(message: error.localizedDescription)
+        }
+    }
+
+    func loadSpace() async {
+        spaceGeneration += 1
+        let generation = spaceGeneration
+        state.isMeasuringSpace = true
+        defer {
+            if spaceGeneration == generation { state.isMeasuringSpace = false }
+        }
+        do {
+            let result = try await client.fetchProjectSpaceStatus(path: path)
+            guard spaceGeneration == generation else { return }
+            state.applySpaceResult(result)
+        } catch {
+            guard spaceGeneration == generation, !error.isCancellation else { return }
+            state.applySpaceError(message: error.localizedDescription)
+        }
+    }
+
+    func retryFailed() async {
+        let retryActions = state.actionsProblem != nil || !state.hasCheckedActions
+        let retrySpace = state.spaceProblem != nil || !state.hasCheckedSpace
+        if retryActions && retrySpace {
+            await loadAll()
+        } else if retryActions {
+            await loadActions()
+        } else if retrySpace {
+            await loadSpace()
+        }
+    }
+
+    @discardableResult
+    func runAction(_ action: ProjectAction, approvedTrustHash: String?) async -> Bool {
+        guard !state.startingIDs.contains(action.id) else { return false }
+        state.startingIDs.insert(action.id)
+        state.actionNotices[action.id] = nil
+        state.actionsProblem = nil
+        defer { state.startingIDs.remove(action.id) }
+        do {
+            let response = try await client.runProjectAction(
+                id: action.id,
+                action.runRequest(path: path, sessionID: nil, approvedTrustHash: approvedTrustHash)
+            )
+            if !response.line.isEmpty {
+                state.actionNotices[action.id] = response.line
+            }
+            await loadActions()
+            return true
+        } catch let error as APIError where error.isMissingRoute {
+            state.applyActionsResult(ProjectActionsResult(response: nil, isSupported: false))
+            return false
+        } catch {
+            guard !error.isCancellation else { return false }
+            state.actionNotices[action.id] = error.localizedDescription
+            return false
+        }
+    }
+
+    func reportMissingHash(for action: ProjectAction) {
+        state.actionNotices[action.id] = Copy.Actions.needsApproval
+    }
+
+    func stopAction(_ action: ProjectAction, force: Bool) async {
+        guard let running = action.running, !state.stoppingIDs.contains(action.id) else { return }
+        state.stoppingIDs.insert(action.id)
+        state.actionsProblem = nil
+        defer { state.stoppingIDs.remove(action.id) }
+        do {
+            let stopped = try await client.stopProgram(pid: running.pid, startedAt: running.startedAt, force: force)
+            state.applyStopResult(actionID: action.id, stopped: stopped)
+            if stopped.hasEnded {
+                await loadActions()
+            }
+        } catch {
+            guard !error.isCancellation else { return }
+            state.actionNotices[action.id] = error.localizedDescription
+        }
+    }
+
+    func clearCaches(snapshot: ProjectSpace) async {
+        guard !state.isClearingSpace,
+              let request = snapshot.clearRequest(path: path, confirmed: true) else { return }
+        state.isClearingSpace = true
+        state.spaceProblem = nil
+        defer { state.isClearingSpace = false }
+        do {
+            let response = try await client.clearProjectSpace(request)
+            await loadSpace()
+            if !response.skipped.isEmpty, !response.line.isEmpty {
+                state.spaceProblem = response.line
+            }
+        } catch let error as APIError where error.isMissingRoute {
+            state.applySpaceResult(ProjectSpaceResult(space: nil, isSupported: false))
+        } catch {
+            guard !error.isCancellation else { return }
+            state.spaceProblem = error.localizedDescription
+        }
+    }
+}

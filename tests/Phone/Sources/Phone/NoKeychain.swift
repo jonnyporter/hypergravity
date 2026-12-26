@@ -32,3 +32,9 @@ func SecItemUpdate(_ query: CFDictionary, _ changes: CFDictionary) -> OSStatus {
 func SecItemDelete(_ query: CFDictionary) -> OSStatus {
     keychain.removeValue(forKey: place(query)) == nil ? errSecItemNotFound : errSecSuccess
 }
+
+// The contract runner has no person at the phone to authorize a hook.
+@MainActor
+enum FaceCheck {
+    static func confirmHook() async throws -> Bool { false }
+}
