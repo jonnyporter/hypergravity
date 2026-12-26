@@ -1735,7 +1735,7 @@ async def back(desk: Desk) -> int:
         fate = screen.bad(i18n.t("hyg.commands.back.6", "removed")) if file["change"] == "removed" else screen.dim(i18n.t("hyg.commands.back.7", "restored"))
         lines.append(f"  {plain(file['path'], strict=True)}  {fate}")
     screen.say("\n".join(lines), "asked")
-    if not await desk.review(i18n.t("hyg.review.back", "Restore these files? Commits and conversation stay unchanged.")):  # words: draft
+    if not await desk.review(i18n.t("hyg.review.back", "Restore these files? Commits and conversation won’t change.")):  # words: draft
         return FAILED
     await desk.mac.post(f"{path}/restore", {"message_id": chosen["id"]}, limit=120)
     screen.tell(i18n.t("hyg.commands.back", "Files restored. Undo with hyg back --undo."))

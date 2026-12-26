@@ -5028,7 +5028,7 @@ enum Copy {
         static var stopAll: String { tr("Computer.stopAll", "Stop all") } // words: draft
         static var switchName: String { tr("Computer.switchName", "Work in other apps") }
         // words: draft
-        static var switchOff: String { tr("Computer.switchOff", "The agent can't see or use your apps.") }
+        static var switchOff: String { tr("Computer.switchOff", "The agent can’t see or use your apps.") }
         // words: draft
         static var switchOn: String { tr("Computer.switchOn", "The agent can work in apps you allow. It asks before each one.") }
         // words: draft
@@ -5038,11 +5038,11 @@ enum Copy {
         // words: draft
         static var file: String { tr("Computer.file", "File") }
         // words: draft
-        static var writes: String { tr("Computer.writes", "Text it would type") }
+        static var writes: String { tr("Computer.writes", "Text to type") }
         // words: draft
         static var script: String { tr("Computer.script", "Script") }
         // words: draft
-        static func goesOn(_ length: Int) -> String { tr("Computer.goesOn", "Goes on, {1} characters in all.", String(length)) }
+        static func goesOn(_ length: Int) -> String { tr("Computer.goesOn", "More not shown, {1} characters total.", String(length)) }
         // words: draft
         static var untilRun: String { tr("Computer.untilRun", "Until this task is done") }
         // words: draft
@@ -5050,19 +5050,19 @@ enum Copy {
         // words: draft
         static var untilProject: String { tr("Computer.untilProject", "In this project") }
         // words: draft
-        static var lookAtIt: String { tr("Computer.lookAtIt", "Waiting for your yes in another app") }
+        static var lookAtIt: String { tr("Computer.lookAtIt", "Waiting for approval to use another app") }
         // words: draft
-        static var changed: String { tr("Computer.changed", "This has changed. Look again.") }
+        static var changed: String { tr("Computer.changed", "This changed. Review it again.") }
         // words: draft
-        static var pictureOfWindow: String { tr("Computer.pictureOfWindow", "Picture of the window") }
+        static var pictureOfWindow: String { tr("Computer.pictureOfWindow", "Image of the window") }
         // words: draft
-        static var pictureMarked: String { tr("Computer.pictureMarked", "Picture of the window. What would be pressed is marked.") }
+        static var pictureMarked: String { tr("Computer.pictureMarked", "Image of the window. The target is marked.") }
         // words: draft
-        static var noPicture: String { tr("Computer.noPicture", "There is no picture any more.") }
+        static var noPicture: String { tr("Computer.noPicture", "The image is no longer available.") }
         // words: draft
-        static var larger: String { tr("Computer.larger", "Shows the picture larger") }
+        static var larger: String { tr("Computer.larger", "Shows a larger image") }
         // words: draft
-        static var readLabel: String { tr("Computer.readLabel", "What it has read") }
+        static var readLabel: String { tr("Computer.readLabel", "What the agent read") }
         // words: draft
         static var close: String { tr("Computer.close", "Close") }
         // words: draft
@@ -5086,13 +5086,13 @@ enum Copy {
         // words: draft
         static var openSettings: String { tr("Computer.openSettings", "Set up") }
         // words: draft
-        static var always: String { tr("Computer.always", "Allowed for always") }
+        static var always: String { tr("Computer.always", "Always allowed") }
         // words: draft
-        static var nothingAlways: String { tr("Computer.nothingAlways", "Nothing is allowed for always.") }
+        static var nothingAlways: String { tr("Computer.nothingAlways", "Nothing is always allowed") }
         // words: draft
         static var takeBack: String { tr("Computer.takeBack", "Take back") }
         // words: draft
-        static var olderHelper: String { tr("Computer.olderHelper", "The helper on this Mac does not work in other apps yet. Update Hypergravity.") }
+        static var olderHelper: String { tr("Computer.olderHelper", "Update Hypergravity on your Mac to let agents work in other apps.") }
     }
 
     // MARK: - Decisions queue
@@ -11516,10 +11516,10 @@ extension Copy {
     enum Sure {
         static var pairTitle: String { tr("Sure.pairTitle", "Pair this iPhone?") }  // words: draft
         static var pairUndo: String { tr("Sure.pairUndo", "You can unpair it in Settings.") }  // words: draft
-        static var localOnly: String { tr("Sure.localOnly", "This Mac may still list the phone. You can remove it on the Mac.") }  // words: draft
-        static var replaceMac: String { tr("Sure.replaceMac", "This replaces the current pairing and clears drafts on this iPhone.") }  // words: draft
+        static var localOnly: String { tr("Sure.localOnly", "Your Mac may still list this iPhone. You can remove it on your Mac.") }  // words: draft
+        static var replaceMac: String { tr("Sure.replaceMac", "This replaces the current pairing and clears message drafts on this iPhone.") }  // words: draft
         static var forget: String { tr("Sure.forget", "Forget this Mac?") }  // words: draft
-        static var pairAgain: String { tr("Sure.pairAgain", "You can scan a new code to pair again. Cleared message drafts can’t be restored.") }  // words: draft
+        static var pairAgain: String { tr("Sure.pairAgain", "You can scan a new QR code to pair again. Cleared message drafts can’t be restored.") }  // words: draft
         static var widget: String { tr("Sure.widget", "Remove widget") }  // words: draft
         static var changeBack: String { tr("Sure.changeBack", "You can change this setting again. Work already done will remain.") }  // words: draft
         static var loadAgain: String { tr("Sure.loadAgain", "You can load the model again.") }  // words: draft
@@ -11535,7 +11535,7 @@ extension Copy {
         static var task: String { tr("Sure.task", "Task") }  // words: draft
         static var back: String { tr("Sure.back", "Back") }  // words: draft
         static var detail: String { tr("Sure.detail", "Details") }  // words: draft
-        static var noChanges: String { tr("Sure.noChanges", "No changes to show.") }  // words: draft
+        static var noChanges: String { tr("Sure.noChanges", "No changes to show") }  // words: draft
         static var acceptRule: String { tr("Sure.accept_rule", "Create rule") }  // words: draft
         static var access: String { tr("Sure.access", "Change access") }  // words: draft
         static var account: String { tr("Sure.account", "Remove account") }  // words: draft
@@ -11557,15 +11557,15 @@ extension Copy {
         static var disconnect: String { tr("Sure.disconnect", "Disconnect account") }  // words: draft
         static var download: String { tr("Sure.download", "Cancel download") }  // words: draft
         static var editRule: String { tr("Sure.edit_rule", "Change rule") }  // words: draft
-        static var editServer: String { tr("Sure.edit_server", "Change tool server") }  // words: draft
-        static var enable: String { tr("Sure.enable", "Enable rule") }  // words: draft
+        static var editServer: String { tr("Sure.edit_server", "Change MCP server") }  // words: draft
+        static var enable: String { tr("Sure.enable", "Turn on rule") }  // words: draft
         static var endGuest: String { tr("Sure.end_guest", "Revoke guest link") }  // words: draft
         static var endpoint: String { tr("Sure.endpoint", "Remove connection") }  // words: draft
         static var file: String { tr("Sure.file", "Move to Trash") }  // words: draft
         static var folder: String { tr("Sure.folder", "Remove folder") }  // words: draft
         static var guest: String { tr("Sure.guest", "Create guest link") }  // words: draft
         static var hook: String { tr("Sure.hook", "Trust hook") }  // words: draft
-        static var index: String { tr("Sure.index", "Delete index") }  // words: draft
+        static var index: String { tr("Sure.index", "Clear list") }  // words: draft
         static var install: String { tr("Sure.install", "Install helper") }  // words: draft
         static var issue: String { tr("Sure.issue", "Update issue") }  // words: draft
         static var keys: String { tr("Sure.keys", "Change keys") }  // words: draft
@@ -11596,29 +11596,29 @@ extension Copy {
         static var rotate: String { tr("Sure.rotate", "Replace key") }  // words: draft
         static var rule: String { tr("Sure.rule", "Delete rule") }  // words: draft
         static var runRule: String { tr("Sure.run_rule", "Run rule") }  // words: draft
-        static var server: String { tr("Sure.server", "Remove tool server") }  // words: draft
+        static var server: String { tr("Sure.server", "Remove MCP server") }  // words: draft
         static var site: String { tr("Sure.site", "Allow site") }  // words: draft
         static var space: String { tr("Sure.space", "Delete folders") }  // words: draft
         static var squash: String { tr("Sure.squash", "Squash and merge") }  // words: draft
         static var stop: String { tr("Sure.stop", "Stop program") }  // words: draft
-        static var stopNight: String { tr("Sure.stop_night", "Stop night") }  // words: draft
-        static var stopServer: String { tr("Sure.stop_server", "Stop tool server") }  // words: draft
+        static var stopNight: String { tr("Sure.stop_night", "Stop Night shift") }  // words: draft
+        static var stopServer: String { tr("Sure.stop_server", "Stop MCP server") }  // words: draft
         static var terminal: String { tr("Sure.terminal", "Close terminal") }  // words: draft
-        static var trust: String { tr("Sure.trust", "Trust commands") }  // words: draft
+        static var trust: String { tr("Sure.trust", "Allow commands") }  // words: draft
         static var undoMerge: String { tr("Sure.undo_merge", "Undo merge") }  // words: draft
         static var uninstall: String { tr("Sure.uninstall", "Remove helper") }  // words: draft
-        static var unpair: String { tr("Sure.unpair", "Disconnect device") }  // words: draft
+        static var unpair: String { tr("Sure.unpair", "Unpair device") }  // words: draft
         static func anyway(_ action: String) -> String { tr("Sure.anyway", "{1} anyway", action) }  // words: draft
         static func question(_ action: String) -> String { tr("Sure.question", "{1}?", action) }  // words: draft
-        static var look: String { tr("Sure.look", "Checking details…") }  // words: draft
-        static var changed: String { tr("Sure.changed", "This changed while the question was open. Review it again.") }  // words: draft
-        static var old: String { tr("Sure.old", "This helper can’t check for changes. Review the details before continuing.") }  // words: draft
+        static var look: String { tr("Sure.look", "Checking details") }  // words: draft
+        static var changed: String { tr("Sure.changed", "The details changed while this was open. Review them again.") }  // words: draft
+        static var old: String { tr("Sure.old", "This version of Hypergravity on your Mac can’t check for changes. Review the details before continuing.") }  // words: draft
         static var undo: String { tr("Sure.undo", "This can’t be undone.") }  // words: draft
         static var review: String { tr("Sure.review", "Review") }  // words: draft
         static var cancel: String { tr("Sure.cancel", "Cancel") }  // words: draft
         static var retry: String { tr("Sure.retry", "Try again") }  // words: draft
         static var unavailable: String { tr("Sure.unavailable", "Couldn’t check the details. Nothing changed.") }  // words: draft
         static var project: String { tr("Sure.project", "Remove project") }  // words: draft
-        static var projectUndo: String { tr("Sure.projectUndo", "The files stay on this Mac. You can add the folder again.") }  // words: draft
+        static var projectUndo: String { tr("Sure.projectUndo", "You can add the folder again. Its files won’t be deleted.") }  // words: draft
     }
 }

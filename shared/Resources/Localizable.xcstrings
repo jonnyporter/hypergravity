@@ -49422,7 +49422,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The agent can't see or use your apps."
+            "value": "The agent can’t see or use your apps."
           }
         }
       }
@@ -49477,7 +49477,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Text it would type"
+            "value": "Text to type"
           }
         }
       }
@@ -49499,7 +49499,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Goes on, {1} characters in all."
+            "value": "More not shown, {1} characters total."
           }
         }
       }
@@ -49543,7 +49543,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Waiting for your yes in another app"
+            "value": "Waiting for approval to use another app"
           }
         }
       }
@@ -49554,7 +49554,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This has changed. Look again."
+            "value": "This changed. Review it again."
           }
         }
       }
@@ -49565,7 +49565,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Picture of the window"
+            "value": "Image of the window"
           }
         }
       }
@@ -49576,7 +49576,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Picture of the window. What would be pressed is marked."
+            "value": "Image of the window. The target is marked."
           }
         }
       }
@@ -49587,7 +49587,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "There is no picture any more."
+            "value": "The image is no longer available."
           }
         }
       }
@@ -49598,7 +49598,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Shows the picture larger"
+            "value": "Shows a larger image"
           }
         }
       }
@@ -49609,7 +49609,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "What it has read"
+            "value": "What the agent read"
           }
         }
       }
@@ -49741,7 +49741,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Allowed for always"
+            "value": "Always allowed"
           }
         }
       }
@@ -49752,7 +49752,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nothing is allowed for always."
+            "value": "Nothing is always allowed"
           }
         }
       }
@@ -49774,7 +49774,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The helper on this Mac does not work in other apps yet. Update Hypergravity."
+            "value": "Update Hypergravity on your Mac to let agents work in other apps."
           }
         }
       }
@@ -50016,7 +50016,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Change tool server"
+            "value": "Change MCP server"
           }
         }
       }
@@ -50027,7 +50027,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Enable rule"
+            "value": "Turn on rule"
           }
         }
       }
@@ -50104,7 +50104,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Delete index"
+            "value": "Clear list"
           }
         }
       }
@@ -50445,7 +50445,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Remove tool server"
+            "value": "Remove MCP server"
           }
         }
       }
@@ -50500,7 +50500,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Stop night"
+            "value": "Stop Night shift"
           }
         }
       }
@@ -50511,7 +50511,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Stop tool server"
+            "value": "Stop MCP server"
           }
         }
       }
@@ -50533,7 +50533,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Trust commands"
+            "value": "Allow commands"
           }
         }
       }
@@ -50566,7 +50566,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Disconnect device"
+            "value": "Unpair device"
           }
         }
       }
@@ -50588,7 +50588,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Checking details…"
+            "value": "Checking details"
           }
         }
       }
@@ -50599,7 +50599,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This changed while the question was open. Review it again."
+            "value": "The details changed while this was open. Review them again."
           }
         }
       }
@@ -50610,7 +50610,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This helper can’t check for changes. Review the details before continuing."
+            "value": "This version of Hypergravity on your Mac can’t check for changes. Review the details before continuing."
           }
         }
       }
@@ -50687,7 +50687,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The files stay on this Mac. You can add the folder again."
+            "value": "You can add the folder again. Its files won’t be deleted."
           }
         }
       }
@@ -50830,7 +50830,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No changes to show."
+            "value": "No changes to show"
           }
         }
       }
@@ -50907,7 +50907,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This Mac may still list the phone. You can remove it on the Mac."
+            "value": "Your Mac may still list this iPhone. You can remove it on your Mac."
           }
         }
       }
@@ -50918,7 +50918,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This replaces the current pairing and clears drafts on this iPhone."
+            "value": "This replaces the current pairing and clears message drafts on this iPhone."
           }
         }
       }
@@ -50940,7 +50940,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "You can scan a new code to pair again. Cleared message drafts can’t be restored."
+            "value": "You can scan a new QR code to pair again. Cleared message drafts can’t be restored."
           }
         }
       }

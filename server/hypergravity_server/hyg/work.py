@@ -938,7 +938,7 @@ async def project(desk: Desk) -> int:
                         for path, r in choices.items()]
             for row in selected:
                 screen.say(("+ " if row["included"] else "- ") + plain(row["rel_path"], strict=True))
-            if not await desk.confirm(i18n.t("hyg.review.repos", "Use these repositories for new tasks?")):  # words: draft
+            if not await desk.confirm(i18n.t("hyg.review.repos", "Use these repositories for new sessions?")):  # words: draft
                 return FAILED
             picture = await desk.mac.call("PATCH", "/api/project", params=params, json={"repos": selected})
             configured = {r["rel_path"]: r for r in picture["repos"]}

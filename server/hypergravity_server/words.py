@@ -4429,7 +4429,7 @@ SURE_ACTIONS = {
     "restore_mode": _i.Word("sure.actions.restore_mode", "Restore session mode"),  # words: draft
     "all_edits": _i.Word("sure.actions.all_edits", "Allow all file changes in this session"),  # words: draft
     "widget": _i.Word("sure.actions.widget", "Remove widget"),  # words: draft
-    "edit_server": _i.Word("sure.actions.edit_server", "Change tool server"),  # words: draft
+    "edit_server": _i.Word("sure.actions.edit_server", "Change MCP server"),  # words: draft
     "disconnect": _i.Word("sure.actions.disconnect", "Disconnect account"),  # words: draft
     "commit": _i.Word("sure.actions.commit", "Commit on shared branch"),  # words: draft
     "merge": _i.Word("sure.actions.merge", "Merge"),  # words: draft
@@ -4462,9 +4462,9 @@ SURE_ACTIONS = {
     "folder": _i.Word("sure.actions.folder", "Remove folder"),  # words: draft
     "model": _i.Word("sure.actions.model", "Move to Trash"),  # words: draft
     "download": _i.Word("sure.actions.download", "Cancel download"),  # words: draft
-    "index": _i.Word("sure.actions.index", "Delete index"),  # words: draft
+    "index": _i.Word("sure.actions.index", "Clear list"),  # words: draft
     "night": _i.Word("sure.actions.night", "Start night"),  # words: draft
-    "stop_night": _i.Word("sure.actions.stop_night", "Stop night"),  # words: draft
+    "stop_night": _i.Word("sure.actions.stop_night", "Stop Night shift"),  # words: draft
     "night_task": _i.Word("sure.actions.night_task", "Remove task"),  # words: draft
     "stop": _i.Word("sure.actions.stop", "Stop program"),  # words: draft
     "terminal": _i.Word("sure.actions.terminal", "Close terminal"),  # words: draft
@@ -4479,25 +4479,25 @@ SURE_ACTIONS = {
     "pair": _i.Word("sure.actions.pair", "Allow full access"),  # words: draft
     "rights": _i.Word("sure.actions.rights", "Change access"),  # words: draft
     "device": _i.Word("sure.actions.device", "Remove device"),  # words: draft
-    "unpair": _i.Word("sure.actions.unpair", "Disconnect device"),  # words: draft
+    "unpair": _i.Word("sure.actions.unpair", "Unpair device"),  # words: draft
     "rotate": _i.Word("sure.actions.rotate", "Replace key"),  # words: draft
     "always": _i.Word("sure.actions.always", "Always allow"),  # words: draft
     "site": _i.Word("sure.actions.site", "Allow site"),  # words: draft
     "revoke": _i.Word("sure.actions.revoke", "Remove permission"),  # words: draft
-    "trust": _i.Word("sure.actions.trust", "Trust commands"),  # words: draft
+    "trust": _i.Word("sure.actions.trust", "Allow commands"),  # words: draft
     "hook": _i.Word("sure.actions.hook", "Trust hook"),  # words: draft
     "access": _i.Word("sure.actions.access", "Change access"),  # words: draft
     "apps": _i.Word("sure.actions.apps", "Allow app use"),  # words: draft
     "allow_app": _i.Word("sure.actions.allow_app", "Allow app"),  # words: draft
     "revoke_app": _i.Word("sure.actions.revoke_app", "Remove permission"),  # words: draft
-    "server": _i.Word("sure.actions.server", "Remove tool server"),  # words: draft
-    "stop_server": _i.Word("sure.actions.stop_server", "Stop tool server"),  # words: draft
+    "server": _i.Word("sure.actions.server", "Remove MCP server"),  # words: draft
+    "stop_server": _i.Word("sure.actions.stop_server", "Stop MCP server"),  # words: draft
     "add_server": _i.Word("sure.actions.add_server", "Add tool server"),  # words: draft
     "agent": _i.Word("sure.actions.agent", "Remove agent"),  # words: draft
     "account": _i.Word("sure.actions.account", "Remove account"),  # words: draft
     "endpoint": _i.Word("sure.actions.endpoint", "Remove connection"),  # words: draft
     "rule": _i.Word("sure.actions.rule", "Delete rule"),  # words: draft
-    "enable": _i.Word("sure.actions.enable", "Enable rule"),  # words: draft
+    "enable": _i.Word("sure.actions.enable", "Turn on rule"),  # words: draft
     "edit_rule": _i.Word("sure.actions.edit_rule", "Change rule"),  # words: draft
     "run_rule": _i.Word("sure.actions.run_rule", "Run rule"),  # words: draft
     "accept_rule": _i.Word("sure.actions.accept_rule", "Create rule"),  # words: draft
@@ -4505,40 +4505,40 @@ SURE_ACTIONS = {
 
 SURE_REVERT = _i.Word("SURE_REVERT", "You can revert the merge with Git.")  # words: draft
 SURE_REVERT_MANY = _i.Word("SURE_REVERT_MANY", "You can revert the merges with Git.")  # words: draft
-SURE_RESTORE = _i.Word("SURE_RESTORE", "Use Undo restore to bring the files back.")  # words: draft
+SURE_RESTORE = _i.Word("SURE_RESTORE", "Use “Undo restore” to bring the files back.")  # words: draft
 SURE_REOPEN = _i.Word("SURE_REOPEN", "You can reopen the pull request.")  # words: draft
 SURE_CLOSE = _i.Word("SURE_CLOSE", "You can close the pull request. Others may have seen it.")  # words: draft
-SURE_EDITS = _i.Word("SURE_EDITS", "You can ask before file changes again. Earlier edits will remain.")  # words: draft
+SURE_EDITS = _i.Word("SURE_EDITS", "You can require approval for file changes again. Earlier edits will remain.")  # words: draft
 SURE_SESSION_ACCESS = _i.Word("SURE_SESSION_ACCESS", "You can remove the permission. Earlier actions will remain.")  # words: draft
-SURE_COPY_FILES = _i.Word("SURE_COPY_FILES", "The session stays. Files kept only in the copy go to the Trash.")  # words: draft
+SURE_COPY_FILES = _i.Word("SURE_COPY_FILES", "The session won’t be deleted. Files only in the copy move to the Trash.")  # words: draft
 SURE_RECONNECT = _i.Word("SURE_RECONNECT", "You can connect again.")  # words: draft
-SURE_READD = _i.Word("SURE_READD", "You can add the folder again. Its files stay on disk.")  # words: draft
+SURE_READD = _i.Word("SURE_READD", "You can add the folder again. Its files won’t be deleted.")  # words: draft
 
 SURE_UNDO = {
-    "file": _i.Word("sure.undo.file", "Use Undo or move it back from the Trash."),  # words: draft
+    "file": _i.Word("sure.undo.file", "Use “Undo” or move it back from the Trash."),  # words: draft
     "model": _i.Word("sure.undo.model", "You can move it back from the Trash."),  # words: draft
     "apps": _i.Word("sure.undo.apps", "You can turn this off in the session."),  # words: draft
     "guest": _i.Word("sure.undo.guest", "You can revoke the link. Guests may keep what they read."),  # words: draft
-    "allow_app": _i.Word("sure.undo.allow_app", "You can take this permission back in the session."),  # words: draft
+    "allow_app": _i.Word("sure.undo.allow_app", "You can remove this permission in the session."),  # words: draft
     "enable": _i.Word("sure.undo.enable", "You can pause the rule. Steps already taken will remain."),  # words: draft
     "rights": _i.Word("sure.undo.rights", "You can change access again in Settings."),  # words: draft
     "pair": _i.Word("sure.undo.pair", "You can remove the device in Settings."),  # words: draft
     "always": _i.Word("sure.undo.always", "You can remove this permission in the project."),  # words: draft
-    "night": _i.Word("sure.undo.night", "You can stop the night. Finished work will remain."),  # words: draft
-    "copy": _i.Word("sure.undo.copy", "The conversation stays. The copy can’t be restored here."),  # words: draft
+    "night": _i.Word("sure.undo.night", "You can stop Night shift. Finished work will remain."),  # words: draft
+    "copy": _i.Word("sure.undo.copy", "The conversation won’t be deleted. The copy can’t be restored here."),  # words: draft
 }
 
 SURE_NO_UNDO = _i.Word("SURE_NO_UNDO", "This can’t be undone.")  # words: draft
-SURE_UNDO_SESSION = _i.Word("SURE_UNDO_SESSION", "Use Undo before the session is deleted.")  # words: draft
-SURE_CHANGED = _i.Word("SURE_CHANGED", "The request or its target changed. Review the new details.")  # words: draft
+SURE_UNDO_SESSION = _i.Word("SURE_UNDO_SESSION", "Use “Undo” before the session is deleted.")  # words: draft
+SURE_CHANGED = _i.Word("SURE_CHANGED", "The action or its target changed. Review the new details.")  # words: draft
 SURE_EXPIRED = _i.Word("SURE_EXPIRED", "Confirmation expired. Review the details again.")  # words: draft
 SURE_NEEDS_YES = _i.Word("SURE_NEEDS_YES", "Review this action before continuing.")  # words: draft
 SURE_UNAVAILABLE = _i.Word("SURE_UNAVAILABLE", "Couldn’t check the files. Nothing changed. Try again.")  # words: draft
 SURE_DIRTY = _i.Word("SURE_DIRTY", "The project folder has uncommitted changes.")  # words: draft
 SURE_CLASH = _i.Word("SURE_CLASH", "Other work changed the same files.")  # words: draft
-SURE_MOVED = _i.Word("SURE_MOVED", "The target branch moved. Review the new details.")  # words: draft
+SURE_MOVED = _i.Word("SURE_MOVED", "The target branch changed. Review the new details.")  # words: draft
 SURE_LOST = _i.Word("SURE_LOST", "Some lines would be lost.")  # words: draft
-SURE_AFTER_COPY = _i.Word("SURE_AFTER_COPY", "Removes the copy and its branch if the branch is merged")  # words: draft
+SURE_AFTER_COPY = _i.Word("SURE_AFTER_COPY", "Removes the copy, and its branch if merged")  # words: draft
 SURE_ON_MAC = _i.Word("SURE_ON_MAC", "Stays on this Mac. Nothing is pushed.")  # words: draft
 SURE_ELSEWHERE = _i.Word("SURE_ELSEWHERE", "Sends work outside this Mac")  # words: draft
 SURE_CHECK_WARNING = {
@@ -4553,7 +4553,7 @@ SURE_CHECK_WARNING = {
 SURE_CHECKS = {
     "none": _i.Word("sure.checks.none", "No checks ran"),  # words: draft
     "old": _i.Word("sure.checks.old", "Files changed after checks"),  # words: draft
-    "waiting": _i.Word("sure.checks.waiting", "Checks haven’t run"),  # words: draft
+    "waiting": _i.Word("sure.checks.waiting", "Waiting for checks"),  # words: draft
     "looking": _i.Word("sure.checks.looking", "Checking files"),  # words: draft
     "running": _i.Word("sure.checks.running", "Running checks"),  # words: draft
     "stopped": _i.Word("sure.checks.stopped", "Checks stopped"),  # words: draft
@@ -4571,11 +4571,11 @@ def sure_merge(branch: str) -> str:
 
 
 def sure_remove_merge(branch: str) -> str:
-    return _i.t("sure.remove_merge", "This takes the merged work out of {branch}.", branch=branch)  # words: draft
+    return _i.t("sure.remove_merge", "Removes the merged changes from {branch}.", branch=branch)  # words: draft
 
 
 def sure_undo_merge(branch: str) -> str:
-    return _i.t("sure.undo", "Use Undo merge before {branch} changes or is pushed. Its folder must be clean.", branch=branch)  # words: draft
+    return _i.t("sure.undo", "Use “Undo merge” before {branch} changes or is pushed. The project folder must have no uncommitted changes.", branch=branch)  # words: draft
 
 
 def sure_question(action: str, target: str) -> str:

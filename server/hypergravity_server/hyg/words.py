@@ -1746,17 +1746,17 @@ def week_items_more(shown: int, total: int, next_offset: int) -> str:
 MORE_HELP = _i.Word("hyg.MORE_HELP", "More commands, see hyg help COMMAND\n  glance, pending, session, comments, parts, dictionary, groups, workers\n  issues, requests, publish, actions, files, environment, secret, folders\n  accounts, acp, endpoints, models, studio, settings, imports, web\n  devices, guests, hosts, places, connections, servers, skills, rules\n  terminals, simulators")  # words: draft
 MORE_FLAGS = _i.Word("hyg.MORE_FLAGS", "Use -C DIR for the project. Repeat list options. Use --json for scripts.")  # words: draft
 MORE_DONE = _i.Word("hyg.MORE_DONE", "Done.")  # words: draft
-RAW_OUTPUT = _i.Word("hyg.RAW_OUTPUT", "Redirect file bytes to a file without --json. For details use hyg doc info.")  # words: draft
+RAW_OUTPUT = _i.Word("hyg.RAW_OUTPUT", "Redirect the bytes to a file without --json. For details, use hyg doc info.")  # words: draft
 RAW_FAILED = _i.Word("hyg.RAW_FAILED", "Couldn\u2019t copy all the bytes. Check the file with hyg doc info and retry.")  # words: draft
 SURE_TERMINAL = _i.Word("hyg.SURE_TERMINAL", "Needs confirmation in a terminal. Review the action or rerun with --yes.")  # words: draft
-SURE_OLDER = _i.Word("hyg.SURE_OLDER", "Update the helper to check the details. Continue with this older version?")  # words: draft
-SURE_HELP = _i.Word("hyg.SURE_HELP", "Use --yes in scripts. Without it, a required confirmation exits 3.")  # words: draft
+SURE_OLDER = _i.Word("hyg.SURE_OLDER", "Update Hypergravity on your Mac to check the details. Continue with this older version?")  # words: draft
+SURE_HELP = _i.Word("hyg.SURE_HELP", "Use --yes in scripts. Without it, a required confirmation exits with code 3.")  # words: draft
 SURE_MESSAGE = _i.Word("hyg.SURE_MESSAGE", "Choose a message with --before ID, or use hyg back in a terminal.")  # words: draft
 SURE_YES = _i.Word("hyg.SURE_YES", "yes")  # words: draft
 SURE_NO = _i.Word("hyg.SURE_NO", "no")  # words: draft
 MORE_ENV = _i.Word("hyg.MORE_ENV", "Use hyg env to edit keys privately.")  # words: draft
 MORE_INPUT = _i.Word("hyg.MORE_INPUT", "Pipe UTF-8 text for files save or environment paste. Keep keys out of arguments.")  # words: draft
-MORE_PRIVATE = _i.Word("hyg.MORE_PRIVATE", "Couldn\u2019t save that value. Check the request in the app and try again.")  # words: draft
+MORE_PRIVATE = _i.Word("hyg.MORE_PRIVATE", "Couldn’t save that value. Check the request in Hypergravity and try again.")  # words: draft
 MORE_IMAGE = _i.Word("hyg.MORE_IMAGE", "Attach a PNG or JPEG with --image FILE. Use up to 4 MB in total.")  # words: draft
 MORE_GROUPS = _i.Word("hyg.MORE_GROUPS", "Pass --parts as a JSON array of tasks. Each task needs a title.")  # words: draft
 
@@ -1767,7 +1767,7 @@ def more_confirm(command: str, target: str) -> str:
 
 MORE_SECRET = _i.Word("hyg.MORE_SECRET", "Pipe the key or pairing link, or enter it at the private prompt.")  # words: draft
 MORE_HOOK = _i.Word("hyg.MORE_HOOK", "Use --key-file NEW_FILE to save the new hook key with owner-only access.")  # words: draft
-MORE_HOOK_FAILED = _i.Word("hyg.MORE_HOOK_FAILED", "Check the hook in Rules. To rotate again, choose a new writable file.")  # words: draft
+MORE_HOOK_FAILED = _i.Word("hyg.MORE_HOOK_FAILED", "Check the hook in Rules. To replace the key again, choose a new writable file.")  # words: draft
 MORE_REPLACE = _i.Word("hyg.MORE_REPLACE", "Some lines weren’t saved. Check the names and use --replaces NAME for each replacement.")  # words: draft
 __getattr__ = _i.constants(globals())
 
