@@ -441,6 +441,9 @@ class Phone:
         self._guest = None
         device_kind = self.devices.kind_of(self.device)
         rights = self.devices.rights_of(self.device)
+        if rights is None:
+            self.put(b"X", 0, UNKNOWN_PHONE.to_bytes(2))
+            return self.end(politely=True)
         self.scope = {
             "asgi": {"version": "3.0", "spec_version": "2.4"},
             "server": ("phone", 0),
