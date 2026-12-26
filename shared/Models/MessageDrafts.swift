@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 
 /// One private snapshot per installation. Nothing here is part of a session request.
 @MainActor @Observable
@@ -16,8 +17,7 @@ final class MessageDrafts {
     private let writer = DispatchQueue(label: "MessageDrafts", qos: .utility)
     @ObservationIgnored private var entries: [String: Entry]
     @ObservationIgnored private var order: [String]
-    @ObservationIgnored private var timer: Task<Void, Never>?
-    @ObservationIgnored private var dirty = false
+    private let pending = OSAllocatedUnfairLock<Snapshot?>(initialState: nil)
     private(set) var keys: Set<String> = []
     @ObservationIgnored private var checked: Set<String> = []
     @ObservationIgnored private var lastCount: Int?
@@ -61,11 +61,16 @@ final class MessageDrafts {
             }
         }
         if keys != Set(entries.keys) { keys = Set(entries.keys) }
-        dirty = true
-        if timer == nil {
-            timer = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(1))
-                if !Task.isCancelled { self?.flush() }
+        // Keep the deadline on the writer even while the main actor is busy.
+        let snapshot = Snapshot(entries: entries, order: order)
+        let schedule = pending.withLock { state in
+            let first = state == nil
+            state = snapshot
+            return first
+        }
+        if schedule {
+            writer.asyncAfter(deadline: .now() + 1) { [pending, folder] in
+                Self.save(pending, in: folder)
             }
         }
     }
@@ -99,38 +104,40 @@ final class MessageDrafts {
         keys = []
         entries = [:]
         order = []
-        dirty = true
+        pending.withLock { $0 = Snapshot(entries: [:], order: []) }
         flush()
     }
 
     func flush() {
-        timer?.cancel()
-        timer = nil
-        guard dirty else { return }
-        dirty = false
-        let state = Snapshot(entries: entries, order: order)
-        writer.async { [folder] in
-            let file = folder.appendingPathComponent("messages")
-            if state.entries.isEmpty {
-                try? FileManager.default.removeItem(at: file)
-                return
-            }
-            do {
-                var directory = folder
-                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
-                                                        attributes: [.posixPermissions: 0o700])
-                var flags = URLResourceValues()
-                flags.isExcludedFromBackup = true
-                try directory.setResourceValues(flags)
-                let data = try JSONEncoder().encode(state)
-                #if os(iOS)
-                try data.write(to: file, options: [.atomic, .completeFileProtection])
-                #else
-                try data.write(to: file, options: .atomic)
-                #endif
-            } catch {
-                // Keep the in-memory draft and never log its contents.
-            }
+        writer.async { [pending, folder] in Self.save(pending, in: folder) }
+    }
+
+    nonisolated private static func save(_ pending: OSAllocatedUnfairLock<Snapshot?>, in folder: URL) {
+        let next = pending.withLock { state in
+            defer { state = nil }
+            return state
+        }
+        guard let state = next else { return }
+        let file = folder.appendingPathComponent("messages")
+        if state.entries.isEmpty {
+            try? FileManager.default.removeItem(at: file)
+            return
+        }
+        do {
+            var directory = folder
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            var flags = URLResourceValues()
+            flags.isExcludedFromBackup = true
+            try directory.setResourceValues(flags)
+            let data = try JSONEncoder().encode(state)
+            #if os(iOS)
+            try data.write(to: file, options: [.atomic, .completeFileProtection])
+            #else
+            try data.write(to: file, options: .atomic)
+            #endif
+        } catch {
+            // Keep the in-memory draft and never log its contents.
         }
     }
 

@@ -4,6 +4,21 @@ import Testing
 
 @MainActor
 struct MessageDraftTests {
+    @Test func leavingBeforeTheTimerFiresStillSavesTheLastEdit() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        do {
+            let drafts = MessageDrafts(folder: folder)
+            drafts.put("a", "first")
+            drafts.put("a", "last")
+        }
+        for _ in 0..<100 {
+            if MessageDrafts(folder: folder)["a"]?.text == "last" { return }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(MessageDrafts(folder: folder)["a"]?.text == "last")
+    }
+
     @Test func restartAndForget() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
