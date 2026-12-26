@@ -400,7 +400,20 @@ extension LandedWorkService {
         let told = try await git.run(["log", "--walk-reflogs", "--max-count=1000", "--format=%H %gs", "HEAD", "--"]).stdoutString.split(separator: "\n")
         let entries = told.map { $0.split(separator: " ", maxSplits: 1) }.filter { $0.count == 2 }
         let end = entries.lastIndex { $0[0] == start } ?? entries.endIndex
-        return entries[..<end].map { Moment(commit: String($0[0]), action: String($0[1]), isMadeHere: Self.isMadeThere($0[1])) }
+        var result = entries[..<end].map { Moment(commit: String($0[0]), action: String($0[1]), isMadeHere: Self.isMadeThere($0[1])) }
+        // Whoever merges the target into this branch somewhere else, as the helper does, moves the folder on to that merge.
+        let moved = Set(result.filter { !$0.isMadeHere && $0.action.hasSuffix("Fast-forward") }.map(\.commit))
+        guard !moved.isEmpty else { return result }
+        var parents: [String: [String]] = [:]
+        for line in try await git.lines(["rev-list", "--no-walk=unsorted", "--parents"] + moved.sorted() + ["--"]) {
+            let fields = line.split(separator: " ").map(String.init)
+            parents[fields[0]] = Array(fields.dropFirst())
+        }
+        for index in result.indices.dropLast().reversed() where moved.contains(result[index].commit) && result[index + 1].isMadeHere {
+            guard let sides = parents[result[index].commit], sides.count > 1, sides[0] == result[index + 1].commit else { continue }
+            result[index].isMadeHere = true
+        }
+        return result
     }
 
     /// The same stretches, and what the target already had of the work each time that the folder took it in. Work that was

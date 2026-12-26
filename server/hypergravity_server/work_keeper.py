@@ -565,6 +565,10 @@ class WorkKeeper:
             live.is_looking = False
         if self._records.get(session_id) is not record:
             return None  # It was deleted, or works elsewhere now.
+        if record.start != asked["from"]:
+            # A new piece of work began meanwhile, and this is about the one before.
+            self._look_later(session_id)
+            return None
         if facts is not None:
             live.too_short = 0 if facts.landed.is_complete else live.too_short + 1
             live.is_stale = live.is_stale or not facts.landed.is_complete

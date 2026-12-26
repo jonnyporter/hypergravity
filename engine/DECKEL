@@ -20,7 +20,6 @@ One folder at a time, quick enough to be asked after every change
   GitWorkspace/GitWorkspaceService.swift  compares only the worktrees that have changed, and in the middle of a merge
                                        takes a worktree as it was before it
   GitWorkspace/ClashDetail.swift       both sides of a clash for any two commits
-  GitWorkspace/WorktreeWatcher.swift   can tell what happened up to now before another one takes over
   DeckelModel/DeckelModel.swift        a clash also names the files that both changed and Git can join
   DeckelModel/WorkModel.swift          whether a clash has any place
 
