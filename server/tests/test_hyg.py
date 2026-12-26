@@ -108,6 +108,9 @@ class Home:
             "GIT_COMMITTER_NAME": "Sam",
             "GIT_COMMITTER_EMAIL": "sam@example.com",
         }
+        # Keep the runner's private macOS temporary directory for the Git engine.
+        if suffix := os.environ.get("DIRHELPER_USER_DIR_SUFFIX"):
+            self.env["DIRHELPER_USER_DIR_SUFFIX"] = suffix
         if ENGINE is not None:
             self.env["HYPERGRAVITY_ENGINE"] = str(ENGINE)
         fake = [str(SUPPORT / "fake_lmstudio.py"), "--port", str(self.model_port), "--state", str(self.state), "--delay", "0.002"]
