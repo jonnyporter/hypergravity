@@ -59,14 +59,28 @@ struct RulesListView: View {
             HStack(spacing: 10) {
                 if let onBack {
                     Button(action: onBack) {
+                        #if os(iOS)
+                        Chevron(direction: .back, width: 8, lineWidth: 1.8)
+                            .foregroundStyle(HG.ink)
+                            .frame(width: 44, height: 44)
+                        #else
                         Chevron(direction: .back)
                             .foregroundStyle(HG.muted)
+                        #endif
                     }
+                    #if os(iOS)
+                    .buttonStyle(.row)
+                    #else
                     .buttonStyle(.quiet(HG.muted, .row, alignment: .leading))
+                    #endif
                     .accessibilityLabel(Copy.Rules.back)
                 }
                 Text(Copy.Rules.title)
+                    #if os(iOS)
+                    .type(.bar)
+                    #else
                     .type(.title)
+                    #endif
                     .foregroundStyle(HG.ink)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -93,8 +107,16 @@ struct RulesListView: View {
                 #endif
             }
         }
+        #if os(iOS)
+        // As the head of every other screen.
+        .padding(.leading, onBack == nil ? Space.side : 12)
+        .padding(.trailing, Space.side)
+        .frame(minHeight: 44)
+        .padding(.top, 3)
+        #else
         .padding(.horizontal, Space.side)
         .padding(.vertical, 12)
+        #endif
     }
 
     @ViewBuilder

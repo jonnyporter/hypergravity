@@ -102,7 +102,9 @@ final class EnvWork {
             await seeAgain()
         } catch {
             guard !error.isCancellation else { return }
-            if env == nil { problem = error.localizedDescription }
+            if env == nil {
+                problem = (error as? APIError)?.isMissingRoute == true ? Copy.Docs.updateMacForEnv : error.localizedDescription
+            }
         }
         await loadKept()
     }

@@ -244,7 +244,9 @@ final class FolderTree {
             problem = nil
         } catch {
             guard !error.isCancellation else { return }
-            if entries[""] == nil { problem = error.localizedDescription }
+            if entries[""] == nil {
+                problem = (error as? APIError)?.isMissingRoute == true ? Copy.Docs.updateMacForFiles : error.localizedDescription
+            }
         }
         for folder in open.sorted() {
             do {

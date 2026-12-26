@@ -25,7 +25,7 @@ struct DecisionCards: View {
                     if let index = model.queue.indexLabel { Text(index) }
                 }.foregroundStyle(HG.muted)
                 Text(item.title).type(.headline)
-                Text(item.line)
+                Text.marked(item.line)
                 if !item.proof.text.isEmpty && item.proof.text != item.line {
                     Text(verbatim: item.proof.text).type(.monoSmall).textSelection(.enabled)
                 }
@@ -72,6 +72,7 @@ struct DecisionCards: View {
             return .handled
         }
         #else
+        .type(.body)
         .buttonStyle(.quiet(HG.accentText))
         #endif
         .task { await model.refresh() }

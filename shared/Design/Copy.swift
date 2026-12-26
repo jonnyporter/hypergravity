@@ -5547,6 +5547,10 @@ enum Copy {
         // words: draft
         static let updateMacForPreviews = "Update Hypergravity on your Mac to see previews."
         // words: draft
+        static let updateMacForFiles = "Update Hypergravity on your Mac to see files here."
+        // words: draft
+        static let updateMacForEnv = "Update Hypergravity on your Mac to see keys here."
+        // words: draft
         static func readingDoc(_ name: String) -> String { "Reading \(name)" }
         // words: draft
         static func writingDoc(_ name: String) -> String { "Writing \(name)" }

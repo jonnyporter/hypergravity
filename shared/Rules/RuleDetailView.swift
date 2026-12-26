@@ -73,6 +73,15 @@ struct RuleDetailView: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
             : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
         return layout {
+            #if os(iOS)
+            Button(action: onBack) {
+                Chevron(direction: .back, width: 8, lineWidth: 1.8)
+                    .foregroundStyle(HG.ink)
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.row)
+            .accessibilityLabel(Copy.Rules.back)
+            #else
             Button(action: onBack) {
                 HStack(spacing: 6) {
                     Chevron(direction: .back)
@@ -80,6 +89,7 @@ struct RuleDetailView: View {
                 }
             }
             .buttonStyle(.quiet(HG.muted, .row, alignment: .leading))
+            #endif
             if let name = model.rule?.spec?.name ?? model.rule?.id {
                 Text(name)
                     .type(.bar)
@@ -110,8 +120,15 @@ struct RuleDetailView: View {
                 .disabled(model.isBusy || (!detail.enabled && !canEnable))
             }
         }
+        #if os(iOS)
+        .padding(.leading, 12)
+        .padding(.trailing, Space.side)
+        .frame(minHeight: 44)
+        .padding(.top, 3)
+        #else
         .padding(.horizontal, Space.side)
         .padding(.vertical, 10)
+        #endif
     }
 
     @ViewBuilder
