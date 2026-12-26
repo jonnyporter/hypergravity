@@ -27,6 +27,7 @@ from pydantic import BaseModel, Field
 
 from . import words
 from .agent import AgentRunner
+from .computer.tools import COMPUTER_TOOLS
 from .config import ServerConfig, encode_key
 from .db import Database, utc_now
 from .devices import Devices, secret_id
@@ -296,6 +297,8 @@ def _is_secret_pattern(value: str) -> bool:
 
 
 def _is_secret_tool_call(name: str, arguments_json: str) -> bool:
+    if name in COMPUTER_TOOLS:
+        return True
     try:
         args = json.loads(arguments_json or "{}")
     except ValueError:

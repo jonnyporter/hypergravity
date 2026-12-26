@@ -1,0 +1,246 @@
+import ApplicationServices
+import os
+
+/// Looks after the person while the hands work: stops everything when they say so, stops the work in a window when they
+/// use this window themselves, and gives them the front back when an app takes it.
+final class Watch: Sendable {
+    /// Something the helper is told without having asked.
+    enum Event: Equatable, Sendable {
+        case stopped(by: String, sessions: [String])
+        /// The person used a window that a session works in.
+        case person(session: String, app: String, window: Int)
+        /// An app that somebody works in came to the front by itself. The person has theirs back.
+        case cameToFront(app: String)
+        case locked, unlocked
+    }
+
+    /// A window that a session works in.
+    struct Place: Equatable, Sendable {
+        var session: String
+        var app: String
+        var pid: pid_t
+        var window: Int
+        /// The window and what lies over it, such as a sheet, by the numbers of the window server.
+        var ids: Set<CGWindowID>
+    }
+
+    private struct State {
+        /// Sessions that work. Before that they may only look.
+        var watched: Set<String> = []
+        var places: [String: Place] = [:]
+        /// Sessions that were stopped.
+        var halted: Set<String> = []
+        /// Sessions whose window the person used. They go on when the person says so.
+        var touched: Set<String> = []
+        /// Sessions whose step nobody waits for any more. The next one goes on as always.
+        var interrupted: Set<String> = []
+        var keys: UInt32 = 0
+        var clicks: UInt32 = 0
+        var wasEscapeDown = false
+        var escapes: [Double] = []
+        /// When Command was last down.
+        var command = -Double.infinity
+        var isLocked = false
+        /// The app in front that is none of those somebody works in, and whether the one in front now took its place.
+        var front: pid_t?
+        var isTaken = false
+        var takenCount = 0
+        /// How many apps are being opened, whose process nobody knows yet.
+        var openings = 0
+        var timer: (any DispatchSourceTimer)?
+    }
+
+    /// Escape three times within this many seconds ends everything.
+    static let escapeTime = 1.5
+    /// So long after a click or a key with Command, a new app in front is what the person wanted.
+    static let switchTime = 1.5
+
+    let senses: any Senses
+    private let tell: @Sendable (Event) -> Void
+    /// The number of the window that has the keyboard inside an app.
+    private let focused: @Sendable (pid_t) -> CGWindowID?
+    /// Puts an app in front.
+    private let bringBack: @Sendable (pid_t) -> Void
+    private let state = OSAllocatedUnfairLock(uncheckedState: State())
+    private let queue = DispatchQueue(label: "net.oovra.hypergravity.hands.watch", qos: .userInteractive)
+
+    init(
+        senses: any Senses, focused: @escaping @Sendable (pid_t) -> CGWindowID? = Watch.focusedWindow,
+        bringBack: @escaping @Sendable (pid_t) -> Void = { _ in }, tell: @escaping @Sendable (Event) -> Void
+    ) {
+        self.senses = senses
+        self.focused = focused
+        self.bringBack = bringBack
+        self.tell = tell
+    }
+
+    static func focusedWindow(_ pid: pid_t) -> CGWindowID? { Element.app(pid).element(kAXFocusedWindowAttribute)?.windowID }
+
+    // MARK: What the hands ask
+
+    /// Throws when a session may not go on.
+    func check(_ session: String) throws {
+        let (isHalted, isTouched) = state.withLock {
+            ($0.halted.contains(session) || $0.interrupted.contains(session), $0.touched.contains(session))
+        }
+        if isHalted { throw Trouble(.stopped, "The work was stopped.") }
+        if isTouched { throw Trouble(.person, "The person works in this window.") }
+        if senses.isLocked { throw Trouble(.locked, "The screen is locked.") }
+    }
+
+    /// A session begins to work. From now on it can be stopped.
+    func begin(_ session: String) { state.withLock { _ = $0.watched.insert(session) } }
+
+    /// Throws when nobody could see and stop what a session does.
+    func mustBeWatched(_ session: String) throws {
+        guard state.withLock({ $0.watched.contains(session) }) else { throw Trouble(.unclear, "Say watch first.") }
+    }
+
+    /// Waits, and throws as soon as the session may not go on.
+    func pause(_ milliseconds: Int, for session: String) throws {
+        var left = milliseconds
+        repeat {
+            try check(session)
+            let part = min(left, 25)
+            usleep(UInt32(max(part, 0)) * 1_000)
+            left -= part
+        } while left > 0
+    }
+
+    /// Notes where a session works, and looks after the person there from now on.
+    func work(at place: Place, isTimed: Bool = true) {
+        let keys = senses.keys, clicks = senses.clicks, front = senses.front
+        state.withLock { state in
+            // It ended while a step was under way.
+            guard state.watched.contains(place.session) else { return }
+            // What the person did before does not count.
+            if state.places.isEmpty, state.openings == 0 { (state.keys, state.clicks, state.front, state.isTaken) = (keys, clicks, front, false) }
+            state.places[place.session] = place
+            guard isTimed, state.timer == nil else { return }
+            let timer = DispatchSource.makeTimerSource(queue: queue)
+            // Often enough to see a short press of Escape.
+            timer.schedule(deadline: .now(), repeating: .milliseconds(25), leeway: .milliseconds(5))
+            timer.setEventHandler { [weak self] in self?.look(at: ProcessInfo.processInfo.systemUptime) }
+            timer.resume()
+            state.timer = timer
+        }
+    }
+
+    /// An app is about to open. It may come to the front before anybody knows which process it is.
+    func beginOpening() {
+        let keys = senses.keys, clicks = senses.clicks, front = senses.front
+        state.withLock { state in
+            if state.places.isEmpty, state.openings == 0 { (state.keys, state.clicks, state.front, state.isTaken) = (keys, clicks, front, false) }
+            state.openings += 1
+        }
+    }
+
+    func endOpening() { state.withLock { $0.openings -= 1 } }
+
+    /// A session is done. A stop holds until somebody says that it may go on, and so does the person at the window.
+    func rest(_ session: String) {
+        state.withLock { state in
+            state.watched.remove(session)
+            state.places[session] = nil
+            guard state.places.isEmpty else { return }
+            state.timer?.cancel()
+            state.timer = nil
+            state.escapes = []
+        }
+    }
+
+    var places: [Place] { state.withLock { Array($0.places.values) } }
+
+    /// How often an app took the front until now.
+    var takenCount: Int { state.withLock { $0.takenCount } }
+
+    /// Whether the person switched apps a moment ago.
+    var hasPersonSwitched: Bool {
+        let command = state.withLock { $0.command }
+        return senses.sinceClick < Self.switchTime || senses.isCommandDown || ProcessInfo.processInfo.systemUptime - command < Self.switchTime
+    }
+
+    /// Ends the work of one session, or of all that work now. Each goes on only when somebody says so for this one.
+    func stop(_ session: String?, by whom: String) {
+        let new = state.withLock { state in
+            let new = (session.map { [$0] } ?? state.watched).subtracting(state.halted)
+            state.halted.formUnion(new)
+            return new.sorted()
+        }
+        if !new.isEmpty { tell(.stopped(by: whom, sessions: new)) }
+    }
+
+    /// Ends the step that a session is at, and nothing else.
+    func interrupt(_ session: String) { state.withLock { _ = $0.interrupted.insert(session) } }
+    func endInterrupt(_ session: String) { state.withLock { _ = $0.interrupted.remove(session) } }
+
+    /// The person said that it may go on.
+    func goOn(_ session: String) {
+        let keys = senses.keys, clicks = senses.clicks
+        state.withLock { state in
+            state.halted.remove(session)
+            state.touched.remove(session)
+            (state.keys, state.clicks) = (keys, clicks)
+        }
+    }
+
+    // MARK: Looking
+
+    /// One look at the person. A timer calls it while somebody works.
+    func look(at now: Double) {
+        let isEscapeDown = senses.isEscapeDown, isLocked = senses.isLocked, keys = senses.keys, clicks = senses.clicks
+        let (places, hasTyped, hasClicked, isNewlyLocked, isStop) = state.withLock { state in
+            if isEscapeDown, !state.wasEscapeDown { state.escapes = state.escapes.filter { now - $0 < Self.escapeTime } + [now] }
+            let isStop = state.escapes.count >= 3
+            if isStop { state.escapes = [] }
+            let changes = (keys != state.keys, clicks != state.clicks, isLocked != state.isLocked)
+            state.wasEscapeDown = isEscapeDown
+            state.isLocked = isLocked
+            (state.keys, state.clicks) = (keys, clicks)
+            return (state.places.values.filter { !state.touched.contains($0.session) }, changes.0, changes.1, changes.2, isStop)
+        }
+        if isNewlyLocked { tell(isLocked ? .locked : .unlocked) }
+        if isStop { stop(nil, by: "escape") }
+        keepFront(at: now)
+        guard !places.isEmpty, hasTyped || hasClicked else { return }
+
+        let pointer = senses.pointer
+        let clicked = hasClicked ? senses.windows.first { $0.frame.contains(pointer) }?.id : nil
+        // A key that lands in an app only because it took the front was meant for another one.
+        let front = state.withLock { $0.isTaken } ? nil : senses.front
+        for place in places {
+            let isClicked = clicked.map(place.ids.contains) ?? false
+            // A key goes to the window in use of the app in front. Escape is for stopping.
+            let isTyped = hasTyped && !isEscapeDown && front == place.pid && focused(place.pid).map(place.ids.contains) == true
+            guard isClicked || isTyped, state.withLock({ $0.touched.insert(place.session).inserted }) else { continue }
+            tell(.person(session: place.session, app: place.app, window: place.window))
+        }
+    }
+
+    /// An app that comes to the front because of our work takes the keyboard away from the person. The one they were in
+    /// gets it back at once.
+    private func keepFront(at now: Double) {
+        if senses.isCommandDown { state.withLock { $0.command = now } }
+        guard let front = senses.front else { return }
+        let hasClicked = senses.sinceClick < Self.switchTime
+        let (before, app) = state.withLock { state -> (pid_t?, String?) in
+            guard let place = state.places.values.first(where: { $0.pid == front }) else {
+                // While an app opens, this may be that one.
+                if state.openings == 0 || hasClicked || now - state.command < Self.switchTime { (state.front, state.isTaken) = (front, false) }
+                return (nil, nil)
+            }
+            // It was in front before the work began, or the person went there.
+            guard let before = state.front, before != front, !state.isTaken else { return (nil, nil) }
+            if hasClicked || now - state.command < Self.switchTime {
+                state.front = front
+                return (nil, nil)
+            }
+            state.isTaken = true
+            state.takenCount += 1
+            return (before, place.app)
+        }
+        guard let before, let app else { return }
+        bringBack(before)
+        tell(.cameToFront(app: app))
+    }
+}

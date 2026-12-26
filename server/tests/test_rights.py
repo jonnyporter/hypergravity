@@ -186,6 +186,16 @@ _EXPECTED_SCOPES: dict[str, str] = {
     "POST /api/agents/mcp/requests/{id}": "answer",
     "POST /api/agents/{id}/sign-in": "all",
     "DELETE /api/agents/{id}/sign-in": "all",
+    # computer/api.py
+    "GET /api/computer": "look",
+    "POST /api/computer/permissions": "mac_only",
+    "GET /api/computer/apps": "look",
+    "GET /api/sessions/{session_id}/computer": "look",
+    "PATCH /api/sessions/{session_id}/computer": "all",
+    "PUT /api/sessions/{session_id}/computer/allowed/{what}": "all",
+    "DELETE /api/sessions/{session_id}/computer/allowed/{what:path}": "all",
+    "GET /api/sessions/{session_id}/computer/picture": "look",
+    "GET /api/sessions/{session_id}/computer/pictures/{name}": "look",
     # git_api.py
     "GET /api/sessions/{session_id}/git": "look",
     "POST /api/sessions/{session_id}/git/commit": "all",
@@ -412,6 +422,25 @@ def test_startup_rejects_undeclared_routes(tmp_path: Path, monkeypatch: pytest.M
         create_app(config=ServerConfig(token=_TOKEN, default_workspace=str(tmp_path)),
                    enable_mdns=False, enable_wormhole=False)
     assert "WS /ws/unmarked" in str(failure.value)
+
+
+async def test_computer_rights_on_paired_phones(tmp_path: Path) -> None:
+    async with _running_helper(tmp_path) as (app, mac, port):
+        sid = (await mac.post("/api/sessions", json={"workspace_path": str(tmp_path)})).json()["id"]
+        path = f"/api/sessions/{sid}/computer"
+        app.state.computer.desk(sid).record.keep_picture("pictures/1-before.jpg", b"window")
+        for level in ("look", "answer", "all"):
+            _, phone = await _pair_with(mac, port, rights=level)
+            try:
+                assert (await phone.get(path)).json()["is_on"] is False
+                assert (await phone.get(path + "/pictures/1-before.jpg")).status == 200
+                assert (await phone.request("POST", "/api/computer/permissions", json={"ask": "screen"})).status == 403
+                switch = await phone.request("PATCH", path, json={"is_on": True})
+                assert switch.status == (200 if level == "all" else 403)
+                answer = await phone.request("POST", "/api/approvals/missing", json={"decision": "approve"})
+                assert answer.status == (403 if level == "look" else 404)
+            finally:
+                await phone.leave()
 
 
 async def test_viewer_can_preview_but_cannot_save_a_group(tmp_path: Path) -> None:

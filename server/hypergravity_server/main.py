@@ -50,6 +50,8 @@ from .agents_api import register_agent_routes
 from .before import Before, RoomBefore
 from .callers import Callers
 from .clients import is_this_mac
+from .computer.api import register_computer_routes
+from .computer.computer import Computer
 from .config import (
     DEFAULT_WORKSPACE,
     GIB,
@@ -315,6 +317,7 @@ async def _purge_session(
     deleted = await database.delete_session(session_id, only_deleted=True)
     if not deleted:
         return None, None
+    await app.state.computer.forget(session_id)
     work.forget(session_id)
     if (simulators := getattr(app.state, "simulators", None)) is not None:
         simulators.release_session(session_id)
@@ -1102,6 +1105,10 @@ def create_app(
         app.state.imports = ImportStore(database)
         app.state.live_sockets = set()
         app.state.model_memory = ModelMemory()
+        computer = app.state.computer = agent.computer = Computer(database.db_path.parent / "computer")
+        computer.broadcast, computer.stop_session = broadcaster.broadcast, agent.stop
+        computer.scrub = agent.nets.out_of
+        computer.start()
         places = PlaceRegistry(config=cfg, lmstudio=lm_client, database=database)
         await places.start()
         tunnels = TunnelManager(places, own_port=cfg.port)
@@ -1357,6 +1364,7 @@ def create_app(
             await steps.close()
             await tools_store.close()
             await agent.shutdown()
+            await computer.close()
             await races.close()
             events.close_all()
             await asked.close()
@@ -1431,6 +1439,7 @@ def create_app(
 
     register_local_routes(app, require_auth)
     register_overview_routes(app, require_auth)
+    register_computer_routes(app, require_auth)
     register_search_routes(app, require_auth)
     register_speaking_routes(app, require_auth)
     register_phone_import_routes(app, require_auth)
@@ -1901,6 +1910,7 @@ def create_app(
             await work.cancel_setup(
                 session_id, session.workspace_path if session.is_in_copy else None
             )
+            await request.app.state.computer.forget(session_id)
             work.forget(session_id)
             if (simulators := getattr(request.app.state, "simulators", None)) is not None:
                 simulators.release_session(session_id)

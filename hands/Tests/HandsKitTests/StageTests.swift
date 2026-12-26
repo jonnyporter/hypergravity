@@ -1,0 +1,52 @@
+import CoreGraphics
+import Testing
+@testable import HandsKit
+
+@Suite struct StageTests {
+    private func window(_ id: CGWindowID, of pid: pid_t, x: CGFloat = 0, level: Int = 0) -> ScreenWindow {
+        ScreenWindow(id: id, pid: pid, level: level, frame: CGRect(x: x, y: 0, width: 100, height: 100))
+    }
+
+    @Test func seesThatAWindowCameUp() {
+        let theirs = window(10, of: 1), ours = window(20, of: 2), third = window(30, of: 3)
+        #expect(Stage.isLifted(2, [theirs, ours, third], [ours, theirs, third]))
+        #expect(!Stage.isLifted(2, [theirs, ours, third], [theirs, ours, third]))
+        // Somebody else came up or went away.
+        #expect(!Stage.isLifted(2, [theirs, ours, third], [theirs, third, ours]))
+        #expect(!Stage.isLifted(2, [theirs, ours], [theirs, ours, window(40, of: 4)]))
+    }
+
+    @Test func aFirstWindowOverOthersCameUpToo() {
+        #expect(Stage.isLifted(2, [window(10, of: 1)], [window(20, of: 2), window(10, of: 1)]))
+        #expect(!Stage.isLifted(2, [window(10, of: 1)], [window(10, of: 1), window(20, of: 2)]))
+    }
+
+    @Test func menusOfTheScreenDoNotCount() {
+        let bar = window(5, of: 9, level: 25)
+        #expect(!Stage.isLifted(2, [bar, window(20, of: 2)], [window(20, of: 2), bar]))
+    }
+
+    /// Many apps have a sign in the menu bar, and that lies over everything.
+    @Test func aSignInTheMenuBarHidesNothing() {
+        let sign = window(21, of: 2, level: 25), theirs = window(10, of: 1), ours = window(20, of: 2)
+        #expect(Stage.isLifted(2, [sign, theirs, ours], [sign, ours, theirs]))
+        #expect(!Stage.isLifted(2, [sign, theirs, ours], [sign, theirs, ours]))
+        #expect(!Stage.isLifted(2, [theirs, ours], [sign, theirs, ours]))
+    }
+
+    @Test func onlyAWindowThatHidesSomethingIsInTheWay() {
+        let theirs = window(10, of: 1)
+        #expect(Stage.covers(2, theirs, [window(20, of: 2, x: 50), theirs]))
+        #expect(!Stage.covers(2, theirs, [window(20, of: 2, x: 200), theirs]))
+        #expect(!Stage.covers(2, theirs, [theirs, window(20, of: 2)]))
+    }
+
+    @Test func aCoveredPlaceIsNoPlaceToDropThings() {
+        let list = [window(10, of: 1, x: 50), window(20, of: 2)]
+        #expect(Stage.isCovered(20, at: CGPoint(x: 75, y: 10), in: list))
+        #expect(!Stage.isCovered(20, at: CGPoint(x: 25, y: 10), in: list))
+        // Windows of the app itself are no strangers, and one that is not on the screen can't be used.
+        #expect(!Stage.isCovered(20, at: CGPoint(x: 25, y: 10), in: [window(21, of: 2), window(20, of: 2)]))
+        #expect(Stage.isCovered(99, at: .zero, in: list))
+    }
+}

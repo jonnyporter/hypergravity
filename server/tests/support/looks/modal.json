@@ -1,0 +1,5 @@
+{"app": {"id": "net.oovra.hypergravity.hands.testapp", "name": "Hands Test"}, "window": 2, "title": "", "size": [300, 138], "states": [], "default": 3, "cancel": 2, "more": 0, "others": [{"is_modal": false, "states": [], "title": "Expenses", "window": 1}], "things": [
+  {"frame": [17, 47, 258, 20], "is_secret": false, "is_web": false, "n": 1, "name": "Reset everything?", "role": "text", "states": []},
+  {"frame": [102, 100, 78, 18], "is_secret": false, "is_web": false, "n": 2, "name": "Cancel", "role": "button", "states": []},
+  {"frame": [196, 100, 78, 18], "is_secret": false, "is_web": false, "n": 3, "name": "Reset", "role": "button", "states": []}
+]}

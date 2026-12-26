@@ -1,0 +1,20 @@
+{"app": {"id": "net.oovra.hypergravity.hands.testapp", "name": "Hands Test"}, "window": 1, "title": "Expenses", "size": [520, 498], "states": [], "scroll": 0, "more": 0, "others": [], "things": [
+  {"frame": [125, 33, 54, 24], "is_secret": false, "is_web": false, "n": 1, "name": "Form", "role": "tab", "states": []},
+  {"frame": [179, 33, 55, 24], "is_secret": false, "is_web": false, "n": 2, "name": "Table", "role": "tab", "states": []},
+  {"frame": [234, 33, 58, 24], "is_secret": false, "is_web": false, "n": 3, "name": "Board", "role": "tab", "states": []},
+  {"frame": [292, 33, 50, 24], "is_secret": false, "is_web": false, "n": 4, "name": "Web", "role": "tab", "states": []},
+  {"frame": [342, 33, 53, 24], "is_secret": false, "is_web": false, "n": 5, "name": "Swift", "role": "tab", "states": ["selected"]},
+  {"frame": [36, 89, 448, 21], "is_secret": false, "is_web": false, "n": 76, "name": "Guest", "role": "field", "section": "Swift", "states": [], "value": ""},
+  {"frame": [36, 120, 448, 21], "is_secret": true, "is_web": false, "n": 77, "name": "Door code", "role": "password", "section": "Swift", "states": []},
+  {"frame": [36, 151, 87, 16], "is_secret": false, "is_web": false, "n": 78, "name": "Late arrival", "role": "checkbox", "section": "Swift", "states": ["off"]},
+  {"frame": [79, 177, 177, 20], "is_secret": false, "is_web": false, "n": 79, "name": "Room", "role": "popup", "section": "Swift", "states": [], "value": "Garden"},
+  {"frame": [99, 207, 13, 20], "is_secret": false, "is_web": false, "n": 80, "name": "Nights: 2", "role": "stepper", "section": "Swift", "states": [], "value": "2"},
+  {"frame": [72, 237, 225, 20], "is_secret": false, "is_web": false, "n": 81, "name": "Rate", "role": "slider", "section": "Swift", "states": [], "value": "40"},
+  {"frame": [36, 267, 448, 80], "is_secret": false, "is_web": false, "n": 82, "name": "", "role": "list", "section": "List", "states": [], "value": "rows 1 to 3 of 3"},
+  {"frame": [36, 277, 448, 24], "is_secret": false, "is_web": false, "n": 83, "name": "Towels", "role": "row", "section": "List", "states": []},
+  {"frame": [36, 301, 448, 24], "is_secret": false, "is_web": false, "n": 84, "name": "Firewood", "role": "row", "section": "List", "states": []},
+  {"frame": [36, 325, 448, 24], "is_secret": false, "is_web": false, "n": 85, "name": "Breakfast", "role": "row", "section": "List", "states": []},
+  {"frame": [36, 357, 47, 20], "is_secret": false, "is_web": false, "n": 86, "name": "Book", "role": "button", "section": "Swift", "states": []},
+  {"frame": [91, 357, 110, 20], "is_secret": false, "is_web": false, "n": 87, "name": "Cancel booking", "role": "button", "section": "Swift", "states": []},
+  {"frame": [209, 357, 90, 20], "is_secret": false, "is_web": false, "n": 88, "name": "More", "role": "menu", "section": "Swift", "states": []}
+]}

@@ -53,6 +53,8 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>An agent runs a script in this app after you said yes to it.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_hypergravity._tcp</string>

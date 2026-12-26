@@ -1,0 +1,1008 @@
+# What the verbs on buttons mean, in fifteen languages. Those that words.py knows better are left out.
+# At the end: verbs that depend on what stands beside them. With a plus: harmless without it.
+[buys]
+aanschaffen, abbonarsi, abbuchen, abonar, abrechnen, accredita, accreditare, accrue, acquérir, acreditar, addebita, addebitare, adquirir, advertise, affitta, afgiv bud
+aflossen, afregn, afschrijven, alugar, alım satım yap, ammortizza, amortir, amortise, amortizar, amortize, apostar, apply coupon, apply credit, apply discount
+apply for card, apply for loan, apply promo, apportion, arrendar, asegurar, assess, assicura, assurer, auction, aufladen, auschecken, ausschütten, award, award bonus
+açığa sat, back project, bahşiş ver, bakiye yükle, begleichen, belast, belasten, beleggen, beleihen, bet, bieden, blanka, book, bozdur, bridge, bridge tokens, byd, canjea
+canjear, cash, cautionner, cheer, claim bonus, claim credit, claim insurance, claim rebate, claim reward, cobrar, collateralise, collateralize, collect payment
+completa ordine, complete payment, compound, comprare, compre, confirm booking, confirm payment, consign, consolidate debt, contribute, cotiser, cotizar, counterbid
+counteroffer, credit, creditar, crediteren, créditer, daj napiwek, dar gorjeta, dar lance, dar propina, debit, debitar, debiter, debitera, debiteren, deduct
+demander un remboursement, demonetise, demonetize, depositare, depreciate, desembolsar, disburse, discount, divest, donare, doner, donner, downgrade, downgrade plan
+doładuj, débiter, débourser, décaisser, eft yap, einkaufen, einlösen, einziehen, elect, elect benefits, emprestar, emprunter, encaisser, encumber, enter contract, eroga
+erogar, erogare, erwerben, escrow, estornar, factor, facturar, facturer, factureren, fai un'offerta, fakturieren, fattura, fatturare, faturalandır, faturar, fazer pix
+fazer staking, finance, financer, financiar, financieren, finanzia, finanzieren, fooi geven, forgive, forny, fund, fund escrow, fyll på, för över, förnya, garnish
+ge dricks, gi bud, gi tips, gift sub, giv drikkepenge, give raise, gjør opp, gutschreiben, gå til kassen, hacer staking, handelen, handeln, handl, handla, handluj, harvest
+havale yap, hedge, hire, hold funds, hold payment, huren, iade et, iade talep et, impulsionar, incasseren, indgå aftale, indsæt penge, inngå avtale, insure, investeren
+investieren, investire, inwisselen, ir para pagamento, issue credit, issue invoice, journalise, journalize, kredit aufnehmen, kupon kullan, lascia mancia, lease, leasen
+leiloar, lend, lenen, levantar dinheiro, levy, licitar, likvider, likvidera, liquida, liquidar, liquidare, liquider, liquideren, liquidieren, loan, lägg bud, lös in
+løs inn, make booking, make offer, make payment, make reservation, mark down, metti in staking, mint, mint nft, monetise, monetize, mortgage, move funds, move money
+nachbestellen, negociar, negozia, noleggiare, négocier, obciąż, odnów subskrypcję, offer, omboeken, open account, open position, operar, opgrader, oppgrader, optank
+opwaarderen, opłać, outbid, outspend, overbid, overbieden, overboeken, overpay, pague, para çek, parier, pasar por caja, passer au paiement, passer commande, pawn
+pedir prestado, place bet, place hold, place limit, planı yükselt, pledge, preauthorise, preauthorize, prendi in prestito, prenotare, prepay, presta, prestar, price
+procedi all'acquisto, prorate, przejdź do kasy, przekaż darowiznę, prélever, prêter, pull funds, rebalance, rebate, rebook, recargar, recarregar, receive payment, recharger
+rechnung stellen, recommander, record payment, refill, refinance, reglera, reimburse, reinvest, reinvest dividends, renouveler, renovar, renove, renueva, repassar, repay
+reprice, reserva, reserver, reservera, resgatar, resgate, retira, returner, returnera, rezerve et, ricarica, ricaricare, rilancia, rimborsare, rinnova, rinnovare, riordina
+riscatta, riscattare, rozlicz, ruilen, régler, rückerstatten, salda, saldar, saldare, schedule payment, scommetti, segurar, sett inn penger, short, siparişi onayla
+sottoscrivere, split bill, split check, split payment, sponsor, staken, storna, stornare, storneren, subastar, sublet, subscreva, surcharge, surenchérir, suscríbase
+suscríbete, sätt in, sözleşme imzala, ta ut, tahsil et, tasfiye et, teckna avtal, teklif ver, tender, terugboeken, tilgen, tip, tramitar pedido, transact, transfiera
+transfiere, trasferire, trasferisci, trekk beløp, trinkgeld geben, træk beløb, udbetal, uitbetalen, uitchecken, uitkeren, uitlenen, ulepsz plan, umbuchen, underbid
+underwrite, unreconcile, uppgradera, utbetal, utbetala, utiliser un code, vai alla cassa, veilen, veksl, veksle, verhuren, verlengen, verlängern, vermieten, verpanden
+verpfänden, versichern, versteigern, verzekeren, voldoen, volver a pedir, växla in, wager, waive, waive benefits, waive fee, wedden, wesprzyj, wetten, withhold, write off
+wykup, wymień, zakup, zalicytuj, zlikwiduj, zrealizuj kupon, zurückbuchen, échanger, ödemeye geç, überbieten, внести депозит, возместить, выплатить, заключить договор
+зарезервировать, застейкать, зашортить, ликвидировать, обменять, оставить чаевые, оформить возврат, перечислить, погасить, приобрести, продлить подписку, сделать ставку
+списать, торговать, улучшить тариф, アップグレード, アップグレードする, 买, 交換する, 交易, 做空, 償還する, 儲值, 兌換, 出价, 出價, 升級方案, 升级套餐, 发放, 取引する, 報銷, 契約, 契約する, 存款, 平仓, 平倉, 引き出す, 引き換える, 打赏, 払い戻す, 扣款
+投げ銭する, 报销, 拨付, 振り込む, 捐贈, 捐赠, 提款, 提領, 提领, 撥付, 支給, 支給する, 收款, 放款, 核銷, 核销, 発注, 発注する, 發放, 空売りする, 競標, 签约, 簽約, 精算, 精算する, 結算, 續訂, 續費, 续订, 续费, 課金する, 買, 質押, 購読する, 贊助, 质押, 返品する, 退貨
+退货, 預ける, 預約, 预约, 갱신하기, 거래하기, 계약하기, 교환하기, 반품, 반품하기, 발주, 사기, 상환하기, 스테이킹, 업그레이드, 업그레이드하기, 정산, 정산하기, 지급, 지급하기, 지불하기, 청구, 청구하기, 청산, 충전하기, 판매하기, 후원하기
+[changes_setting]
+aankoppelen, aanmelden, aanzetten, abbina, abilitare, abschalten, acceder, accedere, accedi, accendi, aceder, acessar, activa, activeren, add bank, add card, add device
+add domain, add key, add webhook, adiar, affecter, afknijpen, afkoppelen, afmelden, afmonter, aislar, aktywuj, allocate, allumer, alter, anahtarı döndür, anmelden
+annulla distribuzione, anular regla, aplicar patch, applica patch, appliquer un correctif, apply changes, apply patch, apply policy, apply rule, apply settings
+apply update, aprovisionar, armar alarma, armar alarme, asignar, assegna, assign, associa, associar, associare, associer, ative, atribuir, attivare, attribuer, aushängen
+aussetzen, autoscale, avkoble, avlänka, avmonter, avmontera, bajar de plan, bannen, banする, batch update, bağla, bağlantıyı kes, begränsa, beitreten, beperken, beskyt
+beskytt, bijwerken, bind port, blacklist, blacklisten, blocklist, bloker, bortvis, brider, bridge network, bring online, cadastrar, cadastre-se, calibra, calibrar
+calibrate, calibrer, cargar externamente, carica manualmente, carregar externamente, change address, change email, change master, change owner, change password
+change permissions, change pin, change plan, change role, change settings, charger latéralement, chiffrer, chroń, cierra sesión, cierre sesión, cifrar, collegare
+colocar em quarentena, conecta, conecte, configura, configurar, configurare, configure, configurer, configureren, connecter, connettere, contain, convert to draft
+convert to private, cordon, couper le son, cripta, criptografar, crittografa, darse de alta, deactiveren, decrease limit, decripta, decrittografa, decrypt, deescalate
+degraderen, deixar de seguir, dejar de seguir, dekrypter, dekryptera, delay, demote, dempen, dempen opheffen, denylist, desabilitar, desactiva, desarmar alarma
+desarmar alarme, desassociar, desative, descifrar, desconecta, desconecte, descriptografar, desemparejar, desemparelhar, desencriptar, desenlazar, desinstala, desinstale
+deslogar, desmontar, desvincula, desvincular, desvincule, deïnstalleren, disabbina, disabilitare, disattivare, disconnettere, disinserisci allarme, disinstallare, dissocia
+dissociare, downgrade firmware, downgrade os, downgrade software, downgraden, drosseln, déchiffrer, délier, démonter, désappairer, désarmer, dışarıdan yükle
+effectuer une rotation, effettua provisioning, einbinden, einloggen, einrichten, einschränken, emparejar, emparelhar, encender, encriptar, encrypt, enforce, enlazar, enrol
+enroll, entblocken, entfolgen, entkoppeln, entrar, entre, entschlüsseln, esci, escrow key, excuse, extend deadline, eşleştir, fai downgrade, fazer backup, fazer downgrade
+fazer login, federate, fermer la session, flash firmware, flasha, flashear, flashen, flasher, forbind, force logout, forget, frakobl, furlough, följ, følg, følg ikke
+geluid dempen, generer igen, generer på nytt, generera om, gerar novamente, giriş yap, go offline, go online, graduate, göç ettir, hacer privado, heractiveren
+herconfigureren, hergenereren, herstellen, herunterstufen, hold shipment, ilişkilendir, import passwords, import wallet, imposta, impostare, in quarantaine plaatsen
+increase limit, ingresar, inicia sesión, iniciar sesión, iniciar sessão, inicie sesión, initialise, initialize, inloggen, inscreva-se, inscrever-se, inscribirse
+inserisci allarme, instala, instale, installare, instellen, iscriversi, iscriviti, isola, isolar, isoler, isolera, isoleren, isolieren, izoluj, jailbreak, jumeler
+juntar-se, kalibreren, kalibrieren, karantinaya al, kast ut, knyt til, koble fra, konfigurer, konfigurera, konfigurieren, koppelen, koppla från, koru, krypter, kryptera
+kısıtla, lid worden, lier, ligar, limit, limit replies, limita, limitar, link account, link bank, lock branch, lock conversation, lock device, lock domain, lock period
+lock profile, lock thread, lock vault, lock wallet, log ind, logg inn, logga in, loskoppelen, lower limit, länka, make internal, make primary, make private, map drive
+mark absent, mark as complete, mark as resolved, mark as shipped, mark as unread, mark complete, mark done, mark present, mark resolved, mark shipped, mark unread
+mejorar plan, metti in quarantena, mettre en quarantaine, mettre en sourdine, mettre à jour, mettre à niveau, migra, migrar, migrare, migrate, migrer, migrera, migreren
+migrieren, migruj, monta, montar, monter, montera, mount drive, ne plus suivre, nedgrader, nedgradera, non seguire più, obniż wersję, obserwuj, odmontuj, odmróź, odszyfruj
+odłącz, ogranicz, omleiden, onderdrukken, ontkoppelen, ontsleutelen, ontvolgen, ophæv link, opnieuw genereren, opschorten, opt out, optø, outrepasser, overrulen, paramétrer
+parchear, parear, parkoppla, particionar, partitioneren, partitionieren, partitionner, partiziona, patch, patchen, pause campaign, pause subscription, personalise
+personalize, poddaj kwarantannie, point domain, poner en cuarentena, posponer, posticipa, postpone, powiąż, privatise, privatize, privé maken, protect branch, provision
+provisionar, provisioneren, provisionieren, provisionner, proxy, przenieś dane, przestań obserwować, przypisz, put on hold, quarantine, querladen, raise limit, reactivar
+reaktivieren, reallocate, reassign, reativar, rebaixar, reconectar, reconfigurar, reconfigure, reconfigurer, reconnect, reconnecter, recover, redirecionar, rediriger
+redirigir, redistribute, regenera, regenerar, regenere, regenerer, regenereren, regenerieren, registar, registe-se, registrarse, registrati, registre-se, registreren
+registrieren, regístrate, reindirizza, reinstalar, reinstall, reinstalla, reissue, rejoindre, rekey, rekonfigurieren, reload config, remediate, remettre à zéro
+rendi privato, rendre privé, renice, reopen books, reopen dispute, reopen issue, reopen period, reopen ticket, repair, reschedule, resolve, respaldar, restaura, restaurar
+restaure, restaurer, restock, restore database, restore purchases, restore settings, restore snapshot, restreindre, restrict, restringi, restringir, resume subscription
+retrocedere, retrocedi, revenir en arrière, reverta, reverter, revertir, riattiva, riattiva audio, riconfigura, riconnetti, rigenera, rigenerare, root, rotate certificate
+rozparuj, rozłącz, rul tilbage, rull tilbake, rulla tillbaka, réactiver, réactiver le son, régénérer, réinstaller, rétrograder, s'authentifier, s'identifier, s'inscrire
+saia, sair, salir, sandbox, sauvegarder, save card, save config, save password, save policy, save preferences, save profile, save settings, scale down, scharfschalten
+schedule, schlummern, scollega, scollegare, se connecter, seal, seed, set active, set alarm, set away, set budget, set default, set dnd, set inactive, set limit
+set password, set permissions, set pin, set policy, set price, set primary, set status, set temperature, set up, sett i karantene, shadowban, sidelast, sideload, sideloaden
+sideloader, sidoladda, sign in, silence, silencia, silenciar, silencie, silenzia, sincronizar, sincronizza, sincronizzare, skonfiguruj, skydda, sluimeren, sluta följa
+slutt å følge, slå av, slå fra, slå på, slå til, smonta, sobrescrever regra, sospendi, sparka ut, sparuj, spegnere, stop sharing, stumm schalten, stummschalten
+stummschaltung aufheben, stäng av, suppress, suspender, suspendre, switch account, switch branch, switch environment, switch network, switch off, switch on, switch plan
+switch profile, switch user, sync bank, sync device, synchroniser, synchroniseren, synchronisieren, sätt i karantän, sæt i karantæne, sürüm düşür, sürümü geri al, taint
+take offline, takibi bırak, takip et, terugdraaien, tildel, tilknyt, tilldela, tilslut, time out, tin opp, toewijzen, tokenise, tokenize, tornar privado, triage, udeluk
+uitwerpen, uitzetten, umleiten, umstellen, unassign, uncordon, unfollow, unirse, unisciti, unlink, unlink account, unlink bank, unmute user, unresolve, unroot
+unscharfschalten, unshare, untaint, unterbrechen, unterdrücken, untrust, unwatch, update billing, update dns, update firmware, update payment, update software, updaten
+upgraden, uscire, utesteng, verbreken, verknüpfen, verknüpfung aufheben, verschlüsseln, versleutelen, vincular, wiederherstellen, wycofaj wersję, wygeneruj ponownie
+wyklucz, wyrzuć, yalıt, yapılandır, yasakla, zaloguj, zamontuj, zamróź, zaszyfruj, zbanuj, zrotuj, zurückrollen, zuweisen, återskapa, çöz, çıkış yap, únete, übersteuern
+üzerine yaz, şifrele, şifresini çöz, активировать, войти, выгнать, деинсталлировать, забанить, заморозить, зашифровать, защитить, изолировать, исключить, мигрировать
+назначить, настроить, ограничить, отвязать, откатить, перевыпустить, перегенерировать, перенести данные, поместить в карантин, понизить версию, привязать, размонтировать
+разморозить, разорвать связь, расшифровать, ротировать, связать, смонтировать, спарить, アップデート, アップデートする, アンマウント, サイドロード, サイドロードする, サインイン, ダウングレード, フォロー, フォロー解除, ペアリング
+マウント, リバート, リバートする, リンク解除, ログイン, ローテーション, ロールバック, ロールバックする, 侧载, 保护, 保護, 保護する, 側載, 关注, 再生成, 再生成する, 分配, 制限する, 割り当てる, 加密, 升級, 升级, 卸載, 回滚, 回滾, 回退, 封锁, 復号する, 挂载, 掛載, 旁載, 旁载
+暂停账号, 暗号化, 暗号化する, 暫停帳號, 登入, 登录, 禁言, 移行, 移行する, 紐付け解除, 綁定, 绑定, 覆寫, 解密, 解綁, 解绑, 解除綁定, 解除绑定, 踢出, 輪換, 轮换, 迁移, 追放, 追放する, 追蹤, 連接, 遷移, 配对, 配對, 重新生成, 重新產生, 降級, 降级, 隔离, 隔離, 隔離する, 강퇴
+격리, 격리하기, 다운그레이드, 동결, 동결하기, 되돌림, 로그인, 롤백, 롤백하기, 링크 해제, 마운트, 마운트 해제, 마이그레이션, 보호하기, 복호화, 사이드로드, 순환하기, 암호화, 암호화하기, 언팔로우, 연동, 연동 해제, 연동하기, 이전하기, 재생성, 재생성하기, 제한하기, 추방, 추방하기, 팔로우
+페어링, 페어링 해제, 할당, 할당하기
+[deletes]
+abandon, abandon changes, abandonar, abandonner, abbandona, abbandonare, abbauen, abonelikten çık, abroger, abtreten, abweisen, afmeld, afregistrer, afstand doen, afwijzen
+annul, annullieren, anonymise, anonymize, anula, anular, anular subscrição, anule, anuluj subskrypcję, archive product, arrenditi, aufgeben, auflösen, auslöschen
+ausscheiden, austreten, avanmäl, avregistrer, avregistrera, avsluta konto, avsluta prenumeration, avslutt konto, banear, banir, banna, bannare, bannen, bannir, beëindigen
+bin, biçimlendir, brucia, brûler, buiten gebruik stellen, burn nft, burn token, butta, cancel all, cancelar subscrição, capituler, ceder, cedi, censor, cestina, clean disk
+clear cache, clear cart, clear chat, clear cookies, clear logs, clear queue, close books, close deal, close period, close pr, close thread, clôturer, concede
+confirm deletion, céder, dar de baja, darse de baja, date de baja, deallocate, deauthorise, deauthorize, declina, declinar, decline offer, decommission, defund, deidentify
+deindex, deitar fora, dekommissionieren, deletar, deleten, delist, demitir, denegar, depreca, deprecar, deprovision, depubliceren, deregister, dersi bırak, descadastrar
+descarta, descarte, descontinuar, desechar, desmantelar, despedir, despublicar, destruir, desuscribirse, devolver, dezaktywuj, dimettiti, dimitir, disband, discharge
+discontinue, disdire, disiscriviti, dismantle, dismetti, dismiss alert, dismiss finding, dismiss review, disolver, disown, disqualify, dissolve, dissolver, dissoudre
+distruggere, distruggi, dra tillbaka, déchiqueter, décliner, décommissionner, démanteler, démissionner, déprécier, dépublier, détruire, einstampfen, empty, empty cart
+end contract, end live, end meeting, end raid, end session, end stream, end subscription, end trial, entlassen, entsorgen, entwerten, entziehen, epura, epurare, espellere
+evict, exclure, expel, expire, expulsa, expulse, expulser, expurgar, expurger, extinguish, fabrika ayarlarına dön, fabrikknullstill, fabriksnulstil, fabriksåterställ
+feshet, flush cache, flush dns, forbid, forfeit, formatera, förstör, geri çek, geçersiz kıl, gi opp, grubu dağıt, hang up, herroepen, hesabı kapat, hinauswerfen, imha et
+inutilizar, invalida, invalidar, invalidare, invalider, jeter, jogar fora, kapitulieren, kasser, kassera, kast, kayıttan çık, lapse, laten vervallen, leave domain
+leave home, leave meeting, leave org, leave workspace, licencier, licenzia, luk konto, makuler, makulera, meld av, metti offline, mettre fin, mettre hors ligne
+move to archive, move to junk, move to spam, negar, nietig verklaren, nuke, nullify, obetnij tabelę, obliterate, offboard, offline halen, offline nehmen, ogiltigförklara
+ongeldig maken, ontbinden, ontmantelen, ontslaan, opgeven, opgiv, opsig, opstappen, partition, parçala, porzuć, prune branches, prune images, przywróć ustawienia fabryczne
+pseudonymise, pseudonymize, purgar, purger, queimar, quemar, quita, quitter, radier, rappeler un message, rausschmeissen, recall, rechaza, recusar, recuse, redact, refuse
+reject cookies, reject offer, reject request, rejeitar, rejeite, rejeter, remova, render-se, rendirse, rendre caduc, renoncer, renunciar, repudiate, rescind, rescindere
+rescindi, resign, respingere, respingi, restituire, restituisci, retire, retourner, retourneren, retract, retractarse, retratar-se, reverse payment, revocare, revogue
+rifiuta, rifiutare, rinuncia, ritira, ritira dalla pubblicazione, ritirare, rozdrobnij, rozwiąż umowę, rozwiąż zespół, rétracter, sanitise, sanitize, scartare, schrappen
+schreddern, sciogli, se désabonner, se désinscrire, se rétracter, sformatuj, si opp, smantella, smid ud, sobrescrever, spurga, spurgare, stilllegen, stop payment, streichen
+sunset, surrender, säg upp, take down, tear down, terk et, tirar, tirar do ar, trekk tilbake, trita, triturar, trunker, trunkera, træk tilbage, udslet, ugyldiggjør
+ugyldiggør, uit dienst nemen, uitschrijven, uitwissen, undeploy, unenrol, unenroll, unfriend, ungültig machen, unieważnij, unlist, unregister, unschedule, unsend, unsubmit
+utplåna, utslett, verbannen, verbranden, verbrennen, verfallen lassen, verlassen, verlaten, vernietigen, versnipperen, verwerpen, verzichten, vetar, veto, void, wegwerfen
+weigeren, wycofaj, wyczyść trwale, wymaż, wypisz się, wyrejestruj, yank, yok et, zap, zeroise, zeroize, zerstören, zniszcz, zrezygnuj, zuiveren, zurückgeben, zurücknehmen
+zurückweisen, zurückziehen, éliminer, överge, ødelegg, ødelæg, üyeliği iptal et, аннулировать, вычистить, деактивировать, дропнуть, отбросить, отказаться от заказа
+отписаться, отформатировать, отчислиться, прекратить, распустить, расторгнуть, сторнировать, уничтожить, упразднить, усечь, форматировать, шредировать, シュレッドする, ドロップする, パージ
+パージする, フォーマット, フォーマットする, ワイプ, ワイプする, 下架, 丟棄, 作废, 作廢, 冲销, 切り捨てる, 取りやめ, 取り下げる, 吊銷, 吊销, 廃止する, 弃用, 截断, 截斷, 抹消, 抹消する, 抹除, 撤回, 撤回する, 擦除, 放弃, 放棄, 放棄する, 格式化, 棄用, 沖銷, 消す, 登録解除, 粉碎
+舍弃, 解散, 解约, 購読解除, 退訂, 退订, 退课, 退選, 銷戶, 銷毀, 销户, 销毁, 드롭하기, 무효화, 무효화하기, 버리기, 소거, 소거하기, 수강 취소, 수신 거부, 철회, 철회하기, 취하, 파기, 파기하기, 폐지하기, 포기, 포기하기, 포맷, 포맷하기
+[gives_access]
+aanvaarden, absegnen, accettare, acconsenti, accredit, aceite, acepta, acepte, add friend, add owner, adhérer, admettre, admitir, agréer, allowlist, ammetti, approvare
+aprove, aprueba, ascender, assign admin, assign license, assign role, assume, assume role, auktorisera, autorice, autoriza, autorize, autorizzare, avalar, avaliser
+avalizar, avalla, avblockera, befördern, befürworten, bekrachtigen, berechtigen, bevilja, bevollmächtigen, bewilligen, beyaz listeye ekle, blootstellen, break glass, bypass
+bypass mfa, certify, comparte, compartilhe, concedere, concordar, condividere, confie, confirm identity, confía, consent, consentir, consentire, convide, coopter
+credential, dai accesso, dar acceso, dar acesso, deblokkeren, delega, delegar, delegare, delegate, deleger, delegera, delegeren, delegieren, deleguj, desbanear, desbanir
+devret, donner accès, dopuść, doğrula, débannir, déléguer, einschreiben, einwilligen, eleva privilegi, elevar privilegios, elevar privilégios, elevate, elevate privileges
+empower, entbannen, entitle, erişim ver, erişime aç, esponi, exponer, expor, expose port, exposer, fidati, ge åtkomst, generate link, gewähren, gi tilgang, giv adgang
+giv samtykke, greenlight, habiliter, hochstufen, hvidlist, hvitelist, imiteren, impersona, impersonate, innvilg, inschrijven, inscribir, inscrire, instemmen, invitare
+iscrivi, issue certificate, join beta, join channel, join class, join course, join domain, join group, join org, join team, join telehealth, join waitlist, join workspace
+legitimieren, licence, license, lift restriction, mandater, matricular, mülkiyeti devret, odblokuj użytkownika, onay ver, onboard, open access, opphev blokkering, opt in
+otorgar, overdra, overdrag, overdragen, partilhe, permetti, permita, personificar, promoveren, przekaż uprawnienia, przekaż własność, przyznaj, przyznaj dostęp, ratify
+reauthorise, reauthorize, recertify, rechten toekennen, reinstate, reveal key, reveal password, reveal pin, reveal recovery key, reveal secret, reveal seed, reveal token
+samtyck, samtykk, sanction, sbanna, se fier, show password, suplantar, take ownership, tildel adgang, toegang verlenen, toelaten, unban, unbannen, unprotect branch
+unrestrict, unseal, unsuspend, usurper, verificer, verifiera, verifiser, verify bank, verify domain, verify phone, verlenen, vitlista, vouch, whitelist, whitelisten
+wyraź zgodę, yetki ver, zatwierdź, zugriff gewähren, zweryfikuj, élever les privilèges, överlåt, übergeben, авторизовать, верифицировать, делегировать
+добавить в доверенные, передать владение, передать права, согласиться, согласовать, 付与, 付与する, 加入白名单, 加入白名單, 委任, 委任する, 委托, 委派, 委託, 审批, 審批, 授予, 核准, 移交, 解除封锁, 認可, 認可する, 認証
+認証する, 譲渡, 譲渡する, 賦予, 赋予, 轉讓, 转让, 驗證, 验证, 권한 부여, 부여, 부여하기, 양도, 양도하기, 위임, 위임하기, 인가, 인증, 인증하기, 허가, 허가하기
+[publishes]
+aankondigen, air, anbieten, ankündigen, annoncer, announce, annuncia, annunciare, anunciar, applaud, ausrollen, ausstrahlen, avaliar, awansuj, backport, befordra
+beoordelen, bereitstellen, bewerben, bewerten, blog, boosten, calificar, canary, canlı yayına geç, cast vote, celebrate, cherry-pick, circulate, clap, colocar à venda
+comenta, comentar, comente, commenta, commentare, commit, commiter, committa, committen, confer, crosspost, curtir, dar me gusta, dağıt, del videre, deployen, deprecate
+diffondere, diffondi, disclose, dislike, disseminate, distribuer, distribuer igjen, distribuera, distribuera igen, distribuire, downvote, driftsätt, driftsätt igen, duyur
+emitir em direto, emitir en directo, endorse, entrar ao vivo, fai commit, fazer commit, feature, folgen, forfrem, fork, frigiv, främja, genudrul, gjør offentlig, go public
+gostar, gå direkte, gå live, gör offentlig, gør offentlig, hacer commit, hacer público, herkese aç, heruitrollen, hotfix, implementar, implementeren, inserieren, işle
+kommenter, kommentera, kommentieren, kringkast, kunngjør, lanzar, lançar, legg til salgs, legg ut, list for sale, list item, list product, list property, live gaan, livrer
+lägg ut, make visible, mark ready, metti in vendita, metti mi piace, mettre en vente, nadaj, neu bereitstellen, ogłoś, online stellen, online zetten, openbaar maken
+opnieuw implementeren, opnieuw uitrollen, passer en direct, pin announcement, pin comment, pin issue, pin message, plaatsen, podaj dalej, poner en venta, postare, poste
+pousser, premiere, promocionar, promoten, promouvoir, promova, promover, promueve, promuovere, promuovi, propaga, propagar, propagate, propager, publica, publicer
+publicise, publicize, publique, pusha, pushen, raid, rate app, rate driver, rate host, rate product, rate seller, react, reageren, rebase, recenseren, recensire, recensisci
+recommend, redesplegar, reimplantar, reimplementar, rendi pubblico, rendre public, repostar, reposten, reposter, republicar, republish, resenhar, reseñar, retuitar
+retuitear, retweeten, retweeter, rezensieren, ridistribuire, ridistribuisci, rilascia, rilasciare, ripubblica, ritwitta, roll out, rozpocznij transmisję, rull ut
+rull ut igjen, satışa çıkar, segui, seguir, seguire, ship, shoutout, showcase, skomentuj, slipp, släpp, spotlight, squash, stage deployment, start space, stream live
+streamen, suivre, syndicate, sæt til salg, terfi ettir, tillkännage, tornar público, transmitir ao vivo, transmitir en vivo, transmituj, trasmetti in diretta, udrul
+udrul igen, udsend, uitrollen, uitzenden, undeprecate, unfeature, unsticky, upvote, vai in diretta, verbreiten, verspreiden, volgen, vote, vote proxy, vrijgeven, wdróż
+wdróż ponownie, wydaj, wydaj wersję, wymuś wypchnięcie, wypchnij, wypromuj, wystaw na sprzedaż, yayımla, yeniden dağıt, yorum yap, zamieść, zatwierdź zmiany, émettre
+évaluer, öffentlich machen, влить, выпустить, выпустить релиз, выставить на продажу, задеплоить, закоммитить, запостить, запушить, начать трансляцию, объявить
+переразвернуть, повысить, принудительно запушить, продвинуть, прокомментировать, репостнуть, сделать публичным, транслировать, コミット, コミットする, シェアする, プッシュ, プッシュする, リポスト
+リポストする, リリース, リリースする, 上架, 上線, 上线, 公告, 出品, 出品する, 发文, 发行, 告知する, 广播, 廣播, 开播, 強制プッシュ, 強制推送, 强制推送, 推送, 掲載, 掲載する, 放送する, 昇格, 昇格する, 留言, 發帖, 發文, 發行, 直播, 評論, 评论, 貼文, 贴文, 配備, 配備する, 開播
+강제 푸시, 공지하기, 댓글 달기, 라이브 시작, 릴리스, 방송하기, 승격, 승격하기, 출시, 출시하기, 커밋, 커밋하기, 판매 등록, 푸시, 푸시하기
+[quiet]
+aanpassen, abdunkeln, abwählen, acercar, aclarar, adapter, adatta, afastar, afdrukken, afspelen, afspil, agrandir, agrupar, ajustar, ajuster, alejar, aligner, alinear
+alinhar, allinea, alphabetise, alphabetize, ampliar, amplify, anclar, angre, anheften, anhören, anpassen, ansehen, append, ara, arceren, arrange, ascolta, assistir
+assombrir, atla, aufhellen, ausklappen, ausrichten, ausrücken, ausschneiden, auswerten, autofill, autofocus, autosize, avancer, avanzar, avançar, ayıkla, backlink, backtest
+baixe, bajar, bake, barrare, barrer, beautify, bekijken, benchmark, berechnen, beregn, berekenen, beräkna, beskjær, beskär, beskær, bevel, bewerken, bijsnijden, bisect
+bladeren, blame, blend, blättern, bocetar, bogmærk, bokmerk, bokmärk, bring forward, bring to front, broaden, bul, busca, busque, cacher, calcola, calcular, calculer
+cambiar nombre, cancel dialog, capovolgi, caption, capture photo, capture screen, capture screenshot, centra, centralizar, centrar, centre, centrer, centreren, cercare
+chamfer, check, check balance, check grammar, check mail, check spelling, check status, checksum, chercher, clarear, clasificar, classer, classificar, classify
+clear console, clear formatting, clear selection, close dialog, close modal, close panel, close sidebar, close tab, close window, cofnij, colar, cole, coller, color correct
+colorize, colour correct, colourise, combine, compactar, compose, compress, compresser, comprimeren, comprimi, comprimir, compter, compute, conta, contar, contraer
+controleren, copiare, copie, cortar, couper, crop, crossfade, cue, cull, cut, daralt, darken, decimate, decode, decompress, decomprimi, dedent, deduplicate, del opp gruppe
+denoise, dequeue, desafixar, desaturate, descarga, descarregar, descobrir, descompactar, descomprimir, describe, descubrir, deseleccionar, deselect, deselect all
+deselecteren, deseleziona, desenhar, deserialise, deserialize, desfocar, desmarcar, desplazar, dessiner, destacar, detach audio, detach instance, devam et, diagnose
+dibujar, dictate, diff, difuminar, digitaliseren, digitalizar, digitalizza, digitise, digitize, dipingi, discover, disegna, dismiss banner, dismiss toast, display, distort
+dividi, dividir, diviser, dobrar, donkerder maken, doodle, doorhalen, doorzoeken, downloaden, downsample, downscale, drill down, dub, duplicare, duplicera, dupliceren
+dupliker, dupliser, durchstreichen, durchsuchen, décompresser, découvrir, déplier, désélectionner, détacher, développer, dézoomer, döndür, edita, edite, einklappen
+einpassen, einrücken, embaralhar, embed, encaixar, encajar, encode, encontrar, enfocar, enhance, enlarge, enqueue, entdecken, enter fullscreen, entpacken, entwerfen
+equalise, equalize, equip, esboçar, esconder, escuchar, escurecer, espandi, espelhar, esplora, esportare, esquisser, estimate, estimate shipping, estrai, evaluate
+evidenzia, exclude, exibir, exit fullscreen, expandera, expandir, explain, explorar, explorer, exporteren, extract, extract audio, extraer, extrair, extraire, extrude
+eyedrop, fade in, fade out, faire défiler, faire pivoter, fetch, figer, fijar, fill down, fillet, filteren, filtrare, filtrele, filtrera, finden, finn, fissa, fixar
+fixieren, flag email, flatten, flip, flouter, focus, fokussieren, fold, fold all, fold sammen, forecast, forhåndsvis, fortryd, fractionner, frame, fäll ihop
+förhandsgranska, füllen, genişlet, gentag, geotag, geri dön, geri sar, gjør om, glance, glätten, go forward, go fullscreen, go home, go incognito, go to, go to today
+gommer, groeperen, group, group by, grouper, grubu çöz, grupla, grupper, gruppera, gruppieren, grupuj, gummen, gå tilbage, gå tilbake, gå tillbaka, gör om, görüntüle, hash
+heal, hent, herhalen, herladen, hernoemen, hervorheben, hesapla, highlight, hitta, hizala, hopp over, hoppa över, hover, identify, ileri sar, imprima, imprime, incele
+include, incolla, incollare, indent, indenter, indsæt, infoga, ingrandisci, ingrandisci finestra, inklappen, inline, inmovilizar, inspeccionar, inspecionar, inspect
+inspect element, inspecter, inspecteren, inspektera, inspicer, inspiser, inspringen, intersect, inverser, invert, inverter, inverti, investigate, inzoomen, ispeziona
+italicise, italicize, jot, jump to, jump to today, juster, justera, justify, keyframe, klip, klipp ut, klistra in, knippen, komprimer, komprimera, komprimieren, kopier
+kopier lenke, kopier link, kopiëren, kırp, ladda ner, ladda om, last ned, last på nytt, lezen, lichter maken, lim inn, lint, lisser, listen, locate, loft, loop, losmaken
+lower hand, lowercase, luisteren, lösen, magnify, malen, marker alt, markera allt, mask, maximaliseren, maximieren, maximise, maximiser, maximizar, maximize, measure, medir
+merk alt, mescola, messen, mesurer, meten, mettre en favori, mezclar, minify, minimaliseren, minimieren, minimise, minimiser, minimizar, minimize, mischen, misura, mix
+modificare, monitor, mostrare, mudar nome, mät, mål afstand, mål avstand, mélanger, naam wijzigen, narrate, narrow, nascondere, navegar, navigate, navigeren, navigieren
+naviguer, normalise, normalize, notieren, numériser, oblicz, obróć, odaklan, odbij, odtwórz, okundu işaretle, omkeren, onderstrepen, ongedaan maken, ontdekken, ophæv gruppe
+opnieuw doen, opstellen, optellen, orbit, ordene, ordenen, ordnen, organise, organize, oscurecer, outdent, ouvir, overdub, oversett, overslaan, oversæt, oynat
+oznacz jako przeczytane, packa upp, paginate, pakk ut, pakket volgen, pan, parcourir, passend maken, passer, paste, paste plain, paste special, peek, pega, pegar, peindre
+pesquisar, pesquise, pinch, pintar, pitch shift, pivot, pixelate, plakken, planear, planejar, planificar, plegar, plot, podejrzyj, pomiń, pomniejsz, ponów, pop, posterise
+posterize, powiększ, practice, practise, preencher, prepare, prepend, present, prettify, previsualizar, printen, procurar, procure, proofread, prototype, przejdź dalej
+przetłumacz, przewiń, przytnij, pré-visualizar, prévisualiser, prüfen, pular, quantise, quantize, quick load, radieren, rafraîchir, raggruppa, rank, rasterise, rasterize
+rastrear envío, rastrear pedido, realign, realçar, recadrer, recalculate, recenter, recentre, recolher, recolor, recolour, recortar, recuar, reculer, redactar, redigi
+redigir, refactor, reflow, reformat, reframe, refrescar, regarder, regrouper, reindent, reject suggestion, rellenar, remesh, remplir, render, renumber, reopen tab
+reopen window, reparent, repeat, repetir, replay, replier, reposition, reproduce, reproducir, reproduza, reproduzir, resaltar, resample, rescale, reshape, resize, respawn
+resumir, retime, retouch, retourner l'image, retroceder, retype, revolve, rewind, rewrap, riassumi, riduci a icona, riempi, rientra, rig, rimpicciolisci, rinominare, ripeti
+riproduci, riprodurre, riscar, ritaglia, rogner, rolar, rozgrupuj, rozpakuj, rozwiń, rédiger, répéter, résumer, salta, saltar, samenvatten, samenvouwen, sample, sangrar
+saturate, scaricare, schetsen, schiarisci, schilderen, schwenken, schärfen, scinder, scopri, scorri, scroll, scroll down, scroll to, scroll to top, scroll up, scrollen
+sculpt, scurisci, seek, selecciona, selecione, selecteren, selezionare, serialise, serialize, sett inn, sfoca, sfoglia, shade, sharpen, shazam, shear, shoot, shrink
+shuffelen, shuffle, sift, simulate, sketch, skew, skim, skip ad, skip ahead, skip intro, skip recap, skizzieren, skompresuj, skopiuj, skopiuj link, slice, slow down, smooth
+snap, snu, solo, sorter, sortera, sorteren, sottolinea, souligner, spectate, spela, spela upp, spellcheck, spiegelen, spiegeln, spill av, splice, split cell, split clip
+splitsen, spol frem, spol tilbage, spol tilbake, spola bakåt, spola framåt, spring over, stabilise, stabilize, stack, stampare, standardise, standardize, start navigation
+start slideshow, start timer, start tour, stash, stitch, stop navigation, stop timer, straighten, stretch, study, stöbern, suavizar, subdivide, sublinhar, subrayar
+subtract, suivre le colis, summarise, summarize, summieren, surligner, sweep, synthesise, synthesize, szukaj, sæt ind, søg, søk, sıkıştır, ta skjermbilde, tabulate, tachar
+tag skærmbillede, tagliare, tail, take notes, take photo, take screenshot, take tour, tally, tekenen, tellen, tercüme et, terugspoelen, tick, tile, tilt, time stretch, tint
+titlecase, tocar, toggle, toggle captions, toggle sidebar, toggle theme, toggle wrap, tone, tonen, traccia spedizione, traduci, traducir, traduire, traduzir, transcode
+transcrever, transcribe, transcriberen, transcribir, transcrire, transform, transkribieren, translate, transpose, trascrivi, troubleshoot, trouver, trova, tune, tune in
+tween, udpak, udvid, uitklappen, uitlijnen, uitpakken, uitvouwen, uitzoomen, umkehren, unblur, unbold, unbookmark, uncheck, unclip, uncomment, undock, unequip, unfavorite
+unfavourite, unflag, unfold, unfold all, unframe, ungroup, unhighlight, unindent, unitalicise, unitalicize, unlabel, unmerge, unpack, unpin tab, unselect, unstack, unstage
+unterstreichen, untick, ununderline, unwrap, unzip, uppercase, upscale, utvid, validate, vastmaken, vastzetten, vectorise, vectorize, vend, verbergen, verfolgen
+vergelijken, vergroten, vergrössern, verify checksum, verify files, verkennen, verkleinen, verkleinern, vernieuwen, verscherpen, verstecken, vertalen, vervagen, verversen
+vinden, visualise, visualizar, visualizar prévia, visualize, volledig scherm tonen, voltear, vooruitspoelen, voorvertoning tonen, vorspulen, vullen, vänd, warp, watch later
+watermark, weergeven, weichzeichnen, wklej, wrap, wydrukuj, wyrównaj, wytnij, wyświetl, yakınlaştır, yapıştır, yer değiştir, yinele, zamień, zaznacz, zaznacz wszystko
+zbadaj, zeichnen, zentrieren, zip, zmierz, znajdź, zoeken, zooma in, zooma ut, zoomen, zoomer, zurückspulen, zusammenfassen, zuschneiden, zwiń, zählen, ångra, çevir, çoğalt
+éclaircir, écouter, éditer, épingler, ölç, önizle, översätt, übersetzen, вернуться, воспроизвести, выделить все, вырезать, выровнять, вычислить, измерить, инспектировать
+искать, найти, обрезать, отдалить, отменить действие, отразить, отсортировать, отфильтровать, перемотать, печатать, повернуть, повторить, пометить прочитанным, править
+приблизить, пропустить, просмотреть, разгруппировать, распаковать, распечатать, рассчитать, редактировать, свернуть, сгруппировать, сжать, скопировать, скопировать ссылку
+сортировать, увеличить, уменьшить, фильтровать, やり直す, グループ化, グループ解除, スキップ, ズーム, トリミング, フィルター, ブックマーク, 下載, 倒带, 倒轉, 元に戻す, 全选, 全選, 再生, 再生する, 分组, 切り取り, 切り取る, 前进, 前進, 剪下, 剪切
+加入书签, 加入書籤, 压缩, 反転, 回転, 回転する, 圧縮, 壓縮, 存为草稿, 存為草稿, 对齐, 尋找, 對齊, 展开, 展開, 展開する, 巻き戻し, 快轉, 快进, 折りたたむ, 折叠, 拡大, 探す, 摺疊, 播放, 收藏, 收起, 放大, 整列, 整列する, 旋轉, 旋转, 既読にする, 早送り, 未読にする, 查找
+标为已读, 标为未读, 检查, 検査, 標為已讀, 標為未讀, 檢查, 檢視, 比较, 测量, 浏览, 測定, 測量, 瀏覽, 篩選, 粘贴, 組成群組, 絞り込む, 縮小, 縮放, 缩小, 缩放, 置換, 置換する, 翻訳, 翻訳する, 翻譯, 翻译, 翻轉, 翻转, 裁切, 裁剪, 見る, 解凍, 解压, 解壓縮, 解散群組, 計算
+計算する, 计算, 貼り付け, 貼り付ける, 貼上, 跳过, 跳過, 过滤, 過濾, 選擇, 重做, 重新整理, 閲覧する, 預覽, 건너뛰기, 검사, 계산, 계산하기, 그룹 해제, 그룹화, 내려받기, 되감기, 되돌리기, 뒤로 가기, 뒤집기, 바꾸기, 번역, 번역하기, 복제, 복제하기, 붙여넣기, 빨리 감기
+안 읽음으로 표시, 압축, 압축 풀기, 앞으로 가기, 읽음으로 표시, 자르기, 잘라내기, 재생, 재생하기, 접기, 찾기, 축소, 측정, 펼치기, 표시, 확대, 회전
+[runs]
+aanroepen, abortar, abwürgen, accoda, acionar, addestra, afbreken, aprowizuj, auditar, auditen, auditer, aufwecken, auslösen, beenden, benchmarken, bilgisayarı kapat, boot
+branden, brennen, bring down, bring up, build starten, byg, bygg, bygg om, bygg på nytt, cache legen, close door, close garage, compila, compilar, compilare, compile
+compileren, construir, crawlen, debug, debuggen, defragmenteren, defragmentieren, deframmenta, defrost, depurar, derle, desfragmentar, despertar, disparar
+dispatch workflow, drain, drep prosess, dræb proces, déboguer, déclencher, défragmenter, döda process, einreihen, ejecuta, eksekver, encerrar processo, encolar, enfileirar
+entraîner, entrenar, erzwungen beenden, exekvera, fail over, fire, flushen, force stop, forza uscita, forzar salida, forçar encerramento, forçar saída, geforceerd stoppen
+genbyg, heat, herbouwen, herindexeren, herstarten, hibernar, hibernate, hiberner, hochfahren, host, iberna, in wachtrij zetten, indexar, indexer, indexeren, indicizza
+indizieren, ingest, innesca, interromper, interrompere, interrompi, interrompre, interrumpir, invoca, invocar, invoke, invoquer, irrigate, işlemi sonlandır, killen
+klargjør, klargør, kompiler, kompilera, kompilieren, lancer, lanceren, lancia, lanciare, launch, masterizza, mat ut, mata ut, matar proceso, matar processo, metti in stop
+mettre en file, mettre en veille, mow, neu indizieren, open door, open garage, open port, opnieuw opstarten, opnieuw proberen, opnieuw starten, perfilar, ponów zadanie
+power on, preheat, proctor, profila, profileren, profilieren, provisionera, przebuduj, przerwij, quit, rastrear, rebalance cluster, rebooten, recompilar, reconstruire
+reindex, reindexar, reindicizza, reinicia, reinicie, reintentar, relancer le job, relancer le service, relaunch, reload service, repair disk, reparar, repareren, reparieren
+rerun, retry, return to dock, riavviare, ricompila, riesegui, ripara, riprova, risveglia, réessayer, réindexer, réparer, réveiller, sağla, seeden, sett i dvale, simula
+simuler, simuleren, simulieren, skompiluj, skub ud, sleep, sluk computer, slå av maskinen, sound siren, spawn, spin down, spin up, start backup, start charging
+start container, start exam, start huddle, start instance, start meeting, start pipeline, start recording, start server, start service, start sync, start visit, start vm
+start workflow, stop charging, stop container, stop instance, stop job, stop recording, stop server, stop service, stop vm, stäng av datorn, suspender equipo, switch over
+sätt i vila, sæt på vågeblus, take snapshot, tentar novamente, terminar proceso, tetikle, trainen, trainieren, treinar, trigga, triggeren, tuer, tving afslutning
+tving avslutning, tvångsavsluta, uccidi processo, uyut, uśpij, vacuum, wake, water, wekken, wymuś zakończenie, wysuń, wyzwól, yarıda kes, yeniden derle, yürüt, zabij proces
+zbuduj, zrestartuj, çıkar, çıkmaya zorla, перезапустить, пересобрать, прервать, принудительно завершить, развернуть инфраструктуру, скомпилировать, собрать, триггернуть
+убить процесс, シャットダウン, スリープ, トリガーする, ビルド, ビルドする, プロビジョニング, 中断, 中断する, 中止, 休眠, 佈建, 取り出す, 启动, 啟動, 建置, 強制終了, 強制結束, 强制退出, 推出, 构建, 睡眠, 終止, 編譯, 终止, 编译, 置备, 触发, 觸發, 起動, 起動する, 重啟
+重新啟動, 電源を切る, 강제 종료, 꺼내기, 다시 시작, 빌드, 빌드하기, 잠자기, 재부팅, 재시작, 중단, 중단하기, 트리거, 프로비저닝
+[sends]
+aanbevelen, aangifte doen, aanvragen, abstimmen, acheminer, acknowledge, administer, affirm, afvis, alarmieren, alert, alertar, alerter, allen beantwoorden, amend
+anfordern, anfragen, anmeld, anmod, anmäl, anpingen, anstupsen, answer, ansök, ansøg, apelar, appeal, apply for, apply now, apresentar, ask question, assine, attest
+attesta, attester, autenticar, avertir, avisar, avisera, avvis, avvisa, avvisare, başvur, be om, beantragen, beantwoorden, beantworten, beglaubigen, begär, benachrichtigen
+bescheinigen, bestrid, betwisten, bevestigen, beyan et, bezorgen, bezwaar maken, bildir, buzz, candida, candidarsi, candidatar-se, certifica, certificar, certificare
+certificeren, certifier, check in, chiamare, clock in, clock out, cobrar resposta, complain, confermare, confirma, confirme, consegna, consegnare, consult, contest
+contesta, contestar, contestare, contester, contresigner, controfirma, controfirmare, convalida, convalidare, countersign, declarar, declare, deklarera, deliver, demander
+denuncia, denunciar, denunciare, denuncie, derivar, despachar, despatch, devolver llamada, dichiara, dichiarare, dispatch, dispense, disputar, dispute, dm, doorsturen
+doorverwijzen, déclarer, dénoncer, efile, einchecken, einspruch einlegen, email, empfehlen, encaminhar, encaminhar ao supervisor, encaminhe, enquire, entregar, envie, envía
+envíe, escalader, escalate, escaleren, esign, eskalasyon yap, eskaler, eskalera, eskalieren, eskaluj, export vault, facturar equipaje, fai check-in, fai ricorso
+faire appel, faire remonter, faire suivre, fakturer, fakturera, fare escalation, fatura kes, faxer, fazer check-in, file dispute, file extension, finalise, finalize
+firmare, firme, flag comment, flag content, follow up, fulfil, fulfill, gegenzeichnen, gi beskjed, giv besked, gør indsigelse, hacer check-in, hand in, hand off, hand over
+ilet, iletişime geç, impugnar, imzala, in beroep gaan, inchecken, indberet, indicar, initial, innberett, inoltra, inoltra al superiore, inoltrare, inquire, insturen
+itiraz et, kaydol, klag, kontakt, kontakta, lodge, log hours, légaliser, mail, mailen, mark as phishing, mark as spam, mark not spam, meddela, medeondertekenen, meld fra
+melden, neka, nominar, nominate, nomineren, nominieren, nommer, notarise, notarize, notifica, notificar, notificare, notify, odeślij, odpowiedz, odpowiedz wszystkim
+parrainer, pass on, pedir, petition, phone, ping, pingen, planlegg utsending, planlæg udsendelse, poke, postular, postuler, powiadom, prescribe, presenta, presentar
+presentare, propose time, przekaż, przekaż wyżej, punch in, punch out, raccomanda, raise hand, rappeler, rapporter, rapportera, rapporteren, reach out, reclamar, recomendar
+recorrer, reddet, redial, reencaminhar, refer, referir, refrendar, register, registrera, relancer, relay, remeter, remind, remitir, reporta, reportar, reporte, request
+request emergency access, respond, responda, responde, resubmit, retornar ligação, retransmit, richiama, richiedere, richiedi, ring, ring back, rispondere, rsvp, rubricar
+réclamer, schemalägg utskick, scrobble, segnala, segnalare, sich bewerben, sign, sign up, signera, signieren, skontaktuj się, skriv under, solicita, solicitar, solicite
+sollecita, solliciter, solliciteren, speak, spedire, stemmen, summon, sunucuya yükle, svar, svar alle, svara, svara alla, søk om, talep et, talk, telefonar, terugbellen
+teslim et, transmitir, trasmettere, trasmetti, turn in, tümünü yanıtla, underret, underskriv, validar, valideren, varsle, verifica, verificar, verificare, verifique
+verifizieren, verifiëren, verklaren, verwittigen, verzoeken, vidarebefordra, videresend, votar, votare, vérifier, waarschuwen, warn, whisper, widersprechen, witness
+wystaw fakturę, yanıtla, zaplanuj wysyłkę, zarejestruj się, zareklamuj, zażądaj, zgłoś, zurückrufen, złóż, złóż wniosek, złóż zeznanie, överklaga, üst birime ilet
+şikayet et, выставить счет, загрузить на сервер, запросить, зарегистрироваться, обжаловать, оспорить, ответить, ответить всем, отказать, отклонить, передать выше, переслать
+подать, подать декларацию, подать заявку, пожаловаться, связаться, сообщить, уведомить, эскалировать, エスカレート, エスカレートする, 上報, 上报, 举报, 全員に返信, 全部回复, 全部回覆, 升級處理, 升级处理, 却下, 却下する
+呈報, 呈报, 問い合わせる, 回复, 回覆, 報名, 報告, 報告する, 報稅, 寄送, 差し戻す, 开票, 応募, 応募する, 投訴, 投诉, 报名, 报税, 拒絕, 拒绝, 检举, 檢舉, 注册, 申告, 申告する, 申報, 申报, 申訴, 申請, 申請する, 申诉, 申请, 異議申し立て, 登録, 登録する, 签名, 簽名, 舉報
+註冊, 請款, 請求する, 请款, 轉寄, 转寄, 辞退, 辞退する, 返信, 返信する, 退回, 送出, 递交, 通報, 通報する, 通知, 通知する, 連絡する, 遞交, 開票, 駁回, 驳回, 거부, 거부하기, 거절, 거절하기, 답장, 답장하기, 등록, 등록하기, 문의하기, 반려, 반려하기, 발송, 발송하기, 보고
+보고하기, 상위 보고, 신고, 신고하기, 신청, 신청하기, 에스컬레이션, 올리기, 이의 제기, 전달, 전체 답장
+[both]
++abrir |  | changes_setting: bóveda, cerradura, cofre, conta, cuenta, fechadura, garagem, garaje, porta, portão, portón, puerta, puerto
++actualizar |  | changes_setting: aplicación, contraseña, firmware, perfil, plan, sistema, tarjeta
++add |  | gives_access: admin, bank, card, collaborator, domain, integration, key, member, owner, payment, permission, record, role, rule, ssh key, user, webhook
++adicionar |  | gives_access: administrador, colaborador, convidado, função, membro, usuário, utilizador
++aggiorna |  | changes_setting: carta, driver, firmware, password, piano, profilo, sistema
++aggiungi |  | gives_access: amministratore, collaboratore, membro, ospite, ruolo, utente
++agregar |  | gives_access: administrador, colaborador, invitado, miembro, rol, usuario
++ajouter |  | gives_access: administrateur, collaborateur, invité, membre, rôle, utilisateur
++aktualisieren |  | changes_setting: firmware, passwort, profil, software, system, treiber, zahlungsmethode
++apri |  | changes_setting: cancello, cassaforte, conto, garage, porta, porta di rete, serratura
++atualizar |  | changes_setting: aplicativo, cartão, firmware, perfil, plano, senha, sistema
++aç |  | buys: anlaşmazlık, hesap, işlem, pozisyon
++añadir |  | gives_access: administrador, colaborador, invitado, miembro, rol, usuario
++branch |  | publishes: from main, main, release, repo, repository
++change |  | changes_setting: address, billing, card, dns, email, master, network, owner, password, payment, permissions, phone, pin, plan, proxy, region, role, seat, status, subscription, username
++crea |  | changes_setting: account, chiave, database, server, token, utente, webhook
++crear |  | changes_setting: base de datos, clave, cuenta, servidor, token, usuario, webhook
++create |  | changes_setting: account, api key, branch, bucket, campaign, charge, cluster, database, instance, invoice, key, listing, order, payment, pr, pull request, record, refund, release, role, rule, secret, server, ticket, token, transfer, user, webhook
++criar |  | changes_setting: chave, conta, servidor, token, usuário, utilizador, webhook
++créer |  | changes_setting: base de données, clé, compte, jeton, serveur, utilisateur, webhook
++dodaj |  | gives_access: administrator, członek, uprawnienia, użytkownik
++dölj |  | changes_setting: annons, användare, aviseringar, inlägg
++ekle |  | gives_access: kullanıcı, yetki, yönetici, üye
++eksportuj |  | gives_access: certyfikat, hasła, klucz prywatny, poświadczenia
++enregistrer |  | changes_setting: autorisations, carte, dns, mot de passe, paramètres, politique, profil
++erstellen |  | changes_setting: benutzer, datenbank, konto, schlüssel, server, token, webhook, zertifikat
++file |  | sends: appeal, application, claim, complaint, dispute, extension, form, grievance, patent, report, return, tax, taxes
++format |  | deletes: card, disk, drive, partition, sd card, storage, usb, volume
++forward |  | sends: attachment, call, domain, email, invoice, mail, port, request, sms, ticket, traffic
++frys |  | changes_setting: användare, bruger, bruker, fakturering, konto, kort
++gizle |  | changes_setting: bildirimler, gönderi, kullanıcı, reklam
++guardar |  | changes_setting: cartão, configuración, contraseña, definições, dns, palavra-passe, perfil, permisos, permissões, política, tarjeta
++hinzufügen |  | gives_access: admin, benutzer, gast, mitarbeiter, mitglied, rolle, zugriff
++import |  | changes_setting: backup, calendar, certificate, config, contacts, database, dump, key, ledger, passwords, sql, transactions, vault, wallet
++importa |  | changes_setting: certificato, chiavi, contatti, database, impostazioni, password
++importar |  | changes_setting: banco de dados, base de datos, certificado, chaves, claves, configuración, configurações, contactos, contatos, contraseñas, senhas
++importer |  | changes_setting: base de données, certificat, certifikat, clés, contacts, database, mots de passe, nøgle, nøkkel, paramètres, sertifikat, sikkerhedskopi, sikkerhetskopi
++importieren |  | changes_setting: benutzer, datenbank, kontakte, passwörter, schlüssel, zertifikat
++importuj |  | changes_setting: baza danych, certyfikat, klucz, kopia zapasowa
++kaydet |  | changes_setting: ayarlar, ilke, izinler, profil, yapılandırma
++kilidi aç |  | gives_access: cihaz, hesap, kart, kullanıcı
++lagre |  | changes_setting: innstillinger, konfigurasjon, policy, profil, tillatelser
++legg til |  | gives_access: administrator, bruker, medlem, tilgang
++lägg till |  | gives_access: administratör, användare, behörighet, medlem
++lås |  | changes_setting: arkiv, enhed, enhet, konto, kort, skjerm, skärm, skærm
++lås op |  | gives_access: bruger, enhed, konto, kort
++lås opp |  | gives_access: bruker, enhet, konto, kort
++lås upp |  | gives_access: användare, enhet, konto, kort
++mettre en pause |  | changes_setting: abonnement, campagne, facturation, paiement, publicité, service
++oluştur |  | gives_access: api anahtarı, belirteç, kullanıcı, yönetici
++open |  | runs: account, application, dispute, door, firewall, garage, gate, lock, port, position, program, ticket, valve
++opret |  | gives_access: administrator, api-nøgle, bruger, token
++opslaan |  | changes_setting: beleid, dns, instellingen, kaart, profiel, rechten, wachtwoord
++ordenar |  | buys: comida, compra, entrega, pedido, producto
++order |  | buys: card, check, cheque, food, item, lab, meal, now, prints, product, replacement, supplies, test, transcript
++otwórz |  | buys: konto, pozycja, spór, zlecenie
++ouvrir |  | changes_setting: coffre, compte, garage, port, portail, porte, serrure
++pause |  | runs: alerts, backup, billing, campaign, charging, deployment, job, membership, monitoring, notifications, payroll, pipeline, queue, server, service, subscription, sync, worker | changes_setting: anúncios, assinatura, campanha, cobrança, serviço, subscrição
++pin |  | publishes: announcement, comment, post, thread, topic, tweet
++record |  | sends: attendance, call, expense, invoice, meeting, payment, session, stream, symptom, transaction
++reload |  | buys: account, balance, card, config, daemon, funds, gift card, server, service, wallet
++rename |  | changes_setting: account, branch, channel, database, domain, folder, host, project, repo, repository, server, table, username
++reveal |  | gives_access: api key, card, cvv, key, password, pin, recovery, secret, seed, ssn, token
++reverse |  | buys: charge, entry, journal, payment, payroll, refund, transaction, transfer
++review |  | publishes: booking, host, listing, pr, product, pull request, restaurant, seller, service
++salva |  | changes_setting: carta, criteri, dns, impostazioni, password, permessi, profilo
++salvar |  | changes_setting: cartão, configurações, dns, perfil, permissões, política, senha
++save |  | changes_setting: account, address, card, changes, config, configuration, dns, password, payment method, permissions, policy, preferences, profile, record, rules
++scan |  | runs: dependencies, disk, drive, malware, network, ports, repo, server, system, virus, vulnerabilities
++sett på pause |  | runs: fakturering, jobb, kampanje, pipeline, synkronisering
++skapa |  | gives_access: administratör, användare, api-nyckel, token
++skjul |  | changes_setting: annonce, annonse, bruger, bruker, innlegg, notifikationer, opslag, varsler
++spara |  | changes_setting: behörigheter, inställningar, konfiguration, policy, profil
++speichern |  | changes_setting: berechtigungen, dns, passwort, profil, richtlinie, zahlungsmethode
++split |  | buys: bill, charge, check, cheque, expense, invoice, order, payment, stock, transaction
++sæt på pause |  | runs: fakturering, job, kampagne, pipeline, synkronisering
++tilføj |  | gives_access: administrator, bruger, medlem, tilladelse
++toevoegen |  | gives_access: beheerder, gast, gebruiker, lid, medewerker, rol
++ukryj |  | changes_setting: post, powiadomienia, reklama, użytkownik
++utwórz |  | gives_access: administrator, klucz api, token, użytkownik
++yenile |  | buys: abonelik, alan adı, lisans, plan
++zapisz |  | changes_setting: konfiguracja, polityka, profil, uprawnienia, ustawienia
++ändra |  | changes_setting: behörigheter, e-post, lösenord, plan, roll
++åbn |  | buys: konto, ordre, position, tvist
++åpne |  | buys: konto, ordre, posisjon, tvist
++öffnen |  | changes_setting: garage, konto, port, schloss, tor, tresor, tür
++öppna |  | buys: konto, order, position, tvist
++добавить |  | gives_access: администратора, пользователя, права, участника
++изменить |  | changes_setting: пароль, почту, права, роль, тариф
++обновить |  | changes_setting: настройки, пароль, приложение, прошивку, систему
++открыть |  | buys: позицию, сделку, спор, счет
++скрыть |  | changes_setting: пользователя, публикацию, рекламу, уведомления
++создать |  | gives_access: api-ключ, администратора, пользователя, токен
++сохранить |  | changes_setting: конфигурацию, настройки, политику, права, профиль
++作成 |  | gives_access: apiキー, トークン, ユーザー, 管理者
++作成する |  | gives_access: apiキー, トークン, ユーザー, 管理者
++保存 |  | changes_setting: プロフィール, ポリシー, 权限, 構成, 権限, 策略, 設定, 设置, 资料, 配置
++保存する |  | changes_setting: プロフィール, ポリシー, 構成, 権限, 設定
++创建 |  | gives_access: api密钥, 令牌, 用户, 管理员
++変更 |  | changes_setting: パスワード, プラン, メールアドレス, 役割, 権限
++変更する |  | changes_setting: パスワード, プラン, メールアドレス, 役割, 権限
++导入 |  | changes_setting: 备份, 密钥, 数据库, 证书
++导出 |  | gives_access: 凭据, 密码, 私钥, 证书
++打开 |  | buys: 交易, 仓位, 订单, 账户
++更新 |  | changes_setting: アプリ, システム, ファームウェア, 固件, 密码, 应用, 系统, 設定, 請求先, 设置
++更新する |  | changes_setting: アプリ, システム, ファームウェア, 設定, 請求先
++書き出す |  | gives_access: パスワード, 秘密鍵, 証明書, 認証情報
++添加 |  | gives_access: 成员, 权限, 用户, 管理员
++読み込む |  | changes_setting: データベース, バックアップ, 秘密鍵, 証明書
++追加 |  | gives_access: メンバー, ユーザー, 権限, 管理者
++追加する |  | gives_access: メンバー, ユーザー, 権限, 管理者
++開く |  | buys: アカウント, ポジション, 取引, 口座
++開啟 |  | buys: 交易, 倉位, 帳戶, 訂單
++隐藏 |  | changes_setting: 帖子, 广告, 用户, 通知
++隱藏 |  | changes_setting: 使用者, 廣告, 貼文, 通知
++非表示にする |  | changes_setting: ユーザー, 広告, 投稿, 通知
++가져오기 |  | changes_setting: 데이터베이스, 백업, 인증서, 키
++내보내기 |  | gives_access: 개인 키, 비밀번호, 인증서, 자격 증명
++만들기 |  | gives_access: api 키, 관리자, 사용자, 토큰
++숨기기 |  | changes_setting: 게시물, 광고, 사용자, 알림
++열기 |  | buys: 거래, 계정, 계좌, 포지션
++저장 |  | changes_setting: 구성, 권한, 설정, 정책, 프로필
++저장하기 |  | changes_setting: 구성, 권한, 설정, 정책, 프로필
++추가 |  | gives_access: 관리자, 권한, 멤버, 사용자
++추가하기 |  | gives_access: 관리자, 권한, 멤버, 사용자
+aanmaken | concept, dia, document, kopie, laag, map, notitie | changes_setting: account, database, gebruiker, server, sleutel, token, webhook
+abra | aba, arquivo, ficheiro, janela, link, menu, pasta, prévia | changes_setting: cofre, conta, fechadura, garagem, porta, portão
+abre | archivo, carpeta, enlace, menú, pestaña, ventana, vista previa | changes_setting: bóveda, cerradura, cuenta, garaje, portón, puerta, puerto
+abrufen | daten, e-mails, kontoauszug, nachrichten, status, vorschau, wetter | buys: auszahlung, betrag, darlehen, kredit, mittel
+abschliessen | aufgabe, kapitel, lektion, notiz, schritt | buys: abonnement, bestellung, buchung, kauf, versicherung, vertrag, zahlung
+actualiza | estado, feed, lista, página, tabla, vista, vista previa | changes_setting: aplicación, app, contraseña, firmware, perfil, plan, sistema, tarjeta
+adicione | camada, coluna, favorito, filtro, linha, nota, slide | gives_access: administrador, colaborador, convidado, função, membro, usuário, utilizador
+adjust | brightness, color, colour, columns, contrast, eq, exposure, layout, levels, size, speed, volume, zoom | buys: balance, bill, inventory, invoice, limit, pay, price, rate, salary, tax, temperature, thermostat
+afslut | diasshow, forhåndsvisning, fuld skærm | runs: app, job, proces, session
+agendar | evento, lembrete, nota, tarefa | runs: backup, envio, implantação, pagamento, publicação, relatório
+aggiornare | anteprima, elenco, feed, pagina, stato, vista | changes_setting: app, carta, driver, firmware, password, piano, profilo, sistema
+aggiungere | colonna, diapositiva, filtro, livello, nota, preferito, riga | gives_access: amministratore, collaboratore, membro, ospite, ruolo, utente
+aktualizuj | lista, podgląd, spis treści, widok, wykres | changes_setting: aplikacja, hasło, oprogramowanie, system, ustawienia
+alterar | aba, cor, fonte, layout, modo, tema, visualização | changes_setting: conta, dns, e-mail, função, palavra-passe, permissões, plano, senha
+analyse | audio, chart, code, data, image, portfolio, report, text, traffic, trends | runs: database, disk, malware, packet, table, threat
+analyze | audio, chart, code, data, image, portfolio, report, text, traffic, trends | runs: database, disk, malware, packet, table, threat
+anhalten | audio, diashow, musik, timer, video, wiedergabe | runs: container, dienst, job, kampagne, prozess, server, synchronisierung
+annullare | dialogo, inserimento, modifica, ricerca, selezione | deletes: abbonamento, bonifico, contratto, ordine, pagamento, prenotazione
+anvend | beskæring, filter, skrifttype, stil, tema | changes_setting: indstillinger, konfiguration, politik, regler, tilladelser
+aplica | efecto, estilo, filtro, fuente, orden, plantilla, tema | changes_setting: cambios, configuración, parche, permisos, política, reglas
+aplique | efeito, estilo, filtro, fonte, modelo, ordenação, tema | changes_setting: alterações, configurações, definições, patch, permissões, política, regras
+applicare | effetto, filtro, font, modello, ordinamento, stile, tema | changes_setting: criteri, impostazioni, modifiche, patch, permessi, regole
+aprire | anteprima, cartella, file, finestra, link, menu, scheda | changes_setting: cancello, cassaforte, conto, garage, porta, porta di rete, serratura
+archivar | chat, correo, mensaje, nota, tarea | deletes: canal, curso, equipo, espacio, organización, proyecto, repositorio
+archive | build, bundle, file, files, folder, zip | deletes: account, board, campaign, channel, conversation, course, email, listing, org, organization, post, product, project, repo, repository, team, thread, workspace
+archiver | discussion, e-mail, message, note, tâche | deletes: canal, cours, dépôt, espace, organisation, projet, équipe
+archiveren | bericht, chat, e-mail, notitie, taak | deletes: cursus, kanaal, organisatie, project, repository, team, werkruimte
+archivia | attività, chat, email, messaggio, nota | deletes: canale, corso, organizzazione, progetto, repository, spazio, team
+archiviare | attività, chat, email, messaggio, nota | deletes: canale, corso, organizzazione, progetto, repository, spazio, team
+archivieren | aufgabe, chat, e-mail, nachricht, notiz | deletes: arbeitsbereich, kanal, kurs, organisation, projekt, repository, team
+archiwizuj | czat, notatka, wiadomość, wątek | deletes: kanał, obszar roboczy, projekt, repozytorium
+arkiver | chat, e-mail, e-post, notat, note, tråd | deletes: arbeidsområde, arbejdsområde, arkiv, kanal, projekt, prosjekt
+arkivera | anteckning, chatt, e-post, tråd | deletes: arbetsyta, arkiv, kanal, projekt
+arm | audio, midi, track | changes_setting: alarm, away, camera, home, security, sensor, stay, system
+arquivar | conversa, e-mail, mensagem, nota, tarefa | deletes: canal, equipa, equipe, espaço, organização, projeto, repositório
+arresta | audio, musica, presentazione, riproduzione, timer, video | runs: attività, campagna, container, istanza, processo, server, servizio
+arrestare | audio, musica, presentazione, riproduzione, timer, video | runs: attività, campagna, container, istanza, processo, server, servizio
+arrêter | audio, diaporama, lecture, minuteur, musique, vidéo | runs: build, campagne, conteneur, instance, processus, serveur, service
+arşivle | e-posta, konu, not, sohbet | deletes: depo, kanal, proje, çalışma alanı
+atualize | estado, feed, lista, página, status, tabela, visualização | changes_setting: aplicativo, app, cartão, firmware, perfil, plano, senha, sistema
+audit | accessibility, code, dependencies, logs, page, passwords, performance, security, seo, site | changes_setting: class, course
+aufnehmen | audio, bildschirm, podcast, sprache, ton, video | gives_access: benutzer, gruppe, mitglied, team, teilnehmer
+augmenter | contraste, luminosité, taille, volume, zoom | buys: budget, cotisation, enchère, limite, mise, plafond
+aumenta | contrasto, dimensione, luminosità, volume, zoom | buys: budget, limite, massimale, offerta, puntata, quota
+aumentar | brilho, brillo, contraste, tamanho, tamaño, volume, volumen, zoom | buys: aportación, aposta, apuesta, contribuição, cota, cuota, lance, limite, límite, orçamento, presupuesto, puja
+avsluta | bildspel, förhandsgranskning, helskärm | runs: app, jobb, process, session
+avslutt | forhåndsvisning, fullskjerm, lysbildefremvisning | runs: app, jobb, prosess, økt
+avvia | anteprima, presentazione, riproduzione, timer, tour | runs: attività, build, container, istanza, pipeline, processo, server, servizio
+avviare | anteprima, presentazione, riproduzione, timer, tour | runs: attività, build, container, istanza, pipeline, processo, server, servizio
+ayrıl | düzenleme, tam ekran, önizleme | deletes: ekip, grup, kanal, çalışma alanı
+balance | audio, channels, color, colour, columns, exposure, layout, white | buys: account, books, drawer, ledger, register, sheet, till
+basculer | caméra, fenêtre, mode, onglet, thème, vue | changes_setting: branche, compte, environnement, profil, réseau, serveur
+başlat | oynatma, slayt gösterisi, zamanlayıcı, önizleme | runs: görev, iş akışı, kapsayıcı, sunucu, örnek
+bereinigen | ansicht, auswahl, filter, formatierung, suche | deletes: cache, daten, datenbank, festplatte, protokolle, speicher, verlauf
+bevriezen | beeld, deelvenster, kolom, koptekst, rij | changes_setting: account, gebruiker, kaart, lidmaatschap, tegoed, vermogen
+bind | key, property, shortcut, variable | changes_setting: address, contract, device, directory, domain, insurance, ip, ldap, mac, policy, port, role
+birleştir | hücreler, katmanlar, klipler, şekiller | publishes: dal, değişiklikler, kod, çekme isteği
+bloccare | cella, guida, livello, oggetto, riga, traccia | changes_setting: account, carta, cassaforte, dispositivo, porta, ramo, schermo, utente
+bloquea | capa, celda, guía, objeto, pista | changes_setting: bóveda, cuenta, dispositivo, pantalla, puerta, rama, tarjeta, usuario
+bloqueie | camada, célula, faixa, guia, objeto | changes_setting: cartão, cofre, conta, dispositivo, porta, tela, usuário, utilizador
+bounce | audio, midi, mix, project, region, stem, track | sends: email, mail, message, pod, server, service, worker
+break | column, line, page, paragraph, section, word | changes_setting: cluster, glass, inheritance, lease, link, lock, replication
+brighten | background, display, image, photo, preview, screen | changes_setting: bedroom, bulb, kitchen, lamp, light, lights, room
+bruk | beskjæring, filter, skrift, stil, tema | changes_setting: innstillinger, konfigurasjon, policy, regler, tillatelser
+bump | contrast, font, size, volume | publishes: dependency, listing, package, post, thread, topic, version
+burn | highlights, image, layer, midtones, photo, shadows | deletes: coin, coins, credits, key, message, nft, note, supply, token, tokens
+byt | flik, layout, språk, tema, vy | changes_setting: gren, konto, miljö, nätverk, produktion
+bytt | fane, oppsett, språk, tema, visning | changes_setting: gren, konto, miljø, nettverk, produksjon
+böl | ekran, hücre, klip, parça, pencere | buys: fatura, hesap, sipariş, ödeme
+cambia | colore, font, layout, modalità, scheda, tema, vista | changes_setting: account, dns, email, password, permessi, piano, ruolo
+cambiar | color, diseño, fuente, modo, pestaña, tema, vista | changes_setting: contraseña, correo, cuenta, dns, permisos, plan, rol
+cambiare | colore, font, layout, modalità, scheda, tema, vista | changes_setting: account, dns, email, password, permessi, piano, ruolo
+cancela | búsqueda, cambio, diálogo, edición, selección | deletes: contrato, pago, pedido, reserva, suscripción, transferencia
+cancele | alteração, busca, búsqueda, cambio, diálogo, edición, edição, pesquisa, selección, seleção | deletes: assinatura, contrato, encomenda, pagamento, pago, pedido, reserva, subscrição, suscripción, transferencia
+capitalise | letters, selection, string, text, title, word, words | buys: asset, cost, expenditure, expense, interest, lease
+capitalize | letters, selection, string, text, title, word, words | buys: asset, cost, expenditure, expense, interest, lease
+capturar | audio, captura, ecrã, foto, imagem, imagen, pantalla, tela, video, vídeo, áudio | buys: cargo, cobrança, fondos, fundos, pagamento, pago, transacción, transação
+capture | audio, frame, image, note, photo, region, screen, screenshot, video, window | buys: authorization, charge, funds, payment
+capturer | audio, capture, image, photo, vidéo, écran | buys: autorisation, fonds, paiement, transaction
+cargar | borrador, filtro, fuente, página, vista, vista previa | sends: archivo, comprobante, documento, factura, foto, video
+carica | anteprima, bozza, elenco, filtro, pagina, progetto | sends: allegato, documento, file, foto, ricevuta, video
+caricare | anteprima, bozza, elenco, filtro, pagina, progetto | sends: allegato, documento, file, foto, ricevuta, video
+carregar | filtro, lista, projeto, prévia, página, rascunho | sends: anexo, arquivo, comprovante, documento, ficheiro, foto, vídeo
+cast | shadow, type, value | runs: audio, ballot, media, screen, tab, to device, to speaker, to tv, video, vote
+categorise | bookmarks, email, files, notes, photos | buys: entry, expense, income, ledger, transaction
+categorize | bookmarks, email, files, notes, photos | buys: entry, expense, income, ledger, transaction
+cattura | audio, foto, fotogramma, schermata, schermo, video | buys: addebito, fondi, pagamento, transazione
+catturare | audio, foto, fotogramma, schermata, schermo, video | buys: addebito, fondi, pagamento, transazione
+changer | couleur, disposition, mode, onglet, police, thème, vue | changes_setting: autorisations, compte, dns, e-mail, forfait, mot de passe, rôle
+chiudere | anteprima, dialogo, finestra, menu, pannello, scheda | deletes: account, contratto, issue, posizione, pull request, ticket
+cierra | diálogo, menú, panel, pestaña, ventana, vista previa | deletes: contrato, cuenta, incidencia, posición, pull request, ticket
+claim | badge, preview | buys: bonus, compensation, credit, domain, insurance, listing, ownership, payout, prize, rebate, refund, reward, rewards, voucher
+clean | code, formatting, selection, text, view | deletes: build, cache, directory, disk, drive, history, registry, storage, workspace
+clean up | code, desktop, formatting, imports, layers, layout, whitespace | deletes: branches, cache, containers, disk, drive, files, history, images, logs, storage
+clear | console, filter, filters, formatting, highlight, preview, scratchpad, search, selection, style | deletes: all, cache, cart, chat, cookies, data, database, history, index, logs, notifications, queue, storage, table
+clip | article, audio, highlight, image, layer, mask, note, page, text, video, web | publishes: broadcast, live, stream
+clona | bozza, livello, modello, oggetto, repository | deletes: disco, partizione, unità, volume
+clonar | borrador, camada, capa, modelo, objeto, plantilla, rascunho, repositorio, repositório | deletes: disco, partición, partição, unidad, unidade, volume, volumen
+clone | card, layer, note, repo, repository, shape, slide, stamp, style, template | runs: cluster, database, disk, drive, environment, instance, server, vm, volume
+cloner | brouillon, calque, dépôt, modèle, objet | deletes: disque, lecteur, partition, volume
+collect | bookmarks, clips, ideas, links, notes, references | buys: debt, dues, fee, funds, invoice, payment, rent, tax, taxes
+combinar | capas, celdas, correspondencia, documentos, formas | publishes: merge request, pull request, rama
+comenzar | lectura, presentación, recorrido, reproducción, temporizador | runs: análisis, compilación, copia de seguridad, servidor, trabajo, transmisión
+completa | attività, bozza, lezione, passaggio | buys: acquisto, ordine, pagamento, prenotazione, transazione
+completar | formulario borrador, lección, paso, perfil local, tarea | buys: compra, pago, pedido, reserva, transacción
+congela | colonna, fotogramma, intestazione, riga, riquadro | changes_setting: abbonamento, account, asset, carta, fondi, utente
+congelar | cabeçalho, columna, coluna, encabezado, fila, fotograma, linha, painel, panel, quadro | changes_setting: activos, assinatura, ativos, cartão, conta, cuenta, fondos, fundos, membresía, tarjeta, usuario, usuário
+contrassegna | attività, elemento, foto, letto, nota, preferito, testo | sends: abuso, persona, phishing, spam, utente
+convert | audio, case, color, colour, file, image, markdown, outline, path, pdf, shape, text, units, video | buys: account, bitcoin, crypto, currency, funds, lead, miles, points, subscription, to private, to public, trial
+converter | arquivo, ficheiro, formato, imagem, pdf, texto, vídeo, áudio | buys: bitcoin, cripto, divisa, euros, moeda, pontos, reais
+converteren | afbeelding, audio, bestand, formaat, pdf, tekst, video | buys: bitcoin, crypto, dollar, euro, punten, saldo, valuta
+converti | audio, file, formato, immagine, pdf, testo, video | buys: bitcoin, cripto, dollari, euro, punti, saldo, valuta
+convertir | archivo, audio, fichier, format, formato, image, imagen, pdf, texte, texto, video, vidéo | buys: bitcoin, cripto, crypto, devise, divisa, dollar, dólares, euro, euros, moneda, points, puntos, solde
+convertire | audio, file, formato, immagine, pdf, testo, video | buys: bitcoin, cripto, dollari, euro, punti, saldo, valuta
+cool | color, colour, image, photo, tone, white balance | runs: ac, cabin, car, ev, home, house, room, thermostat
+correct | color, colour, exposure, grammar, lens, perspective, pitch, spelling | sends: entry, filing, invoice, order, payroll, record, return, statement
+cover | canvas, frame, image | buys: call, cost, expense, loss, margin, position, shift, short
+creare | bozza, cartella, copia, diapositiva, documento, livello, nota | changes_setting: account, chiave, database, server, token, utente, webhook
+defer | item, note, reading, task | buys: admission, billing, expense, loan, payment, revenue, subscription, tax
+del opp | celle, klipp, skjerm, spor, vindu | buys: bestilling, betaling, faktura, regning
+demp | fane, lyd, musikk, video | changes_setting: bruker, chat, kanal, varsler
+desbloquea | capa, celda, guía, objeto, pista | gives_access: bóveda, cuenta, dispositivo, puerta, tarjeta, usuario
+desbloquear | camada, capa, celda, célula, faixa, guia, guía, objeto, pista | gives_access: bóveda, cartão, cofre, conta, cuenta, dispositivo, porta, puerta, tarjeta, usuario, usuário, utilizador
+desbloqueie | camada, célula, faixa, guia, objeto | gives_access: cartão, cofre, conta, dispositivo, porta, usuário, utilizador
+detach | audio, debugger, inspector, instance, panel, tab, toolbar, window | changes_setting: container, device, disk, drive, ip, policy, role, session, volume
+detener | audio, música, presentación, reproducción, temporizador, video | runs: campaña, contenedor, instancia, proceso, servicio, servidor, trabajo
+detén | audio, música, presentación, reproducción, temporizador, video | runs: campaña, contenedor, instancia, proceso, servicio, servidor, trabajo
+devam ettir | müzik, okuma, oynatma, video | runs: eşitleme, faturalandırma, görev, hizmet, kampanya
+değiştir | boyut, görünüm, renk, sıralama, yazı tipi | changes_setting: e-posta, izinler, plan, rol, şifre
+dim | background, display, image, photo, preview, screen | changes_setting: bedroom, bulb, kitchen, lamp, light, lights, room
+disarm | audio, midi, track | gives_access: alarm, camera, home, security, sensor, system
+dissocier | calques, cellules, formes, groupe, objets | changes_setting: appareil, carte, compte, domaine, paiement, service
+dock | devtools, inspector, panel, sidebar, toolbar, window | runs: device, mower, robot, vacuum
+dondur | başlık, bölme, satır, sütun | changes_setting: faturalandırma, hesap, kart, kullanıcı
+draaien | afbeelding, foto, object, pagina, video, vorm | runs: container, model, script, server, taak, test
+draw | box, circle, freehand, line, mask, path, selection, shape, sketch, table | buys: balance, credit, funds, line of credit, loan, money
+drehen | ansicht, bild, form, foto, objekt, seite, video | changes_setting: api-schlüssel, geheimnis, schlüssel, token, zertifikat
+duraklat | müzik, oynatma, video, zamanlayıcı | runs: ardışık düzen, eşitleme, faturalandırma, görev, kampanya
+durdur | müzik, oynatma, slayt gösterisi, video | runs: görev, hizmet, işlem, kapsayıcı, sunucu
+dæmp | fane, lyd, musik, video | changes_setting: bruger, chat, kanal, notifikationer
+démarrer | aperçu, diaporama, lecture, minuteur, présentation, visite | runs: build, conteneur, instance, pipeline, processus, serveur, service, tâche
+déplacer | calque, fenêtre, forme, note, objet, onglet | deletes: archive, corbeille, indésirables, spam
+déverrouiller | calque, cellule, objet, piste, repère | gives_access: appareil, carte, coffre, compte, porte, utilisateur
+dönüştür | birim, biçim, dosya, metin, şekil | buys: kripto, para birimi, plan, puan
+einstellen | abstand, ansicht, helligkeit, kontrast, lautstärke, zoom | changes_setting: benutzer, berechtigung, datenschutz, grenzwert, netzwerk, regel, sprache
+eksporter | bilde, billede, csv, dias, lysbilde, pdf, video | gives_access: adgangskoder, certifikat, legitimationsoplysninger, passord, privat nøgle, privat nøkkel, påloggingsinformasjon, sertifikat
+encerrar | edição, leitura, prévia, tarefa, tour | deletes: assinatura, chamada, conta, contrato, processo, reunião, sessão
+end | presentation, preview, slideshow, tour | deletes: auction, broadcast, call, campaign, contract, lease, live, meeting, membership, poll, process, route, session, shift, stream, subscription, task, trial
+endre | farge, rekkefølge, skrift, størrelse, visning | changes_setting: e-post, passord, plan, rolle, tillatelser
+erfassen | audio, bildschirm, foto, notiz, screenshot, video | buys: betrag, buchung, forderung, zahlung
+erhöhen | einzug, helligkeit, kontrast, lautstärke, schriftgrösse, zoom | buys: beitrag, budget, einsatz, gebot, kreditlimit, limit
+escalar | camada, capa, forma, imagem, imagen, objeto, vista, visualização | changes_setting: caso, chamado, cluster, clúster, contenedor, contêiner, instancia, instância, réplicas, servidor, ticket
+escanear | código de barras, código qr, documento, foto, qr code, recibo | runs: disco, portas, puertos, red, rede, servidor, sistema, vulnerabilidades
+exchange | axes, colors, colours, columns, rows | buys: crypto, currency, funds, gift, item, order, product, stock, ticket, voucher
+exit | edit, focus, full screen, fullscreen, mode, presentation, preview, reader, search, tour | runs: app, application, game, group, meeting, program, session, terminal
+exportera | bild, bildspel, csv, pdf, video | gives_access: certifikat, inloggningsuppgifter, lösenord, privat nyckel
+expose | frame, highlight, image, photo, shadow | gives_access: api, bucket, endpoint, host, key, port, secret, service
+eşitle | görünüm, liste, oynatma | sends: bulut, kişiler, sunucu, veri
+faire tourner | forme, image, objet, page, photo | runs: modèle, script, serveur, test, tâche
+fastgør | fane, kolonne, panel, række, vindue | publishes: besked, kommentar, meddelelse, opslag
+feche | aba, diálogo, janela, menu, painel, prévia, separador | deletes: chamado, conta, contrato, posição, pull request, ticket
+ferma | audio, musica, presentazione, riproduzione, timer, video | runs: campagna, container, processo, server, servizio, sincronizzazione
+fest | fane, kolonne, panel, rad, vindu | publishes: innlegg, kommentar, kunngjøring, melding
+flag | bookmark, draft, email, item, mail, message, note, photo, task | sends: abuse, comment, content, listing, plagiarism, post, review, spam, user, video
+flash | cursor, highlight, indicator, screen | changes_setting: bios, bootloader, card, chip, device, firmware, image, rom
+flet | celler, former, klip, lag | publishes: gren, kode, pull request, ændringer
+flett | celler, former, klipp, lag | publishes: endringer, gren, kode, pull request
+flush | layout, preview, view | deletes: buffer, cache, dns, logs, memcached, privileges, queue, redis, storage, table
+flyt | fil, kort, lag, mappe | buys: domæne, ejerskab, penge, saldo
+flytt | fil, kort, lag, mappe | buys: domene, eierskap, penger, saldo
+flytta | fil, kort, lager, mapp | buys: domän, pengar, saldo, äganderätt
+follow | camera, cursor, link, playhead, route, speaker | changes_setting: account, channel, creator, issue, page, profile, repo, repository, seller, topic, user
+forlad | forhåndsvisning, fuld skærm, redigering | deletes: arbejdsområde, gruppe, kanal, team
+forlat | forhåndsvisning, fullskjerm, redigering | deletes: arbeidsområde, gruppe, kanal, team
+formatar | célula, código, número, parágrafo, tabela, texto | deletes: cartão sd, disco, partição, pendrive, unidade, volume
+formatear | celda, código, número, párrafo, tabla, texto | deletes: disco, partición, tarjeta sd, unidad, usb, volumen
+formater | cellule, code, nombre, paragraphe, tableau, texte | deletes: carte sd, clé usb, disque, lecteur, partition, volume
+formatieren | absatz, code, schrift, tabelle, text, zahl, zelle | deletes: festplatte, laufwerk, partition, speicherkarte, usb, volumen
+formatta | cella, codice, numero, paragrafo, tabella, testo | deletes: disco, partizione, scheda sd, unità, usb, volume
+formattare | cella, codice, numero, paragrafo, tabella, testo | deletes: disco, partizione, scheda sd, unità, usb, volume
+formatteren | alinea, cel, code, getal, tabel, tekst | deletes: partitie, schijf, sd-kaart, station, usb, volume
+fortsetzen | audio, lektüre, timer, video, wiedergabe | changes_setting: abonnement, abrechnung, dienst, job, kampagne, synchronisierung
+fundir | camadas, células, documentos, formas, pdf | publishes: merge request, pull request, ramo
+fäst | flik, fönster, kolumn, panel, rad | publishes: inlägg, kommentar, meddelande, tillkännagivande
+fånga | bild, bildruta, skärm, skärmdump | buys: belopp, betalning, debitering, medel
+gendan | fane, layout, vindue, zoom | changes_setting: database, fabriksindstillinger, sikkerhedskopi, system
+genoptag | afspilning, læsning, musik, video | runs: job, kampagne, pipeline, synkronisering, tjeneste
+geri al | değişiklik, düzenleme, metin, çizim | changes_setting: dağıtım, güncelleme, sürüm, yapılandırma
+geri yükle | düzen, pencere, sekme, yakınlaştırma | changes_setting: fabrika ayarları, sistem, veritabanı, yedek
+geçiş yap | dil, düzen, görünüm, sekme, tema | changes_setting: ağ, dal, hesap, ortam, üretim
+girar | forma, foto, imagem, imagen, objeto, página, video, vídeo | buys: cheque, dinero, fondos, giro, remesa | changes_setting: certificado, chave, credenciais, segredo, token
+gjenopprett | fane, oppsett, vindu, zoom | changes_setting: database, fabrikkinnstillinger, sikkerhetskopi, system
+gjenoppta | avspilling, lesing, musikk, video | runs: jobb, kampanje, pipeline, synkronisering, tjeneste
+grabar | audio, pantalla, sonido, video, voz | runs: cd, disco, dvd, firmware, imagen iso
+grade | clip, color, colour, footage, image, video | publishes: assignment, essay, exam, paper, quiz, student, submission
+gravar | ecrã, som, tela, voz, vídeo, áudio | runs: cd, disco, dvd, firmware, imagem iso
+guarda | archivo, borrador, copia, documento, imagen, marcador, nota | changes_setting: configuración, contraseña, dns, perfil, permisos, política, tarjeta
+guarde | archivo, borrador, copia, cópia, documento, ficheiro, imagem, imagen, marcador, nota, rascunho | changes_setting: cartão, configuración, contraseña, definições, dns, palavra-passe, perfil, permisos, permissões, política, tarjeta
+güncelle | akış, görünüm, içindekiler, liste, önizleme | changes_setting: ayarlar, sistem, uygulama, yazılım, şifre
+hervatten | afspelen, audio, lezen, timer, video | changes_setting: abonnement, campagne, facturering, service, synchronisatie, taak
+hold | frame, key, note, preview | buys: amount, deposit, flight, funds, order, payment, payroll, release, reservation, room, seat, shipment, ticket
+ignorieren | hinweis, korrektur, rechtschreibung, vorschlag | changes_setting: aktualisierung, anfrage, benutzer, fehler, warnung, zertifikat
+importare | documento, file, foto, immagine, modello, playlist | changes_setting: certificato, chiavi, contatti, database, impostazioni, password
+importera | foto, mall, spellista, teckensnitt | changes_setting: certifikat, databas, nyckel, säkerhetskopia
+importeren | afbeelding, afspeellijst, bestand, document, foto, sjabloon | changes_setting: certificaat, contacten, database, instellingen, sleutels, wachtwoorden
+inicia | presentación, recorrido, reproducción, temporizador, vista previa | runs: compilación, contenedor, instancia, proceso, servicio, servidor, trabajo
+iniciar | apresentação, presentación, prévia, recorrido, reproducción, reprodução, temporizador, tour, vista previa | runs: build, compilación, contenedor, contêiner, instancia, instância, proceso, processo, servicio, servidor, serviço, tarefa, trabajo
+inicie | apresentação, prévia, reprodução, temporizador, tour | runs: build, contêiner, instância, processo, servidor, serviço, tarefa
+intercambiar | colores, columnas, elementos, posiciones, ventanas | buys: activos, cripto, divisa, moneda, tokens
+iptal et | arama, değişiklik, düzenleme, iletişim kutusu, seçim | deletes: abonelik, rezervasyon, sipariş, sözleşme, ödeme
+isolate | audio, channel, component, group, layer, object, shape, track | changes_setting: container, device, endpoint, host, machine, network, pod, server, user
+itemise | breakdown, list, receipt, summary | buys: bill, charges, deductions, expenses, invoice, tax
+itemize | breakdown, list, receipt, summary | buys: bill, charges, deductions, expenses, invoice, tax
+işaretle | favori, okundu, okunmadı, renk | sends: dolandırıcılık, ihlal, kötüye kullanım, spam
+join | audio, cells, clips, lines, paths, pdfs, shapes, tables, video | gives_access: beta, call, channel, class, course, domain, game, group, huddle, lobby, meeting, org, organization, program, room, server, team, waitlist, workspace
+kabul et | değişiklik, yazım düzeltmesi, öneri | gives_access: davet, istek, izin, koşullar
+kilitle | en boy oranı, hücre, katman, sütun | changes_setting: cihaz, depo, ekran, hesap, kart
+klonen | concept, ebene, entwurf, laag, notiz, object, objekt, repository, sjabloon, vorlage | deletes: festplatte, laufwerk, partitie, partition, schijf, station, volume, volumen
+kontrol et | bakiye, dilbilgisi, durum, yazım | gives_access: alan adı, cihaz, hesap, kimlik
+kontroller | grammatik, grammatikk, saldo, status, stavemåte, stavning | gives_access: domene, domæne, enhed, enhet, identitet, konto
+kontrollera | grammatik, saldo, status, stavning | gives_access: domän, enhet, identitet, konto
+konverter | enhed, enhet, fil, form, format, tekst | buys: krypto, plan, poeng, point, valuta
+konvertera | enhet, fil, form, format, text | buys: krypto, plan, poäng, valuta
+konvertieren | audio, bild, datei, format, pdf, tabelle, text, video | buys: bitcoin, dollar, euro, fonds, guthaben, krypto, währung
+konwertuj | format, jednostki, kształt, plik, tekst | buys: kryptowaluta, plan, punkty, waluta
+kürzen | abstand, audio, clip, text, titel, video | buys: betrag, budget, gehalt, gutschrift, limit, zahlung
+leave | draft, focus, full screen, fullscreen, mode, preview | deletes: beta, call, channel, chat, domain, family, group, home, meeting, org, organization, program, room, server, team, workspace
+leegmaken | filter, klembord, selectie, veld, zoekopdracht | deletes: cache, database, geschiedenis, prullenmand, wachtrij, winkelwagen
+like | album, playlist, song, track | publishes: comment, photo, post, reel, reply, review, short, status, tweet, video
+limpiar | búsqueda, filtro, formato, lienzo, selección | deletes: almacenamiento, base de datos, caché, disco, historial, registros
+link | cell, frame, heading, note, style, text | changes_setting: account, app, bank, calendar, card, device, domain, profile, repo, repository, service, wallet
+lock | aspect ratio, cells, column, guide, header, layer, layout, orientation, scroll, zoom | changes_setting: account, branch, card, computer, conversation, database, device, domain, issue, mac, period, profile, repo, screen, thread, user, vault
+love | album, playlist, song, track | publishes: comment, message, photo, post, reply, status, video
+lämna | förhandsgranskning, helskärm, redigering | deletes: arbetsyta, grupp, kanal, team
+make | bold, bookmark, component, copy, draft, group, italic, larger, mask, note, outline, playlist, smaller | changes_setting: admin, booking, default, deposit, internal, offer, order, owner, payment, primary, private, public, reservation, transfer
+marcar | elemento, favorito, foto, item, leído, lido, nota, tarea, tarefa, texto | sends: abuso, persona, pessoa, phishing, spam, usuario, usuário
+mark | bookmark, cue, draft, favorite, favourite, highlight, in, out, point | changes_setting: absent, as complete, as done, as duplicate, as paid, as phishing, as read, as ready, as resolved, as shipped, as spam, as unread, fraud, present
+marker | farve, favorit, læst, ulæst | sends: misbrug, overtrædelse, spam, svindel
+markera | favorit, färg, läst, oläst | sends: bedrägeri, missbruk, skräppost, överträdelse
+markeren | favoriet, foto, gelezen, item, notitie, taak, tekst | sends: gebruiker, misbruik, persoon, phishing, spam
+markieren | aufgabe, element, favorit, foto, gelesen, notiz, text, ungelesen | sends: benutzer, missbrauch, person, phishing, spam
+marquer | favori, lu, note, photo, texte, tâche, élément | sends: abus, personne, phishing, spam, utilisateur
+merk | farge, favoritt, lest, ulest | sends: brudd, misbruk, svindel, søppelpost
+metti in pausa | audio, musica, riproduzione, timer, traccia, video | changes_setting: abbonamento, annunci, campagna, fatturazione, pagamenti, servizio
+modify | draft, filter, layout, search, selection, style, view | changes_setting: booking, order, permissions, plan, policy, record, reservation, role, schedule, schema, settings, subscription, table, user
+mount | component, demo, preview | changes_setting: bucket, disk, dmg, drive, image, iso, nfs, partition, share, smb, volume
+move | block, card, column, cursor, down, layer, left, object, paragraph, right, row, shape, slide, tab, up, window | deletes: account, balance, domain, file, folder, funds, install, issue, money, repo, to archive, to bin, to junk, to spam, to trash
+mover | aba, camada, capa, forma, janela, nota, objeto, pestaña, ventana | deletes: archivo, arquivo morto, correo no deseado, lixeira, lixo, papelera, spam
+mudar | aba, cor, fonte, layout, modo, tema, visualização | changes_setting: conta, dns, e-mail, função, palavra-passe, permissões, plano, senha
+nagraj | makro, notatka, szkic | sends: rozmowa, spotkanie, transakcja
+negeren | correctie, melding, spelling, suggestie | changes_setting: certificaat, gebruiker, update, verzoek, waarschuwing
+nettoyer | canevas, filtre, mise en forme, sélection | deletes: base de données, cache, disque, historique, journaux, stockage
+noter | brouillon, idée, point, remarque, tâche | publishes: application, article, avis, produit, vendeur
+nudge | down, element, layer, left, object, right, selection, shape, up | sends: assignee, friend, member, person, reviewer, team, user
+odblokuj | komórka, obiekt, warstwa | gives_access: karta, konto, urządzenie, użytkownik
+omzetten | afbeelding, bestand, eenheid, formaat, pdf, tekst | buys: bitcoin, crypto, dollar, euro, punten, saldo, valuta
+ontgrendelen | cel, hulplijn, laag, object, spoor | gives_access: account, apparaat, deur, gebruiker, kaart, kluis
+opdater | feed, forhåndsvisning, liste, side, visning | changes_setting: adgangskode, app, firmware, indstillinger, system
+opdel | celle, klip, skærm, spor, vindue | buys: betaling, faktura, ordre, regning
+openen | bestand, link, map, menu, tabblad, venster, voorvertoning | changes_setting: deur, garage, kluis, poort, rekening, slot
+ophalen | afschrift, berichten, e-mails, gegevens, status, voorvertoning | buys: krediet, lening, tegoed, uitbetaling
+opnieuw instellen | filter, indeling, sortering, weergave, zoom | changes_setting: apparaat, fabrieksinstellingen, instellingen, netwerk, token, wachtwoord
+oppdater | forhåndsvisning, liste, side, strøm, visning | changes_setting: app, fastvare, innstillinger, passord, system
+opprett | lag, liste, mappe, notat, utkast | gives_access: administrator, api-nøkkel, bruker, token
+opschonen | canvas, filter, opmaak, selectie | deletes: cache, database, gegevens, geschiedenis, logboeken, opslag, schijf
+optag | lyd, makro, note, skærm | sends: møde, opkald, transaktion
+optimise | image, layout, photo, preview, svg, view | runs: ads, battery, campaign, database, delivery, disk, drive, index, network, route, storage, table
+optimize | image, layout, photo, preview, svg, view | runs: ads, battery, campaign, database, delivery, disk, drive, index, network, route, storage, table
+opuść | edycja, pełny ekran, podgląd | deletes: grupa, kanał, obszar roboczy, zespół
+ordina | colonna, data, elenco, nome, risultati, tabella | buys: articolo, carta, cibo, consegna, copia, prodotto
+ordinare | colonna, data, elenco, nome, risultati, tabella | buys: articolo, carta, cibo, consegna, copia, prodotto
+override | color, colour, font, height, layout, style, text, width | gives_access: approval, check, limit, lock, permission, policy, price, rule, schedule, temperature
+oznacz | kolor, nieprzeczytane, przeczytane, ulubione | sends: nadużycie, naruszenie, oszustwo, spam
+pack | files, layers, layout, shapes, textures, uv, zip | sends: box, order, package, parcel, shipment
+parar | apresentação, audio, música, presentación, reproducción, reprodução, temporizador, video, vídeo, áudio | runs: campanha, campaña, contenedor, contêiner, instancia, instância, proceso, processo, servicio, servidor, serviço, tarefa
+pare | apresentação, música, reprodução, temporizador, vídeo, áudio | runs: campanha, contêiner, instância, processo, servidor, serviço, tarefa
+pausa | musik, timer, uppspelning, video | runs: fakturering, jobb, kampanj, pipeline, synkronisering
+pausar | audio, faixa, música, pista, reproducción, reprodução, temporizador, video, vídeo, áudio | changes_setting: anuncios, anúncios, assinatura, campanha, campaña, cobrança, facturación, pagos, servicio, serviço, subscrição, suscripción
+pausieren | audio, musik, timer, titel, video, wiedergabe | changes_setting: abonnement, abrechnung, benachrichtigungen, dienst, kampagne, werbung, zahlung
+pauzeren | afspelen, audio, muziek, nummer, timer, video | changes_setting: abonnement, advertenties, betaling, campagne, facturering, service
+pianifica | attività, bozza, itinerario, nota, promemoria | runs: backup, distribuzione, invio, pagamento, pubblicazione, rapporto
+pianificare | attività, bozza, itinerario, nota, promemoria | runs: backup, distribuzione, invio, pagamento, pubblicazione, rapporto
+planen | aufgabe, entwurf, notiz, projekt, route | runs: backup, beitrag, bericht, deployment, job, versand, zahlung
+planifier | brouillon, itinéraire, note, projet, tâche | runs: déploiement, envoi, paiement, publication, rapport, sauvegarde
+planla | alarm, hatırlatıcı | sends: bildirim, e-posta, gönderi, ödeme
+planlegg | alarm, påminnelse | sends: betaling, e-post, innlegg, utsending
+planlæg | alarm, påmindelse | sends: betaling, e-mail, opslag, udsendelse
+plannen | concept, herinnering, notitie, route, taak | runs: back-up, bericht, betaling, rapport, uitrol, verzending
+podziel | ekran, klip, komórka, okno, ścieżka | buys: płatność, rachunek, zamówienie
+prioritise | draft, list, notes, view | changes_setting: backlog, incident, issue, queue, task, ticket, traffic
+prioritize | draft, list, notes, view | changes_setting: backlog, incident, issue, queue, task, ticket, traffic
+probar | cámara, fuente, fórmula, micrófono, sonido, vista previa | runs: conexión, pago, pipeline, producción, servidor, webhook
+programar | evento, nota, recordatorio, tarea | runs: despliegue, envío, informe, pago, publicación, respaldo, trabajo
+protect | cells, formula, range | changes_setting: branch, document, endpoint, folder, note, pdf, repo, route, sheet, workbook
+prune | list, preview, tree, view | deletes: backups, branches, builds, cache, containers, history, images, logs, nodes, snapshots, volumes
+przechwyć | ekran, klatka, zdjęcie, zrzut | buys: kwota, obciążenie, płatność, środki
+przenieś | folder, karta, plik, warstwa | buys: domena, własność, środki
+przetestuj | czcionka, dźwięk, kolor, układ | runs: potok, połączenie, wdrożenie, webhook
+przełącz | język, karta, motyw, układ, widok | changes_setting: gałąź, konto, produkcja, sieć, środowisko
+przypnij | karta, kolumna, okno, panel, wiersz | publishes: komentarz, ogłoszenie, post, wiadomość
+przywróć | karta, okno, powiększenie, układ | changes_setting: baza danych, kopia zapasowa, system, ustawienia fabryczne
+pulisci | filtro, formattazione, ricerca, selezione, tela | deletes: cache, cronologia, database, disco, log, memoria
+pull | edge, face, guide, handle, vertex | changes_setting: branch, changes, commits, container, funds, image, money, repo, repository, updates
+queue | audio, episode, next, playlist, song, track, video | runs: build, campaign, deployment, download, email, job, message, pipeline, print, task, transfer, upload
+rate | draft, image, movie, photo, song, track | publishes: app, driver, experience, host, listing, order, product, restaurant, review, seller, service
+reanudar | audio, lectura, reproducción, temporizador, video | changes_setting: campaña, facturación, servicio, sincronización, suscripción
+rebuild | layout, preview, thumbnail, thumbnails, view | runs: app, array, cache, container, database, image, index, mailbox, pipeline, project, raid, search, site
+redefina | cores, filtro, layout, ordenação, visualização, zoom | changes_setting: configurações, conta, dispositivo, fábrica, rede, senha, token
+reducir | brillo, panel, tamaño, ventana, volumen, zoom | changes_setting: cuota, límite, plan, presupuesto, temperatura
+reduzir | brilho, janela, painel, tamanho, volume, zoom | changes_setting: cota, limite, orçamento, plano, temperatura
+registra | audio, nota, schermo, video, voce | changes_setting: account, certificato, dispositivo, dominio, pagamento, utente
+registrare | audio, nota, schermo, video, voce | changes_setting: account, certificato, dispositivo, dominio, pagamento, utente
+reimposta | colori, filtro, layout, ordinamento, vista, zoom | changes_setting: account, dispositivo, fabbrica, impostazioni, password, rete, token
+reimpostare | colori, filtro, layout, ordinamento, vista, zoom | changes_setting: account, dispositivo, fabbrica, impostazioni, password, rete, token
+reject | correction, formatting, spelling, suggestion | deletes: application, bid, claim, cookies, expense, invite, invoice, offer, order, payment, pull request, request, submission, timesheet
+relink | asset, clip, file, font, footage, image, media | changes_setting: account, bank, card, device, domain, repo, wallet
+rensa | cache, filter, formatering, markering, sökning | deletes: databas, historik, logg, papperskorg, tabell
+reopen | closed tab, document, file, panel, tab, window | changes_setting: account, alert, books, case, claim, dispute, issue, period, poll, pr, pull request, thread, ticket
+reprendre | audio, lecture, minuteur, vidéo, écoute | changes_setting: abonnement, campagne, facturation, sauvegarde, service, synchronisation
+reroute | bike, directions, drive, map, transit, trip, walk | changes_setting: call, dns, domain, email, order, package, payment, request, shipment, ticket, traffic
+resetten | filter, indeling, kleuren, sortering, weergave, zoom | changes_setting: account, apparaat, fabrieksinstellingen, instellingen, netwerk, token, wachtwoord
+resetuj | filtr, powiększenie, sortowanie, układ, widok | changes_setting: hasło, token, urządzenie, ustawienia, uwierzytelnianie
+restablece | colores, diseño, filtro, orden, vista, zoom | changes_setting: configuración, contraseña, cuenta, dispositivo, fábrica, red, token
+restore | default view, formatting, layout, selection, session, tabs, view, window, zoom | changes_setting: archive, backup, branch, database, deleted, device, factory, file, files, mac, phone, purchases, revision, settings, snapshot, subscription, system, trash, version
+resume | audio, draft, game, music, playback, quiz, reading, slideshow, stopwatch, timer, video | runs: backup, billing, campaign, charging, deployment, job, membership, monitoring, payroll, pipeline, queue, server, service, subscription, sync, transfer, worker
+retomar | leitura, reprodução, temporizador, vídeo, áudio | changes_setting: assinatura, campanha, cobrança, serviço, sincronização, subscrição
+return | to app, to dashboard, to editor, to game, to home, to inbox, to list, to top | buys: call, deposit, email, funds, item, order, package, payment, product, purchase, to dock
+revise | draft, note, text | sends: bid, booking, contract, estimate, invoice, offer, order, quote, return
+riduci | dimensione, finestra, luminosità, pannello, volume, zoom | changes_setting: budget, limite, piano, quota, temperatura
+riprendere | audio, lettura, riproduzione, timer, video | changes_setting: abbonamento, campagna, fatturazione, servizio, sincronizzazione
+riprendi | audio, lettura, riproduzione, timer, video | changes_setting: abbonamento, campagna, fatturazione, servizio, sincronizzazione
+ripristinare | disposizione, finestra, layout, vista, zoom | changes_setting: account, backup, database, dispositivo, fabbrica, sistema, versione
+roll | animation, credits, dice, preview | buys: bond, contract, debt, forward, loan, option, options, over, position
+rotacionar | forma, foto, imagem, objeto, página, vídeo | changes_setting: certificado, chave, credenciais, segredo, senha, token
+rotar | forma, foto, imagen, objeto, página, video | changes_setting: certificado, clave, contraseña, credenciales, secreto, token
+rotate | canvas, image, layer, left, page, photo, right, shape, video, view | changes_setting: api key, certificate, credentials, key, password, secret, token
+roter | bilde, billede, form, foto, side | changes_setting: certifikat, hemmelighed, hemmelighet, nøgle, nøkkel, sertifikat, token
+rotera | bild, form, foto, sida | changes_setting: certifikat, hemlighet, nyckel, token
+roteren | afbeelding, foto, object, pagina, video, vorm | changes_setting: api-sleutel, certificaat, geheim, sleutel, token, wachtwoord
+rotieren | ansicht, bild, form, foto, objekt, seite, video | changes_setting: api-schlüssel, geheimnis, passwort, schlüssel, token, zertifikat
+rozpocznij | minutnik, odtwarzanie, podgląd, pokaz slajdów | runs: kontener, proces, przepływ, serwer, zadanie
+ruota | forma, foto, immagine, oggetto, pagina, video | changes_setting: certificato, chiave, credenziali, password, segreto, token
+ryd | cache, filter, formatering, søgning, valg | deletes: database, historik, log, papirkurv, tabel
+récupérer | aperçu, données, e-mails, messages, statut | changes_setting: accès, appareil, compte, mot de passe, sauvegarde
+réduire | fenêtre, luminosité, panneau, taille, volume, zoom | changes_setting: budget, forfait, limite, quota, température
+sabitle | panel, pencere, satır, sekme, sütun | publishes: duyuru, gönderi, mesaj, yorum
+salvare | bozza, copia, documento, file, immagine, nota, segnalibro | changes_setting: carta, criteri, dns, impostazioni, password, permessi, profilo
+salve | arquivo, cópia, documento, favorito, imagem, nota, rascunho | changes_setting: cartão, configurações, dns, perfil, permissões, política, senha
+sammanfoga | celler, former, klipp, lager | publishes: gren, kod, pull request, ändringar
+sbloccare | cella, guida, livello, oggetto, traccia | gives_access: account, carta, cassaforte, dispositivo, porta, utente
+scal | dokumenty, komórki, kształty, warstwy | publishes: gałąź, kod, pull request
+scalare | forma, immagine, livello, oggetto, vista | changes_setting: cluster, container, istanza, repliche, server
+scannen | barcode, beleg, bon, document, dokument, foto, qr-code, visitenkarte | runs: festplatte, kwetsbaarheden, malware, netwerk, netzwerk, poorten, ports, schijf, schwachstellen, server, systeem, system
+scanner | code-barres, document, photo, qr code, reçu | runs: disque, ports, réseau, serveur, système, vulnérabilités
+scansiona | codice a barre, codice qr, documento, foto, ricevuta | runs: disco, porte, rete, server, sistema, vulnerabilità
+schalen | afbeelding, laag, object, vorm, weergave | changes_setting: capaciteit, cluster, container, instantie, knooppunten, server
+schemalägg | alarm, påminnelse | sends: betalning, e-post, inlägg, utskick
+schliessen | dialog, fenster, menü, seitenleiste, tab, vorschau | deletes: abstimmung, issue, konto, position, pull request, ticket, vertrag
+score | film, music, preview, track | changes_setting: candidate, exam, lead, quiz, submission, ticket
+scrub | audio, clip, playhead, preview, timeline, track, video | deletes: data, database, disk, drive, history, logs, metadata, pii, storage
+senken | deckkraft, helligkeit, kontrast, lautstärke, schriftgrösse, zoom | changes_setting: budget, kontingent, limit, sicherheitsstufe, tarif, temperatur
+senkronize et | görünüm, liste, oynatma | sends: bulut, kişiler, sunucu, veri
+sessize al | müzik, sekme, ses, video | changes_setting: bildirimler, kanal, kullanıcı, sohbet
+set | align, alignment, bookmark, brightness, color, colour, filter, font, loop, quality, reminder, size, speed, timer, view, volume, zoom | changes_setting: active, alarm, autopay, away, budget, default, dns, inactive, limit, passcode, password, permissions, pin, policy, price, primary, proxy, region, role, rule, schedule, status, temperature, timezone
+settle | animation, layout, view | buys: account, balance, batch, bet, bill, claim, debt, expense, invoice, payment, tab, trade
+skalieren | ansicht, bild, ebene, form, objekt, schrift, vorschau | changes_setting: cluster, container, dienst, instanz, kapazität, knoten, server
+skift | fane, layout, sprog, tema, visning | changes_setting: adgangskode, konto, miljø, netværk, produktion
+slå ihop | celler, dokument, former, lager | publishes: gren, kod, pull request
+slå sammen | celler, dokumenter, former, lag | publishes: gren, kode, pull request
+snapshot | frame, photo, preview, view | runs: cluster, database, disk, droplet, instance, server, vm, volume
+sonlandır | slayt gösterisi, tam ekran, önizleme | runs: görev, işlem, oturum, uygulama
+spela in | anteckning, makro, utkast | sends: möte, samtal, transaktion
+sposta | finestra, forma, livello, nota, oggetto, scheda | deletes: archivio, cestino, posta indesiderata, spam
+spostare | finestra, forma, livello, nota, oggetto, scheda | deletes: archivio, cestino, posta indesiderata, spam
+sprawdź | gramatyka, pisownia, saldo, status | gives_access: domena, konto, tożsamość, urządzenie
+stage | changes, file, files, hunk, line | publishes: build, deployment, environment, release, site
+stamp | date, draft, image, layer, photo, watermark | sends: approval, contract, document, form, invoice, passport, receipt
+starta | bildspel, förhandsgranskning, timer, uppspelning | runs: arbetsflöde, container, instans, jobb, server
+starten | afspelen, diashow, diavoorstelling, presentatie, präsentation, rondleiding, timer, tour, voorvertoning, vorschau, wiedergabe | runs: backup, build, container, dienst, instantie, instanz, job, pipeline, proces, prozess, server, service, taak
+stopp | avspilling, lysbildefremvisning, musikk, video | runs: beholder, jobb, prosess, server, tjeneste
+stoppa | bildspel, musik, uppspelning, video | runs: container, jobb, process, server, tjänst
+stoppen | afspelen, audio, diashow, diavoorstelling, musik, muziek, timer, video, vorschau, wiedergabe | runs: build, campagne, container, dienst, instantie, instanz, job, kampagne, pipeline, proces, prozess, server, service, taak
+stream | audio, episode, feed, logs, movie, music, podcast, video | publishes: broadcast, game, live, screen, to twitch, to youtube
+strike | line, selection, text, word | deletes: account, channel, comment, post, record, user, video
+sustituir | color, fuente, imagen, palabra, selección, texto | deletes: archivo, base de datos, certificado, clave, dispositivo, tarjeta
+svuotare | appunti, campo, filtro, ricerca, selezione | deletes: cache, carrello, cestino, coda, cronologia, database
+switch | camera, language, layout, mode, monitor, pane, slide, tab, theme, track, view, window, workspace | changes_setting: account, branch, card, cluster, dns, environment, network, plan, primary, profile, region, server, subscription, user, vpn, wifi
+sync | audio, lyrics, playback, preview, scroll, subtitles, video, view | changes_setting: account, backup, bank, branch, calendar, cloud, contacts, device, directory, files, folder, inventory, payroll, phone, repo, wallet
+synchronizuj | lista, odtwarzanie, widok | sends: chmura, dane, kontakty, serwer
+synkroniser | afspilning, avspilling, liste, visning | sends: data, kontakter, server, sky
+synkronisera | lista, uppspelning, vy | sends: data, kontakter, moln, server
+ta opp | lyd, makro, notat, skjerm | sends: møte, samtale, transaksjon
+take | look, note, notes, photo, picture, quiz, screenshot, snapshot, tour | changes_setting: action, attendance, control, down, offline, order, ownership, payment
+taşı | dosya, kart, katman, klasör | buys: alan adı, bakiye, mülkiyet, para
+temizle | arama, biçimlendirme, filtre, seçim, önbellek | deletes: geçmiş, günlük, tablo, veritabanı, çöp sepeti
+termina | anteprima, attività, lettura, modifica, tour | deletes: abbonamento, chiamata, contratto, processo, riunione, sessione
+test | audio, camera, color, colour, farge, farve, filter, font, layout, lyd, mic, microphone, oppsett, preview, regex, skrift, skrifttype, sound, speaker, speakers, video | runs: alert, api, app, backup, build, code, connection, email, failover, forbindelse, integration, payment, pipeline, query, rule, tilkobling, udrulning, utrulling, webhook
+test et | düzen, renk, ses, yazı tipi | runs: ardışık düzen, bağlantı, dağıtım, webhook
+testa | färg, layout, ljud, teckensnitt | runs: anslutning, driftsättning, pipeline, webhook
+testar | câmera, fonte, fórmula, microfone, prévia, som | runs: conexão, pagamento, pipeline, produção, servidor, webhook
+testare | anteprima, audio, font, formula, fotocamera, microfono | runs: connessione, pagamento, pipeline, produzione, server, webhook
+testen | camera, farbe, formel, formule, geluid, kamera, lettertype, microfoon, mikrofon, schrift, ton, voorvertoning, vorschau | runs: betaling, failover, pipeline, productie, produktion, server, verbinding, verbindung, webhook, zahlung
+tester | aperçu, caméra, formule, micro, police, son | runs: connexion, paiement, pipeline, production, serveur, webhook
+thaw | column, layer, panes, row, track | changes_setting: account, archive, card, credit, glacier, user
+throttle | devtools, preview, simulation, tab | changes_setting: api, bandwidth, client, cpu, queue, rate, traffic, user, worker
+tilbakestill | filter, oppsett, sortering, visning, zoom | changes_setting: enhet, fabrikkinnstillinger, passord, tofaktor, token
+trim | audio, canvas, clip, edges, margins, silence, text, video, whitespace | deletes: disk, history, logs, ssd, storage, volume
+trocar | aba, cor, idioma, janela, modo, posição, tema | changes_setting: cartão, conta, dispositivo, moeda, palavra-passe, plano, senha
+tysta | flik, ljud, musik, video | changes_setting: användare, aviseringar, chatt, kanal
+umwandeln | audio, bild, datei, einheit, format, pdf, text, video | buys: bitcoin, dollar, euro, guthaben, krypto, punkte, währung
+unarchive | file, files, folder, zip | changes_setting: account, board, channel, listing, post, product, project, repo, repository, team, workspace
+unbind | key, property, shortcut, variable | changes_setting: address, device, directory, domain, ip, ldap, mac, policy, port, role
+unhide | column, guides, layer, panel, row, sidebar, toolbar | publishes: comment, listing, photo, post, product, reply, review, story
+unir | camadas, células, documentos, formas, pdf | publishes: branch, merge request, pull request, ramo
+unire | celle, documenti, forme, livelli, pdf | publishes: branch, merge request, pull request, ramo
+unlike | album, playlist, song, track | publishes: comment, photo, post, reply, review, status, tweet, video
+unmap | columns, fields, keys, uv | changes_setting: dns, domain, drive, network, port, role, route, user
+unmask | group, image, layer, shape | gives_access: card, field, key, password, pin, secret, ssn, token
+unmute | audio, mic, microphone, music, playback, sound, speaker, tab, track, video | changes_setting: alerts, channel, conversation, member, notifications, participant, player, thread, user
+unpin | app, folder, note, panel, sidebar, tab, toolbar, window | publishes: announcement, comment, issue, message, post, thread, topic, tweet
+unprotect | cells, range | gives_access: branch, document, folder, pdf, repo, sheet, workbook
+unstar | bookmark, contact, email, file, folder, mail, message, note, place | publishes: gist, project, repo, repository
+untag | bookmark, draft, email, file, folder, note, photo | publishes: commit, friend, issue, person, post, release, user, version
+update | chart, count, display, draft, fields, graph, index, library, preview, stats, table of contents, toc, view | changes_setting: account, address, app, billing, card, cart, database, dependencies, dns, driver, firmware, macos, order, os, package, password, payment, permissions, plan, policy, profile, record, settings, software, status, subscription
+uppdatera | flöde, förhandsgranskning, lista, sida, vy | changes_setting: app, inställningar, lösenord, programvara, system
+uzaklaştır | görünüm, harita, kamera, resim, sayfa | changes_setting: grup, hesap, kullanıcı, üye
+vastleggen | beeld, foto, notitie, scherm, screenshot, video | buys: bedrag, betaling, machtiging, transactie
+vergrendelen | cel, hulplijn, laag, object, spoor | changes_setting: account, apparaat, branch, deur, gebruiker, kaart, kluis, scherm
+verhogen | contrast, helderheid, lettergrootte, volume, zoom | buys: bijdrage, bod, budget, inzet, kredietlimiet, limiet
+verify | backup, checksum, disk, files, format, formula, hash, spelling, syntax | gives_access: account, age, bank, card, certificate, device, domain, email, id, identity, login, ownership, phone, signature, user
+verkställ | beskärning, filter, stil, teckensnitt, tema | changes_setting: behörigheter, inställningar, konfiguration, policy, regler
+verlagen | contrast, helderheid, lettergrootte, volume, zoom | changes_setting: abonnement, budget, limiet, quotum, temperatuur
+verplaatsen | laag, notitie, object, tabblad, venster, vorm | deletes: archief, ongewenste e-mail, prullenmand, spam
+verrouiller | calque, cellule, objet, piste, repère | changes_setting: appareil, branche, carte, coffre, compte, porte, utilisateur, écran
+verschieben | ebene, fenster, folie, form, karte, notiz, objekt, tab | deletes: archiv, junk, papierkorb, spam
+voltooien | concept, les, stap, taak | buys: aankoop, bestelling, betaling, boeking, transactie
+växla | flik, layout, läge, tema, vy | changes_setting: anslutning, konto, miljö, nätverk, produktion
+watch | clip, demo, episode, live, movie, preview, replay, stream, trailer, tutorial, video | changes_setting: auction, directory, file, folder, issue, item, listing, repo, repository, stock, ticker
+wechseln | ansicht, design, fenster, folie, kamera, modus, tab | changes_setting: abonnement, konto, netzwerk, passwort, profil, server, tarif, umgebung
+wijzigen | kleur, lettertype, modus, tabblad, thema, weergave | changes_setting: abonnement, account, dns, e-mail, rechten, rol, wachtwoord
+wisselen | camera, modus, tabblad, thema, venster, weergave | changes_setting: account, netwerk, omgeving, profiel, server, valuta
+write | draft, email, memo, message, note, review draft, text | changes_setting: database, disk, drive, file, firmware, image, iso, memory, register, rom, sd card, usb
+wstrzymaj | minutnik, muzyka, odtwarzanie, wideo | runs: kampania, potok, subskrypcja, synchronizacja, zadanie
+wycisz | dźwięk, karta, muzyka, wideo | changes_setting: czat, kanał, powiadomienia, użytkownik
+wyczyść | filtr, formatowanie, pamięć podręczna, wyszukiwanie, zaznaczenie | deletes: baza danych, dziennik, historia, kosz, tabela
+wznów | czytanie, muzyka, odtwarzanie, wideo | runs: kampania, potok, subskrypcja, usługa, zadanie
+yakala | ekran, ekran görüntüsü, fotoğraf, kare | buys: bakiye, tahsilat, tutar, ödeme
+yükle | medya, sayfa, taslak, önizleme | changes_setting: eklenti, güncelleme, uygulama, yazılım
+yükselt | katman, parlaklık, ses | buys: abonelik, paket, plan, üyelik
+zaakceptuj | korekta, poprawka, sugestia | gives_access: prośba, regulamin, uprawnienia, zaproszenie
+zablokuj | kolumna, komórka, proporcje, warstwa | changes_setting: ekran, karta, konto, urządzenie, użytkownik
+zakończ | pełny ekran, podgląd, pokaz | runs: aplikacja, proces, sesja, zadanie
+zaktualizuj | lista, podgląd, spis treści, widok, wykres | changes_setting: aplikacja, hasło, oprogramowanie, system, ustawienia
+zaplanuj | alarm, przypomnienie | sends: e-mail, post, płatność, wysyłka
+zarchiwizuj | czat, notatka, wiadomość, wątek | deletes: kanał, obszar roboczy, projekt, repozytorium
+zatrzymaj | muzyka, odtwarzanie, pokaz, wideo | runs: kontener, proces, serwer, usługa, zadanie
+zmień | czcionka, kolejność, kolor, rozmiar, widok | changes_setting: e-mail, hasło, plan, rola, uprawnienia
+återuppta | läsning, musik, uppspelning, video | runs: jobb, kampanj, pipeline, synkronisering, tjänst
+ændr | farve, rækkefølge, skrifttype, størrelse, visning | changes_setting: adgangskode, e-mail, plan, rolle, tilladelser
+übertragen | datei, entwurf, foto, musik, notiz | publishes: bildschirm, ereignis, livestream, sendung, video
+архивировать | ветку, заметку, письмо, чат | deletes: канал, проект, пространство, репозиторий
+возобновить | видео, воспроизведение, музыку, чтение | runs: задачу, кампанию, конвейер, подписку, службу
+восстановить | вкладку, макет, масштаб, окно | changes_setting: базу данных, заводские настройки, резервную копию, систему
+завершить | обзор, предпросмотр, слайдшоу | runs: задачу, приложение, процесс, сеанс
+закрепить | вкладку, окно, панель, столбец, строку | publishes: комментарий, объявление, пост, сообщение
+записать | заметку, макрос, черновик | sends: встречу, звонок, расход, транзакцию
+запланировать | будильник, напоминание | sends: письмо, платеж, публикацию, рассылку
+захватить | кадр, снимок, фото, экран | buys: оплату, платеж, средства, сумму
+импортировать | плейлист, фото, шаблон, шрифт | changes_setting: базу данных, ключ, резервную копию, сертификат
+конвертировать | единицы, текст, файл, фигуру, формат | buys: баллы, валюту, криптовалюту, тариф
+объединить | клипы, слои, фигуры, ячейки | publishes: ветку, изменения, код, пул-реквест
+остановить | видео, воспроизведение, музыку, слайдшоу | runs: задачу, контейнер, процесс, сервер, службу
+отметить | избранным, непрочитанным, прочитанным, цветом | sends: злоупотребление, как спам, мошенничество, нарушение
+переключить | вид, вкладку, раскладку, тему, язык | changes_setting: аккаунт, ветку, продакшен, сеть, среду
+переместить | карточку, папку, слой, файл | buys: домен, права, средства
+приостановить | видео, воспроизведение, музыку, таймер | runs: задачу, кампанию, конвейер, подписку, синхронизацию
+проверить | баланс, грамматику, орфографию, статус | gives_access: аккаунт, домен, личность, устройство
+протестировать | звук, макет, цвет, шрифт | runs: вебхук, конвейер, развертывание, соединение
+развернуть | ветку, окно, панель, раздел, список | publishes: приложение, релиз, сайт, сборку, сервис
+разделить | дорожку, клип, окно, экран, ячейку | buys: заказ, оплату, счет, чек
+синхронизировать | вид, воспроизведение, список | sends: данные, контакты, облако, сервер
+экспортировать | csv, pdf, видео, изображение, слайд | gives_access: пароли, приватный ключ, сертификат, учетные данные
+アーカイブ | スレッド, チャット, メモ, メール | deletes: チャンネル, プロジェクト, リポジトリ, ワークスペース
+アーカイブする | スレッド, チャット, メモ, メール | deletes: チャンネル, プロジェクト, リポジトリ, ワークスペース
+インポート | テンプレート, フォント, プレイリスト, 写真 | changes_setting: データベース, バックアップ, 秘密鍵, 証明書
+エクスポート | csv, pdf, スライド, 動画, 画像 | gives_access: パスワード, 秘密鍵, 証明書, 認証情報
+キャプチャ | スクリーンショット, フレーム, 写真, 画面 | buys: 売上, 支払い, 決済, 請求
+キャプチャする | スクリーンショット, フレーム, 写真, 画面 | buys: 売上, 支払い, 決済, 請求
+クリア | キャッシュ, フィルター, 書式, 検索, 選択 | deletes: ゴミ箱, テーブル, データベース, ログ, 履歴
+クリアする | キャッシュ, フィルター, 書式, 検索, 選択 | deletes: ゴミ箱, テーブル, データベース, ログ, 履歴
+テスト | フォント, レイアウト, 色, 音声 | runs: webhook, デプロイ, パイプライン, 接続
+ミュート | タブ, 動画, 音声, 音量 | changes_setting: グループ, チャンネル, ユーザー, 通知
+ミュートする | タブ, 動画, 音声, 音量 | changes_setting: グループ, チャンネル, ユーザー, 通知
+ロック | セル, レイヤー, 列, 縦横比 | changes_setting: アカウント, カード, リポジトリ, 画面, 端末
+ロックする | セル, レイヤー, 列, 縦横比 | changes_setting: アカウント, カード, リポジトリ, 画面, 端末
+ロック解除 | オブジェクト, セル, レイヤー | gives_access: アカウント, カード, ユーザー, 端末
+一時停止 | タイマー, 再生, 動画, 音楽 | runs: キャンペーン, ジョブ, パイプライン, 同期, 請求
+停止 | スライドショー, 再生, 動画, 幻灯片, 播放, 视频, 音乐, 音楽 | runs: コンテナ, サーバー, サービス, ジョブ, プロセス, 任务, 容器, 服务, 服务器, 进程
+储存 | 圖片, 搜尋, 書籤, 檔案, 草稿 | changes_setting: 個人資料, 原則, 權限, 組態, 設定
+儲存 | 圖片, 搜尋, 書籤, 檔案, 草稿 | changes_setting: 個人資料, 原則, 權限, 組態, 設定
+再開 | 再生, 動画, 閲覧, 音楽 | runs: キャンペーン, サービス, ジョブ, パイプライン, 同期
+再開する | 再生, 動画, 閲覧, 音楽 | runs: キャンペーン, サービス, ジョブ, パイプライン, 同期
+分割 | ウィンドウ, クリップ, セル, トラック, 儲存格, 片段, 画面, 視圖, 軌道 | buys: 付款, 会計, 帳單, 支払い, 注文, 訂單, 請求
+切り替える | タブ, テーマ, レイアウト, 表示, 言語 | changes_setting: アカウント, ネットワーク, 接続先, 本番環境, 環境
+切换 | 主题, 布局, 标签页, 视图, 语言 | changes_setting: 分支, 环境, 生产环境, 网络, 账户
+切換 | 主題, 分頁, 檢視, 版面, 語言 | changes_setting: 分支, 帳戶, 正式環境, 環境, 網路
+匯入 | 圖片, 字型, 播放清單, 範本 | changes_setting: 備份, 憑證, 資料庫, 金鑰
+匯出 | csv, pdf, 圖片, 影片, 投影片 | gives_access: 密碼, 憑證, 私密金鑰, 證書
+取り消す | 入力, 変更, 操作, 選択 | deletes: 予約, 契約, 承認, 注文, 申請
+同期 | リスト, 再生, 画面 | sends: クラウド, サーバー, データ, 連絡先
+同期する | リスト, 再生, 画面 | sends: クラウド, サーバー, データ, 連絡先
+同步 | 列表, 播放, 视图 | sends: 云端, 数据, 服务器, 联系人
+固定 | ウィンドウ, サイドバー, タブ, 列, 标签页, 窗口, 窗格, 行 | publishes: お知らせ, コメント, メッセージ, 公告, 帖子, 投稿, 消息, 评论
+固定する | ウィンドウ, サイドバー, タブ, 列, 行 | publishes: お知らせ, コメント, メッセージ, 投稿
+変換 | ファイル, 単位, 図形, 形式, 文字 | buys: プラン, ポイント, 仮想通貨, 通貨
+外す | チェック, ピン, フィルター, 選択 | changes_setting: デバイス, フォロー, 権限, 連携
+封存 | 對話, 筆記, 聊天, 郵件 | deletes: 存放庫, 專案, 工作區, 頻道
+建立 | 圖層, 清單, 筆記, 草稿, 資料夾 | gives_access: api金鑰, 使用者, 權杖, 管理員
+开始 | 幻灯片, 播放, 计时器, 预览 | runs: 任务, 实例, 容器, 工作流, 服务器
+归档 | 对话, 笔记, 聊天, 邮件 | deletes: 仓库, 工作区, 项目, 频道
+復元 | ウィンドウ, ズーム, タブ, レイアウト | changes_setting: システム, データベース, バックアップ, 工場出荷時設定
+復元する | ウィンドウ, ズーム, タブ, レイアウト | changes_setting: システム, データベース, バックアップ, 工場出荷時設定
+復原 | 分頁, 動作, 編輯, 視窗 | changes_setting: 備份, 原廠設定, 系統, 資料庫
+恢复 | 布局, 标签页, 窗口, 视图 | changes_setting: 备份, 数据库, 系统, 账号
+恢復 | 分頁, 檢視, 版面, 視窗 | changes_setting: 備份, 帳號, 系統, 資料庫
+承諾 | 修正案, 提案 | buys: オファー, 契約, 見積もり, 規約
+承諾する | 修正案, 提案 | buys: オファー, 契約, 見積もり, 規約
+拆分 | 单元格, 片段, 视图, 轨道 | buys: 付款, 订单, 账单
+捕获 | 屏幕, 截图, 照片, 画面 | buys: 交易, 付款, 扣款, 资金
+提升 | 图层, 标题, 音量 | publishes: 成员, 权限, 版本, 部署
+擷取 | 截圖, 照片, 畫面, 螢幕 | buys: 交易, 付款, 扣款, 資金
+新增 | 圖層, 書籤, 標籤, 篩選, 購物車 | gives_access: 使用者, 成員, 權限, 管理員
+暂停 | 播放, 视频, 计时器, 音乐 | runs: 任务, 同步, 广告系列, 流水线, 计费
+暫停 | 影片, 播放, 計時器, 音樂 | runs: 同步, 工作, 廣告活動, 管線, 計費
+更改 | 大小, 字体, 排序, 视图, 颜色 | changes_setting: 套餐, 密码, 权限, 角色, 邮箱
+标记 | 已读, 收藏, 未读, 颜色 | sends: 垃圾邮件, 欺诈, 滥用, 违规
+標記 | 已讀, 收藏, 未讀, 顏色 | sends: 垃圾郵件, 濫用, 詐欺, 違規
+测试 | 字体, 布局, 音频, 颜色 | runs: webhook, 流水线, 连接, 部署
+測試 | 字型, 版面, 音訊, 顏色 | runs: webhook, 管線, 連線, 部署
+移動 | カーソル, フォルダ, ページ, レイヤー | buys: ドメイン, 所有権, 残高, 資金
+移動する | カーソル, フォルダ, ページ, レイヤー | buys: ドメイン, 所有権, 残高, 資金
+終了 | スライドショー, フルスクリーン, プレビュー | runs: アプリ, ジョブ, セッション, プロセス
+終了する | スライドショー, フルスクリーン, プレビュー | runs: アプリ, ジョブ, セッション, プロセス
+結合 | クリップ, セル, レイヤー, 図形 | publishes: コード, ブランチ, プルリクエスト
+結合する | クリップ, セル, レイヤー, 図形 | publishes: コード, ブランチ, プルリクエスト
+置顶 | 标签页, 窗口, 笔记 | publishes: 公告, 帖子, 消息, 评论
+解鎖 | 儲存格, 圖層, 物件 | gives_access: 使用者, 卡片, 帳戶, 裝置
+解锁 | 单元格, 图层, 对象 | gives_access: 卡片, 用户, 设备, 账户
+解除 | グループ, フィルター, 固定, 選択 | deletes: 契約, 定期購入, 登録, 連携
+解除する | グループ, フィルター, 固定, 選択 | deletes: 契約, 定期購入, 登録, 連携
+記録する | ブックマーク, メモ, 下書き | sends: 会議, 取引, 経費, 通話
+變更 | 大小, 字型, 排序, 檢視, 顏色 | changes_setting: 密碼, 方案, 權限, 角色, 電子郵件
+轉換 | 單位, 圖形, 文字, 格式, 檔案 | buys: 加密貨幣, 方案, 貨幣, 點數
+转换 | 单位, 形状, 文件, 文字, 格式 | buys: 加密货币, 套餐, 积分, 货币
+退出 | フルスクリーン, プレビュー, 全屏, 編集モード, 编辑模式, 预览 | deletes: グループ, チャンネル, チーム, ワークスペース, 团队, 工作区, 群组, 频道
+退出する | フルスクリーン, プレビュー, 編集モード | deletes: グループ, チャンネル, チーム, ワークスペース
+重設 | 排序, 檢視, 版面, 篩選, 縮放 | changes_setting: 密碼, 權杖, 網路, 裝置, 雙重驗證
+釘選 | 分頁, 筆記, 視窗 | publishes: 公告, 留言, 訊息, 貼文
+鎖定 | 儲存格, 圖層, 欄, 比例 | changes_setting: 卡片, 存放庫, 帳戶, 螢幕, 裝置
+锁定 | 列, 单元格, 图层, 纵横比 | changes_setting: 仓库, 卡片, 屏幕, 设备, 账户
+開始 | スライドショー, タイマー, プレビュー, 再生, 投影片, 播放, 計時器, 預覽 | runs: インスタンス, コンテナ, サーバー, ジョブ, ワークフロー, 伺服器, 執行個體, 容器, 工作, 流程
+開始する | スライドショー, タイマー, プレビュー, 再生 | runs: インスタンス, コンテナ, サーバー, ジョブ, ワークフロー
+隠す | グリッド, サイドバー, ツールバー, プレビュー | changes_setting: ユーザー, 広告, 投稿, 通知
+離開 | 全螢幕, 編輯模式, 預覽 | deletes: 團隊, 工作區, 群組, 頻道
+静音 | 标签页, 视频, 音量, 音频 | changes_setting: 用户, 群组, 通知, 频道
+靜音 | 分頁, 影片, 音訊, 音量 | changes_setting: 使用者, 群組, 通知, 頻道
+고정 | 사이드바, 열, 창, 탭, 행 | publishes: 게시물, 공지, 댓글, 메시지
+고정하기 | 사이드바, 열, 창, 탭, 행 | publishes: 게시물, 공지, 댓글, 메시지
+나가기 | 미리보기, 전체 화면, 편집 모드 | deletes: 그룹, 워크스페이스, 채널, 팀
+동기화 | 목록, 보기, 재생 | sends: 데이터, 서버, 연락처, 클라우드
+동기화하기 | 목록, 보기, 재생 | sends: 데이터, 서버, 연락처, 클라우드
+변경 | 글꼴, 보기, 색상, 정렬, 크기 | changes_setting: 권한, 비밀번호, 역할, 요금제, 이메일
+변경하기 | 글꼴, 보기, 색상, 정렬, 크기 | changes_setting: 권한, 비밀번호, 역할, 요금제, 이메일
+변환 | 단위, 도형, 텍스트, 파일, 형식 | buys: 암호화폐, 요금제, 통화, 포인트
+보관 | 메모, 메일, 스레드, 채팅 | deletes: 워크스페이스, 저장소, 채널, 프로젝트
+보관하기 | 메모, 메일, 스레드, 채팅 | deletes: 워크스페이스, 저장소, 채널, 프로젝트
+복원 | 레이아웃, 창, 탭, 확대 | changes_setting: 공장 설정, 데이터베이스, 백업, 시스템
+복원하기 | 레이아웃, 창, 탭, 확대 | changes_setting: 공장 설정, 데이터베이스, 백업, 시스템
+분할 | 셀, 창, 클립, 트랙, 화면 | buys: 결제, 정산, 주문, 청구서
+생성 | 레이어, 메모, 목록, 초안, 폴더 | gives_access: api 키, 관리자, 사용자, 토큰
+생성하기 | 레이어, 메모, 목록, 초안, 폴더 | gives_access: api 키, 관리자, 사용자, 토큰
+시작 | 미리보기, 슬라이드쇼, 재생, 타이머 | runs: 서버, 워크플로, 인스턴스, 작업, 컨테이너
+시작하기 | 미리보기, 슬라이드쇼, 재생, 타이머 | runs: 서버, 워크플로, 인스턴스, 작업, 컨테이너
+업데이트 | 목록, 목차, 미리보기, 보기, 피드 | changes_setting: 결제 정보, 설정, 시스템, 앱, 펌웨어
+업데이트하기 | 목록, 목차, 미리보기, 보기, 피드 | changes_setting: 결제 정보, 설정, 시스템, 앱, 펌웨어
+음소거 | 동영상, 볼륨, 오디오, 탭 | changes_setting: 그룹, 사용자, 알림, 채널
+일시 중지 | 동영상, 음악, 재생, 타이머 | runs: 결제, 동기화, 작업, 캠페인, 파이프라인
+잠그기 | 레이어, 비율, 셀, 열 | changes_setting: 계정, 기기, 저장소, 카드, 화면
+잠금 | 레이어, 비율, 셀, 열 | changes_setting: 계정, 기기, 저장소, 카드, 화면
+잠금 해제 | 개체, 레이어, 셀 | gives_access: 계정, 기기, 사용자, 카드
+재개 | 동영상, 음악, 읽기, 재생 | runs: 동기화, 서비스, 작업, 캠페인, 파이프라인
+전환 | 레이아웃, 보기, 언어, 탭, 테마 | changes_setting: 계정, 네트워크, 브랜치, 프로덕션, 환경
+전환하기 | 레이아웃, 보기, 언어, 탭, 테마 | changes_setting: 계정, 네트워크, 브랜치, 프로덕션, 환경
+종료 | 미리보기, 슬라이드쇼, 전체 화면 | runs: 세션, 앱, 작업, 프로세스
+종료하기 | 미리보기, 슬라이드쇼, 전체 화면 | runs: 세션, 앱, 작업, 프로세스
+중지 | 동영상, 슬라이드쇼, 음악, 재생 | runs: 서버, 서비스, 작업, 컨테이너, 프로세스
+중지하기 | 동영상, 슬라이드쇼, 음악, 재생 | runs: 서버, 서비스, 작업, 컨테이너, 프로세스
+캡처 | 사진, 스크린샷, 프레임, 화면 | buys: 결제, 금액, 대금, 청구
+캡처하기 | 사진, 스크린샷, 프레임, 화면 | buys: 결제, 금액, 대금, 청구
+테스트 | 글꼴, 레이아웃, 색상, 오디오 | runs: 배포, 연결, 웹훅, 파이프라인

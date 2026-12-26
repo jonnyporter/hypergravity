@@ -30,6 +30,7 @@ from .models import (
     MessageAttachment,
     PreviewPin,
     SessionSummary,
+    ToolCallItem,
     clamp_utf8_bytes,
 )
 from .preview.store import _is_valid_image_data_url
@@ -99,8 +100,12 @@ AGREED_MAX_CHARS = _REMINDER
 _AGREED_TAG_OPEN_RE = re.compile(r"<(?=\s*/?\s*agreed\b)", re.IGNORECASE)
 
 
+Pictures = Callable[[list[ToolCallItem]], list[dict[str, Any]]]
+
+
 def groups_of(
-    history: list[ChatMessage], *, is_vision: bool = True, with_thoughts: bool = False
+    history: list[ChatMessage], *, is_vision: bool = True, with_thoughts: bool = False,
+    pictures: Pictures | None = None,
 ) -> list[Group]:
     """Messages that belong together: each answer with the results of its tool calls."""
     groups: list[Group] = []
@@ -131,6 +136,8 @@ def groups_of(
                 }
                 for tc in msg.tool_calls
             ]
+            if pictures and is_vision and msg.tool_calls:
+                results.extend(pictures(msg.tool_calls))
             groups.append([entry, *results])
         elif msg.role == "tool":
             groups.append([{"role": "tool", "content": msg.content}])
@@ -626,12 +633,14 @@ def write_out(
     stretch: float = 1.0,
     is_vision: bool = True,
     agreed: Agreed | None = None,
+    prompt: str = "",
+    pictures: Pictures | None = None,
 ) -> Group:
     """`room` is the longest conversation in tokens, `stretch` how many real tokens there are for
     each one that is estimated here, and `modes` what to tell the model about each mode."""
     history = _after_clean_handover(history)
-    groups = groups_of(history, is_vision=is_vision, with_thoughts=True)
-    beginning = {"role": "system", "content": BEGINNING}
+    groups = groups_of(history, is_vision=is_vision, with_thoughts=True, pictures=pictures)
+    beginning = {"role": "system", "content": BEGINNING + prompt}
     reserve = max(512, min(_ANSWER, room // 4))
     available = max(256, int((room - reserve) / stretch) - estimate([beginning]))
     first, reminder = 0, min(_REMINDER, room // 2)

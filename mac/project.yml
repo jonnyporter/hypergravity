@@ -61,6 +61,7 @@ targets:
         NSDownloadsFolderUsageDescription: "Hypergravity accesses your Downloads folder to work on projects and find or load models stored there."
         NSRemovableVolumesUsageDescription: "Hypergravity accesses an external drive to work on projects and find or load models stored there."
         NSNetworkVolumesUsageDescription: "Hypergravity accesses a network drive to work on projects and find or load models stored there."
+        NSAppleEventsUsageDescription: "An agent runs a script in this app after you said yes to it." # words: draft
         NSMicrophoneUsageDescription: "Microphone access stays on this Mac unless you record an audio clip to send."
         NSSpeechRecognitionUsageDescription: "Speech recognition runs on this Mac to fill the message box without sending audio."
         NSAppTransportSecurity:

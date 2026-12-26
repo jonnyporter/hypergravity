@@ -37,6 +37,8 @@ from .agents.turn import (
     scan_file_baseline,
     workspace_fingerprint,
 )
+from .computer.local import do_in_apps, pictures_for
+from .computer.tools import COMPUTER_TOOLS
 from .db import Database, utc_now
 from .drafts import DraftFollower
 from .files import env
@@ -98,6 +100,7 @@ from .tools import (
 )
 
 if TYPE_CHECKING:
+    from .computer.computer import Computer
     from .files import asked as secret_asked
     from .files.losses import Losses
     from .tools_store import ServerRecord, ToolRecord, ToolsStore
@@ -107,6 +110,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 MAX_TOOL_TURNS = 25
+# In the windows of other apps every step is a turn.
+MAX_TURNS_IN_APPS = 200
 # Longer than this, nobody should wait for a folder that is very large.
 MAX_SNAPSHOT_SECONDS = 8.0
 # A file of this size is about 100,000 tokens, more than most conversations can hold.
@@ -483,7 +488,7 @@ def parse_atem_fallback_tool_calls(
 
     for inv_match in _ATEM_INVOKE_RE.finditer(block_body):
         tool_name = inv_match.group(1).strip()
-        if tool_name not in ALL_TOOLS:
+        if tool_name not in ALL_TOOLS | COMPUTER_TOOLS:
             return content, []
         inv_body = inv_match.group(2)
         params: dict[str, Any] = {}
@@ -1174,6 +1179,8 @@ class AgentRunner:
         self.broadcaster = broadcaster
         self.approvals = approvals
         self.questions = questions or QuestionManager()
+        # Set by the server. Without it nobody works in other apps.
+        self.computer: Computer | None = None
         self._runtimes: dict[str, _SessionRuntime] = {}
         self._disk_inputs: dict[str, Callable[[], Awaitable[None]]] = {}
         self._load_tasks: dict[str, asyncio.Task[None]] = {}
@@ -1415,6 +1422,8 @@ class AgentRunner:
         ):
             return None
         fingerprint = await asyncio.to_thread(workspace_fingerprint, current.workspace_path)
+        if self.computer and (marks := self.computer.window_marks(session_id)):
+            fingerprint = f"{fingerprint}:{marks}"
         had_state = bool(rt.guard._seen_states)
         # Trust the fingerprint when available so oscillating edits still trip `no_progress`.
         # Compare quota utilization per window here so unrelated windows never mix.
@@ -1812,6 +1821,8 @@ class AgentRunner:
     ) -> tuple[LastRun | None, str | None, _RunUsage]:
         active_run_id = run_id or self._rt(session_id).active_run_id
         run = await self.db.end_run(session_id, outcome, detail)
+        if run is not None and self.computer is not None:
+            self.computer.end_run(session_id)
         usage = self._take_run_usage(session_id) if run is not None else _RunUsage()
         return run, active_run_id, usage
 
@@ -2165,13 +2176,23 @@ class AgentRunner:
             if always_tool is not None
             else None
         )
-        if decision == "approve_always" and (
+        in_apps = record["tool_name"] in COMPUTER_TOOLS
+        if in_apps and decision in ("approve_session", "approve_always"):
+            try:
+                choices = json.loads(record["arguments_json"])["choices"]
+                offered = {choice["decision"] for choice in choices}
+            except (TypeError, ValueError, KeyError):
+                offered = set()
+            if decision not in offered:
+                return ResolveOutcome("invalid", app_words.NOT_OFFERED)
+        if decision == "approve_always" and not in_apps and (
             self.keeper is None
             or (not always_cmd and (always_tool is None or not expected_fp))
         ):
             return ResolveOutcome(
                 "invalid",
-                "Only commands and MCP tools can be allowed permanently.",  # words: draft
+                "Only a command or an app can be allowed for good."  # words: draft
+                if record["tool_name"] != "call_tool" else "Only commands and MCP tools can be allowed permanently.",  # words: draft
             )
 
         session_for_mcp: SessionSummary | None = None
@@ -2323,7 +2344,7 @@ class AgentRunner:
                 )
             return refusal
 
-        if decision == "approve_always" and self.keeper is not None:
+        if decision == "approve_always" and not in_apps and self.keeper is not None:
             await self._wait_pending_taint(session_id)
             if always_tool is not None and grant_saved and grant_project is not None:
                 await self._approve_matching_mcp_siblings(
@@ -2361,13 +2382,10 @@ class AgentRunner:
 
     def tainted_by(self, session_id: str) -> list[str]:
         """External sources recorded on this session."""
-        if self.keeper is None:
-            return []
-        return [
-            source
-            for source in self.keeper.tainted_by(session_id)
-            if source and source.strip()
-        ]
+        sources = self.keeper.tainted_by(session_id) if self.keeper else []
+        if self.computer and (read := self.computer.read_in_apps(session_id)):
+            sources = [*sources, read[-1].source]
+        return list(dict.fromkeys(source for source in sources if source.strip()))
 
     def _taint_summary(self, session_id: str, summary: str, tainted: list[str]) -> str:
         if not tainted:
@@ -4083,6 +4101,8 @@ class AgentRunner:
         agreed: Agreed | None = None,
     ) -> list[dict[str, Any]]:
         system_content = build_system_prompt(session)
+        if self.computer:
+            system_content += self.computer.prompt(session.id)
         ctx_limit = max(1024, int(session.context_length or DEFAULT_CONTEXT))
         reserve = max(512, min(4096, ctx_limit // 4))
         base_tokens = self._estimate_group_tokens([{"role": "system", "content": system_content}])
@@ -4095,7 +4115,9 @@ class AgentRunner:
             "role": "system",
             "content": system_content,
         }
-        groups = conversation.groups_of(history, is_vision=is_vision)
+        groups = conversation.groups_of(
+            history, is_vision=is_vision, pictures=partial(pictures_for, self.computer, session.id)
+        )
 
         # Budget history against session.context_length, trimming oldest complete groups (M16).
         system_tokens = self._estimate_group_tokens([system_msg])
@@ -4125,6 +4147,8 @@ class AgentRunner:
             messages = conversation.write_out(
                 session, history, modes=MODE_INSTRUCTIONS, room=room,
                 stretch=self._rt(session.id).stretch, is_vision=is_vision, agreed=agreed,
+                prompt=self.computer.prompt(session.id) if self.computer else "",
+                pictures=partial(pictures_for, self.computer, session.id),
             )
         else:
             session = session.model_copy(update={"context_length": room})
@@ -4215,7 +4239,7 @@ class AgentRunner:
             answer = self.lmstudio.stream_chat_completion(
                 model_id=session.model_id,
                 messages=write_out(),
-                tools=TOOL_DEFINITIONS,
+                tools=await self._tools_for(session),
                 **audio_arg,
             )
             async with aclosing(answer) as events:  # type: ignore[type-var]
@@ -4234,7 +4258,7 @@ class AgentRunner:
             answer = self.lmstudio.stream_chat_completion(
                 model_id=session.model_id,
                 messages=write,
-                tools=TOOL_DEFINITIONS,
+                tools=await self._tools_for(session),
                 conversation=session.id,
                 effort=session.reasoning_effort,
                 context_length=session.context_length,
@@ -4268,7 +4292,7 @@ class AgentRunner:
             agent_mode=session.agent_mode, created_at=utc_now(),
         )
         self.lmstudio.prepare(
-            model_id=session.model_id, tools=TOOL_DEFINITIONS, conversation=session.id,
+            model_id=session.model_id, tools=self._definitions(session, is_vision), conversation=session.id,
             effort=session.reasoning_effort,
             messages=self._write_out(
                 session,
@@ -4335,6 +4359,17 @@ class AgentRunner:
             async with rt.lock:
                 if rt.active_step_task is step_task:
                     rt.active_step_task = None
+
+    async def _tools_for(self, session: SessionSummary) -> list[dict[str, Any]]:
+        if self.computer is None or not self.computer.is_on(session.id):
+            return TOOL_DEFINITIONS
+        can_see = await self._is_model_vision_capable(session.model_id)
+        return self._definitions(session, can_see)
+
+    def _definitions(self, session: SessionSummary, can_see: bool) -> list[dict[str, Any]]:
+        if self.computer is None:
+            return TOOL_DEFINITIONS
+        return TOOL_DEFINITIONS + self.computer.definitions(session.id, can_see=can_see)
 
     async def _stream_llm_step(
         self,
@@ -4545,7 +4580,8 @@ class AgentRunner:
         rt = self._rt(session_id)
         session: SessionSummary | None = None
         current_assistant: ChatMessage | None = None
-        max_turns = MAX_TOOL_TURNS
+        in_apps = self.computer is not None and self.computer.is_on(session_id)
+        max_turns = most_turns = MAX_TURNS_IN_APPS if in_apps else MAX_TOOL_TURNS
         turn = 0
         empty_replies = 0
         owns_guard = rt.guard is None or rt.guard_run_id != run_id
@@ -4623,7 +4659,7 @@ class AgentRunner:
                     )
                     current_assistant = None
                     # Reserve an extra turn if interrupted near the ceiling (M01).
-                    if turn + 1 >= max_turns and max_turns < MAX_TOOL_TURNS + MAX_STEER_EXTENSION_TURNS:
+                    if turn + 1 >= max_turns and max_turns < most_turns + MAX_STEER_EXTENSION_TURNS:
                         max_turns += 1
                     turn += 1
                     continue
@@ -4688,7 +4724,7 @@ class AgentRunner:
                             should_continue = True
                             if (
                                 turn + 1 >= max_turns
-                                and max_turns < MAX_TOOL_TURNS + MAX_STEER_EXTENSION_TURNS
+                                and max_turns < most_turns + MAX_STEER_EXTENSION_TURNS
                             ):
                                 max_turns += 1
                         else:
@@ -4846,7 +4882,7 @@ class AgentRunner:
                     usage = _RunUsage()
                     async with rt.lock:
                         has_steers = bool(rt.steer_queue)
-                        if has_steers and max_turns < MAX_TOOL_TURNS + MAX_STEER_EXTENSION_TURNS:
+                        if has_steers and max_turns < most_turns + MAX_STEER_EXTENSION_TURNS:
                             max_turns += 1
                             has_steers = False
                         else:
@@ -5751,6 +5787,10 @@ class AgentRunner:
             tc.output = "Session no longer exists."
             return
 
+        if self.computer is not None and tc.name in COMPUTER_TOOLS:
+            await do_in_apps(self, self.computer, session, run_id, assistant_msg, tc)
+            return
+
         if tc.name not in ALL_TOOLS:
             await self._emit_tool_validation_error(
                 session_id, assistant_msg, tc, scrub(f"Unknown tool: {tc.name}"), run_id=run_id
@@ -5790,6 +5830,7 @@ class AgentRunner:
         pinned_sandbox_policy = session.sandbox_policy
         read_only_paths, git_paths, repos = self._repo_security(session)
         approved_by_person = False
+        note_run: Callable[[], None] | None = None
         start_tainted = False
 
         # Mutating / execution tools: enforce agent_mode, policy revision, rule gates, and approval gates.
@@ -5954,6 +5995,11 @@ class AgentRunner:
                 and session.sandbox_policy != "unrestricted"
                 and starts_programs(str(arguments.get("path") or ""), pinned_workspace)
             )
+            if start_tainted and self.computer and session.agent_mode == "auto":
+                asks, note_run = self.computer.judge(
+                    session_id, tc.name, arguments, pinned_workspace, sources=tainted
+                )
+                taint_gated |= asks
             if taint_gated or is_rule or touches_protected:
                 requires_approval = True
             elif tc.name == "call_tool":
@@ -5981,6 +6027,7 @@ class AgentRunner:
                 requires_approval = is_touchy or not session.auto_approve
 
             if requires_approval:
+                note_run = None
                 approval_summary = preview.summary
                 if tc.name == "call_tool":
                     assert mcp_target is not None and pinned_server_fingerprint is not None
@@ -6466,6 +6513,8 @@ class AgentRunner:
 
             tc.status = "error" if exec_res.is_error else "completed"
             tc.output = scrub(exec_res.output)
+            if note_run is not None and not exec_res.is_error:
+                note_run()
             if tc.name in ("read_file", "edit_file", "write_file") and not exec_res.is_error:
                 if told := await self._instructions_below(session, str(arguments.get("path") or "")):
                     tc.output += f"\n\n{scrub(told)}"

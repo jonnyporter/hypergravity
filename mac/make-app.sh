@@ -127,6 +127,8 @@ mv "$HELPER" "$NEW/Contents/Resources/helper"
 cp "$STAGE/Acknowledgements.txt" "$NEW/Contents/Resources/"
 mkdir -p "$NEW/Contents/Resources/bin"
 install -m 755 tools/hyg "$NEW/Contents/Resources/bin/hyg"
+say "The hands"
+../hands/pack.sh "$NEW" "$BUILD_DIR/hands" || stop "Without them no agent can work in other apps."
 xattr -cr "$NEW"
 found="$(grep -rlF -e "$HOME" -e "${${MAC:h}#/private}" "$NEW" || true)"
 [[ -z "$found" ]] || stop "Your home folder, or the one this was built in, is named in: $found"
@@ -154,6 +156,7 @@ done < <(find "$IN" -type f ! -path "$IN/bin/*" \( -name '*.so' -o -name '*.dyli
 "${sign[@]}" --identifier net.oovra.hypergravity.engine "$IN/bin/hypergravity-engine" 2>/dev/null
 "${sign[@]}" --identifier net.oovra.hypergravity.docs "$IN/bin/hypergravity-docs" 2>/dev/null
 "${sign[@]}" $entitled --identifier net.oovra.hypergravity.helper "$IN/bin/hypergravity-helper" 2>/dev/null
+"${sign[@]}" "$NEW/Contents/Helpers/Hypergravity Hands.app" 2>/dev/null
 "${sign[@]}" --entitlements "$MAC/Hypergravity/Hypergravity.entitlements" "$NEW" 2>/dev/null
 codesign --verify --deep --strict "$NEW"
 if find "$NEW" -type l -exec readlink {} + | grep -q '^/'; then stop "A link points outside the app."; fi
@@ -162,4 +165,4 @@ APP="$BUILD_DIR/Hypergravity.app"
 if [[ -e "$APP" ]]; then mv "$APP" "$STAGE/before.app"; fi
 mv "$NEW" "$APP"
 say "$APP"
-say "$(du -sm "$APP" | cut -f1) MB, of which the helper $(du -sm "$APP/Contents/Resources/helper" | cut -f1) MB, $(( $#libraries + 3 )) signed parts inside"
+say "$(du -sm "$APP" | cut -f1) MB, of which the helper $(du -sm "$APP/Contents/Resources/helper" | cut -f1) MB, $(( $#libraries + 4 )) signed parts inside"

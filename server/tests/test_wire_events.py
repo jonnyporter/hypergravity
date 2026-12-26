@@ -93,7 +93,8 @@ def test_event_fields() -> None:
                 "wormhole_welcome".split())
     emitted = {k for k in sent if k.split(".")[0] not in {"http", "websocket"}} - other
     received = session.keys() | global_events.keys() | files
-    assert emitted == received
+    coming = {"computer_changed", "computer_step", "computer_picture", "work_list_updated"}
+    assert emitted == received | coming
     assert {"path", "project", "session", "type"} <= keys
     for name in files:
         assert name in sent

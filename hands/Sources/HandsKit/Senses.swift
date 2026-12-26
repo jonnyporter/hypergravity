@@ -1,0 +1,74 @@
+import AppKit
+import Carbon.HIToolbox
+
+/// What can be known about the person without reading what they do: that a key or a button was used, not which one, and
+/// where the pointer is. Of the keyboard only Escape and Command are ever looked at.
+protocol Senses: Sendable {
+    /// Goes up with every key that the person presses. What the hands send is not in it.
+    var keys: UInt32 { get }
+    /// Goes up with every click of the person.
+    var clicks: UInt32 { get }
+    /// Seconds since the person pressed a key or clicked.
+    var idle: Double { get }
+    /// Seconds since the person clicked.
+    var sinceClick: Double { get }
+    var pointer: CGPoint { get }
+    var isEscapeDown: Bool { get }
+    var isCommandDown: Bool { get }
+    /// The screen is locked, or somebody else is signed in.
+    var isLocked: Bool { get }
+    /// Somebody types a password somewhere.
+    var isSecureInput: Bool { get }
+    /// The app in front.
+    var front: pid_t? { get }
+    /// The windows on the screen, from the front to the back.
+    var windows: [ScreenWindow] { get }
+}
+
+/// What the window server knows about a window. Its title and what is in it are never asked for.
+struct ScreenWindow: Equatable, Sendable {
+    var id: CGWindowID
+    var pid: pid_t
+    var level: Int
+    var frame: CGRect
+}
+
+struct RealSenses: Senses {
+    var keys: UInt32 { CGEventSource.counterForEventType(.hidSystemState, eventType: .keyDown) }
+
+    var clicks: UInt32 {
+        [CGEventType.leftMouseDown, .rightMouseDown, .otherMouseDown]
+            .reduce(0) { $0 &+ CGEventSource.counterForEventType(.hidSystemState, eventType: $1) }
+    }
+
+    var idle: Double { min(sinceClick, CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .keyDown)) }
+
+    var sinceClick: Double {
+        [CGEventType.leftMouseDown, .rightMouseDown, .otherMouseDown]
+            .map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }.min() ?? 0
+    }
+
+    var pointer: CGPoint { CGEvent(source: nil)?.location ?? .zero }
+    var isEscapeDown: Bool { CGEventSource.keyState(.hidSystemState, key: CGKeyCode(kVK_Escape)) }
+    var isCommandDown: Bool { CGEventSource.flagsState(.hidSystemState).contains(.maskCommand) }
+
+    var isLocked: Bool {
+        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return true }
+        // Only the second name is documented. The first is there while the screen is locked, and not otherwise.
+        return session["CGSSessionScreenIsLocked"] as? Bool == true || session[kCGSessionOnConsoleKey as String] as? Bool == false
+    }
+
+    var isSecureInput: Bool { IsSecureEventInputEnabled() }
+    var front: pid_t? { NSWorkspace.shared.frontmostApplication?.processIdentifier }
+
+    var windows: [ScreenWindow] {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return list.compactMap { window in
+            guard let id = window[kCGWindowNumber as String] as? CGWindowID, let pid = window[kCGWindowOwnerPID as String] as? pid_t,
+                  let bounds = window[kCGWindowBounds as String] as? NSDictionary, let frame = CGRect(dictionaryRepresentation: bounds),
+                  // Some programs keep a clear window over everything.
+                  (window[kCGWindowAlpha as String] as? Double ?? 1) > 0.01 else { return nil }
+            return ScreenWindow(id: id, pid: pid, level: window[kCGWindowLayer as String] as? Int ?? 0, frame: frame)
+        }
+    }
+}

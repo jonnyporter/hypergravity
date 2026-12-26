@@ -1,0 +1,5 @@
+{"app": {"id": "net.oovra.hypergravity.hands.testapp", "name": "Hands Test"}, "window": 1, "title": "Expenses", "size": [520, 498], "states": [], "over": "sheet", "focused": 28, "default": 30, "cancel": 29, "more": 0, "others": [], "things": [
+  {"frame": [183, 205, 218, 24], "is_secret": false, "is_web": false, "n": 28, "name": "Save as", "role": "field", "states": [], "value": "Untitled"},
+  {"frame": [222, 270, 78, 18], "is_secret": false, "is_web": false, "n": 29, "name": "Cancel", "role": "button", "states": []},
+  {"frame": [316, 270, 78, 18], "is_secret": false, "is_web": false, "n": 30, "name": "Save", "role": "button", "states": []}
+]}

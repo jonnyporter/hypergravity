@@ -1,0 +1,301 @@
+"""Holds the work in other apps together: one desk for each session, the hands they share, and what the screens are told."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import shutil
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import Any
+
+from ..stakes import Effects, Outside, Own, Step, judge, note
+from ..stakes.files import Files
+from . import words
+from .allowed import Allowed, Until
+from .desk import Desk
+from .hands import Hands, HandsProblem
+from .record import clean
+from .tools import PROMPT, definitions
+
+logger = logging.getLogger(__name__)
+
+# The hands have permissions of their own, so they end when nobody needed them for so long.
+_REST_AFTER = 600.0
+_CLEAN_EVERY = 6 * 3600.0
+# The hands say when the Mac is unlocked. If they can't, it is tried again after so long.
+_LOOK_FOR_UNLOCK_AFTER = 15.0
+
+
+async def _nobody(*_: Any) -> None:
+    """Nobody listens yet."""
+
+
+class Computer:
+    def __init__(self, folder: Path, hands: Hands | None = None) -> None:
+        self.folder = folder
+        self.hands = hands or Hands()
+        self.hands.on_event = self._hear
+        self.allowed = Allowed(folder / "allowed.json")
+        # How the screens of a session hear something, and how its work is ended.
+        self.scrub: Callable[[str, Any], Any] = lambda session, value: value
+        self.broadcast: Callable[[str, dict[str, Any]], Awaitable[None]] = _nobody
+        self.stop_session: Callable[[str], Awaitable[None]] = _nobody
+        self._desks: dict[str, Desk] = {}
+        self._owners: dict[str, Desk] = {}
+        self._own: dict[str, Own] = {}
+        self._is_unlocked = asyncio.Event()
+        self._is_unlocked.set()
+        self._can_photograph = True
+        self._work: set[asyncio.Task[Any]] = set()
+        self._resting: asyncio.TimerHandle | None = None
+
+    def start(self) -> None:
+        self._in_background(self._keep_clean())
+
+    async def close(self) -> None:
+        if self._resting is not None:
+            self._resting.cancel()
+        await asyncio.gather(*(desk.close() for desk in self._desks.values()), return_exceptions=True)
+        for task in list(self._work):
+            task.cancel()
+        await asyncio.gather(*self._work, return_exceptions=True)
+        await self.hands.close()
+
+    # ------------------------------------------------------------ for whoever runs a model
+
+    def is_on(self, session: str) -> bool:
+        return self.hands.is_there and self.allowed.is_on(session)
+
+    def definitions(self, session: str, *, can_see: bool) -> list[dict[str, Any]]:
+        """The tools for a session. One that may not use apps does not even see them."""
+        return definitions(can_see=can_see) if self.is_on(session) else []
+
+    def prompt(self, session: str) -> str:
+        """What a model has to know about them, for the end of its instructions."""
+        return f"\n\n{PROMPT}" if self.is_on(session) else ""
+
+    def desk(self, session: str) -> Desk:
+        if (desk := self._desks.get(session)) is None:
+            desk = self._desks[session] = Desk(session, self)
+        return desk
+
+    def window_marks(self, session: str) -> tuple[tuple[int, str], ...]:
+        return desk.window_marks() if (desk := self._desks.get(session)) else ()
+
+    def read_in_apps(self, session: str) -> list[Outside]:
+        desk = self._desks.get(session)
+        if desk is None and (self.folder / session / "steps.jsonl").is_file():
+            desk = self.desk(session)
+        return desk.outside if desk else []
+
+    def judge(
+        self,
+        session: str,
+        name: str,
+        arguments: dict[str, Any],
+        folder: str | Path,
+        project: str | Path | None = None,
+        *, sources: list[str] | None = None,
+    ) -> tuple[bool, Callable[[], None] | None]:
+        """Whether a tool of the helper needs a yes once this session has read from outside, and how to note what it made."""
+        outside = self.read_in_apps(session) or [Outside(source, "") for source in sources or ()]
+        if not outside:
+            return False, None
+        place = Path(folder).expanduser()
+        root = Path(project).expanduser() if project is not None else place
+        own = self._own.setdefault(session, {})
+        try:
+            verdict = judge(Step(name=name, arguments=arguments, folder=place, project=root, own=own), outside)
+            if not verdict.needs_yes and name == "write_file" and not verdict.effects.made and (target := arguments.get("path")):
+                files = Files(root, Effects(), own)
+                if files.is_lost(files.at(str(target), Path(os.path.realpath(place)))):
+                    return True, None
+        except Exception:
+            logger.warning("The judge could not say what is at stake")
+            return True, None
+        # Do not claim moved unkept files or pre-wait predictions into own.
+        if verdict.needs_yes or any(fact.kind == "moves" and not fact.is_kept for fact in verdict.effects.why):
+            return verdict.needs_yes, None
+        return False, lambda: note(verdict.effects, own)
+
+    def picture_of(self, session: str, call: str) -> Path | None:
+        """The picture that a model asked for with this call, if it is still there."""
+        if not self.is_on(session):
+            return None
+        desk = self.desk(session)
+        name = desk.asked_pictures.get(call)
+        return desk.record.file(name) if name else None
+
+    def end_run(self, session: str) -> None:
+        """The work on a message is over, however it ended."""
+        if (desk := self._desks.get(session)) is not None:
+            desk.end_run()
+
+    async def forget(self, session: str) -> None:
+        """The session was deleted, and everything it did in apps goes with it."""
+        if (desk := self._desks.get(session)) is not None:
+            await desk.close()
+            self._desks.pop(session, None)
+        self._own.pop(session, None)
+        self.allowed.forget(session)
+        await asyncio.to_thread(shutil.rmtree, self.folder / session, ignore_errors=True)
+
+    # ------------------------------------------------------------ what the person says
+
+    def switch(self, session: str, is_on: bool) -> None:
+        """Whether a session may use apps at all. Off, it ends what it does there."""
+        self.allowed.switch(session, is_on)
+        if (desk := self._desks.get(session)) is not None:
+            desk.switch(is_on)
+        self.changed(session)
+
+    def allow(self, session: str, project: str, app: dict[str, Any], until: Until) -> None:
+        self.allowed.allow(session, project, app["id"], app["name"], until)
+        self.desk(session).regain(app["id"])
+        self.changed(session)
+
+    async def forbid(self, session: str, project: str, what: str) -> None:
+        """The person takes a yes back. Every session that works with it ends that at once."""
+        had = [desk for desk in self._desks.values() if desk.is_working and desk.has_yes(what)]
+        self.allowed.forbid(session, project, what)
+        lost = {desk for desk in had if not desk.has_yes(what)}
+        if (desk := self._desks.get(session)) is not None and desk.waits_for == "yes":
+            lost.add(desk)
+        await asyncio.gather(*(desk.lose(what) for desk in lost))
+        self.changed(session)
+
+    # ------------------------------------------------------------ the hands
+
+    async def apps(self, search: str | None = None) -> list[dict[str, Any]]:
+        """The apps that can be used: those that run, and with a part of a name also others on this Mac."""
+        return list((await self._ask("apps", search=search))["apps"])
+
+    async def permissions(self, ask: str | None = None) -> dict[str, bool]:
+        """What macOS allows the hands. With `ask` it brings up its own question for the person."""
+        if not self._can_photograph and not self._owners:
+            # macOS tells a program only when it starts that it may take pictures now.
+            await self.hands.rest()
+        answer = await self._ask("permissions", ask=ask)
+        self._can_photograph = bool(answer["screen"])
+        return {name: bool(answer[name]) for name in words.PERMISSIONS}
+
+    async def _ask(self, what: str, **given: Any) -> dict[str, Any]:
+        """Something that belongs to no work in an app."""
+        try:
+            return await self.hands.ask(what, **given)
+        finally:
+            self._rest_later()
+
+    def take(self, app: str, desk: Desk) -> bool:
+        """One app belongs to one session at a time, until the work on a message is over."""
+        owner = self._owners.setdefault(app.casefold(), desk)
+        self._rest_later()
+        return owner is desk
+
+    def free(self, desk: Desk) -> None:
+        self._owners = {app: owner for app, owner in self._owners.items() if owner is not desk}
+        self._rest_later()
+
+    def _rest_later(self) -> None:
+        if self._resting is not None:
+            self._resting.cancel()
+            self._resting = None
+        if not self._owners and self.hands.is_running:
+            loop = asyncio.get_running_loop()
+            self._resting = loop.call_later(_REST_AFTER, lambda: self._in_background(self._rest()))
+
+    async def _rest(self) -> None:
+        if not self._owners:
+            await self.hands.rest()
+
+    def _hear(self, event: dict[str, Any]) -> None:
+        """What the hands say by themselves."""
+        match event.get("event"):
+            case "stopped":
+                # The person did it with the key, on the window or in the menu bar.
+                for session in event.get("sessions") or []:
+                    if (desk := self._desks.get(session)) is not None and desk.is_working:
+                        self._in_background(self.stop_session(session))
+            case "locked":
+                self._is_unlocked.clear()
+            case "unlocked":
+                self._is_unlocked.set()
+
+    async def until_unlocked(self) -> None:
+        """Until somebody unlocks the Mac, or for a while."""
+        try:
+            async with asyncio.timeout(_LOOK_FOR_UNLOCK_AFTER):
+                await self._is_unlocked.wait()
+        except TimeoutError:
+            pass
+
+    # ------------------------------------------------------------ the screens
+
+    def state(self, session: str) -> dict[str, Any]:
+        """What the screens show beside a session."""
+        desk = self.desk(session)
+        return {
+            "is_there": self.hands.is_there,
+            "is_on": self.allowed.is_on(session),
+            "is_working": desk.is_working,
+            "app": desk.app.as_data() if desk.app else None,
+            "now": desk.now,
+            "waits_for": desk.waits_for,
+            "work_list": desk.work_list.as_data() if desk.work_list.items else None,
+        }
+
+    def tell(self, session: str, event: dict[str, Any]) -> None:
+        self._in_background(self.broadcast(session, self.scrub(session, event)))
+
+    def changed(self, session: str) -> None:
+        self.tell(session, {"type": "computer_changed", "computer": self.state(session)})
+
+    def add_step(self, desk: Desk, step: dict[str, Any]) -> None:
+        self.tell(desk.session, {"type": "computer_step", "step": in_short(step)})
+
+    # ------------------------------------------------------------ in the background
+
+    async def _keep_clean(self) -> None:
+        while True:
+            await asyncio.to_thread(clean, self.folder)
+            await asyncio.sleep(_CLEAN_EVERY)
+
+    def _in_background(self, work: Awaitable[Any]) -> None:
+        async def run() -> None:
+            try:
+                await work
+            except HandsProblem as problem:
+                logger.warning("The hands could not do something at the side: %s", problem.why)
+
+        task = asyncio.create_task(run())
+        self._work.add(task)
+        task.add_done_callback(self._work.discard)
+
+
+def in_short(step: dict[str, Any]) -> dict[str, Any]:
+    """A step as the screens get it: one line in words, and the names of its pictures."""
+    thing, means, given = step.get("thing") or {}, step.get("means") or {}, step["given"]
+    opened = Path(given.get("file") or given.get("app") or "").name if step["do"] == "open" else ""
+    name = str(thing.get("name") or means.get("name") or opened)
+    path = given.get("path")
+    line = words.did(step["do"], given, name if path is None else "", " > ".join(path) if path else str(given.get("option") or ""))
+    if "maybe_done" in step["notes"]:
+        line = words.maybe(line)
+    elif step["status"] in ("BLOCKED", "ERROR"):
+        line = words.did_not(line)
+    files = step["files"]
+    return {
+        "n": step["n"],
+        "at": step["at"],
+        "call": step["call"],
+        "app": step["app"],
+        "do": step["do"],
+        "line": line,
+        "status": step["status"],
+        "why": step["why"],
+        "stakes": step["stakes"],
+        "answer": (step["asked"] or {}).get("answer"),
+        "pictures": {when: file for when in ("before", "after", "asked") if (file := files.get(f"picture_{when}"))},
+    }

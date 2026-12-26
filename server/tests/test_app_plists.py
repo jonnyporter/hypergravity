@@ -36,3 +36,12 @@ def test_siri_gets_its_texts_as_literals():
         if re.search(r'LocalizedStringResource\(stringLiteral: (?!")', line)
     ]
     assert not computed
+
+
+def test_signing_keeps_both_mac_permissions() -> None:
+    for name in ("Hypergravity/Hypergravity.entitlements", "HypergravityTeam.entitlements"):
+        rights = plistlib.loads((ROOT / "mac" / name).read_bytes())
+        assert rights["com.apple.security.device.audio-input"] is True
+        assert rights["com.apple.security.automation.apple-events"] is True
+    build = (ROOT / "mac/make-app.sh").read_text()
+    assert build.index("hands/pack.sh") < build.index("Hypergravity Hands.app") < build.index("Hypergravity.entitlements")

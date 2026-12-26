@@ -1,0 +1,122 @@
+"""What the apps and `hyg` can ask for about the work in other apps. `docs/plan/computer.md` says what a screen gets."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Coroutine
+from typing import Annotated, Any, Literal
+
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+
+from ..git_api import Session
+from ..rights import allow as scope, writable_session
+from ..models import SessionSummary
+from . import words
+from .computer import Computer, in_short
+from .desk import Project
+from .hands import HandsGone, HandsProblem
+
+# What is in a window is nobody else's business, so nothing on the way keeps it.
+_UNKEPT = {"Cache-Control": "no-store"}
+
+
+class AskForPermission(BaseModel):
+    ask: Literal["accessibility", "screen"]
+
+
+class Switch(BaseModel):
+    is_on: bool
+
+
+class Allow(BaseModel):
+    until: Literal["session", "project"]
+
+
+def _of(request: Request) -> Computer:
+    computer: Computer = request.app.state.computer
+    return computer
+
+
+Its = Annotated[Computer, Depends(_of)]
+
+
+async def _tried[T](work: Coroutine[Any, Any, T]) -> T:
+    try:
+        return await work
+    except HandsGone as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except HandsProblem as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+async def _about(computer: Computer, ask: str | None = None) -> dict[str, Any]:
+    if not computer.hands.is_there:
+        return {"is_there": False, "text": words.NO_HANDS, "permissions": []}
+    given = await _tried(computer.permissions(ask))
+    permissions = [
+        {"name": name, "is_given": given[name], "is_needed": name == "accessibility", "title": title, "text": text}
+        for name, (title, text) in words.PERMISSIONS.items()
+    ]
+    return {"is_there": True, "text": "", "permissions": permissions}
+
+
+def _shown(computer: Computer, session: SessionSummary) -> dict[str, Any]:
+    return {**computer.state(session.id), "allowed": computer.allowed.all(session.id, Project.of(session).home)}
+
+
+def register_computer_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
+    guards = [Depends(require_auth), scope("look")]
+    changes = [Depends(require_auth), scope("all"), Depends(writable_session)]
+
+    @app.get("/api/computer", dependencies=guards)
+    async def get_computer(computer: Its) -> dict[str, Any]:
+        """Whether agents can work in other apps here, and what macOS still has to allow."""
+        return await _about(computer)
+
+    @app.post("/api/computer/permissions", dependencies=[Depends(require_auth), scope("mac_only")])
+    async def ask_for_permission(body: AskForPermission, computer: Its) -> dict[str, Any]:
+        """Brings up the question of macOS, so somebody has to sit in front of it."""
+        return await _about(computer, body.ask)
+
+    @app.get("/api/computer/apps", dependencies=guards)
+    async def find_apps(computer: Its, search: Annotated[str, Query(max_length=200)] = "") -> dict[str, Any]:
+        found = await _tried(computer.apps(search or None))
+        return {"apps": [{key: app[key] for key in ("id", "name", "is_running")} for app in found]}
+
+    @app.get("/api/sessions/{session_id}/computer", dependencies=guards)
+    async def get_work(session: Session, computer: Its, last: Annotated[int, Query(ge=0, le=2_000)] = 200) -> dict[str, Any]:
+        steps = computer.desk(session.id).record.steps(last) if last else []
+        return {**_shown(computer, session), "steps": [in_short(step) for step in steps]}
+
+    @app.patch("/api/sessions/{session_id}/computer", dependencies=changes)
+    async def switch(session: Session, body: Switch, computer: Its) -> dict[str, Any]:
+        computer.switch(session.id, body.is_on)
+        return _shown(computer, session)
+
+    @app.put("/api/sessions/{session_id}/computer/allowed/{what}", dependencies=changes)
+    async def allow(session: Session, what: str, body: Allow, computer: Its) -> dict[str, Any]:
+        """An app that the person allows before anybody asks."""
+        found = next((app for app in await _tried(computer.apps(what)) if app["id"].casefold() == what.casefold()), None)
+        if found is None:
+            raise HTTPException(status_code=404, detail=words.NO_SUCH_APP)
+        computer.allow(session.id, Project.of(session).home, found, body.until)
+        return _shown(computer, session)
+
+    @app.delete("/api/sessions/{session_id}/computer/allowed/{what:path}", dependencies=changes)
+    async def forbid(session: Session, what: str, computer: Its) -> dict[str, Any]:
+        await _tried(computer.forbid(session.id, Project.of(session).home, what))
+        return _shown(computer, session)
+
+    @app.get("/api/sessions/{session_id}/computer/pictures/{name}", dependencies=guards)
+    async def get_picture(session: Session, name: str, computer: Its) -> FileResponse:
+        path = computer.desk(session.id).record.file(f"pictures/{name}")
+        if path is None:
+            raise HTTPException(status_code=404, detail="This picture is not there any more.")
+        return FileResponse(path, media_type="image/jpeg", headers=_UNKEPT)
+
+    @app.get("/api/sessions/{session_id}/computer/picture", dependencies=guards)
+    async def get_picture_now(session: Session, computer: Its) -> Response:
+        """The window it works in, as it is at this moment. It is not kept."""
+        picture = await _tried(computer.desk(session.id).picture_now())
+        return Response(picture, media_type="image/jpeg", headers=_UNKEPT)

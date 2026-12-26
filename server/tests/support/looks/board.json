@@ -1,0 +1,11 @@
+{"app": {"id": "net.oovra.hypergravity.hands.testapp", "name": "Hands Test"}, "window": 1, "title": "Expenses", "size": [520, 498], "states": [], "more": 0, "others": [], "things": [
+  {"frame": [125, 33, 54, 24], "is_secret": false, "is_web": false, "n": 1, "name": "Form", "role": "tab", "states": []},
+  {"frame": [179, 33, 55, 24], "is_secret": false, "is_web": false, "n": 2, "name": "Table", "role": "tab", "states": []},
+  {"frame": [234, 33, 58, 24], "is_secret": false, "is_web": false, "n": 3, "name": "Board", "role": "tab", "states": ["selected"]},
+  {"frame": [292, 33, 50, 24], "is_secret": false, "is_web": false, "n": 4, "name": "Web", "role": "tab", "states": []},
+  {"frame": [342, 33, 53, 24], "is_secret": false, "is_web": false, "n": 5, "name": "Swift", "role": "tab", "states": []},
+  {"frame": [27, 74, 198, 20], "is_secret": false, "is_web": false, "n": 62, "name": "Seats", "role": "text", "section": "Board", "states": []},
+  {"frame": [26, 341, 150, 70], "is_secret": false, "is_web": false, "n": 63, "name": "Receipt card", "role": "image", "section": "Board", "states": []},
+  {"frame": [260, 341, 200, 70], "is_secret": false, "is_web": false, "n": 64, "name": "Receipts", "role": "group", "section": "Board", "states": []},
+  {"frame": [0, 96, 516, 240], "is_secret": false, "is_web": false, "n": 65, "name": "", "role": "canvas", "states": []}
+]}

@@ -23,7 +23,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .config import get_config_path, is_config_file
+from .computer.tools import COMPUTER_TOOLS, checked
+from .config import get_config_path, get_db_path, is_config_file
 from .files import disk
 from .files import text as texts
 from .files.hiding import CannotPutBack, has_secret, looks_like_env, looks_secret, names_only, put_back, seen
@@ -702,6 +703,10 @@ def validate_tool_arguments(tool_name: str, arguments: dict[str, Any]) -> dict[s
     if not isinstance(arguments, dict):
         raise ValueError("Tool arguments must be a JSON object")
 
+    if tool_name in COMPUTER_TOOLS:
+        checked(tool_name, arguments)
+        return arguments
+
     if tool_name == "edit_file":
         path = arguments.get("path")
         old_text = arguments.get("old_text")
@@ -963,15 +968,10 @@ def _as_seen(raw: bytes, *names: str) -> str:
 
 def resolve_workspace_path(workspace_path: str | Path, target_path: str = ".") -> Path:
     root = Path(workspace_path).expanduser().resolve()
-    if not target_path or target_path.strip() == ".":
-        return root
+    resolved = root if not target_path or target_path.strip() == "." else (root / target_path).resolve()
 
-    candidate_input = Path(target_path)
-    if candidate_input.is_absolute():
-        resolved = candidate_input.resolve()
-    else:
-        resolved = (root / candidate_input).resolve()
-
+    if resolved.is_relative_to((get_db_path().parent / "computer").resolve()):
+        raise WorkspaceSecurityError("This folder holds private windows.")  # words: draft
     if not resolved.is_relative_to(root):
         raise WorkspaceSecurityError(
             f"Path '{target_path}' escapes workspace '{root}'"
@@ -1356,7 +1356,8 @@ async def search_files(
 
     # If the settings could be here, check each open file before reading it.
     settings = get_config_path().resolve()
-    if settings.is_relative_to(root) or (settings.exists() and settings.stat().st_nlink > 1):
+    private = (get_db_path().parent / "computer").resolve()
+    if private.is_relative_to(root) or settings.is_relative_to(root) or (settings.exists() and settings.stat().st_nlink > 1):
         return await asyncio.to_thread(_search_files_python, root, query, glob)
     rg_bin = shutil.which("rg")
     if rg_bin:
@@ -2206,10 +2207,11 @@ def _quoted(path: str | Path) -> str:
 
 
 def _key_rules() -> str:
-    """Nothing that a model starts may read the key, or it could approve its own steps."""
-    path = get_config_path()
-    places = dict.fromkeys((str(path), str(path.resolve())))
-    return "(deny file-read* file-write*\n" + "\n".join(f"    (literal {_quoted(p)})" for p in places) + ")\n"
+    """Nothing that a model starts may read the key, or it could approve its own steps. What was seen in other apps, and
+    which of them may be used, is closed to it as well."""
+    places = (("literal", get_config_path()), ("subpath", get_db_path().parent / "computer"))
+    rules = dict.fromkeys(f"    ({kind} {_quoted(p)})" for kind, place in places for p in (place, place.resolve()))
+    return "(deny file-read* file-write*\n" + "\n".join(rules) + ")\n"
 
 
 def _key_only_profile() -> str:

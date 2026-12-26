@@ -31,6 +31,15 @@ _SESSION = "/api/sessions/{session_id}"
 _ROUTES = {
     "GET /health": 200,
     "GET /api/status": 200,
+    "GET /api/computer": 200,
+    "POST /api/computer/permissions": _HERE,
+    "GET /api/computer/apps": 503,
+    "GET /api/sessions/{session_id}/computer": 404,
+    "PATCH /api/sessions/{session_id}/computer": 404,
+    "PUT /api/sessions/{session_id}/computer/allowed/{what}": 404,
+    "DELETE /api/sessions/{session_id}/computer/allowed/{what:path}": 404,
+    "GET /api/sessions/{session_id}/computer/picture": 404,
+    "GET /api/sessions/{session_id}/computer/pictures/{name}": 404,
     "GET /api/settings": _HERE,
     "PATCH /api/settings": _HERE,
     "GET /api/pairing": _HERE,
@@ -338,7 +347,8 @@ _GUEST_ROUTES = frozenset(
 )
 
 
-async def test_every_route(tmp_path: Path) -> None:
+async def test_every_route(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HYPERGRAVITY_HANDS", str(tmp_path / "no-hands"))
     config = load_or_create_config()
     config.default_workspace = str(tmp_path)
     callers = AsyncMock(spec=Callers)

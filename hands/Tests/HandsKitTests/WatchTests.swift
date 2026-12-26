@@ -1,0 +1,222 @@
+import CoreGraphics
+import Testing
+@testable import HandsKit
+
+/// The person has app 1 in front, with window 10. An agent works in app 2, in window 20 at the left and its sheet 21.
+@Suite struct WatchTests {
+    let senses = FakeSenses()
+    let heard = Heard<Watch.Event>()
+    let back = Heard<pid_t>()
+    let watch: Watch
+
+    init() {
+        let heard = heard, back = back
+        senses.set {
+            $0.front = 1
+            $0.windows = [
+                ScreenWindow(id: 10, pid: 1, level: 0, frame: CGRect(x: 500, y: 0, width: 400, height: 400)),
+                ScreenWindow(id: 21, pid: 2, level: 0, frame: CGRect(x: 100, y: 100, width: 100, height: 100)),
+                ScreenWindow(id: 20, pid: 2, level: 0, frame: CGRect(x: 0, y: 0, width: 600, height: 400)),
+            ]
+        }
+        watch = Watch(senses: senses, focused: { $0 == 2 ? 20 : 10 }, bringBack: { back.add($0) }, tell: { heard.add($0) })
+        watch.begin("a")
+        watch.work(at: Watch.Place(session: "a", app: "two", pid: 2, window: 1, ids: [20, 21]), isTimed: false)
+    }
+
+    private func press(_ change: (inout FakeSenses.Facts) -> Void = { _ in }, at now: Double = 0) {
+        senses.set { $0.keys += 1; change(&$0) }
+        watch.look(at: now)
+    }
+
+    private func click(_ x: CGFloat, _ y: CGFloat) {
+        senses.set { $0.clicks += 1; $0.pointer = CGPoint(x: x, y: y) }
+        watch.look(at: 0)
+    }
+
+    @Test func leavesThePersonAloneInTheirOwnWindow() throws {
+        press()
+        click(550, 50)
+        #expect(heard.all.isEmpty)
+        try watch.check("a")
+    }
+
+    @Test(arguments: [(50.0, 50.0), (150, 150)]) func stopsWhenThePersonClicksIntoTheWindow(x: Double, y: Double) {
+        click(x, y)
+        click(x, y)
+        #expect(heard.all == [.person(session: "a", app: "two", window: 1)])
+        #expect(throws: Trouble(.person, "The person works in this window.")) { try watch.check("a") }
+    }
+
+    @Test func stopsWhenThePersonTypesIntoTheWindow() {
+        senses.set { $0.sinceClick = 0.1; $0.front = 2 }
+        watch.look(at: 0)
+        press(at: 1)
+        #expect(heard.all == [.person(session: "a", app: "two", window: 1)])
+    }
+
+    @Test func aKeyThatLandedThereByMistakeStopsNothing() throws {
+        press { $0.front = 2 }
+        #expect(heard.all == [.cameToFront(app: "two")])
+        try watch.check("a")
+    }
+
+    @Test func goesOnWhenThePersonSaysSo() throws {
+        click(50, 50)
+        watch.goOn("a")
+        try watch.check("a")
+        // What they did before does not count again.
+        watch.look(at: 1)
+        try watch.check("a")
+        click(50, 50)
+        #expect(heard.all.count == 2)
+    }
+
+    @Test func onlyTheSessionInThisWindowStops() throws {
+        watch.begin("b")
+        watch.work(at: Watch.Place(session: "b", app: "one", pid: 1, window: 1, ids: [11]), isTimed: false)
+        click(50, 50)
+        try watch.check("b")
+        #expect(throws: Trouble.self) { try watch.check("a") }
+    }
+
+    // MARK: Escape
+
+    private func escape(at now: Double) {
+        press({ $0.isEscapeDown = true }, at: now)
+        senses.set { $0.isEscapeDown = false }
+        watch.look(at: now + 0.05)
+    }
+
+    @Test func threeTimesEscapeStopsEverything() {
+        watch.begin("b")
+        watch.work(at: Watch.Place(session: "b", app: "one", pid: 1, window: 1, ids: [11]), isTimed: false)
+        for time in [0, 0.3, 0.6] { escape(at: time) }
+        #expect(heard.all == [.stopped(by: "escape", sessions: ["a", "b"])])
+        for session in ["a", "b"] { #expect(throws: Trouble(.stopped, "The work was stopped.")) { try watch.check(session) } }
+    }
+
+    @Test func aStopOfAllIsLiftedForEachAlone() throws {
+        watch.begin("b")
+        watch.stop(nil, by: "menu")
+        watch.goOn("a")
+        try watch.check("a")
+        #expect(throws: Trouble.self) { try watch.check("b") }
+        // Ending the work and beginning again is no way around it.
+        watch.rest("b")
+        watch.begin("b")
+        #expect(throws: Trouble.self) { try watch.check("b") }
+    }
+
+    @Test func nothingIsDoneWithoutWatch() throws {
+        #expect(throws: Trouble(.unclear, "Say watch first.")) { try watch.mustBeWatched("b") }
+        try watch.mustBeWatched("a")
+        watch.rest("a")
+        #expect(throws: Trouble.self) { try watch.mustBeWatched("a") }
+        // A step that was still under way does not bring it back.
+        watch.work(at: Watch.Place(session: "a", app: "two", pid: 2, window: 1, ids: [20]), isTimed: false)
+        #expect(watch.places.isEmpty)
+    }
+
+    @Test func thePersonAtTheWindowStaysThereWhenTheWorkEnds() {
+        click(50, 50)
+        watch.rest("a")
+        watch.begin("a")
+        #expect(throws: Trouble(.person, "The person works in this window.")) { try watch.check("a") }
+    }
+
+    @Test func slowOrHeldEscapeDoesNothing() throws {
+        for time in [0, 1.0, 2.0] { escape(at: time) }
+        senses.set { $0.isEscapeDown = true }
+        for time in [3, 3.1, 3.2, 3.3] { watch.look(at: time) }
+        #expect(heard.all.isEmpty)
+        try watch.check("a")
+    }
+
+    @Test func aPauseEndsAtOnceWhenItIsStopped() async {
+        let watch = watch, start = ContinuousClock.now
+        let work = Task.detached { try watch.pause(5_000, for: "a") }
+        try? await Task.sleep(for: .milliseconds(60))
+        watch.stop(nil, by: "menu")
+        await #expect(throws: Trouble.self) { try await work.value }
+        #expect(ContinuousClock.now - start < .milliseconds(500))
+    }
+
+    @Test func oneSessionCanBeStoppedAlone() throws {
+        watch.stop("b", by: "helper")
+        try watch.check("a")
+        #expect(throws: Trouble.self) { try watch.check("b") }
+        watch.goOn("b")
+        try watch.check("b")
+    }
+
+    // MARK: Lock
+
+    @Test func aLockedMacRests() throws {
+        senses.set { $0.isLocked = true }
+        watch.look(at: 0)
+        #expect(throws: Trouble(.locked, "The screen is locked.")) { try watch.check("a") }
+        senses.set { $0.isLocked = false }
+        watch.look(at: 1)
+        #expect(heard.all == [.locked, .unlocked])
+        try watch.check("a")
+    }
+
+    // MARK: The front
+
+    @Test func anAppThatTakesTheFrontGivesItBack() {
+        // Also while the person is typing.
+        senses.set { $0.front = 2; $0.idle = 0.05 }
+        watch.look(at: 10)
+        watch.look(at: 10.03)
+        #expect(back.all == [1])
+        #expect(heard.all == [.cameToFront(app: "two")])
+        #expect(watch.takenCount == 1)
+        // And once more, when it does it again.
+        senses.set { $0.front = 1 }
+        watch.look(at: 11)
+        senses.set { $0.front = 2 }
+        watch.look(at: 12)
+        #expect(back.all == [1, 1])
+    }
+
+    @Test func aPersonWhoGoesThereStaysThere() {
+        senses.set { $0.isCommandDown = true }
+        watch.look(at: 10)
+        senses.set { $0.isCommandDown = false; $0.front = 2 }
+        watch.look(at: 10.4)
+        watch.look(at: 30)
+        #expect(back.all.isEmpty)
+    }
+
+    @Test func aPersonWhoClicksThereStaysThere() {
+        senses.set { $0.sinceClick = 0.1; $0.front = 2 }
+        watch.look(at: 10)
+        senses.set { $0.sinceClick = 50 }
+        watch.look(at: 60)
+        #expect(back.all.isEmpty)
+    }
+
+    @Test func workInTheAppInFrontLeavesItThere() {
+        let watch = Watch(senses: senses, focused: { _ in nil }, bringBack: { [back] in back.add($0) }, tell: { _ in })
+        senses.set { $0.front = 2 }
+        watch.begin("a")
+        watch.work(at: Watch.Place(session: "a", app: "two", pid: 2, window: 1, ids: [20]), isTimed: false)
+        watch.look(at: 10)
+        #expect(back.all.isEmpty)
+    }
+
+    /// It may be in front before anybody knows its process.
+    @Test func anAppThatOpensInFrontGivesItBackToo() {
+        watch.rest("a")
+        watch.begin("a")
+        watch.beginOpening()
+        senses.set { $0.front = 3 }
+        watch.look(at: 10)
+        watch.work(at: Watch.Place(session: "a", app: "three", pid: 3, window: 0, ids: []), isTimed: false)
+        watch.endOpening()
+        watch.look(at: 10.1)
+        #expect(back.all == [1])
+        #expect(heard.all == [.cameToFront(app: "three")])
+    }
+}

@@ -1,0 +1,6 @@
+{"app": {"id": "net.oovra.hypergravity.hands.testapp", "name": "Hands Test"}, "window": 1, "title": "Expenses", "size": [520, 498], "states": [], "over": "alert", "default": 34, "more": 0, "others": [], "things": [
+  {"frame": [151, 207, 218, 18], "is_secret": false, "is_web": false, "n": 31, "name": "Delete this expense?", "role": "text", "states": []},
+  {"frame": [151, 233, 218, 18], "is_secret": false, "is_web": false, "n": 32, "name": "This cannot be undone.", "role": "text", "states": []},
+  {"frame": [145, 265, 112, 30], "identifier": "action-button-2", "is_secret": false, "is_web": false, "n": 33, "name": "Keep", "role": "button", "states": []},
+  {"frame": [263, 265, 112, 30], "identifier": "action-button-1", "is_secret": false, "is_web": false, "n": 34, "name": "Delete", "role": "button", "states": []}
+]}
