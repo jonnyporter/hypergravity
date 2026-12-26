@@ -920,6 +920,7 @@ AGREED_FAILED_TRIES = _i.Word("hyg.AGREED_FAILED_TRIES", "Tried and failed")  # 
 AGREED_REVISION_NEGATIVE = _i.Word("hyg.AGREED_REVISION_NEGATIVE", "Revision must be 0 or greater.")  # words: draft
 AGREED_REVISION_NEEDS_EDIT = _i.Word("hyg.AGREED_REVISION_NEEDS_EDIT", "Use --revision with --goal, --decision, --boundary, or --clear-failed.")  # words: draft
 AGREED_CLEAR_FAILED_EMPTY = _i.Word("hyg.AGREED_CLEAR_FAILED_EMPTY", "Name the failed attempt ID to clear: --clear-failed ID.")  # words: draft
+DIFF_EMPTY = _i.Word("hyg.DIFF_EMPTY", "No changes to show.")  # words: draft
 AGREED_OLD_HELPER = _i.Word("hyg.AGREED_OLD_HELPER", "Update Hypergravity on your Mac to use this command.")  # words: draft
 AGREED_REPLACE_CONFIRM = _i.Word("hyg.AGREED_REPLACE_CONFIRM", "Replace these items?")  # words: draft
 

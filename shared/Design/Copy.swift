@@ -749,6 +749,10 @@ enum Copy {
         // words: draft
         static var leaveOut: String { tr("Changes.leaveOut", "Leave out") }
         // words: draft
+        static var thisTurn: String { tr("Changes.thisTurn", "This turn") }
+        // words: draft
+        static var againstMain: String { tr("Changes.againstMain", "Against main") }
+        // words: draft
         static var fine: String { tr("Changes.fine", "Mark reviewed") }
         // words: draft
         /// Where: a file or section that was marked.

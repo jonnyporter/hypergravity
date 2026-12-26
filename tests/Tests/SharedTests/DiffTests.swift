@@ -3,6 +3,15 @@ import Testing
 @testable import Shared
 
 struct DiffTests {
+    @Test func comparisonFallsBackWhenTheCommitIsGone() {
+        let list = ChangeRanges(ranges: ["pending": 2, "main": 4],
+                                commits: [.init(id: "app/abc", title: "A change", count: 1)])
+        #expect(list.choices.map(\.count) == [2, 4, 1])
+        #expect(list.selection("app/abc") == "app/abc")
+        #expect(list.selection("turn") == "pending")
+        #expect(list.selection("missing") == "pending")
+    }
+
     @Test func aShortPreviewStopsReadingAtItsLastRow() {
         let line = DiffLine(id: 0, kind: .added, text: "hello", number: 1)
         var reads = 0

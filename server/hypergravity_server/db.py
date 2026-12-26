@@ -3191,6 +3191,16 @@ class Database:
                         return text
         return ""
 
+    async def latest_turn(self, session_id: str) -> str:
+        async with self._connect() as conn:
+            await self._configure_conn(conn)
+            async with conn.execute(
+                "SELECT id FROM messages WHERE session_id = ? AND role = 'user' ORDER BY seq DESC LIMIT 1",
+                (session_id,),
+            ) as cur:
+                row = await cur.fetchone()
+                return row[0] if row else ""
+
     async def list_messages(self, session_id: str) -> list[ChatMessage]:
         async with self._connect(isolation_level=None) as conn:
             conn.row_factory = aiosqlite.Row

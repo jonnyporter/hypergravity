@@ -175,7 +175,7 @@ from .host_keys import keys as host_keys
 from .project_api import register_project_routes
 from .workers_api import register_worker_routes
 from .work_keeper import WorkKeeper
-from . import git_multi, work_multi_api
+from . import change_ranges, git_multi, work_multi_api
 from .work import RepoRecord
 from .work_review import changes_for
 from .work_steps import WorkSteps
@@ -2158,6 +2158,7 @@ def create_app(
         session_id: str,
         request: Request,
         ignore_space: bool = Query(default=False),
+        scope: str = "",
     ) -> dict[str, Any]:
         database: Database = request.app.state.db
         session = await database.get_session(session_id)
@@ -2165,6 +2166,8 @@ def create_app(
             raise HTTPException(status_code=404, detail="Session not found")
         try:
             keeper = request.app.state.work
+            if scope:
+                return await change_ranges.ranges(session, keeper, database, scope, ignore_space)
             if (record := keeper.record_of(session.id)) and len(record.repos) >= 2:
                 return await work_multi_api.changes(keeper, session, record, ignore_space)
             changes = await changes_for(

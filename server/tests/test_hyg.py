@@ -1721,3 +1721,16 @@ def test_undo_single_merge(home: Home) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
     assert not (folder / "new.txt").exists()
     assert (copy / "new.txt").exists()
+
+
+def test_diff_ranges(home: Home) -> None:
+    folder = home.folder("which")
+    (folder / "already.txt").write_text("already")
+    done = home.hyg(folder, "--edits", "[write new.txt]")
+    assert done.returncode == 0, done.stderr
+    turn = home.hyg(folder, "diff", "--turn", "--names")
+    assert "new.txt" in turn.stdout and "already.txt" not in turn.stdout, turn.stderr
+    assert "already.txt" in home.hyg(folder, "diff", "--main", "--names").stdout
+    tip = git(folder, "rev-parse", "HEAD").strip()
+    commit = home.hyg(folder, "diff", "--commit", tip, "--names")
+    assert "days.py" in commit.stdout and "new.txt" not in commit.stdout, commit.stderr

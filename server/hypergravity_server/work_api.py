@@ -14,7 +14,7 @@ from fastapi import Path as PathParam
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
-from . import i18n, words
+from . import change_ranges, i18n, words
 from .agents import LOCAL_AGENT
 from .clients import is_this_mac
 from .conversation import is_secret_path, normalize_comment_path
@@ -179,6 +179,7 @@ class IncludePartRequest(BaseModel):
 
 
 class FineMarkRequest(BaseModel):
+    scope: str = ""
     path: str = Field(min_length=1, max_length=4096)
     content_hash: str = Field(min_length=1, max_length=128)
     fine: bool
@@ -424,6 +425,20 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
         session: Session, body: FineMarkRequest, request: Request
     ) -> dict[str, Any]:
         try:
+            if body.scope:
+                keeper = request.app.state.work
+                compared = await change_ranges.ranges(session, keeper, request.app.state.db, body.scope)
+                record = keeper.record_of(session.id)
+                if not record or not any(f["path"] == body.path and f["content_hash"] == body.content_hash
+                                         for f in compared.get("files", [])):
+                    raise ReviewConflict(words.NOT_FINE_CHANGED)
+                key = body.scope + "\0" + body.path
+                if body.fine:
+                    record.fine_marks[key] = body.content_hash
+                else:
+                    record.fine_marks.pop(key, None)
+                await keeper.save(session.id)
+                return {"path": body.path, "is_fine": body.fine, "content_hash": body.content_hash}
             return await set_fine(
                 session,
                 path=body.path,

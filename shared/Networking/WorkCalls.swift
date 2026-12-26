@@ -815,20 +815,21 @@ extension APIClient: AgreedHelper, ChecksHelper, MergeQueueHelper, PullRequestHe
         )
     }
 
-    func setFileFine(sessionID: String, path: String, contentHash: String, fine: Bool) async throws -> FineMarkResponse {
+    func setFileFine(sessionID: String, path: String, contentHash: String, fine: Bool, scope: String? = nil) async throws -> FineMarkResponse {
         struct Body: Encodable {
             let path: String
             let contentHash: String
             let fine: Bool
+            let scope: String?
             enum CodingKeys: String, CodingKey {
                 case path
                 case contentHash = "content_hash"
-                case fine
+                case fine, scope
             }
         }
         return try await send(
             method: "PUT", path: "/api/sessions/\(sessionID)/fine",
-            body: Body(path: path, contentHash: contentHash, fine: fine), timeout: 20
+            body: Body(path: path, contentHash: contentHash, fine: fine, scope: scope), timeout: 20
         )
     }
 

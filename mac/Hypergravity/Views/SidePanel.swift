@@ -93,45 +93,47 @@ struct SidePanel: View {
         let media = app.client.map { ProofMediaLoader.mac(client: $0, sessionID: session.id) }
         switch window.side ?? .changes {
         case .changes:
-            if now.work?.isMultiRepo == true, let client = app.client {
-                let sessionID = session.id
-                let currentSocket = socket
-                MultiRepoChangesView(
-                    model: MultiRepoChangesModel(
-                        sessionID: sessionID,
-                        client: client,
-                        initialWorkRepos: now.work?.repos ?? [],
-                        refreshWork: { [weak currentSocket] in
-                            guard let detail = try? await client.fetchSessionDetail(id: sessionID),
-                                  let updated = detail.session.work else { return nil }
-                            currentSocket?.take(updated)
-                            return updated
-                        }
-                    ),
-                    session: session,
-                    conversation: conversation,
-                    work: now.work,
-                    isQuiet: isQuiet,
-                    width: width,
-                    widest: widest,
-                    onWidth: onWidth,
-                    onTakeWork: { socket.take($0) },
-                    onRefreshChanges: { Task { await conversation.loadChanges() } }
-                ) {
+            ChangeRange(session: session, client: app.client) {
+                if now.work?.isMultiRepo == true, let client = app.client {
+                    let sessionID = session.id
+                    let currentSocket = socket
+                    MultiRepoChangesView(
+                        model: MultiRepoChangesModel(
+                            sessionID: sessionID,
+                            client: client,
+                            initialWorkRepos: now.work?.repos ?? [],
+                            refreshWork: { [weak currentSocket] in
+                                guard let detail = try? await client.fetchSessionDetail(id: sessionID),
+                                      let updated = detail.session.work else { return nil }
+                                currentSocket?.take(updated)
+                                return updated
+                            }
+                        ),
+                        session: session,
+                        conversation: conversation,
+                        work: now.work,
+                        isQuiet: isQuiet,
+                        width: width,
+                        widest: widest,
+                        onWidth: onWidth,
+                        onTakeWork: { socket.take($0) },
+                        onRefreshChanges: { Task { await conversation.loadChanges() } }
+                    ) {
+                        ChangesPage(
+                            conversation: conversation, git: conversation.git, session: session, work: now.work, leftOut: now.work?.changes?.leftOut,
+                            isQuiet: isQuiet, width: width, widest: widest, onWidth: onWidth
+                        )
+                        .id(session.id)
+                    }
+                    .id(session.id)
+                } else {
                     ChangesPage(
                         conversation: conversation, git: conversation.git, session: session, work: now.work, leftOut: now.work?.changes?.leftOut,
                         isQuiet: isQuiet, width: width, widest: widest, onWidth: onWidth
                     )
                     .id(session.id)
                 }
-                .id(session.id)
-            } else {
-                ChangesPage(
-                    conversation: conversation, git: conversation.git, session: session, work: now.work, leftOut: now.work?.changes?.leftOut,
-                    isQuiet: isQuiet, width: width, widest: widest, onWidth: onWidth
-                )
-                .id(session.id)
-            }
+            }.id(session.id)
         case .preview:
             PreviewPage(
                 proofContent: { controller in

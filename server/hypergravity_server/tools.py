@@ -1290,10 +1290,12 @@ async def _run_bounded_subprocess(
     cwd: Path,
     timeout: float = 30.0,
     max_stdout_bytes: int = MAX_SUBPROCESS_COLLECT_BYTES,
+    env: dict[str, str] | None = None,
 ) -> tuple[int, bytes, bytes]:
     proc = await asyncio.create_subprocess_exec(
         *cmd,
         cwd=str(cwd),
+        env=env,
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,

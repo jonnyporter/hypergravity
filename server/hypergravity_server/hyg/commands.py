@@ -1515,13 +1515,17 @@ def through_pager(desk: Desk, lines: list[str]) -> None:
 
 async def diff(desk: Desk) -> int:
     session = await desk.session()
-    found = await desk.mac.get(f"/api/sessions/{session['id']}/changes", limit=60)
+    scope = "turn" if desk.args.turn else "main" if desk.args.main else desk.args.commit
+    found = await desk.mac.get(f"/api/sessions/{session['id']}/changes", limit=60,
+                               params={"scope": scope} if scope else {})
+    if scope and found.get("scope") != scope:
+        raise HygProblem(hyg_words.AGREED_OLD_HELPER)
     screen = desk.screen
     if not found["is_git_repo"]:
         raise HygProblem(i18n.t("hyg.commands.diff", "{value1} doesn’t use Git, so there are no changes to compare.", value1=folder_of(session)))
     files = found["files"]
     if not files:
-        screen.tell(i18n.t("hyg.commands.diff.1", "No uncommitted changes in {value1}", value1=folder_of(session)))
+        screen.tell(hyg_words.DIFF_EMPTY if scope else i18n.t("hyg.commands.diff.1", "No uncommitted changes in {value1}", value1=folder_of(session)))
         return DONE
     lines: list[str] = []
     groups = found.get("repos") or [{"files": files}]

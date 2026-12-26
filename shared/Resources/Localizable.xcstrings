@@ -4193,6 +4193,28 @@
         }
       }
     },
+    "Changes.thisTurn": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This turn"
+          }
+        }
+      }
+    },
+    "Changes.againstMain": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Against main"
+          }
+        }
+      }
+    },
     "Changes.fine": {
       "extractionState": "manual",
       "localizations": {
