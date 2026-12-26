@@ -4554,4 +4554,7 @@ def sure_push(commits: int) -> str:
     return _i.t("sure.push", "Push {commits}", commits=count(commits, "commit"))  # words: draft
 
 
+SOLVE_WAITING = _i.Word("SOLVE_WAITING", "Undo paused. Review the changes in the copy.")  # words: draft
+
+
 __getattr__ = _i.constants(globals())

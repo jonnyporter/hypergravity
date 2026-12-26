@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ from hypergravity_server import git_merge
 from hypergravity_server.hyg.follow import proof_of
 from hypergravity_server.hyg.screen import Screen
 from hypergravity_server.models import SessionSummary, SolvedPlace, Work
+from hypergravity_server.projects import ChosenCheck
 from hypergravity_server.work import WorkRecord
 from hypergravity_server.work_checks import WrittenCheck
 
@@ -114,6 +116,7 @@ async def test_all_or_none(tmp_path: Path, mixed: bool) -> None:
     assert not await git_merge.take_back(root, first.commit, first.ref)
     assert file.read_text() == "Later\n"
     file.write_text(contents)
+    os.utime(file, (1000, 1000))
     assert await git_merge.take_back(root, first.commit, first.ref)
     assert git(repo, "rev-parse", "HEAD") == before and not git(repo, "status", "--porcelain")
 
@@ -161,3 +164,34 @@ async def test_independent_copies(office: Office) -> None:
     work = await office.until(one, lambda work: work.clash and work.clash.others)
     assert work.clash and [(o.kind, o.files) for o in work.clash.others] == [("same_file", ["test_a.py"])]
     assert (await office.keeper.clashes.places(one, other.id)).places == []
+
+
+@needs_engine
+async def test_edits_during_checks_are_never_committed(
+    office: Office, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    commit(office.repo, test_a_py=FILE)
+    session = await worker(office, "pears")
+    check = WrittenCheck(command="grep -q oranges test_a.py")
+    run = office.keeper.checker.run
+
+    async def edit_during_check(current: SessionSummary, checks: list[ChosenCheck]) -> None:
+        # The checker can run in a temporary copy. Someone types in the live one.
+        (Path(current.workspace_path) / "later.txt").write_text("later\n")
+        await run(current, checks)
+
+    monkeypatch.setattr(office.keeper.checker, "run", edit_during_check)
+    await office.keeper.checker.choose(session, [check])
+    main = commit(office.repo, test_a_py=FILE + added("apples"))
+    work = await lands(office, session)
+    folder = Path(session.workspace_path)
+    assert git(office.repo, "rev-parse", "main") == main
+    assert work.main and work.main.solved and not work.main.taken_back
+    assert any("Undo paused" in note for note in work.main.solutions)
+    assert git(folder, "status", "--porcelain") == "?? later.txt"
+    assert (folder / "later.txt").read_text() == "later\n"
+    (folder / "later.txt").rename(tmp_path / "later.txt")
+    await office.keeper.look(session.id)
+    after = await office.work(session)
+    assert after.main and after.main.taken_back == work.main.solved
+    assert git(folder, "rev-parse", "HEAD") == work.main.solved[0].before

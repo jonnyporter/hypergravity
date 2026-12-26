@@ -885,7 +885,7 @@ def _facts(record: WorkRecord, now: Now) -> dict[str, Any]:
         ),
         "main": WorkMain(
             solved=record.solved, taken_back=record.taken_back,
-            solutions=[
+            solutions=([words.SOLVE_WAITING] if record.undo_solve else []) + [
                 words.joined_clash(s.path, s.first_line, s.ours, s.theirs, s.commit[:10], undone)
                 for places, undone in ((record.solved, False), (record.taken_back, True)) for s in places
             ],

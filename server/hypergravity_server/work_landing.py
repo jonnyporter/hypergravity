@@ -1313,6 +1313,8 @@ class WorkLander:
             if (batch and (facts.target != batch.target or facts.is_on_target) or
                     entry.approved and (facts.tip, facts.tree) != entry.approved):
                 raise _NotLanded(words.BATCH_FILES_CHANGED)
+            if record.undo_solve:
+                raise _NotLanded(words.SOLVE_WAITING)
             if facts.clash:
                 # Also a merge that is under way here. Committing it now would take both sides for decided.
                 if auto := await self._maybe_auto_resolve(project, entry, record, branch, list(facts.clash)):
@@ -1363,7 +1365,7 @@ class WorkLander:
                 try:
                     async def remember(places: list[SolvedPlace]) -> None:
                         record.pending_solve = places
-                        await self._keeper.save(id)
+                        await self._keeper.save(id, required=record)
 
                     if record.is_copy:
                         take_kwargs.update(remember=remember, blocked=[s.path for s in record.taken_back])
@@ -1395,6 +1397,11 @@ class WorkLander:
                     await self._halt_batch(batch, id, words.BATCH_CHECK_FAILED, "check")
                 return None
             if checked.tree != facts.tree or checked.tip != facts.tip:
+                if record.pending_solve:
+                    # A check or a person wrote more. Never commit it on the next pass.
+                    record.undo_solve = True
+                    await self._keeper.save(id)
+                    raise _NotLanded(words.SOLVE_WAITING)
                 continue  # Someone has changed files in the meantime.
             if not checked.tip or not facts.target_tip:
                 raise _NotLanded(words.COULD_NOT_LOOK)

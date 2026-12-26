@@ -3037,7 +3037,7 @@ class WorkKeeper:
                     await self.save(sid)
                 elif record.undo_solve or any(result.state == "failed" for result in facts.results):
                     record.undo_solve = True
-                    await self.save(sid)
+                    await self.save(sid, required=record)
                     if await take_back(root, first.commit, first.ref):
                         return True
             if record.undo_solve and facts.tip == first.before and first.ref == f"refs/heads/{facts.branch}":
@@ -3583,15 +3583,19 @@ class WorkKeeper:
         if record := self._records.get(session_id):
             record.seen = False
 
-    async def save(self, session_id: str) -> None:
+    async def save(self, session_id: str, *, required: WorkRecord | None = None) -> None:
         # A slower earlier save must never overwrite the start or end of a landing.
         async with self.live(session_id).saving:
-            if session_id in self._paused or (record := self._records.get(session_id)) is None:
+            record = self._records.get(session_id)
+            if required is not None and (record is not required or session_id in self._paused):
+                raise GitProblem(words.BATCH_FILES_CHANGED)
+            if record is None or session_id in self._paused:
                 return
             try:
                 await self._db.save_work(session_id, record.model_dump_json(exclude_defaults=True))
             except sqlite3.IntegrityError:
-                pass  # It was deleted in the meantime.
+                if required is not None:
+                    raise GitProblem(words.BATCH_FILES_CHANGED) from None
 
     def live(self, session_id: str) -> Live:
         return self._lives.setdefault(session_id, Live())

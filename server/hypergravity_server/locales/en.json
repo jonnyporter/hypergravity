@@ -421,6 +421,7 @@
   "SHOW_LOST": "Show missing lines",
   "SIMULATOR_ACCESSIBILITY_MISSING": "Allow Accessibility for Hypergravity in System Settings to tap or type in the simulator.",
   "SIMULATOR_NOT_RESPONDING": "Simulator isn’t responding.",
+  "SOLVE_WAITING": "Undo paused. Review the changes in the copy.",
   "SOMEBODY_ELSE_WRITES": "Not saved, another program keeps changing this file. Try again in a moment.",
   "SPARSE_NEEDS_NEWER_GIT": "Sparse patterns need Git 2.35 or newer",
   "STARTER_LABELS": "Change the colors on the main page",

@@ -320,6 +320,10 @@ async def take_back(root: str, merge: str, ref: str) -> bool:
         return False
     if await ask(root, "for-each-ref", "--format=%(refname)", "--contains", merge, "refs/heads", "refs/remotes") != ref:
         return False
+    # An editor can restore the same bytes with a different timestamp. With optional
+    # locks off, status leaves the old timestamp and reset --keep refuses the file.
+    if await ask(root, *_NO_HOOKS, "update-index", "--refresh") is None:
+        return False
     removed = await do(root, "diff", "--no-renames", "--diff-filter=D", "--name-only", "-z", merge + "^1", merge)
     if any(os.path.lexists(Path(root) / path) for path in removed.split("\0") if path):
         return False
