@@ -3574,6 +3574,92 @@ enum Copy {
         }
     }
 
+    // MARK: - Decisions queue
+
+    enum Decisions {
+        // words: draft
+        /// Where: Decisions heading. Longest: 16.
+        static let title = "Decisions"
+        // words: draft
+        /// Where: empty Decisions queue state. Longest: 30.
+        static let empty = "Nothing waiting for you."
+        // words: draft
+        /// Where: summary line with decision count and rough time. Longest: 40.
+        static func summary(count: Int, estimatedSeconds: Int) -> String {
+            let items = CountWords.number(count, "decision", "decisions")
+            if estimatedSeconds < 45 {
+                return "\(items), under a minute"
+            }
+            if estimatedSeconds < 90 {
+                return "\(items), about a minute"
+            }
+            let minutes = max(2, Int((Double(estimatedSeconds) / 60.0).rounded()))
+            return "\(items), about \(CountWords.number(minutes)) minutes"
+        }
+        // words: draft
+        /// Where: index label in Decisions header. Longest: 16.
+        static func index(_ current: Int, of total: Int) -> String {
+            "\(CountWords.number(current)) of \(CountWords.number(total))"
+        }
+        // words: draft
+        /// Where: heading above upcoming decisions. Longest: 12.
+        static let upNext = "Up next"
+        // words: draft
+        /// Where: overflow line under the capped Up next list. Longest: 20.
+        static func more(_ count: Int) -> String { CountWords.more(count) }
+        // words: draft
+        /// Where: Decisions buttons. Longest: 16 each.
+        static let review = "Review"
+        // words: draft
+        static let later = "Later"
+        // words: draft
+        static let putAside = "Put aside"
+        // words: draft
+        static let openSession = "Open session"
+        // words: draft
+        static let voiceAnswer = "Voice answer"
+        // words: draft
+        /// Where: must-read reason when approval is at stake. Longest: 60.
+        static let mustReadAtStake = "At stake. Open to review before allowing."
+        // words: draft
+        /// Where: must-read reason when approval includes file changes. Longest: 60.
+        static let mustReadChanges = "Open the full changes before allowing."
+        // words: draft
+        /// Where: must-read reason when a command does not fit the banner. Longest: 60.
+        static let mustReadFull = "Open to read the full command before allowing."
+        // words: draft
+        /// Where: must-read reason when a secret value is requested. Longest: 60.
+        static let mustReadSecret = "Enter hidden values in the private .env prompt."
+        // words: draft
+        /// Where: must-read reason when lines are missing from the target branch. Longest: 60.
+        static func mustReadLost(branch: String = "main") -> String {
+            "Inspect the missing lines in \(branch) before deciding."
+        }
+        // words: draft
+        /// Where: must-read reason for a held rule step that needs review. Longest: 60.
+        static let mustReadRule = "Open this rule to review before allowing."
+        // words: draft
+        /// Where: must-read reason for an uncertain rule step after restart. Longest: 64.
+        static let mustReadUncertain = "Check whether this finished before running it again."
+        // words: draft
+        /// Where: voice fallback when speech could not be matched. Longest: 60.
+        static let voiceFallback = "Didn’t catch that. Say yes, no, later, or tap."
+        // words: draft
+        /// Where: voice refusal when an item must be opened first. Longest: 60.
+        static let voiceMustReview = "Open this item to review before allowing."
+        // words: draft
+        /// Where: voice fallback when a question offers only fixed choices. Longest: 60.
+        static let voiceChooseOption = "Say one of the listed options, or tap."
+        // words: draft
+        /// Where: spoken confirmation prompt before irreversible non-approval actions. Longest: 100.
+        static func voiceConfirm(effect: String, verb: String) -> String {
+            "\(effect). Say yes again to \(verb), or no to cancel."
+        }
+        // words: draft
+        /// Where: iPhone Decisions hint for headphone controls. Longest: 70.
+        static let headphonesHint = "Headphones: Play reads, Next puts aside, Previous goes back."
+    }
+
     // MARK: - Several repositories in one project
 
     enum Multi {
