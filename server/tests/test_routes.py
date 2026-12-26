@@ -270,6 +270,7 @@ _ROUTES = {
     "POST /api/secrets/{id}": 422,
     "GET /api/places": 200,
     "GET /api/places/{place_id}": 404,
+    "POST /api/places/mac": _HERE,
     "POST /api/places/ssh": _HERE,
     "POST /api/places/{place_id}/install": _HERE,
     "DELETE /api/places/{place_id}/helper": _HERE,

@@ -867,7 +867,7 @@ private struct PhoneButton: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        Button(app.phones.contains(where: \.connected) ? "Phone connected" : app.phones.isEmpty ? "Pair a phone" : "Phone paired") {
+        Button(Copy.Places.pairDevice) {
             Desk.shared.openPairing()
         }
     }
@@ -905,7 +905,7 @@ struct MacLines: View {
     var body: some View {
         let words = MacSentence.sidebar(app)
         VStack(alignment: .leading, spacing: 2) {
-            Text(Copy.List.thisMac).type(.macBar).foregroundStyle(HG.ink).lineLimit(1)
+            Text(Copy.Places.title).type(.macBar).foregroundStyle(HG.ink).lineLimit(1)
             Group {
                 Text(words.title).lineLimit(2)
                 if !words.short.isEmpty { Text(words.short) }

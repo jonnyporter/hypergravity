@@ -23,12 +23,17 @@ from .move import (
     ReceiveMoveRequest,
     ReclaimSessionRequest,
 )
+from .client import parse_pairing_uri
 from .registry import PlaceRegistry
 from .ssh import SshError
 from .tunnels import TunnelError, TunnelManager, serve_tunnel_websocket
 
 Guard = Callable[..., Awaitable[None]]
 WsGuard = Callable[[WebSocket], Awaitable[bool]]
+
+
+class AddMacRequest(BaseModel):
+    uri: str = Field(repr=False)
 
 
 class AddSshPlaceRequest(BaseModel):
@@ -87,6 +92,22 @@ def register_places_routes(
         if place is None:
             raise HTTPException(status_code=404, detail=words.PLACE_NOT_FOUND)
         return place
+
+    @app.post("/api/places/mac", dependencies=mac_guards)
+    async def add_mac(body: AddMacRequest, request: Request) -> dict[str, Any]:
+        registry = _registry(request)
+        try:
+            peer_id = parse_pairing_uri(body.uri)["server_id"]
+            if (
+                not peer_id or peer_id == request.app.state.config.server_id
+                or registry.place_kind(peer_id) is not None
+            ):
+                raise ValueError
+            peer = registry.add_peer_from_uri(body.uri)
+        except (ConfigError, ValueError, OSError):
+            # Never include the invitation in an error.
+            raise HTTPException(400, "Couldn’t add this Mac. Check the pairing link.") from None  # words: draft
+        return registry._peer_dict(peer, include_detail=True)
 
     @app.post("/api/places/ssh", dependencies=mac_guards)
     async def add_ssh_place(body: AddSshPlaceRequest, request: Request) -> dict[str, Any]:

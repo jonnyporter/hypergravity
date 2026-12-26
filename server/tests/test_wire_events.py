@@ -93,8 +93,7 @@ def test_event_fields() -> None:
     emitted = {k for k in sent if k.split(".")[0] not in {"http", "websocket"}} - other
     received = session.keys() | global_events.keys() | files
     # Sent already, read by screens that come with these pieces. An entry that is no longer needed has to go.
-    coming = {"night_updated": "g7-9", "rule_offer_updated": "r7-6b",
-              "guest_suggestion_created": "p8-8", "guest_suggestion_updated": "p8-8"}
+    coming = {"night_updated": "g7-9", "rule_offer_updated": "r7-6b"}
     assert not coming.keys() & received
     assert emitted - coming.keys() == received
     assert {"path", "project", "session", "type"} <= keys

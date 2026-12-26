@@ -100,7 +100,7 @@ private struct MacOverview: View {
     var body: some View {
         VStack(spacing: 0) {
             TopBar(hasRule: false) {
-                Text(Copy.Models.back).type(.macBar).foregroundStyle(HG.ink)
+                Text(Copy.Places.title).type(.macBar).foregroundStyle(HG.ink)
                 Spacer()
             }
             ScrollView {
@@ -124,6 +124,7 @@ private struct MacOverview: View {
                         }
                         .padding(.bottom, 20)
                     }
+                    PlacesView().padding(.bottom, 28)
                     agentsSection
                         .padding(.bottom, 28)
                     if let work, work.hasLoaded, app.usesLMStudio, app.modelServer != .noModels {

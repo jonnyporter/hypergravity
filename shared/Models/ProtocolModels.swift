@@ -2513,6 +2513,7 @@ enum ServerEvent: Decodable, Sendable {
     case turnCompleted(message: ChatMessage, outcome: String?)
     case workUpdated(Work)
     case reviewUpdated(ChangeReview)
+    case guestSuggestion(GuestSuggestion)
     case checkOutput(check: String, text: String)
     case downloadUpdated(ModelDownload)
     case error(message: String)
@@ -2541,13 +2542,17 @@ enum ServerEvent: Decodable, Sendable {
         case questionID = "question_id"
         case outcome
         case lastRun = "last_run"
-        case work, check, text, download, review
+        case work, check, text, download, review, suggestion
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let type = try c.decode(String.self, forKey: .type)
         switch type {
+        case "guest_suggestion_created":
+            self = .guestSuggestion(try c.decode(GuestSuggestion.self, forKey: .suggestion))
+        case "guest_suggestion_updated":
+            self = .guestSuggestion(try c.decode(GuestSuggestion.self, forKey: .suggestion))
         case "session_purged":
             self = .sessionPurged(try SessionPurged(from: decoder))
         case "model_reading":

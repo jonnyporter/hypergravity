@@ -62,7 +62,12 @@ struct ConversationView: View {
                     .overlay(alignment: .bottom) { Rule() }
             }
             transcript(now)
-            foot(now)
+            GuestReplies(socket: socket, sessionID: session.id)
+            if let move = session.move, move.moveState.locksWrites || move.moveState == .committed {
+                Text(Copy.Places.moved).type(.macNote).padding()
+            } else {
+                foot(now)
+            }
         }
         .environment(\.isMacInReach, app.isConnected)
         .onAppear {
@@ -200,6 +205,7 @@ struct ConversationView: View {
                 if !facts.isEmpty { FactLine(facts: facts) { window.toggle(WindowModel.Side($0)) } }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            SessionPlacesMenu(session: session).id(session.id)
             // Once the panel shows one of them, it has the same names at its own top.
             if window.side == nil || window.openApproval != nil {
                 HStack(spacing: 18) {

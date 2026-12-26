@@ -4,6 +4,10 @@ import SwiftUI
 struct PairView: View {
     @Environment(AppModel.self) private var app
 
+    @State private var kind = DeviceKind.phone
+    @State private var rights = DeviceRights.look
+    @State private var problem: String?
+    @State private var creating = false
     @State private var link: String?
     @State private var asksForNew = false
     @State private var didCopy = false
@@ -31,7 +35,8 @@ struct PairView: View {
         .windowLife()
         .macLook()
         // A phone that was just paired has used up the code.
-        .task(id: [app.isConnected.description] + app.phones.map(\.id).sorted()) { await keepFresh() }
+        .onChange(of: app.phones.map(\.id).sorted()) { _, _ in link = nil }
+        .onChange(of: app.isConnected) { _, _ in link = nil }
         // Nobody can use a picture of the code then.
         .onDisappear { if !isElsewhere { Task { await app.forgetPairingCodes() } } }
         .task {
@@ -47,14 +52,26 @@ struct PairView: View {
         .sheet(isPresented: $asksForNew) { question }
     }
 
-    /// A new code well before the time of this one is over.
-    private func keepFresh() async {
-        while app.isConnected, !Task.isCancelled {
-            let code = await app.pairingCode()
+    private func makeCode() async {
+        guard let client = app.client, !creating else { return }
+        creating = true
+        problem = nil
+        defer { creating = false }
+        do {
+            let code = try await client.makePairingCode(kind: kind, rights: rights)
+            guard code.kind == kind, code.rights == rights else {
+                await app.forgetPairingCodes()
+                problem = Copy.Places.olderHelper
+                return
+            }
             guard !Task.isCancelled else { return }
-            link = code?.link
-            try? await Task.sleep(for: .seconds(code.map { $0.seconds / 2 } ?? 2))
-        }
+            isElsewhere = false
+            link = code.link
+            Task {
+                try? await Task.sleep(for: .seconds(max(1, code.seconds)))
+                if link == code.link { link = nil }
+            }
+        } catch { problem = error.localizedDescription }
     }
 
     private var code: some View {
@@ -70,7 +87,7 @@ struct PairView: View {
                     .accessibilityLabel("Pairing code")
                     .accessibilityAddTraits(.isImage)
             } else {
-                Text("Creating code").type(.macRow).foregroundStyle(HG.muted)
+                Text(Copy.Places.pairDevice).type(.macRow).foregroundStyle(HG.muted)
             }
         }
         .frame(width: 340, height: 340)
@@ -78,29 +95,44 @@ struct PairView: View {
 
     private var words: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Scan with your iPhone")
+            Text(Copy.Places.pairDevice)
                 .type(TypeStyle(face: .serif, size: 42, lineHeight: 1.08, tracking: -0.84))
                 .foregroundStyle(HG.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
-            Text(app.hadPhonesBefore ? Self.again : "Open Hypergravity on your iPhone and scan this code. Anyone with this code can access this Mac’s sessions, so keep it private.")
-                .type(.macBody)
-                .foregroundStyle(HG.muted)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 12)
-                .padding(.bottom, 18)
+            Picker(Copy.Places.pairDevice, selection: $kind) {
+                ForEach(DeviceKind.pairable, id: \.self) { Text($0.label).tag($0) }
+            }.pickerStyle(.segmented).labelsHidden().disabled(creating || link != nil).padding(.top, 12)
+            Picker("Rights", selection: $rights) { // words: draft
+                ForEach(DeviceRights.assignable, id: \.self) { Text($0.label).tag($0) }
+            }.pickerStyle(.segmented).labelsHidden().disabled(creating || link != nil)
+            Text(rights.note).type(.macNote).padding(.vertical, 10)
+            if let problem { ProblemLine(text: problem) { self.problem = nil } }
+            if link == nil {
+                Button("Create code") { Task { await makeCode() } } // words: draft
+                    .buttonStyle(.macPill()).disabled(creating || !app.isConnected)
+            } else {
+                Button("Cancel code") { // words: draft
+                    link = nil
+                    Task { await app.forgetPairingCodes() }
+                }
+            }
             let readiness = app.readySummary.pairRow
             row(readiness.title, readiness.note, isDone: readiness.isReady)
-            row(phone.title, phone.note, isDone: phone.isReady, detail: PermissionHint.macLocalNetwork.text)
+            if kind == .phone {
+                row(phone.title, phone.note, isDone: phone.isReady, detail: PermissionHint.macLocalNetwork.text)
+            } else {
+                Text("Copy this link into Places on the other Mac. Keep it private.").type(.macNote) // words: draft
+            }
             OpenAtStartRow()
             HStack(spacing: 10) {
                 Button(didCopy ? "Copied" : "Copy pairing link") { copy() }
                     .buttonStyle(.macPill(isFilled: false, height: 36))
                     .disabled(link == nil)
-                Button("New code") { asksForNew = true }
+                Button("Disconnect all devices") { asksForNew = true } // words: draft
                     .buttonStyle(.macQuiet(HG.muted, .macRow, height: 36))
                     .padding(.leading, 8)
-                    .disabled(link == nil || app.isOldHelper)
+                    .disabled(creating || !app.isConnected || app.isOldHelper)
                     .help(app.isOldHelper ? "Hypergravity on your Mac is an older version started in Terminal. Create a new code there." : "")
             }
             .padding(.top, 16)
@@ -153,8 +185,8 @@ struct PairView: View {
 
     private var question: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Create a new code?").type(.macTitle).foregroundStyle(HG.ink).accessibilityAddTraits(.isHeader)
-            Text("Every paired phone will be disconnected at once and must scan the new code. Sessions and settings stay unchanged.")
+            Text("Disconnect all devices?").type(.macTitle).foregroundStyle(HG.ink).accessibilityAddTraits(.isHeader) // words: draft
+            Text("Every paired device will be disconnected at once and must pair again. Sessions and settings stay unchanged.") // words: draft
                 .type(.macBody)
                 .foregroundStyle(HG.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -163,7 +195,7 @@ struct PairView: View {
                 Button("Cancel") { asksForNew = false }
                     .buttonStyle(.macPill(isFilled: false))
                     .keyboardShortcut(.cancelAction)
-                Button("Create new code") {
+                Button("Disconnect all", role: .destructive) { // words: draft
                     asksForNew = false
                     Task { if await app.endAllPairings() { link = nil } }
                 }

@@ -1239,7 +1239,9 @@ struct GuestLink: Codable, Equatable, Identifiable, Sendable {
         let rawRevoked: String? = c.kindly(.revokedAt)
         let trimmedRevoked = rawRevoked?.trimmingCharacters(in: .whitespacesAndNewlines)
         revokedAt = (trimmedRevoked?.isEmpty == false) ? trimmedRevoked : nil
-        waitingSuggestions = max(0, c.kindly(.waitingSuggestions) ?? 0)
+        enum Other: String, CodingKey { case pending = "pending_suggestions" }
+        let other = try decoder.container(keyedBy: Other.self)
+        waitingSuggestions = max(0, c.kindly(.waitingSuggestions) ?? other.kindly(.pending) ?? 0)
     }
 
     var isRevoked: Bool { revokedAt != nil }
@@ -1295,7 +1297,7 @@ struct CreatedGuestLink: Decodable, Equatable, Sendable {
     let url: String
 
     enum CodingKeys: String, CodingKey {
-        case url
+        case url, link
     }
 
     init(link: GuestLink, url: String) {
@@ -1305,7 +1307,7 @@ struct CreatedGuestLink: Decodable, Equatable, Sendable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        let rawURL = try c.decode(String.self, forKey: .url)
+        let rawURL = try (c.decodeIfPresent(String.self, forKey: .url) ?? c.decode(String.self, forKey: .link))
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !rawURL.isEmpty else {
             throw DecodingError.dataCorruptedError(

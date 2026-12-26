@@ -452,6 +452,7 @@ async def test_places_api_scopes_rights_caching_and_tagged_models(tmp_path: Path
         expected = {
             "GET /api/places": "look",
             "GET /api/places/{place_id}": "look",
+            "POST /api/places/mac": "mac_only",
             "POST /api/places/ssh": "mac_only",
             "POST /api/places/{place_id}/install": "mac_only",
             "DELETE /api/places/{place_id}/helper": "mac_only",
@@ -1376,3 +1377,15 @@ async def test_ssh_install_and_remove_cancel_in_flight_refresh(tmp_path: Path) -
     reloaded.load()
     assert reloaded.get(place_id).helper_version is None  # type: ignore[union-attr]
     await registry.close()
+
+async def test_mac_invitation_is_never_echoed(tmp_path: Path) -> None:
+    async with _helper(tmp_path) as (app, mac, _):
+        async with _helper(tmp_path / "other", name="other.db", fresh_config=True) as (_, other, _):
+            invite = await other.post("/api/pairing", json={"kind": "mac", "rights": "look"})
+            uri = invite.json()["pairing_uri"]
+            parsed = parse_pairing_uri(uri)
+            for link, expected in [(uri, 200), (uri, 400), ("invalid", 400)]:
+                result = await mac.post("/api/places/mac", json={"uri": link})
+                assert result.status_code == expected
+                assert parsed["invite"] not in result.text
+            assert app.state.places.get_peer(parsed["server_id"]) is not None

@@ -33,6 +33,16 @@ final class SessionSocket: ObservableObject {
     @Published private(set) var connectionState: SocketConnectionState = .disconnected
     @Published private(set) var agentState: AgentState = .idle
     @Published private(set) var statusDetail: String?
+    @Published private(set) var guestSuggestions: [GuestSuggestion] = []
+    private var reviewedSuggestions: Set<String> = []
+
+    func receiveSuggestion(_ item: GuestSuggestion) {
+        guard item.sessionID.isEmpty || item.sessionID == sessionID else { return }
+        if !item.isPending { reviewedSuggestions.insert(item.id) }
+        guestSuggestions.removeAll { $0.id == item.id }
+        if item.isPending, !reviewedSuggestions.contains(item.id) { guestSuggestions.append(item) }
+    }
+
     @Published var messages: [ChatMessage] = []
     @Published var pendingApprovals: [ApprovalRequest] = []
     @Published var pendingQuestions: [UserQuestion] = []
@@ -455,6 +465,8 @@ final class SessionSocket: ObservableObject {
     private func applySessionDetail(_ detail: SessionDetail, askedAt: Clocks) {
         flushPendingDeltas()
         mergeHistoricalMessages(detail.messages)
+        if eventClock == askedAt.event { guestSuggestions = [] }
+        for item in detail.suggestions { receiveSuggestion(item) }
         if !hasHistory { hasHistory = true }
 
         if eventClock == askedAt.event {
@@ -1950,6 +1962,9 @@ final class SessionSocket: ObservableObject {
 
         case let .workUpdated(new):
             take(new)
+
+        case let .guestSuggestion(item):
+            receiveSuggestion(item)
 
         case let .reviewUpdated(new):
             if review != new { review = new }

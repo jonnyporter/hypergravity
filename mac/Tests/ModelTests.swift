@@ -3,6 +3,22 @@ import XCTest
 /// The lists, words and choices of the Mac app, without any window.
 @MainActor
 final class ModelTests: XCTestCase {
+    func testGuestReplyStaysDismissedAfterLateCreation() throws {
+        let client = APIClient(config: .init(macName: "Test", lanURL: "http://127.0.0.1:9", token: "test"))
+        let socket = SessionSocket(sessionID: "s", apiClient: client)
+        let created = Data(#"{"type":"guest_suggestion_created","suggestion":{"id":"a","session_id":"s","text":"Look here"}}"#.utf8)
+        socket.handleIncomingData(created)
+        socket.handleIncomingData(created)
+        XCTAssertEqual(socket.guestSuggestions.map(\.text), ["Look here"])
+        socket.handleIncomingData(Data(#"{"type":"guest_suggestion_updated","suggestion":{"id":"a","session_id":"s","status":"dismissed"}}"#.utf8))
+        socket.handleIncomingData(created)
+        XCTAssertTrue(socket.guestSuggestions.isEmpty)
+        let raw = Data(#"{"id":"a","link":"https://relay.invalid/guest#once","pending_suggestions":2}"#.utf8)
+        let guest = try JSONDecoder().decode(CreatedGuestLink.self, from: raw)
+        XCTAssertEqual(guest.link.waitingSuggestions, 2)
+        XCTAssertTrue(guest.url.hasSuffix("#once"))
+    }
+
     private func session(
         _ id: String, updated: String = "2026-01-02T10:00:00Z", active: Bool = false,
         state: AgentState = .idle, approval: Bool = false, question: Bool = false, title: String? = nil

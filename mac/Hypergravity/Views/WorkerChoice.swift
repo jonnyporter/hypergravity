@@ -12,6 +12,7 @@ struct WorkerChoice: View {
     @Binding var context: Int
     let onChoose: (Worker) -> Void
 
+    @State private var remotePlaces: [PlaceInfo] = []
     @State private var fieldArea = LengthFieldArea()
 
     var body: some View {
@@ -20,6 +21,18 @@ struct WorkerChoice: View {
             short: worker.flatMap { $0.shortName(models: app.models, agents: app.agents) }, label: Copy.Box.worker, width: 400
         ) { close in
             VStack(alignment: .leading, spacing: 20) {
+                if !remotePlaces.isEmpty {
+                    Menu(Copy.Places.computersHeading) {
+                        ForEach(remotePlaces) { place in
+                            Section(place.name) {
+                                if let reason = place.disabledReason { Text(reason) }
+                                ForEach(place.models) { model in
+                                    Text(model.displayLabel)
+                                }
+                            }
+                        }
+                    }
+                }
                 WorkerList(worker: worker, isWorking: isWorking, close: close) { chosen in
                     onChoose(chosen)
                     close()
@@ -36,6 +49,10 @@ struct WorkerChoice: View {
                 }
             }
             .lengthFieldScope(fieldArea)
+            .task {
+                guard let api = app.client else { return }
+                remotePlaces = (try? await api.fetchPlaces().filter { !$0.isLocal }) ?? []
+            }
         }
     }
 

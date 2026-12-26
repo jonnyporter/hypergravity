@@ -136,6 +136,7 @@ struct AddSSHPlaceRequest: Encodable, Equatable, Sendable {
 
 struct InstallHelperRequest: Encodable, Equatable, Sendable {
     let confirm: Bool
+    enum CodingKeys: String, CodingKey { case confirm = "confirmed" }
 }
 
 struct ForwardPortRequest: Encodable, Equatable, Sendable {
@@ -300,6 +301,17 @@ enum PlacesResponseValidation {
 
 private struct EmptyPlacesBody: Encodable {}
 
+private struct SuggestionReply: Decodable {
+    let item: GuestSuggestion
+
+    enum CodingKeys: CodingKey { case suggestion }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        item = try c.decodeIfPresent(GuestSuggestion.self, forKey: .suggestion) ?? GuestSuggestion(from: decoder)
+    }
+}
+
 extension PlacesHelper {
     /// Returns legacy full rights when talking to an older helper without `/api/devices/me`.
     func fetchDeviceIdentityOrLegacy() async throws -> DeviceIdentity {
@@ -401,7 +413,7 @@ extension PlacesHelper where Self: PlacesSender {
     }
 
     func removePlaceHelper(id: String) async throws -> PlaceInfo {
-        try await send(method: "DELETE", path: try PlacesPath.placeHelper(id), queryItems: [], timeout: 60)
+        try await send(method: "DELETE", path: try PlacesPath.placeHelper(id), queryItems: [URLQueryItem(name: "confirmed", value: "true")], timeout: 60)
     }
 
     func forgetPlace(id: String) async throws {
@@ -477,13 +489,14 @@ extension PlacesHelper where Self: PlacesSender {
         suggestionID: String,
         action: SuggestionAction
     ) async throws -> GuestSuggestion {
-        try await send(
+        let reply: SuggestionReply = try await send(
             method: "POST",
             path: try PlacesPath.sessionSuggestion(sessionID: sessionID, suggestionID: suggestionID),
             queryItems: [],
             body: SuggestionDecisionRequest(action: action),
             timeout: 20
         )
+        return reply.item
     }
 }
 
