@@ -688,6 +688,16 @@ enum Copy {
     /// The page with the names and values of a project, for the most part keys.
     enum Env {
         // words: draft
+        /// Where: below "Env", the first row above the files on the iPhone. Longest: 36.
+        static let whatItIs = "Keys and settings from .env"
+        // words: draft
+        /// Where: in the question of the system for the face or the code of the iPhone. When: somebody
+        /// wants to see or copy a hidden value. Longest: 50.
+        static let faceReason = "See the values in .env"
+        // words: draft
+        /// Where: a notice. When: this iPhone has neither Face ID nor a code. Longest: 70.
+        static let noPasscode = "Set a passcode on this iPhone to see values here."
+        // words: draft
         /// Where: a tab beside "Files", and the title of the page. Longest: 6.
         static let title = "Env"
         // words: draft
@@ -881,6 +891,30 @@ enum Copy {
     /// The page for a file that one can type in, the list of files, and finding in them. A file
     /// saves by itself a moment after the last letter. An agent can write into it at the same time.
     enum Files {
+        // words: draft
+        /// Where: the page with all files, on the iPhone. Longest: 10.
+        static let title = "Files"
+        // words: draft
+        /// Where: a button at the top of a file on the iPhone. When: one only reads yet. Longest: 6.
+        static let edit = "Edit"
+        // words: draft
+        /// Where: the same button, and one above the keyboard. When: one types. Longest: 6.
+        static let done = "Done"
+        // words: draft
+        /// Where: a key above the keyboard of the iPhone. Longest: 4.
+        static let tab = "Tab"
+        // words: draft
+        /// VoiceOver: a key above the keyboard of the iPhone.
+        static let redo = "Redo"
+        // words: draft
+        /// Where: the empty field above the files on the iPhone. True: it finds names of files, and lines in them. Longest: 32.
+        static let searchBoth = "Find a file or a line"
+        // words: draft
+        /// VoiceOver: a folder in the list.
+        static let isOpen = "Open"
+        // words: draft
+        /// VoiceOver: a folder in the list.
+        static let isClosed = "Closed"
         // words: draft
         /// Where: small and quiet, at the right of the file's name. When: all that was typed is on
         /// the disk. It stands there most of the time. Longest: 14.

@@ -25,9 +25,6 @@ struct EnvPage: View {
 
     @State private var width: CGFloat = 440
 
-    /// The files that are watched, with the versions they have.
-    private var watched: [FileWork] { (env.env?.files ?? []).map { files.work(FileKey(place: env.place, path: $0.path)) } }
-
     var body: some View {
         VStack(spacing: 0) {
             EnvNotices(env: env)
@@ -44,20 +41,6 @@ struct EnvPage: View {
             env.hide()
             window?.wantedWidth = nil
         }
-        .background { ForEach(watched) { Watcher(work: $0, files: files) { env.load() } } }
-    }
-}
-
-/// Hears when somebody else writes into a file with keys.
-private struct Watcher: View {
-    let work: FileWork
-    let files: OpenFiles
-    let onChange: () -> Void
-
-    var body: some View {
-        Color.clear
-            .onAppear { files.show(work) }
-            .onDisappear { files.hide(work) }
-            .onChange(of: work.file?.version) { old, _ in if old != nil { onChange() } }
+        .background { EnvWatch(env: env, files: files) }
     }
 }

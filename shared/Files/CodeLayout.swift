@@ -1,3 +1,4 @@
+import SwiftUI
 #if os(macOS)
 import AppKit
 typealias PlatformFont = NSFont
@@ -59,12 +60,15 @@ struct CodeLook: Equatable {
 
     /// On the Mac code goes on to the right and text to be read goes on below. A phone is too
     /// narrow for the first.
-    static func of(_ path: String, _ palette: Palette) -> CodeLook {
+    static func of(_ path: String, _ palette: Palette, _ size: DynamicTypeSize = .large) -> CodeLook {
         #if os(macOS)
         let prose = ["md", "markdown", "txt", "text", "rst"]
         return CodeLook(palette, size: 12.5, pitch: 20, wraps: prose.contains((path as NSString).pathExtension.lowercased()))
         #else
-        return CodeLook(palette, size: 13, pitch: 21, wraps: true)
+        // Up to twice as large. Beyond that a line has too few letters to read code.
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size))
+        let scale = min(UIFontMetrics(forTextStyle: .body).scaledValue(for: 100, compatibleWith: traits) / 100, 2)
+        return CodeLook(palette, size: 13 * scale, pitch: (21 * scale).rounded(), wraps: true)
         #endif
     }
 

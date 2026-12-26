@@ -541,3 +541,28 @@ private struct DoneSign: View {
         .alignmentGuide(.firstTextBaseline) { $0[.bottom] }
     }
 }
+
+/// Hears when somebody else writes into a file with keys, also when nobody has it open as text.
+struct EnvWatch: View {
+    let env: EnvWork
+    let files: OpenFiles
+
+    var body: some View {
+        ForEach((env.env?.files ?? []).map { files.work(FileKey(place: env.place, path: $0.path)) }) { work in
+            Watcher(work: work, files: files) { env.load() }
+        }
+    }
+
+    private struct Watcher: View {
+        let work: FileWork
+        let files: OpenFiles
+        let onChange: () -> Void
+
+        var body: some View {
+            Color.clear
+                .onAppear { files.show(work) }
+                .onDisappear { files.hide(work) }
+                .onChange(of: work.file?.version) { old, _ in if old != nil { onChange() } }
+        }
+    }
+}

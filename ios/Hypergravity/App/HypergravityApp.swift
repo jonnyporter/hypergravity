@@ -68,8 +68,20 @@ struct RouteScreen: View {
     let route: Route
 
     @EnvironmentObject private var navigator: Navigator
+    @State private var door = FileDoor()
 
     var body: some View {
+        // Names of files lead to their pages wherever they stand in a session.
+        screen.opensFiles(route.chat == nil ? nil : door).onAppear {
+            guard let chat = route.chat else { return }
+            door.open = { [weak navigator, weak chat] spot, _ in
+                if let chat { navigator?.open(.chatFile(chat, path: spot.path, line: spot.line, word: spot.word)) }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var screen: some View {
         switch route {
         case .mac: MacScreen()
         case .loading: LoadingScreen()
@@ -90,7 +102,10 @@ struct RouteScreen: View {
         case let .chatApproval(chat, approvalID): ChatApprovalScreen(chat: chat, approvalID: approvalID)
         case let .chatQuestion(chat, questionID): QuestionScreen(chat: chat, questionID: questionID)
         case let .chatChanges(chat): ChangesScreen(chat: chat)
-        case let .chatFile(chat, path): FileScreen(chat: chat, path: path)
+        case let .chatFiles(chat): FilesScreen(chat: chat)
+        case let .chatFile(chat, path, line, word, isAsText):
+            FileScreen(chat: chat, path: path, target: line == nil && word == nil ? nil : FileTarget(line: line, word: word), isAsText: isAsText)
+        case let .chatEnv(chat): EnvScreen(chat: chat)
         case let .chatWork(chat, place): WorkScreen(chat: chat, place: place)
         case let .chatModels(chat): ChatModelsScreen(chat: chat)
         case let .chatLoading(chat): ChatLoadingScreen(chat: chat)
