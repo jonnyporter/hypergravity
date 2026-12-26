@@ -9,6 +9,7 @@ final class WindowModel {
         /// The black hole and one message box.
         case start
         case decisions(Set<String>?)
+        case rules
         case session(String)
         case project(String)
         /// This Mac: memory and models.
@@ -313,6 +314,20 @@ final class WindowModel {
 
     @ObservationIgnored weak var decisionModel: DecisionsModel?
     private var beforeDecisions: Place = .start
+
+    var selectedRule: String?
+    var newRuleRequest = 0
+
+    func showRules(_ id: String? = nil) {
+        guard !isSingle else { return }
+        isSearching = false
+        isImporting = false
+        finding = nil
+        openApproval = nil
+        projectSide = nil
+        selectedRule = id
+        place = .rules
+    }
 
     func showDecisions(sessionIDs: Set<String>? = nil) {
         guard !isSingle else { return }

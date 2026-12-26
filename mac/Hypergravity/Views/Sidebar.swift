@@ -67,6 +67,18 @@ struct Sidebar: View {
                             .padding(.top, 4)
                             .padding(.bottom, 18)
                     }
+                    if let summary = app.rulesSummary {
+                        Button { window.showRules() } label: {
+                            HStack {
+                                Text(Copy.Rules.title)
+                                Spacer()
+                                Text(summary).type(.macNote).foregroundStyle(HG.muted)
+                            }
+                        }
+                        .buttonStyle(.macQuiet(HG.ink, .macRowStrong))
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 12)
+                    }
                     if app.groups.waiting.count >= 2 {
                         Button(Copy.Decisions.summary(app.groups.waiting.count, seconds: app.groups.waiting.count * 20)) {
                             window.showDecisions()

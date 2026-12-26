@@ -88,6 +88,9 @@ struct MainWindow: View {
         .macLook()
         .opensFiles(window.door)
         .environment(window)
+        .task(id: app.isConnected ? app.connectionGeneration : -1) {
+            if app.isConnected && !window.isSingle { await app.watchRules() }
+        }
         // A session that was deleted, here or on the phone. Cached archived sessions stay open across refreshes.
         .onChange(of: app.openableSessionIDs) { _, ids in
             if let id = window.sessionID, app.hasSessions, !ids.contains(id), !window.isStarting { window.startNew() }
@@ -120,6 +123,15 @@ struct MainWindow: View {
         case let .project(path):
             ProjectView(path: path)
                 .id(path)
+        case .rules:
+            if let client = app.client, let list = app.rulesList {
+                RulesView(client: client, list: list)
+                    .id(app.connectionGeneration)
+                    .disabled(!app.isConnected)
+                    .opacity(app.isConnected ? 1 : 0.6)
+            } else {
+                PlainPage(title: Copy.Rules.title, text: Copy.Rules.macNotReachable)
+            }
         case let .decisions(ids):
             if let client = app.client {
                 DecisionsView(client: client, sessionIDs: ids, window: window, app: app)

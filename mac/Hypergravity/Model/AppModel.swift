@@ -31,6 +31,24 @@ final class AppModel {
     /// Claude Code, Codex and Antigravity, whether they can work here or not.
     private(set) var agents: [AgentInfo] = []
     /// Project folders with session counts from `GET /api/projects`.
+    private(set) var rulesList: RulesListModel?
+    var rulesSummary: String? {
+        guard let list = rulesList, list.isSupported, list.hasLoaded else { return nil }
+        return list.overview().summaryLine
+    }
+
+    func watchRules() async {
+        guard let list = rulesList else { return }
+        while !Task.isCancelled && list === rulesList {
+            if isConnected && !list.isLoading && !list.isTogglingAll &&
+                list.togglingRuleIDs.isEmpty && list.busySuggestionIDs.isEmpty {
+                await list.load()
+                if !list.isSupported { return }
+            }
+            do { try await Task.sleep(for: .seconds(30)) } catch { return }
+        }
+    }
+
     private(set) var projects: [ProjectRow] = []
     /// False when `/api/projects` returned 404 on an older helper.
     private(set) var supportsProjects = true
@@ -434,6 +452,7 @@ final class AppModel {
         }
         events?.stop()
         if let client {
+            rulesList = RulesListModel(client: client, device: .mac)
             events = EventsSocket(client: client)
             events?.onSessionPurged = { [weak self] in self?.receivePurge($0) }
             events?.start()

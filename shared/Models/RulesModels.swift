@@ -1813,6 +1813,15 @@ struct RuleSuggestionAcceptRequest: Encodable, Equatable, Sendable {
         case expectedHash = "expected_hash"
     }
 
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(confirm, forKey: .confirm)
+        // A missing file is bound to an explicit null hash.
+        try c.encode(expectedHash, forKey: .expectedHash)
+        try c.encodeIfPresent(sentence, forKey: .sentence)
+        try c.encode(enable, forKey: .enable)
+    }
+
     init(confirm: Bool = true, expectedHash: String? = nil, sentence: String? = nil, enable: Bool = false) {
         self.confirm = confirm
         self.expectedHash = expectedHash

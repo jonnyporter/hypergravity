@@ -90,7 +90,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             .separator(),
             command(.findFile), command(.goToLine),
             .separator(),
-            command(.project), command(.thisMac),
+            command(.project), command(.rules), command(.thisMac),
         ]
         for item in goItems { goMenu.addItem(item) }
         fixedGoItems = goMenu.items.count

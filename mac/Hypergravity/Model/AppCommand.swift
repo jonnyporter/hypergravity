@@ -7,7 +7,7 @@ enum AppCommand: String, CaseIterable, Identifiable {
     case send, steerNow, stop, approve, reject
     case rename, delete, pin, later, archive, copyDiff, showInFinder, openTerminal
     case findFile, findWords, goToLine, save
-    case dictate, readAloud, decisions, search, nextWaiting, previousSession, nextSession, project, thisMac
+    case dictate, readAloud, decisions, rules, search, nextWaiting, previousSession, nextSession, project, thisMac
     case sidebar, listOrder, changes, checks, preview, files, env, plan, terminal
     case pair, keyboard
 
@@ -28,7 +28,7 @@ enum AppCommand: String, CaseIterable, Identifiable {
             case .message: return [.dictate, .readAloud, .send, .steerNow, .stop, .approve, .reject]
             case .files: return [.findFile, .findWords, .goToLine, .save]
             case .window: return [.sidebar, .listOrder, .changes, .checks, .preview, .files, .env, .plan, .terminal, .copyDiff]
-            case .more: return [.showInFinder, .openTerminal, .project, .thisMac, .pair, .keyboard]
+            case .more: return [.showInFinder, .openTerminal, .project, .rules, .thisMac, .pair, .keyboard]
             }
         }
     }
@@ -61,6 +61,7 @@ enum AppCommand: String, CaseIterable, Identifiable {
         case .dictate: return Copy.Speaking.dictate
         case .readAloud: return Copy.Speaking.readAloud
         case .decisions: return Copy.Decisions.title
+        case .rules: return Copy.Rules.title
         case .nextWaiting: return "Next waiting session"
         case .previousSession: return "Previous session" // words: draft
         case .nextSession: return "Next session" // words: draft
@@ -107,6 +108,7 @@ enum AppCommand: String, CaseIterable, Identifiable {
         case .dictate: return Copy.Speaking.dictate
         case .readAloud: return Copy.Speaking.readAloud
         case .decisions: return Copy.Decisions.title
+        case .rules: return Copy.Rules.title
         case .nextWaiting: return "Next session waiting for you"
         case .previousSession: return "Previous session in list" // words: draft
         case .nextSession: return "Next session in list" // words: draft
@@ -150,6 +152,7 @@ enum AppCommand: String, CaseIterable, Identifiable {
         case .search: return .init("k")
         case .dictate: return .init("m", modifiers: [.command, .option])
         case .readAloud: return .init("l", modifiers: [.command, .control])
+        case .rules: return .init("r", modifiers: [.command, .control])
         case .decisions: return .init("j", modifiers: [.command, .option])
         case .nextWaiting: return .init("j")
         case .previousSession: return .init(.upArrow, modifiers: [.command, .option])

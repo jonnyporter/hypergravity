@@ -28,7 +28,7 @@ extension Desk {
         case .goToLine, .save: return command.action.map { NSApplication.shared.target(forAction: $0) != nil } ?? false
         case .newSession, .openFolder, .search, .listOrder, .thisMac, .pair, .keyboard: return true
         case .project: return app.supportsProjects && targetProjectPath != nil
-        case .decisions: return app.client != nil
+        case .decisions, .rules: return app.client != nil
         case .dictate, .readAloud:
             guard let current else { return false }
             if let queue = current.decisionModel { return queue.ready && !queue.busy }
@@ -70,6 +70,7 @@ extension Desk {
     func title(_ command: AppCommand) -> String {
         func toggle(_ isOn: Bool) -> String { (isOn ? "Hide " : "Show ") + command.title }
         switch command {
+        case .newSession where current?.place == .rules: return Copy.Rules.newRule
         case .sidebar: return toggle(current?.showsSidebar == true)
         case .listOrder: return app.preferences.listOrder == .state ? Copy.List.byProject : Copy.List.byState
         case .pin: return session?.pinned == true ? Copy.List.unpin : Copy.List.pin
@@ -89,7 +90,11 @@ extension Desk {
     func perform(_ command: AppCommand) {
         guard can(command) else { return }
         switch command {
-        case .newSession: startNew()
+        case .rules: openMain().showRules()
+        case .newSession:
+            if let current, current.place == .rules {
+                current.newRuleRequest += 1
+            } else { startNew() }
         case .openFolder:
             FolderPanel.choose(from: app.suggestedFolder) { [weak self] in self?.startNew(folder: $0) }
         case .ownWindow: if let session { openAlone(session.id) }
@@ -295,7 +300,7 @@ extension WindowModel {
             } else if keys.maySend(new.text) {
                 start(app)
             }
-        case .mac, .project, .decisions: break
+        case .mac, .project, .decisions, .rules: break
         case let .session(id):
             guard let session = app.session(id), let conversation = app.conversation(id), conversation.hasDraft,
                   !conversation.voice.isBusy, !conversation.sendingDraft else { return }
