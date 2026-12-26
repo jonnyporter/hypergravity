@@ -1331,7 +1331,8 @@ class AgentTurn:
         is_rule = await self._runner.is_rule_session(session.id)
         touches_protected = is_change and self._is_rule_protected(tool)
         # Check taint, always-ask, rule-session, and protected-path gates before bypasses.
-        if not taint_gated and not always_ask and not is_rule and not touches_protected:
+        serious = tool.name == "run_command" and await self._runner.serious_command(session, command)
+        if not serious and not taint_gated and not always_ask and not is_rule and not touches_protected:
             # Alone it may do everything only where nothing holds it back. Otherwise the agent
             # has settled by itself what is safe, and what it still asks about goes to the person.
             if session.agent_mode == "auto" and session.sandbox_policy == "unrestricted":
@@ -1368,6 +1369,7 @@ class AgentTurn:
             command=command,
             # Its own rules hold it, not our sandbox. So the whole command has to be looked at.
             sandboxed=False if command is not None else None,
+            serious=serious,
             created_at=utc_now(),
         )
         tool.status = "pending_approval"

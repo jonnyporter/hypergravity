@@ -62,6 +62,7 @@ class Effects:
 
     why: list[Fact] = field(default_factory=list)
     commands: list[list[str | None]] = field(default_factory=list)  # each program with its arguments, None where one is not known
+    folders: list[Path | None] = field(default_factory=list, repr=False)
     made: set[str] = field(default_factory=set)  # files that were not there before, or were the agent's own
 
     def add(self, kind: str, name: str = "", where: str = "", more: str = "", **marks: bool) -> None:

@@ -352,6 +352,7 @@ class ApprovalRequest(BaseModel):
     diff_preview: str | None = None
     command: str | None = None
     sandboxed: bool | None = None
+    serious: bool = False
     hook_name: str | None = None
     hook_summary: str | None = None
     hook_sha256: str | None = None

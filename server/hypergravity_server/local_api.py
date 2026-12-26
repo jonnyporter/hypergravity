@@ -375,7 +375,7 @@ def register_overview_routes(
                 questions.extend(await database.list_pending_questions(session.id))
         groups: dict[tuple[str, str, str], list[dict[str, str]]] = {}
         for approval in approvals:
-            if not can_bundle_approval(approval.tool_name, approval.command, approval.sandboxed):
+            if approval.serious or not can_bundle_approval(approval.tool_name, approval.command, approval.sandboxed):
                 continue
             if work.is_paused(approval.session_id):
                 continue

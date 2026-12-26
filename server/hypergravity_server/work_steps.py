@@ -81,7 +81,7 @@ def _bundle_command(record: dict[str, Any]) -> str | None:
     raw_sandboxed = record.get("sandboxed")
     sandboxed = None if raw_sandboxed is None else bool(raw_sandboxed)
     command = record.get("command")
-    if not can_bundle_approval(record.get("tool_name"), command, sandboxed):
+    if record.get("serious") or not can_bundle_approval(record.get("tool_name"), command, sandboxed):
         return None
     return str(command)
 

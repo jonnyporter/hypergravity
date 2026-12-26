@@ -2187,6 +2187,8 @@ class AgentRunner:
         if lock_reason := self._move_lock_reason(session_id):
             return ResolveOutcome("conflict", lock_reason)
 
+        if record.get("serious") and decision not in ("approve", "reject"):
+            return ResolveOutcome("invalid", app_words.NOT_OFFERED)
         is_hook = record["tool_name"] == "git_hook"
         if is_hook and decision not in ("approve", "approve_hook", "reject"):
             return ResolveOutcome("invalid", app_words.NOT_OFFERED)
@@ -2504,6 +2506,15 @@ class AgentRunner:
         if found:
             self._rule_sessions.add(session_id)
         return found
+
+    async def serious_command(self, session: SessionSummary, command: str | None) -> bool:
+        if not command:
+            return False
+        from .stakes.serious import serious
+
+        record = self.keeper.record_of(session.id) if self.keeper is not None else None
+        target = record.facts.target if record and record.facts else None
+        return await asyncio.to_thread(serious, command, session.workspace_path, target or "")
 
     def is_always_allowed(self, session: SessionSummary, command: str | None) -> bool:
         """Whether a person said once that this project may run exactly this command."""
@@ -6088,7 +6099,8 @@ class AgentRunner:
                     session_id, tc.name, arguments, pinned_workspace, sources=tainted
                 )
                 taint_gated |= asks
-            if taint_gated or is_rule or touches_protected:
+            serious = tc.name == "run_command" and await self.serious_command(session, preview.command)
+            if serious or taint_gated or is_rule or touches_protected:
                 requires_approval = True
             elif tc.name == "call_tool":
                 assert mcp_target is not None
@@ -6161,6 +6173,7 @@ class AgentRunner:
                     diff_preview=tc.diff_preview,
                     command=scrub(preview.command) if preview.command is not None else None,
                     sandboxed=preview.sandboxed,
+                    serious=serious,
                     created_at=utc_now(),
                 )
                 tc.status = "pending_approval"

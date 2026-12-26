@@ -159,7 +159,7 @@ class Codex:
             return ("untrusted" if tainted else "on-request"), "readOnly"
         if mode == "auto":
             if policy == "unrestricted":
-                return ("untrusted" if tainted else "never"), "dangerFullAccess"
+                return "untrusted", "dangerFullAccess"
             return ("untrusted" if tainted else "on-request"), "workspaceWrite"
         # It asks before every change and every command that is not known to be harmless.
         return "untrusted", "workspaceWrite"

@@ -284,6 +284,7 @@ class Walk:
             state.args, state.inside = outer
             state.is_over = False
             return printed
+        self.effects.folders.append(state.folder)
         self.effects.commands.append([arg if arg.known else None for arg in words])  # type: ignore[misc]
         return programs.start(self, words, state, given, where[:200], env or {})
 

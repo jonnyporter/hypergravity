@@ -609,7 +609,7 @@ class WorkKeeper:
         return hmac.new(self._hmac_key, command.encode("utf-8"), hashlib.sha256).hexdigest()
 
     def _record_raw_approval(self, approval: ApprovalRequest) -> None:
-        if not can_bundle_approval(approval.tool_name, approval.command, approval.sandboxed):
+        if approval.serious or not can_bundle_approval(approval.tool_name, approval.command, approval.sandboxed):
             self._approval_digests.pop(approval.id, None)
             return
         assert approval.command is not None
@@ -1382,7 +1382,7 @@ class WorkKeeper:
         await self._chosen.update(self._hook_folders[approval["id"]][1], trust)
 
     def _may_always(self, session_id: str, approval: ApprovalRequest) -> bool:
-        if self.is_tainted(session_id) or self.is_rule_session(session_id):
+        if approval.serious or self.is_tainted(session_id) or self.is_rule_session(session_id):
             return False
         if approval.tool_name == "git_hook":
             return approval.id in self._hook_folders and bool(approval.hook_sha256)
@@ -2239,7 +2239,7 @@ class WorkKeeper:
         folder = await self._ensure_nets(session_id)
         if session_id in self._paused:
             return
-        bundleable = can_bundle_approval(approval.tool_name, approval.command, approval.sandboxed)
+        bundleable = not approval.serious and can_bundle_approval(approval.tool_name, approval.command, approval.sandboxed)
         asks = WorkAsks(kind="approval", id=approval.id)
         if not self._is_open(asks):
             self._end_ask_wait(session_id, f"approval:{approval.id}")
@@ -2354,8 +2354,8 @@ class WorkKeeper:
         asks = WorkAsks(
             kind="approval",
             id=approval.id,
-            at_stake=bool(tainted) or is_rule or allow_once or (False if may_allow_site else bool(computed_at_stake)),
-            fits_banner=fits_banner(approval, line),
+            at_stake=approval.serious or bool(tainted) or is_rule or allow_once or (False if may_allow_site else bool(computed_at_stake)),
+            fits_banner=not approval.serious and fits_banner(approval, line),
         )
         live = self.live(session_id)
         record = self._records.get(session_id)

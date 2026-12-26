@@ -692,6 +692,7 @@ _MESSAGE_MIGRATIONS: tuple[tuple[str, str], ...] = (
 
 _APPROVAL_MIGRATIONS: tuple[tuple[str, str], ...] = (
     ("sandboxed", "INTEGER"),
+    ("serious", "INTEGER NOT NULL DEFAULT 0"),
     ("hook_name", "TEXT"),
     ("hook_summary", "TEXT"),
     ("hook_sha256", "TEXT"),
@@ -3269,9 +3270,9 @@ class Database:
                     """
                     INSERT INTO approvals (
                         id, session_id, tool_call_id, tool_name, summary,
-                        arguments_json, diff_preview, command, sandboxed,
+                        arguments_json, diff_preview, command, sandboxed, serious,
                         hook_name, hook_summary, hook_sha256, status, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
                     """,
                     (
                         req.id,
@@ -3283,6 +3284,7 @@ class Database:
                         kept["diff_preview"],
                         kept["command"],
                         req.sandboxed,
+                        req.serious,
                         kept["hook_name"],
                         kept["hook_summary"],
                         req.hook_sha256,
@@ -3367,7 +3369,7 @@ class Database:
         async with self._connect() as conn:
             await self._configure_conn(conn)
             async with conn.execute(
-                "SELECT id, session_id FROM approvals WHERE status = 'pending' AND tool_name = 'run_command' AND command = ?",
+                "SELECT id, session_id FROM approvals WHERE status = 'pending' AND tool_name = 'run_command' AND serious = 0 AND command = ?",
                 (command,),
             ) as cur:
                 return [(str(row[0]), str(row[1])) for row in await cur.fetchall()]
@@ -3448,6 +3450,7 @@ class Database:
                 diff_preview=row["diff_preview"],
                 command=row["command"],
                 # Unknown for a file change and for what an older helper wrote.
+                serious=bool(row["serious"]),
                 sandboxed=None if row["sandboxed"] is None else bool(row["sandboxed"]),
                 hook_name=row["hook_name"],
                 hook_summary=row["hook_summary"],

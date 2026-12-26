@@ -75,3 +75,23 @@ The table records the starting points on the common branch. “Some” means tha
 The route table in `server/hypergravity_server/sure/actions.py` distinguishes unconditional writes from choices such as a plain local commit versus commit and push. It matches the helper's registered route after authentication. Guest links do not give access. The helper checks the rights of the real route, including the stronger right for a lasting approval.
 
 The code is 18 random bytes encoded for a header. It refers to keyed digests in memory for at most five minutes and 1,024 questions per helper. No body, secret or code goes to disk. Matching includes the paired device, method, path parameters, query, choices, session and live Git facts including destination, changed files and checks, or the applicable record and file identity. File deletion looks at the children of a folder without reading their contents or following links. A restart or an evicted code asks again. A response never grants a standing permission. Landings that have to queue keep the approved source tree and target. The queue must refuse a changed session even after the screen has closed.
+
+## Commands from agents
+
+Before this change, the following paths could run a serious command without a question.
+The same limits apply to moving another branch, pushing, changing a pull request,
+publishing, deploying, losing files and stopping a process.
+
+| Agent | Ask | Plan | Agent | Auto |
+| --- | --- | --- | --- | --- |
+| Local | Execution blocked | Execution blocked | Exact saved commands | Any command within the sandbox |
+| Claude Code | Bash disabled | Provider planning rules, helper denies requests | Provider grants or saved commands | Sandboxed Bash and unrestricted callbacks |
+| Codex | Read-only sandbox | Read-only sandbox | Provider trusted commands or saved commands | Workspace sandbox or unrestricted execution |
+| Antigravity | Provider controls execution, helper denies requests | Provider planning rules, helper denies requests | Provider grants or saved commands | Provider Auto or accept-edits, unrestricted callbacks |
+
+The helper now checks local commands and all command permission requests it receives
+before Auto or a saved permission can apply. A serious command gets a single decision.
+Codex also uses the untrusted command policy in unrestricted Auto. A provider's own
+sandbox, trusted commands and pre-existing grants can still skip the callback.
+These checks inspect commands without executing them. They cannot predict arbitrary
+program behavior, generated code or changes to a script after inspection.
