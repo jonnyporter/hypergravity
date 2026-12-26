@@ -16,7 +16,7 @@ A copy that wasn't made by `tools/release/` (built by hand, signed for developme
 
 ## The list
 
-One file at one https address that is fixed in the app when it is built. At most 256 KB.
+One file at one https address that is fixed in the app when it is built. At most 256 KB. The signed app's Info.plist holds HGUpdateURL and HGUpdateKeys. The latter maps active and spare to base64 public keys.
 
 ```
 {"list": "<base64 of the exact bytes of the inner JSON>", "signatures": [{"key": "<id>", "signature": "<base64>"}]}
@@ -32,7 +32,8 @@ The inner JSON:
 ```
 
 - Ed25519 over the bytes `net.oovra.hypergravity.updates.v1`, a line feed, and the inner bytes. The app knows two public keys: one in use, one whose private half lies somewhere without a network. A list signed by either counts. As long as no key is in the source, the updater is off.
-- `number` grows with every list. The app keeps the highest it has seen and refuses a smaller one, so nobody can hand out an old list again.
+- `number` grows with every list. The app keeps the highest it has seen and refuses a smaller one, so nobody can hand out an old list again. An equal number is fine. Save the number of every verified list before deciding whether it offers anything. A new list can withdraw a bad release by offering the running build again.
+- The hash is lower-case hex. The clock may be up to two days slow.
 - Only a build that is higher than the running one is offered. Builds are compared number by number, not as text. A build that was skipped, or that didn't start here, is not offered again by itself.
 - Notes are plain text: at most 12 lines of 200 characters, control characters taken out, never opened as a web page, no links.
 - Unknown fields are ignored. An unknown `format` says that this version has to be replaced by hand.
