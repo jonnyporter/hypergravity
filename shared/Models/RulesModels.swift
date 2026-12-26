@@ -1016,6 +1016,7 @@ struct RuleSuggestion: Codable, Equatable, Hashable, Identifiable, Sendable {
 
     private enum LegacyKeys: String, CodingKey {
         case evidenceJSON = "evidence_json"
+        case targetFile = "target_file"
     }
 
     init(
@@ -1062,11 +1063,13 @@ struct RuleSuggestion: Codable, Equatable, Hashable, Identifiable, Sendable {
         projectPath = c.kindly(.projectPath) ?? ""
         fingerprint = c.kindly(.fingerprint)
         target = (c.kindly(.target) as String?).flatMap { RuleSuggestionTarget(rawValue: $0) ?? .unknown } ?? .unknown
-        targetPath = c.kindly(.targetPath)
+        targetPath = c.kindly(.targetPath) ?? legacy.kindly(.targetFile)
         title = c.kindly(.title)
         sentence = c.kindly(.sentence) ?? ""
         draftContent = c.kindly(.draftContent) ?? ""
-        let directEvidence: [Evidence] = c.kindly(all: .evidence)
+        enum SourceKeys: CodingKey { case sources }
+        let nested = try? c.nestedContainer(keyedBy: SourceKeys.self, forKey: .evidence)
+        let directEvidence: [Evidence] = nested?.kindly(all: .sources) ?? c.kindly(all: .evidence)
         if !directEvidence.isEmpty {
             evidence = directEvidence
         } else if let rawJSON: String = legacy.kindly(.evidenceJSON),

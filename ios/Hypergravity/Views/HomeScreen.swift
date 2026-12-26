@@ -89,6 +89,10 @@ struct HomeScreen: View {
                 }
             }
             .frame(minHeight: 44)
+            if appState.isConnected {
+                MorningLink(active: scenePhase == .active && isOnTop, unreadOnly: true)
+                    .id(appState.pairingGeneration)
+            }
             if appState.isConnected, !appState.externalRequests.isEmpty, let client = appState.apiClient {
                 ExternalRequests(requests: appState.externalRequests, client: client) {
                     Task { await appState.refreshLiveSilently() }

@@ -3,6 +3,30 @@ import Testing
 @testable import Shared
 
 struct NightShiftDecodingTests {
+    @Test func correctionOfferKeepsTheHelperDestinationAndSources() throws {
+        let data = Data(#"""
+        {"id":"offer","source":"correction","target_file":"CLAUDE.md","target":"claude_md",
+         "evidence":{"sources":[{"session_id":"one","title":"Build"},{"session_id":"two","title":"Tests"}]}}
+        """#.utf8)
+        let offer = try JSONDecoder().decode(RuleSuggestion.self, from: data)
+        #expect(offer.targetPath == "CLAUDE.md")
+        #expect(offer.evidence.compactMap(\.sessionID) == ["one", "two"])
+        #expect(offer.isMacOnlyToAccept)
+    }
+
+    @Test func weekLinksOpenTheSessionsBehindEachCount() throws {
+        let data = Data(#"""
+        {"in_main":{"sessions":2},"waiting":{"for_you_seconds":21,"for_agents_seconds":9},
+         "caught":{"checks":[{"check_name":"Lint"}],"guards":[{"line":"Removed"}]},
+         "rework":{"agents":[{"agent_id":"one"}]},"spend":{"agents":[{"agent_id":"two"}]}}
+        """#.utf8)
+        let report = try JSONDecoder().decode(WeekReportResponse.self, from: data)
+        let metrics = WeekMetric.allCases.flatMap { report.links(for: $0) }.map(\.metric)
+        #expect(metrics == ["in_main", "waiting_you", "waiting_agents", "check:Lint", "guard", "rework:one", "spend:two"])
+        #expect(report.links(for: .caughtByChecks).last?.line == "Removed")
+    }
+
+
     @Test func decodesNightKeepAwakeWithOlderHelperDefaults() throws {
         let on = try Made.decode(NightKeepAwakeStatus.self, ["hostname": "Studio", "night_keep_awake": true])
         #expect(on.nightKeepAwake)
@@ -485,6 +509,9 @@ struct NightCallsTests {
         #expect(try await client.stopNight().ok)
         #expect(try await client.fetchNightReport(shiftID: "ns-1").shiftID == "ns-1")
         #expect(try await client.markNightReportSeen().ok)
+        #expect(try await client.markNightReportSeen(shiftID: "ns-1").ok)
+        let stale = try JSONDecoder().decode(NightReportSeenResponse.self, from: Data(#"{"seen":false}"#.utf8))
+        #expect(!stale.ok)
         #expect(try await client.fetchWeek(days: 7, path: "/work/app").inMain.sessions == 1)
         #expect(try await client.fetchWeekItems(metric: "in_main", path: "/work/app").items.count == 1)
         try await client.addAlwaysAllowedCommand("npm test", projectPath: "/work/app")
@@ -508,6 +535,8 @@ struct NightCallsTests {
 
         let reportGet = try #require(recorded.first { $0.method == "GET" && $0.path == "/api/night/report" })
         #expect(reportGet.queryItems["shift_id"] == "ns-1")
+        let seen = try #require(recorded.last { $0.path == "/api/night/report/seen" })
+        #expect(seen.queryItems["shift_id"] == "ns-1")
 
         let weekGet = try #require(recorded.first { $0.method == "GET" && $0.path == "/api/week" })
         #expect(weekGet.queryItems["days"] == "7")

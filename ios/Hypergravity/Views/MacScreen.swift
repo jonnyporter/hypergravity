@@ -257,6 +257,9 @@ struct MacScreen: View {
         ScreenPage {
             VStack(spacing: 0) {
                 memory
+                MorningLink(active: watchesLive, unreadOnly: false)
+                    .id(appState.pairingGeneration)
+                    .padding(.horizontal, Space.side)
                 if report.canReadAloud {
                     HStack {
                         Text(Copy.Speaking.morningReport).type(.row).foregroundStyle(HG.ink)

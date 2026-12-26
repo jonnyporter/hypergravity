@@ -333,6 +333,8 @@ struct RouteScreen: View {
         case let .race(id): RaceScreen(raceID: id)
         case let .group(id): GroupScreen(groupID: id)
         case let .decisions(ids): DecisionsScreen(sessionIDs: ids)
+        case let .nightReport(id): NightReportScreen(shiftID: id)
+        case .week: WeekScreen()
         case .rules: RulesScreen()
         case let .ruleDetail(id): RuleDetailScreen(ruleID: id)
         case let .newRule(editingID, prefilledSentence, projectPath):

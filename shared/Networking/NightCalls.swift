@@ -154,6 +154,11 @@ extension APIClient: NightHelper {
         try await send(method: "POST", path: "/api/night/report/seen", timeout: 15)
     }
 
+    func markNightReportSeen(shiftID: String) async throws -> NightReportSeenResponse {
+        try await send(method: "POST", path: "/api/night/report/seen",
+                       queryItems: [URLQueryItem(name: "shift_id", value: shiftID)], timeout: 15)
+    }
+
     func fetchNightKeepAwake() async throws -> Bool {
         let status: NightKeepAwakeStatus = try await send(method: "GET", path: "/api/status", timeout: 10)
         return status.nightKeepAwake

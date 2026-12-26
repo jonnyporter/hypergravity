@@ -675,3 +675,29 @@ struct WeekSummaryState: Equatable, Sendable {
         )
     }
 }
+
+struct WeekLink: Equatable, Sendable {
+    let line: String
+    let metric: String
+}
+
+extension WeekReportResponse {
+    func links(for section: WeekMetric) -> [WeekLink] {
+        switch section {
+        case .inMain:
+            return [WeekLink(line: inMain.line, metric: "in_main")]
+        case .waiting:
+            return [
+                waiting.topBlockerLine.map { WeekLink(line: $0, metric: "waiting_you") },
+                waiting.userWaitLine.map { WeekLink(line: $0, metric: "waiting_agents") }
+            ].compactMap { $0 }
+        case .caughtByChecks:
+            return caughtByChecks.map { WeekLink(line: $0.line, metric: "check:" + $0.checkName) }
+                + guardLines.map { WeekLink(line: $0, metric: "guard") }
+        case .reworkByAgent:
+            return reworkByAgent.map { WeekLink(line: $0.line, metric: "rework:" + $0.agentID) }
+        case .spent:
+            return spent.map { WeekLink(line: $0.line, metric: "spend:" + $0.agentID) }
+        }
+    }
+}

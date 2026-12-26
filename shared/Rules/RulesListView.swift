@@ -10,6 +10,7 @@ struct RulesListView: View {
     var onCancelWaiting: (RuleWaitingItem) -> Void
     var onReviewSuggestion: (RuleSuggestion) -> Void
     var onOpenFile: ((String) -> Void)?
+    var onOpenWeek: (() -> Void)? = nil
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var dismissMenuID: String?
@@ -21,6 +22,11 @@ struct RulesListView: View {
             Rule()
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
+                    if let onOpenWeek {
+                        Button(Copy.Week.title, action: onOpenWeek)
+                            .buttonStyle(.quiet(HG.ink, .row, alignment: .leading))
+                        Rule()
+                    }
                     if !model.isSupported {
                         unsupportedBlock
                     } else {

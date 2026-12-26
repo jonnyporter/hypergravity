@@ -21,6 +21,8 @@ enum Route: Hashable {
     case race(String)
     case group(String)
     case decisions(Set<String>?)
+    case nightReport(String)
+    case week
     case rules
     case ruleDetail(String)
     case newRule(editingID: String? = nil, prefilledSentence: String? = nil, projectPath: String? = nil)

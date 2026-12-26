@@ -1208,7 +1208,7 @@ struct NightReportSeenResponse: Decodable, Equatable, Sendable {
     var isUnread: Bool
 
     enum CodingKeys: String, CodingKey {
-        case ok
+        case ok, seen
         case isUnread = "is_unread"
     }
 
@@ -1219,7 +1219,7 @@ struct NightReportSeenResponse: Decodable, Equatable, Sendable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(ok: c.kindly(.ok) ?? true, isUnread: c.kindly(.isUnread) ?? false)
+        self.init(ok: c.kindly(.ok) ?? c.kindly(.seen) ?? true, isUnread: c.kindly(.isUnread) ?? false)
     }
 }
 
