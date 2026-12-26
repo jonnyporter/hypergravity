@@ -15,6 +15,7 @@ from typing import cast
 from .. import __version__
 from .. import words as texts
 from . import commands as c
+from . import move, places, share
 from . import actions, setup, space, terminal, decisions, docs, files, mcp, link, imports, keys, preview, proof, rules, tools, widget, work
 from . import words as hyg_words
 from .mac import HygProblem, Mac
@@ -23,6 +24,7 @@ from .screen import Keyboard, Screen
 # words: draft
 _LOAD_CONTEXT_HELP = "--context 64K, 1M, or auto sets conversation length"
 
+# words: draft
 HELP = """\
 hyg, Hypergravity in Terminal
 
@@ -77,6 +79,14 @@ Changes
 {rules}
 
 {terminal}
+
+Places
+  hyg places           list computers, -P NAME to inspect one
+  hyg places --ssh HOST    check and add an SSH computer
+  hyg places --install NAME    install its helper after confirmation
+  hyg move PLACE       move work after confirmation, -s SESSION, --target-path PATH
+  hyg move --fork      make a separate copy here after an interrupted move
+  hyg share            print a guest link once, --ttl day or week
 
 This Mac
   hyg status           model, memory, relay, and running sessions
@@ -302,6 +312,9 @@ def _parsers() -> dict[str, tuple[argparse.ArgumentParser, Action]]:
     link.add_parser(add("link", link.link))
     imports.add_parser(made, _Parser)
     keys.add_parser(made, _Parser)
+    places.add_parser(add("places", places.places))
+    move.add_parser(add("move", move.move))
+    share.add_parser(add("share", share.share, on_session=True))
     preview.add_parser(add)
     proof.add_parser(add)
     rules.add_parser(made, _Parser)
@@ -315,6 +328,13 @@ def _parsers() -> dict[str, tuple[argparse.ArgumentParser, Action]]:
 def read(argv: list[str]) -> tuple[str, argparse.Namespace, Action]:
     """The command, what was chosen, and what does it."""
     parsers = _parsers()
+    if argv and argv[0] in ("-P", "--place"):
+        if len(argv) < 2:
+            raise HygProblem("Name a computer after --place.")  # words: draft
+        target = argv[2] if len(argv) > 2 else "places"
+        if target not in ("places", "move"):
+            raise HygProblem("Use --place with places or move.")  # words: draft
+        argv = [target, *argv[:2], *argv[3:]]
     if argv:
         argv = [_OTHER_NAMES.get(argv[0], argv[0]), *argv[1:]]
     if len(argv) == 1 and argv[0].isalpha() and argv[0] not in parsers:
@@ -413,6 +433,13 @@ def talk(first: argparse.Namespace, screen: Screen) -> int:
     screen.say(screen.dim("Type a message. /help for commands, /new for a new session, Ctrl-D to exit."))
     session: str | None = None
     parsers = _parsers()
+    if argv and argv[0] in ("-P", "--place"):
+        if len(argv) < 2:
+            raise HygProblem("Name a computer after --place.")  # words: draft
+        target = argv[2] if len(argv) > 2 else "places"
+        if target not in ("places", "move"):
+            raise HygProblem("Use --place with places or move.")  # words: draft
+        argv = [target, *argv[:2], *argv[3:]]
 
     async def turn(desk: c.Desk) -> int:
         nonlocal session
