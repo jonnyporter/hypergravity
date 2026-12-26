@@ -148,10 +148,14 @@ _ATEM_PARAM_RE = re.compile(
     re.DOTALL | re.IGNORECASE,
 )
 
-_INT_PARAM_NAMES = {"start_line", "end_line", "timeout_seconds"}
-_JSON_PARAM_NAMES = {"steps", "options", "allow_custom", "arguments"}
+_INT_PARAM_NAMES = {"start_line", "end_line", "timeout_seconds", "page_start", "page_end", "row_start", "row_end"}
+_JSON_PARAM_NAMES = {"steps", "options", "allow_custom", "arguments", "spec", "ocr"}
 _META_TOOLS = frozenset({"web_search", "web_fetch", "describe_tool", "call_tool", "use_skill"})
 _MAX_DESCRIBE_RESULTS = 40
+
+
+def _is_taint_gated(tool_name: str, *, command: str | None = None) -> bool:
+    return tool_name == "write_document" or is_taint_gated(tool_name, command=command)
 
 
 class _ToolCallBlocked(Exception):
@@ -4692,7 +4696,7 @@ class AgentRunner:
         exec_sandbox_policy = pinned_sandbox_policy
         if (
             tc.name in APPROVAL_REQUIRED_TOOLS
-            or (bool(tainted) and is_taint_gated(tc.name))
+            or (bool(tainted) and _is_taint_gated(tc.name))
             or (is_rule and is_taint_gated(tc.name))
         ):
             session = await self.db.get_session(session_id)
@@ -4819,7 +4823,7 @@ class AgentRunner:
             tainted = self.tainted_by(session_id)
             start_tainted = bool(tainted)
             approval_policy_rev = rt.policy_revision
-            taint_gated = start_tainted and is_taint_gated(tc.name)
+            taint_gated = start_tainted and _is_taint_gated(tc.name)
             touches_protected = tc.name in ("edit_file", "write_file") and is_rule_protected_path(
                 str(arguments.get("path") or ""), pinned_workspace
             )
@@ -4829,7 +4833,7 @@ class AgentRunner:
             # What could start programs later on is always asked about, as long as there are limits.
             # Rule sessions, protected rule/AGENTS.md writes, and tainted calls always ask.
             is_touchy = (
-                tc.name in ("edit_file", "write_file")
+                tc.name in ("edit_file", "write_file", "write_document")
                 and session.sandbox_policy != "unrestricted"
                 and starts_programs(str(arguments.get("path") or ""), pinned_workspace)
             )
@@ -4854,7 +4858,7 @@ class AgentRunner:
                 requires_approval = is_touchy
             elif tc.name == "run_command":
                 requires_approval = not self.is_always_allowed(session, preview.command)
-            elif tc.name in WEB_TOOLS:
+            elif tc.name in WEB_TOOLS or tc.name == "write_document":
                 requires_approval = True
             else:
                 requires_approval = is_touchy or not session.auto_approve
@@ -4927,6 +4931,8 @@ class AgentRunner:
                         )
                     else:
                         fut = self.approvals.register(approval, run_id=run_id)
+                        if self.keeper is not None and preview.at_stake is not None:
+                            self.keeper.note_doc_at_stake(approval.id, preview.at_stake)
                         if tc.name == "call_tool" and pinned_server_fingerprint is not None:
                             self._mcp_approval_pins[approval.id] = (
                                 pinned_server_fingerprint,
@@ -4997,6 +5003,12 @@ class AgentRunner:
                     await self.db.cancel_approval(approval.id)
                     raise
                 finally:
+                    if (
+                        self.keeper is not None
+                        and not created_in_db
+                        and preview.at_stake is not None
+                    ):
+                        self.keeper.drop_doc_at_stake(approval.id)
                     self._mcp_approval_pins.pop(approval.id, None)
                     self.approvals.cleanup(approval.id)
 
@@ -5194,7 +5206,7 @@ class AgentRunner:
             session_id, "running_tool", f"Running {tc.name}..."
         )
         await self._wait_pending_taint(session_id)
-        if (not approved_by_person or not start_tainted) and is_taint_gated(tc.name) and self.tainted_by(session_id):
+        if (not approved_by_person or not start_tainted) and _is_taint_gated(tc.name) and self.tainted_by(session_id):
             tc.status = "rejected"
             tc.output = "Blocked: this session read outside content before this step ran."
             await self.db.update_message(assistant_msg)

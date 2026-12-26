@@ -139,11 +139,16 @@ def _step(tool: ToolCallItem, *, truncate: bool = True) -> str:
         case "run_command":
             command = value("command") or ""
             return words.runs((short_command if truncate else _first_line)(command) or None)
-        case "write_file":
+        case "write_file" | "write_document":
             return words.writes(file)
         case "edit_file":
             return words.changes(file)
         case "read_file":
+            return words.reads(file)
+        case "read_document":
+            page = args.get("page_start")
+            if args.get("ocr") is True and isinstance(page, int) and not isinstance(page, bool) and page >= 1:
+                return words.running_ocr(page, file)
             return words.reads(file)
         case "list_dir":
             return words.looks_around(file)
@@ -416,6 +421,11 @@ def stake_of(
             is_new = approval.tool_name == "write_file" and not lines_changed(approval.diff_preview)[1]
             # Where it is matters as soon as it is not in the session's own folder.
             place = (Path(path).name if _is_inside(path, folder) else short_path(path)) or None
+            raw = words.wants_to_write(place) if is_new else words.wants_to_change(place)
+        case "write_document":
+            inside = bool(folder and path and _is_inside(path, folder))
+            is_new = not os.path.exists(os.path.join(folder, path)) if inside else True
+            place = (Path(path).name if inside else short_path(path)) or None
             raw = words.wants_to_write(place) if is_new else words.wants_to_change(place)
         case "web_fetch":
             raw = words.wants_to_open(web_place(str(args.get("url") or "")) or None)
@@ -741,8 +751,32 @@ def _is_safe_segment(part: list[str]) -> bool:
     return False
 
 
+def _write_document_at_stake(approval: ApprovalRequest, folder: str) -> bool:
+    from .docs.create import SUPPORTED_KINDS, has_risky_spreadsheet_formula
+    from .docs.ooxml_safe import OOXMLSafeError
+    from .tools import starts_programs
+
+    args = given(approval.arguments_json)
+    if not args:
+        return True
+    path = str(args.get("path") or "")
+    if not folder or starts_programs(path, folder):
+        return True
+    kind = str(args.get("kind") or "").strip().lower().lstrip(".")
+    if kind not in SUPPORTED_KINDS:
+        return True
+    if kind == "xlsx":
+        try:
+            return has_risky_spreadsheet_formula(args["spec"])
+        except (KeyError, TypeError, ValueError, OOXMLSafeError):
+            return True
+    return False
+
+
 def is_at_stake(approval: ApprovalRequest, folder: str = "") -> bool:
     """True unless the approval is a short, sandboxed, allowlisted single-line command."""
+    if approval.tool_name == "write_document":
+        return _write_document_at_stake(approval, folder)
     if approval.tool_name != "run_command" or approval.sandboxed is not True:
         return True
     command = _command_text(approval)

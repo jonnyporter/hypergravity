@@ -2726,6 +2726,12 @@ DOC_UNSUPPORTED: Sentence = "This document format isn’t supported."
 DOC_DIFF_UNCOMPARABLE: Line = "Changed, couldn’t compare contents"
 
 
+# Active step line when running local OCR on a PDF page.
+# words: draft
+def running_ocr(page: int, file: str | None) -> Line:
+    return f"Running OCR on page {page} of {file}" if file else f"Running OCR on page {page}"
+
+
 # Structural document diff lines shown in Changes.
 # words: draft
 def doc_diff_unit_added(label: str) -> Line:

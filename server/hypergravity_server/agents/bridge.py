@@ -15,6 +15,11 @@ import secrets
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from ..docs.tools import (
+    READ_DOCUMENT_TOOL_NAME,
+    bridge_read_document_definition,
+    validate_doc_tool_arguments,
+)
 from ..files.hiding import _HAS_A_PASSWORD, _TOKEN_PREFIX_IN_TEXT, _is_worth_it
 from ..files.net import get_global_values
 from ..preview.browser_tools import (
@@ -78,6 +83,7 @@ PROXY_TOOL_NAMES = (
     DESCRIBE_TOOL_NAME,
     CALL_TOOL_NAME,
     USE_SKILL_TOOL_NAME,
+    READ_DOCUMENT_TOOL_NAME,
     *PREVIEW_TOOL_NAMES,
 )
 _LARGEST_BODY = 64 * 1024 * 1024
@@ -513,6 +519,7 @@ def _proxy_tool_definitions() -> list[dict[str, Any]]:
             },
             "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False},
         },
+        bridge_read_document_definition(),
         *bridge_preview_tool_definitions(),
     ]
 
@@ -537,6 +544,12 @@ def _valid_proxy_args(name: str, asked: dict[str, Any]) -> bool:
         )
     if name == USE_SKILL_TOOL_NAME:
         return all(_opt_str(asked, key) for key in ("name", "path", "query"))
+    if name == READ_DOCUMENT_TOOL_NAME:
+        try:
+            validate_doc_tool_arguments(name, asked)
+        except ValueError:
+            return False
+        return True
     if name in PREVIEW_TOOL_NAMES:
         try:
             validate_preview_tool_arguments(name, asked)

@@ -26,6 +26,7 @@ from urllib.parse import urlparse
 from . import words
 from .agents.catalog import AGENT_NAMES
 from .agents.external_mcp import ExternalMcpServer
+from .docs.tools import document_taint_source
 from .engine import Engine, EngineProblem
 from .files.hiding import looks_secret, without_secrets
 from .git_merge import with_marks
@@ -86,12 +87,13 @@ logger = logging.getLogger(__name__)
 # Steps that change nothing. Everything else that is not a named change of a file may change any file.
 _ONLY_LOOKS = {
     "ask_for_key", "ask_user", "browser_console", "browser_look", "browser_network", "browser_screenshot",
-    "describe_tool", "find_files", "git_diff", "git_status", "list_dir", "read_file", "search_files",
-    "simulator_look", "simulator_screenshot", "update_focus", "update_plan", "use_skill", "web_fetch", "web_search",
+    "describe_tool", "find_files", "git_diff", "git_status", "list_dir", "read_document", "read_file",
+    "search_files", "simulator_look", "simulator_screenshot", "update_focus", "update_plan", "use_skill",
+    "web_fetch", "web_search",
 }  # fmt: skip
-_CHANGES = {"edit_file", "write_file"}
+_CHANGES = {"edit_file", "write_file", "write_document"}
 _WEB_TOOLS = frozenset({"web_fetch", "web_search"})
-_TAINTS_SESSION = _WEB_TOOLS | {"call_tool"}
+_TAINTS_SESSION = _WEB_TOOLS | {"call_tool", "read_document"}
 # Writing a file and telling about it are not the same moment.
 _BEFORE, _AFTER = 0.05, 0.25
 _TELL_AFTER = 0.05
@@ -199,6 +201,8 @@ class WorkKeeper:
         self._approval_digests: dict[str, tuple[str, str]] = {}
         # Server-supplied preview approval hints keyed by approval ID: (summary, may_allow_site, allow_once, origin, already_tainted).
         self._preview_hints: dict[str, tuple[str, bool, bool, str | None, bool]] = {}
+        # Un-scrubbed document risk flags computed during preview_write_document, keyed by approval ID.
+        self._doc_at_stake: dict[str, bool] = {}
         self.sign_ins = SignInStore(self._db)
         self.browser_commands = browser_commands
         from .work_agreed import WorkAgreed
@@ -899,6 +903,11 @@ class WorkKeeper:
             raw_source = _host_of_url(str(args.get("url") or ""))
         elif tool.name == "web_search":
             raw_source = "web search"
+        elif tool.name == "read_document":
+            raw_path = args.get("path")
+            if not isinstance(raw_path, str) or not raw_path.strip():
+                return None
+            raw_source = document_taint_source(raw_path, self.live(session_id).folder)
         else:
             server = args.get("server")
             raw_source = server if isinstance(server, str) and server.strip() else "external tool"
@@ -1699,6 +1708,7 @@ class WorkKeeper:
         line = ""
         has_line = False
         line_tainted: list[str] = []
+        computed_at_stake: bool | None = self._doc_at_stake.get(approval.id)
         session_loaded = session is not None
         while True:
             tainted = self.tainted_by(session_id)
@@ -1729,6 +1739,11 @@ class WorkKeeper:
                         sign_in_active=sign_in_active,
                     )
                 has_line = True
+                if session_id in self._paused or not self._is_open(asks):
+                    return
+                continue
+            if computed_at_stake is None and not tainted:
+                computed_at_stake = await asyncio.to_thread(is_at_stake, approval, folder)
                 if session_id in self._paused or not self._is_open(asks):
                     return
                 continue
@@ -1792,7 +1807,7 @@ class WorkKeeper:
         asks = WorkAsks(
             kind="approval",
             id=approval.id,
-            at_stake=bool(tainted) or is_rule or allow_once or (False if may_allow_site else is_at_stake(approval, folder)),
+            at_stake=bool(tainted) or is_rule or allow_once or (False if may_allow_site else bool(computed_at_stake)),
             fits_banner=fits_banner(approval, line),
         )
         live = self.live(session_id)
@@ -1829,6 +1844,12 @@ class WorkKeeper:
         self.is_news(session_id)
         self.tell(session_id)
 
+    def note_doc_at_stake(self, approval_id: str, at_stake: bool) -> None:
+        self._doc_at_stake[approval_id] = bool(at_stake)
+
+    def drop_doc_at_stake(self, approval_id: str) -> None:
+        self._doc_at_stake.pop(approval_id, None)
+
     def _drop_closed_asking(self, session_id: str) -> None:
         live = self.live(session_id)
         closed: list[str] = []
@@ -1837,6 +1858,7 @@ class WorkKeeper:
                 del live.asking[id]
                 live.asking_preview.pop(id, None)
                 self._preview_hints.pop(id, None)
+                self._doc_at_stake.pop(id, None)
                 self._approval_digests.pop(id, None)
                 if key := live.asking_commands.pop(id, None):
                     self._tell_same_command(session_id, self._project_of_id(session_id), key)
@@ -1858,7 +1880,10 @@ class WorkKeeper:
         # Pre-execution validation errors emit status="error" without a prior running step, so ran is None.
         # Failed preview RPCs never returned a page; PreviewToolRunner records taint once a response arrives.
         should_taint = tool.status == "completed" or (
-            tool.status == "error" and ran is not None and tool.name not in PREVIEW_TOOL_NAMES
+            tool.status == "error"
+            and ran is not None
+            and tool.name not in PREVIEW_TOOL_NAMES
+            and tool.name != "read_document"
         )
         if should_taint:
             if tool.name in BROWSER_TOOL_NAMES:

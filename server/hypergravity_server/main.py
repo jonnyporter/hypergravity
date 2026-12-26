@@ -53,6 +53,7 @@ from .config import (
 from .db import Database, utc_now
 from .devices import Devices
 from .docs.api import register_docs_routes
+from .docs.tools import attach_doc_diffs
 from .door import Door
 from .engine import Engine
 from .files import env
@@ -1483,11 +1484,16 @@ def create_app(
         if session is None:
             raise HTTPException(status_code=404, detail="Session not found")
         try:
-            return await changes_for(
+            changes = await changes_for(
                 session,
                 db=database,
                 keeper=request.app.state.work,
                 ignore_space=ignore_space,
+            )
+            return await attach_doc_diffs(
+                session,
+                changes,
+                agent=request.app.state.agent,
             )
         except RuntimeError as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc

@@ -1,4 +1,4 @@
-"""Workspace-sandboxed 28-tool suite, git inspection, and OpenAI function schemas."""
+"""Workspace-sandboxed 30-tool suite, git inspection, and OpenAI function schemas."""
 
 from __future__ import annotations
 
@@ -29,6 +29,17 @@ from .files.hiding import CannotPutBack, looks_like_env, looks_secret, names_onl
 from .files.spots import Refused, find
 from .guards import GuardSettings, reject_emptying_write
 from .lifecycle import CommandRegistry
+from .docs.tools import (
+    DOC_APPROVAL_REQUIRED_TOOLS,
+    DOC_READ_ONLY_TOOLS,
+    DOC_TOOL_DEFINITIONS,
+    DOC_TOOL_NAMES,
+    commit_write_document,
+    preview_write_document,
+    read_document,
+    validate_doc_tool_arguments,
+    write_document,
+)
 from .preview.browser_tools import (
     BROWSER_TOOL_NAMES,
     PREVIEW_INPUT_TOOL_NAMES,
@@ -67,6 +78,7 @@ SKIP_DIRS = {
 BROWSER_TOOLS = frozenset(BROWSER_TOOL_NAMES)
 SIMULATOR_TOOLS = frozenset(SIMULATOR_TOOL_NAMES)
 PREVIEW_TOOLS = frozenset(PREVIEW_TOOL_NAMES)
+DOC_TOOLS = frozenset(DOC_TOOL_NAMES)
 
 READ_ONLY_TOOLS = frozenset(
     {
@@ -79,6 +91,7 @@ READ_ONLY_TOOLS = frozenset(
         "describe_tool",
         "use_skill",
         *PREVIEW_LOOK_TOOL_NAMES,
+        *DOC_READ_ONLY_TOOLS,
     }
 )
 COORDINATION_TOOLS = frozenset({"update_plan", "update_focus", "ask_user", "ask_for_key"})
@@ -91,6 +104,7 @@ APPROVAL_REQUIRED_TOOLS = frozenset(
         "web_fetch",
         "call_tool",
         *PREVIEW_INPUT_TOOL_NAMES,
+        *DOC_APPROVAL_REQUIRED_TOOLS,
     }
 )
 WEB_TOOLS = frozenset({"web_search", "web_fetch"})
@@ -176,6 +190,7 @@ class ToolPreview:
     command: str | None = None
     sandboxed: bool | None = None
     mutation_plan: FileMutationPlan | None = None
+    at_stake: bool | None = None
 
 
 @dataclass
@@ -614,6 +629,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         },
     },
     *PREVIEW_TOOL_DEFINITIONS,
+    *DOC_TOOL_DEFINITIONS,
 ]
 
 
@@ -819,6 +835,9 @@ def validate_tool_arguments(tool_name: str, arguments: dict[str, Any]) -> dict[s
 
     if tool_name in PREVIEW_TOOLS:
         return validate_preview_tool_arguments(tool_name, arguments)
+
+    if tool_name in DOC_TOOLS:
+        return validate_doc_tool_arguments(tool_name, arguments)
 
     raise ValueError(f"Unknown tool: {tool_name}")
 
@@ -1759,6 +1778,8 @@ def commit_file_mutation(
 ) -> str:
     """Puts it in place when the file is still what it was, and in one piece. When somebody writes at the same moment,
     what they wrote stays."""
+    if plan.operation == "write_document":
+        return commit_write_document(plan, is_cancelled=is_cancelled)
 
     def go_on() -> None:
         if is_cancelled is not None and is_cancelled():
@@ -2395,6 +2416,13 @@ def build_tool_preview(
         return ToolPreview(
             summary=f"Call MCP tool: {validated['server']}/{validated['tool']}"
         )
+    if tool_name == "write_document":
+        return preview_write_document(
+            workspace_path,
+            path=validated["path"],
+            kind=validated["kind"],
+            spec=validated["spec"],
+        )
     if tool_name in PREVIEW_TOOLS:
         return ToolPreview(summary=preview_tool_summary(tool_name, validated))
     return ToolPreview(summary=f"Run tool: {tool_name}")
@@ -2429,6 +2457,35 @@ async def execute_tool_detailed(
             validated["path"],
             validated["start_line"],
             validated["end_line"],
+        )
+        return ToolExecutionResult(output=out, is_error=False)
+    if tool_name == "read_document":
+        out = await asyncio.to_thread(
+            read_document,
+            workspace_path,
+            validated["path"],
+            validated["page_start"],
+            validated["page_end"],
+            validated["sheet"],
+            validated["row_start"],
+            validated["row_end"],
+            validated["ocr"],
+        )
+        return ToolExecutionResult(output=out, is_error=False)
+    if tool_name == "write_document":
+        if mutation_plan is not None:
+            out = await asyncio.to_thread(
+                commit_write_document,
+                mutation_plan,
+                is_cancelled=is_cancelled,
+            )
+            return ToolExecutionResult(output=out, is_error=False)
+        out = await asyncio.to_thread(
+            write_document,
+            workspace_path,
+            validated["path"],
+            validated["kind"],
+            validated["spec"],
         )
         return ToolExecutionResult(output=out, is_error=False)
     if tool_name == "search_files":
