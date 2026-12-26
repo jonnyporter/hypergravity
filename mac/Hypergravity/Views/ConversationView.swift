@@ -499,7 +499,10 @@ struct ConversationView: View {
                             audio: steer.audioClips,
                             place: index == 0 ? Copy.Screen.labelNextInQueue : Copy.Screen.labelNumberInQueue("\(index + 1)"),
                             isBusy: socket.cancellingSteerIDs.contains(steer.id),
-                            onSendNow: { Task { await conversation.sendNow(steer) } },
+                            canChange: steer.canChange && steer.mode == .queue,
+                            onChange: { original, content in
+                                await socket.changeSteer(steer, original: original, content: content)
+                            },
                             onRemove: { Task { await socket.cancelSteer(steerID: steer.id) } }
                         )
                     }

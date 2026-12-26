@@ -1457,7 +1457,10 @@ private struct Conversation: View {
                 audio: queued.audioClips,
                 place: index == 0 ? Copy.Screen.labelNextInQueue : Copy.Screen.labelNumberInQueue("\(index + 1)"),
                 isBusy: chat.socket.cancellingSteerIDs.contains(queued.id),
-                onSendNow: { chat.sendNow(queued) },
+                canChange: queued.canChange && queued.mode == .queue,
+                onChange: { original, content in
+                    await chat.socket.changeSteer(queued, original: original, content: content)
+                },
                 onRemove: { Task { await chat.socket.cancelSteer(steerID: queued.id) } }
             )
         }

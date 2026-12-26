@@ -45,7 +45,7 @@ from .computer.tools import COMPUTER_TOOLS
 from .db import Database, utc_now
 from .drafts import DraftFollower
 from .files import env
-from .files.hiding import Values, without_secrets
+from .files.hiding import Values, has_secret, without_secrets
 from .files.net import Nets, scrub_image_data_url
 from .work_agreed import _merge_net_values
 from .git_multi import take_multi_snapshot
@@ -3008,14 +3008,7 @@ class AgentRunner:
                     rt.pending_steer_audio[steer.id] = [audio_input]
 
                 if steer_mode == "interrupt":
-                    # Capture exact active step task & mark generation BEFORE any await (H06).
-                    rt.pending_interrupt = True
-                    if rt.active_step_task is not None and not rt.active_step_task.done():
-                        rt.interrupted_step_gen = rt.active_step_gen
-                        rt.active_step_task.cancel()
-                    fut_app_ids = self.approvals.cancel_for_session(session_id)
-                    fut_q_ids = self.questions.cancel_for_session(session_id)
-                    fut_secret_ids = self.asked.cancel_for_session(session_id) if self.asked is not None else []
+                    fut_app_ids, fut_q_ids, fut_secret_ids = self._interrupt_step(session_id, rt)
 
         if start_fresh:
             await self._handle_user_message_validated(
@@ -3038,23 +3031,81 @@ class AgentRunner:
         )
 
         if steer_mode == "interrupt":
-            db_app_ids = await self.db.cancel_pending_approvals(session_id)
-            db_q_ids = await self.db.cancel_pending_questions(session_id)
-            for aid in sorted(set(fut_app_ids) | set(db_app_ids)):
-                await self.broadcaster.broadcast(
-                    session_id,
-                    {"type": "approval_cancelled", "approval_id": aid},
-                )
-            for qid in sorted(set(fut_q_ids) | set(db_q_ids)):
-                await self.broadcaster.broadcast(
-                    session_id,
-                    {"type": "question_cancelled", "question_id": qid},
-                )
-            for sid in fut_secret_ids:
-                await self.broadcaster.broadcast(
-                    session_id,
-                    {"type": "secret_cancelled", "id": sid},
-                )
+            await self._finish_interrupt(session_id, fut_app_ids, fut_q_ids, fut_secret_ids)
+
+    def _interrupt_step(
+        self, session_id: str, rt: _SessionRuntime
+    ) -> tuple[list[str], list[str], list[str]]:
+        # Capture exact active step task & mark generation BEFORE any await (H06).
+        rt.pending_interrupt = True
+        if rt.active_step_task is not None and not rt.active_step_task.done():
+            rt.interrupted_step_gen = rt.active_step_gen
+            rt.active_step_task.cancel()
+        fut_app_ids = self.approvals.cancel_for_session(session_id)
+        fut_q_ids = self.questions.cancel_for_session(session_id)
+        fut_secret_ids = self.asked.cancel_for_session(session_id) if self.asked is not None else []
+        return fut_app_ids, fut_q_ids, fut_secret_ids
+
+    async def _finish_interrupt(
+        self, session_id: str, fut_app_ids: list[str], fut_q_ids: list[str], fut_secret_ids: list[str]
+    ) -> None:
+        db_app_ids = await self.db.cancel_pending_approvals(session_id)
+        db_q_ids = await self.db.cancel_pending_questions(session_id)
+        for aid in sorted(set(fut_app_ids) | set(db_app_ids)):
+            await self.broadcaster.broadcast(
+                session_id,
+                {"type": "approval_cancelled", "approval_id": aid},
+            )
+        for qid in sorted(set(fut_q_ids) | set(db_q_ids)):
+            await self.broadcaster.broadcast(
+                session_id,
+                {"type": "question_cancelled", "question_id": qid},
+            )
+        for sid in fut_secret_ids:
+            await self.broadcaster.broadcast(
+                session_id,
+                {"type": "secret_cancelled", "id": sid},
+            )
+
+    async def change_steer(
+        self, session_id: str, steer_id: str, original: str, content: str | None, interrupt: bool
+    ) -> bool:
+        """Keep the same queue entry and attachments, even if the caller loses the reply."""
+        rt = self._runtimes.get(session_id)
+        if rt is None or interrupt == (content is not None):
+            return False
+        if content is not None:
+            content = content.strip()
+            session = await self.db.get_session(session_id)
+            if not content or has_secret(content) or session is None:
+                return False
+            values = await self._refresh_comment_nets(session)
+            if values is None or self.nets.out_of(session_id, values.out_of(content)) != content:
+                return False
+
+        async with rt.lock:
+            if self._move_lock_reason(session_id) is not None or rt.stopping_run_id is not None:
+                return False
+            for idx, item in enumerate(rt.steer_queue):
+                if item.id != steer_id:
+                    continue
+                if item.content != original or item.mode != "queue":
+                    return False
+                if interrupt:
+                    if rt.active_run_id is None:
+                        return False
+                    item.mode = "interrupt"
+                    cancelled = self._interrupt_step(session_id, rt)
+                elif content is not None:
+                    item.content = content
+                changed = self.get_queued_steers(session_id)[idx]
+                break
+            else:
+                return False
+        await self.broadcaster.broadcast(session_id, {"type": "steer_queued", "steer": changed.model_dump()})
+        if interrupt:
+            await self._finish_interrupt(session_id, *cancelled)
+        return True
 
     async def cancel_steer(self, session_id: str, steer_id: str) -> bool:
         rt = self._rt(session_id)

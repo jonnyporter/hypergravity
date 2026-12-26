@@ -150,30 +150,6 @@ final class Conversation: Identifiable {
         Task { await loadChanges() }
     }
 
-    /// Moves a message that waits in line to the front.
-    func sendNow(_ steer: QueuedSteer) async {
-        guard !socket.cancellingSteerIDs.contains(steer.id), socket.queuedSteers.contains(steer) else { return }
-        guard steer.canResend else { return }
-        await socket.cancelSteer(steerID: steer.id)
-        // The worker may have taken it just before cancellation. Never send it twice.
-        for _ in 0..<50 where socket.cancellingSteerIDs.contains(steer.id) {
-            try? await Task.sleep(for: .milliseconds(100))
-        }
-        guard socket.returnedSteerIDs.contains(steer.id) else { return }
-        let didSend = await socket.sendSteer(
-            content: steer.content, mode: .interrupt, images: steer.imageDataURLs,
-            attachments: steer.attachments, pins: steer.pins
-        )
-        if !didSend {
-            if draft.isEmpty { draft = steer.content }
-            if pictures.isEmpty { pictures = steer.imageDataURLs }
-            for pin in steer.pins { addPin(pin) }
-            return
-        }
-        lastRemovedComment = nil
-        Task { await loadChanges() }
-    }
-
     /// Notes when tools begin and end. Only the last messages can still change.
     func watchSteps(now: Date = Date()) {
         for message in socket.messages.suffix(3) {

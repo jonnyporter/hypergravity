@@ -1129,30 +1129,6 @@ final class ChatModel: ObservableObject, Hashable {
         }
     }
 
-    /// A message from the queue goes out at once: the Mac knows only how to take it back, so
-    /// it is taken back first and then sent.
-    func sendNow(_ queued: QueuedSteer) {
-        guard !session.isImportedPhone, queued.canResend else { return }
-        Task {
-            await socket.cancelSteer(steerID: queued.id)
-            // Without the Mac's word that it gave the message back nothing is sent, so it
-            // cannot arrive twice.
-            for _ in 0..<50 where !socket.returnedSteerIDs.contains(queued.id) {
-                try? await Task.sleep(for: .milliseconds(100))
-            }
-            guard socket.returnedSteerIDs.contains(queued.id) else { return }
-            let arrived = await socket.sendSteer(
-                content: queued.content, mode: .interrupt, images: queued.imageDataURLs,
-                attachments: queued.attachments, pins: queued.pins
-            )
-            if !arrived, draft.isEmpty, pictures.isEmpty, pins.isEmpty, voice.state.attachedClip == nil {
-                draft = queued.content
-                pictures = queued.imageDataURLs
-                pins = queued.pins
-            }
-        }
-    }
-
     func stop() { run(Work.Step(.stop, Copy.Row.stop)) }
 
     func decide(_ approval: ApprovalRequest, _ decision: ApprovalDecision) async -> Bool {

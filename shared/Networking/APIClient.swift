@@ -420,6 +420,18 @@ actor APIClient {
         try await send(method: "PATCH", path: "/api/sessions/\(id)", body: request, timeout: 15)
     }
 
+    func changeSteer(sessionID: String, id: String, original: String, content: String?) async throws {
+        struct Change: Encodable {
+            let original: String
+            let content: String?
+            let interrupt: Bool
+        }
+        let body = Change(original: original, content: content, interrupt: content == nil)
+        let _: [String: Bool] = try await send(
+            method: "PATCH", path: "/api/sessions/\(sessionID)/steers/\(id)", body: body, timeout: 15
+        )
+    }
+
     func deleteSession(id: String) async throws -> DeleteSessionResponse {
         try await send(method: "DELETE", path: "/api/sessions/\(id)", timeout: 40)
     }

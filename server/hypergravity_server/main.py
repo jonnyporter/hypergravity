@@ -349,6 +349,12 @@ async def _purge_session(
     return kept, note
 
 
+class ChangeSteerRequest(BaseModel):
+    original: str
+    content: str | None = None
+    interrupt: bool = False
+
+
 class PairingRequest(BaseModel):
     kind: Literal["phone", "mac"] = "phone"
     rights: Literal["look", "answer", "all"]
@@ -1790,6 +1796,15 @@ def create_app(
         )
         suggestions = await request.app.state.guests.list_suggestions(session_id)
         return {**detail.model_dump(), "suggestions": suggestions}
+
+    @app.patch("/api/sessions/{session_id}/steers/{steer_id}", dependencies=all_guards)
+    async def change_steer(
+        session_id: str, steer_id: str, body: ChangeSteerRequest, request: Request
+    ) -> dict[str, bool]:
+        agent: AgentRunner = request.app.state.agent
+        if not await agent.change_steer(session_id, steer_id, body.original, body.content, body.interrupt):
+            raise HTTPException(status_code=409, detail="Could not change the queued message.")  # words: draft
+        return {"changed": True}
 
     @app.patch("/api/sessions/{session_id}", dependencies=all_guards)
     async def update_session(

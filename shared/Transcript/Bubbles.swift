@@ -367,7 +367,11 @@ struct QueuedMessage: View {
     /// "Next in line", or its place further back.
     let place: String
     var isBusy = false
-    let onSendNow: () -> Void
+    let canChange: Bool
+    let onChange: (String, String?) async -> Bool
+    @State private var original: String?
+    @State private var edit = ""
+
     let onRemove: () -> Void
 
     var body: some View {
@@ -397,12 +401,34 @@ struct QueuedMessage: View {
             }
             HStack(spacing: 12) {
                 Text(place).type(.label).foregroundStyle(HG.dim)
-                if audio.isEmpty {
-                    Button(Copy.Screen.labelSendNow, action: onSendNow).buttonStyle(.quiet(HG.muted, .label))
+                if let original {
+                    Button(Copy.Screen.labelCancel) { self.original = nil }
+                    Button(Copy.Screen.labelSave) {
+                        Task {
+                            if await onChange(original, edit) { self.original = nil }
+                        }
+                    }
+                    .disabled(edit.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !KeyFinder.keys(in: edit).isEmpty)
+                } else {
+                    if canChange {
+                        Button(Copy.Screen.labelEdit) {
+                            edit = text
+                            original = text
+                        }
+                        Button(Copy.Screen.labelSendNow) { Task { _ = await onChange(text, nil) } }
+                    }
+                    Button(Copy.Screen.labelRemove, action: onRemove)
                 }
-                Button(Copy.Screen.labelRemove, action: onRemove).buttonStyle(.quiet(HG.muted, .label))
             }
+            .buttonStyle(.quiet(HG.muted, .label))
             .disabled(isBusy)
+            if original != nil {
+                TextField(Copy.Screen.labelEdit, text: $edit, axis: .vertical)
+                    .disabled(isBusy)
+                if !KeyFinder.keys(in: edit).isEmpty {
+                    Text(Copy.Env.keyInMessage("…", isStopped: true)).type(.label)
+                }
+            }
         }
         .frame(maxWidth: 290, alignment: .trailing)
         .frame(maxWidth: .infinity, alignment: .trailing)

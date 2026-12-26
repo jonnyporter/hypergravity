@@ -170,6 +170,7 @@ class AudioClip(BaseModel):
 
 
 class QueuedSteer(BaseModel):
+    can_change: bool = True
     id: str
     content: str
     mode: SteerMode = "queue"

@@ -853,6 +853,7 @@ struct PlanStep: Codable, Identifiable, Equatable, Hashable, Sendable {
 struct QueuedSteer: Codable, Identifiable, Equatable, Sendable {
     let id: String
     let content: String
+    var canChange = false
     let mode: SteerMode
     var imageDataURLs: [String]
     var audioClips: [AudioClip] = []
@@ -865,6 +866,7 @@ struct QueuedSteer: Codable, Identifiable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id
         case content
+        case canChange = "can_change"
         case mode
         case imageDataURLs = "image_data_urls"
         case audioClips = "audio_clips"
@@ -892,6 +894,7 @@ struct QueuedSteer: Codable, Identifiable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         content = try c.decodeIfPresent(String.self, forKey: .content) ?? ""
+        canChange = try c.decodeIfPresent(Bool.self, forKey: .canChange) ?? false
         let rawMode = try c.decodeIfPresent(String.self, forKey: .mode) ?? "queue"
         mode = SteerMode(rawValue: rawMode) ?? .queue
         imageDataURLs = try c.decodeIfPresent([String].self, forKey: .imageDataURLs) ?? []

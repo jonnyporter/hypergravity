@@ -93,6 +93,7 @@ _EXPECTED_SCOPES: dict[str, str] = {
     "POST /api/sessions": "all",
     "GET /api/sessions/{session_id}": "look",
     "PATCH /api/sessions/{session_id}": "all",
+    "PATCH /api/sessions/{session_id}/steers/{steer_id}": "all",
     "DELETE /api/sessions/{session_id}": "all",
     "POST /api/sessions/{session_id}/undo-delete": "all",
     "GET /api/sessions/{session_id}/changes": "look",

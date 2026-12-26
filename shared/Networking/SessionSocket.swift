@@ -89,8 +89,6 @@ final class SessionSocket: ObservableObject {
     @Published private(set) var submittingApprovalIDs: Set<String> = []
     @Published private(set) var submittingQuestionIDs: Set<String> = []
     @Published private(set) var cancellingSteerIDs: Set<String> = []
-    /// Queued messages the Mac gave back unsent, as opposed to ones it has taken up.
-    private(set) var returnedSteerIDs: Set<String> = []
     @Published private(set) var streamRevision: Int = 0
     @Published private(set) var isLoadingHistory: Bool = false
     @Published private(set) var activityStartedAt: Date?
@@ -1548,6 +1546,19 @@ final class SessionSocket: ObservableObject {
         }
     }
 
+    func changeSteer(_ steer: QueuedSteer, original: String, content: String?) async -> Bool {
+        guard !cancellingSteerIDs.contains(steer.id), queuedSteers.contains(steer) else { return false }
+        cancellingSteerIDs.insert(steer.id)
+        defer { cancellingSteerIDs.remove(steer.id) }
+        do {
+            try await apiClient.changeSteer(sessionID: sessionID, id: steer.id, original: original, content: content)
+            return true
+        } catch {
+            lastError = error.localizedDescription
+            return false
+        }
+    }
+
     /// Keeps the queued steer visible until the server acknowledges with `steer_cancelled` (M01).
     func cancelSteer(steerID: String) async {
         guard !cancellingSteerIDs.contains(steerID) else { return }
@@ -1920,7 +1931,9 @@ final class SessionSocket: ObservableObject {
 
         case let .steerQueued(steer):
             eventClock += 1
-            if !queuedSteers.contains(where: { $0.id == steer.id }) {
+            if let index = queuedSteers.firstIndex(where: { $0.id == steer.id }) {
+                queuedSteers[index] = steer
+            } else {
                 queuedSteers.append(steer)
             }
 
@@ -1934,7 +1947,6 @@ final class SessionSocket: ObservableObject {
 
         case let .steerCancelled(steerID):
             eventClock += 1
-            returnedSteerIDs.insert(steerID)
             queuedSteers.removeAll { $0.id == steerID }
             cancellingSteerIDs.remove(steerID)
 

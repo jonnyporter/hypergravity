@@ -87,6 +87,15 @@ struct MessageRichTests {
         #expect(socket.queuedSteers[0].attachments.count == 1)
         #expect(socket.queuedSteers[0].attachments[0].title == "Notes")
 
+        #expect(!socket.queuedSteers[0].canChange)
+        let edited = try JSONSerialization.data(withJSONObject: [
+            "type": "steer_queued",
+            "steer": ["id": "st1", "content": "Changed", "can_change": true],
+        ])
+        socket.handleIncomingData(edited)
+        #expect(socket.queuedSteers.map(\.content) == ["Changed"])
+        #expect(socket.queuedSteers[0].canChange)
+
         let applied = try JSONSerialization.data(withJSONObject: [
             "type": "steer_applied",
             "steer_id": "st1",
