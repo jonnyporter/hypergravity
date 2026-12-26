@@ -64,11 +64,20 @@ extension ApprovalRequest: Hashable {
 @MainActor
 final class Navigator: ObservableObject {
     @Published var path: [Route] = [] {
-        didSet { closeChats(notIn: path, before: oldValue) }
+        didSet {
+            closeChats(notIn: path, before: oldValue)
+            if path.last != .mac, agentDetailID != nil { agentDetailID = nil }
+        }
     }
+    /// Agent shown in `AgentDetailSheet`, kept off `Route` so presentation stays a sheet over `MacScreen`.
+    @Published var agentDetailID: String?
     private var sessionOpenTask: Task<Void, Never>?
 
     func open(_ route: Route) { path.append(route) }
+
+    func openAgent(_ id: String) { agentDetailID = id }
+
+    func closeAgent() { agentDetailID = nil }
 
     func back() {
         if !path.isEmpty { path.removeLast() }
@@ -76,6 +85,7 @@ final class Navigator: ObservableObject {
 
     func home() {
         cancelSessionOpen()
+        agentDetailID = nil
         path = []
     }
 

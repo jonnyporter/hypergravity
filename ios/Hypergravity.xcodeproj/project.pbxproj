@@ -69,6 +69,7 @@
 		54DE3A85A6D38B1F387A55ED /* MergeQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = D23D5A85465C345EAD998526 /* MergeQueue.swift */; };
 		54E84711739F5EDAEA879552 /* CommitScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = A66ED524852B4C0643C24734 /* CommitScreen.swift */; };
 		5533F2C8151F7D8B537D5D9A /* PhoneKeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17DD4AEE196BBE21B382F5D /* PhoneKeys.swift */; };
+		55A193B179751B825FB3BD0C /* AgentDetailSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC79A60B2FD87EFBA82BE7EE /* AgentDetailSheet.swift */; };
 		573B2AB0B753C7747E9804CF /* FirstStartCalls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34D82CB93627CB9888B8B85E /* FirstStartCalls.swift */; };
 		59E40C306CDE84D144774F46 /* FileText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F491661ADE818E1021E1275 /* FileText.swift */; };
 		5A23B170576FAD1F0C33068A /* ProjectModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 893A13D9540D71A53AD9E1A9 /* ProjectModels.swift */; };
@@ -334,6 +335,7 @@
 		A86101E3637E460729AC5444 /* WorkRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkRow.swift; sourceTree = "<group>"; };
 		A86BED7F6547022E8FB0ADC9 /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
 		AB5716911DF4AD8C454BE2DF /* Sizes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sizes.swift; sourceTree = "<group>"; };
+		AC79A60B2FD87EFBA82BE7EE /* AgentDetailSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentDetailSheet.swift; sourceTree = "<group>"; };
 		AD47FED93A69040393B709B1 /* Unseen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Unseen.swift; sourceTree = "<group>"; };
 		B09198126731AA4DA1E617F6 /* ProjectCheckpointsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectCheckpointsView.swift; sourceTree = "<group>"; };
 		B0E1D88DD1C558B42249D804 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -520,6 +522,7 @@
 		CD833E0A9802CBFE31C1E88A /* Views */ = {
 			isa = PBXGroup;
 			children = (
+				AC79A60B2FD87EFBA82BE7EE /* AgentDetailSheet.swift */,
 				CE293E241F02228FAD5DFD7F /* BottomSheet.swift */,
 				E4B8CA662BF0A3816D691795 /* ChangesScreens.swift */,
 				336D771E09A65C2C3691D4ED /* ChatChoices.swift */,
@@ -879,6 +882,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				873FBB2AA55FE0C719BE90C0 /* APIClient.swift in Sources */,
+				55A193B179751B825FB3BD0C /* AgentDetailSheet.swift in Sources */,
 				39D7C616F4C1F98A26D29D02 /* AgentSetup.swift in Sources */,
 				4C80708BB4D65817E45EAB48 /* Agents.swift in Sources */,
 				796726723DFA02CCEAFA2A56 /* AgreedWork.swift in Sources */,

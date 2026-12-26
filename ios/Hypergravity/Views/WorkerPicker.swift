@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Who works: the models on the Mac, or those of Claude Code, Codex or Antigravity. The screen
-/// around it says what happens with the choice.
+/// Who works: local models, built-in agents, accounts, ACP agents, and custom endpoints.
+/// Uses `SegmentRow` up to 4 total choices, then switches to a grouped scrollable list with search above 6.
 struct WorkerPicker: View {
     let worker: Worker?
     /// While it works, only a model of the same agent can take over.
@@ -12,53 +12,354 @@ struct WorkerPicker: View {
     let onChooseAgent: (Worker) -> Void
 
     @EnvironmentObject private var appState: AppState
-    /// Whose models are shown.
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// Whose models are shown in segment mode.
     @State private var shown: String?
+    /// Search query in grouped mode.
+    @State private var search = ""
+    /// Expanded entry ID in grouped mode.
+    @State private var expandedID: String?
+    /// Narrow-search entries the person explicitly collapsed before changing the query.
+    @State private var collapsedDuringSearch: Set<String> = []
+    @State private var didInitExpansion = false
+    @FocusState private var searchHasFocus: Bool
+
+    private var localModels: [ModelInfo] {
+        appState.modelsWork?.rows ?? appState.models
+    }
+
+    private var picker: WorkerPickerModel {
+        WorkerPickerModel(
+            agents: appState.agents,
+            models: localModels,
+            device: .phone,
+            query: search
+        )
+    }
 
     var body: some View {
-        let place = shown ?? worker?.agentID ?? Worker.local
+        let model = picker
+        let place = Copy.Agents.resolvedSelection(requested: shown, currentWorker: worker, agents: appState.agents)
+        VStack(alignment: .leading, spacing: 0) {
+            if model.usesSegments {
+                segmentContent(model, place: place)
+            } else {
+                groupedContent(model)
+            }
+        }
+        .onAppear {
+            guard !didInitExpansion else { return }
+            didInitExpansion = true
+            if !model.usesSegments && (isWorking || model.totalCount <= 12) {
+                expandedID = place
+            }
+        }
+        .onChange(of: search) { _, _ in
+            if !collapsedDuringSearch.isEmpty { collapsedDuringSearch.removeAll() }
+        }
+        .onChange(of: appState.agents) { _, updated in
+            if let current = expandedID,
+               current != Worker.local,
+               !updated.contains(where: { $0.id == current }) {
+                expandedID = nil
+            }
+        }
+        .onChange(of: model.usesSegments) { _, usesSegments in
+            if usesSegments {
+                search = ""
+                searchHasFocus = false
+            } else if expandedID == nil && (isWorking || model.totalCount <= 12) {
+                expandedID = place
+            }
+        }
+    }
+
+    // MARK: - 4 or fewer total choices
+
+    @ViewBuilder
+    private func segmentContent(_ model: WorkerPickerModel, place: String) -> some View {
         let agent = appState.agents.first { $0.id == place }
         let isBlocked = isWorking && place != worker?.agentID
         let levels = chosenEfforts
-        VStack(alignment: .leading, spacing: 0) {
-            if !appState.agents.isEmpty {
-                SegmentRow(
-                    label: "Agent",
-                    options: [Worker.local] + appState.agents.map(\.id),
-                    selection: Binding(get: { place }, set: { shown = $0 })
-                ) { id in id == Worker.local ? "Your Mac" : AgentInfo.name(of: id, in: appState.agents) }
-                    .padding(.top, 8)
-                    .padding(.bottom, 14)
+
+        if !appState.agents.isEmpty {
+            SegmentRow(
+                label: "Agent",
+                options: model.segmentIDs,
+                selection: Binding(get: { place }, set: { shown = $0 })
+            ) { id in
+                id == Worker.local ? Copy.Agents.pickerLocal(on: .phone) : AgentInfo.name(of: id, in: appState.agents)
             }
-            if !levels.isEmpty {
-                EffortChooser(options: levels, effort: $effort)
-                    .padding(.bottom, 14)
+            .padding(.top, 8)
+            .padding(.bottom, 14)
+        }
+        if !levels.isEmpty {
+            EffortChooser(options: levels, effort: $effort)
+                .padding(.bottom, 14)
+        }
+        if isBlocked {
+            Text("You can switch agents after this work finishes.")
+                .type(.small)
+                .foregroundStyle(HG.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, 14)
+        }
+        Group {
+            if let agent {
+                AgentModelList(
+                    agent: agent,
+                    worker: worker,
+                    matchedModels: agent.models,
+                    isFiltered: false,
+                    isFilled: Copy.Agents.showsFilledSignIn(for: agent, on: .phone),
+                    onChoose: onChooseAgent
+                )
+                .id(agent.id)
+            } else {
+                localSection(matchedModels: localModels, isFiltered: false, showsModelHeader: true)
             }
-            if isBlocked {
-                Text("You can switch agents after this work finishes.")
+        }
+        .disabled(isBlocked)
+        .opacity(isBlocked ? 0.5 : 1)
+    }
+
+    // MARK: - 5 or more total choices
+
+    @ViewBuilder
+    private func groupedContent(_ model: WorkerPickerModel) -> some View {
+        let isSearching = !model.trimmedQuery.isEmpty
+        let groups = model.groups
+        let autoExpand = isSearching && model.visibleEntries.count <= 3
+        let expandedIDs = Set(groups.flatMap(\.entries).compactMap { entry -> String? in
+            let isSelectable = model.canSelect(entryID: entry.id, currentWorker: worker, isWorking: isWorking)
+            let isAutoExpanded = autoExpand && !collapsedDuringSearch.contains(entry.id)
+            return isSelectable && (isAutoExpanded || expandedID == entry.id) ? entry.id : nil
+        })
+        let expandedAgents = groups.flatMap(\.entries).compactMap { entry -> AgentInfo? in
+            guard expandedIDs.contains(entry.id), case let .agent(agent, _) = entry else { return nil }
+            return agent
+        }
+        let levels = chosenEfforts
+
+        if model.showsSearch {
+            searchField
+                .padding(.top, 8)
+                .padding(.bottom, 14)
+        }
+        if isWorking {
+            Text("You can switch agents after this work finishes.")
+                .type(.small)
+                .foregroundStyle(HG.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, 12)
+        }
+        if groups.isEmpty {
+            Text(Copy.Agents.pickerNoMatch)
+                .type(.small)
+                .foregroundStyle(HG.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
+                .overlay(alignment: .top) { Rule() }
+        } else {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(groups) { group in
+                    SectionLabel(group.title)
+                        .padding(.top, group.id == groups.first?.id ? 4 : 18)
+                        .padding(.bottom, 6)
+                    ForEach(Array(group.entries.enumerated()), id: \.element.id) { index, entry in
+                        let isSelectable = model.canSelect(entryID: entry.id, currentWorker: worker, isWorking: isWorking)
+                        let isExpanded = expandedIDs.contains(entry.id)
+                        let isCurrent = worker?.agentID == entry.id
+                        groupedEntryRow(
+                            entry,
+                            isCurrent: isCurrent,
+                            isExpanded: isExpanded,
+                            isSelectable: isSelectable,
+                            isSearching: isSearching,
+                            hasRule: index > 0
+                        ) {
+                            searchHasFocus = false
+                            if isExpanded {
+                                if autoExpand { collapsedDuringSearch.insert(entry.id) }
+                                if expandedID == entry.id { expandedID = nil }
+                            } else {
+                                collapsedDuringSearch.remove(entry.id)
+                                expandedID = entry.id
+                            }
+                        }
+                        if isExpanded {
+                            VStack(alignment: .leading, spacing: 0) {
+                                if isCurrent && !levels.isEmpty {
+                                    EffortChooser(options: levels, effort: $effort)
+                                        .padding(.bottom, 12)
+                                }
+                                switch entry {
+                                case let .local(matchedModels):
+                                    localSection(matchedModels: matchedModels, isFiltered: isSearching, showsModelHeader: false)
+                                case let .agent(agent, matchedModels):
+                                    AgentModelList(
+                                        agent: agent,
+                                        worker: worker,
+                                        matchedModels: matchedModels,
+                                        isFiltered: isSearching,
+                                        isFilled: Copy.Agents.showsFilledSetup(in: expandedAgents, for: agent, on: .phone),
+                                        onChoose: onChooseAgent
+                                    )
+                                    .id(agent.id)
+                                }
+                            }
+                            .padding(.leading, typeSize.isAccessibilitySize ? 0 : 32)
+                            .padding(.bottom, 12)
+                        }
+                    }
+                }
+                Rule()
+            }
+        }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            TextField(
+                "",
+                text: $search,
+                prompt: Text(Copy.Agents.pickerSearch).foregroundStyle(HG.dim)
+            )
+            .textFieldStyle(.plain)
+            .type(.body)
+            .foregroundStyle(HG.ink)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .submitLabel(.search)
+            .focused($searchHasFocus)
+            .accessibilityLabel(Copy.Agents.pickerSearch)
+
+            if !search.isEmpty {
+                Button(Copy.Models.clear) {
+                    search = ""
+                    searchHasFocus = true
+                }
+                .buttonStyle(.quiet(HG.muted, .label))
+                .fixedSize()
+            }
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, search.isEmpty ? 14 : 4)
+        .frame(minHeight: 48)
+        .background {
+            RoundedRectangle(cornerRadius: 12).fill(HG.raised)
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(searchHasFocus ? HG.accent : HG.rule, lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func groupedEntryRow(
+        _ entry: WorkerPickerModel.Entry,
+        isCurrent: Bool,
+        isExpanded: Bool,
+        isSelectable: Bool,
+        isSearching: Bool,
+        hasRule: Bool,
+        onToggle: @escaping () -> Void
+    ) -> some View {
+        let title = entry.title(on: .phone)
+        let note = Copy.Agents.pickerRowNote(for: entry, isSearching: isSearching)
+        let trailing = Copy.Agents.pickerRowTrailing(for: entry)
+        return Button(action: onToggle) {
+            HStack(spacing: 14) {
+                ChoiceMark(isOn: isCurrent)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .type(isCurrent ? .rowStrong : .row)
+                        .foregroundStyle(HG.ink)
+                        .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                        .truncationMode(.tail)
+                    if let note, !note.isEmpty {
+                        Text(note)
+                            .type(.label)
+                            .foregroundStyle(HG.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let trailing, typeSize.isAccessibilitySize {
+                        Text(trailing)
+                            .type(.label)
+                            .foregroundStyle(HG.dim)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if let trailing, !typeSize.isAccessibilitySize {
+                    Text(trailing)
+                        .type(.label)
+                        .foregroundStyle(HG.dim)
+                        .fixedSize()
+                }
+                Chevron(direction: isExpanded ? .up : .down, width: 8, lineWidth: 1.5)
+                    .foregroundStyle(HG.dim)
+            }
+            .padding(.vertical, 8)
+            .frame(minHeight: 58)
+            .overlay(alignment: .top) { if hasRule { Rule() } }
+        }
+        .buttonStyle(.row)
+        .disabled(!isSelectable)
+        .opacity(isSelectable ? 1 : 0.5)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isCurrent ? [.isButton, .isSelected] : .isButton)
+        .accessibilityValue(isExpanded ? Copy.Files.isOpen : Copy.Files.isClosed)
+    }
+
+    @ViewBuilder
+    private func localSection(matchedModels: [ModelInfo], isFiltered: Bool, showsModelHeader: Bool) -> some View {
+        // Other agents manage their own memory.
+        let model = worker?.isLocal == true ? localModels.first { $0.id == worker?.modelID } : nil
+        ContextChooser(context: $context, scale: ContextScale(model)).padding(.bottom, 14)
+        if isFiltered {
+            if matchedModels.isEmpty {
+                Text(Copy.Models.noMatch)
                     .type(.small)
                     .foregroundStyle(HG.muted)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.bottom, 14)
-            }
-            Group {
-                if let agent {
-                    AgentModelList(agent: agent, worker: worker, onChoose: onChooseAgent)
-                        .id(agent.id)
-                } else {
-                    // The other agents look after their own memory.
-                    let model = worker?.isLocal == true ? appState.models.first { $0.id == worker?.modelID } : nil
-                    ContextChooser(context: $context, scale: ContextScale(model)).padding(.bottom, 14)
-                    ModelList(
-                        selectedID: worker?.isLocal == true ? worker?.modelID : nil,
-                        disablesUnavailable: true,
-                        onChoose: onChooseLocal
-                    ) { _ in EmptyView() }
+                    .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+                    .overlay(alignment: .top) { Rule() }
+            } else {
+                ForEach(matchedModels) { item in
+                    let unavailable = isLocalUnavailable(item)
+                    ChoiceRow(
+                        title: item.displayName,
+                        note: localSubtitle(for: item),
+                        isOn: worker?.isLocal == true && worker?.modelID == item.id,
+                        trailing: item.sizeText.isEmpty ? nil : item.sizeText,
+                        hasRule: item.id != matchedModels.first?.id
+                    ) { onChooseLocal(item) }
+                    .disabled(unavailable)
+                    .opacity(unavailable ? 0.6 : 1)
                 }
             }
-            .disabled(isBlocked)
-            .opacity(isBlocked ? 0.5 : 1)
+        } else {
+            ModelList(
+                selectedID: worker?.isLocal == true ? worker?.modelID : nil,
+                disablesUnavailable: true,
+                showsHeader: showsModelHeader,
+                onChoose: onChooseLocal
+            ) { _ in EmptyView() }
         }
+    }
+
+    private func isLocalUnavailable(_ model: ModelInfo) -> Bool {
+        [.downloading, .incomplete, .driveMissing, .noAccess, .unsupported].contains(model.state)
+    }
+
+    private func localSubtitle(for model: ModelInfo) -> String {
+        if model.state == .loaded,
+           MemoryShare(status: appState.serverStatus, models: localModels)?.isModelMostlyOnDisk == true {
+            return "Loaded, mostly moved to disk"
+        }
+        return ModelRowWords.subtitle(for: model, download: appState.modelsWork?.download(for: model))
     }
 
     private var chosenEfforts: [ReasoningEffort] {
@@ -66,7 +367,7 @@ struct WorkerPicker: View {
         if !worker.isLocal, appState.agents.first(where: { $0.id == worker.agentID })?.problem != nil {
             return []
         }
-        return worker.efforts(models: appState.models, agents: appState.agents, localEfforts: appState.modelEfforts)
+        return worker.efforts(models: localModels, agents: appState.agents, localEfforts: appState.modelEfforts)
     }
 }
 
@@ -74,28 +375,87 @@ struct WorkerPicker: View {
 private struct AgentModelList: View {
     let agent: AgentInfo
     let worker: Worker?
+    let matchedModels: [AgentInfo.Model]
+    let isFiltered: Bool
+    let isFilled: Bool
     let onChoose: (Worker) -> Void
 
     @EnvironmentObject private var appState: AppState
     @State private var showsOlder: Bool
 
-    init(agent: AgentInfo, worker: Worker?, onChoose: @escaping (Worker) -> Void) {
+    init(
+        agent: AgentInfo,
+        worker: Worker?,
+        matchedModels: [AgentInfo.Model],
+        isFiltered: Bool,
+        isFilled: Bool,
+        onChoose: @escaping (Worker) -> Void
+    ) {
         self.agent = agent
         self.worker = worker
+        self.matchedModels = matchedModels
+        self.isFiltered = isFiltered
+        self.isFilled = isFilled
         self.onChoose = onChoose
         _showsOlder = State(initialValue: agent.usesOlderModel(for: worker))
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if agent.state != .ready {
-                AgentSetup(
-                    agent: agent,
-                    signIn: { await appState.signIn(to: agent.id) },
-                    stop: { await appState.stopSigningIn(to: agent.id) },
-                    lookAgain: { await appState.lookForAgents(again: true) }
-                )
-                .padding(.top, 8)
+            if agent.state == .checking && agent.signIn == nil {
+                HStack(spacing: 12) {
+                    StatusMark(kind: .working, size: 14)
+                    Text(Copy.Agents.checking)
+                        .type(.small)
+                        .foregroundStyle(HG.muted)
+                }
+                .padding(.vertical, 12)
+            } else if agent.state != .ready {
+                if Copy.Agents.showsSetup(for: agent) {
+                    AgentSetup(
+                        agent: agent,
+                        isFilled: isFilled,
+                        signIn: { await appState.signIn(to: agent.id) },
+                        stop: { await appState.stopSigningIn(to: agent.id) },
+                        lookAgain: { await appState.lookForAgents(again: true) }
+                    )
+                    .padding(.top, 8)
+                } else {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let problem = Copy.Agents.problemLine(for: agent) {
+                            Text.marked(problem, code: Sized.mono, HG.ink)
+                                .type(.small)
+                                .foregroundStyle(HG.ink)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if let footer = Copy.Agents.footerNote(for: agent) {
+                            Text(footer)
+                                .type(.label)
+                                .foregroundStyle(HG.muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Text(Copy.Agents.manageOnMac)
+                            .type(.label)
+                            .foregroundStyle(HG.dim)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.top, 8)
+                }
+            } else if Copy.Agents.usesFlatModelList(
+                isFiltered: isFiltered,
+                matchedCount: matchedModels.count,
+                totalCount: agent.models.count
+            ) {
+                ForEach(matchedModels) { model in
+                    ChoiceRow(
+                        title: model.name,
+                        isOn: worker.map { agent.uses(model, for: $0) } ?? false,
+                        trailing: agent.trailingWord(for: model),
+                        isTrailingMono: false,
+                        hasRule: model.id != matchedModels.first?.id
+                    ) { onChoose(Worker(agentID: agent.id, modelID: model.id)) }
+                }
+                footerBlock
             } else {
                 let sections = agent.modelSections
                 ForEach(sections.current) { model in
@@ -136,17 +496,7 @@ private struct AgentModelList: View {
                         }
                     }
                 }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(AgentInfo.note(agent.name))
-                    ForEach(agent.usage, id: \.name) { usage in Text(usage.words()).foregroundStyle(HG.ink) }
-                    ForEach(agent.notes, id: \.self) { note in Text.marked(note, code: Sized.mono, HG.muted) }
-                }
-                .type(.small)
-                .foregroundStyle(HG.muted)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, 16)
-                .overlay(alignment: .top) { Rule() }
+                footerBlock
             }
         }
         .onChange(of: worker) { _, next in
@@ -155,5 +505,27 @@ private struct AgentModelList: View {
         .onChange(of: agent.models) { _, _ in
             if agent.usesOlderModel(for: worker) { showsOlder = true }
         }
+    }
+
+    private var footerBlock: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let footer = Copy.Agents.footerNote(for: agent) {
+                Text(footer)
+            } else {
+                Text(Copy.Agents.manageOnMac)
+            }
+            ForEach(Array(agent.usage.enumerated()), id: \.offset) { _, usage in
+                Text(usage.words()).foregroundStyle(HG.ink)
+            }
+            ForEach(Array(agent.notes.enumerated()), id: \.offset) { _, note in
+                Text.marked(note, code: Sized.mono, HG.muted)
+            }
+        }
+        .type(.small)
+        .foregroundStyle(HG.muted)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 16)
+        .overlay(alignment: .top) { Rule() }
     }
 }

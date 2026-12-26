@@ -16,7 +16,7 @@ struct MacScreen: View {
     @State private var agentsChangeGeneration: UInt64 = 0
     @State private var isWatchingAgents = false
     @State private var agentsWatchToken = 0
-    @State private var appStateSyncTask: Task<Void, Never>?
+    @State private var presentedAgentFallback: PresentedAgent?
 
     private var mac: String { MacWords.kind(appState.connectionConfig?.macName ?? "") }
     private var work: ModelsWork? { appState.modelsWork }
@@ -24,10 +24,14 @@ struct MacScreen: View {
     private var watchesLive: Bool {
         scenePhase == .active && isOnTop && !(appState.connectionIssue != nil && !appState.isConnected)
     }
-    private var agentsTaskID: String { "\(watchesLive)-\(agentsWatchToken)" }
-    private var displayedAgents: [AgentInfo] {
-        if case let .loaded(list) = agentsState { return list }
-        return appState.agents
+    private var agentsTaskID: String {
+        "\(watchesLive)-\(agentsWatchToken)-\(appState.networkGeneration)-\(appState.pairingGeneration)"
+    }
+    private var displayedAgents: [AgentInfo] { appState.agents }
+    private var effectiveAgentsState: AgentsLoadState {
+        if appState.agentsUnsupported && displayedAgents.isEmpty { return .unsupported }
+        if case .checking = agentsState, !displayedAgents.isEmpty { return .loaded }
+        return agentsState
     }
 
     private var rows: [ModelInfo] {
@@ -88,11 +92,44 @@ struct MacScreen: View {
             guard watchesLive else { return }
             await watchAgents()
         }
-        .onDisappear {
-            appStateSyncTask?.cancel()
-            appStateSyncTask = nil
+        .onChange(of: appState.pairingGeneration) { _, _ in
+            agentsState = appState.agentsUnsupported ? .unsupported : (appState.agents.isEmpty ? .checking : .loaded)
+            presentedAgentFallback = nil
+        }
+        .onChange(of: isOnTop) { _, onTop in
+            if !onTop { presentedAgentFallback = nil }
+        }
+        .sheet(item: presentedAgent) { item in
+            AgentDetailSheet(
+                agentID: item.id,
+                initialAgent: item.initial,
+                onAgentChanged: { agentsChangeGeneration &+= 1 }
+            )
+            .environmentObject(appState)
+            .environmentObject(navigator)
         }
         .modifier(UnloadConfirmation(appState: appState, pendingOffer: $pendingUnload))
+    }
+
+    private var presentedAgent: Binding<PresentedAgent?> {
+        Binding(
+            get: {
+                guard isOnTop, let id = navigator.agentDetailID else { return nil }
+                if let live = appState.agent(id: id) {
+                    return PresentedAgent(id: id, initial: live)
+                }
+                if let fallback = presentedAgentFallback, fallback.id == id {
+                    return PresentedAgent(id: id, initial: fallback.initial)
+                }
+                return nil
+            },
+            set: { next in
+                if next == nil {
+                    navigator.closeAgent()
+                    presentedAgentFallback = nil
+                }
+            }
+        )
     }
 
     private var place: String {
@@ -126,10 +163,10 @@ struct MacScreen: View {
         ScreenPage {
             VStack(spacing: 0) {
                 memory
-                agentsSection
+                modelsSection
                     .padding(.horizontal, Space.side)
                     .padding(.top, 22)
-                modelsSection
+                agentsSection
                     .padding(.horizontal, Space.side)
                     .padding(.top, 26)
             }
@@ -147,15 +184,31 @@ struct MacScreen: View {
             SectionLabel(Copy.FirstStart.agentsHeading)
                 .padding(.bottom, 8)
 
-            if case .unsupported = agentsState {
+            if case .unsupported = effectiveAgentsState {
                 agentsNotice(Copy.FirstStart.updateMacForAgents)
             } else if !displayedAgents.isEmpty {
-                ForEach(displayedAgents) { agent in
-                    agentRow(agent)
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(displayedAgents) { agent in
+                        Button {
+                            presentedAgentFallback = PresentedAgent(id: agent.id, initial: agent)
+                            navigator.openAgent(agent.id)
+                        } label: {
+                            agentRow(agent)
+                        }
+                        .buttonStyle(.row)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityHint(Copy.Agents.detailHint)
+                    }
                 }
                 Rule()
+                Text(Copy.Agents.manageOnMac)
+                    .type(.label)
+                    .foregroundStyle(HG.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 12)
             } else {
-                switch agentsState {
+                switch effectiveAgentsState {
                 case .checking:
                     HStack(spacing: 12) {
                         StatusMark(kind: .working, size: 14)
@@ -168,8 +221,16 @@ struct MacScreen: View {
                     .overlay(alignment: .bottom) { Rule() }
                 case .loaded:
                     agentsNotice(Copy.FirstStart.noAgentsFound)
+                    Text(Copy.Agents.manageOnMac)
+                        .type(.label)
+                        .foregroundStyle(HG.dim)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 12)
                 case let .failed(message):
-                    agentsNotice(message)
+                    ProblemText(message)
+                        .padding(.vertical, 14)
+                        .overlay(alignment: .top) { Rule() }
+                        .overlay(alignment: .bottom) { Rule() }
                 case .unsupported:
                     agentsNotice(Copy.FirstStart.updateMacForAgents)
                 }
@@ -189,83 +250,82 @@ struct MacScreen: View {
     }
 
     private func agentRow(_ agent: AgentInfo) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            agentHeader(agent)
-            if agent.state == .ready {
-                if !agent.usage.isEmpty || !agent.notes.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(Array(agent.usage.enumerated()), id: \.offset) { _, usage in
-                            Text(usage.words())
-                        }
-                        ForEach(Array(agent.notes.enumerated()), id: \.offset) { _, note in
-                            Text.marked(note, code: Sized.mono, HG.muted)
-                        }
+        let note = Copy.Agents.rowNote(for: agent, on: .phone)
+        return HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                agentHeader(agent)
+                if agent.state == .ready {
+                    if let note {
+                        Text(note)
+                            .type(.label)
+                            .foregroundStyle(HG.muted)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .type(.label)
-                    .foregroundStyle(HG.muted)
-                    .fixedSize(horizontal: false, vertical: true)
+                    if !agent.usage.isEmpty || !agent.notes.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(Array(agent.usage.enumerated()), id: \.offset) { _, usage in
+                                Text(usage.words())
+                            }
+                            ForEach(Array(agent.notes.enumerated()), id: \.offset) { _, item in
+                                Text.marked(item, code: Sized.mono, HG.muted)
+                            }
+                        }
+                        .type(.label)
+                        .foregroundStyle(HG.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                } else if let note {
+                    Text.marked(note, code: Sized.mono, HG.muted)
+                        .type(.label)
+                        .foregroundStyle(HG.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-            } else if agent.state != .checking || agent.signIn != nil {
-                AgentSetup(
-                    agent: agent,
-                    isFilled: false,
-                    signIn: {
-                        let error = await appState.signIn(to: agent.id)
-                        if error == nil { syncAgentFromAppState(id: agent.id) }
-                        return error
-                    },
-                    stop: {
-                        let error = await appState.stopSigningIn(to: agent.id)
-                        if error == nil { syncAgentFromAppState(id: agent.id) }
-                        return error
-                    },
-                    lookAgain: { await refreshAgentsOnce(again: true) }
-                )
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Chevron().foregroundStyle(HG.dim)
         }
         .padding(.vertical, 14)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
         .overlay(alignment: .top) { Rule() }
+        .contentShape(Rectangle())
     }
 
     @ViewBuilder
     private func agentHeader(_ agent: AgentInfo) -> some View {
+        let status = Copy.Agents.statusLabel(for: agent)
         if typeSize.isAccessibilitySize {
-            stackedAgentHeader(agent)
+            stackedAgentHeader(agent, status: status)
         } else {
             ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline, spacing: 16) {
-                    Text(agent.name)
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Text(agent.displayName)
                         .type(.rowStrong)
                         .foregroundStyle(HG.ink)
-                        .fixedSize(horizontal: true, vertical: false)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                         .accessibilityAddTraits(.isHeader)
-                    Spacer(minLength: 12)
-                    if let standing = agent.standing {
-                        Text(standing)
-                            .type(.label)
-                            .foregroundStyle(HG.muted)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
+                    Spacer(minLength: 8)
+                    Text(status)
+                        .type(.label)
+                        .foregroundStyle(HG.muted)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
-                stackedAgentHeader(agent)
+                stackedAgentHeader(agent, status: status)
             }
         }
     }
 
-    private func stackedAgentHeader(_ agent: AgentInfo) -> some View {
+    private func stackedAgentHeader(_ agent: AgentInfo, status: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(agent.name)
+            Text(agent.displayName)
                 .type(.rowStrong)
                 .foregroundStyle(HG.ink)
                 .lineLimit(2)
                 .accessibilityAddTraits(.isHeader)
-            if let standing = agent.standing {
-                Text(standing)
-                    .type(.label)
-                    .foregroundStyle(HG.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            Text(status)
+                .type(.label)
+                .foregroundStyle(HG.muted)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -277,18 +337,20 @@ struct MacScreen: View {
         let expectedGeneration = appState.pairingGeneration
         while !Task.isCancelled, appState.pairingGeneration == expectedGeneration, appState.apiClient === client {
             let requestGeneration = agentsChangeGeneration
+            let appGeneration = appState.agentsGeneration
             do {
                 let result = try await client.fetchAgentsExact(inView: true)
                 guard !Task.isCancelled,
                       appState.pairingGeneration == expectedGeneration,
                       appState.apiClient === client else { return }
-                guard requestGeneration == agentsChangeGeneration else {
+                guard requestGeneration == agentsChangeGeneration,
+                      appGeneration == appState.agentsGeneration else {
                     try? await Task.sleep(for: .seconds(2))
                     continue
                 }
                 applyAgentsResult(result)
                 if case let .loaded(found) = result,
-                   found.contains(where: { $0.looksByItself || $0.state == .checking }) {
+                   found.contains(where: { $0.looksByItself || $0.state == .checking || $0.signIn != nil }) {
                     try? await Task.sleep(for: .seconds(2))
                     continue
                 }
@@ -297,7 +359,8 @@ struct MacScreen: View {
                 guard !Task.isCancelled,
                       appState.pairingGeneration == expectedGeneration,
                       appState.apiClient === client else { return }
-                if requestGeneration == agentsChangeGeneration {
+                if requestGeneration == agentsChangeGeneration,
+                   appGeneration == appState.agentsGeneration {
                     applyAgentsError(error)
                 }
                 try? await Task.sleep(for: .seconds(2))
@@ -311,24 +374,27 @@ struct MacScreen: View {
         let expectedGeneration = appState.pairingGeneration
         agentsChangeGeneration &+= 1
         let requestGeneration = agentsChangeGeneration
+        let appGeneration = appState.agentsGeneration
         do {
             let result = try await client.fetchAgentsExact(again: again)
             guard !Task.isCancelled,
                   appState.pairingGeneration == expectedGeneration,
                   appState.apiClient === client,
-                  requestGeneration == agentsChangeGeneration else { return }
+                  requestGeneration == agentsChangeGeneration,
+                  appGeneration == appState.agentsGeneration else { return }
             applyAgentsResult(result)
             if case let .loaded(found) = result,
                !isWatchingAgents,
                watchesLive,
-               found.contains(where: { $0.looksByItself || $0.state == .checking }) {
+               found.contains(where: { $0.looksByItself || $0.state == .checking || $0.signIn != nil }) {
                 agentsWatchToken &+= 1
             }
         } catch {
             guard !Task.isCancelled,
                   appState.pairingGeneration == expectedGeneration,
                   appState.apiClient === client,
-                  requestGeneration == agentsChangeGeneration else { return }
+                  requestGeneration == agentsChangeGeneration,
+                  appGeneration == appState.agentsGeneration else { return }
             applyAgentsError(error)
         }
     }
@@ -336,13 +402,11 @@ struct MacScreen: View {
     private func applyAgentsResult(_ result: AgentsFetchResult) {
         switch result {
         case let .loaded(found):
-            agentsState = .loaded(found)
-            syncAppStateAgentsIfNeeded(found)
+            appState.takeAgents(found, unsupported: false)
+            agentsState = .loaded
         case .unsupported:
+            appState.takeAgents([], unsupported: true)
             agentsState = .unsupported
-            if !appState.agents.isEmpty {
-                syncAppStateAgentsIfNeeded([])
-            }
         }
     }
 
@@ -351,28 +415,6 @@ struct MacScreen: View {
         if displayedAgents.isEmpty {
             let message = appState.message(for: error)?.trimmingCharacters(in: .whitespacesAndNewlines)
             agentsState = .failed((message?.isEmpty == false) ? message! : Copy.FirstStart.agentsLoadFailed)
-        }
-    }
-
-    private func syncAgentFromAppState(id: String) {
-        guard let updated = appState.agents.first(where: { $0.id == id }) else { return }
-        agentsChangeGeneration &+= 1
-        var current = displayedAgents
-        if let index = current.firstIndex(where: { $0.id == id }) {
-            current[index] = updated
-        } else {
-            current.append(updated)
-        }
-        agentsState = .loaded(current)
-    }
-
-    private func syncAppStateAgentsIfNeeded(_ found: [AgentInfo]) {
-        guard found != appState.agents,
-              !found.contains(where: { $0.state == .checking }),
-              appStateSyncTask == nil else { return }
-        appStateSyncTask = Task {
-            defer { appStateSyncTask = nil }
-            await appState.lookForAgents(again: false)
         }
     }
 
@@ -650,33 +692,14 @@ struct MacScreen: View {
 
 private enum AgentsLoadState: Equatable {
     case checking
-    case loaded([AgentInfo])
+    case loaded
     case unsupported
     case failed(String)
 }
 
-private enum AgentsFetchResult: Equatable, Sendable {
-    case loaded([AgentInfo])
-    case unsupported
-}
-
-private extension APIClient {
-    func fetchAgentsExact(again: Bool = false, inView: Bool = false) async throws -> AgentsFetchResult {
-        let query = [("again", again), ("in_view", inView)]
-            .filter(\.1)
-            .map { URLQueryItem(name: $0.0, value: "true") }
-        do {
-            let answer: AgentsResponse = try await send(
-                method: "GET",
-                path: "/api/agents",
-                queryItems: query,
-                timeout: 15
-            )
-            return .loaded(answer.agents)
-        } catch let error as APIError where error.statusCode == 404 {
-            return .unsupported
-        }
-    }
+private struct PresentedAgent: Identifiable {
+    let id: String
+    let initial: AgentInfo
 }
 
 /// Shared filter options for the Mac overview and the worker picker.
@@ -750,6 +773,8 @@ struct ModelList<Trailing: View>: View {
     /// The one that is chosen here, where that is not the loaded one.
     var selectedID: String?
     var disablesUnavailable = false
+    /// False when an enclosing picker already supplies its own heading and search bar.
+    var showsHeader = true
     let onChoose: (ModelInfo) -> Void
     @ViewBuilder let trailing: (ModelInfo) -> Trailing
 
@@ -785,46 +810,48 @@ struct ModelList<Trailing: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 0) {
-                SectionLabel(filter.heading)
-                Menu {
-                    Picker("Show", selection: $filter) {
-                        ForEach(Filter.allCases) { Text($0.title).tag($0) }
+            if showsHeader {
+                HStack(spacing: 0) {
+                    SectionLabel(filter.heading)
+                    Menu {
+                        Picker("Show", selection: $filter) {
+                            ForEach(Filter.allCases) { Text($0.title).tag($0) }
+                        }
+                    } label: {
+                        FilterMark()
+                            .stroke(filter == .all ? HG.muted : HG.accentText, style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+                            .frame(width: 18, height: 11)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
-                } label: {
-                    FilterMark()
-                        .stroke(filter == .all ? HG.muted : HG.accentText, style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
-                        .frame(width: 18, height: 11)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
+                    .accessibilityLabel("Filter models")
+                    .accessibilityValue(filter.title)
+                    Button {
+                        isSearching.toggle()
+                        search = ""
+                        searchHasFocus = isSearching
+                    } label: {
+                        SearchMark()
+                            .stroke(isSearching ? HG.accentText : HG.muted, lineWidth: 1.6)
+                            .frame(width: 18, height: 18)
+                            .frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.row)
+                    .accessibilityLabel(isSearching ? "Close search" : "Search models")
+                    .padding(.trailing, -12)
                 }
-                .accessibilityLabel("Filter models")
-                .accessibilityValue(filter.title)
-                Button {
-                    isSearching.toggle()
-                    search = ""
-                    searchHasFocus = isSearching
-                } label: {
-                    SearchMark()
-                        .stroke(isSearching ? HG.accentText : HG.muted, lineWidth: 1.6)
-                        .frame(width: 18, height: 18)
-                        .frame(width: 44, height: 44)
+                if isSearching {
+                    TextField("", text: $search, prompt: Text("Name, size, or type").foregroundStyle(HG.dim))
+                        .type(.body)
+                        .foregroundStyle(HG.ink)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .focused($searchHasFocus)
+                        .submitLabel(.done)
+                        .frame(minHeight: 44)
+                        .overlay(alignment: .top) { Rule() }
+                        .accessibilityLabel("Search models")
                 }
-                .buttonStyle(.row)
-                .accessibilityLabel(isSearching ? "Close search" : "Search models")
-                .padding(.trailing, -12)
-            }
-            if isSearching {
-                TextField("", text: $search, prompt: Text("Name, size, or type").foregroundStyle(HG.dim))
-                    .type(.body)
-                    .foregroundStyle(HG.ink)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .focused($searchHasFocus)
-                    .submitLabel(.done)
-                    .frame(minHeight: 44)
-                    .overlay(alignment: .top) { Rule() }
-                    .accessibilityLabel("Search models")
             }
             let models = models
             let listNotice = notice

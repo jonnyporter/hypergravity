@@ -18,8 +18,10 @@ final class AppState: ObservableObject {
     @Published private(set) var isLookingForModels = false
     @Published private(set) var modelsWork: ModelsWork?
     @Published private var loadedContexts = LoadedContextTracker()
-    /// Claude Code, Codex and Antigravity on the Mac, whether they can work or not.
+    /// Agents reported by the Mac, whether they can work or not.
     @Published private(set) var agents: [AgentInfo] = []
+    /// True when `/api/agents` returned 404 on an older helper.
+    @Published private(set) var agentsUnsupported = false
     @Published var sessions: [SessionSummary] = []
     @Published private(set) var hasLoadedSessions = false
     @Published private(set) var projects: [ProjectRow] = []
@@ -79,6 +81,7 @@ final class AppState: ObservableObject {
     private var modelSettingsTask: Task<Void, Never>?
     private var modelSettingsGeneration: UInt64 = 0
     private var modelSettingsUnsupported = false
+    private(set) var agentsGeneration: UInt64 = 0
     private var modelsWorkObservationID: UInt64 = 0
     private let pushPrefs: NotificationPreferenceStore
     private var apnsToken: String?
@@ -198,6 +201,8 @@ final class AppState: ObservableObject {
     private func reconnect() {
         guard let client = apiClient else { return }
         modelSettingsUnsupported = false
+        agentsGeneration &+= 1
+        agentsUnsupported = false
         supportsProjects = true
         shouldResetProjectCapabilities = true
         pushUnsupported = false
@@ -304,15 +309,33 @@ final class AppState: ObservableObject {
         )
     }
 
+    /// Stores a live agents list while preserving whether an older helper returned 404.
+    func takeAgents(_ found: [AgentInfo], unsupported: Bool = false) {
+        if agentsUnsupported != unsupported { agentsUnsupported = unsupported }
+        if agents != found { agents = found }
+    }
+
+    func agent(id: String) -> AgentInfo? {
+        agents.first { $0.id == id }
+    }
+
     /// Asks until the Mac has looked at all of them, which takes a few seconds the first time.
     func lookForAgents(again: Bool = false) async {
         guard let client = apiClient else { return }
         let expectedGeneration = pairingGeneration
         for attempt in 0..<8 {
-            guard let found = try? await client.fetchAgents(again: again && attempt == 0),
+            let requestGeneration = agentsGeneration
+            guard let result = try? await client.fetchAgentsExact(again: again && attempt == 0),
                   !Task.isCancelled, pairingGeneration == expectedGeneration, apiClient === client else { return }
-            if agents != found { agents = found }
-            guard found.contains(where: { $0.state == .checking }) else { return }
+            guard requestGeneration == agentsGeneration else { return }
+            switch result {
+            case let .loaded(found):
+                takeAgents(found, unsupported: false)
+                guard found.contains(where: { $0.state == .checking }) else { return }
+            case .unsupported:
+                takeAgents([], unsupported: true)
+                return
+            }
             try? await Task.sleep(for: .seconds(1.5))
         }
     }
@@ -321,10 +344,23 @@ final class AppState: ObservableObject {
     func watchAgents() async {
         let expectedGeneration = pairingGeneration
         while !Task.isCancelled, pairingGeneration == expectedGeneration {
-            if let client = apiClient, let found = try? await client.fetchAgents(inView: true),
-               pairingGeneration == expectedGeneration, apiClient === client {
-                if agents != found { agents = found }
-                guard found.contains(where: { $0.looksByItself || $0.state == .checking }) else { return }
+            if let client = apiClient {
+                let requestGeneration = agentsGeneration
+                if let result = try? await client.fetchAgentsExact(inView: true),
+                   pairingGeneration == expectedGeneration, apiClient === client {
+                    guard requestGeneration == agentsGeneration else {
+                        try? await Task.sleep(for: .seconds(2))
+                        continue
+                    }
+                    switch result {
+                    case let .loaded(found):
+                        takeAgents(found, unsupported: false)
+                        guard found.contains(where: { $0.looksByItself || $0.state == .checking || $0.signIn != nil }) else { return }
+                    case .unsupported:
+                        takeAgents([], unsupported: true)
+                        return
+                    }
+                }
             }
             try? await Task.sleep(for: .seconds(2))
         }
@@ -340,11 +376,17 @@ final class AppState: ObservableObject {
         let expectedGeneration = pairingGeneration
         do {
             let changed = try await call(client)
-            guard pairingGeneration == expectedGeneration else { return nil }
-            agents = agents.map { $0.id == changed.id ? changed : $0 }
+            guard pairingGeneration == expectedGeneration, apiClient === client else { return nil }
+            agentsGeneration &+= 1
+            if let index = agents.firstIndex(where: { $0.id == changed.id }) {
+                agents[index] = changed
+            } else {
+                agents.append(changed)
+            }
             return nil
         } catch {
-            return error.localizedDescription
+            guard pairingGeneration == expectedGeneration, apiClient === client else { return nil }
+            return message(for: error)
         }
     }
 
@@ -555,6 +597,8 @@ final class AppState: ObservableObject {
         self.needsReconcileDelivered = true
         self.loadedContexts.reset()
         self.agents = []
+        self.agentsGeneration &+= 1
+        self.agentsUnsupported = false
         self.sessions = []
         self.hasLoadedSessions = false
         self.needs = [:]
@@ -647,6 +691,8 @@ final class AppState: ObservableObject {
         modelSettingsUnsupported = false
         loadedContexts.reset()
         agents = []
+        agentsGeneration &+= 1
+        agentsUnsupported = false
         sessions = []
         hasLoadedSessions = false
         needs = [:]
@@ -2120,6 +2166,31 @@ final class AppState: ObservableObject {
             } catch {
                 // Transient errors retry on the next heartbeat or transition.
             }
+        }
+    }
+}
+
+enum AgentsFetchResult: Equatable, Sendable {
+    case loaded([AgentInfo])
+    case unsupported
+}
+
+extension APIClient {
+    /// Distinguishes an older helper (404) from an empty agent list or a transport error.
+    func fetchAgentsExact(again: Bool = false, inView: Bool = false) async throws -> AgentsFetchResult {
+        let query = [("again", again), ("in_view", inView)]
+            .filter(\.1)
+            .map { URLQueryItem(name: $0.0, value: "true") }
+        do {
+            let answer: AgentsResponse = try await send(
+                method: "GET",
+                path: "/api/agents",
+                queryItems: query,
+                timeout: 15
+            )
+            return .loaded(answer.agents)
+        } catch let error as APIError where error.statusCode == 404 {
+            return .unsupported
         }
     }
 }

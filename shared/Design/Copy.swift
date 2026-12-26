@@ -1047,6 +1047,243 @@ enum Copy {
         }
         // words: draft
         static let removeRunningBlock = "Stop the running session before removing this agent."
+
+        // words: draft
+        /// Where: compact state labels in MacScreen, AgentDetailSheet, and WorkerPicker. Longest: 20 each.
+        static let notSignedIn = "Not signed in"
+        // words: draft
+        static let notInstalled = "Not installed"
+        // words: draft
+        static let outOfDateLabel = "Out of date"
+        // words: draft
+        static let unavailable = "Unavailable"
+        // words: draft
+        /// Where: VoiceOver hint on an agent row in MacScreen. Longest: 40.
+        static let detailHint = "Shows details and sign-in options"
+        // words: draft
+        /// Where: shown in AgentDetailSheet if the agent is removed on the Mac while open.
+        static let removedFromMac = "This agent is no longer on your Mac."
+        // words: draft
+        /// Where: fact labels and headings in AgentDetailSheet. Longest: 24 each.
+        static let accountField = "Account"
+        // words: draft
+        static let typeField = "Type"
+        // words: draft
+        static let customACPType = "Custom ACP agent"
+        // words: draft
+        static let protocolField = "Protocol"
+        // words: draft
+        static let hostField = "Host"
+        // words: draft
+        static let keyField = "Key"
+        // words: draft
+        static let keySaved = "Saved"
+        // words: draft
+        static let keyMissing = "Missing"
+        // words: draft
+        /// Where: problem note for an API endpoint with no saved key and no helper detail.
+        static let endpointKeyMissingNote = "No API key is saved for this endpoint."
+        // words: draft
+        static let versionField = "Version"
+        // words: draft
+        static let planField = "Plan"
+        // words: draft
+        static let foundInField = "Found in"
+        // words: draft
+        static let usageHeading = "Usage"
+        // words: draft
+        static let modelsHeading = "Models"
+
+        struct Fact: Equatable, Identifiable, Sendable {
+            let id: String
+            let title: String
+            let value: String
+            var isMono = false
+        }
+
+        static func statusLabel(for agent: AgentInfo) -> String {
+            switch agent.state {
+            case .ready: return agent.standing ?? ready
+            case .checking: return checking
+            case .signedOut: return notSignedIn
+            case .missing: return notInstalled
+            case .tooOld: return outOfDateLabel
+            case .problem: return agent.kind == .api && !agent.hasKey ? endpointKeyMissing : unavailable
+            }
+        }
+
+        static func problemLine(for agent: AgentInfo) -> String? {
+            guard agent.state != .ready else { return nil }
+            let trimmedDetail = agent.detail?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if agent.kind == .api, !agent.hasKey, trimmedDetail.isEmpty {
+                return endpointKeyMissingNote
+            }
+            return agent.problem
+        }
+
+        static func outOfDateNote(for agent: AgentInfo) -> String? {
+            guard agent.state == .tooOld,
+                  let version = agent.version?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !version.isEmpty,
+                  let command = agent.updateCommand?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !command.isEmpty,
+                  !(agent.detail ?? "").contains(command) else {
+                return nil
+            }
+            return outOfDate(name: agent.displayName, version: version, command: command)
+        }
+
+        /// API endpoints have no phone sign-in flow or check-again button.
+        static func showsSetup(for agent: AgentInfo) -> Bool {
+            if agent.signIn != nil { return true }
+            if agent.state == .ready || agent.state == .checking { return false }
+            return agent.kind != .api
+        }
+
+        static func showsFilledSignIn(for agent: AgentInfo, on device: AgentInfo.Device = .this) -> Bool {
+            guard showsSetup(for: agent) else { return false }
+            if let signIn = agent.signIn {
+                if !signIn.hasFailed,
+                   signIn.on == device.rawValue,
+                   signIn.code != nil,
+                   let link = signIn.link,
+                   URL(string: link)?.scheme == "https" {
+                    return true
+                }
+                return signIn.hasFailed && agent.help(on: device) == .signIn
+            }
+            return agent.help(on: device) == .signIn
+        }
+
+        /// Allows a filled accent button only when one expanded agent on screen shows `AgentSetup`.
+        static func showsFilledSetup(
+            in expandedAgents: [AgentInfo],
+            for agent: AgentInfo,
+            on device: AgentInfo.Device = .this
+        ) -> Bool {
+            expandedAgents.filter(showsSetup(for:)).count == 1 && showsFilledSignIn(for: agent, on: device)
+        }
+
+        /// Uses flat matched rows only when search narrowed an agent's models to a subset.
+        static func usesFlatModelList(isFiltered: Bool, matchedCount: Int, totalCount: Int) -> Bool {
+            isFiltered && matchedCount < totalCount
+        }
+
+        static func rowNote(for agent: AgentInfo, on device: AgentInfo.Device = .this) -> String? {
+            if agent.kind == .api {
+                let meta = [agent.endpointProtocol?.displayName, agent.baseURLHost]
+                    .compactMap { $0 }
+                    .joined(separator: ", ")
+                if agent.state == .ready {
+                    return meta.isEmpty ? nil : meta
+                }
+                if agent.signIn != nil,
+                   let words = agent.signInWords(on: device)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !words.isEmpty {
+                    let joined = SentenceWords.joined([meta.isEmpty ? nil : meta, words])
+                    return joined.isEmpty ? nil : joined
+                }
+                let joined = SentenceWords.joined([meta.isEmpty ? nil : meta, problemLine(for: agent)])
+                return joined.isEmpty ? nil : joined
+            }
+            if agent.state == .ready {
+                return nil
+            }
+            if agent.state == .checking && agent.signIn == nil {
+                return nil
+            }
+            if agent.signIn != nil,
+               let words = agent.signInWords(on: device)?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !words.isEmpty {
+                return words
+            }
+            return problemLine(for: agent)
+        }
+
+        static func detailFacts(for agent: AgentInfo) -> [Fact] {
+            var facts: [Fact] = []
+            switch agent.kind {
+            case .account:
+                if let label = agent.label {
+                    facts.append(Fact(id: "account", title: accountField, value: label))
+                }
+            case .acp:
+                facts.append(Fact(id: "type", title: typeField, value: customACPType))
+            case .api:
+                if let proto = agent.endpointProtocol {
+                    facts.append(Fact(id: "protocol", title: protocolField, value: proto.displayName))
+                }
+                if let host = agent.baseURLHost {
+                    facts.append(Fact(id: "host", title: hostField, value: host, isMono: true))
+                }
+                facts.append(Fact(id: "key", title: keyField, value: agent.hasKey ? keySaved : keyMissing))
+            case .builtin:
+                break
+            }
+            if let version = agent.version?.trimmingCharacters(in: .whitespacesAndNewlines), !version.isEmpty {
+                facts.append(Fact(id: "version", title: versionField, value: version, isMono: true))
+            }
+            if let plan = agent.plan?.trimmingCharacters(in: .whitespacesAndNewlines), !plan.isEmpty {
+                facts.append(Fact(id: "plan", title: planField, value: plan))
+            }
+            if let foundIn = agent.foundIn?.trimmingCharacters(in: .whitespacesAndNewlines), !foundIn.isEmpty {
+                facts.append(Fact(id: "found_in", title: foundInField, value: foundIn))
+            }
+            return facts
+        }
+
+        static func footerNote(for agent: AgentInfo) -> String? {
+            switch agent.kind {
+            case .api: return endpointKeyNote
+            case .acp: return nil
+            case .builtin, .account: return agent.state == .ready ? AgentInfo.note(agent.displayName) : nil
+            }
+        }
+
+        static func resolvedSelection(requested: String?, currentWorker: Worker?, agents: [AgentInfo]) -> String {
+            func isValid(_ id: String) -> Bool {
+                id == Worker.local || agents.contains(where: { $0.id == id })
+            }
+            if let requested, isValid(requested) { return requested }
+            if let currentID = currentWorker?.agentID, isValid(currentID) { return currentID }
+            return Worker.local
+        }
+
+        static func pickerRowNote(for entry: WorkerPickerModel.Entry, isSearching: Bool) -> String? {
+            switch entry {
+            case let .local(matchedModels):
+                guard isSearching, !matchedModels.isEmpty else { return nil }
+                return matchedModels.prefix(2).map(\.displayName).joined(separator: ", ")
+            case let .agent(agent, matchedModels):
+                if agent.kind == .api {
+                    let meta = [agent.endpointProtocol?.displayName, agent.baseURLHost]
+                        .compactMap { $0 }
+                        .joined(separator: ", ")
+                    if agent.state != .ready, let problem = problemLine(for: agent) {
+                        let joined = SentenceWords.joined([meta.isEmpty ? nil : meta, problem])
+                        return joined.isEmpty ? nil : joined
+                    }
+                    if isSearching, !matchedModels.isEmpty, matchedModels.count < agent.models.count {
+                        let names = matchedModels.prefix(2).map(\.name).joined(separator: ", ")
+                        return meta.isEmpty ? names : "\(meta), \(names)"
+                    }
+                    return meta.isEmpty ? nil : meta
+                }
+                if agent.state != .ready { return problemLine(for: agent) }
+                if isSearching, !matchedModels.isEmpty {
+                    return matchedModels.prefix(2).map(\.name).joined(separator: ", ")
+                }
+                return agent.standing
+            }
+        }
+
+        static func pickerRowTrailing(for entry: WorkerPickerModel.Entry) -> String? {
+            guard case let .agent(agent, _) = entry else { return nil }
+            if agent.kind == .api {
+                return agent.hasKey ? endpointKeySaved : endpointKeyMissing
+            }
+            return agent.state == .ready ? nil : statusLabel(for: agent)
+        }
     }
 
     // MARK: - An approval in the conversation
