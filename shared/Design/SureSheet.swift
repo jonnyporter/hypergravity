@@ -82,6 +82,15 @@ final class SurePrompt {
         guard Self.active == nil else { throw CancellationError() }
         Self.active = self
         defer { Self.active = nil }
+        #if os(iOS)
+        // A link can arrive before the first window on a cold launch.
+        for _ in 0..<40 {
+            if UIApplication.shared.connectedScenes.contains(where: { scene in
+                scene.activationState == .foregroundActive && (scene as? UIWindowScene)?.keyWindow != nil
+            }) { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #endif
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 present { continuation.resume(with: $0) }
@@ -417,10 +426,12 @@ private struct SureChanges: View {
 struct SureLocal: View {
     @Environment(\.dismiss) private var dismiss
     @State private var prompt: SurePrompt
+    let cancel: (() -> Void)?
     let submit: () -> Void
 
-    init(_ question: Sure, submit: @escaping () -> Void) {
+    init(_ question: Sure, cancel: (() -> Void)? = nil, submit: @escaping () -> Void) {
         _prompt = State(initialValue: SurePrompt(question))
+        self.cancel = cancel
         self.submit = submit
     }
 
@@ -430,7 +441,7 @@ struct SureLocal: View {
             prompt.accept()
             dismiss()
             submit()
-        }, cancel: { dismiss() })
+        }, cancel: { if let cancel { cancel() } else { dismiss() } })
     }
 }
 

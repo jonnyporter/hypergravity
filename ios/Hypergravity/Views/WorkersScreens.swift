@@ -500,7 +500,6 @@ struct RaceComparisonView: View {
     @State private var isBusy = false
     @State private var isUnsupported = false
     @State private var problem: String?
-    @State private var confirmingLoser = false
     @State private var generation: UInt64 = 0
 
     private var isReachable: Bool { appState.isConnected || appState.connectionIssue == nil }
@@ -583,18 +582,7 @@ struct RaceComparisonView: View {
             }
         }
         .onDisappear { events.stop() }
-        .confirmationDialog(
-            Copy.Workers.removeLoserTitle,
-            isPresented: $confirmingLoser,
-            titleVisibility: .visible
-        ) {
-            Button(Copy.Workers.removeLoserConfirm, role: .destructive) {
-                Task { await removeLoser() }
-            }
-            Button(Copy.Workers.cancel, role: .cancel) {}
-        } message: {
-            Text(Copy.Workers.removeLoserNote)
-        }
+
     }
 
     private func loadedContent(_ race: RaceComparison) -> some View {
@@ -666,7 +654,7 @@ struct RaceComparisonView: View {
                 }
                 if loser != nil {
                     Button(isBusy ? Copy.Workers.removingCopy : Copy.Workers.removeOtherCopy) {
-                        confirmingLoser = true
+                        Task { await removeLoser() }
                     }
                     .buttonStyle(.pill(.outlined))
                     .disabled(isBusy || !isReachable)

@@ -59,7 +59,7 @@ The table records the starting points on the common branch. “Some” means tha
 | Pair with all rights or replace pairing key | Mac settings, places, hyg | Some | Ask before making the invitation |
 | Change device access or terminal rights, remove device, disconnect | Device settings on Mac, connection on phone | Some | Ask with device |
 | Start or end guest link | Guest share, places, hyg | Some | Ask with session or link |
-| Trust hook, always allow, allow site or remove lasting permission | Approval card, Work, project permissions, hyg | Some | Ask with permission |
+| Trust hook, allow all file changes in a session, always allow, allow site or remove lasting permission | Approval card, Work, project permissions, hyg | Some | Ask with permission |
 | Turn on use of other apps, add or remove allowed app or site | Computer controls, hyg | Some | Ask |
 | Trust project checks, setup or actions, enable actions on creation or completion | Checks, project actions, terminal, hyg | Some | Ask |
 | Install or remove helper elsewhere, pair Macs or forward port | Places, hyg | Some | Ask with computer |

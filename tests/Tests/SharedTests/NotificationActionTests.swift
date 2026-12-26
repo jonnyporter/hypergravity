@@ -423,6 +423,16 @@ struct NotificationActionDispatchTests {
         #expect(dismissedAfterConflict.last == ["approval:a2"])
         #expect(failuresAfterConflict == 0)
 
+        let cancelled = await coordinator.runDecision(
+            decision: "always_allow", asksID: "a3", sessionID: "s1", eventID: "approval:a3",
+            send: { _, _, _ in throw CancellationError() },
+            onDismiss: { ids in await recorder.recordDismiss(ids) },
+            onFailure: { await recorder.recordFailure() }
+        )
+        #expect(cancelled == .cancelled)
+        #expect(await recorder.dismissed == dismissedAfterConflict)
+        #expect(await recorder.failures == 0)
+
         let failed = await coordinator.runDecision(
             decision: "allow",
             asksID: "a3",

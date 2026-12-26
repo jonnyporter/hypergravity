@@ -74,7 +74,9 @@ ROUTES = {
 STEPS = {
     "commit": "commit", "land": "merge", "push": "push", "clean_up": "copy", "always_allow": "always", "allow_site": "site",
 }
-DECISIONS = {"approve_hook": "hook", "approve_always": "always", "allow_site": "site"}
+DECISIONS = {
+    "approve_hook": "hook", "approve_always": "always", "approve_session": "all_edits", "allow_site": "site",
+}
 REQUESTS = {
     "merge": "merge_pr", "squash": "squash", "close": "close_pr", "reopen": "reopen_pr",
     "ready": "ready", "auto_merge": "auto_merge", "reviewers": "reviewers", "update_base": "base",

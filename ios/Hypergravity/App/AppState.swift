@@ -100,7 +100,6 @@ final class AppState: ObservableObject {
     /// Something to know about what was asked for last that is no problem.
     @Published var news: String?
     @Published var deepLinkBanner: String?
-    @Published var pendingPairingProposal: ConnectionConfig?
     /// The Mac this phone was paired with before version 3, until it is paired anew. The connection
     /// at home was not encrypted then, so the code has to be scanned once.
     @Published private(set) var macBefore: MacBefore?
@@ -613,23 +612,61 @@ final class AppState: ObservableObject {
             return
         }
 
-        // Never silently overwrite an existing Mac pairing from an incoming URL (M05).
-        if isPaired {
-            pendingPairingProposal = parsed
-            return
-        }
-
         startDeepLinkPairing(with: parsed)
     }
 
-    func confirmPendingPairing() {
-        guard let proposal = pendingPairingProposal else { return }
-        pendingPairingProposal = nil
-        startDeepLinkPairing(with: proposal)
+    @MainActor
+    private final class Departure {
+        var decision: Sure.Decision?
+
+        func load(_ question: Sure, on client: APIClient) async throws -> Sure {
+            do {
+                let reviewed = try await client.reviewDeparture(question)
+                decision = reviewed
+                return reviewed.facts
+            } catch {
+                guard !error.isCancellation else { throw error }
+                var local = question
+                local.warning = Copy.Sure.localOnly
+                return local
+            }
+        }
     }
 
-    func cancelPendingPairing() {
-        pendingPairingProposal = nil
+    private func reviewPairing(with next: ConnectionConfig?) async throws -> Sure.Decision? {
+        let current = connectionConfig
+        let replacing = current != nil && next != nil
+            && (current?.token != next?.token || current?.serverID != next?.serverID)
+        let title = next == nil ? Copy.Sure.forget : Copy.Sure.pairTitle
+        let action = next == nil ? Copy.Screen.labelUnpair2 : Copy.Screen.labelPair
+        let host = next?.preferredBaseURL.flatMap { URL(string: $0)?.host }
+        var facts = [current?.macName, next?.macName, host].compactMap { $0 }.filter { !$0.isEmpty }
+        if replacing { facts.append(Copy.Sure.replaceMac) }
+        if next == nil { facts.append(Copy.Screen.labelThisDeviceForgetsYourMacAndIts) }
+        let undo = next == nil || replacing ? Copy.Sure.pairAgain : Copy.Sure.pairUndo
+        let question = Sure(title: title, action: action, facts: facts, undo: undo,
+                            reversible: false, destructive: replacing || next == nil)
+        let departure = Departure()
+        let prompt: SurePrompt
+        if let apiClient, current?.keys != nil, current?.token != next?.token {
+            prompt = SurePrompt(question) { try await departure.load(question, on: apiClient) }
+        } else {
+            prompt = SurePrompt(question)
+        }
+        guard let present = SurePrompt.presenter, try await present(prompt) != nil else { throw CancellationError() }
+        try Task.checkCancellation()
+        return departure.decision
+    }
+
+    func requestUnpair() async {
+        let before = pairingGeneration
+        do {
+            let departure = try await reviewPairing(with: nil)
+            guard pairingGeneration == before else { return }
+            Sure.$approval.withValue(departure) { disconnectAndUnpair() }
+        } catch {
+            requestFailed(error)
+        }
     }
 
     private func startDeepLinkPairing(with config: ConnectionConfig) {
@@ -637,7 +674,7 @@ final class AppState: ObservableObject {
         deepLinkTask = Task { [weak self] in
             guard let self else { return }
             do {
-                try await self.pair(with: config)
+                try await self.pair(with: config, incomingLink: true)
                 guard !Task.isCancelled else { return }
                 self.deepLinkBanner = Copy.Screen.labelPairedWith("\(self.connectionConfig?.macName ?? config.macName)")
             } catch {
@@ -662,12 +699,19 @@ final class AppState: ObservableObject {
         }
     }
 
-    func pair(with config: ConnectionConfig) async throws {
+    func pair(with config: ConnectionConfig, incomingLink: Bool = false) async throws {
         guard config.isConfigured else {
             throw APIError.notConfigured
         }
 
         let startGeneration = pairingGeneration
+        let departure: Sure.Decision?
+        if !incomingLink, connectionConfig?.token == config.token, connectionConfig?.serverID == config.serverID {
+            departure = nil
+        } else {
+            departure = try await reviewPairing(with: config)
+            guard startGeneration == pairingGeneration else { throw CancellationError() }
+        }
         var updated = config
         let client = APIClient(config: updated)
 
@@ -844,7 +888,13 @@ final class AppState: ObservableObject {
 
         // The keys from before are over when new ones came with a new code.
         if let previousClient, previousClient !== client {
-            Task { [updated] in await previousClient.leave(for: updated) }
+            Task { [updated] in
+                if let departure {
+                    await Sure.$approval.withValue(departure) { await previousClient.leave(for: updated) }
+                } else {
+                    await previousClient.disconnect()
+                }
+            }
         }
 
         await refreshAll()
@@ -860,14 +910,13 @@ final class AppState: ObservableObject {
         }
     }
 
-    func disconnectAndUnpair() {
+    private func disconnectAndUnpair() {
         MessageDrafts.shared.erase()
         pairingGeneration += 1
         refreshTask?.cancel()
         refreshTask = nil
         deepLinkTask?.cancel()
         deepLinkTask = nil
-        pendingPairingProposal = nil
 
         let previousClient = apiClient
         ConnectionConfigStore.clear()
@@ -882,7 +931,13 @@ final class AppState: ObservableObject {
         modelsWorkObservationID &+= 1
         modelsWork = nil
         if let previousClient {
-            Task { await previousClient.leave() }
+            Task {
+                if Sure.approval != nil {
+                    await previousClient.leave()
+                } else {
+                    await previousClient.disconnect()
+                }
+            }
         }
         presenceLoopTask?.cancel()
         presenceLoopTask = nil

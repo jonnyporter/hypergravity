@@ -550,7 +550,6 @@ struct ToolServerDetailScreen: View {
     @State private var isUnsupported = false
     @State private var problem: String?
     @State private var isBusy = false
-    @State private var confirmsRemove = false
 
     @State private var editedURL = ""
     @State private var editedScope: ToolScope = .global
@@ -642,18 +641,6 @@ struct ToolServerDetailScreen: View {
         .onDisappear {
             headerSecret = ""
         }
-        .confirmationDialog(
-            Copy.Tools.removeServerTitle(server?.name ?? serverID),
-            isPresented: $confirmsRemove,
-            titleVisibility: .visible
-        ) {
-            Button(Copy.Tools.remove, role: .destructive) {
-                Task { await removeServer() }
-            }
-            Button(Copy.Tools.cancel, role: .cancel) {}
-        } message: {
-            Text(Copy.Tools.removeServerNote)
-        }
     }
 
     private func detailPage(_ server: ToolServer) -> some View {
@@ -719,7 +706,7 @@ struct ToolServerDetailScreen: View {
                 toolsSection(server, canEdit: canEdit)
                     .padding(.top, 24)
 
-                Button(Copy.Tools.remove) { confirmsRemove = true }
+                Button(Copy.Tools.remove) { Task { await removeServer() } }
                     .buttonStyle(.quiet(HG.bad, .body, alignment: .leading))
                     .disabled(isBusy || !isReachable)
                     .padding(.top, 18)

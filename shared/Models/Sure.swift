@@ -22,7 +22,7 @@ struct Sure: Decodable, Equatable, Sendable {
 
     let title: String
     let action: String
-    let facts: [String]
+    var facts: [String]
     let undo: String
     let reversible: Bool
     let destructive: Bool
@@ -107,7 +107,6 @@ struct Sure: Decodable, Equatable, Sendable {
         "DELETE /api/agents/accounts/{}": { _, _ in Choice(action: Copy.Sure.account) },
         "DELETE /api/agents/acp/{}": { _, _ in Choice(action: Copy.Sure.agent) },
         "DELETE /api/agents/endpoints/{}": { _, _ in Choice(action: Copy.Sure.endpoint) },
-        "DELETE /api/agents/{}/sign-in": { _, _ in Choice(action: Copy.Sure.disconnect) },
         "DELETE /api/devices/me": { _, _ in Choice(action: Copy.Sure.unpair) },
         "DELETE /api/devices/{}": { _, _ in Choice(action: Copy.Sure.device) },
         "DELETE /api/files/dropped/{}": { _, _ in Choice(action: Copy.Sure.lines, destructive: true) },
@@ -186,6 +185,7 @@ struct Sure: Decodable, Equatable, Sendable {
         "POST /api/approvals/{}": { body, _ in
             switch body["decision"] as? String {
             case "approve_always": return Choice(action: Copy.Sure.always)
+            case "approve_session": return Choice(action: Copy.Approval.allChanges)
             case "approve_hook": return Choice(action: Copy.Sure.hook)
             case "allow_site": return Choice(action: Copy.Sure.site)
             default: return nil
@@ -253,7 +253,9 @@ struct Sure: Decodable, Equatable, Sendable {
     private static let keys: Pick = { body, _ in
         let changes = ["remove", "replaces", "everywhere"].contains { !(body[$0] as? [String] ?? []).isEmpty }
         let take = body["take"] as? [String: String] ?? [:]
-        return changes || !take.isEmpty || body["clear"] as? Bool == true ? Choice(action: Copy.Sure.keys, destructive: true) : nil
+        let writes = !(body["set"] as? [String: Any] ?? [:]).isEmpty && body["only_new"] as? Bool != true
+        return changes || writes || !take.isEmpty || body["clear"] as? Bool == true
+            ? Choice(action: Copy.Sure.keys, destructive: true) : nil
     }
 
     private static let trust: Pick = { body, _ in

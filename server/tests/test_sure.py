@@ -151,6 +151,7 @@ def test_branch_and_uncommitted_edits_are_checked(client: TestClient, tmp_path: 
     ("POST /api/sessions/{session_id}/do", {"do": "land"}, "merge"),
     ("POST /api/sessions/{session_id}/do", {"do": "allow"}, None),
     ("POST /api/approvals/{approval_id}", {"decision": "approve_always"}, "always"),
+    ("POST /api/approvals/{approval_id}", {"decision": "approve_session"}, "all_edits"),
     ("POST /api/approvals/{approval_id}", {"decision": "approve"}, None),
     ("POST /api/sessions/{session_id}/git/commit", {"push": "yes"}, "commit_push"),
     ("POST /api/sessions/{session_id}/git/commit", {"push": False}, None),

@@ -146,6 +146,24 @@ extension ContractTests {
         try await wait("merge offered") {
             try await self.api.fetchSessionDetail(id: copy.id).session.work?.next?.action == .land
         }
+        let original = helper.project.appendingPathComponent("notes.txt")
+        let before = try Data(contentsOf: original)
+        let asked = expectation(description: "Show this session before merging")
+        SurePrompt.presenter = { question in
+            let answer = try await confirmForTest(question)
+            XCTAssertEqual(answer?.tasks?.first?.id, copy.id)
+            XCTAssertEqual(answer?.tasks?.first?.branch, "main")
+            XCTAssertNotNil(answer?.code)
+            asked.fulfill()
+            throw CancellationError()
+        }
+        do {
+            _ = try await api.landRepos(sessionID: copy.id, .init())
+            XCTFail("Merged after Cancel")
+        } catch is CancellationError {}
+        await fulfillment(of: [asked], timeout: 2)
+        XCTAssertEqual(try Data(contentsOf: original), before)
+        SurePrompt.presenter = confirmForTest
         let landing = try await api.landRepos(sessionID: copy.id, .init())
         XCTAssertNotNil(landing?.landing)
         try await wait("merged") {

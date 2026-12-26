@@ -4416,6 +4416,7 @@ def joined_clash(path: str, start: int, ours: int, theirs: int, sha: str, undone
 
 
 SURE_ACTIONS = {
+    "all_edits": _i.Word("sure.actions.all_edits", "Allow all file changes in this session"),  # words: draft
     "widget": _i.Word("sure.actions.widget", "Remove widget"),  # words: draft
     "edit_server": _i.Word("sure.actions.edit_server", "Change tool server"),  # words: draft
     "disconnect": _i.Word("sure.actions.disconnect", "Disconnect account"),  # words: draft
@@ -4496,6 +4497,7 @@ SURE_REVERT_MANY = _i.Word("SURE_REVERT_MANY", "You can revert the merges with G
 SURE_RESTORE = _i.Word("SURE_RESTORE", "Use Undo restore to bring the files back.")  # words: draft
 SURE_REOPEN = _i.Word("SURE_REOPEN", "You can reopen the pull request.")  # words: draft
 SURE_CLOSE = _i.Word("SURE_CLOSE", "You can close the pull request. Others may have seen it.")  # words: draft
+SURE_EDITS = _i.Word("SURE_EDITS", "You can ask before file changes again. Earlier edits will remain.")  # words: draft
 SURE_SESSION_ACCESS = _i.Word("SURE_SESSION_ACCESS", "You can remove the permission. Earlier actions will remain.")  # words: draft
 SURE_COPY_FILES = _i.Word("SURE_COPY_FILES", "The session stays. Files kept only in the copy go to the Trash.")  # words: draft
 SURE_RECONNECT = _i.Word("SURE_RECONNECT", "You can connect again.")  # words: draft

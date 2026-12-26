@@ -8,7 +8,6 @@ struct ConnectionScreen: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var milliseconds: Int?
-    @State private var asksToUnpair = false
     @State private var showsWidgets = false
     @State private var showTitlesLocked = GlanceSnapshotStore().showTitlesLocked
 
@@ -89,7 +88,7 @@ struct ConnectionScreen: View {
                 }
                 .padding(.horizontal, Space.side)
             } bottom: {
-                Button { asksToUnpair = true } label: {
+                Button { Task { await appState.requestUnpair() } } label: {
                     Text(Copy.Screen.labelUnpairYourMac).frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.quiet(HG.bad, .body))
@@ -125,17 +124,6 @@ struct ConnectionScreen: View {
         .fullScreenCover(isPresented: $showsWidgets) {
             GlanceWidgetsScreen(showsPrivacyToggle: true)
                 .environmentObject(appState)
-        }
-        .confirmationDialog(
-            Copy.Screen.labelUnpair("\(config?.macName ?? "your Mac")"), isPresented: $asksToUnpair, titleVisibility: .visible
-        ) {
-            Button(Copy.Screen.labelUnpair2, role: .destructive) {
-                navigator.home()
-                appState.disconnectAndUnpair()
-            }
-            Button(Copy.Screen.labelCancel, role: .cancel) {}
-        } message: {
-            Text(Copy.Screen.labelThisDeviceForgetsYourMacAndIts)
         }
     }
 

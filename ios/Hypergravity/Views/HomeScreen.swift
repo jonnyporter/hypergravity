@@ -177,7 +177,6 @@ private struct BusyHome: View {
     @StateObject private var events = WorkersEventsController()
     @State private var freeze = IOSListFreeze()
     @State private var problems: [String: String] = [:]
-    @State private var toDelete: SessionSummary?
     @State private var laterTarget: SessionSummary?
     @State private var expandedGroups: Set<String> = []
     @State private var collapsedProjects: Set<String> = []
@@ -365,7 +364,7 @@ private struct BusyHome: View {
                     onPin: { togglePin(session) },
                     onLater: { laterTarget = session },
                     onArchive: { setArchived(session, archived: !session.isArchived) },
-                    onDelete: { toDelete = session }
+                    onDelete: { delete(session) }
                 )
             if let race = session.work?.race {
                 raceBadgeRow(race, sessionID: session.id)
@@ -392,7 +391,7 @@ private struct BusyHome: View {
                             onPin: { togglePin(child) },
                             onLater: { laterTarget = child },
                             onArchive: { setArchived(child, archived: !child.isArchived) },
-                            onDelete: { toDelete = child }
+                            onDelete: { delete(child) }
                         )
                 }
             }
@@ -460,7 +459,7 @@ private struct BusyHome: View {
                 onPin: { togglePin(session) },
                 onLater: { laterTarget = session },
                 onArchive: { setArchived(session, archived: true) },
-                onDelete: { toDelete = session }
+                onDelete: { delete(session) }
             )
         }
     }
@@ -506,7 +505,7 @@ private struct BusyHome: View {
                 onPin: {},
                 onLater: {},
                 onArchive: { setArchived(session, archived: false) },
-                onDelete: { toDelete = session }
+                onDelete: { delete(session) }
             )
         }
         if appState.archivedHasMore {
@@ -562,9 +561,6 @@ private struct BusyHome: View {
             .onChange(of: appState.archivedCount ?? 0) { _, count in
                 if count == 0 { showsArchived = false }
             }
-            .onChange(of: toDelete != nil) { _, isOpen in
-                if isOpen { freeze.begin(.menu) } else { freeze.end(.menu) }
-            }
             .onChange(of: laterTarget != nil) { _, isOpen in
                 if isOpen { freeze.begin(.menu) } else { freeze.end(.menu) }
             }
@@ -608,23 +604,16 @@ private struct BusyHome: View {
                 }
                 Button(Copy.Screen.labelCancel, role: .cancel) {}
             }
-            .confirmationDialog(
-                Copy.Screen.labelDelete("\(toDelete?.title ?? "this session")"),
-                isPresented: Binding(get: { toDelete != nil }, set: { if !$0 { toDelete = nil } }),
-                titleVisibility: .visible,
-                presenting: toDelete
-            ) { session in
-                Button(Copy.Screen.labelDelete2, role: .destructive) {
-                    freeze.touch()
-                    Task {
-                        await appState.deleteSession(id: session.id)
-                        freeze.applyUserChange(liveGroups, sessionID: session.id)
-                    }
-                }
-                Button(Copy.Screen.labelCancel, role: .cancel) {}
-            } message: { session in
-                Text(Copy.Delete.note(isWorking: session.isActive, isInCopy: session.isInCopy))
-            }
+    }
+
+    private func delete(_ session: SessionSummary) {
+        freeze.touch()
+        freeze.begin(.menu)
+        Task {
+            defer { freeze.end(.menu) }
+            await appState.deleteSession(id: session.id)
+            freeze.applyUserChange(liveGroups, sessionID: session.id)
+        }
     }
 
     private func undoCurrentChanged(from old: ListUndo.Entry?, to next: ListUndo.Entry?) {

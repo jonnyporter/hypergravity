@@ -38,7 +38,6 @@ private struct ProjectScreenBody: View {
     @State private var dismissedOfflineKey: String?
     @State private var selectedTab: ProjectScreenTab = .overview
     @State private var pendingTrustAction: ProjectAction?
-    @State private var pendingClearSpace: ProjectSpace?
 
     private var isOnTop: Bool { navigator.path.last == .project(path) }
     private var offlineIssue: ConnectionIssue? { projectOfflineIssue(appState: appState, work: work) }
@@ -189,25 +188,6 @@ private struct ProjectScreenBody: View {
                 }
             )
         }
-        .confirmationDialog(
-            pendingClearSpace?.clearConfirmationTitle ?? "",
-            isPresented: Binding(
-                get: { pendingClearSpace != nil },
-                set: { if !$0 { pendingClearSpace = nil } }
-            ),
-            titleVisibility: .visible,
-            presenting: pendingClearSpace
-        ) { snapshot in
-            Button(Copy.Space.clearCaches, role: .destructive) {
-                pendingClearSpace = nil
-                Task { await actionsSpace.clearCaches(snapshot: snapshot) }
-            }
-            Button(Copy.Files.cancel, role: .cancel) {
-                pendingClearSpace = nil
-            }
-        } message: { _ in
-            Text(Copy.Space.clearNote)
-        }
     }
 
     @ViewBuilder
@@ -291,7 +271,7 @@ private struct ProjectScreenBody: View {
                     onClearCaches: {
                         if let space = actionsSpace.state.space,
                            space.clearRequest(path: path, confirmed: true) != nil {
-                            pendingClearSpace = space
+                            Task { await actionsSpace.clearCaches(snapshot: space) }
                         }
                     },
                     onRetry: { Task { await actionsSpace.loadSpace() } }

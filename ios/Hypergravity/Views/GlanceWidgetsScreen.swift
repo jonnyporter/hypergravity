@@ -11,7 +11,6 @@ struct GlanceWidgetsScreen: View {
     @State private var showTitlesLocked = GlanceSnapshotStore().showTitlesLocked
     @State private var isLoading = false
     @State private var problem: String?
-    @State private var widgetToRemove: AgentWidget?
     @State private var removingSlots: Set<String> = []
 
     var body: some View {
@@ -100,20 +99,6 @@ struct GlanceWidgetsScreen: View {
             showTitlesLocked = GlanceSnapshotStore().showTitlesLocked
             await reload()
         }
-        .confirmationDialog(
-            GlanceCopy.removeWidgetAsk(widgetToRemove?.slot ?? ""),
-            isPresented: Binding(
-                get: { widgetToRemove != nil },
-                set: { if !$0 { widgetToRemove = nil } }
-            ),
-            titleVisibility: .visible,
-            presenting: widgetToRemove
-        ) { widget in
-            Button(GlanceCopy.removeButton, role: .destructive) {
-                remove(widget)
-            }
-            Button(Copy.Screen.labelCancel, role: .cancel) {} // words: draft
-        }
     }
 
     private var privacyBinding: Binding<Bool> {
@@ -163,9 +148,10 @@ struct GlanceWidgetsScreen: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             Button(GlanceCopy.removeButton) {
-                widgetToRemove = widget
+                remove(widget)
             }
             .buttonStyle(.quiet(HG.bad, .small, alignment: .trailing))
+            .accessibilityHint(GlanceCopy.removeWidgetAsk(widget.slot))
             .disabled(isRemoving)
             .frame(minHeight: 44, alignment: .topTrailing)
         }

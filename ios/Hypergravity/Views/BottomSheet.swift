@@ -55,25 +55,10 @@ struct AutoSheet: View {
     /// Where the sheet has something to go back to. Otherwise it closes.
     var onCancel: (() -> Void)?
 
-    @Environment(\.dismiss) private var dismiss
-
     var body: some View {
-        BottomSheet(title: Copy.Screen.labelTurnOnAuto) {
-            SheetText(sandbox.autoNotice)
-            Text(folder.map(PathWords.short) ?? Copy.Screen.labelTheFolderYouChoose)
-                .type(.mono)
-                .foregroundStyle(HG.ink)
-                .padding(.top, 14)
-                .padding(.bottom, 26)
-            VStack(spacing: 12) {
-                Button(Copy.Screen.labelTurnOnAuto2) {
-                    onTurnOn()
-                    dismiss()
-                }
-                .buttonStyle(.pill())
-                Button(Copy.Screen.labelCancel) { if let onCancel { onCancel() } else { dismiss() } }
-                    .buttonStyle(.pill(.outlined))
-            }
-        }
+        let place = folder.map(PathWords.short) ?? Copy.Screen.labelTheFolderYouChoose
+        SureLocal(Sure(title: Copy.Screen.labelTurnOnAuto, action: Copy.Screen.labelTurnOnAuto2,
+                       facts: [sandbox.autoNotice, place], undo: Copy.Sure.changeBack,
+                       reversible: false, destructive: false), cancel: onCancel, submit: onTurnOn)
     }
 }

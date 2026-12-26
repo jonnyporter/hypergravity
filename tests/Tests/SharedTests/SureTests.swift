@@ -19,6 +19,9 @@ private final class QuestionTransport: URLProtocol {
         case "/health":
             status = 200
             text = #"{"status":"ok","app":"Hypergravity","hostname":"Test","version":"1.0"}"#
+        case "/api/sessions/one/restore" where request.httpMethod == "GET":
+            status = 200
+            text = #"{"files":[{"path":"menu.txt","change":"removed"}]}"#
         case "/api/sure":
             status = 200
             text = #"{"required":true,"code":"first","title":"Merge into main?","action":"Merge","facts":["Calendar"],"undo":"No undo","reversible":false,"destructive":false}"#
@@ -82,6 +85,23 @@ struct SureTests {
             let attempts = QuestionTransport.sent.filter { $0.url?.path.hasSuffix("/land") == true }
             #expect(attempts.count == (code == "first" ? 0 : 1))
         }
+    }
+
+    @Test func cancellingKeepsTheCommitMessageAndTheRestoreChoice() async throws {
+        let client = client { _ in throw CancellationError() }
+        let git = GitWork(sessionID: "one", client: client)
+        git.message = "A draft"
+        let committed = await git.commit(thenPush: true)
+        #expect(!committed)
+        #expect(!git.isBusy)
+        #expect(git.message == "A draft")
+        let restore = RestoreWork(sessionID: "one", messageID: "a", client: client)
+        await restore.look()
+        let before = restore.phase
+        guard case .ready = before else { Issue.record("Missing restore preview"); return }
+        await restore.goBack()
+        #expect(restore.phase == before)
+        #expect(QuestionTransport.sent.allSatisfy { $0.httpMethod == "GET" })
     }
 
     @Test func noImmediateOrRepeatedPress() async throws {
@@ -154,9 +174,14 @@ struct SureTests {
         #expect(draft("POST", "/api/sessions/a/do", #"{"do":"land"}"#)?.action == Copy.Sure.merge)
         #expect(draft("POST", "/api/sessions/a/do", #"{"do":"allow"}"#) == nil)
         #expect(draft("POST", "/api/approvals/b", #"{"decision":"approve_always"}"#) != nil)
+        #expect(draft("POST", "/api/approvals/b", #"{"decision":"approve_session"}"#) != nil)
         #expect(draft("POST", "/api/approvals/b", #"{"decision":"approve"}"#) == nil)
         #expect(draft("POST", "/api/sessions/a/request/merge") != nil)
         #expect(draft("POST", "/api/sessions/a/request/reply") == nil)
+        #expect(draft("DELETE", "/api/agents/a/sign-in") == nil)
+        #expect(draft("POST", "/api/env/save", #"{"set":{"KEY":"new"}}"#) != nil)
+        #expect(draft("POST", "/api/env/save", #"{"set":{"KEY":"new"},"only_new":true}"#) == nil)
+        #expect(draft("DELETE", "/api/widgets/soon")?.action == Copy.Sure.widget)
         #expect(draft("DELETE", "/api/guests/id") != nil)
         #expect(draft("GET", "/api/guests/id") == nil)
         #expect(draft("PATCH", "/api/sessions/a", #"{"pinned":true}"#) == nil)

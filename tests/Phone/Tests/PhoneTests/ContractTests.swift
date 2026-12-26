@@ -1,6 +1,18 @@
 import XCTest
 @testable import Phone
 
+@MainActor
+func confirmForTest(_ prompt: SurePrompt) async throws -> Sure? {
+    await prompt.load()
+    if prompt.finished { return nil }
+    XCTAssertTrue(prompt.ready)
+    XCTAssertFalse(prompt.facts.title.isEmpty)
+    XCTAssertFalse(prompt.facts.action.isEmpty)
+    XCTAssertFalse(prompt.facts.undo.isEmpty)
+    guard prompt.ready else { throw CancellationError() }
+    return prompt.facts
+}
+
 /// No invented responses. Each check starts at a client method and ends at a value the app displays.
 @MainActor
 final class ContractTests: XCTestCase {
@@ -10,6 +22,7 @@ final class ContractTests: XCTestCase {
     var path: String { helper.project.path }
 
     override func setUp() async throws {
+        SurePrompt.presenter = confirmForTest
         let fixture: String?
         if name.contains("testModelLibrary") { fixture = "library" }
         else if name.contains("testAccounts") { fixture = "accounts" }
@@ -25,6 +38,7 @@ final class ContractTests: XCTestCase {
     }
 
     override func tearDown() async throws {
+        SurePrompt.presenter = nil
         guard let helper else { return }
         defer { helper.end() }
         var report = Data()

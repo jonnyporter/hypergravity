@@ -303,7 +303,6 @@ struct GuestLinksSection: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var isExpanded = false
     @State private var revokingID: String?
-    @State private var linkToRevoke: GuestLink?
     @State private var rowProblems: [String: String] = [:]
 
     private var links: [GuestLink] {
@@ -338,22 +337,7 @@ struct GuestLinksSection: View {
                         .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
                 }
             }
-            .confirmationDialog(
-                Copy.Places.revokeConfirmTitle,
-                isPresented: Binding(
-                    get: { linkToRevoke != nil },
-                    set: { if !$0 { linkToRevoke = nil } }
-                ),
-                titleVisibility: .visible,
-                presenting: linkToRevoke
-            ) { link in
-                Button(Copy.Places.revokeAction, role: .destructive) {
-                    Task { await revoke(link) }
-                }
-                Button(Copy.Places.cancel, role: .cancel) {}
-            } message: { _ in
-                Text(Copy.Places.revokeConfirmNote)
-            }
+
         }
     }
 
@@ -396,7 +380,7 @@ struct GuestLinksSection: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if canRevoke {
                     Button(isRevoking ? Copy.Places.revoking : Copy.Places.revoke) {
-                        linkToRevoke = link
+                        Task { await revoke(link) }
                     }
                     .buttonStyle(.quiet(HG.bad, .label, alignment: typeSize.isAccessibilitySize ? .leading : .trailing))
                     .disabled(isRevoking)
@@ -643,7 +627,6 @@ struct GuestShareSheet: View {
     @State private var isCreating = false
     @State private var problem: String?
     @State private var revokingID: String?
-    @State private var linkToRevoke: GuestLink?
     @State private var rowProblems: [String: String] = [:]
 
     private var sessionLinks: [GuestLink] {
@@ -673,22 +656,6 @@ struct GuestShareSheet: View {
         .onChange(of: appState.pairingGeneration) { _, _ in
             createdLink = nil
             dismiss()
-        }
-        .confirmationDialog(
-            Copy.Places.revokeConfirmTitle,
-            isPresented: Binding(
-                get: { linkToRevoke != nil },
-                set: { if !$0 { linkToRevoke = nil } }
-            ),
-            titleVisibility: .visible,
-            presenting: linkToRevoke
-        ) { link in
-            Button(Copy.Places.revokeAction, role: .destructive) {
-                Task { await revoke(link) }
-            }
-            Button(Copy.Places.cancel, role: .cancel) {}
-        } message: { _ in
-            Text(Copy.Places.revokeConfirmNote)
         }
     }
 
@@ -788,7 +755,7 @@ struct GuestShareSheet: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         if canManage {
                             Button(revokingID == link.id ? Copy.Places.revoking : Copy.Places.revoke) {
-                                linkToRevoke = link
+                                Task { await revoke(link) }
                             }
                             .buttonStyle(.quiet(HG.bad, .label, alignment: .trailing))
                             .disabled(revokingID == link.id)
@@ -856,7 +823,6 @@ struct MoveSessionSheet: View {
     @State private var isMoving = false
     @State private var problem: String?
     @State private var lastResponse: MoveSessionResponse?
-    @State private var confirmsMove = false
     @State private var sessionRemote: String?
 
     private var didMove: Bool {
@@ -954,7 +920,7 @@ struct MoveSessionSheet: View {
 
             VStack(spacing: 10) {
                 Button(isMoving ? Copy.Places.moving : Copy.Places.move) {
-                    confirmsMove = true
+                    if let target = selectedPlace { Task { await performMove(to: target) } }
                 }
                 .buttonStyle(.pill())
                 .disabled(
@@ -969,19 +935,6 @@ struct MoveSessionSheet: View {
                     .disabled(isMoving)
             }
             .padding(.top, 20)
-        }
-        .confirmationDialog(
-            selectedPlace.map { Copy.Places.moveConfirmTitle($0.name) } ?? Copy.Places.moveToPlace,
-            isPresented: $confirmsMove,
-            titleVisibility: .visible
-        ) {
-            Button(Copy.Places.move) {
-                guard let target = selectedPlace else { return }
-                Task { await performMove(to: target) }
-            }
-            Button(Copy.Places.cancel, role: .cancel) {}
-        } message: {
-            Text(Copy.Places.moveConfirmNote)
         }
         .onAppear {
             if selectedPlaceID == nil {

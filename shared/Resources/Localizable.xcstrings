@@ -50856,6 +50856,72 @@
           }
         }
       }
+    },
+    "Sure.pairTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pair this iPhone?"
+          }
+        }
+      }
+    },
+    "Sure.pairUndo": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can unpair it in Settings."
+          }
+        }
+      }
+    },
+    "Sure.localOnly": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac may still list the phone. You can remove it on the Mac."
+          }
+        }
+      }
+    },
+    "Sure.replaceMac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This replaces the current pairing and clears drafts on this iPhone."
+          }
+        }
+      }
+    },
+    "Sure.forget": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forget this Mac?"
+          }
+        }
+      }
+    },
+    "Sure.pairAgain": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can scan a new code to pair again. Cleared message drafts can’t be restored."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

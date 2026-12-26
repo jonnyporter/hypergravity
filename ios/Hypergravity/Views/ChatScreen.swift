@@ -28,7 +28,6 @@ struct ChatScreen: View {
     @State private var lastMoveReply: SessionMove?
     @State private var isForking = false
     @State private var forkProblem: String?
-    @State private var confirmsFork = false
     @State private var editsGoal = false
     @State private var showsShareSheet = false
     @State private var showsMoveSheet = false
@@ -41,7 +40,7 @@ struct ChatScreen: View {
 
     private var showsComposer: Bool {
         isOnTop && isWritableHere && !showsTip && !showsShareSheet && !showsMoveSheet && !showsReach
-            && !confirmsFork && !confirmsResetCare && navigator.workersSheet == nil && presentedTerminal.wrappedValue == nil
+            && !confirmsResetCare && navigator.workersSheet == nil && presentedTerminal.wrappedValue == nil
     }
 
     /// While the keyboard is open on a small phone, or with very large text.
@@ -159,7 +158,7 @@ struct ChatScreen: View {
                         places: appState.places,
                         isForking: isForking,
                         problem: forkProblem,
-                        onFork: { confirmsFork = true }
+                        onFork: { Task { await forkSessionHere() } }
                     )
                 }
                 if chat.running == .switch || chat.running == .cleanSwitch {
@@ -296,7 +295,6 @@ struct ChatScreen: View {
             lastMoveReply = nil
             isForking = false
             forkProblem = nil
-            confirmsFork = false
             showsShareSheet = false
             showsMoveSheet = false
         }
@@ -325,18 +323,6 @@ struct ChatScreen: View {
             }
             .environmentObject(appState)
         }
-        .confirmationDialog(
-            Copy.Places.forkConfirmTitle,
-            isPresented: $confirmsFork,
-            titleVisibility: .visible
-        ) {
-            Button(Copy.Places.forkHere) {
-                Task { await forkSessionHere() }
-            }
-            Button(Copy.Places.cancel, role: .cancel) {}
-        } message: {
-            Text(Copy.Places.forkConfirmNote)
-        }
         .sheet(item: presentedWorkersSheet) { target in
             WorkersSheetHost(target: target, chat: chat)
                 .environmentObject(appState)
@@ -346,17 +332,12 @@ struct ChatScreen: View {
         .onChange(of: chat.work?.outsideRead) { _, sources in
             if sources?.isEmpty != false { resetCareError = nil }
         }
-        .confirmationDialog(
-            Copy.Tools.resetCareTitle,
-            isPresented: $confirmsResetCare,
-            titleVisibility: .visible
-        ) {
-            Button(Copy.Tools.resetCare, role: .destructive) {
+        .sheet(isPresented: $confirmsResetCare) {
+            SureLocal(Sure(title: Copy.Tools.resetCareTitle, action: Copy.Tools.resetCare,
+                           facts: [Copy.Tools.resetCareNote], undo: Copy.Sure.undo,
+                           reversible: false, destructive: false)) {
                 Task { await resetCare() }
             }
-            Button(Copy.Tools.cancel, role: .cancel) {}
-        } message: {
-            Text(Copy.Tools.resetCareNote)
         }
     }
 
@@ -634,7 +615,7 @@ struct ChatScreen: View {
                 Button(Copy.Places.moveToPlace) { showsMoveSheet = true }
             }
             if showsForkAction {
-                Button(Copy.Places.forkHere) { confirmsFork = true }
+                Button(Copy.Places.forkHere) { Task { await forkSessionHere() } }
             }
         } label: {
             Text(Copy.Places.moreActions)

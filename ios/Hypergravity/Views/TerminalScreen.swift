@@ -18,7 +18,6 @@ struct TerminalScreen: View {
     @State private var buffer = TerminalOutputBuffer()
     @State private var keyBarModel = TerminalKeyBarModel()
     @State private var showAllHistory = false
-    @State private var pendingCloseTab: TerminalTab?
     @State private var focusTrigger = 0
     @State private var isKeyboardVisible = false
     @State private var latestGrid = TerminalGridSize(cols: TerminalGrid.defaultCols, rows: TerminalGrid.defaultRows)
@@ -53,14 +52,6 @@ struct TerminalScreen: View {
             screen = TerminalScreenState()
             closeScreen()
         }
-        .onChange(of: screen.isDisconnected) { _, isDisconnected in
-            if isDisconnected { pendingCloseTab = nil }
-        }
-        .onChange(of: screen.tabs.tabs) { _, _ in
-            if let pending = pendingCloseTab, !screen.needsCloseConfirmation(tabID: pending.id) {
-                pendingCloseTab = nil
-            }
-        }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             isKeyboardVisible = true
         }
@@ -70,24 +61,6 @@ struct TerminalScreen: View {
         .onDisappear {
             // Leaving the screen keeps the PTY and its saved log alive on the Mac.
             tearDown()
-        }
-        .confirmationDialog(
-            Copy.Terminal.endShellAsk,
-            isPresented: Binding(
-                get: { pendingCloseTab != nil },
-                set: { if !$0 { pendingCloseTab = nil } }
-            ),
-            titleVisibility: .visible,
-            presenting: pendingCloseTab
-        ) { tab in
-            Button(Copy.Terminal.endShell, role: .destructive) {
-                pendingCloseTab = nil
-                guard screen.needsCloseConfirmation(tabID: tab.id) else { return }
-                Task { await closeTab(id: tab.id) }
-            }
-            Button(Copy.Files.cancel, role: .cancel) {
-                pendingCloseTab = nil
-            }
         }
     }
 
@@ -327,11 +300,7 @@ struct TerminalScreen: View {
             .accessibilityHint(tab.cwd.isEmpty ? "" : PathWords.short(tab.cwd))
 
             Button {
-                if screen.needsCloseConfirmation(tabID: tab.id) {
-                    pendingCloseTab = tab
-                } else {
-                    Task { await closeTab(id: tab.id) }
-                }
+                Task { await closeTab(id: tab.id) }
             } label: {
                 TerminalCrossMark(size: 8)
                     .frame(width: 36, height: 44)

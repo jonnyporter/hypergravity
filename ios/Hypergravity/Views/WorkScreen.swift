@@ -636,6 +636,7 @@ struct ProjectMergeSections: View {
             }
             .sheet(item: $pendingConfirmation) { confirmation in
                 MergeAllConfirmSheet(
+                    client: model.client as? APIClient, path: model.path,
                     eligible: confirmation.sessions,
                     target: confirmation.target,
                     defaultAutoResolve: confirmation.defaultAutoResolve,
@@ -721,6 +722,8 @@ struct ProjectMergeSections: View {
 
 /// Confirm sheet listing up to 8 eligible sessions plus overflow count and auto-resolve toggle.
 struct MergeAllConfirmSheet: View {
+    let client: APIClient?
+    let path: String
     let eligible: [MergeQueue.Eligible]
     let target: String
     let defaultAutoResolve: Bool
@@ -732,6 +735,7 @@ struct MergeAllConfirmSheet: View {
     @State private var autoResolve: Bool
 
     init(
+        client: APIClient?, path: String,
         eligible: [MergeQueue.Eligible],
         target: String,
         defaultAutoResolve: Bool = true,
@@ -739,6 +743,8 @@ struct MergeAllConfirmSheet: View {
         problem: String? = nil,
         onConfirm: @escaping (Bool) async -> Void
     ) {
+        self.client = client
+        self.path = path
         self.eligible = eligible
         self.target = target
         self.defaultAutoResolve = defaultAutoResolve
@@ -749,24 +755,12 @@ struct MergeAllConfirmSheet: View {
     }
 
     var body: some View {
-        let preview = MergeQueue.previewTitles(for: eligible, limit: 8)
-        BottomSheet(title: Copy.MergeQueue.confirmTitle(eligible.count, branch: target)) {
-            SheetText(Copy.MergeQueue.confirmNote(branch: target))
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(Array(preview.shown.enumerated()), id: \.offset) { _, title in
-                    Text(verbatim: title.cut(to: 60))
-                        .type(.small)
-                        .foregroundStyle(HG.ink)
-                }
-                if preview.moreCount > 0 {
-                    Text(CountWords.more(preview.moreCount))
-                        .type(.label)
-                        .foregroundStyle(HG.muted)
-                        .padding(.top, 2)
-                }
-            }
-            .padding(.top, 14)
-
+        let request = MergeAllRequest(
+            path: path, target: target, sessions: eligible.map(MergeAllRequest.SessionRef.init), autoResolve: autoResolve
+        )
+        SureForm(client: client, path: SurePath.mergeAll, request: request,
+                 title: Copy.MergeQueue.confirmTitle(eligible.count, branch: target),
+                 action: Copy.MergeQueue.confirmButton(eligible.count), working: isStarting, allowed: !eligible.isEmpty) {
             Toggle(isOn: $autoResolve) {
                 RowText(title: Copy.MergeQueue.autoResolve, note: Copy.MergeQueue.autoResolveNote)
             }
@@ -778,18 +772,8 @@ struct MergeAllConfirmSheet: View {
                 WorkProblem(text: problem)
                     .padding(.top, 14)
             }
-
-            VStack(spacing: 12) {
-                Button(isStarting ? Copy.Project.merging : Copy.MergeQueue.confirmButton(eligible.count)) {
-                    Task { await onConfirm(autoResolve) }
-                }
-                .buttonStyle(.pill())
-                .disabled(isStarting || eligible.isEmpty)
-                Button(Copy.Git.notNow) { dismiss() }
-                    .buttonStyle(.pill(.outlined))
-                    .disabled(isStarting)
-            }
-            .padding(.top, 20)
+        } submit: {
+            await onConfirm(autoResolve)
         }
     }
 }

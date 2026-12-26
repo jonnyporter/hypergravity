@@ -434,6 +434,23 @@ actor APIClient {
         return try await send(method: "POST", path: "/api/questions/\(questionID)", body: body, timeout: 15)
     }
 
+    /// A replacement pairing reviews both ends before either set of keys is lost.
+    func reviewDeparture(_ question: Sure) async throws -> Sure.Decision {
+        let method = "DELETE"
+        let target = "/api/devices/me"
+        var route = config.activeRoute
+        if !(await isVerified(route)) { (route, _) = try await probeFastestRoute(timeout: 3.5) }
+        let epoch = networkEpoch
+        guard let reviewed = try await preview(question, method: method, target: target, bodyData: nil,
+                                               on: route, epoch: epoch) else { throw CancellationError() }
+        var combined = question
+        combined.facts.append(contentsOf: reviewed.facts)
+        combined.warning = reviewed.warning ?? question.warning
+        combined.code = reviewed.code
+        return Sure.Decision(client: ObjectIdentifier(self), epoch: epoch, method: method, target: target,
+                             body: nil, facts: combined)
+    }
+
     /// Before this phone gives up its keys: it takes itself off the list on the Mac. There is no answer,
     /// since the connection ends with it. When the Mac cannot be reached, its person can do it there.
     /// A phone that goes on with the same keys, at another address or after the same code again, stays.

@@ -10,9 +10,12 @@ struct HypergravityApp: App {
     @StateObject private var pairing = PairingModel()
     @Environment(\.scenePhase) private var scenePhase
 
-    #if HG_SWIFTMATH
-    init() { MathRendererRegistry.useSwiftMath() }
-    #endif
+    init() {
+        SurePrompt.install()
+        #if HG_SWIFTMATH
+        MathRendererRegistry.useSwiftMath()
+        #endif
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -57,12 +60,15 @@ struct HypergravityApp: App {
                     deferred = nil
                     replacement = nil
                 }
-                .alert(GlanceCopy.linkReplaceDraftTitle, isPresented: Binding(
-                    get: { replacement != nil },
-                    set: { if !$0 { replacement = nil } }
-                ), presenting: replacement) { draft in
-                    Button(GlanceCopy.linkKeepDraft, role: .cancel) {}
-                    Button(GlanceCopy.linkReplaceDraft, role: .destructive) { prepare(draft) }
+                .sheet(isPresented: Binding(
+                    get: { replacement != nil }, set: { if !$0 { replacement = nil } }
+                )) {
+                    if let draft = replacement {
+                        SureLocal(Sure(title: GlanceCopy.linkReplaceDraftTitle, action: GlanceCopy.linkReplaceDraft,
+                                       facts: [], undo: Copy.Sure.undo, reversible: false, destructive: true)) {
+                            prepare(draft)
+                        }
+                    }
                 }
                 .alert(Copy.Screen.labelOpenGuestLinkInYourBrowser, isPresented: Binding( // words: draft
                     get: { guestURL != nil },
@@ -283,19 +289,6 @@ private struct RootView: View {
         }
         // Another Mac, or none: whatever is open belongs to the old one.
         .onChange(of: appState.pairingGeneration) { _, _ in navigator.home() }
-        .alert(
-            Copy.Screen.labelPairWithInstead("\(appState.pendingPairingProposal?.macName ?? "another Mac")"),
-            isPresented: Binding(
-                get: { appState.pendingPairingProposal != nil },
-                set: { if !$0 { appState.cancelPendingPairing() } }
-            ),
-            presenting: appState.pendingPairingProposal
-        ) { _ in
-            Button(Copy.Screen.labelPair, role: .destructive) { appState.confirmPendingPairing() }
-            Button(Copy.Screen.labelCancel, role: .cancel) { appState.cancelPendingPairing() }
-        } message: { proposal in
-            Text(Copy.Screen.labelAlreadyPairedWithTheNewMacIs("\(appState.connectionConfig?.macName ?? "another Mac")", "\(proposal.preferredBaseURL ?? "an unknown address")"))
-        }
     }
 }
 

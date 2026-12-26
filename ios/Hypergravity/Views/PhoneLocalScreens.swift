@@ -171,22 +171,13 @@ private struct PhoneLocalListScreen: View {
             }
         }
         .screen()
-        .confirmationDialog(
-            PhoneLocalExtraCopy.deleteConversationTitle,
-            isPresented: Binding(get: { toDelete != nil }, set: { if !$0 { toDelete = nil } }),
-            titleVisibility: .visible,
-            presenting: toDelete
-        ) { session in
-            Button(PhoneLocalExtraCopy.delete, role: .destructive) {
+        .sheet(item: $toDelete) { session in
+            SureLocal(Sure(title: PhoneLocalExtraCopy.deleteConversationTitle, action: PhoneLocalExtraCopy.delete,
+                           facts: [session.title, session.remoteSessionID != nil
+                    ? PhoneLocalExtraCopy.deleteConversationSyncedNote : PhoneLocalExtraCopy.deleteConversationLocalNote],
+                           undo: Copy.Sure.undo, reversible: false, destructive: true)) {
                 Task { _ = await appState.deletePhoneLocalSession(id: session.clientSessionID) }
             }
-            Button(PhoneLocalExtraCopy.cancel, role: .cancel) {}
-        } message: { session in
-            Text(
-                session.remoteSessionID != nil
-                    ? PhoneLocalExtraCopy.deleteConversationSyncedNote
-                    : PhoneLocalExtraCopy.deleteConversationLocalNote
-            )
         }
     }
 
@@ -983,18 +974,12 @@ struct PhoneEndpointsScreen: View {
             )
             .environmentObject(appState)
         }
-        .confirmationDialog(
-            PhoneLocalExtraCopy.deleteAddressTitle,
-            isPresented: Binding(get: { endpointToDelete != nil }, set: { if !$0 { endpointToDelete = nil } }),
-            titleVisibility: .visible,
-            presenting: endpointToDelete
-        ) { endpoint in
-            Button(PhoneLocalExtraCopy.delete, role: .destructive) {
+        .sheet(item: $endpointToDelete) { endpoint in
+            SureLocal(Sure(title: PhoneLocalExtraCopy.deleteAddressTitle, action: PhoneLocalExtraCopy.delete,
+                           facts: [endpoint.name, PhoneLocalExtraCopy.deleteAddressNote],
+                           undo: Copy.Sure.undo, reversible: false, destructive: true)) {
                 Task { problem = await appState.deletePhoneLocalEndpoint(id: endpoint.id) }
             }
-            Button(PhoneLocalExtraCopy.cancel, role: .cancel) {}
-        } message: { _ in
-            Text(PhoneLocalExtraCopy.deleteAddressNote)
         }
     }
 
@@ -1042,6 +1027,7 @@ private struct PhoneEndpointEditorSheet: View {
     @State private var isSaving = false
     @State private var problem: String?
     @State private var confirmsDelete = false
+    @State private var confirmsKeyRemoval = false
     @FocusState private var focus: Field?
 
     private enum Field { case name, url, model, key }
@@ -1145,7 +1131,7 @@ private struct PhoneEndpointEditorSheet: View {
 
                         if initialEndpoint != nil && savedKeyPresent {
                             Button(PhoneLocalExtraCopy.removeSavedKey) {
-                                Task { await removeKey() }
+                                confirmsKeyRemoval = true
                             }
                             .buttonStyle(.quiet(HG.bad, .small, alignment: .leading))
                             .disabled(isSaving)
@@ -1178,12 +1164,18 @@ private struct PhoneEndpointEditorSheet: View {
         }
         .background(HG.background.ignoresSafeArea())
         .preferredColorScheme(.dark)
-        .confirmationDialog(
-            PhoneLocalExtraCopy.deleteAddressTitle,
-            isPresented: $confirmsDelete,
-            titleVisibility: .visible
-        ) {
-            Button(PhoneLocalExtraCopy.delete, role: .destructive) {
+        .sheet(isPresented: $confirmsKeyRemoval) {
+            let action = PhoneLocalExtraCopy.removeSavedKey
+            SureLocal(Sure(title: Copy.Sure.question(action), action: action,
+                           facts: [initialEndpoint?.name].compactMap { $0 },
+                           undo: Copy.Sure.undo, reversible: false, destructive: true)) {
+                Task { await removeKey() }
+            }
+        }
+        .sheet(isPresented: $confirmsDelete) {
+            SureLocal(Sure(title: PhoneLocalExtraCopy.deleteAddressTitle, action: PhoneLocalExtraCopy.delete,
+                           facts: [initialEndpoint?.name, PhoneLocalExtraCopy.deleteAddressNote].compactMap { $0 },
+                           undo: Copy.Sure.undo, reversible: false, destructive: true)) {
                 guard let id = initialEndpoint?.id else { return }
                 Task {
                     isSaving = true
@@ -1196,9 +1188,6 @@ private struct PhoneEndpointEditorSheet: View {
                     }
                 }
             }
-            Button(PhoneLocalExtraCopy.cancel, role: .cancel) {}
-        } message: {
-            Text(PhoneLocalExtraCopy.deleteAddressNote)
         }
     }
 

@@ -229,6 +229,8 @@ async def look(
         view.undo = words.SURE_COPY_FILES
     if kind in {"disconnect", "device", "unpair"}:
         view.undo = words.SURE_RECONNECT
+    if kind == "all_edits":
+        view.undo = words.SURE_EDITS
     if kind in {"allow_app", "site", "always", "hook"}:
         view.undo = words.SURE_SESSION_ACCESS
     view.step = route.endswith("/do")
@@ -304,7 +306,7 @@ async def look(
         view.seen.append(link)
         if link:
             sid, view.subject = link["session_id"], _short(link["label"])
-    if kind in {"always", "hook", "site"} and (approval := path.get("approval_id") or body.get("asks")):
+    if kind in {"always", "hook", "site", "all_edits"} and (approval := path.get("approval_id") or body.get("asks")):
         asked = await state.db.get_approval(str(approval))
         view.seen.append(asked)
         if asked:

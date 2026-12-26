@@ -11496,6 +11496,12 @@ extension Copy {
 
 extension Copy {
     enum Sure {
+        static var pairTitle: String { tr("Sure.pairTitle", "Pair this iPhone?") }  // words: draft
+        static var pairUndo: String { tr("Sure.pairUndo", "You can unpair it in Settings.") }  // words: draft
+        static var localOnly: String { tr("Sure.localOnly", "This Mac may still list the phone. You can remove it on the Mac.") }  // words: draft
+        static var replaceMac: String { tr("Sure.replaceMac", "This replaces the current pairing and clears drafts on this iPhone.") }  // words: draft
+        static var forget: String { tr("Sure.forget", "Forget this Mac?") }  // words: draft
+        static var pairAgain: String { tr("Sure.pairAgain", "You can scan a new code to pair again. Cleared message drafts can’t be restored.") }  // words: draft
         static var widget: String { tr("Sure.widget", "Remove widget") }  // words: draft
         static var changeBack: String { tr("Sure.changeBack", "You can change this setting again. Work already done will remain.") }  // words: draft
         static var loadAgain: String { tr("Sure.loadAgain", "You can load the model again.") }  // words: draft

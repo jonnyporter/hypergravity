@@ -54,22 +54,18 @@ struct UnloadConfirmation: ViewModifier {
     func body(content: Content) -> some View {
         let workingCount = appState.sessions.filter(\.usesLoadedModel).count
         let loadedCount = appState.models.filter(\.loaded).count
-        content.confirmationDialog(
-            Copy.Unload.question(sessions: workingCount),
-            isPresented: Binding(
-                get: { pendingOffer != nil },
-                set: { if !$0 { pendingOffer = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button(Copy.Unload.action(models: max(loadedCount, 1)), role: .destructive) {
-                guard let offer = pendingOffer else { return }
-                pendingOffer = nil
-                Task { await appState.performModelOffer(offer) }
+        content.sheet(isPresented: Binding(
+            get: { pendingOffer != nil }, set: { if !$0 { pendingOffer = nil } }
+        )) {
+            if let offer = pendingOffer {
+                SureLocal(Sure(title: Copy.Unload.question(sessions: workingCount),
+                               action: Copy.Unload.action(models: max(loadedCount, 1)),
+                               facts: [Copy.Unload.note(sessions: workingCount)], undo: Copy.Sure.loadAgain,
+                               reversible: false, destructive: false)) {
+                    pendingOffer = nil
+                    Task { await appState.performModelOffer(offer) }
+                }
             }
-            Button(Copy.Screen.labelCancel, role: .cancel) { pendingOffer = nil }
-        } message: {
-            Text(Copy.Unload.note(sessions: workingCount))
         }
     }
 }
@@ -169,26 +165,17 @@ struct ModelPageScreen: View {
         }) {
             if let question = work?.question, question.modelID == modelID {
                 let prompt = TrashPrompt(question)
-                BottomSheet(title: prompt.title) {
-                    if let note = prompt.note {
-                        SheetText(note)
+                SureForm(client: appState.apiClient, path: ModelIDBody.trashPath,
+                         request: ModelIDBody(modelID: modelID, confirmed: true), title: prompt.title,
+                         action: Copy.Models.moveToTrash, working: isConfirmingTrash, allowed: true) {
+                    Text(verbatim: question.question)
+                } submit: {
+                    isConfirmingTrash = true
+                    defer { isConfirmingTrash = false }
+                    await appState.confirmTrashModel()
+                    if model == nil && work?.problem(for: modelID) == nil && isOnTop {
+                        navigator.back()
                     }
-                    VStack(spacing: 12) {
-                        Button(Copy.Models.moveToTrash) {
-                            isConfirmingTrash = true
-                            Task {
-                                defer { isConfirmingTrash = false }
-                                await appState.confirmTrashModel()
-                                if model == nil && work?.problem(for: modelID) == nil && isOnTop {
-                                    navigator.back()
-                                }
-                            }
-                        }
-                        .buttonStyle(.pill(.removing))
-                        Button(Copy.Screen.labelCancel) { work?.cancelTrash() }
-                            .buttonStyle(.pill(.outlined))
-                    }
-                    .padding(.top, 26)
                 }
             }
         }

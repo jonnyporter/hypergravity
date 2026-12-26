@@ -192,6 +192,8 @@ final class MultiRepoSessionModel: ObservableObject {
     @Published private(set) var lastLandingID: String?
 
     private weak var chatRef: ChatModel?
+    fileprivate var reviewClient: APIClient? { chatRef?.client }
+    fileprivate var reviewID: String { chatRef?.session.id ?? "" }
     private var changesClock: UInt64 = 0
     private var checksClock: UInt64 = 0
 
@@ -466,20 +468,21 @@ final class MultiRepoSessionModel: ObservableObject {
         await refreshAfterMutation()
     }
 
+    func landRequest(why: String?) -> MultiRepoLandRequest {
+        let messages = drafts.landMessages(for: repos)
+        return MultiRepoLandRequest(why: why ?? work?.why, repoMessages: messages.isEmpty ? nil : messages)
+    }
+
     @discardableResult
     func land(why expectedWhy: String? = nil) async -> Bool {
         guard !isBusy, let chat = chatRef, let work = chat.work else { return false }
-        let messages = drafts.landMessages(for: repos)
         let why = expectedWhy ?? work.why
         isMerging = true
         defer { isMerging = false }
         do {
             let updated = try await chat.client.landRepos(
                 sessionID: chat.session.id,
-                MultiRepoLandRequest(
-                    why: why,
-                    repoMessages: messages.isEmpty ? nil : messages
-                )
+                landRequest(why: why)
             )
             if let updated {
                 chat.socket.take(updated)
@@ -2131,7 +2134,11 @@ struct MultiRepoMergeConfirmSheet: View {
 
     var body: some View {
         let preview = MultiRepo.foldDiscovery(targets, limit: 8)
-        BottomSheet(title: Copy.Multi.confirmMergeTitle(targets.count, branch: model.targetBranch)) {
+        SureForm(client: model.reviewClient, path: (try? SurePath.land(model.reviewID)) ?? "",
+                 request: model.landRequest(why: capturedWhy),
+                 title: Copy.Multi.confirmMergeTitle(targets.count, branch: model.targetBranch),
+                 action: Copy.Multi.confirmMergeButton(targets.count), working: model.isMerging,
+                 allowed: model.isInReach && !model.isBusy && !targets.isEmpty) {
             SheetText(Copy.Multi.confirmMergeNote)
             SheetText(Copy.Multi.confirmMergeTargetsNote)
             VStack(alignment: .leading, spacing: 8) {
@@ -2173,22 +2180,9 @@ struct MultiRepoMergeConfirmSheet: View {
                 WorkProblem(text: banner)
                     .padding(.top, 14)
             }
-
-            VStack(spacing: 12) {
-                Button(model.isMerging ? Copy.Multi.merging : Copy.Multi.confirmMergeButton(targets.count)) {
-                    Task {
-                        if await model.land(why: capturedWhy) { dismiss() }
-                    }
-                }
-                .buttonStyle(.pill(.filled))
-                .disabled(!model.isInReach || model.isBusy || targets.isEmpty)
-                Button(Copy.Git.notNow) { dismiss() }
-                    .buttonStyle(.pill(.outlined))
-                    .disabled(model.isMerging)
-            }
-            .padding(.top, 20)
+        } submit: {
+            if await model.land(why: capturedWhy) { dismiss() }
         }
-        .interactiveDismissDisabled(model.isMerging)
     }
 }
 
@@ -2223,7 +2217,12 @@ struct MultiRepoUndoMergeSheet: View {
 
     var body: some View {
         let preview = MultiRepo.foldDiscovery(targets, limit: 8)
-        BottomSheet(title: onlySafe ? Copy.Multi.undoMergeSafeTitle : Copy.Multi.undoMergeTitle) {
+        SureForm(client: model.reviewClient, path: (try? SurePath.undoMerge(model.reviewID)) ?? "",
+                 request: UndoMergeRequest(landingID: landingID.trimmingCharacters(in: .whitespacesAndNewlines),
+                                          expectedTips: expectedTips, onlySafe: onlySafe),
+                 title: onlySafe ? Copy.Multi.undoMergeSafeTitle : Copy.Multi.undoMergeTitle,
+                 action: onlySafe ? Copy.Multi.revertMerged : Copy.Multi.undoMerge, working: model.isUndoingMerge,
+                 allowed: canConfirm) {
             SheetText(onlySafe ? Copy.Multi.undoMergeSafeNote : Copy.Multi.undoMergeNote)
             SheetText(Copy.Multi.confirmUndoTargetsNote)
             VStack(alignment: .leading, spacing: 6) {
@@ -2282,24 +2281,9 @@ struct MultiRepoUndoMergeSheet: View {
                 WorkProblem(text: banner)
                     .padding(.top, 12)
             }
-
-            VStack(spacing: 12) {
-                Button(onlySafe ? Copy.Multi.revertMerged : Copy.Multi.undoMerge) {
-                    Task {
-                        if await model.undoMerge(landingID: landingID, expectedTips: expectedTips, onlySafe: onlySafe) {
-                            dismiss()
-                        }
-                    }
-                }
-                .buttonStyle(.pill(.removing))
-                .disabled(!canConfirm)
-                Button(Copy.Git.notNow) { dismiss() }
-                    .buttonStyle(.pill(.outlined))
-                    .disabled(model.isUndoingMerge)
-            }
-            .padding(.top, 20)
+        } submit: {
+            if await model.undoMerge(landingID: landingID, expectedTips: expectedTips, onlySafe: onlySafe) { dismiss() }
         }
-        .interactiveDismissDisabled(model.isUndoingMerge)
         .task { await reloadTips() }
     }
 
@@ -2335,7 +2319,13 @@ struct MultiRepoPushConfirmSheet: View {
 
     var body: some View {
         let preview = MultiRepo.foldDiscovery(targets, limit: 8)
-        BottomSheet(title: Copy.Multi.confirmPushTitle(targets.count)) {
+        SureForm(client: model.reviewClient, path: (try? SurePath.pushAll(model.reviewID)) ?? "",
+                 request: PushAllRequest(repos: targets.compactMap { repo in
+                     expectedTips[repo.id].map { PushAllRequest.Item(repoID: repo.id, expectedTip: $0) }
+                 }),
+                 title: Copy.Multi.confirmPushTitle(targets.count),
+                 action: Copy.Multi.confirmPushButton(targets.count), working: model.isPushing,
+                 allowed: model.isInReach && !model.isBusy && !isLoadingTips && hasAllTips) {
             SheetText(Copy.Multi.confirmPushNote)
             SheetText(Copy.Multi.confirmPushTargetsNote)
             VStack(alignment: .leading, spacing: 6) {
@@ -2386,24 +2376,9 @@ struct MultiRepoPushConfirmSheet: View {
                 WorkProblem(text: banner)
                     .padding(.top, 12)
             }
-
-            VStack(spacing: 12) {
-                Button(model.isPushing ? Copy.Multi.pushing : Copy.Multi.confirmPushButton(targets.count)) {
-                    Task {
-                        if await model.push(targets: targets, expectedTips: expectedTips) {
-                            dismiss()
-                        }
-                    }
-                }
-                .buttonStyle(.pill(.filled))
-                .disabled(!model.isInReach || model.isBusy || isLoadingTips || !hasAllTips)
-                Button(Copy.Git.notNow) { dismiss() }
-                    .buttonStyle(.pill(.outlined))
-                    .disabled(model.isPushing)
-            }
-            .padding(.top, 20)
+        } submit: {
+            if await model.push(targets: targets, expectedTips: expectedTips) { dismiss() }
         }
-        .interactiveDismissDisabled(model.isPushing)
         .task { await reloadTips() }
     }
 
@@ -2440,100 +2415,83 @@ struct MultiRepoPRConfirmSheet: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            ScreenHead(title: Copy.Multi.openPullRequestsTitle(targets.count), isQuiet: true, onBack: { dismiss() })
-            ScreenPage {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text(Copy.Multi.openPullRequestsNote)
-                        .type(.small)
-                        .foregroundStyle(HG.muted)
-                    if isLoadingTips {
-                        HStack(spacing: 8) {
-                            TurningArc(size: 14, lineWidth: 1.8)
-                            Text(Copy.Multi.checkingRepos).type(Sized.note).foregroundStyle(HG.muted)
-                        }
-                    } else if !hasAllTips {
-                        VStack(alignment: .leading, spacing: 6) {
-                            WorkProblem(text: Copy.Multi.missingExpectedTip)
-                            Button(Copy.Changes.tryAgain) {
-                                Task { await reloadTips() }
-                            }
-                            .plainButton(HG.accentText, isStrong: true)
-                            .disabled(!model.isInReach || model.isBusy)
-                        }
+        let items = targets.compactMap { repo -> MultiRepoPullRequestsRequest.Item? in
+            guard let tip = expectedTips[repo.id], !tip.isEmpty else { return nil }
+            return MultiRepoPullRequestsRequest.Item(
+                repoID: repo.id,
+                title: (titles[repo.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
+                body: (bodies[repo.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
+                draft: drafts[repo.id] ?? false,
+                expectedTip: tip
+            )
+        }
+        SureForm(client: model.reviewClient, path: (try? SurePath.requests(model.reviewID)) ?? "",
+                 request: MultiRepoPullRequestsRequest(items: items),
+                 title: Copy.Multi.openPullRequestsTitle(targets.count),
+                 action: Copy.Multi.openPullRequestsButton(targets.count), working: model.isOpeningPRs,
+                 allowed: model.isInReach && !model.isBusy && !isLoadingTips && hasAllTips && hasAllTitles) {
+            VStack(alignment: .leading, spacing: 14) {
+                Text(Copy.Multi.openPullRequestsNote)
+                    .type(.small)
+                    .foregroundStyle(HG.muted)
+                if isLoadingTips {
+                    HStack(spacing: 8) {
+                        TurningArc(size: 14, lineWidth: 1.8)
+                        Text(Copy.Multi.checkingRepos).type(Sized.note).foregroundStyle(HG.muted)
                     }
-                    if let banner = model.actionBanner, model.actionIsProblem {
-                        WorkProblem(text: banner)
-                    }
-                    LazyVStack(alignment: .leading, spacing: 18) {
-                        ForEach(targets) { repo in
-                            let label = names[repo.id] ?? repo.name
-                            VStack(alignment: .leading, spacing: 8) {
-                                Rule()
-                                Text(verbatim: label)
-                                    .type(.rowStrong)
-                                    .foregroundStyle(HG.ink)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                    .padding(.top, 8)
-                                WordField(
-                                    label: Copy.Multi.pullRequestTitle(label),
-                                    text: Binding(
-                                        get: { titles[repo.id] ?? "" },
-                                        set: { titles[repo.id] = $0 }
-                                    )
-                                )
-                                WordField(
-                                    label: Copy.Multi.pullRequestBody,
-                                    text: Binding(
-                                        get: { bodies[repo.id] ?? "" },
-                                        set: { bodies[repo.id] = $0 }
-                                    ),
-                                    lines: 2...6
-                                )
-                                Toggle(isOn: Binding(
-                                    get: { drafts[repo.id] ?? false },
-                                    set: { drafts[repo.id] = $0 }
-                                )) {
-                                    Text(Copy.Multi.openAsDraft).type(.row).foregroundStyle(HG.ink)
-                                }
-                                .toggleStyle(SwitchStyle())
-                            }
+                } else if !hasAllTips {
+                    VStack(alignment: .leading, spacing: 6) {
+                        WorkProblem(text: Copy.Multi.missingExpectedTip)
+                        Button(Copy.Changes.tryAgain) {
+                            Task { await reloadTips() }
                         }
+                        .plainButton(HG.accentText, isStrong: true)
+                        .disabled(!model.isInReach || model.isBusy)
                     }
                 }
-                .padding(.horizontal, Space.side)
-                .padding(.top, 12)
-            } bottom: {
-                VStack(spacing: 12) {
-                    Button(model.isOpeningPRs ? Copy.Multi.openingPullRequests : Copy.Multi.openPullRequestsButton(targets.count)) {
-                        Task {
-                            let items = targets.compactMap { repo -> MultiRepoPullRequestsRequest.Item? in
-                                guard let tip = expectedTips[repo.id], !tip.isEmpty else { return nil }
-                                return MultiRepoPullRequestsRequest.Item(
-                                    repoID: repo.id,
-                                    title: (titles[repo.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
-                                    body: (bodies[repo.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
-                                    draft: drafts[repo.id] ?? false,
-                                    expectedTip: tip
+                if let banner = model.actionBanner, model.actionIsProblem {
+                    WorkProblem(text: banner)
+                }
+                LazyVStack(alignment: .leading, spacing: 18) {
+                    ForEach(targets) { repo in
+                        let label = names[repo.id] ?? repo.name
+                        VStack(alignment: .leading, spacing: 8) {
+                            Rule()
+                            Text(verbatim: label)
+                                .type(.rowStrong)
+                                .foregroundStyle(HG.ink)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .padding(.top, 8)
+                            WordField(
+                                label: Copy.Multi.pullRequestTitle(label),
+                                text: Binding(
+                                    get: { titles[repo.id] ?? "" },
+                                    set: { titles[repo.id] = $0 }
                                 )
+                            )
+                            WordField(
+                                label: Copy.Multi.pullRequestBody,
+                                text: Binding(
+                                    get: { bodies[repo.id] ?? "" },
+                                    set: { bodies[repo.id] = $0 }
+                                ),
+                                lines: 2...6
+                            )
+                            Toggle(isOn: Binding(
+                                get: { drafts[repo.id] ?? false },
+                                set: { drafts[repo.id] = $0 }
+                            )) {
+                                Text(Copy.Multi.openAsDraft).type(.row).foregroundStyle(HG.ink)
                             }
-                            if await model.openPullRequests(items: items) {
-                                dismiss()
-                            }
+                            .toggleStyle(SwitchStyle())
                         }
                     }
-                    .buttonStyle(.pill(.filled))
-                    .disabled(!model.isInReach || model.isBusy || isLoadingTips || !hasAllTips || !hasAllTitles)
-                    Button(Copy.Git.notNow) { dismiss() }
-                        .buttonStyle(.pill(.outlined))
-                        .disabled(model.isOpeningPRs)
                 }
             }
+        } submit: {
+            if await model.openPullRequests(items: items) { dismiss() }
         }
-        .screen()
-        .preferredColorScheme(.dark)
-        .interactiveDismissDisabled(model.isOpeningPRs)
         .task {
             let fallback = model.sessionTitle
             for repo in targets where titles[repo.id] == nil {

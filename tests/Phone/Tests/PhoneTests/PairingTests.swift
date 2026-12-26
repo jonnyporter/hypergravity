@@ -9,11 +9,13 @@ final class PairingTests: XCTestCase {
     private let defaults = UserDefaults(suiteName: "hg-phone-tests")!
 
     override func setUp() async throws {
+        SurePrompt.presenter = confirmForTest
         forgetEverything()
         mac = try await RealHelper()
     }
 
     override func tearDown() async throws {
+        SurePrompt.presenter = nil
         mac?.end()
         forgetEverything()
     }
@@ -90,10 +92,45 @@ final class PairingTests: XCTestCase {
         try await assertItStays(app, as: second)
     }
 
+    func testCancellingUnpairKeepsBothEnds() async throws {
+        let app = open()
+        try await scan(try await mac.code(), with: app)
+        let before = try await mac.phones
+        let asked = expectation(description: "Shows the question")
+        SurePrompt.presenter = { prompt in
+            XCTAssertFalse(prompt.ready)
+            await prompt.load()
+            XCTAssertTrue(prompt.facts.destructive)
+            XCTAssertNotNil(prompt.facts.code)
+            asked.fulfill()
+            throw CancellationError()
+        }
+        await app.requestUnpair()
+        await fulfillment(of: [asked], timeout: 2)
+        XCTAssertTrue(open().isPaired)
+        try await assertItStays(app, as: before)
+    }
+
+    func testIncomingLinkWaitsForConsentEvenForTheSameCode() async throws {
+        let app = open(), link = try await mac.code()
+        try await scan(link, with: app)
+        let before = try await mac.phones
+        let generation = app.pairingGeneration
+        let asked = expectation(description: "Reviews a pairing link")
+        SurePrompt.presenter = { _ in
+            asked.fulfill()
+            throw CancellationError()
+        }
+        app.handleIncomingURL(try XCTUnwrap(URL(string: link)))
+        await fulfillment(of: [asked], timeout: 2)
+        try await assertItStays(app, as: before)
+        XCTAssertEqual(app.pairingGeneration, generation)
+    }
+
     func testUnpairing() async throws {
         let app = open()
         try await scan(try await mac.code(), with: app)
-        app.disconnectAndUnpair()
+        await app.requestUnpair()
         try await wait(for: "no phone") { try await mac.phones.isEmpty }
         XCTAssertFalse(app.isPaired)
         XCTAssertFalse(open().isPaired)
@@ -211,7 +248,7 @@ final class PairingTests: XCTestCase {
         reopened.sceneDidBecomeActive()
         XCTAssertEqual(PushKeyStore.load(), before)
 
-        reopened.disconnectAndUnpair()
+        await reopened.requestUnpair()
         try await wait(for: "no phone") { try await mac.phones.isEmpty }
         XCTAssertEqual(PushKeyStore.load(), before)
     }

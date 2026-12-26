@@ -38,7 +38,7 @@ extension ContractTests {
         XCTAssertFalse(result.relayEnabled)
         let cleared = try await phone.clearPush()
         XCTAssertTrue(cleared.cleared)
-        app.disconnectAndUnpair()
+        await app.requestUnpair()
         try await wait("phone to leave") { try await self.helper.phones == previous }
         // Removing this device closes the transport. The helper need not send an HTTP reply.
         disconnected = "DELETE /api/devices/me"

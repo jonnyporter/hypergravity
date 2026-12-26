@@ -40,11 +40,11 @@ final class GitWork: ObservableObject {
     func commit(thenPush push: Bool) async -> Bool {
         let words = message
         let commits = state?.lastCommit
-        await run(.commit) {
+        let completed = await run(.commit) {
             let answer = try await self.client.commit(sessionID: self.sessionID, message: words, push: push)
             return answer.pushed == nil ? Copy.GitResult.committed : Copy.GitResult.committedAndPushed
         }
-        let isCommitted = problem == nil || state?.lastCommit != commits
+        let isCommitted = completed || (problem != nil && state?.lastCommit != commits)
         if isCommitted { message = "" }
         return isCommitted
     }
@@ -65,7 +65,6 @@ final class GitWork: ObservableObject {
         await run(.branch) {
             Copy.GitResult.switchedTo("\(try await self.client.makeBranch(sessionID: self.sessionID, name: name))")
         }
-        return problem == nil
     }
 
     @discardableResult
@@ -78,18 +77,24 @@ final class GitWork: ObservableObject {
         return made
     }
 
-    private func run(_ step: Step, _ work: @escaping () async throws -> String?) async {
-        guard self.step == nil else { return }
+    @discardableResult
+    private func run(_ step: Step, _ work: @escaping () async throws -> String?) async -> Bool {
+        guard self.step == nil else { return false }
         self.step = step
         problem = nil
         news = nil
         do {
             news = try await work()
         } catch {
-            if !error.isCancellation { problem = error.localizedDescription }
+            if error.isCancellation {
+                self.step = nil
+                return false
+            }
+            problem = error.localizedDescription
         }
         await look()
         self.step = nil
+        return problem == nil
     }
 
     // MARK: - Words
@@ -150,20 +155,20 @@ final class RestoreWork: ObservableObject {
     }
 
     func goBack() async {
-        phase = .working
         await attempt(.goingBack) { try await self.client.goBack(sessionID: self.sessionID, messageID: self.messageID) }
     }
 
     func undo() async {
-        phase = .working
         await attempt(.undoing) { try await self.client.goBack(sessionID: self.sessionID, messageID: "undo") }
     }
 
     private func attempt(_ attempt: Attempt, _ work: () async throws -> Restore) async {
+        let before = phase
+        if attempt != .looking { phase = .working }
         do {
             phase = Phase(try await work(), after: attempt)
         } catch {
-            if !error.isCancellation { phase = .failed(attempt, error.localizedDescription) }
+            phase = error.isCancellation ? before : .failed(attempt, error.localizedDescription)
         }
     }
 

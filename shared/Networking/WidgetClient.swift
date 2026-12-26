@@ -645,6 +645,7 @@ struct DefaultWidgetTransport: WidgetTransport {
 
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout)
         request.httpMethod = method
+        if method != "GET" { request.setValue("1", forHTTPHeaderField: "X-Hypergravity-Sure") }
         request.httpBody = body
         request.setValue(AppLanguage.current, forHTTPHeaderField: "Accept-Language")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -761,6 +762,7 @@ struct DefaultWidgetTransport: WidgetTransport {
         line.write(try sealFrame(kind: "N", stream: 0, payload: intro, noise: noise))
 
         var headers = ["Accept": "application/json", "Accept-Language": AppLanguage.current]
+        if method != "GET" { headers["X-Hypergravity-Sure"] = "1" }
         if body != nil {
             headers["Content-Type"] = "application/json"
         }

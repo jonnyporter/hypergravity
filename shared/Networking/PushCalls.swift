@@ -474,6 +474,7 @@ enum BannerSendResult: Equatable, Sendable {
     case sent
     case conflict
     case skippedDuplicate
+    case cancelled
     case failed
 }
 
@@ -511,6 +512,7 @@ actor NotificationActionCoordinator {
             }
             return .conflict
         } catch {
+            if error.isCancellation { return .cancelled }
             await onFailure()
             return .failed
         }

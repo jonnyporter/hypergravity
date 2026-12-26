@@ -40,22 +40,7 @@ struct RequestScreenContent: View {
     @StateObject private var pr: PullRequestWork
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var pendingAction: ConfirmAction?
     @State private var showsResolved = false
-
-    private struct ConfirmAction: Equatable {
-        enum Kind: Equatable {
-            case merge
-            case squash
-            case close
-        }
-
-        let kind: Kind
-        let number: Int
-        let headSHA: String
-
-        var shortSHA: String { String(headSHA.prefix(7)) }
-    }
 
     init(
         chat: ChatModel,
@@ -141,42 +126,14 @@ struct RequestScreenContent: View {
         }
         .pullForNews { await pr.load() }
         .task { await pr.load() }
-        .confirmationDialog(
-            confirmTitle,
-            isPresented: Binding(get: { pendingAction != nil }, set: { if !$0 { pendingAction = nil } }),
-            titleVisibility: .visible,
-            presenting: pendingAction
-        ) { action in
-            switch action.kind {
-            case .merge:
-                Button(Copy.PullRequest.merge) { Task { await pr.perform(.merge, headSHA: action.headSHA) } }
-            case .squash:
-                Button(Copy.PullRequest.squash) { Task { await pr.perform(.squash, headSHA: action.headSHA) } }
-            case .close:
-                Button(Copy.PullRequest.close, role: .destructive) { Task { await pr.perform(.close, headSHA: action.headSHA) } }
-            }
-            Button(Copy.Git.notNow, role: .cancel) {}
-        } message: { _ in
-            Text(Copy.PullRequest.confirmNote)
-        }
     }
 
-    private var confirmTitle: String {
-        guard let action = pendingAction else { return "" }
-        switch action.kind {
-        case .merge: return Copy.PullRequest.confirmMerge(action.number, sha: action.shortSHA)
-        case .squash: return Copy.PullRequest.confirmSquash(action.number, sha: action.shortSHA)
-        case .close: return Copy.PullRequest.confirmClose(action.number)
-        }
-    }
-
-    private func beginConfirm(_ kind: ConfirmAction.Kind) {
+    private func beginConfirm(_ kind: PullRequestAction) {
         guard let sha = trimmedHeadSHA else {
             pr.problem = Copy.Row.changedMeanwhile
             return
         }
-        let number = pr.detail?.request?.number ?? fallbackRequest?.number ?? 0
-        pendingAction = ConfirmAction(kind: kind, number: number, headSHA: sha)
+        Task { await pr.perform(kind, headSHA: sha) }
     }
 
     private var loadingState: some View {

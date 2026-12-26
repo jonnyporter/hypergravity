@@ -284,6 +284,17 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
         sessionID: String,
         eventID: String?
     ) async {
+        if decision == "always_allow" {
+            // A cold launch can deliver the tap before the first scene is ready.
+            for _ in 0..<40 {
+                if UIApplication.shared.applicationState == .active && clientProvider?() != nil { break }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            guard UIApplication.shared.applicationState == .active, clientProvider?() != nil else {
+                deliverNavigation(.approvalByID(sessionID: sessionID, asksID: asksID, requiresFaceID: false))
+                return
+            }
+        }
         let assertion = BackgroundAssertion(name: "net.oovra.hypergravity.bannerAction")
         defer { assertion.end() }
 
