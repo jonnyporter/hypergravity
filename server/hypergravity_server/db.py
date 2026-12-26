@@ -290,6 +290,47 @@ CREATE TABLE IF NOT EXISTS search_backfilled (
     session_id TEXT PRIMARY KEY
 );
 
+CREATE TABLE IF NOT EXISTS imported_conversations (
+    id TEXT PRIMARY KEY,
+    source TEXT NOT NULL,
+    source_id TEXT NOT NULL,
+    project TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL,
+    message_count INTEGER NOT NULL DEFAULT 0,
+    resume_kind TEXT NOT NULL,
+    summary TEXT NOT NULL DEFAULT '',
+    excerpt TEXT NOT NULL DEFAULT '',
+    source_path TEXT NOT NULL,
+    source_mtime_ns INTEGER NOT NULL,
+    source_size INTEGER NOT NULL,
+    UNIQUE(source, source_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_imported_conversations_updated
+    ON imported_conversations(updated_at DESC, id ASC);
+
+CREATE INDEX IF NOT EXISTS idx_imported_conversations_source_path
+    ON imported_conversations(source_path);
+
+CREATE TABLE IF NOT EXISTS import_scan_state (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS import_search USING fts5(
+    import_id UNINDEXED,
+    project,
+    title,
+    excerpt,
+    tokenize='unicode61 remove_diacritics 2'
+);
+
+CREATE TABLE IF NOT EXISTS import_search_map (
+    import_id TEXT PRIMARY KEY,
+    fts_rowid INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS mcp_settings (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     enabled INTEGER NOT NULL DEFAULT 0
@@ -340,6 +381,9 @@ _SESSION_MIGRATIONS: list[tuple[str, str]] = [
     ("later_until", "TEXT"),
     ("archived_at", "TEXT"),
     ("deleted_at", "TEXT"),
+    ("imported_from", "TEXT"),
+    ("imported_summary", "TEXT"),
+    ("imported_source_path", "TEXT"),
 ]
 
 _ORG_FIELDS = {"pinned", "later_until", "archived_at"}
@@ -826,6 +870,13 @@ class Database:
                         ON messages(session_id, seq)
                     """
                 )
+                await conn.execute(
+                    """
+                    CREATE UNIQUE INDEX IF NOT EXISTS uq_sessions_imported_from
+                        ON sessions(imported_from)
+                        WHERE imported_from IS NOT NULL AND deleted_at IS NULL
+                    """
+                )
                 await conn.commit()
 
         await self._run_write(_op)
@@ -1031,12 +1082,22 @@ class Database:
         session_id: str | None = None,
         agent_id: str = "local",
         copy_of: str | None = None,
+        imported_from: str | None = None,
+        imported_summary: str | None = None,
+        imported_source_path: str | None = None,
+        agent_refs: dict[str, dict[str, str | None]] | None = None,
     ) -> SessionSummary:
         sid = session_id or str(uuid.uuid4())
         now = utc_now()
         if self.prepare_search is not None:
             folders = tuple(p for p in (workspace_path, copy_of) if p)
             await self.prepare_search(sid, folders, replace=True)
+        cleaned_summary = (
+            self.without_values(sid, imported_summary)
+            if imported_summary is not None
+            else None
+        )
+        refs_json = json.dumps(agent_refs) if agent_refs else "{}"
 
         async def _op() -> SessionSummary:
             async with self._connect(isolation_level=None) as conn:
@@ -1050,8 +1111,9 @@ class Database:
                             id, title, workspace_path, agent_id, copy_of, model_id,
                             reasoning_effort, agent_mode, sandbox_policy, context_length,
                             auto_approve, plan_steps_json, current_focus,
-                            created_at, updated_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', NULL, ?, ?)
+                            created_at, updated_at, agent_refs_json,
+                            imported_from, imported_summary, imported_source_path
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', NULL, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             sid,
@@ -1067,6 +1129,10 @@ class Database:
                             int(auto_approve),
                             now,
                             now,
+                            refs_json,
+                            imported_from,
+                            cleaned_summary,
+                            imported_source_path,
                         ),
                     )
                     await self._sync_session_search_row(conn, sid, record_json=None)
@@ -1083,6 +1149,41 @@ class Database:
                 return made
 
         return await self._run_write(_op)
+
+    async def get_session_by_imported_from(
+        self, imported_from: str
+    ) -> SessionSummary | None:
+        async with self._connect() as conn:
+            conn.row_factory = aiosqlite.Row
+            await self._configure_conn(conn)
+            async with conn.execute(
+                f"{_SESSIONS} WHERE imported_from = ? AND deleted_at IS NULL LIMIT 1",
+                (imported_from,),
+            ) as cur:
+                row = await cur.fetchone()
+        return self._row_to_session_summary(row) if row is not None else None
+
+    async def get_imported_context(
+        self, session_id: str
+    ) -> tuple[str | None, str | None, str | None]:
+        async with self._connect() as conn:
+            await self._configure_conn(conn)
+            async with conn.execute(
+                """
+                SELECT imported_from, imported_summary, imported_source_path
+                FROM sessions
+                WHERE id = ? AND deleted_at IS NULL
+                """,
+                (session_id,),
+            ) as cur:
+                row = await cur.fetchone()
+        if row is None:
+            return None, None, None
+        return (
+            str(row[0]) if row[0] is not None else None,
+            str(row[1]) if row[1] is not None else None,
+            str(row[2]) if row[2] is not None else None,
+        )
 
     async def get_session(
         self, session_id: str, *, include_deleted: bool = False
@@ -1288,16 +1389,50 @@ class Database:
 
     async def restore_session(self, session_id: str) -> SessionSummary | None:
         async def _op() -> SessionSummary | None:
-            async with self._connect() as conn:
+            async with self._connect(isolation_level=None) as conn:
                 conn.row_factory = aiosqlite.Row
                 await self._configure_conn(conn)
-                cur = await conn.execute(
-                    "UPDATE sessions SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL",
-                    (session_id,),
-                )
-                await conn.commit()
-                if not cur.rowcount:
-                    return None
+                await conn.execute("BEGIN IMMEDIATE")
+                try:
+                    async with conn.execute(
+                        "SELECT imported_from FROM sessions WHERE id = ? AND deleted_at IS NOT NULL",
+                        (session_id,),
+                    ) as cur:
+                        row = await cur.fetchone()
+                    if row is None:
+                        await conn.execute("ROLLBACK")
+                        return None
+                    imported_from = row["imported_from"]
+                    drop_import_link = False
+                    if imported_from is not None:
+                        async with conn.execute(
+                            """
+                            SELECT 1 FROM sessions
+                            WHERE imported_from = ? AND deleted_at IS NULL AND id != ?
+                            LIMIT 1
+                            """,
+                            (imported_from, session_id),
+                        ) as cur:
+                            drop_import_link = await cur.fetchone() is not None
+                    # Keep both sessions when the import was re-continued during the undo window.
+                    if drop_import_link:
+                        await conn.execute(
+                            """
+                            UPDATE sessions SET deleted_at = NULL, imported_from = NULL
+                            WHERE id = ? AND deleted_at IS NOT NULL
+                            """,
+                            (session_id,),
+                        )
+                    else:
+                        await conn.execute(
+                            "UPDATE sessions SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL",
+                            (session_id,),
+                        )
+                    await conn.execute("COMMIT")
+                except Exception:
+                    with suppress(sqlite3.OperationalError):
+                        await conn.execute("ROLLBACK")
+                    raise
                 return await self._find_session(conn, session_id)
 
         return await self._run_write(_op)

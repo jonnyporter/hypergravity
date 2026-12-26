@@ -8,6 +8,7 @@ import re
 import unicodedata
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..conversation import (
@@ -18,6 +19,7 @@ from ..conversation import (
     told_comments,
     told_pins,
 )
+from ..files.hiding import without_secrets
 from ..models import ChatMessage, PlanStep, SessionSummary
 from .catalog import AGENT_NAMES, Driver
 from .process import SessionGone
@@ -37,8 +39,13 @@ PROGRESS_BEGIN = "<progress>"
 PROGRESS_END = "</progress>"
 FAILED_TRIES_BEGIN = "<failed_tries>"
 FAILED_TRIES_END = "</failed_tries>"
+IMPORTED_BEGIN = "<imported_conversation>"
+IMPORTED_END = "</imported_conversation>"
 _TRUNCATED = "[...]"
-_TAG_OPEN_RE = re.compile(r"<(?=\s*/?\s*(?:agreed|progress|failed_tries|earlier)\b)", re.IGNORECASE)
+_TAG_OPEN_RE = re.compile(
+    r"<(?=\s*/?\s*(?:agreed|progress|failed_tries|earlier|imported_conversation)\b)",
+    re.IGNORECASE,
+)
 
 
 def _is_handover(msg: ChatMessage) -> bool:
@@ -93,6 +100,83 @@ def _clean_block_text(value: str) -> str:
         if unicodedata.category(ch) not in ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp")
     )
     return _TAG_OPEN_RE.sub("&lt;", " ".join(cleaned.split()))
+
+
+def _clean_imported_line(value: str) -> str:
+    cleaned = "".join(
+        ch
+        for ch in value
+        if unicodedata.category(ch) not in ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp")
+    )
+    return _TAG_OPEN_RE.sub("&lt;", " ".join(cleaned.split()))
+
+
+def _source_uri(path: str) -> str:
+    cleaned = "".join(
+        ch
+        for ch in path.strip()
+        if unicodedata.category(ch) not in ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp")
+    )
+    if not cleaned:
+        return ""
+    if cleaned.startswith("file://"):
+        return _TAG_OPEN_RE.sub("&lt;", cleaned)
+    if os.path.isabs(cleaned):
+        try:
+            return Path(cleaned).as_uri()
+        except ValueError:
+            pass
+    return _TAG_OPEN_RE.sub("&lt;", cleaned)
+
+
+def told_imported(
+    summary: str | None,
+    source_path: str | None,
+    *,
+    scrub: Callable[[str], str] | None = None,
+    scrub_link: Callable[[str], str] | None = None,
+) -> str:
+    """Scrubbed summary and source link for an imported conversation."""
+    apply_scrub = scrub or (lambda text: text)
+    apply_link_scrub = scrub_link or (lambda text: text)
+    parts: list[str] = []
+    if summary and summary.strip():
+        lines = [
+            line
+            for raw_line in apply_scrub(summary).splitlines()
+            if (line := _clean_imported_line(raw_line))
+        ]
+        if lines:
+            parts.append("\n".join(lines))
+    if source_path and source_path.strip():
+        link = _source_uri(apply_link_scrub(source_path))
+        if link:
+            parts.append(f"Original transcript: {link}")
+    if not parts:
+        return ""
+    return (
+        "This continues an earlier conversation from another tool. "
+        "Files may have changed since.\n\n"
+        f"{IMPORTED_BEGIN}\n"
+        + "\n\n".join(parts)
+        + f"\n{IMPORTED_END}\n\nThe person now says:\n\n"
+    )
+
+
+def _is_claude_agent(runner: AgentRunner, agent_id: str) -> bool:
+    if agent_id == "claude":
+        return True
+    known = getattr(getattr(runner, "agents", None), "_known", None)
+    entry = known.get(agent_id) if isinstance(known, dict) else None
+    info = getattr(entry, "info", None)
+    return getattr(info, "parent_id", None) == "claude"
+
+
+def _has_assistant_reply(messages: Sequence[ChatMessage]) -> bool:
+    return any(
+        m.role == "assistant" and (bool(m.content.strip()) or bool(m.tool_calls))
+        for m in messages
+    )
 
 
 def _bounded_block(begin: str, end: str, blocks: list[str], max_chars: int) -> str:
@@ -333,7 +417,21 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
     await turn.status("thinking", f"Starting {AGENT_NAMES.get(agent_id, agent_id)}")
     history = await runner.db.list_messages(session_id)
     new, before = history[-1:], history[:-1]
+    imported_from, imported_summary, imported_source_path = await runner.db.get_imported_context(
+        session_id
+    )
+    has_imported = bool(imported_summary or imported_source_path)
     ref, seen = await runner.db.get_agent_ref(session_id, agent_id)
+    # Never pass an imported Claude session ID to `claude --resume` inside a separate copy.
+    if (
+        session.copy_of
+        and imported_from
+        and imported_from.startswith("claude:")
+        and _is_claude_agent(runner, agent_id)
+        and ref is not None
+        and (ref == imported_from.removeprefix("claude:") or seen is None)
+    ):
+        ref, seen = None, None
     is_clean_start = any(_is_clean_handover(m) for m in new)
     clean_index = _latest_clean_index(before)
     seen_index = (
@@ -348,9 +446,10 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
         ref, seen = None, None
         await runner.db.clear_agent_ref(session_id, agent_id)
     driver: Driver = await runner.agents.driver(agent_id, turn, ref)
+    injected_imported = False
 
     async def prompt(new: list[ChatMessage], before: list[ChatMessage]) -> Ending | None:
-        nonlocal driver
+        nonlocal driver, injected_imported
         agreed = await runner._prepare_agreed(turn.session)
         # Abort before sending anything when the session was deleted and nets were forgotten.
         if agreed is None and await _session_gone(runner, session_id):
@@ -396,6 +495,21 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
                 clean=is_clean_turn,
                 scrub=scrub,
             )
+            if (
+                not injected_imported
+                and not is_clean_turn
+                and ref is None
+                and not seen
+                and not _has_assistant_reply(before)
+                and has_imported
+            ):
+                injected_imported = True
+                earlier += told_imported(
+                    imported_summary,
+                    imported_source_path,
+                    scrub=lambda text: without_secrets(scrub(text)),
+                    scrub_link=scrub,
+                )
             return await driver.prompt(_full(earlier), images)
         except SessionGone:
             await driver.close()
@@ -445,20 +559,28 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
             await driver.open()
             if await _session_gone(runner, session_id):
                 return None
-            return await driver.prompt(
-                _full(
-                    catching_up(
-                        before,
-                        None,
-                        plan_steps=plan_steps,
-                        touched=touched,
-                        failed_tries=failed_tries,
-                        clean=False,
-                        scrub=scrub,
-                    )
-                ),
-                images,
+            fallback_earlier = catching_up(
+                before,
+                None,
+                plan_steps=plan_steps,
+                touched=touched,
+                failed_tries=failed_tries,
+                clean=False,
+                scrub=scrub,
             )
+            if (
+                not fallback_earlier
+                or not before
+                or (ref is None and not seen and not _has_assistant_reply(before))
+            ) and has_imported:
+                injected_imported = True
+                fallback_earlier += told_imported(
+                    imported_summary,
+                    imported_source_path,
+                    scrub=lambda text: without_secrets(scrub(text)),
+                    scrub_link=scrub,
+                )
+            return await driver.prompt(_full(fallback_earlier), images)
 
     async def remember() -> None:
         nonlocal seen

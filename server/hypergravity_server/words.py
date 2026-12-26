@@ -3098,3 +3098,17 @@ WIDGET_BAD_FORM: Sentence = "Widget data doesn’t match one of the 4 allowed fo
 # Author name uses a reserved label or invalid value.
 # words: draft
 WIDGET_BAD_BY: Sentence = "Choose a different author name for this widget."
+
+# ------------------------------------------------------------- moving in
+
+# Tried to continue an imported conversation that is not in the index.
+# words: draft
+IMPORT_NOT_FOUND: Sentence = "This conversation wasn’t found in the import list."
+
+# Tried to continue an imported conversation whose source file was removed.
+# words: draft
+IMPORT_FILE_MISSING: Sentence = "The original file was removed. You can start with the cached summary."
+
+# Tried to start a scan or clear the index while another scan is still running.
+# words: draft
+IMPORT_SCAN_RUNNING: Sentence = "A scan is already running. Wait for it to finish."

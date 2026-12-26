@@ -68,6 +68,8 @@ from .first_start import register_first_start_routes
 from .git_api import register_git_routes
 from .glance import WidgetScrubber
 from .glance_api import register_glance_routes
+from .imports.api import register_import_routes
+from .imports.store import ImportStore
 from .git_work import (
     GitProblem,
     forget_snapshots,
@@ -772,6 +774,7 @@ def create_app(
 
         keys.on_change = on_keys_change
         await search.start()
+        app.state.imports = ImportStore(database)
         app.state.live_sockets = set()
         app.state.model_memory = ModelMemory()
         tools_store = ToolsStore(
@@ -911,6 +914,13 @@ def create_app(
     register_tools_routes(app, require_auth, require_this_mac)
     register_first_start_routes(app, require_auth)
     register_glance_routes(app, require_auth)
+    register_import_routes(
+        app,
+        require_auth,
+        require_this_mac,
+        default_model_of=default_model_of,
+        as_it_is_now=_as_it_is_now,
+    )
 
     @app.get("/health", dependencies=[allow("public")])
     async def health(request: Request) -> dict[str, str]:
