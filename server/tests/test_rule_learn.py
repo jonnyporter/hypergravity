@@ -10,10 +10,11 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import httpx
 import pytest
 
 import hypergravity_server.rule_learn as rule_learn
-from hypergravity_server.db import Database
+from hypergravity_server.db import Database, utc_now
 from hypergravity_server.files.hiding import Values, has_secret
 from hypergravity_server.files.net import Nets, set_global_source, set_global_values
 from hypergravity_server.files.spots import Refused
@@ -610,3 +611,40 @@ def test_target_fallback_diff_preview_symlinks_and_secret_validation(tmp_path: P
         validate_offer_sentence("Use sk_live_51SecretValue999999.")
     assert validate_offer_sentence("Use our own Button component.") == "Use our own Button component."
     assert fingerprint_for("button component use", negated=False) != fingerprint_for("button component use", negated=True)
+
+
+async def test_finished_turn_offers_a_local_rule_without_writing(tmp_path: Path) -> None:
+    from tests.test_workers_api import _make_app
+
+    app, cfg = _make_app(tmp_path)
+    project = tmp_path / "project"
+    project.mkdir()
+    async with app.router.lifespan_context(app), httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 50000)),
+        base_url="http://mac", headers={"Authorization": f"Bearer {cfg.token}"},
+    ) as client:
+        db = app.state.db
+        keeper = app.state.work
+        seen = asyncio.Event()
+        original = app.state.events.rule_offer_updated
+
+        async def observe(suggestion: dict[str, object]) -> None:
+            assert suggestion["diff_preview"] and suggestion["target_file"]
+            await original(suggestion)
+            seen.set()
+
+        app.state.events.rule_offer_updated = observe
+        for sid in ("one", "two", "three"):
+            await _seed_session(db, sid, project, title=sid)
+            await _add_turn(db, sid, "Use our own Button component for actions.", created_at=utc_now())
+        session = await db.get_session("three")
+        assert session
+        await keeper.created(session)
+        await keeper.before_message(session, begins_run=True)
+        keeper.hear(session.id, {"type": "status", "state": "idle", "last_run": {"outcome": "completed"}})
+        await asyncio.wait_for(seen.wait(), 5)
+        response = await client.get("/api/rules/suggestions", params={"path": str(project)})
+        offers = response.json()["suggestions"]
+        assert len(offers) == 1 and offers[0]["source"] == "correction"
+        assert "Button" in offers[0]["sentence"]
+        assert not (project / "AGENTS.md").exists()

@@ -190,6 +190,7 @@ class Live:
     attempted_agents: list[str] = field(default_factory=list)
     auto_switches: int = 0
     run_number: int = 0
+    user_turn: bool = False
     agent_blocked_until: dict[str, float] = field(default_factory=dict)
     handover: WorkHandover | None = None
     # The checks that run, whether a person stopped the last ones, and whether they run after the next run in any case.
@@ -275,6 +276,7 @@ class WorkKeeper:
         self.moves: MoveManager | None = None
         self.worker_settings_provider: Callable[[], dict[str, Any]] | None = None
         self.is_racing: Callable[[str], bool] = lambda _: False
+        self.on_user_turn: Callable[[str], Coroutine[Any, Any, None]] | None = None
         self.on_auto_handover: Callable[[str], Coroutine[Any, Any, None]] | None = None
         self._local_models: list[ModelInfo] = []
         self._local_models_at: float = float("-inf")
@@ -1799,6 +1801,7 @@ class WorkKeeper:
                     live.pending_send.started = True
                 live.has_begun = True
                 live.run_number += 1
+                live.user_turn = effective_asked is None
                 live.run_started_at = utc_now()
                 live.run_started_mono = time.monotonic()
                 live.run_agent_id = session.agent_id
@@ -2401,6 +2404,13 @@ class WorkKeeper:
                 live.auto_fix_eligible = False
                 self._look(session_id)
         self.tell(session_id)
+        if (
+            self.on_user_turn is not None and live.user_turn and live.run_number == run_number
+            and not self.is_rule_session(session_id) and not self._is_night_tracked(session_id)
+            and session_id not in self._paused
+        ):
+            live.user_turn = False
+            self.in_background(self.on_user_turn(record.project or record.folder))
         if (
             should_auto_handover
             and self.on_auto_handover is not None

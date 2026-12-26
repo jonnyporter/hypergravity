@@ -982,8 +982,7 @@ async def record_agent_suggestion(
     return public
 
 
-async def _list_visible_suggestions(
-    request: Request,
+async def visible_suggestions(
     store: RulesStore,
     *,
     project_path: str | None = None,
@@ -1224,7 +1223,7 @@ def register_rules_routes(
                 }
             )
 
-        suggestions = await _list_visible_suggestions(request, store, known_projects=known)
+        suggestions = await visible_suggestions(store, known_projects=known)
         on_count = sum(1 for item in rules_list if item["enabled"])
         paused_count = len(rules_list) - on_count
         counts = {
@@ -1286,8 +1285,8 @@ def register_rules_routes(
             filter_path = await _ensure_project_allowed(request, path.strip())
         elif _is_remote(request):
             known = await _known_projects(request)
-        suggestions = await _list_visible_suggestions(
-            request, store, project_path=filter_path, known_projects=known
+        suggestions = await visible_suggestions(
+            store, project_path=filter_path, known_projects=known
         )
         return {"suggestions": suggestions}
 

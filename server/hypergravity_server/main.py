@@ -141,7 +141,8 @@ from .rights import (
     require_rights,
     token_matches,
 )
-from .rules_api import held_rule_decisions, register_rules_routes
+from .rule_learn import scan_and_offer
+from .rules_api import held_rule_decisions, register_rules_routes, visible_suggestions
 from .rules_runner import RulesRunner
 from .rules_store import RulesStore
 from .rules_triggers import RulesTriggers
@@ -1205,6 +1206,19 @@ def create_app(
             }
 
         events.known_projects = _known_session_projects
+
+        async def offer_correction(project: str) -> None:
+            suggestion = await scan_and_offer(
+                database, rules_store, project_path=project, nets=agent.nets,
+                project_resolver=work.project_of,
+            )
+            if suggestion is not None:
+                for offer in await visible_suggestions(rules_store, project_path=project):
+                    if offer["id"] == suggestion["id"]:
+                        await events.rule_offer_updated(offer)
+                        break
+
+        work.on_user_turn = offer_correction
 
         async def _decision_rule_steps(request: Request | None = None) -> list[dict[str, Any]]:
             if request is not None and (
