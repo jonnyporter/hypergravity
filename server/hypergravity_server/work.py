@@ -445,6 +445,8 @@ class Now:
     asks: WorkAsks | None = None
     asks_line: str = ""
     may_always: bool = False
+    may_allow_site: bool = False
+    allow_once: bool = False
     same_count: int | None = None
     # The checks a person has chosen for the project, those that run now, and whether a person stopped them.
     checks: list[ChosenCheck] = field(default_factory=list)
@@ -708,9 +710,20 @@ def _asking(record: WorkRecord, now: Now) -> Work:
             next=WorkStep(do="answer", title=words.ANSWER), **facts,
         )  # fmt: skip
     also = [OtherStep(do="refuse", title=words.REFUSE)]
+    asks = now.asks if now.same_count is None else now.asks.model_copy(update={"same_count": now.same_count})
+    if now.may_allow_site and not record.tainted_by and not now.allow_once:
+        also.append(OtherStep(do="allow", title=words.ALLOW_ONCE))
+        return Work(
+            state="needs_you", why="approval", line=now.asks_line, asks=asks,
+            next=WorkStep(do="allow_site", title=words.ALLOW_SITE), also=also, **facts,
+        )  # fmt: skip
+    if now.allow_once:
+        return Work(
+            state="needs_you", why="approval", line=now.asks_line, asks=asks,
+            next=WorkStep(do="allow", title=words.ALLOW_ONCE), also=also, **facts,
+        )  # fmt: skip
     if now.may_always and not record.tainted_by:
         also.append(OtherStep(do="always_allow", title=words.ALWAYS_ALLOW))
-    asks = now.asks if now.same_count is None else now.asks.model_copy(update={"same_count": now.same_count})
     return Work(
         state="needs_you", why="approval", line=now.asks_line, asks=asks,
         next=WorkStep(do="allow", title=words.ALLOW), also=also, **facts,

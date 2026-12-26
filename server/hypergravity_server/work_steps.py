@@ -118,7 +118,7 @@ class WorkSteps:
             if fresh is None:
                 raise StepRefused(words.NOT_OFFERED)
             work = self._work(fresh)
-            is_answer = wanted.do in ("allow", "refuse", "always_allow")
+            is_answer = wanted.do in ("allow", "refuse", "always_allow", "allow_site")
             if not _is_offered(wanted, work) and not is_answer:
                 # The files can have changed since the last look. Nobody is refused for what is no longer so.
                 await self._keeper.look(fresh.id)
@@ -139,7 +139,7 @@ class WorkSteps:
         self, session: SessionSummary, wanted: StepRequest, work: Work
     ) -> tuple[str, str, str, str, list[str]] | None:
         match wanted.do:
-            case "allow" | "refuse" | "always_allow":
+            case "allow" | "refuse" | "always_allow" | "allow_site":
                 assert work.asks is not None
                 primary = (
                     await self._agent.db.get_approval(work.asks.id)
@@ -156,13 +156,23 @@ class WorkSteps:
                                     fresh_primary.sandbox_policy,
                                     digest,
                                 )
-                if wanted.do == "always_allow" and self._keeper.is_tainted(session.id):
+                if wanted.do in ("always_allow", "allow_site") and self._keeper.is_tainted(session.id):
                     raise StepRefused(words.NOT_OFFERED)
-                if wanted.do in ("allow", "always_allow") and session.agent_mode in ("ask", "plan"):
+                if wanted.do == "allow_site" and not await self._keeper.can_allow_site(session.id, work.asks.id):
+                    raise StepRefused(words.NOT_OFFERED)
+                if wanted.do in ("allow", "always_allow", "allow_site") and session.agent_mode in ("ask", "plan"):
                     approval = await self._agent.db.get_approval(work.asks.id)
-                    if approval is not None and approval["tool_name"] in _WEB_TOOLS:
+                    if approval is not None and (
+                        approval["tool_name"] in _WEB_TOOLS
+                        or await self._keeper.is_preview_approval_blocked_in_readonly(session, approval)
+                    ):
                         raise StepRefused(words.NOT_OFFERED)
-                decision = {"allow": "approve", "refuse": "reject", "always_allow": "approve_always"}[wanted.do]
+                decision = {
+                    "allow": "approve",
+                    "refuse": "reject",
+                    "always_allow": "approve_always",
+                    "allow_site": "allow_site",
+                }[wanted.do]
                 outcome = await self._agent.resolve_approval(
                     work.asks.id, decision, expected_session_id=session.id
                 )

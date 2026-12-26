@@ -2813,6 +2813,111 @@ SIMULATOR_ACCESSIBILITY_MISSING: Sentence = (
 # words: draft
 SIMULATOR_NOT_RESPONDING: Sentence = "Simulator isn’t responding."
 
+# Button allowing an exact external origin for this session.
+# words: draft
+ALLOW_SITE: Button = "Allow site"
+
+# Button allowing a single risky or signed-in preview action without widening allowed origins.
+# words: draft
+ALLOW_ONCE: Button = "Allow once"
+
+
+def _shorten_origin(origin: str, budget: int) -> str:
+    if len(origin) <= budget:
+        return origin
+    if budget <= 1:
+        return "…" if budget == 1 else ""
+    if budget <= 6:
+        return "…" + origin[-(budget - 1) :]
+    scheme, sep, rest = origin.partition("://")
+    if sep:
+        head_len = min(len(scheme) + 3, max(0, budget // 3))
+        if head_len == len(scheme) + 3:
+            tail_len = budget - head_len - 1
+            if tail_len >= 4:
+                return f"{scheme}://…{rest[-tail_len:]}"
+    return "…" + origin[-(budget - 1) :]
+
+
+def _fit_with_origin(prefix: str, origin: str, limit: int = 60) -> Line:
+    full = f"{prefix}{origin}".rstrip(".")
+    if len(full) <= limit:
+        return full
+    budget = limit - len(prefix)
+    if budget >= 8:
+        return f"{prefix}{_shorten_origin(origin.rstrip('.'), budget)}".rstrip(".")
+    return _trim_words(full, limit).rstrip(".")
+
+
+# Approval line for opening a non-project origin in Preview.
+# words: draft
+def wants_to_open_site(origin: str) -> Line:
+    cleaned = origin.strip()
+    if not cleaned:
+        return "Waiting to open a site"
+    return _fit_with_origin("Waiting to open ", cleaned)
+
+
+# Approval line for a risky or input action in Preview.
+# words: draft
+def wants_to_submit(action: str, origin: str | None = None) -> Line:
+    act = action.strip() or "continue"
+    cleaned = (origin or "").strip()
+    if not cleaned:
+        text = f"Waiting to {act}"
+        return _trim_words(text, 60).rstrip(".") if len(text) > 60 else text.rstrip(".")
+    return _fit_with_origin(f"Waiting to {act} on ", cleaned)
+
+
+# Approval line when looking at or capturing Preview while a sign-in is active.
+# words: draft
+def signed_in_look(origin: str | None = None) -> Line:
+    cleaned = (origin or "").strip()
+    if not cleaned:
+        return "Waiting to look at signed-in page"
+    return _fit_with_origin("Waiting to look at signed-in ", cleaned)
+
+
+# Error when browser tools are called with no Mac Preview view attached.
+# words: draft
+OPEN_MAC_VIEW: Sentence = "Open Preview on your Mac to use the browser."
+
+# Error when an attached Mac Preview view does not answer a browser_command in time.
+# words: draft
+BROWSER_TIMED_OUT: Sentence = "Preview didn’t respond in time."
+
+# Error when a preview address uses a disallowed scheme or non-project port.
+# words: draft
+PORT_REFUSED: Sentence = "Only apps started by this project can open here."
+
+# Error when a browser/simulator input action is attempted in Ask or Plan mode.
+# words: draft
+PREVIEW_READ_ONLY: Sentence = "This browser action isn’t allowed in Ask or Plan mode."
+
+# Error when an external browser_look is attempted in Ask or Plan mode.
+# words: draft
+EXTERNAL_PREVIEW_READ_ONLY: Sentence = "External sites can’t be opened in Ask or Plan mode."
+
+# Active step lines for Preview browser and simulator tools.
+# words: draft
+LOOKS_AT_PREVIEW: Line = "Looking at preview"
+# words: draft
+CHECKS_CONSOLE: Line = "Checking browser console"
+# words: draft
+CHECKS_NETWORK: Line = "Checking browser network"
+# words: draft
+CLICKS_IN_PREVIEW: Line = "Clicking in preview"
+# words: draft
+TYPES_IN_PREVIEW: Line = "Typing in preview"
+# words: draft
+TAKES_SCREENSHOT: Line = "Taking preview screenshot"
+# words: draft
+LOOKS_AT_SIMULATOR: Line = "Looking at simulator"
+# words: draft
+TAPS_SIMULATOR: Line = "Tapping simulator"
+# words: draft
+TYPES_IN_SIMULATOR: Line = "Typing in simulator"
+
 
 # ------------------------------------------------------------- rights
 

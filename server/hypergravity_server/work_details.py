@@ -20,6 +20,7 @@ from pydantic import BaseModel
 from . import words
 from .hyg.words import folder_of, given, lines_changed, plain, short_command, short_path, web_place
 from .models import ApprovalRequest, GuardKind, LastRun, PlanStep, SessionSummary, ToolCallItem
+from .preview.browser_tools import SIGN_IN_GATED_TOOL_NAMES, detect_risky_action, origin_of_url
 
 LONGEST = 60
 
@@ -162,6 +163,26 @@ def _step(tool: ToolCallItem, *, truncate: bool = True) -> str:
             return words.uses_on(value("tool"), value("server"))
         case "use_skill":
             return words.loads_skill(value("name") or value("query"))
+        case "browser_look":
+            return words.LOOKS_AT_PREVIEW
+        case "browser_console":
+            return words.CHECKS_CONSOLE
+        case "browser_network":
+            return words.CHECKS_NETWORK
+        case "browser_click":
+            return words.CLICKS_IN_PREVIEW
+        case "browser_type":
+            return words.TYPES_IN_PREVIEW
+        case "browser_screenshot":
+            return words.TAKES_SCREENSHOT
+        case "simulator_look":
+            return words.LOOKS_AT_SIMULATOR
+        case "simulator_tap":
+            return words.TAPS_SIMULATOR
+        case "simulator_type":
+            return words.TYPES_IN_SIMULATOR
+        case "simulator_screenshot":
+            return words.TAKES_SCREENSHOT
         case "helper":
             return words.has_helper(value("task"))
     return words.uses(value("tool") or plain(tool.name).replace("_", " "))
@@ -380,6 +401,7 @@ def stake_of(
     *,
     truncate: bool = True,
     tainted_by: Sequence[str] = (),
+    sign_in_active: bool = False,
 ) -> str:
     """What a yes would do, as far as that can be known. It looks at the files, so not in the main loop."""
     args = given(approval.arguments_json)
@@ -412,6 +434,45 @@ def stake_of(
             raw = words.wants_to_load_skill(
                 _clean_arg(args.get("name"), strict=True) or _clean_arg(args.get("query"), strict=True)
             )
+        case (
+            "browser_look"
+            | "browser_console"
+            | "browser_network"
+            | "browser_click"
+            | "browser_type"
+            | "browser_screenshot"
+        ):
+            raw_origin = args.get("origin") or args.get("url")
+            origin = origin_of_url(raw_origin) if isinstance(raw_origin, str) and raw_origin else None
+            target_info = args.get("target_info") if isinstance(args.get("target_info"), dict) else None
+            risky = detect_risky_action(approval.tool_name, args, target_info=target_info)
+            if risky is None and isinstance(args.get("risky_action"), str) and args["risky_action"].strip():
+                risky = args["risky_action"].strip().lower()
+            if risky is not None:
+                raw = words.wants_to_submit(risky, origin)
+            elif approval.tool_name in SIGN_IN_GATED_TOOL_NAMES and sign_in_active:
+                raw = words.signed_in_look(origin)
+            elif approval.tool_name == "browser_click":
+                raw = words.wants_to_submit("click", origin)
+            elif approval.tool_name == "browser_type":
+                raw = words.wants_to_submit("type", origin)
+            elif origin:
+                raw = words.wants_to_open_site(origin)
+            else:
+                raw = words.wants_to_use(approval.tool_name.replace("_", " "))
+        case "simulator_look" | "simulator_tap" | "simulator_type" | "simulator_screenshot":
+            target_info = args.get("target_info") if isinstance(args.get("target_info"), dict) else None
+            risky = detect_risky_action(approval.tool_name, args, target_info=target_info)
+            if risky is None and isinstance(args.get("risky_action"), str) and args["risky_action"].strip():
+                risky = args["risky_action"].strip().lower()
+            if risky is not None:
+                raw = words.wants_to_submit(risky)
+            elif approval.tool_name == "simulator_tap":
+                raw = words.wants_to_submit("tap in simulator")
+            elif approval.tool_name == "simulator_type":
+                raw = words.wants_to_submit("type in simulator")
+            else:
+                raw = words.wants_to_use(approval.tool_name.replace("_", " "))
         case _:
             raw = words.wants_to_use(str(args.get("tool") or approval.tool_name.replace("_", " ")))
     source = next((item.strip() for item in tainted_by if item and item.strip()), "")

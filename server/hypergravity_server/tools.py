@@ -1,4 +1,4 @@
-"""Workspace-sandboxed 18-tool suite, git inspection, and OpenAI function schemas."""
+"""Workspace-sandboxed 28-tool suite, git inspection, and OpenAI function schemas."""
 
 from __future__ import annotations
 
@@ -29,6 +29,16 @@ from .files.hiding import CannotPutBack, looks_like_env, looks_secret, names_onl
 from .files.spots import Refused, find
 from .guards import GuardSettings, reject_emptying_write
 from .lifecycle import CommandRegistry
+from .preview.browser_tools import (
+    BROWSER_TOOL_NAMES,
+    PREVIEW_INPUT_TOOL_NAMES,
+    PREVIEW_LOOK_TOOL_NAMES,
+    PREVIEW_TOOL_DEFINITIONS,
+    PREVIEW_TOOL_NAMES,
+    SIMULATOR_TOOL_NAMES,
+    preview_tool_summary,
+    validate_preview_tool_arguments,
+)
 
 MAX_OUTPUT_CHARS = 16384
 MAX_COMMAND_OUTPUT_BYTES = 64 * 1024
@@ -54,6 +64,10 @@ SKIP_DIRS = {
     ".DS_Store",
 }
 
+BROWSER_TOOLS = frozenset(BROWSER_TOOL_NAMES)
+SIMULATOR_TOOLS = frozenset(SIMULATOR_TOOL_NAMES)
+PREVIEW_TOOLS = frozenset(PREVIEW_TOOL_NAMES)
+
 READ_ONLY_TOOLS = frozenset(
     {
         "list_dir",
@@ -64,6 +78,7 @@ READ_ONLY_TOOLS = frozenset(
         "git_diff",
         "describe_tool",
         "use_skill",
+        *PREVIEW_LOOK_TOOL_NAMES,
     }
 )
 COORDINATION_TOOLS = frozenset({"update_plan", "update_focus", "ask_user", "ask_for_key"})
@@ -75,6 +90,7 @@ APPROVAL_REQUIRED_TOOLS = frozenset(
         "web_search",
         "web_fetch",
         "call_tool",
+        *PREVIEW_INPUT_TOOL_NAMES,
     }
 )
 WEB_TOOLS = frozenset({"web_search", "web_fetch"})
@@ -597,6 +613,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             },
         },
     },
+    *PREVIEW_TOOL_DEFINITIONS,
 ]
 
 
@@ -799,6 +816,9 @@ def validate_tool_arguments(tool_name: str, arguments: dict[str, Any]) -> dict[s
             "path": _optional_str(arguments, tool_name, "path"),
             "query": _optional_str(arguments, tool_name, "query"),
         }
+
+    if tool_name in PREVIEW_TOOLS:
+        return validate_preview_tool_arguments(tool_name, arguments)
 
     raise ValueError(f"Unknown tool: {tool_name}")
 
@@ -2375,6 +2395,8 @@ def build_tool_preview(
         return ToolPreview(
             summary=f"Call MCP tool: {validated['server']}/{validated['tool']}"
         )
+    if tool_name in PREVIEW_TOOLS:
+        return ToolPreview(summary=preview_tool_summary(tool_name, validated))
     return ToolPreview(summary=f"Run tool: {tool_name}")
 
 

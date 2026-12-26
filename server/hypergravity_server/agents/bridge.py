@@ -17,6 +17,21 @@ from typing import Any
 
 from ..files.hiding import _HAS_A_PASSWORD, _TOKEN_PREFIX_IN_TEXT, _is_worth_it
 from ..files.net import get_global_values
+from ..preview.browser_tools import (
+    BROWSER_CLICK_TOOL_NAME,
+    BROWSER_CONSOLE_TOOL_NAME,
+    BROWSER_LOOK_TOOL_NAME,
+    BROWSER_NETWORK_TOOL_NAME,
+    BROWSER_SCREENSHOT_TOOL_NAME,
+    BROWSER_TYPE_TOOL_NAME,
+    PREVIEW_TOOL_NAMES,
+    SIMULATOR_LOOK_TOOL_NAME,
+    SIMULATOR_SCREENSHOT_TOOL_NAME,
+    SIMULATOR_TAP_TOOL_NAME,
+    SIMULATOR_TYPE_TOOL_NAME,
+    bridge_preview_tool_definitions,
+    validate_preview_tool_arguments,
+)
 
 _PRIVATE_KEY_BLOCK = re.compile(
     r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----.*?"
@@ -63,6 +78,7 @@ PROXY_TOOL_NAMES = (
     DESCRIBE_TOOL_NAME,
     CALL_TOOL_NAME,
     USE_SKILL_TOOL_NAME,
+    *PREVIEW_TOOL_NAMES,
 )
 _LARGEST_BODY = 64 * 1024 * 1024
 _READ_TIMEOUT = 15.0
@@ -497,6 +513,7 @@ def _proxy_tool_definitions() -> list[dict[str, Any]]:
             },
             "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False},
         },
+        *bridge_preview_tool_definitions(),
     ]
 
 
@@ -520,6 +537,12 @@ def _valid_proxy_args(name: str, asked: dict[str, Any]) -> bool:
         )
     if name == USE_SKILL_TOOL_NAME:
         return all(_opt_str(asked, key) for key in ("name", "path", "query"))
+    if name in PREVIEW_TOOL_NAMES:
+        try:
+            validate_preview_tool_arguments(name, asked)
+        except ValueError:
+            return False
+        return True
     return False
 
 

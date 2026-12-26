@@ -33,6 +33,19 @@ from .git_run import GitProblem
 from .git_work import _main_branch, current_branch, project_of, takes_pull_requests, tip_of
 from .hyg.words import given
 from .models import ApprovalRequest, Asked, LastRun, LeftOut, SessionSummary, ToolCallItem, Work, WorkAsks, WorkLanding
+from .preview.browser_tools import (
+    BROWSER_TOOL_NAMES,
+    PREVIEW_INPUT_TOOL_NAMES,
+    PREVIEW_TOOL_NAMES,
+    SIGN_IN_GATED_TOOL_NAMES,
+    browser_commands,
+    detect_risky_action,
+    external_taint_source,
+    is_project_origin,
+    origin_of_url,
+)
+from .preview.sign_in import SignInStore
+from .preview.store import add_allowed_origin, normalize_origin
 from .projects import AllowedTool, ChosenCheck, Project, Projects
 from .work import (
     GOES_TO_ITS_END,
@@ -72,8 +85,9 @@ logger = logging.getLogger(__name__)
 
 # Steps that change nothing. Everything else that is not a named change of a file may change any file.
 _ONLY_LOOKS = {
-    "ask_for_key", "ask_user", "describe_tool", "find_files", "git_diff", "git_status", "list_dir", "read_file",
-    "search_files", "update_focus", "update_plan", "use_skill", "web_fetch", "web_search",
+    "ask_for_key", "ask_user", "browser_console", "browser_look", "browser_network", "browser_screenshot",
+    "describe_tool", "find_files", "git_diff", "git_status", "list_dir", "read_file", "search_files",
+    "simulator_look", "simulator_screenshot", "update_focus", "update_plan", "use_skill", "web_fetch", "web_search",
 }  # fmt: skip
 _CHANGES = {"edit_file", "write_file"}
 _WEB_TOOLS = frozenset({"web_fetch", "web_search"})
@@ -110,9 +124,12 @@ class Live:
     steps: dict[str, tuple[ToolCallItem, float]] = field(default_factory=dict)
     # Open questions with their line, the oldest first.
     asking: dict[str, tuple[WorkAsks, str, bool]] = field(default_factory=dict)
+    # Preview approval flags keyed by approval ID: (may_allow_site, allow_once, origin).
+    asking_preview: dict[str, tuple[bool, bool, str | None]] = field(default_factory=dict)
     # Bundle key (raw command HMAC digest, sandbox_policy) for open approvals, keyed by approval ID.
     asking_commands: dict[str, tuple[str, str]] = field(default_factory=dict)
     project: str | None = None
+    project_ports: list[int] = field(default_factory=list)
     sandbox_policy: str | None = None
     # Files it changed since the last message that began a run, and those that it changed for the first
     # time since the last look at the folder.
@@ -180,6 +197,10 @@ class WorkKeeper:
         # Per-process key for raw command matching so scrubbed secrets never collide in memory.
         self._hmac_key = secrets.token_bytes(32)
         self._approval_digests: dict[str, tuple[str, str]] = {}
+        # Server-supplied preview approval hints keyed by approval ID: (summary, may_allow_site, allow_once, origin, already_tainted).
+        self._preview_hints: dict[str, tuple[str, bool, bool, str | None, bool]] = {}
+        self.sign_ins = SignInStore(self._db)
+        self.browser_commands = browser_commands
         from .work_agreed import WorkAgreed
 
         self.agreed = WorkAgreed(agent, projects, self)
@@ -207,7 +228,7 @@ class WorkKeeper:
         register.__hg_base__ = base_register  # type: ignore[attr-defined]
         agent.approvals.register = register  # type: ignore[method-assign]
 
-        # Enforce read-only web and tainted approve_always rules on direct approval endpoints too.
+        # Enforce read-only web, preview allow_site, and tainted approve_always rules on direct approval endpoints too.
         from .agent import ResolveOutcome
 
         base_resolve = getattr(agent.resolve_approval, "__hg_base__", agent.resolve_approval)
@@ -223,6 +244,12 @@ class WorkKeeper:
                     approval_id, decision, expected_session_id=expected_session_id
                 ):
                     return ResolveOutcome("invalid", problem)
+                if decision == "allow_site":
+                    return await agent.keeper._resolve_allow_site(
+                        base_resolve,
+                        approval_id,
+                        expected_session_id=expected_session_id,
+                    )
             return await base_resolve(
                 approval_id, decision, expected_session_id=expected_session_id
             )
@@ -253,6 +280,11 @@ class WorkKeeper:
         asks, line, may_always = next(
             (entry for entry in live.asking.values() if self._is_open(entry[0])), (None, "", False)
         )
+        may_allow_site, allow_once, _ = (
+            live.asking_preview.get(asks.id, (False, False, None))
+            if asks is not None and asks.kind == "approval"
+            else (False, False, None)
+        )
         same_count = (
             len(self._same_command_sessions(session.id, project_path, key))
             if asks is not None and asks.kind == "approval" and (key := live.asking_commands.get(asks.id))
@@ -264,6 +296,8 @@ class WorkKeeper:
             step=next((step for step, _ in reversed(live.steps.values())), None),
             asks=asks, asks_line=line,
             may_always=may_always and session.agent_mode not in ("ask", "plan") and not (record is not None and record.tainted_by) and not self.is_rule_session(session.id),
+            may_allow_site=may_allow_site and session.agent_mode not in ("ask", "plan") and not (record is not None and record.tainted_by) and not self.is_rule_session(session.id),
+            allow_once=allow_once,
             same_count=same_count,
             checks=project.checks, checking=live.checking, checks_were_stopped=live.checks_were_stopped,
             rounds=project.rounds,
@@ -422,10 +456,196 @@ class WorkKeeper:
         """Drops a resolved approval and refreshes matching siblings in the same project."""
         live = self.live(session_id)
         live.asking.pop(approval_id, None)
+        live.asking_preview.pop(approval_id, None)
+        self._preview_hints.pop(approval_id, None)
         self._approval_digests.pop(approval_id, None)
         if key := live.asking_commands.pop(approval_id, None):
             self._tell_same_command(session_id, self._project_of_id(session_id), key)
         self.tell(session_id)
+
+    def note_preview_approval(
+        self,
+        approval_id: str,
+        *,
+        summary: str,
+        may_allow_site: bool,
+        allow_once: bool,
+        origin: str | None,
+        already_tainted: bool = False,
+    ) -> None:
+        """Record server-computed preview approval flags before broadcasting `approval_required`."""
+        self._preview_hints[approval_id] = (
+            summary,
+            bool(may_allow_site),
+            bool(allow_once),
+            normalize_origin(origin) if origin else None,
+            bool(already_tainted),
+        )
+
+    def allowed_origins(self, session_id: str) -> list[str]:
+        """Exact external origins allowed for this session."""
+        record = self._records.get(session_id)
+        return list(record.allowed_origins) if record is not None else []
+
+    async def allow_origin(self, session_id: str, raw_origin: str) -> list[str]:
+        """Persist one validated exact origin on this session unless tainted, paused, or a rule run."""
+        origin = normalize_origin(raw_origin)
+        if origin is None:
+            raise ValueError(f"Invalid origin: {raw_origin!r}")
+        if (
+            session_id in self._paused
+            or self.is_tainted(session_id)
+            or await self.is_rule_session_async(session_id)
+        ):
+            return self.allowed_origins(session_id)
+        record = self._records.get(session_id)
+        if record is None:
+            session = await self._db.get_session(session_id)
+            if (
+                session is None
+                or session_id in self._paused
+                or self.is_tainted(session_id)
+                or self.is_rule_session(session_id)
+            ):
+                return []
+            await self.created(session)
+            record = self._records.get(session_id)
+            if record is None:
+                return []
+        updated = add_allowed_origin(record.allowed_origins, origin)
+        if updated != record.allowed_origins:
+            record.allowed_origins = updated
+            await self.save(session_id)
+            self.tell(session_id)
+        return list(record.allowed_origins)
+
+    async def project_ports(self, session: SessionSummary) -> list[int]:
+        """Running loopback ports owned by `session` or its unowned project."""
+        from .preview.proxy import project_ports as scan_project_ports
+
+        project = self.project_of(session)
+        ports = await scan_project_ports(self.projects, project, session_id=session.id)
+        self.live(session.id).project_ports = list(ports)
+        return ports
+
+    async def _is_sign_in_active(self, session: SessionSummary) -> bool:
+        try:
+            return await self.sign_ins.has_active(self.project_of(session))
+        except Exception:
+            # Fail closed so unreadable persisted sign-in state still gates look/screenshot.
+            return True
+
+    def _approval_origin(self, record: dict[str, Any]) -> str | None:
+        approval_id = str(record.get("id") or "")
+        hint = self._preview_hints.get(approval_id)
+        if hint is not None and hint[3] is not None:
+            return hint[3]
+        args = given(str(record.get("arguments_json") or "{}"))
+        raw = args.get("origin") or args.get("url")
+        return origin_of_url(raw) if isinstance(raw, str) and raw.strip() else None
+
+    def _approval_is_risky(self, record: dict[str, Any]) -> bool:
+        tool_name = str(record.get("tool_name") or "")
+        args = given(str(record.get("arguments_json") or "{}"))
+        if isinstance(args.get("risky_action"), str) and args["risky_action"].strip():
+            return True
+        target_info = args.get("target_info") if isinstance(args.get("target_info"), dict) else None
+        return detect_risky_action(tool_name, args, target_info=target_info) is not None
+
+    async def is_preview_approval_blocked_in_readonly(
+        self, session: SessionSummary, record: dict[str, Any]
+    ) -> bool:
+        """True when Ask or Plan blocks approving this preview tool call."""
+        tool_name = str(record.get("tool_name") or "")
+        if tool_name in PREVIEW_INPUT_TOOL_NAMES:
+            return True
+        if tool_name == "browser_look":
+            origin = self._approval_origin(record)
+            if origin is None:
+                return True
+            ports = await self.project_ports(session)
+            return not is_project_origin(origin, ports)
+        return False
+
+    async def allow_site_origin(self, approval_id: str, session_id: str) -> str | None:
+        """Validated exact origin eligible for `allow_site`, or None if disallowed."""
+        record = await self._db.get_approval(approval_id)
+        if record is None or str(record["session_id"]) != session_id:
+            return None
+        tool_name = str(record["tool_name"])
+        if (
+            tool_name not in BROWSER_TOOL_NAMES
+            or self.is_tainted(session_id)
+            or await self.is_rule_session_async(session_id)
+        ):
+            return None
+        session = await self._db.get_session(session_id)
+        if session is None or session.agent_mode in ("ask", "plan"):
+            return None
+        hint = self._preview_hints.get(approval_id)
+        if hint is not None and not hint[1]:
+            return None
+        if self._approval_is_risky(record):
+            return None
+        if tool_name in SIGN_IN_GATED_TOOL_NAMES and await self._is_sign_in_active(session):
+            return None
+        origin = self._approval_origin(record)
+        if origin is None:
+            return None
+        if is_project_origin(origin, await self.project_ports(session)):
+            return None
+        return normalize_origin(origin)
+
+    async def can_allow_site(self, session_id: str, approval_id: str) -> bool:
+        return (await self.allow_site_origin(approval_id, session_id)) is not None
+
+    async def _resolve_allow_site(
+        self,
+        base_resolve: Any,
+        approval_id: str,
+        *,
+        expected_session_id: str | None = None,
+    ) -> ResolveOutcome:
+        from .agent import ResolveOutcome
+
+        record = await self._db.get_approval(approval_id)
+        if record is None:
+            return ResolveOutcome("not_found", f"Approval not found: {approval_id}.")
+        session_id = str(record["session_id"])
+        if expected_session_id is not None and session_id != expected_session_id:
+            return ResolveOutcome("conflict", "Approval doesn’t belong to this session.")
+        origin = await self.allow_site_origin(approval_id, session_id)
+        if (
+            origin is None
+            or self.is_tainted(session_id)
+            or await self.is_rule_session_async(session_id)
+        ):
+            return ResolveOutcome("invalid", words.NOT_OFFERED)
+        # Resolve through base_resolve as single-action approve until agent.py accepts allow_site directly.
+        outcome: ResolveOutcome = await base_resolve(
+            approval_id, "approve", expected_session_id=expected_session_id
+        )
+        if outcome.ok:
+            tool_name = str(record["tool_name"])
+            is_rule = await self.is_rule_session_async(session_id)
+            session = await self._db.get_session(session_id)
+            sign_in_active = (
+                await self._is_sign_in_active(session)
+                if session is not None and tool_name in SIGN_IN_GATED_TOOL_NAMES
+                else False
+            )
+            if session is not None and tool_name in SIGN_IN_GATED_TOOL_NAMES:
+                # Re-read mode after the async sign-in lookup so a switch to Ask or Plan cannot persist.
+                session = await self._db.get_session(session_id)
+            if (
+                session is not None
+                and session.agent_mode not in ("ask", "plan")
+                and not self.is_tainted(session_id)
+                and not is_rule
+                and not sign_in_active
+            ):
+                await self.allow_origin(session_id, origin)
+        return outcome
 
     def _project_of_id(self, session_id: str) -> str | None:
         record = self._records.get(session_id)
@@ -618,11 +838,15 @@ class WorkKeeper:
         for aid, (asks, _, _) in list(asking.items()):
             if asks.kind == "approval":
                 asking.pop(aid, None)
+                live.asking_preview.pop(aid, None)
+                self._preview_hints.pop(aid, None)
                 self._approval_digests.pop(aid, None)
                 if key := live.asking_commands.pop(aid, None):
                     keys_to_tell.add(key)
                 asking_ids.append(aid)
         for aid in fut_ids:
+            live.asking_preview.pop(aid, None)
+            self._preview_hints.pop(aid, None)
             self._approval_digests.pop(aid, None)
             if key := live.asking_commands.pop(aid, None):
                 keys_to_tell.add(key)
@@ -659,6 +883,15 @@ class WorkKeeper:
         self.tell(session_id)
 
     def _taint_source_for_tool(self, session_id: str, tool: ToolCallItem) -> str | None:
+        if tool.name in BROWSER_TOOL_NAMES:
+            args = given(tool.arguments_json)
+            raw_url = args.get("origin") or args.get("url")
+            if not isinstance(raw_url, str) or not raw_url.strip():
+                return None
+            source = external_taint_source(raw_url, self.live(session_id).project_ports)
+            if source is None:
+                return None
+            return clean_taint_source(self._scrub_text(session_id, source)) or None
         if tool.name not in _TAINTS_SESSION:
             return None
         args = given(tool.arguments_json)
@@ -670,6 +903,42 @@ class WorkKeeper:
             server = args.get("server")
             raw_source = server if isinstance(server, str) and server.strip() else "external tool"
         return clean_taint_source(self._scrub_text(session_id, raw_source)) or None
+
+    def _note_browser_taint(self, session_id: str, tool: ToolCallItem) -> None:
+        if session_id in self._paused:
+            return
+        args = given(tool.arguments_json)
+        raw_url = args.get("origin") or args.get("url")
+        if not isinstance(raw_url, str) or not raw_url.strip():
+            return
+        norm_origin = origin_of_url(raw_url)
+        if norm_origin is None:
+            return
+        parsed = urlparse(norm_origin)
+        if parsed.scheme == "http" and (parsed.hostname or "").lower() in ("127.0.0.1", "localhost"):
+            task = self.in_background(self._record_browser_taint(session_id, raw_url))
+            live = self.live(session_id)
+            live.record_taint_tasks.add(task)
+            task.add_done_callback(live.record_taint_tasks.discard)
+            return
+        if source := external_taint_source(raw_url, ()):
+            clean = clean_taint_source(self._scrub_text(session_id, source))
+            if clean:
+                self._record_taint(session_id, clean)
+
+    async def _record_browser_taint(self, session_id: str, raw_url: str) -> None:
+        if session_id in self._paused:
+            return
+        session = await self._db.get_session(session_id)
+        if session is None or session_id in self._paused:
+            return
+        ports = await self.project_ports(session)
+        if session_id in self._paused:
+            return
+        source = external_taint_source(raw_url, ports)
+        if source is None:
+            return
+        await self.taint(session_id, source)
 
     def _record_taint(self, session_id: str, source: str) -> None:
         if session_id in self._paused:
@@ -729,13 +998,13 @@ class WorkKeeper:
             return True
 
     async def reset_care(self, session_id: str) -> None:
-        """Clears outside-read taint for this session and broadcasts the updated work."""
+        """Clears outside-read taint and allowed origins for this session and broadcasts the updated work."""
         if session_id in self._paused:
             return
         live = self._lives.get(session_id)
         if live is None:
             record = self._records.get(session_id)
-            if record is None or not record.tainted_by:
+            if record is None or (not record.tainted_by and not record.allowed_origins):
                 return
             live = self.live(session_id)
         # Drain queued record-creation taints before acquiring taint_lock so they cannot deadlock.
@@ -745,9 +1014,10 @@ class WorkKeeper:
                 return
             await self._wait_taint_tasks(session_id)
             record = self._records.get(session_id)
-            if record is None or not record.tainted_by:
+            if record is None or (not record.tainted_by and not record.allowed_origins):
                 return
             record.tainted_by = []
+            record.allowed_origins = []
             await self.save(session_id)
             self.tell(session_id)
 
@@ -779,8 +1049,8 @@ class WorkKeeper:
         *,
         expected_session_id: str | None = None,
     ) -> str | None:
-        """Refuses direct approvals for web calls in Ask/Plan or Always here while tainted, read-only, or in a rule run."""
-        if decision not in ("approve", "approve_session", "approve_always"):
+        """Refuses disallowed web, preview, allow_site, tainted, read-only, and rule-run approvals."""
+        if decision not in ("approve", "approve_session", "approve_always", "allow_site"):
             return None
         record = await self._db.get_approval(approval_id)
         if record is None:
@@ -791,12 +1061,33 @@ class WorkKeeper:
         session = await self._db.get_session(session_id)
         if session is None:
             return None
-        if decision in ("approve_session", "approve_always") and await self.is_rule_session_async(session_id):
+        if decision in ("approve_session", "approve_always", "allow_site") and await self.is_rule_session_async(session_id):
             return words.NOT_OFFERED
-        if session.agent_mode in ("ask", "plan") and record["tool_name"] in _WEB_TOOLS:
-            return words.WEB_READ_ONLY
+        if decision == "allow_site":
+            if session.agent_mode in ("ask", "plan") and record["tool_name"] in PREVIEW_TOOL_NAMES:
+                return (
+                    words.EXTERNAL_PREVIEW_READ_ONLY
+                    if record["tool_name"] == "browser_look"
+                    else words.PREVIEW_READ_ONLY
+                )
+            if not await self.can_allow_site(session_id, approval_id):
+                return words.NOT_OFFERED
+            return None
+        if session.agent_mode in ("ask", "plan"):
+            if record["tool_name"] in _WEB_TOOLS:
+                return words.WEB_READ_ONLY
+            if record["tool_name"] in PREVIEW_TOOL_NAMES and await self.is_preview_approval_blocked_in_readonly(
+                session, record
+            ):
+                return (
+                    words.EXTERNAL_PREVIEW_READ_ONLY
+                    if record["tool_name"] == "browser_look"
+                    else words.PREVIEW_READ_ONLY
+                )
         if decision == "approve_always" and (
-            self.is_tainted(session_id) or session.agent_mode in ("ask", "plan")
+            self.is_tainted(session_id)
+            or session.agent_mode in ("ask", "plan")
+            or record["tool_name"] in PREVIEW_TOOL_NAMES
         ):
             return words.NOT_OFFERED
         return None
@@ -1042,6 +1333,7 @@ class WorkKeeper:
         await self.external_mcp.start()
 
     async def close(self) -> None:
+        self.browser_commands.close()
         await self.external_mcp.close()
         for task in list(self._work):
             task.cancel()
@@ -1077,6 +1369,7 @@ class WorkKeeper:
             self.files.forget(record.folder)
         self.live(session_id).folder = record.folder = original
         record.is_copy, record.root, record.touched, record.in_trash = False, record.project, [], in_trash
+        record.allowed_origins = []
         if record.facts is not None:
             record.facts = record.facts.model_copy(update={"is_own_folder": False})
         await self.save(session_id)
@@ -1086,6 +1379,7 @@ class WorkKeeper:
     def pause(self, session_id: str) -> None:
         """Stops watching and emitting for a soft-deleted session while keeping its WorkRecord."""
         self._paused.add(session_id)
+        self.browser_commands.cancel_session(session_id)
         if (live := self._lives.get(session_id)) is not None:
             if live.later is not None:
                 live.later.cancel()
@@ -1118,6 +1412,7 @@ class WorkKeeper:
         self._paused.discard(session_id)
         self._rule_sessions.discard(session_id)
         self._later_sessions.discard(session_id)
+        self.browser_commands.detach(session_id)
         self.lander.drop(session_id)
         self.checker.drop(session_id)
         record = self._records.pop(session_id, None)
@@ -1125,6 +1420,8 @@ class WorkKeeper:
         for aid in [aid for aid, (owner, _) in self._approval_digests.items() if owner == session_id]:
             self._approval_digests.pop(aid, None)
         if live is not None:
+            for aid in (*live.asking.keys(), *live.asking_preview.keys()):
+                self._preview_hints.pop(aid, None)
             if live.later is not None:
                 live.later.cancel()
             for key in set(live.asking_commands.values()):
@@ -1307,6 +1604,8 @@ class WorkKeeper:
                 removed_id = event.get("approval_id") or event.get("question_id") or ""
                 live = self.live(session_id)
                 live.asking.pop(removed_id, None)
+                live.asking_preview.pop(removed_id, None)
+                self._preview_hints.pop(removed_id, None)
                 self._approval_digests.pop(removed_id, None)
                 if key := live.asking_commands.pop(removed_id, None):
                     self._tell_same_command(session_id, self._project_of_id(session_id), key)
@@ -1362,18 +1661,28 @@ class WorkKeeper:
 
     async def _note_approval(self, session_id: str, approval: ApprovalRequest) -> None:
         session: SessionSummary | None = None
-        if approval.tool_name in _WEB_TOOLS:
+        is_preview = approval.tool_name in PREVIEW_TOOL_NAMES
+        if approval.tool_name in _WEB_TOOLS or is_preview:
             session = await self._db.get_session(session_id)
             if session is not None and session.agent_mode in ("ask", "plan"):
-                outcome = await self._agent.resolve_approval(
-                    approval.id, "reject", expected_session_id=session_id
+                blocked = approval.tool_name in _WEB_TOOLS or await self.is_preview_approval_blocked_in_readonly(
+                    session, approval.model_dump()
                 )
-                if outcome.ok:
-                    await self._agent.broadcaster.broadcast(
-                        session_id,
-                        {"type": "approval_cancelled", "approval_id": approval.id},
+                if blocked:
+                    outcome = await self._agent.resolve_approval(
+                        approval.id, "reject", expected_session_id=session_id
                     )
-                return
+                    if outcome.ok:
+                        await self._agent.broadcaster.broadcast(
+                            session_id,
+                            {"type": "approval_cancelled", "approval_id": approval.id},
+                        )
+                    return
+        sign_in_active = (
+            await self._is_sign_in_active(session)
+            if is_preview and session is not None and approval.tool_name in SIGN_IN_GATED_TOOL_NAMES
+            else False
+        )
         folder = await self._ensure_nets(session_id)
         if session_id in self._paused:
             return
@@ -1384,6 +1693,9 @@ class WorkKeeper:
         is_rule = await self.is_rule_session_async(session_id)
         if session_id in self._paused or not self._is_open(asks):
             return
+        hint = self._preview_hints.get(approval.id) if is_preview else None
+        approval_dict = approval.model_dump() if is_preview else None
+        preview_origin = self._approval_origin(approval_dict) if approval_dict is not None else None
         line = ""
         has_line = False
         line_tainted: list[str] = []
@@ -1399,9 +1711,23 @@ class WorkKeeper:
                 continue
             if not has_line or tainted != line_tainted:
                 line_tainted = list(tainted)
-                line = await asyncio.to_thread(
-                    stake_of, approval, folder, truncate=False, tainted_by=line_tainted
-                )
+                if is_preview and approval.tool_name in SIGN_IN_GATED_TOOL_NAMES and sign_in_active:
+                    line = words.signed_in_look(preview_origin)
+                    if line_tainted:
+                        line = words.after_reading(line_tainted[0], line)
+                elif hint is not None:
+                    line = hint[0]
+                    if line_tainted and not hint[4]:
+                        line = words.after_reading(line_tainted[0], line)
+                else:
+                    line = await asyncio.to_thread(
+                        stake_of,
+                        approval,
+                        folder,
+                        truncate=False,
+                        tainted_by=line_tainted,
+                        sign_in_active=sign_in_active,
+                    )
                 has_line = True
                 if session_id in self._paused or not self._is_open(asks):
                     return
@@ -1409,15 +1735,73 @@ class WorkKeeper:
             break
         # Update asking and asking_commands together without yielding once tainted, rule, line, and session match.
         line = line_of(self._scrub_text(session_id, line))
+        may_allow_site = False
+        allow_once = False
+        if is_preview:
+            assert approval_dict is not None
+            is_risky = self._approval_is_risky(approval_dict)
+            is_local = False
+            if preview_origin is not None and session is not None and not is_risky:
+                if hint is not None:
+                    is_local = False if hint[1] else is_project_origin(preview_origin, self.live(session_id).project_ports)
+                else:
+                    is_local = is_project_origin(preview_origin, await self.project_ports(session))
+                    if session_id in self._paused or not self._is_open(asks):
+                        return
+                    tainted = self.tainted_by(session_id)
+                    if tainted != line_tainted:
+                        line_tainted = list(tainted)
+                        rebuilt = await asyncio.to_thread(
+                            stake_of,
+                            approval,
+                            folder,
+                            truncate=False,
+                            tainted_by=line_tainted,
+                            sign_in_active=sign_in_active,
+                        )
+                        if session_id in self._paused or not self._is_open(asks):
+                            return
+                        line = line_of(self._scrub_text(session_id, rebuilt))
+            if is_risky or (approval.tool_name in SIGN_IN_GATED_TOOL_NAMES and sign_in_active):
+                allow_once = True
+                may_allow_site = False
+            elif hint is not None:
+                allow_once = hint[2] or bool(tainted)
+                may_allow_site = (
+                    hint[1]
+                    and not tainted
+                    and not is_rule
+                    and not allow_once
+                    and preview_origin is not None
+                    and not is_local
+                    and session is not None
+                    and session.agent_mode not in ("ask", "plan")
+                )
+            elif tainted:
+                allow_once = True
+                may_allow_site = False
+            elif (
+                approval.tool_name in BROWSER_TOOL_NAMES
+                and preview_origin is not None
+                and not is_local
+                and not is_rule
+                and session is not None
+                and session.agent_mode not in ("ask", "plan")
+            ):
+                may_allow_site = True
         asks = WorkAsks(
             kind="approval",
             id=approval.id,
-            at_stake=bool(tainted) or is_rule or is_at_stake(approval, folder),
+            at_stake=bool(tainted) or is_rule or allow_once or (False if may_allow_site else is_at_stake(approval, folder)),
             fits_banner=fits_banner(approval, line),
         )
         live = self.live(session_id)
         record = self._records.get(session_id)
         live.asking[asks.id] = (asks, line, self._may_always(session_id, approval))
+        if is_preview:
+            live.asking_preview[asks.id] = (may_allow_site, allow_once, preview_origin)
+        else:
+            live.asking_preview.pop(asks.id, None)
         digest = (
             self.bundle_digest(approval.id, session_id, approval.command)
             if not tainted and bundleable and not is_rule and can_bundle_approval(approval.tool_name, approval.command, approval.sandboxed)
@@ -1451,6 +1835,8 @@ class WorkKeeper:
         for id, (asks, _, _) in list(live.asking.items()):
             if not self._is_open(asks):
                 del live.asking[id]
+                live.asking_preview.pop(id, None)
+                self._preview_hints.pop(id, None)
                 self._approval_digests.pop(id, None)
                 if key := live.asking_commands.pop(id, None):
                     self._tell_same_command(session_id, self._project_of_id(session_id), key)
@@ -1470,11 +1856,15 @@ class WorkKeeper:
         self._drop_closed_asking(session_id)
         ran = live.steps.pop(tool.id, None)
         # Pre-execution validation errors emit status="error" without a prior running step, so ran is None.
-        # Tainting on ran is not None avoids trusting remote error text that mimics local prefixes.
-        if (tool.status == "completed" or (tool.status == "error" and ran is not None)) and (
-            source := self._taint_source_for_tool(session_id, tool)
-        ):
-            self._record_taint(session_id, source)
+        # Failed preview RPCs never returned a page; PreviewToolRunner records taint once a response arrives.
+        should_taint = tool.status == "completed" or (
+            tool.status == "error" and ran is not None and tool.name not in PREVIEW_TOOL_NAMES
+        )
+        if should_taint:
+            if tool.name in BROWSER_TOOL_NAMES:
+                self._note_browser_taint(session_id, tool)
+            elif source := self._taint_source_for_tool(session_id, tool):
+                self._record_taint(session_id, source)
         if ran is None or tool.status in ("pending_approval", "waiting_answer") or tool.name in _ONLY_LOOKS:
             return
         if tool.name in _CHANGES:
@@ -1552,10 +1942,13 @@ class WorkKeeper:
                 live.commands.add(task)
                 task.add_done_callback(live.commands.discard)
         live.steps.clear()
+        self.browser_commands.cancel_session(session_id)
         keys = set(live.asking_commands.values())
-        for aid in (*live.asking.keys(), *live.asking_commands.keys()):
+        for aid in (*live.asking.keys(), *live.asking_commands.keys(), *live.asking_preview.keys()):
             self._approval_digests.pop(aid, None)
+            self._preview_hints.pop(aid, None)
         live.asking.clear()
+        live.asking_preview.clear()
         live.asking_commands.clear()
         project = self._project_of_id(session_id)
         for key in keys:
