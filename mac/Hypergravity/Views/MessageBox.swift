@@ -121,7 +121,11 @@ struct MessageBox<Choices: View, Actions: View>: View {
                     footerActions
                 }
                 VStack(alignment: .leading, spacing: 10) {
-                    choices
+                    // Who works, how and where stay on one line of their own.
+                    HStack(spacing: 14) {
+                        choices
+                        Spacer(minLength: 0)
+                    }
                     HStack(spacing: 10) {
                         Spacer(minLength: 0)
                         footerActions
