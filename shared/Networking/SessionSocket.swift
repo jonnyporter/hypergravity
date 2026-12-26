@@ -638,7 +638,7 @@ final class SessionSocket: ObservableObject {
         }
     }
 
-    private func mergeMessage(server: ChatMessage, local: ChatMessage) -> ChatMessage {
+    func mergeMessage(server: ChatMessage, local: ChatMessage) -> ChatMessage {
         var result = server
 
         if local.content.count > result.content.count {
@@ -1218,10 +1218,34 @@ final class SessionSocket: ObservableObject {
 
     // MARK: - Outgoing Actions
 
-    @discardableResult
-    func sendMessage(content: String, images: [String]) async -> Bool {
+    nonisolated static func outgoingSendMessageEvent(
+        content: String,
+        images: [String],
+        attachments: [MessageAttachment] = []
+    ) -> ClientEvent? {
         let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty || !images.isEmpty else { return false }
+        let capped = MessageAttachment.capped(attachments)
+        guard !trimmed.isEmpty || !images.isEmpty || !capped.isEmpty else { return nil }
+        return .sendMessage(content: trimmed, images: images, attachments: capped)
+    }
+
+    nonisolated static func outgoingSteerEvent(
+        content: String,
+        mode: SteerMode,
+        images: [String] = [],
+        attachments: [MessageAttachment] = []
+    ) -> ClientEvent? {
+        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        let capped = MessageAttachment.capped(attachments)
+        guard !trimmed.isEmpty || !images.isEmpty || !capped.isEmpty else { return nil }
+        return .steer(content: trimmed, mode: mode, images: images, attachments: capped)
+    }
+
+    @discardableResult
+    func sendMessage(content: String, images: [String], attachments: [MessageAttachment] = []) async -> Bool {
+        guard let event = Self.outgoingSendMessageEvent(content: content, images: images, attachments: attachments) else {
+            return false
+        }
 
         if !connectionState.isConnected {
             await ensureConnected()
@@ -1234,7 +1258,7 @@ final class SessionSocket: ObservableObject {
         }
 
         do {
-            try await sendEvent(.sendMessage(content: trimmed, images: images))
+            try await sendEvent(event)
             if activityStartedAt == nil {
                 activityStartedAt = Date()
             }
@@ -1248,9 +1272,10 @@ final class SessionSocket: ObservableObject {
     }
 
     @discardableResult
-    func sendSteer(content: String, mode: SteerMode, images: [String] = []) async -> Bool {
-        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty || !images.isEmpty else { return false }
+    func sendSteer(content: String, mode: SteerMode, images: [String] = [], attachments: [MessageAttachment] = []) async -> Bool {
+        guard let event = Self.outgoingSteerEvent(content: content, mode: mode, images: images, attachments: attachments) else {
+            return false
+        }
 
         if !connectionState.isConnected {
             await ensureConnected()
@@ -1263,7 +1288,7 @@ final class SessionSocket: ObservableObject {
         }
 
         do {
-            try await sendEvent(.steer(content: trimmed, mode: mode, images: images))
+            try await sendEvent(event)
             lastError = nil
             return true
         } catch {
@@ -1536,7 +1561,7 @@ final class SessionSocket: ObservableObject {
 
     // MARK: - Event Handling
 
-    private func handleIncomingData(_ data: Data) {
+    func handleIncomingData(_ data: Data) {
         lastEventReceivedAt = Date()
         guard let event = try? decoder.decode(ServerEvent.self, from: data) else {
             return

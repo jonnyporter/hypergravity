@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 
 // MARK: - Data
@@ -261,6 +262,18 @@ enum StepWords {
         return leaf
     }
 
+    private static func boolArg(_ arguments: [String: Any], _ key: String) -> Bool {
+        guard let number = arguments[key] as? NSNumber else { return false }
+        return CFGetTypeID(number) == CFBooleanGetTypeID() && number.boolValue
+    }
+
+    private static func intArg(_ arguments: [String: Any], _ key: String) -> Int? {
+        guard let number = arguments[key] as? NSNumber,
+              CFGetTypeID(number) != CFBooleanGetTypeID(),
+              !CFNumberIsFloatType(number) else { return nil }
+        return number.intValue
+    }
+
     private static func doing(_ tool: ToolCallItem) -> Doing {
         let arguments = tool.parsedArguments
         func value(_ key: String) -> String? {
@@ -278,6 +291,28 @@ enum StepWords {
                 : Doing(now: "Changing", past: "Changed", plain: "change", name: file, any: "a file")
         case "read_file":
             return Doing(now: "Reading", past: "Read", plain: "read", name: file, any: "a file")
+        case "read_document":
+            if boolArg(arguments, "ocr") {
+                if let pageStart = intArg(arguments, "page_start"), pageStart > 0 {
+                    let span: String
+                    if let pageEnd = intArg(arguments, "page_end"), pageEnd > pageStart {
+                        span = "pages \(CountWords.number(pageStart)) to \(CountWords.number(pageEnd))"
+                    } else {
+                        span = "page \(CountWords.number(pageStart))"
+                    }
+                    return Doing(
+                        now: "Running OCR on \(span) of",
+                        past: "Ran OCR on \(span) of",
+                        plain: "run OCR on \(span) of",
+                        name: file,
+                        any: "a document"
+                    )
+                }
+                return Doing(now: "Running OCR on", past: "Ran OCR on", plain: "run OCR on", name: file, any: "a document")
+            }
+            return Doing(now: "Reading", past: "Read", plain: "read", name: file, any: "a document")
+        case "write_document":
+            return Doing(now: "Writing", past: "Wrote", plain: "write", name: file, any: "a document")
         case "list_dir":
             let folder = value("path").flatMap { $0 == "." ? nil : PathWords.name($0) }
             return Doing(now: "Looking", past: "Looked", plain: "look", link: "in", name: folder, any: "in the folder")
@@ -411,7 +446,7 @@ enum StepWords {
         let done = tools.filter { Ending($0) == nil }
         var parts: [String] = []
         func count(_ names: String...) -> Int { done.filter { names.contains($0.name) }.count }
-        let read = Set(done.filter { $0.name == "read_file" }.map { $0.parsedArguments["path"] as? String ?? $0.id }).count
+        let read = Set(done.filter { $0.name == "read_file" || $0.name == "read_document" }.map { $0.parsedArguments["path"] as? String ?? $0.id }).count
         if read > 0 { parts.append("read \(CountWords.files(read))") }
         let folders = count("list_dir")
         if folders > 0 { parts.append("looked in \(CountWords.number(folders, "folder", "folders"))") }
@@ -450,7 +485,8 @@ enum StepWords {
 
     /// The file that a step is about, and the first line that it changed or read.
     static func spot(_ step: TranscriptStep) -> FileSpot? {
-        guard step.tools.count == 1, let tool = step.tools.first, ["edit_file", "write_file", "read_file", "git_diff"].contains(tool.name),
+        guard step.tools.count == 1, let tool = step.tools.first,
+              ["edit_file", "write_file", "read_file", "read_document", "write_document", "git_diff"].contains(tool.name),
               let path = tool.parsedArguments["path"] as? String, !path.isEmpty else { return nil }
         let line = tool.diffPreview.map(FileDiff.cached)?.firstLine ?? tool.parsedArguments["start_line"] as? Int
         return FileSpot(path: path, line: line)
@@ -459,7 +495,7 @@ enum StepWords {
     /// Tools that only look. Several in a row share one line.
     static func isLook(_ name: String) -> Bool {
         [
-            "read_file", "list_dir", "find_files", "search_files", "git_status", "git_diff",
+            "read_file", "read_document", "list_dir", "find_files", "search_files", "git_status", "git_diff",
             "update_plan", "update_focus", "web_search", "web_fetch", "describe_tool", "use_skill",
         ].contains(name)
     }

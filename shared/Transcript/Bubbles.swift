@@ -4,10 +4,141 @@ private let bubbleShape = UnevenRoundedRectangle(
     topLeadingRadius: 16, bottomLeadingRadius: 16, bottomTrailingRadius: 4, topTrailingRadius: 16
 )
 
+/// Display summary for one structured attachment chip in a sent message bubble.
+struct AttachmentChip: Equatable, Hashable, Sendable {
+    let label: String
+    let source: String
+    let text: String
+    let sizeBytes: Int
+    let sizeText: String
+
+    init(_ attachment: MessageAttachment) {
+        let bytes = attachment.text.utf8.count
+        sizeBytes = bytes
+        sizeText = Self.formatByteSize(bytes)
+        let cleanTitle = Self.sanitizedLabel(attachment.title)
+        let cleanSource = Self.sanitizedLabel(attachment.source)
+        let cleanKind = Self.sanitizedLabel(attachment.kind)
+        source = cleanSource
+        text = attachment.text
+        if attachment.knownKind == .window {
+            let app = !cleanTitle.isEmpty ? cleanTitle : Self.appFallback(from: cleanSource)
+            label = Copy.Docs.windowChip(app: app, size: sizeText)
+        } else {
+            let name = !cleanTitle.isEmpty ? cleanTitle : (!cleanSource.isEmpty ? cleanSource : cleanKind)
+            label = name.isEmpty ? "Text \(sizeText)" : "\(name), text \(sizeText)" // words: draft
+        }
+    }
+
+    var canExpand: Bool { !text.isEmpty }
+
+    static func formatByteSize(_ bytes: Int) -> String {
+        let safe = max(0, bytes)
+        if safe < 1000 {
+            return "\(CountWords.number(safe)) B"
+        }
+        let kb = Double(safe) / 1000.0
+        let number = kb.formatted(
+            .number
+                .precision(.fractionLength(kb < 99.95 ? 0...1 : 0...0))
+                .locale(CountWords.english)
+        )
+        return "\(number) KB"
+    }
+
+    private static func appFallback(from source: String) -> String {
+        if source.hasPrefix("window:") {
+            let rest = String(source.dropFirst("window:".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !rest.isEmpty { return rest }
+        }
+        return source.isEmpty ? "App" : source
+    }
+
+    private static func sanitizedLabel(_ raw: String) -> String {
+        let cleaned = raw.unicodeScalars.filter { scalar in
+            switch scalar.properties.generalCategory {
+            case .format, .control:
+                return false
+            default:
+                return true
+            }
+        }
+        return String(String.UnicodeScalarView(cleaned)).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+private struct AttachmentChipView: View {
+    let chip: AttachmentChip
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var isOpen = false
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 6) {
+            if chip.canExpand {
+                Button { isOpen.toggle() } label: {
+                    HStack(spacing: 8) {
+                        chipLabel
+                        Chevron(direction: isOpen ? .up : .down, width: 7, lineWidth: 1.5)
+                            .foregroundStyle(HG.dim)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(HG.rule, lineWidth: 1) }
+                }
+                .buttonStyle(.row)
+                .accessibilityLabel(chip.label)
+                .accessibilityHint(isOpen ? Copy.Asked.closes : Copy.Asked.opens)
+                #if os(macOS)
+                .help(chip.label)
+                #endif
+            } else {
+                chipLabel
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(HG.rule, lineWidth: 1) }
+                    #if os(macOS)
+                    .help(chip.label)
+                    #endif
+            }
+
+            if isOpen, chip.canExpand {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if !chip.source.isEmpty {
+                            Text(verbatim: chip.source)
+                                .type(.label)
+                                .foregroundStyle(HG.dim)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        Text(verbatim: chip.text)
+                            .type(.monoSmall)
+                            .foregroundStyle(HG.ink)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(12)
+                }
+                .frame(maxHeight: 240)
+                .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(HG.rule, lineWidth: 1) }
+            }
+        }
+    }
+
+    private var chipLabel: some View {
+        Text(verbatim: chip.label)
+            .type(.label)
+            .foregroundStyle(HG.muted)
+            .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+            .truncationMode(.middle)
+    }
+}
+
 /// Something you wrote, at the right.
 struct OwnMessage: View {
     let text: String
     var pictures: [String] = []
+    var attachments: [MessageAttachment] = []
     /// A quieter line below, for a message that was sent while it worked.
     var note: String?
     var maxWidth: CGFloat = 330
@@ -18,6 +149,13 @@ struct OwnMessage: View {
                 HStack(spacing: 8) {
                     ForEach(Array(pictures.enumerated()), id: \.offset) { _, picture in
                         AttachedPicture(dataURL: picture, width: 92, height: 72)
+                    }
+                }
+            }
+            if !attachments.isEmpty {
+                VStack(alignment: .trailing, spacing: 6) {
+                    ForEach(Array(attachments.enumerated()), id: \.offset) { _, attachment in
+                        AttachmentChipView(chip: AttachmentChip(attachment))
                     }
                 }
             }
@@ -35,7 +173,8 @@ struct OwnMessage: View {
         .frame(maxWidth: maxWidth, alignment: .trailing)
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.leading, 20)
-        .accessibilityElement(children: .combine)
+        // Keep interactive attachment chips reachable individually in VoiceOver.
+        .accessibilityElement(children: attachments.isEmpty ? .combine : .contain)
     }
 }
 
@@ -73,7 +212,13 @@ struct SentMessage: View {
                     ByHandLine(paths: byHand, alignment: .trailing)
                         .padding(.leading, 20)
                 }
-                OwnMessage(text: message.content, pictures: message.imageDataURLs, note: note, maxWidth: maxWidth)
+                OwnMessage(
+                    text: message.content,
+                    pictures: message.imageDataURLs,
+                    attachments: message.attachments,
+                    note: note,
+                    maxWidth: maxWidth
+                )
             }
         }
     }
@@ -199,6 +344,7 @@ struct EarlierMessages: View {
 struct QueuedMessage: View {
     let text: String
     var pictureCount = 0
+    var attachmentCount = 0
     /// "Next in line", or its place further back.
     let place: String
     var isBusy = false
@@ -213,6 +359,11 @@ struct QueuedMessage: View {
                 }
                 if pictureCount > 0 {
                     Text(pictureCount == 1 ? "1 image" : "\(pictureCount) images")
+                        .type(.label)
+                        .foregroundStyle(HG.muted)
+                }
+                if attachmentCount > 0 {
+                    Text(Copy.Docs.queuedWindows(attachmentCount))
                         .type(.label)
                         .foregroundStyle(HG.muted)
                 }

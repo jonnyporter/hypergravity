@@ -4621,6 +4621,22 @@ enum Copy {
         static let sheets = "Sheets"
         // words: draft
         static let rowColumn = "Row"
+        // words: draft
+        static let replaceDraftTitle = "Replace your unsent draft?"
+        // words: draft
+        static let replaceDraftNote = "Your current draft stays unchanged unless you replace or append it."
+        // words: draft
+        static func morePreviews(_ count: Int) -> String {
+            CountWords.number(count, "more preview not shown.", "more previews not shown.")
+        }
+        // words: draft
+        static func queuedWindows(_ count: Int) -> String {
+            CountWords.number(count, "window", "windows")
+        }
+        // words: draft
+        static let showPreview = "Show preview"
+        // words: draft
+        static let previewNotShown = "Preview not shown."
     }
 }
 
