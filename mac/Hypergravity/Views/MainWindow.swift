@@ -120,6 +120,14 @@ struct MainWindow: View {
         case let .project(path):
             ProjectView(path: path)
                 .id(path)
+        case let .decisions(ids):
+            if let client = app.client {
+                DecisionsView(client: client, sessionIDs: ids, window: window, app: app)
+                    .id(ids)
+                    .id(app.connectionGeneration)
+            } else {
+                PlainPage(title: Copy.Decisions.title, text: APIError.notConfigured.localizedDescription)
+            }
         case .mac:
             MacView()
         }

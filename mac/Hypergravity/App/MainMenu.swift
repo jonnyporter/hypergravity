@@ -68,6 +68,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             command(.copyDiff),
         ])
         add(to: bar, "Session", [
+            command(.dictate), command(.readAloud),
             command(.send), command(.steerNow), command(.stop),
             .separator(),
             command(.approve), command(.reject),
@@ -85,7 +86,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         ])
         goMenu.removeAllItems()
         let goItems = [
-            command(.search), command(.nextWaiting), command(.previousSession), command(.nextSession),
+            command(.search), command(.decisions), command(.nextWaiting), command(.previousSession), command(.nextSession),
             .separator(),
             command(.findFile), command(.goToLine),
             .separator(),

@@ -67,6 +67,13 @@ struct Sidebar: View {
                             .padding(.top, 4)
                             .padding(.bottom, 18)
                     }
+                    if app.groups.waiting.count >= 2 {
+                        Button(Copy.Decisions.summary(app.groups.waiting.count, seconds: app.groups.waiting.count * 20)) {
+                            window.showDecisions()
+                        }
+                        .buttonStyle(.macQuiet(HG.accentText, .macRowStrong))
+                        .padding(.horizontal, 20)
+                    }
                     lists(displayed)
                     if showsFooterDisclosures {
                         footerDisclosures

@@ -783,6 +783,12 @@ final class ModelTests: XCTestCase {
 
     // MARK: - Keys and choices
 
+    func testDecisionShortcuts() {
+        XCTAssertEqual(AppCommand.decisions.keys, "⌥⌘J")
+        XCTAssertEqual(AppCommand.dictate.keys, "⌥⌘M")
+        XCTAssertEqual(AppCommand.readAloud.keys, "⌃⌘L")
+    }
+
     func testNoTwoCommandsShareAKey() throws {
         let app = try makeApp()
         let built = MainMenu(desk: Desk(app: app)).buildMenu()

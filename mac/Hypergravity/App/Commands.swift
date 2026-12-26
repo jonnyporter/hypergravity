@@ -28,6 +28,8 @@ extension Desk {
         case .goToLine, .save: return command.action.map { NSApplication.shared.target(forAction: $0) != nil } ?? false
         case .newSession, .openFolder, .search, .listOrder, .thisMac, .pair, .keyboard: return true
         case .project: return app.supportsProjects && targetProjectPath != nil
+        case .decisions: return app.client != nil
+        case .dictate, .readAloud: return current?.decisionModel?.ready == true && current?.decisionModel?.busy == false
         case .nextWaiting: return !app.groups.waiting.isEmpty
         case .previousSession, .nextSession:
             guard let first = app.groups.all.first else { return false }
@@ -80,6 +82,9 @@ extension Desk {
             FolderPanel.choose(from: app.suggestedFolder) { [weak self] in self?.startNew(folder: $0) }
         case .ownWindow: if let session { openAlone(session.id) }
         case .search: (current ?? openMain()).isSearching.toggle()
+        case .decisions: openMain().showDecisions()
+        case .dictate: current?.decisionModel?.voice()
+        case .readAloud: current?.decisionModel?.read()
         case .nextWaiting: if let next = app.groups.nextWaiting(after: current?.sessionID) { show(next.id) }
         case .previousSession: if let target = adjacentSession(offset: -1) { show(target.id) }
         case .nextSession: if let target = adjacentSession(offset: 1) { show(target.id) }
@@ -241,7 +246,7 @@ extension WindowModel {
             } else if keys.maySend(new.text) {
                 start(app)
             }
-        case .mac, .project: break
+        case .mac, .project, .decisions: break
         case let .session(id):
             guard let session = app.session(id), let conversation = app.conversation(id), conversation.hasDraft else { return }
             if SlashCommand.run(conversation.draft, session: session, window: self, app: app) {

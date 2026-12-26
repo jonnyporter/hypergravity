@@ -8,6 +8,7 @@ final class WindowModel {
     enum Place: Equatable, Sendable {
         /// The black hole and one message box.
         case start
+        case decisions(Set<String>?)
         case session(String)
         case project(String)
         /// This Mac: memory and models.
@@ -296,6 +297,24 @@ final class WindowModel {
         targetMessageID = nil
         place = .start
         focus()
+    }
+
+    @ObservationIgnored weak var decisionModel: DecisionsModel?
+    private var beforeDecisions: Place = .start
+
+    func showDecisions(sessionIDs: Set<String>? = nil) {
+        guard !isSingle else { return }
+        if case .decisions = place {} else { beforeDecisions = place }
+        isSearching = false
+        isImporting = false
+        finding = nil
+        openApproval = nil
+        place = .decisions(sessionIDs)
+    }
+
+    func closeDecisions() {
+        guard case .decisions = place else { return }
+        place = beforeDecisions
     }
 
     func showMac(_ page: MacPage = .overview) {
