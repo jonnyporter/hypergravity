@@ -8,12 +8,15 @@ What the project asks for stands before them, because it is the same for all ses
 
 from __future__ import annotations
 
+import hashlib
 import json
-from collections.abc import Mapping
+import unicodedata
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from .files.hiding import looks_secret
-from .models import ChatMessage, Instructions, SessionSummary
+from .models import CatalogSnapshot, ChatMessage, Instructions, SessionSummary
 
 # So many names of files that a person changed by hand are told. The rest is a number.
 _MOST_NAMES = 30
@@ -36,6 +39,34 @@ BEGINNING = (
 INSTRUCTIONS_BEGIN = "<project_instructions>"
 INSTRUCTIONS_END = "</project_instructions>"
 _NO_INSTRUCTIONS = "This project has no instructions of its own any more."
+
+CATALOG_BEGIN = "<catalog>"
+CATALOG_END = "</catalog>"
+_NO_CATALOG = "No external tools or skills are enabled any more."
+CATALOG_MAX_CHARS = 5600
+CATALOG_MAX_TOOLS = 40
+CATALOG_MAX_SKILLS = 40
+_CATALOG_NAME_MAX_CHARS = 80
+_CATALOG_DESC_MAX_CHARS = 120
+
+
+@dataclass(frozen=True)
+class CatalogTool:
+    """One enabled MCP tool entry for the prompt catalog."""
+
+    server: str
+    name: str
+    description: str = ""
+    scope: str = "global"
+
+
+@dataclass(frozen=True)
+class CatalogSkill:
+    """One enabled skill entry for the prompt catalog."""
+
+    name: str
+    description: str = ""
+    scope: str = "global"
 
 # The most that an answer may take, in tokens, when there is room.
 _ANSWER = 8192
@@ -86,6 +117,144 @@ def as_told(instructions: Instructions) -> str:
     return f"{INSTRUCTIONS_BEGIN}\n{instructions.text or _NO_INSTRUCTIONS}\n{INSTRUCTIONS_END}"
 
 
+def catalog_as_told(catalog: CatalogSnapshot) -> str:
+    """Enabled tools and skills, as the model reads them."""
+    return f"{CATALOG_BEGIN}\n{catalog.text or _NO_CATALOG}\n{CATALOG_END}"
+
+
+def _clean_catalog_text(value: str, limit: int) -> str:
+    """Strip control, bidi, and XML delimiter characters and keep the text on one line."""
+    spaced = "".join(" " if ch.isspace() else ch for ch in value)
+    cleaned = "".join(
+        ch
+        for ch in spaced
+        if ch not in "<>" and unicodedata.category(ch) not in ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp")
+    )
+    single = " ".join(cleaned.split())
+    if len(single) <= limit:
+        return single
+    return single[: limit - 1].rstrip() + "…"
+
+
+def _overflow_line(more_tools: int, more_skills: int) -> str:
+    return (
+        f"(+{more_tools} more tools, +{more_skills} more skills; "
+        "search with describe_tool or use_skill query)"
+    )
+
+
+def _render_catalog_body(
+    tool_lines: list[str], skill_lines: list[str], more_tools: int, more_skills: int
+) -> str:
+    sections: list[str] = []
+    if tool_lines:
+        sections.append("Tools:\n" + "\n".join(tool_lines))
+    if skill_lines:
+        sections.append("Skills:\n" + "\n".join(skill_lines))
+    if more_tools or more_skills:
+        sections.append(_overflow_line(more_tools, more_skills))
+    return "\n\n".join(sections)
+
+
+def _catalog_snapshot(body: str, tool_count: int, skill_count: int) -> CatalogSnapshot:
+    digest = hashlib.sha256(body.encode("utf-8")).hexdigest() if body else ""
+    return CatalogSnapshot(
+        sha256=digest,
+        tool_count=tool_count,
+        skill_count=skill_count,
+        text=body,
+    )
+
+
+def build_catalog(
+    tools: Sequence[CatalogTool] = (), skills: Sequence[CatalogSkill] = ()
+) -> CatalogSnapshot:
+    """Build a bounded, sorted catalog body capped at 40 tools, 40 skills, and 5,600 chars."""
+    clean_tools: list[tuple[int, str, str, str, str, str]] = []
+    for tool in tools:
+        server = _clean_catalog_text(tool.server, _CATALOG_NAME_MAX_CHARS)
+        name = _clean_catalog_text(tool.name, _CATALOG_NAME_MAX_CHARS)
+        if not server or not name:
+            continue
+        desc = _clean_catalog_text(tool.description, _CATALOG_DESC_MAX_CHARS)
+        scope_rank = 0 if tool.scope == "project" else 1
+        clean_tools.append((scope_rank, name.lower(), server.lower(), name, server, desc))
+    clean_tools.sort()
+
+    clean_skills: list[tuple[int, str, str, str]] = []
+    for skill in skills:
+        name = _clean_catalog_text(skill.name, _CATALOG_NAME_MAX_CHARS)
+        if not name:
+            continue
+        desc = _clean_catalog_text(skill.description, _CATALOG_DESC_MAX_CHARS)
+        scope_rank = 0 if skill.scope == "project" else 1
+        clean_skills.append((scope_rank, name.lower(), name, desc))
+    clean_skills.sort()
+
+    tool_lines = [
+        f"- {server}/{name}{' (project)' if rank == 0 else ''}" + (f": {desc}" if desc else "")
+        for rank, _, _, name, server, desc in clean_tools
+    ]
+    skill_lines = [
+        f"- {name}{' (project)' if rank == 0 else ''}" + (f": {desc}" if desc else "")
+        for rank, _, name, desc in clean_skills
+    ]
+    if not tool_lines and not skill_lines:
+        return CatalogSnapshot()
+
+    cand_tools = tool_lines[:CATALOG_MAX_TOOLS]
+    cand_skills = skill_lines[:CATALOG_MAX_SKILLS]
+    full_body = _render_catalog_body(
+        cand_tools,
+        cand_skills,
+        len(tool_lines) - len(cand_tools),
+        len(skill_lines) - len(cand_skills),
+    )
+    if len(full_body) <= CATALOG_MAX_CHARS:
+        return _catalog_snapshot(full_body, len(tool_lines), len(skill_lines))
+
+    # Alternate across both lists so verbose tools do not hide every project skill.
+    def fits(nt: int, ns: int) -> bool:
+        candidate = _render_body(nt, ns)
+        return len(candidate) <= CATALOG_MAX_CHARS
+
+    def _render_body(nt: int, ns: int) -> str:
+        return _render_catalog_body(
+            cand_tools[:nt],
+            cand_skills[:ns],
+            len(tool_lines) - nt,
+            len(skill_lines) - ns,
+        )
+
+    nt = ns = 0
+    tools_open = bool(cand_tools)
+    skills_open = bool(cand_skills)
+    while tools_open or skills_open:
+        if tools_open:
+            if fits(nt + 1, ns):
+                nt += 1
+            else:
+                tools_open = False
+            tools_open = tools_open and nt < len(cand_tools)
+        if skills_open:
+            if fits(nt, ns + 1):
+                ns += 1
+            else:
+                skills_open = False
+            skills_open = skills_open and ns < len(cand_skills)
+
+    return _catalog_snapshot(_render_body(nt, ns), len(tool_lines), len(skill_lines))
+
+
+def catalog_if_changed(
+    current: CatalogSnapshot, previous: CatalogSnapshot | None
+) -> CatalogSnapshot | None:
+    """Return `current` only when its hash differs from what the model was last told."""
+    if previous is None:
+        return current if current.text else None
+    return None if current.sha256 == previous.sha256 else current
+
+
 def quoted(name: str) -> str:
     """A name that somebody else gave, for a model. Line breaks and signs that nobody sees stay a part of it."""
     return "".join(c if c.isprintable() else json.dumps(c)[1:-1] for c in json.dumps(name, ensure_ascii=False))
@@ -122,6 +291,15 @@ def _apart(text: str) -> tuple[str, str]:
     return text[:end], text[end:].removeprefix("\n\n")
 
 
+def _catalog_apart(text: str) -> tuple[str, str]:
+    """The catalog block at the beginning of the text after instructions, and what follows it."""
+    end = text.find(CATALOG_END) if text.startswith(CATALOG_BEGIN) else -1
+    if end < 0:
+        return "", text
+    end += len(CATALOG_END)
+    return text[:end], text[end:].removeprefix("\n\n")
+
+
 def _below_each_other(*parts: str) -> str:
     return "\n\n".join(part for part in parts if part)
 
@@ -142,6 +320,8 @@ def _said(msg: ChatMessage, is_vision: bool) -> str | list[dict[str, Any]]:
     if msg.role == "steer":
         text = f"[User steering update]: {text}" if text else "[User steering update]"
     text = _below_each_other(told_by_hand(msg), text)
+    if msg.catalog is not None:
+        text = _below_each_other(catalog_as_told(msg.catalog), text)
     if msg.instructions is not None:
         text = _below_each_other(as_told(msg.instructions), text)
     if not msg.image_data_urls:
@@ -207,10 +387,19 @@ def write_out(
     said = [m for m in history if m.role in ("user", "steer")]
     if sum(map(estimate, groups)) > available:
         _forget_old_thoughts(groups)
-        # What the project asks for is told again when it was cut off.
+        # What the project asks for and its catalog are told again when they were cut off.
         again = last_told(history)
-        kept_free = reminder // 4 + 200 + (len(again.text) // 4 if again else 0)
-        first = first_that_fits(groups, max(256, available - kept_free))
+        base_free = reminder // 4 + 200 + (len(again.text) // 4 if again else 0)
+        first = first_that_fits(groups, max(256, available - base_free))
+        cat_number = next(
+            (n for n in range(len(said) - 1, -1, -1) if said[n].catalog is not None),
+            None,
+        )
+        if cat_number is not None and (again_catalog := said[cat_number].catalog) is not None and again_catalog.text:
+            user_groups = [i for i, group in enumerate(groups) if group[0]["role"] == "user"]
+            if user_groups[cat_number] < first:
+                cat_free = (len(again_catalog.text) + len(CATALOG_BEGIN) + len(CATALOG_END)) // 4
+                first = first_that_fits(groups, max(256, available - base_free - cat_free))
     kept = _with_notes(session, groups, said, modes, first, reminder)
     return [beginning, *(entry for group in kept for entry in group)]
 
@@ -219,6 +408,12 @@ def last_told(history: list[ChatMessage]) -> Instructions | None:
     """What the project asks for, as far as the model knows."""
     told = next((m.instructions for m in reversed(history) if m.instructions is not None), None)
     return told if told is not None and told.text else None
+
+
+def last_catalog(history: list[ChatMessage]) -> CatalogSnapshot | None:
+    """Enabled tools and skills, as far as the model knows."""
+    catalog = next((m.catalog for m in reversed(history) if m.catalog is not None), None)
+    return catalog if catalog is not None and catalog.text else None
 
 
 def _forget_old_thoughts(groups: list[Group]) -> None:
@@ -232,9 +427,10 @@ def _with_notes(
     session: SessionSummary, groups: list[Group], said: list[ChatMessage],
     modes: Mapping[str, str], first: int, reminder: int,
 ) -> list[Group]:
-    """Tells the folder and the mode where they are new, and what was asked if that was cut off."""
+    """Tells the folder, mode, instructions, and catalog where they are new or were cut off."""
     kept, told, number = [], None, -1
     asks: Instructions | None = None
+    catalog: CatalogSnapshot | None = None
     for index, group in enumerate(groups):
         if group[0]["role"] != "user":
             if index >= first:
@@ -242,19 +438,39 @@ def _with_notes(
             continue
         number += 1
         own = said[number].instructions
+        own_catalog = said[number].catalog
         asks = asks if own is None else own
+        catalog = catalog if own_catalog is None else own_catalog
         is_last = number == len(said) - 1
         mode = session.agent_mode if is_last else said[number].agent_mode or told or session.agent_mode
         if index < first:
             if is_last:
                 # The model works on this right now, so it must not forget it.
                 again = as_told(asks) if asks and asks.text else ""
-                kept.append(_reminder(group, again, _note(session, mode, modes, True), reminder))
+                again_catalog = catalog_as_told(catalog) if catalog and catalog.text else ""
+                kept.append(
+                    _reminder(
+                        group,
+                        again,
+                        again_catalog,
+                        _note(session, mode, modes, True),
+                        reminder,
+                        has_catalog=own_catalog is not None,
+                    )
+                )
             continue
-        if told is None and first > 0 and own is None and asks and asks.text:
-            group = _headed(group, as_told(asks))
+        needs_instructions = told is None and first > 0 and own is None and bool(asks and asks.text)
+        needs_catalog = (
+            told is None and first > 0 and own_catalog is None and bool(catalog and catalog.text)
+        )
         if told is None or mode != told:
-            group = _headed(group, _note(session, mode, modes, first > 0 and told is None))
+            group = _headed(
+                group,
+                _note(session, mode, modes, first > 0 and told is None),
+                has_catalog=own_catalog is not None,
+                instructions_note=as_told(asks) if needs_instructions and asks else "",
+                catalog_note=catalog_as_told(catalog) if needs_catalog and catalog else "",
+            )
             told = mode
         kept.append(group)
     return kept
@@ -268,25 +484,54 @@ def _note(session: SessionSummary, mode: str, modes: Mapping[str, str], was_cut:
     )
 
 
-def _headed(group: Group, note: str) -> Group:
-    """With a note before the words of the person. What the project asks for stays before that."""
+def _headed(
+    group: Group,
+    note: str,
+    *,
+    has_catalog: bool = False,
+    instructions_note: str = "",
+    catalog_note: str = "",
+) -> Group:
+    """With a note before the words of the person. Project instructions and catalog stay before it."""
     entry = dict(group[0])
     content = entry["content"]
     if isinstance(content, str):
         told, words = _apart(content)
-        entry["content"] = _below_each_other(told, note, words)
+        catalog, words = _catalog_apart(words) if has_catalog else ("", words)
+        entry["content"] = _below_each_other(
+            told or instructions_note, catalog or catalog_note, note, words
+        )
     else:
         told, words = _apart(str(content[0].get("text", "")))
-        rest = [{"type": "text", "text": words}, *content[1:]] if told and words else content[1:] if told else content
-        entry["content"] = [{"type": "text", "text": _below_each_other(told, note)}, *rest]
+        catalog, words = _catalog_apart(words) if has_catalog else ("", words)
+        had_prefix = bool(told or catalog)
+        rest = (
+            [{"type": "text", "text": words}, *content[1:]]
+            if had_prefix and words
+            else content[1:]
+            if had_prefix
+            else content
+        )
+        head = _below_each_other(told or instructions_note, catalog or catalog_note, note)
+        entry["content"] = [{"type": "text", "text": head}, *rest]
     return [entry, *group[1:]]
 
 
-def _reminder(group: Group, again: str, note: str, longest: int) -> Group:
+def _reminder(
+    group: Group,
+    again: str,
+    again_catalog: str,
+    note: str,
+    longest: int,
+    *,
+    has_catalog: bool = False,
+) -> Group:
     content = group[0]["content"]
     if not isinstance(content, str):
         content = "\n".join(part["text"] for part in content if part.get("type") == "text")
     content = _apart(content)[1]
+    if has_catalog:
+        content = _catalog_apart(content)[1]
     if len(content) > longest:
         content = f"{content[: longest // 2]}\n[…]\n{content[-longest // 2 :]}"
-    return [{"role": "user", "content": _below_each_other(again, note, content)}]
+    return [{"role": "user", "content": _below_each_other(again, again_catalog, note, content)}]

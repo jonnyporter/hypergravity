@@ -167,6 +167,17 @@ class Instructions(BaseModel):
     text: str = Field(default="", exclude=True)
 
 
+class CatalogSnapshot(BaseModel):
+    """Enabled MCP tools and skills as a model on this Mac was told."""
+
+    sha256: str = ""
+    # Total enabled entries represented; the body may cap what is listed inline.
+    tool_count: int = 0
+    skill_count: int = 0
+    # Only the model needs the body. The apps get the hash and counts.
+    text: str = Field(default="", exclude=True)
+
+
 class ChatMessage(BaseModel):
     id: str
     session_id: str
@@ -183,6 +194,8 @@ class ChatMessage(BaseModel):
     asked: Asked | None = None
     # What the model was told along with it. `None` when it knew that already.
     instructions: Instructions | None = None
+    # Enabled MCP tools and skills told along with it. `None` when unchanged.
+    catalog: CatalogSnapshot | None = None
     # Files that the person had changed by hand since the message before, as seen from the folder of the session.
     # The agent is told their names.
     by_hand: list[str] = Field(default_factory=list)
@@ -378,6 +391,8 @@ class Work(BaseModel):
     landing: WorkLanding | None = None
     # Files that the person has changed by hand since the last message. The next one takes them along.
     by_hand: list[str] = Field(default_factory=list)
+    # External sources read in this session, such as web hosts or MCP servers.
+    outside_read: list[str] = Field(default_factory=list)
     event_id: str | None = None
 
 

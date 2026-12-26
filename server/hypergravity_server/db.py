@@ -20,6 +20,7 @@ from .models import (
     Asked,
     AgentMode,
     ApprovalRequest,
+    CatalogSnapshot,
     ChatMessage,
     Instructions,
     LastRun,
@@ -77,6 +78,7 @@ CREATE TABLE IF NOT EXISTS messages (
     seq INTEGER NOT NULL,
     asked_json TEXT,
     instructions_json TEXT,
+    catalog_json TEXT,
     by_hand_json TEXT,
     FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
 );
@@ -271,6 +273,7 @@ _MESSAGE_MIGRATIONS: tuple[tuple[str, str], ...] = (
     ("agent_mode", "TEXT"),
     ("asked_json", "TEXT"),
     ("instructions_json", "TEXT"),
+    ("catalog_json", "TEXT"),
     ("by_hand_json", "TEXT"),
 )
 
@@ -480,6 +483,10 @@ def _index_sessions_sync(
             raise
     finally:
         conn.close()
+
+
+def _catalog(stored: str | None) -> CatalogSnapshot | None:
+    return CatalogSnapshot.model_validate_json(stored) if stored else None
 
 
 @dataclass
@@ -1409,6 +1416,16 @@ class Database:
         if self.prepare_search is not None and msg.role in ("user", "assistant"):
             await self.prepare_search(msg.session_id)
         content, reasoning, tool_calls = self._said(msg)
+        catalog_json = (
+            json.dumps(
+                {
+                    **dict(msg.catalog),
+                    "text": self.without_values(msg.session_id, msg.catalog.text),
+                }
+            )
+            if msg.catalog is not None
+            else None
+        )
 
         async def _op() -> ChatMessage | None:
             async with self._connect(isolation_level=None) as conn:
@@ -1435,8 +1452,8 @@ class Database:
                         INSERT INTO messages (
                             id, session_id, role, content, reasoning_content,
                             thinking_seconds, image_data_urls_json, tool_calls_json,
-                            agent_mode, created_at, seq, asked_json, instructions_json, by_hand_json
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            agent_mode, created_at, seq, asked_json, instructions_json, catalog_json, by_hand_json
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             msg.id,
@@ -1452,6 +1469,7 @@ class Database:
                             next_seq,
                             msg.asked.model_dump_json() if msg.asked else None,
                             json.dumps(dict(msg.instructions)) if msg.instructions else None,
+                            catalog_json,
                             json.dumps(msg.by_hand) if msg.by_hand else None,
                         ),
                     )
@@ -1534,6 +1552,7 @@ class Database:
             created_at=row["created_at"],
             asked=Asked.model_validate_json(row["asked_json"]) if row["asked_json"] else None,
             instructions=_instructions(row["instructions_json"]),
+            catalog=_catalog(row["catalog_json"]),
             by_hand=json.loads(row["by_hand_json"] or "[]"),
         )
 
@@ -1551,6 +1570,21 @@ class Database:
             ) as cur:
                 row = await cur.fetchone()
         return _instructions(row[0]) if row else None
+
+    async def last_catalog(self, session_id: str) -> CatalogSnapshot | None:
+        """Enabled tools and skills as the model was told last."""
+        async with self._connect() as conn:
+            await self._configure_conn(conn)
+            async with conn.execute(
+                """
+                SELECT catalog_json FROM messages
+                WHERE session_id = ? AND catalog_json IS NOT NULL
+                ORDER BY seq DESC LIMIT 1
+                """,
+                (session_id,),
+            ) as cur:
+                row = await cur.fetchone()
+        return _catalog(row[0]) if row else None
 
     async def list_messages(self, session_id: str) -> list[ChatMessage]:
         async with self._connect() as conn:
@@ -1711,6 +1745,27 @@ class Database:
                 (command,),
             ) as cur:
                 return [(str(row[0]), str(row[1])) for row in await cur.fetchall()]
+
+    async def approvals_for_mcp_tool(self, server_id: str, tool_name: str) -> list[tuple[str, str]]:
+        """Open questions about `call_tool` matching `server` and `tool` in `arguments_json`."""
+        if not server_id or not tool_name:
+            return []
+        async with self._connect() as conn:
+            await self._configure_conn(conn)
+            async with conn.execute(
+                "SELECT id, session_id, arguments_json FROM approvals "
+                "WHERE status = 'pending' AND tool_name = 'call_tool'"
+            ) as cur:
+                rows = await cur.fetchall()
+        matched: list[tuple[str, str]] = []
+        for approval_id, session_id, raw_args in rows:
+            try:
+                args = json.loads(raw_args)
+            except (TypeError, ValueError):
+                continue
+            if isinstance(args, dict) and args.get("server") == server_id and args.get("tool") == tool_name:
+                matched.append((str(approval_id), str(session_id)))
+        return matched
 
     async def cancel_pending_approvals(self, session_id: str) -> list[str]:
         now = utc_now()
