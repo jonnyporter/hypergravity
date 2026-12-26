@@ -41,6 +41,9 @@ HELLO_SIZE = len(VERSION) + KEY + (KEY + TAG) + (ID + TAG)
 INVITATION_SECONDS = 600
 MAX_INVITATIONS = 16
 MAX_CONNECTIONS_PER_PHONE = 8
+MAX_CONNECTIONS_PER_GUEST = 4
+MAX_TOTAL_GUEST_CONNECTIONS = 8
+GUEST_PREFIX = "guest:"
 # How old the time in the settings file may get while a phone comes and goes.
 SAVE_AFTER_SECONDS = 300
 
@@ -64,6 +67,7 @@ class Guest:
     secret: bytes
     answer: bytes
     channel: Channel
+    guest_id: str | None = None
 
 
 def secret_id(secret: bytes) -> bytes:
@@ -105,6 +109,7 @@ class Devices:
         self._config = config
         self._invitations: dict[bytes, tuple[bytes, float, str, str]] = {}
         self._here: dict[str, list[Connection]] = {}
+        self._guests: dict[str, list[Connection]] = {}
         self._tasks: set[asyncio.Task[None]] = set()
         self._saved_at = time.monotonic()
         self.on_remove: Callable[[str], None] = lambda name: None
@@ -112,6 +117,10 @@ class Devices:
         self.on_rights_downgraded: Callable[[str], None] = lambda name: None
         self.on_terminal_revoke: Callable[[str], None] = lambda name: None
         self.on_push_status: Callable[[], set[str]] = set
+        self.guest_check: Callable[[bytes], tuple[str, bytes] | None] = lambda payload: None
+        self.guest_verify: Callable[[str, bytes, dict[str, Any]], bool] = (
+            lambda guest_id, secret, about: False
+        )
 
     # ------------------------------------------------------------ coming in
 
@@ -160,9 +169,17 @@ class Devices:
             raise NoiseError("Not a first message")
         noise = Responder(self._key, VERSION, hello[len(VERSION) :])
         record = self._config.devices.get(device_id(noise.phone))
+        guest_id: str | None = None
         if record is None:
             invited = self._invited(noise.payload)
-            secret = invited[0] if invited is not None else None
+            if invited is not None:
+                secret = invited[0]
+            else:
+                matched = self.guest_check(noise.payload)
+                if matched is None:
+                    secret = None
+                else:
+                    guest_id, secret = matched
         else:
             if _device_rights(record) is None:
                 raise NotKnown
@@ -172,11 +189,23 @@ class Devices:
         if secret is None:
             raise NotKnown
         answer, channel = noise.answer(secret, public(self._key))
-        return Guest(noise.phone, secret, answer, channel)
+        return Guest(noise.phone, secret, answer, channel, guest_id=guest_id)
 
     def welcome(self, guest: Guest, about: dict[str, Any], connection: Connection) -> None:
         """The guest has shown that they hold the key. A new device is written down now, with the
         secret, kind, and rights bound to its invitation, which nobody can use a second time."""
+        if guest.guest_id is not None:
+            if not self.guest_verify(guest.guest_id, guest.secret, about):
+                raise NotKnown
+            # Guests stay in a separate map and never touch config.devices or invitations.
+            connection.device = f"{GUEST_PREFIX}{guest.guest_id}"
+            here = self._guests.setdefault(guest.guest_id, [])
+            here.append(connection)
+            while len(here) > MAX_CONNECTIONS_PER_GUEST:
+                here[0].end()
+            while sum(len(conns) for conns in self._guests.values()) > MAX_TOTAL_GUEST_CONNECTIONS:
+                self._evict_oldest_guest(keep=connection)
+            return
         name, invitation, now = device_id(guest.phone), secret_id(guest.secret), utc_now()
         before = self._config.devices.get(name)
         # Asked again: since the first message the device may have been removed, or somebody else
@@ -234,6 +263,15 @@ class Devices:
     # ------------------------------------------------------- being here, leaving
 
     def gone(self, connection: Connection) -> None:
+        if connection.device.startswith(GUEST_PREFIX):
+            gid = connection.device.removeprefix(GUEST_PREFIX)
+            here = self._guests.get(gid)
+            if here is None or connection not in here:
+                return
+            here.remove(connection)
+            if not here:
+                del self._guests[gid]
+            return
         here = self._here.get(connection.device)
         if here is None or connection not in here:
             return
@@ -243,6 +281,20 @@ class Devices:
         if (record := self._config.devices.get(connection.device)) is not None:
             left = {**record, "last_seen": utc_now()}
             self._keep({**self._config.devices, connection.device: left}, at_once=False)
+
+    def is_guest_connected(self, guest_id: str) -> bool:
+        return bool(self._guests.get(guest_id))
+
+    def end_guest(self, guest_id: str) -> None:
+        for connection in list(self._guests.get(guest_id, [])):
+            connection.end()
+
+    def _evict_oldest_guest(self, *, keep: Connection) -> None:
+        for conns in list(self._guests.values()):
+            for conn in list(conns):
+                if conn is not keep:
+                    conn.end()
+                    return
 
     def kind_of(self, name: str) -> str | None:
         record = self._config.devices.get(name)
@@ -357,6 +409,8 @@ class Devices:
         self.forget_invitations()
         for name in list(self._here):
             self._end(name)
+        for gid in list(self._guests):
+            self.end_guest(gid)
 
     # ------------------------------------------------------------------- work
 

@@ -27,7 +27,7 @@ from starlette.types import ASGIApp
 from .channel import MAX_UNREAD, Phone
 from .clients import RELAY_HOST
 from .config import ServerConfig, decode_key, derive_key, encode_key
-from .devices import Devices
+from .devices import GUEST_PREFIX, MAX_TOTAL_GUEST_CONNECTIONS, Devices
 from .noise import KEY, public
 
 logger = logging.getLogger("hypergravity.relay")
@@ -46,6 +46,7 @@ MAX_PEERS = 16
 MAX_HOOK_IDS = 100
 MAX_HOOK_DELIVERY_ID = 128
 _HOOK_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_PROOF_HASH_RE = re.compile(r"^[0-9a-f]{64}$")
 # The way through the relay is longer than the one at home.
 GREETING_SECONDS = 15.0
 
@@ -96,6 +97,15 @@ def resolve_push_url(relay_url: str | None, room_id: str) -> tuple[str | None, s
     return f"{base}/v1/push/{room_id}", f"{base}/health"
 
 
+def guest_proof_url(
+    relay_url: str | None, room_id: str, proof_hash: str | None = None
+) -> str | None:
+    if not relay_url:
+        return None
+    base = f"{relay_url.rstrip('/')}/v1/guests/{room_id}"
+    return f"{base}/{proof_hash}" if proof_hash is not None else base
+
+
 class Room:
     """A place at the relay that this Mac holds open, and what comes to it there."""
 
@@ -134,6 +144,9 @@ class Room:
 
     def came(self, peer: str, text: str) -> None:
         raise NotImplementedError
+
+    def came_with_role(self, peer: str, text: str, role: str | None) -> None:
+        self.came(peer, text)
 
     def left(self, peer: str) -> None:
         raise NotImplementedError
@@ -272,10 +285,12 @@ class Room:
         peer, text = told.get("peer_id"), told.get("envelope")
         if not isinstance(peer, str) or not 0 < len(peer) <= 64:
             return
+        role = told.get("role")
+        role_str = role if isinstance(role, str) else None
         if what == "wormhole_peer" and told.get("online") is False:
             self.left(peer)
         elif what == "wormhole_frame" and isinstance(text, str):
-            self.came(peer, text)
+            self.came_with_role(peer, text, role_str)
 
     # ------------------------------------------------------------- staying there
 
@@ -367,6 +382,7 @@ class _Peer:
     def close(self, *, politely: bool = False) -> None:
         # The relay cannot be asked to close the line of a phone. Nothing at all says it.
         self._relay.phones.pop(self._name, None)
+        self._relay._guest_peers.discard(self._name)
         self._relay.tell(self._name, "")
 
 
@@ -391,8 +407,10 @@ class Relay(Room):
             host_pub=_host_pub_from_mac_key(config.mac_key),
         )
         self._app, self._devices, self._config = app, devices, config
+        self.room_id = config.wormhole_room_id
         self.url = url.rstrip("/")
         self.phones: dict[str, Phone] = {}
+        self._guest_peers: set[str] = set()
         self.apns_configured = False
         self.apns_probed = False
         self.on_hook = on_hook
@@ -456,24 +474,125 @@ class Relay(Room):
         self.apns_probed = True
         return self.apns_configured
 
-    def came(self, peer: str, text: str) -> None:
+    async def register_guest_proof(self, proof_hash: str, *, expires_at: int) -> str:
+        """Register a SHA-256 guest proof hash on the relay room.
+
+        Returns 'registered', 'unavailable', 'unsupported', or 'failed'.
+        """
+        if not _PROOF_HASH_RE.fullmatch(proof_hash):
+            raise ValueError("Invalid guest proof hash")
+        if isinstance(expires_at, bool) or not isinstance(expires_at, int) or expires_at <= 0:
+            raise ValueError("Invalid guest expiry")
+        endpoint = guest_proof_url(self.url, self.room_id)
+        if not endpoint:
+            return "unavailable"
+        try:
+            async with httpx.AsyncClient(timeout=HEALTH_PROBE_TIMEOUT, follow_redirects=False) as client:
+                response = await client.post(
+                    endpoint,
+                    headers={"X-Wormhole-Host-Auth": self.host_auth},
+                    json={"proof_hash": proof_hash, "expires_at": expires_at},
+                )
+            if response.status_code in (200, 201, 204):
+                return "registered"
+            if response.status_code in (404, 405, 501):
+                logger.debug("Relay guest registration unsupported (HTTP %s)", response.status_code)
+                return "unsupported"
+            logger.warning("Relay refused guest proof registration (HTTP %s)", response.status_code)
+            return "failed"
+        except (httpx.HTTPError, ValueError, OSError) as exc:
+            logger.warning("Relay guest proof registration failed: %s", type(exc).__name__)
+            return "failed"
+
+    async def revoke_guest_proof(self, proof_hash: str) -> bool:
+        """Delete a SHA-256 guest proof hash from the relay room without failing local revocation."""
+        if not _PROOF_HASH_RE.fullmatch(proof_hash):
+            raise ValueError("Invalid guest proof hash")
+        endpoint = guest_proof_url(self.url, self.room_id, proof_hash)
+        if not endpoint:
+            return False
+        try:
+            async with httpx.AsyncClient(timeout=HEALTH_PROBE_TIMEOUT, follow_redirects=False) as client:
+                response = await client.delete(
+                    endpoint,
+                    headers={"X-Wormhole-Host-Auth": self.host_auth},
+                )
+            if response.status_code in (200, 204):
+                return True
+            if response.status_code == 404:
+                # Plain-text 404 means the relay lacks the guest route; JSON status confirms absence.
+                try:
+                    body = response.json()
+                except ValueError:
+                    logger.debug("Relay guest revocation unsupported (HTTP 404)")
+                    return False
+                if isinstance(body, dict) and body.get("status") in ("not_found", "room_not_ready"):
+                    return True
+                logger.debug("Relay guest revocation unsupported (HTTP 404)")
+                return False
+            if response.status_code in (405, 501):
+                logger.debug("Relay guest revocation unsupported (HTTP %s)", response.status_code)
+                return False
+            logger.warning("Relay refused guest proof revocation (HTTP %s)", response.status_code)
+            return False
+        except (httpx.HTTPError, ValueError, OSError) as exc:
+            logger.warning("Relay guest proof revocation failed: %s", type(exc).__name__)
+            return False
+
+    def came_with_role(self, peer: str, text: str, role: str | None) -> None:
+        self.came(peer, text, role=role)
+
+    def came(self, peer: str, text: str, *, role: str | None = None) -> None:
         try:
             packet = base64.b64decode(text, validate=True)
         except ValueError:
             return  # Not a packet, so no phone sent it.
         phone = self.phones.get(peer)
-        if phone is None:
-            while len(self.phones) >= MAX_PEERS:
-                waiting = [p for p in self.phones.values() if not p.is_known]
-                (waiting or list(self.phones.values()))[0].end()
+        if phone is not None:
+            if role is not None and (role == "guest") != (peer in self._guest_peers):
+                return
+            phone.receive(packet)
+            return
+        if role == "guest":
+            guest_ids = [pid for pid in self.phones if pid in self._guest_peers]
+            self._guest_peers.intersection_update(guest_ids)
+            while len(guest_ids) >= MAX_TOTAL_GUEST_CONNECTIONS:
+                waiting = [pid for pid in guest_ids if not self.phones[pid].is_known]
+                if not waiting:
+                    return
+                evicted_id = waiting[0]
+                guest_ids.remove(evicted_id)
+                self._guest_peers.discard(evicted_id)
+                self.phones[evicted_id].end()
             phone = Phone(self._app, self._devices, _Peer(self, peer), greeting=GREETING_SECONDS)
+            self._guest_peers.add(peer)
             self.phones[peer] = phone
+            phone.receive(packet)
+            return
+        # Keep known guests and relay-tagged guests out of the client cap so they cannot evict paired devices.
+        non_guests = [
+            p
+            for pid, p in self.phones.items()
+            if pid not in self._guest_peers and not p.device.startswith(GUEST_PREFIX)
+        ]
+        while len(non_guests) >= MAX_PEERS:
+            waiting = [p for p in non_guests if not p.is_known]
+            if not waiting:
+                # Never evict a paired device for an unintroduced peer.
+                return
+            evicted = waiting[0]
+            non_guests.remove(evicted)
+            evicted.end()
+        phone = Phone(self._app, self._devices, _Peer(self, peer), greeting=GREETING_SECONDS)
+        self.phones[peer] = phone
         phone.receive(packet)
 
     def left(self, peer: str) -> None:
+        self._guest_peers.discard(peer)
         if (phone := self.phones.get(peer)) is not None:
             phone.end()
 
     def all_left(self) -> None:
+        self._guest_peers.clear()
         for phone in list(self.phones.values()):
             phone.end()

@@ -246,6 +246,14 @@ _ROUTES = {
     "GET /api/terminals/{terminal_id}/log": 403,
     "POST /api/terminals/{terminal_id}/excerpt": 403,
     "DELETE /api/terminals/{terminal_id}": 403,
+    "GET /api/guests": 200,
+    "POST /api/guests": 422,
+    "DELETE /api/guests/{guest_id}": 404,
+    "POST /api/sessions/{session_id}/suggestions/{sid}": 422,
+    "GET /api/guests/view": 403,
+    "GET /api/guests/changes": 403,
+    "POST /api/guests/suggest": 403,
+    "WS /ws/guest": 4403,
     "WS /ws/sessions/{session_id}": 4404,
     "WS /ws/sessions/{session_id}/preview/proxy/{port}/{path:path}": 4404,
     "WS /ws/sessions/{session_id}/preview/stream": 4404,
@@ -262,6 +270,15 @@ _TERMINAL_OFF = frozenset({
     "POST /api/terminals/{terminal_id}/excerpt",
     "DELETE /api/terminals/{terminal_id}",
 })
+
+_GUEST_ROUTES = frozenset(
+    {
+        "GET /api/guests/view",
+        "GET /api/guests/changes",
+        "POST /api/guests/suggest",
+        "WS /ws/guest",
+    }
+)
 
 
 async def test_every_route(tmp_path: Path) -> None:
@@ -308,6 +325,25 @@ async def test_every_route(tmp_path: Path) -> None:
                 assert answer.json() == (identity(config) if greeting else {"detail": WORDS}), route
 
             callers.problem.reset_mock()
+            if route in _GUEST_ROUTES:
+                if socket:
+                    for target, headers in ((app, {}), (old_query, {}), (app, bearer)):
+                        client = TestClient(target, client=local)
+                        with pytest.raises(WebSocketDisconnect) as refused, client.websocket_connect(path, headers=headers):
+                            pytest.fail(route)
+                        assert refused.value.code == 4403, route
+                    with pytest.raises(Left, match="4403"):
+                        await phone.websocket(path)
+                else:
+                    for headers in ({}, bearer):
+                        reply = await program.request(method, path, headers=headers)
+                        assert reply.status_code == 403, route
+                        assert reply.json() == {"detail": words.GUEST_NO_ACCESS}, route
+                    phone_reply = await phone.request(method, path)
+                    assert phone_reply.status == 403, route
+                    assert phone_reply.json() == {"detail": words.GUEST_NO_ACCESS}, route
+                callers.problem.assert_not_awaited()
+                continue
             if socket:
                 for target, headers, code in ((app, {}, 4401), (old_query, {}, 4401), (app, bearer, 4403)):
                     client = TestClient(target, client=local)

@@ -71,6 +71,7 @@ from .glance import WidgetScrubber
 from .glance_api import register_glance_routes
 from .imports.api import register_import_routes
 from .imports.store import ImportStore
+from .guests import Guests, register_guest_routes
 from .git_work import (
     GitProblem,
     forget_snapshots,
@@ -229,6 +230,7 @@ async def _purge_session(
     pre_note: str | None = None,
     broadcast: bool = True,
     files_started: list[bool] | None = None,
+    defer_guest_revokes: list[str] | None = None,
 ) -> tuple[str | None, str | None]:
     database: Database = app.state.db
     agent: AgentRunner = app.state.agent
@@ -245,6 +247,10 @@ async def _purge_session(
     await app.state.terminals.close_session(session_id, remove_logs=True)
     await database.delete_session_terminals(session_id)
     kept, note = await _remove_session_files(session, agent)
+    guests = getattr(app.state, "guests", None)
+    guest_proof_hashes = (
+        await guests.collect_session_proof_hashes(session_id) if guests is not None else []
+    )
     deleted = await database.delete_session(session_id, only_deleted=True)
     if not deleted:
         return None, None
@@ -254,6 +260,14 @@ async def _purge_session(
     if (tunnels := getattr(app.state, "tunnels", None)) is not None:
         await tunnels.close_for_session(session_id)
     await app.state.notifications.on_session_deleted(session_id)
+    if guests is not None:
+        dropped = await guests.on_session_deleted(
+            session_id,
+            proof_hashes=guest_proof_hashes,
+            revoke_now=defer_guest_revokes is None,
+        )
+        if defer_guest_revokes is not None:
+            defer_guest_revokes.extend(dropped)
     agent.nets.forget(session_id)
     await app.state.lmstudio.forget(session_id)
     if broadcast and ((kept and kept != pre_kept) or (note and note != pre_note)):
@@ -633,8 +647,18 @@ class RelayControl:
         self._enabled = enabled
         self._relay: Relay | None = None
         self._room_before: RoomBefore | None = None
+        self._room_id = config.wormhole_room_id
+        self._mac_key = config.mac_key
         # Where phones find it. `None` while it is switched off.
         self.url: str | None = None
+
+    @property
+    def enabled(self) -> bool:
+        return self._relay is not None
+
+    @property
+    def active_relay(self) -> Relay | None:
+        return self._relay
 
     @property
     def connected(self) -> bool:
@@ -664,7 +688,19 @@ class RelayControl:
     async def reconnect(self, timeout: float = 10.0) -> bool:
         return await self._relay.reconnect(timeout=timeout) if self._relay is not None else False
 
+    async def register_guest_proof(self, proof_hash: str, *, expires_at: int) -> str:
+        if self._relay is None:
+            return "unavailable"
+        return await self._relay.register_guest_proof(proof_hash, expires_at=expires_at)
+
+    async def revoke_guest_proof(self, proof_hash: str) -> bool:
+        if self._relay is None:
+            return False
+        return await self._relay.revoke_guest_proof(proof_hash)
+
     def start(self) -> None:
+        self._room_id = self._config.wormhole_room_id
+        self._mac_key = self._config.mac_key
         if self._enabled is True:
             self.url = normalize_wormhole_url(self._config.wormhole_url)
         else:
@@ -683,6 +719,12 @@ class RelayControl:
                 await room.stop()
 
     async def restart(self) -> None:
+        rotated = (
+            self._config.wormhole_room_id != self._room_id
+            or self._config.mac_key != self._mac_key
+        )
+        if rotated and (guests := getattr(self._app.state, "guests", None)) is not None:
+            await guests.revoke_all(relay=self._relay)
         await self.stop()
         self.start()
 
@@ -940,6 +982,23 @@ def create_app(
                 app.state.night_recovery_task = None
 
         recovery_task.add_done_callback(_clear_recovery)
+        guests = Guests(
+            db=database,
+            config=cfg,
+            devices=devices,
+            relay=relay,
+            agent=agent,
+            work=work,
+        )
+        await guests.start()
+        app.state.guests = guests
+        prior_on_guest_event = agent.broadcaster.on_event
+
+        def _on_session_event_with_guests(session_id: str, event: dict[str, Any]) -> None:
+            prior_on_guest_event(session_id, event)
+            guests.hear(session_id, event)
+
+        agent.broadcaster.on_event = _on_session_event_with_guests
         app.state.pending_purges = {}
         app.state.delete_tokens = {}
         app.state.purging_sessions = set()
@@ -956,9 +1015,17 @@ def create_app(
         app.state.terminals = terminals
         app.state.terminal_sockets = terminal_sockets
         app.state.terminals_closing = False
+        startup_guest_revokes: list[str] = []
         for deleted in await database.list_deleted_sessions():
-            await _purge_session(app, deleted.id, broadcast=False)
+            await _purge_session(
+                app,
+                deleted.id,
+                broadcast=False,
+                defer_guest_revokes=startup_guest_revokes,
+            )
         relay.start()
+        if startup_guest_revokes:
+            guests.schedule_revoke_proof_hashes(startup_guest_revokes)
         door = Door(app, devices, before)
         if network is not None:
             await door.open(network)
@@ -998,6 +1065,7 @@ def create_app(
             app.state.terminals_closing = True
             await notifications.close()
             await relay.stop()
+            await guests.close()
             await devices.close()
             await tunnels.close_all()
             await places.close()
@@ -1093,6 +1161,7 @@ def create_app(
     )
     register_places_routes(app, require_auth, require_this_mac, socket_is_allowed)
     register_terminal_routes(app, require_auth)
+    register_guest_routes(app, require_auth)
 
     @app.get("/health", dependencies=[allow("public")])
     async def health(request: Request) -> dict[str, str]:
@@ -1312,7 +1381,7 @@ def create_app(
         return _as_it_is_now(session, request)
 
     @app.get("/api/sessions/{session_id}", dependencies=look_guards)
-    async def get_session(session_id: str, request: Request) -> SessionDetail:
+    async def get_session(session_id: str, request: Request) -> dict[str, Any]:
         database: Database = request.app.state.db
         agent: AgentRunner = request.app.state.agent
         session = await database.get_session(session_id)
@@ -1323,7 +1392,7 @@ def create_app(
         pending_approvals = await database.list_pending_approvals(session_id)
         pending_questions = await database.list_pending_questions(session_id)
         queued_steers = agent.get_queued_steers(session_id)
-        return SessionDetail(
+        detail = SessionDetail(
             session=session,
             messages=messages,
             pending_approvals=pending_approvals,
@@ -1334,6 +1403,8 @@ def create_app(
             active_detail=agent.get_runtime_detail(session_id),
             active_started_at=session.active_started_at,
         )
+        suggestions = await request.app.state.guests.list_suggestions(session_id)
+        return {**detail.model_dump(), "suggestions": suggestions}
 
     @app.patch("/api/sessions/{session_id}", dependencies=all_guards)
     async def update_session(
@@ -1464,6 +1535,9 @@ def create_app(
             if session is None:
                 raise HTTPException(status_code=404, detail="Session not found")
             await agent.stop(session_id)
+            guest_proof_hashes = await request.app.state.guests.collect_session_proof_hashes(
+                session_id
+            )
             deleted = await database.delete_session(session_id, only_live=True)
             if not deleted:
                 raise HTTPException(status_code=404, detail="Session not found")
@@ -1472,6 +1546,9 @@ def create_app(
                 simulators.release_session(session_id)
             await request.app.state.tunnels.close_for_session(session_id)
             await request.app.state.notifications.on_session_deleted(session_id)
+            await request.app.state.guests.on_session_deleted(
+                session_id, proof_hashes=guest_proof_hashes
+            )
             agent.nets.forget(session_id)
             await request.app.state.lmstudio.forget(session_id)
             await request.app.state.terminal_sockets.close_session(session_id)

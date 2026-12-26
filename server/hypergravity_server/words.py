@@ -4027,3 +4027,46 @@ def tunnel_unreachable(port: int, place_name: str | None = None) -> Sentence:
     if place_name:
         return f"Couldn’t reach port {port} on {place_name}. The tunnel was closed."
     return f"Couldn’t reach port {port}. The tunnel was closed."
+
+
+# ------------------------------------------------------------- guests
+
+# Keychain key is unavailable when creating a guest link.
+# words: draft
+GUEST_KEYCHAIN_UNAVAILABLE: Sentence = "Couldn’t access your Mac’s Keychain to create a guest link."
+
+# Relay is turned off when creating a guest link.
+# words: draft
+GUEST_RELAY_OFF: Sentence = "Turn on the relay in Settings to create a guest link."
+
+# Relay does not support or refused guest proof registration.
+# words: draft
+GUEST_RELAY_UNAVAILABLE: Sentence = "Couldn’t register this guest link on the relay. Try again later."
+
+# Guest link was not found.
+# words: draft
+GUEST_LINK_NOT_FOUND: Sentence = "This guest link wasn’t found."
+
+# Guest suggestion was not found.
+# words: draft
+GUEST_SUGGESTION_NOT_FOUND: Sentence = "This suggestion wasn’t found."
+
+# Guest suggestion was already accepted or dismissed.
+# words: draft
+GUEST_SUGGESTION_RESOLVED: Sentence = "This suggestion was already reviewed."
+
+# Guest suggestion cannot be accepted while the session is already running.
+# words: draft
+GUEST_SESSION_BUSY: Sentence = "The agent is still working. Stop it or wait before accepting."
+
+# Guest submitted an empty suggestion.
+# words: draft
+GUEST_SUGGESTION_EMPTY: Sentence = "Enter a suggestion before sending."
+
+# Guest exceeded the suggestion rate limit.
+# words: draft
+GUEST_RATE_LIMITED: Sentence = "Too many suggestions. Wait a minute and try again."
+
+# Pairing keys rotated while a guest link was being created.
+# words: draft
+GUEST_PAIRING_ROTATED: Sentence = "Pairing keys changed while creating this guest link. Try again."

@@ -16,7 +16,7 @@ from urllib.parse import unquote
 
 from starlette.types import ASGIApp, Message, Scope
 
-from .devices import Devices, Guest, NotKnown
+from .devices import GUEST_PREFIX, Devices, Guest, NotKnown
 from .noise import MAX_PACKET, TAG, Channel
 
 logger = logging.getLogger("hypergravity.channel")
@@ -439,21 +439,34 @@ class Phone:
             self.put(b"X", 0, UNKNOWN_PHONE.to_bytes(2))
             return self.end(politely=True)
         self._guest = None
-        device_kind = self.devices.kind_of(self.device)
-        rights = self.devices.rights_of(self.device)
-        if rights is None:
-            self.put(b"X", 0, UNKNOWN_PHONE.to_bytes(2))
-            return self.end(politely=True)
-        self.scope = {
-            "asgi": {"version": "3.0", "spec_version": "2.4"},
-            "server": ("phone", 0),
-            "client": (self.address, 0),
-            "root_path": "",
-            # Set here and nowhere else. It takes the place of the token of this Mac.
-            "phone": self.device,
-            "device_kind": device_kind or "phone",
-            "rights": rights,
-        }
+        if self.device.startswith(GUEST_PREFIX):
+            guest_id = self.device.removeprefix(GUEST_PREFIX)
+            self.scope = {
+                "asgi": {"version": "3.0", "spec_version": "2.4"},
+                "server": ("guest", 0),
+                "client": (self.address, 0),
+                "root_path": "",
+                # Set here and nowhere else; grants access to guest-scoped routes only.
+                "guest": guest_id,
+                "device_kind": "guest",
+                "rights": "guest",
+            }
+        else:
+            device_kind = self.devices.kind_of(self.device)
+            rights = self.devices.rights_of(self.device)
+            if rights is None:
+                self.put(b"X", 0, UNKNOWN_PHONE.to_bytes(2))
+                return self.end(politely=True)
+            self.scope = {
+                "asgi": {"version": "3.0", "spec_version": "2.4"},
+                "server": ("phone", 0),
+                "client": (self.address, 0),
+                "root_path": "",
+                # Set here and nowhere else. It takes the place of the token of this Mac.
+                "phone": self.device,
+                "device_kind": device_kind or "phone",
+                "rights": rights,
+            }
         self._watch.cancel()
         self._watch = self._loop.call_later(QUIET_SECONDS, self._check)
 
