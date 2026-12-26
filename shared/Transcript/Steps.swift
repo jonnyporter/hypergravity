@@ -59,6 +59,7 @@ struct TranscriptStep: Identifiable, Equatable, Sendable {
     var subAgents: [TranscriptSubAgent] = []
     /// When the work under way began.
     var startedAt: Date?
+    var sourceMessageIDs: Set<String> = []
 
     var isRunning: Bool {
         tools.contains { $0.status == .running }
@@ -581,6 +582,7 @@ struct StepList: View {
                         }
                     }
                 )
+                .id(step.id)
             }
         }
         .background(alignment: .topLeading) {

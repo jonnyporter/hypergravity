@@ -152,6 +152,9 @@ struct TranscriptTests {
         if case let .activity(activity) = items[0] {
             #expect(activity.steps.count == 1)
             #expect(activity.steps[0].tools.map(\.id) == ["tc1", "tc2", "tc3"])
+            #expect(activity.stepID(for: "a1") == activity.steps[0].id)
+            #expect(activity.stepID(for: "a2") == activity.steps[0].id)
+            #expect(activity.stepID(for: "a") == nil)
         } else {
             Issue.record("Expected one activity item")
         }

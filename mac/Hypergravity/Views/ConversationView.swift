@@ -343,6 +343,10 @@ struct ConversationView: View {
         if let exact = items.firstIndex(where: { $0.id == messageID }) {
             return exact
         }
+        if let index = items.firstIndex(where: { item in
+            guard case let .activity(activity) = item else { return false }
+            return activity.stepID(for: messageID) != nil
+        }) { return index }
         if let directActivity = activityIndex(for: messageID, in: items) {
             return directActivity
         }
@@ -545,7 +549,12 @@ struct ConversationView: View {
         proxy: ScrollViewProxy
     ) async {
         let item = items[index]
-        let targetItemID = item.id
+        let targetItemID: String
+        if case let .activity(activity) = item {
+            targetItemID = activity.stepID(for: targetID) ?? item.id
+        } else {
+            targetItemID = item.id
+        }
         let pauses = Self.shouldPauseFollowing(forTargetIndex: index, itemCount: items.count)
         if pauses {
             end.pauseFollowing()

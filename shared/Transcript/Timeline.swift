@@ -4,6 +4,10 @@ import Foundation
 struct TranscriptActivity: Identifiable, Equatable, Sendable {
     let id: String
     var steps: [TranscriptStep]
+
+    func stepID(for messageID: String) -> String? {
+        steps.first { $0.sourceMessageIDs.contains(messageID) }?.id
+    }
 }
 
 /// What a conversation shows, from top to bottom. Changes to approve and questions are not in
@@ -44,12 +48,18 @@ enum Transcript {
         var steps: [TranscriptStep] = []
         var waitingThoughts: [Thought] = []
         var waitingRemarks: [String] = []
+        var sources: Set<String> = []
+        var sourceBySlot: [Int: String] = [:]
+        for (index, slots) in folded.slotsByMessage {
+            for slot in slots { sourceBySlot[slot] = visible[index].id }
+        }
         var activityID = ""
 
         func flush() {
             if !waitingThoughts.isEmpty || !waitingRemarks.isEmpty {
                 let id = waitingThoughts.first?.id ?? "REMARK_\(steps.count)_\(activityID)"
-                steps.append(TranscriptStep(id: id, thoughts: waitingThoughts, remarks: waitingRemarks))
+                steps.append(TranscriptStep(id: id, thoughts: waitingThoughts, remarks: waitingRemarks, sourceMessageIDs: sources))
+                sources = []
                 waitingThoughts = []
                 waitingRemarks = []
             }
@@ -74,6 +84,7 @@ enum Transcript {
 
             if !reasoning.isEmpty {
                 let isRunning = state == .thinking && message.id == lastID && words.isEmpty && message.toolCalls.isEmpty
+                sources.insert(message.id)
                 waitingThoughts.append(Thought(
                     id: "THOUGHT_\(message.id)",
                     text: reasoning,
@@ -89,6 +100,7 @@ enum Transcript {
                 let hasCalls = !topLevelSlots.isEmpty || message.toolCalls.contains { isPending($0, message.id) }
                 let isRemark = hasCalls && isFollowed && !steps.isEmpty && isShortRemark(words)
                 if isRemark {
+                    sources.insert(message.id)
                     waitingRemarks.append(words)
                 } else {
                     flush()
@@ -101,6 +113,12 @@ enum Transcript {
             }
 
             for slot in topLevelSlots {
+                sources.insert(message.id)
+                var children = folded.childrenByParent[slot] ?? []
+                while let child = children.popLast() {
+                    if let id = sourceBySlot[child] { sources.insert(id) }
+                    children += folded.childrenByParent[child] ?? []
+                }
                 let tool = folded.tools[slot]
                 let subAgents = (folded.childrenByParent[slot] ?? []).isEmpty
                     ? []
@@ -110,6 +128,7 @@ enum Transcript {
                    !last.tools.isEmpty, last.tools.allSatisfy({ StepWords.isLook($0.name) }),
                    last.subAgents.isEmpty {
                     last.tools.append(tool)
+                    last.sourceMessageIDs.formUnion(sources)
                     last.thoughts += waitingThoughts
                     if tool.status == .running { last.startedAt = startedAt }
                     steps[steps.count - 1] = last
@@ -121,20 +140,29 @@ enum Transcript {
                         thoughts: waitingThoughts,
                         remarks: waitingRemarks,
                         subAgents: subAgents,
-                        startedAt: isStepRunning ? startedAt : nil
+                        startedAt: isStepRunning ? startedAt : nil,
+                        sourceMessageIDs: sources
                     ))
                 }
                 waitingThoughts = []
                 waitingRemarks = []
+                sources = []
             }
         }
 
         // A thought under way is a line of its own with a clock.
-        if let running = waitingThoughts.last, running.isRunning {
+        if let running = waitingThoughts.last, running.isRunning, let lastID {
             let earlier = waitingThoughts.dropLast()
             waitingThoughts = []
-            if !earlier.isEmpty { steps.append(TranscriptStep(id: earlier[0].id, thoughts: Array(earlier))) }
-            steps.append(TranscriptStep(id: running.id, thoughts: [running], remarks: waitingRemarks, startedAt: running.startedAt))
+            if !earlier.isEmpty {
+                steps.append(TranscriptStep(
+                    id: earlier[0].id, thoughts: Array(earlier), sourceMessageIDs: sources.subtracting([lastID])
+                ))
+            }
+            steps.append(TranscriptStep(
+                id: running.id, thoughts: [running], remarks: waitingRemarks, startedAt: running.startedAt,
+                sourceMessageIDs: earlier.isEmpty ? sources : [lastID]
+            ))
             waitingRemarks = []
         }
 
