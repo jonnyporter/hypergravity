@@ -281,7 +281,7 @@ async def _choose(desk: Desk, checks: list[dict[str, Any]]) -> list[Any]:
 async def why(desk: Desk) -> int:
     file, _, line = desk.args.location.rpartition(":")
     if not file or not line.isdecimal() or int(line) < 1:
-        raise HygProblem(i18n.t("hyg.work.why", "Give a file and line number, like src/app.py:42."))  # words: draft
+        raise HygProblem(i18n.t("hyg.work.why", "Specify a file and line number, like src/app.py:42."))  # words: draft
     params = {"path": str(desk.folder), "file": file, "line": line}
     if desk.args.session:
         params["session_id"] = (await desk.session())["id"]

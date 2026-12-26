@@ -224,7 +224,7 @@ def _format_cost(amount: float) -> str:
         return "$0"
     if amount < 0.005:
         return i18n.t("hyg.night._format_cost", "less than $0.01")
-    return i18n.t("hyg.night.estimate", "about ${amount} est.", amount=i18n.number(amount, ".2f"))
+    return i18n.t("hyg.night.estimate", "about ${amount}", amount=i18n.number(amount, ".2f"))
 
 
 def _agent_label(agent_id: str) -> str:

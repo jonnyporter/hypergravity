@@ -198,7 +198,7 @@ extension GlanceCopy {
     static var invalidLoopbackAddress: String { tr("GlanceCopy.invalidLoopbackAddress", "Invalid loopback address.") }
     static var invalidResponse: String { tr("GlanceCopy.invalidResponse", "Invalid response.") }
     static var unexpectedRedirect: String { tr("GlanceCopy.unexpectedRedirect", "Unexpected redirect.") }
-    static var routeIsNotConfigured: String { tr("GlanceCopy.routeIsNotConfigured", "Route is not configured.") }
+    static var routeIsNotConfigured: String { tr("GlanceCopy.routeIsNotConfigured", "Route isn’t configured.") }
     static var timedOut: String { tr("GlanceCopy.timedOut", "Timed out.") }
     static var endedEarly: String { tr("GlanceCopy.endedEarly", "Ended early.") }
     static var invalidFrame: String { tr("GlanceCopy.invalidFrame", "Invalid frame.") }

@@ -790,7 +790,7 @@ async def stop(desk: Desk) -> int:
             if not (await desk.mac.get(f"/api/sessions/{session['id']}"))["is_active"]:
                 desk.screen.tell(sentence(i18n.t("hyg.commands.stop.4", "Stopped {title}", title=title)))
                 return DONE
-    raise HygProblem(i18n.t("hyg.commands.stop", "Session hasn’t stopped yet. Check the app."))
+    raise HygProblem(i18n.t("hyg.commands.stop", "The session hasn’t stopped yet. Check Hypergravity."))
 
 
 _STATE_RANK = {"needs_you": 0, "ready": 1, "working": 2, "done": 3}
@@ -1403,7 +1403,7 @@ async def ls(desk: Desk) -> int:
             if hidden_archived:
                 screen.tell(screen.dim(hyg_words.archived_hint(hidden_archived)))
         else:
-            screen.tell(i18n.t("hyg.commands.ls", "No sessions yet. Start one with: hyg \"what should be done\""))
+            screen.tell(i18n.t("hyg.commands.ls", "No sessions yet. Start one with: hyg \"fix the failing test\""))
         return DONE
     raw_groups = _project_entries(active) if args.project else _state_entries(active)
     groups = [(heading, items, "active") for heading, items in raw_groups]
@@ -1521,7 +1521,7 @@ async def diff(desk: Desk) -> int:
         raise HygProblem(i18n.t("hyg.commands.diff", "{value1} doesn’t use Git, so there are no changes to compare.", value1=folder_of(session)))
     files = found["files"]
     if not files:
-        screen.tell(i18n.t("hyg.commands.diff.1", "No uncommitted changes in {value1}.", value1=folder_of(session)))
+        screen.tell(i18n.t("hyg.commands.diff.1", "No uncommitted changes in {value1}", value1=folder_of(session)))
         return DONE
     lines: list[str] = []
     groups = found.get("repos") or [{"files": files}]
@@ -1620,7 +1620,7 @@ async def push(desk: Desk) -> int:
     desk.screen.status(i18n.t("hyg.commands.push", "Pushing"))
     await desk.mac.post(f"/api/sessions/{session['id']}/git/push", limit=320)
     desk.screen.status(None)
-    desk.screen.tell(i18n.t("hyg.commands.push.1", "Pushed to {value1}.", value1=state['remote']))
+    desk.screen.tell(i18n.t("hyg.commands.push.1", "Pushed to {value1}", value1=state['remote']))
     return DONE
 
 
@@ -1631,7 +1631,7 @@ async def merge(desk: Desk) -> int:
     desk.screen.status(i18n.t("hyg.commands.merge", "Merging"))
     made = await desk.mac.post(f"/api/sessions/{session['id']}/git/bring-back", limit=620)
     desk.screen.status(None)
-    desk.screen.tell(i18n.t("hyg.commands.merge.1", "{value1} merged into {value2} in {value3}.", value1=count(state['ahead_of_original'], 'commit'), value2=made['into'], value3=short_path(session['copy_of'])))
+    desk.screen.tell(i18n.t("hyg.commands.merge.1", "Merged {value1} into {value2} in {value3}", value1=count(state['ahead_of_original'], 'commit'), value2=made['into'], value3=short_path(session['copy_of'])))
     return DONE
 
 
@@ -2056,7 +2056,7 @@ async def downloads(desk: Desk) -> int:
         for row in rows:
             desk.screen.tell(f"{row['display_name']}  {desk.screen.dim(row['line'])}")
         if not rows:
-            desk.screen.tell(i18n.t("hyg.commands.downloads.2", "No downloads in progress."))
+            desk.screen.tell(i18n.t("hyg.commands.downloads.2", "No downloads in progress"))
         return DONE
     if do not in _CHANGES:
         raise HygProblem(i18n.t("hyg.commands.downloads", "Use hyg downloads pause, resume, or cancel followed by a model name."))
@@ -2076,28 +2076,28 @@ async def trash(desk: Desk) -> int:
         if not await desk.review(str(asked)):
             return FAILED
         await desk.mac.post("/api/models/trash", {"model_id": model["id"], "confirmed": True}, limit=60)
-    desk.screen.tell(i18n.t("hyg.commands.trash", "Moved {value1} to the Trash.", value1=model['display_name']))
+    desk.screen.tell(i18n.t("hyg.commands.trash", "Moved {value1} to the Trash", value1=model['display_name']))
     return DONE
 
 
 async def unload(desk: Desk) -> int:
     await _spare_the_work(desk)
     await desk.mac.post("/api/models/unload", limit=120)
-    desk.screen.tell(i18n.t("hyg.commands.unload", "Model unloaded."))
+    desk.screen.tell(i18n.t("hyg.commands.unload", "Model unloaded"))
     return DONE
 
 
 async def pair(desk: Desk) -> int:
     # The code is the key to this Mac, so it never goes into a file or to another program.
     if not desk.screen.answers_live:
-        raise NotConfirmed(i18n.t("hyg.commands.pair.1", "Pairing code is only shown in a terminal."))
+        raise NotConfirmed(i18n.t("hyg.commands.pair.1", "The QR code is only shown in a terminal."))
     from ..pairing import render_terminal_qr
 
     # The person sits at the Mac and shows the code to a phone of their own.
     info = await desk.mac.post("/api/pairing", {"kind": "phone", "rights": "all"})
     assert info["pairing_uri"]
     desk.screen.tell(render_terminal_qr(info["pairing_uri"]))
-    desk.screen.tell(i18n.t("hyg.commands.pair", "Scan this with the Hypergravity app on your iPhone. Anyone with this code can use this Mac."))
+    desk.screen.tell(i18n.t("hyg.commands.pair", "Scan this with Hypergravity on your iPhone. Anyone with this QR code can use this Mac."))
     return DONE
 
 

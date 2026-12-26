@@ -64,8 +64,8 @@ struct RelayProblemTests {
     private let words: [(RelayProblem, String)] = [
         (.macNotThere, "Your Mac isn’t connected to the relay."),
         (.tooManyDevices, "Too many devices are connected to the relay."),
-        (.keyRefused, "The relay rejected this pairing key. Scan the pairing code on your Mac again."),
-        (.replyTooLarge, "The reply from your Mac is too large for the relay."),
+        (.keyRefused, "The relay rejected this pairing key. Scan the QR code on your Mac to pair again."),
+        (.replyTooLarge, "The response from your Mac is too large for the relay."),
     ]
 
     @Test func itsWordsComeUp() {

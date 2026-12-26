@@ -1456,7 +1456,7 @@ def lost_in(commit: str, title: str) -> Part:
 
 
 # `hyg running` when nothing does.
-NOTHING_RUNS: Sentence = _i.Word("NOTHING_RUNS", "No programs are running in your projects.")
+NOTHING_RUNS: Sentence = _i.Word("NOTHING_RUNS", "No programs running in your projects.")
 
 
 # `hyg running --stop 5173`, and nothing has this port or number.
@@ -1507,7 +1507,7 @@ ENGINE_SAYS: dict[str, Sentence] = {
     # A check was to be written for a folder that is not part of the project.
     "outside": _i.Word("ENGINE_SAYS.3", "This folder is outside the project."),
     # A saved state that somebody deleted.
-    "no_state": _i.Word("ENGINE_SAYS.4", "Saved state wasn’t found."),
+    "no_state": _i.Word("ENGINE_SAYS.4", "The saved state wasn’t found."),
     # Two branches or folders that Git cannot put next to each other.
     "not_comparable": _i.Word("ENGINE_SAYS.5", "Git couldn’t compare these."),
 }
@@ -3888,7 +3888,7 @@ RULE_DISK_LOW: Sentence = _i.Word("RULE_DISK_LOW", "Paused until more disk space
 # Shown when an external_once step was interrupted and cannot be retried safely.
 # words: draft
 RULE_UNCERTAIN: Sentence = _i.Word("RULE_UNCERTAIN", "Check whether this finished before running it again.")
-RULE_REVIEW_STEP: Line = _i.Word("RULE_REVIEW_STEP", "Review the waiting step in Rules")  # words: draft
+RULE_REVIEW_STEP: Line = _i.Word("RULE_REVIEW_STEP", "Review the held step in Rules")  # words: draft
 
 # Shown when a local_copy step cannot restore from a checkpoint after restart.
 # words: draft
@@ -4402,17 +4402,17 @@ RELATED_REQUESTS = _i.Word("RELATED_REQUESTS", "Related pull requests")  # words
 MULTI_PRIVATE = _i.Word("MULTI_PRIVATE", "Remove private values first.")  # words: draft
 MULTI_REQUEST_FAILED = _i.Word("MULTI_REQUEST_FAILED", "Pushed, couldn’t open the pull request.")  # words: draft
 MULTI_PUSH_FAILED = _i.Word("MULTI_PUSH_FAILED", "Couldn’t push. Check the remote branch.")  # words: draft
-MULTI_LINK_FAILED = _i.Word("MULTI_LINK_FAILED", "Opened, couldn’t add links to the other requests.")  # words: draft
+MULTI_LINK_FAILED = _i.Word("MULTI_LINK_FAILED", "Opened, couldn’t link the other pull requests.")  # words: draft
 
 
 def disk_full(free: int | None) -> str:
     if free is None:
-        return _i.t("disk_full", "Free some space on your Mac to keep working.")  # words: draft
-    return _i.t("disk_full.2", "Your Mac has {megabytes} MB free and needs more space to keep working.",  # words: draft
+        return _i.t("disk_full", "Free up disk space on your Mac to keep working.")  # words: draft
+    return _i.t("disk_full.2", "Your Mac has {megabytes} MB of free disk space and needs more to keep working.",  # words: draft
                 megabytes=_i.number(free // 1_000_000))
 
 
-DISK_PAUSED = _i.Word("DISK_PAUSED", "Stopped because your Mac ran out of space")  # words: draft
+DISK_PAUSED = _i.Word("DISK_PAUSED", "Stopped because your Mac ran out of disk space")  # words: draft
 
 
 def joined_clash(path: str, start: int, ours: int, theirs: int, sha: str, undone: bool) -> str:
@@ -4420,7 +4420,7 @@ def joined_clash(path: str, start: int, ours: int, theirs: int, sha: str, undone
     if undone:
         return _i.t("joined_clash.undone", "Check failed. Undid the clash fix in {path}, lines {lines}. See git show {sha}.",  # words: draft
                     path=path, lines=lines, sha=sha)
-    return _i.t("joined_clash", "Solved a clash in {path}, lines {lines}. See git show {sha}.",  # words: draft
+    return _i.t("joined_clash", "Resolved a clash in {path}, lines {lines}. See git show {sha}.",  # words: draft
                 path=path, lines=lines, sha=sha)
 
 

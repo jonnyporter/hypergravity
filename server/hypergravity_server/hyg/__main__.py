@@ -97,7 +97,7 @@ Changes
   hyg pr --list        list open pull requests, --show for the current one
   hyg issue [WORDS]    search issues in this project
   hyg why FILE:LINE    see where a line came from
-  hyg land --all       merge ready tasks in order
+  hyg land --all       merge ready sessions in order
                        --no-resolve to leave clashes
   hyg back             restore files before a message, --before ID or --undo
 
@@ -138,7 +138,7 @@ This Mac
                        --helper NAME to speed up an installed model
   hyg downloads        show downloads, or pause, resume, or cancel
   hyg trash NAME       move a model to the Trash
-  hyg pair             pairing code for your phone
+  hyg pair             show QR code to pair your iPhone
   hyg open [FOLDER]    open Hypergravity
 {moving_in}
 

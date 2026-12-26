@@ -130,7 +130,7 @@ enum Copy {
 
         /// Where: the same line, below "No model loaded". When: the Mac does not tell how much
         /// memory is free. Longest: 40.
-        static var loadsOne: String { tr("List.loadsOne", "Your Mac loads a model when you start.") }
+        static var loadsOne: String { tr("List.loadsOne", "Loads a model when you start a session.") }
 
         /// Where: below a title. When: a question is open and its words are not known on this
         /// device yet. Longest: 40.
@@ -448,7 +448,7 @@ enum Copy {
         /// The same, when nothing was found and a command was typed.
         static var useOwn: String { tr("Checks.useOwn", "Save and run") }
         /// The same, when none is ticked any more: from now on none run.
-        static var useNone: String { tr("Checks.useNone", "Disable checks") }
+        static var useNone: String { tr("Checks.useNone", "Turn off checks") }
         static var cancel: String { tr("Checks.cancel", "Cancel") }
         static var run: String { tr("Checks.run", "Run checks") }
         static var runAgain: String { tr("Checks.runAgain", "Run again") }
@@ -529,7 +529,7 @@ enum Copy {
         /// Commits what is not committed yet.
         static var commit: String { tr("Main.commit", "Commit uncommitted changes") }
         /// Looks whether the branch has changed the same lines in the meantime.
-        static func compare(_ branch: String) -> String { tr("Main.compare", "Check for changes in {1}", "\(branch)") }
+        static func compare(_ branch: String) -> String { tr("Main.compare", "Check for clashes with {1}", "\(branch)") }
         /// Joins what is new there with this work, in this work's own copy.
         static var takeIn: String { tr("Main.takeIn", "Merge new changes into this copy") }
         /// Runs the chosen checks on the result, before anything is changed in the branch.
@@ -573,7 +573,7 @@ enum Copy {
         }
         /// The same, when nobody knows with which commit. Longest: 60.
         static func isBack(_ lines: Int) -> String {
-            lines == 1 ? tr("Main.isBack", "This session removed this line, but it is back.") : tr("Main.isBack.2", "This session removed these lines, but they are back.")
+            lines == 1 ? tr("Main.isBack", "This session removed this line, but it’s back.") : tr("Main.isBack.2", "This session removed these lines, but they’re back.")
         }
         /// Where: below the lines. When: there are more at this place than can be shown. Longest: 24.
         static func more(_ count: Int) -> String { trPlural("Main.more", count, "and {1} more line", "and {1} more lines", "\(CountWords.number(count))") }
@@ -855,7 +855,7 @@ enum Copy {
         static func branchFirst(_ branch: String) -> String { tr("Git.branchFirst", "This session is on {1}. A pull request needs its own branch.", "\(branch)") }
         /// Where: instead of the form. When: the project is not on GitHub, or the program that
         /// talks to GitHub is missing or not signed in. Longest: 120.
-        static var noGitHub: String { tr("Git.noGitHub", "Pull requests require a project on GitHub with the gh command installed and signed in.") }
+        static var noGitHub: String { tr("Git.noGitHub", "Pull requests require a project on GitHub with the `gh` command installed and signed in.") }
         /// Where: instead of the form. When: there is no commit yet that main does not have.
         /// Longest: 80.
         static var nothingToAsk: String { tr("Git.nothingToAsk", "No new commits for a pull request yet.") }
@@ -883,7 +883,7 @@ enum Copy {
         static var goOn: String { tr("Asked.goOn", "Asked agent to continue") }
         // words: draft
         static var handOver: String { tr("Asked.handOver", "Handed over to another agent") }
-        static var afterLimit: String { tr("Asked.afterLimit", "Limit reached. Handed over to another agent") } // words: draft
+        static var afterLimit: String { tr("Asked.afterLimit", "Limit reached, handed over to another agent") } // words: draft
         // words: draft
         static var handOverClean: String { tr("Asked.handOverClean", "Started clean, kept agreed goal") }
         // words: draft
@@ -1487,7 +1487,7 @@ enum Copy {
         }
         /// Where: below it. Longest: 90.
         static func note(sessions: Int) -> String {
-            sessions > 1 ? tr("Unload.note", "The sessions stop until a model is loaded again.") : tr("Unload.note.2", "The session stops until a model is loaded again.")
+            sessions > 1 ? tr("Unload.note", "The sessions will stop until a model is loaded again.") : tr("Unload.note.2", "The session will stop until a model is loaded again.")
         }
         /// Where: the button in the list of models, and the one that answers the question. All
         /// that are loaded go at once. Longest each: 12.
@@ -1503,7 +1503,7 @@ enum Copy {
         static func note(isWorking: Bool, isInCopy: Bool) -> String {
             (isWorking ? tr("Delete.note", "This stops the session and deletes the conversation on your Mac and iPhone. ") : tr("Delete.note.2", "This deletes the conversation on your Mac and iPhone. "))
                 + (isInCopy ? tr("Delete.note.3", "The session’s copy of the project is deleted too, or kept on disk if it has changes that aren’t merged or committed elsewhere.")
-                    : tr("Delete.note.4", "Changed files in the project stay as they are."))
+                    : tr("Delete.note.4", "Files in the project won’t be changed or deleted."))
         }
     }
 
@@ -1527,7 +1527,7 @@ enum Copy {
         static var partial: String { tr("Restore.partial", "Some files weren’t restored") } // words: draft
         static var doneNote: String { tr("Restore.doneNote", "Back to how they were before that message.") }
         static var undone: String { tr("Restore.undone", "Undone") }
-        static var undoneNote: String { tr("Restore.undoneNote", "Files are back to how they were before you reverted them.") }
+        static var undoneNote: String { tr("Restore.undoneNote", "Files are back to how they were before you restored them.") }
         /// When: it did not work. What went wrong follows as a sentence of the Mac.
         static var couldNotLook: String { tr("Restore.couldNotLook", "Couldn’t check changes") }
         static var couldNotRestore: String { tr("Restore.couldNotRestore", "Couldn’t restore files") }
@@ -1552,8 +1552,8 @@ enum Copy {
                 return tr("Pairing.noAnswer.3", "Couldn’t reach your Mac directly or through the relay. Check that your Mac is awake and online, and that Hypergravity is open.")
             }
             return isNear
-                ? tr("Pairing.noAnswer.4", "Couldn’t reach your Mac. Check that Hypergravity is open on your Mac, both devices are on the same Wi-Fi, and Local Network is enabled in Settings.")
-                : tr("Pairing.noAnswer.5", "Your Mac didn’t respond, and this code has no relay. Join your Mac’s Wi-Fi and try again, or turn on “Relay” in Hypergravity settings on your Mac and scan or paste the new code.")
+                ? tr("Pairing.noAnswer.4", "Couldn’t reach your Mac. Check that Hypergravity is open on your Mac, both devices are on the same Wi-Fi, and Local Network is turned on in Settings.")
+                : tr("Pairing.noAnswer.5", "Couldn’t reach your Mac, and this QR code or link has no relay. Join your Mac’s Wi-Fi and try again, or turn on “Relay” in Hypergravity Settings on your Mac and scan the new QR code or paste the new link.")
         }
         /// Where: the same place. When: someone chose "Paste link" and has copied nothing. Longest: 120.
         static var nothingToPaste: String { tr("Pairing.nothingToPaste", "Nothing to paste. Copy the pairing link in Hypergravity on your Mac first.") }
@@ -1563,7 +1563,7 @@ enum Copy {
         /// Where: in the settings of the Mac app, below the switch for the relay. When: it was
         /// turned on or the page was opened a few seconds ago, and it is not connected yet.
         /// Longest: 60.
-        static var connecting: String { tr("Relay.connecting", "Connecting to the relay.") }
+        static var connecting: String { tr("Relay.connecting", "Connecting to the relay") }
         static var connected: String { tr("Relay.connected", "Relay connected.") }
         /// When: the same, for longer.
         static var noAnswer: String { tr("Relay.noAnswer", "Relay isn’t responding. Hypergravity retries automatically.") }
@@ -1616,10 +1616,10 @@ enum Copy {
         static var empty: String { tr("Env.empty", "Empty") }
         /// Where: a field, before anything is typed. When: the cursor is in it, and the old value stays
         /// hidden. Longest: 12.
-        static var newValue: String { tr("Env.newValue", "Enter value") }
+        static var newValue: String { tr("Env.newValue", "New value") }
         /// Where: the last row of a file, below the names. When: always. One can type a name there.
         /// Longest: 12.
-        static var newName: String { tr("Env.newName", "New name") }
+        static var newName: String { tr("Env.newName", "New key") }
         /// Where: beside that, where the value will stand. When: no name is typed yet. True: many lines
         /// with names and values can be pasted there at once. Longest: 20.
         static var orLines: String { tr("Env.orLines", "or paste .env lines") }
@@ -1641,7 +1641,7 @@ enum Copy {
         static var takeFromCopy: String { tr("Env.takeFromCopy", "Use copy’s value") }
         /// Where: below all rows. When: always. True: a program needs its keys, so it can read them, also
         /// when an agent starts it. The agent itself gets only names. Longest: 120.
-        static var programs: String { tr("Env.programs", "Agents see names, not values. Programs an agent runs can still read this file.") }
+        static var programs: String { tr("Env.programs", "Agents see keys, not values. Programs an agent runs can still read this file.") }
         /// Where: below a name. When: it sounds secret, and a build puts names like it into the website. Longest: 60.
         static var isPublic: String { tr("Env.isPublic", "Exposed to every browser that opens the site.") }
         /// Where: below a name such as PATH or NODE_OPTIONS. Longest: 50.
@@ -1664,23 +1664,23 @@ enum Copy {
         static var goesToGit: String { tr("Env.goesToGit", "This file isn’t ignored by Git. The next commit will include its values.") }
         /// Where: above the rows. When: Git already has this file. True: whoever has the repository can
         /// read the values, also after they are taken out. Longest: 110.
-        static var inGit: String { tr("Env.inGit", "This file is in Git. Anyone with the Git history can read its values, even if removed. Replace these keys.") }
+        static var inGit: String { tr("Env.inGit", "This file is in Git. Anyone with the Git history can read its values, even if removed. Replace any secrets.") }
         /// Where: in place of the rows. When: there is an example and no .env yet. Longest: 24.
         static var none: String { tr("Env.none", "No .env yet") }
         /// Where: below that. Longest: 60.
-        static func fromExample(_ file: String) -> String { tr("Env.fromExample", "{1} has the names this project needs.", "\(file)") }
+        static func fromExample(_ file: String) -> String { tr("Env.fromExample", "{1} has the keys this project needs.", "\(file)") }
         /// Where: the button below that. When: one click copies the example. Longest: 14.
         static var make: String { tr("Env.make", "Create .env") }
         /// Where: a notice. When: what was pasted, or added, has another value for names that are there.
         /// All the others are saved already. Longest: 90.
         static func replace(_ names: [String], risky: [String]) -> String {
-            let there = names.count == 1 ? tr("Env.replace", "{1} already has a value.", "\(names[0])") : tr("Env.replace.2", "{1} names already have values: {2}.", "\(names.count)", "\(names.formatted(.list(type: .and).locale(AppLanguage.locale)))")
+            let there = names.count == 1 ? tr("Env.replace", "{1} already has a value.", "\(names[0])") : tr("Env.replace.2", "{1} keys already have values: {2}.", "\(names.count)", "\(names.formatted(.list(type: .and).locale(AppLanguage.locale)))")
             let new = trPlural("Env.replace.3", risky.count, "{1} changes how programs start.", "{1} change how programs start.", "\(risky.formatted(.list(type: .and).locale(AppLanguage.locale)))")
             return [names.isEmpty ? nil : there, risky.isEmpty ? nil : new].compactMap(\.self).joined(separator: " ")
         }
         /// Where: the two buttons of that notice. Longest: 14.
         static var replaceButton: String { tr("Env.replaceButton", "Replace") }
-        static func keepOld(_ count: Int) -> String { count == 1 ? tr("Env.keepOld", "Keep old") : tr("Env.keepOld.2", "Keep old ones") }
+        static func keepOld(_ count: Int) -> String { count == 1 ? tr("Env.keepOld", "Keep existing") : tr("Env.keepOld.2", "Keep existing") }
         /// Where: the two buttons in place of those. When: the names are new, and only change how
         /// programs start. Longest: 12.
         static var addButton: String { tr("Env.addButton", "Add") }
@@ -1688,7 +1688,7 @@ enum Copy {
         /// VoiceOver: the button "Undo" beside "Saved". When: a value was changed, or a name taken out.
         static func undo(_ name: String) -> String { tr("Env.undo", "Undo change to {1}", "\(name)") }
         /// Where: a notice. When: pasted text had no line with a name and a value, or nothing new. Longest: 60.
-        static var nothingToPaste: String { tr("Env.nothingToPaste", "No new NAME=value lines found.") }
+        static var nothingToPaste: String { tr("Env.nothingToPaste", "No new KEY=value lines found.") }
         /// Where: the menu of a row. Longest: 14.
         static var copyName: String { tr("Env.copyName", "Copy name") }
         static var remove: String { tr("Env.remove", "Remove") }
@@ -1702,7 +1702,7 @@ enum Copy {
         /// Where: the button beside that. When: the old values are written back. Longest: 14.
         static var restore: String { tr("Env.restore", "Restore") }
         /// Where: below the rows. When: a line is no name with a value, and no comment. Longest: 50.
-        static func oddLine(_ line: Int) -> String { tr("Env.oddLine", "Line {1} isn’t a valid NAME=value line.", "\(line)") }
+        static func oddLine(_ line: Int) -> String { tr("Env.oddLine", "Line {1} isn’t in KEY=value format.", "\(line)") }
         /// Where: a file that has keys and isn’t a list of names, such as server.pem. Longest: 60.
         static var secretFile: String { tr("Env.secretFile", "Hidden by default because this file contains keys.") }
         /// Where: the button below that. Longest: 12.
@@ -1753,7 +1753,7 @@ enum Copy {
         static var value: String { tr("Env.value.2", "Value") }
         /// Where: below the field of that card. True: the value goes into the file, and the agent only hears
         /// that it is there. Longest: 90.
-        static func goesInto(_ file: String, _ who: String) -> String { tr("Env.goesInto", "Saved to {1}. {2} only sees that it’s set, not the value.", "\(file)", "\(who)") }
+        static func goesInto(_ file: String, _ who: String) -> String { tr("Env.goesInto", "Saves to {1}. {2} only sees that it’s set, not the value.", "\(file)", "\(who)") }
         /// Where: the filled button of that card. Longest: 10.
         static var save: String { tr("Env.save", "Save") }
         /// Where: the other button. When: the work goes on without it. Longest: 14.
@@ -1872,8 +1872,8 @@ enum Copy {
         static func clash(_ who: String?) -> String { who.map { tr("Files.clash", "{1} changed the same lines", "\($0)") } ?? tr("Files.clash.2", "The same lines changed on disk") }
         /// Where: the sentence below. Longest: 100.
         static func clashNote(_ places: Int) -> String {
-            places == 1 ? tr("Files.clashNote", "Choose what to keep. Until then, both versions stay as they are.")
-                : tr("Files.clashNote.2", "Choose what to keep in each of {1} places. Until then, both versions stay as they are.", "\(places)")
+            places == 1 ? tr("Files.clashNote", "Choose what to keep. Until then, neither version changes.")
+                : tr("Files.clashNote.2", "Choose what to keep in each of {1} places. Until then, neither version changes.", "\(places)")
         }
         /// Where: small, above the person's lines of a place. Longest: 20.
         static var you: String { tr("Files.you", "You") }
@@ -1913,7 +1913,7 @@ enum Copy {
         /// Where: under that field. When: no file has these words. Longest: 40.
         static var noWords: String { tr("Files.noWords", "No matches") }
         /// Where: under the last line that was found. When: there are more than are shown. Longest: 60.
-        static func moreWords(_ count: Int) -> String { tr("Files.moreWords", "First {1} matches, type more to narrow results", "\(count)") }
+        static func moreWords(_ count: Int) -> String { tr("Files.moreWords", "First {1} matches. Keep typing to narrow results.", "\(count)") }
         /// Where: what VoiceOver says for a line that was found.
         static func lineSays(_ line: Int, _ text: String) -> String { tr("Files.lineSays", "Line {1}: {2}", "\(line)", "\(text)") }
         /// Where: under a picture. Longest: 24.
@@ -5488,7 +5488,7 @@ enum Copy {
         // words: draft
         static var confirmMergeTargetsNote: String { tr("Multi.confirmMergeTargetsNote", "Review each repository, target branch, and message before merging.") }
         // words: draft
-        static var confirmPushTargetsNote: String { tr("Multi.confirmPushTargetsNote", "Repositories with a remote push in order.") }
+        static var confirmPushTargetsNote: String { tr("Multi.confirmPushTargetsNote", "Repositories with a remote are pushed in order.") }
         // words: draft
         static func confirmPRButton(_ count: Int) -> String { tr("Multi.confirmPRButton", "Open {1}", "\(CountWords.number(count))") }
         // words: draft
@@ -5502,7 +5502,7 @@ enum Copy {
         // words: draft
         static var missingLandingID: String { tr("Multi.missingLandingID", "Merge details aren’t available yet. Refresh and try again.") }
         // words: draft
-        static var missingExpectedTip: String { tr("Multi.missingExpectedTip", "Refresh before continuing so every branch matches.") }
+        static var missingExpectedTip: String { tr("Multi.missingExpectedTip", "Refresh before continuing to check the latest branch state.") }
         // words: draft
         static var missingMessage: String { tr("Multi.missingMessage", "Enter a commit message for each changed repository.") }
         // words: draft
@@ -5522,11 +5522,11 @@ enum Copy {
         // words: draft
         static var hideDetails: String { tr("Multi.hideDetails", "Hide details") }
         // words: draft
-        static var cachedOffline: String { tr("Multi.cachedOffline", "Showing last known status.") }
+        static var cachedOffline: String { tr("Multi.cachedOffline", "Showing last known status") }
         // words: draft
         static var checkingRepos: String { tr("Multi.checkingRepos", "Checking repositories") }
         // words: draft
-        static var clashSameLines: String { tr("Multi.clashSameLines", "Main changed the same lines") }
+        static var clashSameLines: String { tr("Multi.clashSameLines", "The target branch changed the same lines") }
         // words: draft
         static var showMissingLines: String { tr("Multi.showMissingLines", "Show missing lines") }
         // words: draft
@@ -6097,7 +6097,7 @@ enum Copy {
         // words: draft
         static var commandsHeading: String { tr("MovingIn.commandsHeading", "Commands") }
         // words: draft
-        static var noMatchingCommands: String { tr("MovingIn.noMatchingCommands", "No matching commands.") }
+        static var noMatchingCommands: String { tr("MovingIn.noMatchingCommands", "No matching commands") }
         // words: draft
         static func portableFile(_ path: String) -> String { tr("MovingIn.portableFile", "File: {1}", path) }
         // words: draft
@@ -6121,9 +6121,9 @@ enum Copy {
         // words: draft
         static var keybindingsLoadFailed: String { tr("MovingIn.keybindingsLoadFailed", "Couldn’t load keybindings.json. Previous shortcuts stay active.") }
         // words: draft
-        static var keybindingsSaveFailed: String { tr("MovingIn.keybindingsSaveFailed", "Couldn’t save keybindings.json. Previous shortcuts stay active.") }
+        static var keybindingsSaveFailed: String { tr("MovingIn.keybindingsSaveFailed", "Couldn’t save keybindings.json. Your previous shortcuts are still in use.") }
         // words: draft
-        static var keybindingsImportInvalid: String { tr("MovingIn.keybindingsImportInvalid", "Couldn’t import that file. Current shortcuts stay active.") }
+        static var keybindingsImportInvalid: String { tr("MovingIn.keybindingsImportInvalid", "Couldn’t import that file. Your current shortcuts are unchanged.") }
         // words: draft
         static var fixedHeading: String { tr("MovingIn.fixedHeading", "Fixed") }
         // words: draft
@@ -6136,7 +6136,7 @@ enum Copy {
         // words: draft
         static var lostMac: String { tr("Preview.lostMac", "Lost connection to Mac") }
         // words: draft
-        static var blockedPage: String { tr("Preview.blockedPage", "That page is outside this project, so it stays closed.") }
+        static var blockedPage: String { tr("Preview.blockedPage", "That page is outside this project, so it wasn’t opened.") }
         // words: draft
         static var noBootedSimulator: String { tr("Preview.noBootedSimulator", "No simulator is running. Start one on your Mac.") }
         // words: draft
@@ -8090,7 +8090,7 @@ extension Copy {
         static var costHeading: String { tr("Night.costHeading", "What it cost") }
         // words: draft
         static func localCost(tasks: Int) -> String {
-            trPlural("Night.localCost", tasks, "This Mac, {1} task, $0", "This Mac, {1} tasks, $0", "\(CountWords.number(tasks))")
+            trPlural("Night.localCost", tasks, "Model on this Mac, {1} task, $0", "Model on this Mac, {1} tasks, $0", "\(CountWords.number(tasks))")
         }
         // words: draft
         static func agentCost(name: String, tasks: Int, usd: String) -> String {
@@ -8129,9 +8129,9 @@ extension Copy {
         // words: draft
         static var counting: String { tr("Week.counting", "Counting this week") }
         // words: draft
-        static var noneThisWeek: String { tr("Week.noneThisWeek", "None this week.") }
+        static var noneThisWeek: String { tr("Week.noneThisWeek", "None this week") }
         // words: draft
-        static var noSessions: String { tr("Week.noSessions", "No sessions for this count.") }
+        static var noSessions: String { tr("Week.noSessions", "No sessions for this count") }
         // words: draft
         static var inMainHeading: String { tr("Week.inMainHeading", "In main") }
         // words: draft
@@ -8198,7 +8198,7 @@ extension Copy {
         static func reworkLine(agent: String, inMain: Int, followUps: Int, undone: Int) -> String {
             var parts = [tr("Week.reworkLine", "{1} in main", "\(CountWords.number(inMain))")]
             if followUps > 0 {
-                let fixText = trPlural("Week.reworkLine.2", followUps, "{1} needed a follow-up fix", "{1} needed follow-up fixes", "\(CountWords.number(followUps))")
+                let fixText = trPlural("Week.reworkLine.2", followUps, "{1} needed a fix", "{1} needed fixes", "\(CountWords.number(followUps))")
                 parts.append(fixText)
             }
             if undone > 0 {
@@ -9940,7 +9940,7 @@ extension Copy {
     enum Language {
         static var title: String { tr("Language.title", "Language") } // words: draft
         static var system: String { tr("Language.system", "System default") } // words: draft
-        static var note: String { tr("Language.note", "Changes apply at once on this Mac. Replies from your Mac follow each device language.") } // words: draft
+        static var note: String { tr("Language.note", "Changes apply right away on this Mac. Replies from this Mac use each device’s language.") } // words: draft
         static func automatic(_ name: String) -> String { tr("Language.automatic", "System default ({1})", "\(name)") } // words: draft
     }
 
@@ -10001,10 +10001,10 @@ extension Copy {
         static func labelAlreadyPairedWithTheNewMacIs(_ value1: String, _ value2: String) -> String { tr("Screen.labelAlreadyPairedWithTheNewMacIs", "Already paired with {1}. The new Mac is at {2}.", value1, value2) }
         static func labelAlreadyUsedBy(_ value1: String, _ value2: String) -> String { tr("Screen.labelAlreadyUsedBy", "Already used by {1} ({2}).", value1, value2) }
         static var labelAlt: String { tr("Screen.labelAlt", "Alt") }
-        static func labelAnotherAppUsesChooseAnotherShortcutFor(_ value1: String) -> String { tr("Screen.labelAnotherAppUsesChooseAnotherShortcutFor", "Another app uses {1}. Choose another shortcut for the quick question.", value1) }
+        static func labelAnotherAppUsesChooseAnotherShortcutFor(_ value1: String) -> String { tr("Screen.labelAnotherAppUsesChooseAnotherShortcutFor", "Another app uses {1}. Choose another shortcut for Quick question.", value1) }
         static var labelAnotherProcessIsUsingThisPortStop: String { tr("Screen.labelAnotherProcessIsUsingThisPortStop", "Another process is using this port. Stop it and try again.") }
-        static var labelAnotherProcessIsUsingThisPortSwitching: String { tr("Screen.labelAnotherProcessIsUsingThisPortSwitching", "Another process is using this port. Switching ports works right away on this Mac, but paired phones will need to pair again.") }
-        static func labelAnotherProgramAlreadyUsesHygAt(_ value1: String) -> String { tr("Screen.labelAnotherProgramAlreadyUsesHygAt", "Another program already uses hyg at {1}.", value1) }
+        static var labelAnotherProcessIsUsingThisPortSwitching: String { tr("Screen.labelAnotherProcessIsUsingThisPortSwitching", "Another process is using this port. Switching ports works right away on this Mac, but paired devices will need to pair again.") }
+        static func labelAnotherProgramAlreadyUsesHygAt(_ value1: String) -> String { tr("Screen.labelAnotherProgramAlreadyUsesHygAt", "Another program already uses `hyg` at {1}.", value1) }
         static var labelAnswer: String { tr("Screen.labelAnswer", "Answer") }
         static var labelAnswerCutOffTooLong: String { tr("Screen.labelAnswerCutOffTooLong", "Answer cut off, too long") }
         static var labelAnthropic: String { tr("Screen.labelAnthropic", "Anthropic") }
@@ -10031,7 +10031,7 @@ extension Copy {
         static var labelBlackHole: String { tr("Screen.labelBlackHole", "Black hole") }
         static var labelBlackHoleColor: String { tr("Screen.labelBlackHoleColor", "Black hole color") }
         static var labelBlueAndOrange: String { tr("Screen.labelBlueAndOrange", "Blue and orange") }
-        static var labelBootSimulator: String { tr("Screen.labelBootSimulator", "Boot simulator?") }
+        static var labelBootSimulator: String { tr("Screen.labelBootSimulator", "Start simulator?") }
         static var labelBranch: String { tr("Screen.labelBranch", "Branch") }
         static var labelBringAllToFront: String { tr("Screen.labelBringAllToFront", "Bring all to front") }
         static var labelCameraAccessIsOffForHypergravity: String { tr("Screen.labelCameraAccessIsOffForHypergravity", "Camera access is off for Hypergravity.") }
@@ -10096,7 +10096,7 @@ extension Copy {
         static var labelCommitMessage: String { tr("Screen.labelCommitMessage", "Commit message") }
         static func labelCommit2(_ value1: String) -> String { tr("Screen.labelCommit2", "Commit {1}", value1) }
         static func labelCommitsAllChangesInThisFolder(_ value1: String) -> String { tr("Screen.labelCommitsAllChangesInThisFolder", "Commits all changes in this folder{1}.", value1) }
-        static var labelCommitsAndConversationStayUnchangedYouCan: String { tr("Screen.labelCommitsAndConversationStayUnchangedYouCan", "Commits and conversation stay unchanged. You can undo this right afterward.") }
+        static var labelCommitsAndConversationStayUnchangedYouCan: String { tr("Screen.labelCommitsAndConversationStayUnchangedYouCan", "Commits and conversation won’t change. You can undo this right afterward.") }
         static var labelCommittedChangesMergeIntoTheOriginalProject: String { tr("Screen.labelCommittedChangesMergeIntoTheOriginalProject", "Committed changes merge into the original project folder.") }
         static var labelCommitting: String { tr("Screen.labelCommitting", "Committing") }
         static var labelConnect: String { tr("Screen.labelConnect", "Connect") }
@@ -10131,24 +10131,24 @@ extension Copy {
         static var labelCouldnTPreparePairingDetails: String { tr("Screen.labelCouldnTPreparePairingDetails", "Couldn’t prepare pairing details.") }
         static var labelCouldnTReachHypergravityOnThisMac: String { tr("Screen.labelCouldnTReachHypergravityOnThisMac", "Couldn’t reach Hypergravity on this Mac. Your original files are unchanged.") }
         static var labelCouldnTReadImage: String { tr("Screen.labelCouldnTReadImage", "Couldn’t read 1 image.") }
-        static var labelCouldnTReadConversationsOnThisIphone: String { tr("Screen.labelCouldnTReadConversationsOnThisIphone", "Couldn’t read conversations on this iPhone. Existing file was left untouched.") }
+        static var labelCouldnTReadConversationsOnThisIphone: String { tr("Screen.labelCouldnTReadConversationsOnThisIphone", "Couldn’t read conversations on this iPhone. The existing file is unchanged.") }
         static var labelCouldnTReadThisImage: String { tr("Screen.labelCouldnTReadThisImage", "Couldn’t read this image.") }
         static func labelCouldnTReadImages(_ value1: String) -> String { tr("Screen.labelCouldnTReadImages", "Couldn’t read {1} images.", value1) }
         static var labelCouldnTRemoveServer: String { tr("Screen.labelCouldnTRemoveServer", "Couldn’t remove this MCP server.") }
         static var labelCouldnTRemoveThisServer: String { tr("Screen.labelCouldnTRemoveThisServer", "Couldn’t remove this MCP server.") }
         static var labelCouldnTRunThatStepTryAgain: String { tr("Screen.labelCouldnTRunThatStepTryAgain", "Couldn’t run that step. Try again.") }
         static var labelCouldnTSaveConversationsOnThisIphone: String { tr("Screen.labelCouldnTSaveConversationsOnThisIphone", "Couldn’t save conversations on this iPhone.") }
-        static func labelCouldnTSaveTheKeyOnThis(_ value1: String) -> String { tr("Screen.labelCouldnTSaveTheKeyOnThis", "Couldn’t save the key on this device ({1}).", value1) }
+        static func labelCouldnTSaveTheKeyOnThis(_ value1: String) -> String { tr("Screen.labelCouldnTSaveTheKeyOnThis", "Couldn’t save the key on this device (Keychain error {1}).", value1) }
         static var labelCouldnTSaveThisAddressBecauseIts: String { tr("Screen.labelCouldnTSaveThisAddressBecauseIts", "Couldn’t save this address because its identifier isn’t valid.") }
         static var labelCouldnTSendAnswerTryAgain: String { tr("Screen.labelCouldnTSendAnswerTryAgain", "Couldn’t send your answer. Try again.") }
         static var labelCouldnTSendDecisionTryAgain: String { tr("Screen.labelCouldnTSendDecisionTryAgain", "Couldn’t send your decision. Try again.") }
         static var labelCouldnTSendYourDecisionTryAgain: String { tr("Screen.labelCouldnTSendYourDecisionTryAgain", "Couldn’t send your decision. Try again.") }
         static var labelCouldnTStopSessionTryAgain: String { tr("Screen.labelCouldnTStopSessionTryAgain", "Couldn’t stop the session. Try again.") }
         static var labelCouldnTUpdateNotificationSettings: String { tr("Screen.labelCouldnTUpdateNotificationSettings", "Couldn’t update notification settings.") }
-        static var labelCouldnTVerifyYourMacDuringPairing: String { tr("Screen.labelCouldnTVerifyYourMacDuringPairing", "Couldn’t verify your Mac during pairing, so nothing was saved. Scan a new pairing code.") }
-        static var labelCouldnTVerifyYourMacSoYour: String { tr("Screen.labelCouldnTVerifyYourMacSoYour", "Couldn’t verify your Mac, so your key wasn’t sent. Scan a new pairing code.") }
+        static var labelCouldnTVerifyYourMacDuringPairing: String { tr("Screen.labelCouldnTVerifyYourMacDuringPairing", "Couldn’t verify your Mac during pairing, so nothing was saved. Scan a new QR code.") }
+        static var labelCouldnTVerifyYourMacSoYour: String { tr("Screen.labelCouldnTVerifyYourMacSoYour", "Couldn’t verify your Mac, so your pairing key wasn’t sent. Scan a new QR code.") }
         static func labelCouldnT(_ value1: String) -> String { tr("Screen.labelCouldnT", "Couldn’t {1}", value1) }
-        static var labelCreateANewBranch: String { tr("Screen.labelCreateANewBranch", "Create a new branch") }
+        static var labelCreateANewBranch: String { tr("Screen.labelCreateANewBranch", "Create branch") }
         static var labelCreateBranch: String { tr("Screen.labelCreateBranch", "Create branch") }
         static var labelCreateCode: String { tr("Screen.labelCreateCode", "Create QR code") }
         static var labelCreating: String { tr("Screen.labelCreating", "Creating") }
@@ -10192,7 +10192,7 @@ extension Copy {
         static var labelEditsFilesAndRunsCommandsWithoutAsking: String { tr("Screen.labelEditsFilesAndRunsCommandsWithoutAsking", "Edits files and runs commands without asking.") }
         static var labelEmptiedFileMinBytesTo: String { tr("Screen.labelEmptiedFileMinBytesTo", "Emptied file, minimum bytes (512 to 1,048,576)") }
         static var labelEmptiedFileMinLinesTo: String { tr("Screen.labelEmptiedFileMinLinesTo", "Emptied file, minimum lines (20 to 5,000)") }
-        static var labelEnableTaps: String { tr("Screen.labelEnableTaps", "Enable taps") }
+        static var labelEnableTaps: String { tr("Screen.labelEnableTaps", "Allow taps") }
         static var labelEndToEndEncryptedThroughTheRelay: String { tr("Screen.labelEndToEndEncryptedThroughTheRelay", "End-to-end encrypted through the relay") }
         static var labelEnterTo3: String { tr("Screen.labelEnterTo3", "Enter 0.01 to 0.5.") }
         static var labelEnterTo7: String { tr("Screen.labelEnterTo7", "Enter 0.5 to 50.") }
@@ -10204,7 +10204,7 @@ extension Copy {
         static var labelEnterTo4: String { tr("Screen.labelEnterTo4", "Enter 60 to 1,800.") }
         static var labelEnterAWiFiAddressOrThe: String { tr("Screen.labelEnterAWiFiAddressOrThe", "Enter a Wi-Fi address, or a relay and relay room.") }
         static var labelEnterANameForThisAddressBefore: String { tr("Screen.labelEnterANameForThisAddressBefore", "Enter a name for this address before saving.") }
-        static var labelEnterATextTaskWithoutAttachments: String { tr("Screen.labelEnterATextTaskWithoutAttachments", "Enter a text task without attachments.") }
+        static var labelEnterATextTaskWithoutAttachments: String { tr("Screen.labelEnterATextTaskWithoutAttachments", "Enter a task without attachments.") }
         static var labelEnterAValidIssueKeyWithoutSlashes: String { tr("Screen.labelEnterAValidIssueKeyWithoutSlashes", "Enter a valid issue key without slashes.") }
         static var labelEnterAValidModelNameBeforeSaving: String { tr("Screen.labelEnterAValidModelNameBeforeSaving", "Enter a valid model name before saving.") }
         static var labelEnterFullScreen: String { tr("Screen.labelEnterFullScreen", "Enter full screen") }
@@ -10271,10 +10271,10 @@ extension Copy {
         static var labelHypergravityIsStillStartingTryAgainIn: String { tr("Screen.labelHypergravityIsStillStartingTryAgainIn", "Hypergravity is still starting. Try again in a moment.") }
         static var labelHypergravityKeepsStopping: String { tr("Screen.labelHypergravityKeepsStopping", "Hypergravity keeps stopping") }
         static var labelHypergravityOnYourMacIsAnOlder2: String { tr("Screen.labelHypergravityOnYourMacIsAnOlder2", "Hypergravity on your Mac is an older version started in Terminal. Create a new QR code there.") }
-        static var labelHypergravityOnYourMacIsAnOlder: String { tr("Screen.labelHypergravityOnYourMacIsAnOlder", "Hypergravity on your Mac is an older version. Change its settings in Terminal.") }
+        static var labelHypergravityOnYourMacIsAnOlder: String { tr("Screen.labelHypergravityOnYourMacIsAnOlder", "Update Hypergravity on your Mac to change these settings, or change them in Terminal.") }
         static func labelHypergravityShowsChangesWithGit(_ value: String) -> String { tr("Screen.labelHypergravityShowsChangesWithGit", "Hypergravity shows changes with Git. {1} isn’t a Git project.", value) }
         static var labelHypergravityStaysInTheMenuBar: String { tr("Screen.labelHypergravityStaysInTheMenuBar", "Hypergravity stays in the menu bar") }
-        static func labelHypergravityWasAlreadyRunningOnPortPossibly(_ value1: String, _ value2: String) -> String { tr("Screen.labelHypergravityWasAlreadyRunningOnPortPossibly", "Hypergravity {1} was already running on port {2}, possibly from Terminal. This app uses it and leaves it running.", value1, value2) }
+        static func labelHypergravityWasAlreadyRunningOnPortPossibly(_ value1: String, _ value2: String) -> String { tr("Screen.labelHypergravityWasAlreadyRunningOnPortPossibly", "Hypergravity {1} was already running on port {2}, possibly from Terminal. This app uses it and leaves it running when you quit.", value1, value2) }
         static var labelHypergravitySessionWaitingForYou: String { tr("Screen.labelHypergravitySessionWaitingForYou", "Hypergravity, session waiting for you") }
         static var labelImage2: String { tr("Screen.labelImage2", "Image") }
         static var labelImageInput: String { tr("Screen.labelImageInput", "Image input") }
@@ -10295,7 +10295,7 @@ extension Copy {
         static var labelInvalidRelayRoomItHasToLetters: String { tr("Screen.labelInvalidRelayRoomItHasToLetters", "Invalid relay room. Use 16 to 64 letters and digits.") }
         static var labelKb2: String { tr("Screen.labelKb2", "Kb") }
         static var labelKeepMacAwakeWhileWorking: String { tr("Screen.labelKeepMacAwakeWhileWorking", "Keep Mac awake while working") }
-        static func labelKeepGbFree(_ value1: String) -> String { tr("Screen.labelKeepGbFree", "Keep {1} GB free", value1) }
+        static func labelKeepGbFree(_ value1: String) -> String { tr("Screen.labelKeepGbFree", "Keep {1} GB of disk space free", value1) }
         static var labelKept: String { tr("Screen.labelKept", "Kept") }
         static var labelKeySaved: String { tr("Screen.labelKeySaved", "Key saved") }
         static var labelKeyboard: String { tr("Screen.labelKeyboard", "Keyboard") }
@@ -10342,7 +10342,7 @@ extension Copy {
         static func labelLookedInAnd(_ value1: String, _ value2: String) -> String { tr("Screen.labelLookedInAnd", "Checked {1} and {2}.", value1, value2) }
         static func labelLookedInAndMore(_ value1: String, _ value2: String, _ value3: String) -> String { tr("Screen.labelLookedInAndMore", "Checked {1}, {2}, and {3} more.", value1, value2, value3) }
         static func labelLookedIn(_ value1: String) -> String { tr("Screen.labelLookedIn", "Checked {1}.", value1) }
-        static var labelMacIsnTConnectedToTheRelay: String { tr("Screen.labelMacIsnTConnectedToTheRelay", "Mac isn’t connected to the relay") }
+        static var labelMacIsnTConnectedToTheRelay: String { tr("Screen.labelMacIsnTConnectedToTheRelay", "Your Mac isn’t connected to the relay") }
         static var labelMain: String { tr("Screen.labelMain", "Main") }
         static var labelMainWindow: String { tr("Screen.labelMainWindow", "Main window") }
         static var labelMakesNoChanges: String { tr("Screen.labelMakesNoChanges", "Makes no changes.") }
@@ -10358,7 +10358,7 @@ extension Copy {
         static var labelMergeThisWork: String { tr("Screen.labelMergeThisWork", "Merge these changes?") }
         static var labelMerged: String { tr("Screen.labelMerged", "Merged") }
         static func labelMergedOn(_ value1: String) -> String { tr("Screen.labelMergedOn", "Merged on {1}", value1) }
-        static var labelMergesCommitsFromThisCopyIntoThe: String { tr("Screen.labelMergesCommitsFromThisCopyIntoThe", "Merges commits from this copy into the original folder") }
+        static var labelMergesCommitsFromThisCopyIntoThe: String { tr("Screen.labelMergesCommitsFromThisCopyIntoThe", "Merges commits from this copy into the original project folder") }
         static var labelMerge: String { tr("Screen.labelMerge", "Merge…") }
         static var labelMerging: String { tr("Screen.labelMerging", "Merging") }
         static var labelMessage: String { tr("Screen.labelMessage", "Message") }
@@ -10395,7 +10395,7 @@ extension Copy {
         static var labelNextSessionInList: String { tr("Screen.labelNextSessionInList", "Next session in list") }
         static var labelNextSessionWaitingForYou: String { tr("Screen.labelNextSessionWaitingForYou", "Next session waiting for you") }
         static var labelNextWaitingSession: String { tr("Screen.labelNextWaitingSession", "Next waiting session") }
-        static var labelNoGitHere: String { tr("Screen.labelNoGitHere", "No Git here") }
+        static var labelNoGitHere: String { tr("Screen.labelNoGitHere", "Not a Git repository") }
         static var labelNoMcpServersAddedYet: String { tr("Screen.labelNoMcpServersAddedYet", "No MCP servers added yet") }
         static var labelNoActiveRaceForThisSession: String { tr("Screen.labelNoActiveRaceForThisSession", "No race for this session") }
         static var labelNoBranch: String { tr("Screen.labelNoBranch", "No branch") }
@@ -10403,10 +10403,10 @@ extension Copy {
         static var labelNoChanges: String { tr("Screen.labelNoChanges", "No changes") }
         static var labelNoChanges2: String { tr("Screen.labelNoChanges2", "No changes.") }
         static var labelNoConnection: String { tr("Screen.labelNoConnection", "No connection") }
-        static var labelNoFoldersHere: String { tr("Screen.labelNoFoldersHere", "No folders here.") }
+        static var labelNoFoldersHere: String { tr("Screen.labelNoFoldersHere", "No folders here") }
         static var labelNoKeySaved: String { tr("Screen.labelNoKeySaved", "No key saved") }
-        static var labelNoLineChangesToShowForThis: String { tr("Screen.labelNoLineChangesToShowForThis", "No line changes to show for this file.") }
-        static var labelNoMessagesYetSoThereIsNothing: String { tr("Screen.labelNoMessagesYetSoThereIsNothing", "No messages yet, so there is nothing to restore.") }
+        static var labelNoLineChangesToShowForThis: String { tr("Screen.labelNoLineChangesToShowForThis", "No line changes to show for this file") }
+        static var labelNoMessagesYetSoThereIsNothing: String { tr("Screen.labelNoMessagesYetSoThereIsNothing", "No messages yet. Nothing to restore.") }
         static var labelNoModel: String { tr("Screen.labelNoModel", "No model") }
         static var labelNoModelLoaded: String { tr("Screen.labelNoModelLoaded", "No model loaded") }
         static func labelNoModelOnThisMacIsReady(_ value1: String) -> String { tr("Screen.labelNoModelOnThisMacIsReady", "No model on this Mac is ready for “{1}”.", value1) }
@@ -10431,7 +10431,7 @@ extension Copy {
         static var labelNotReady: String { tr("Screen.labelNotReady", "Not ready") }
         static var labelNotSetUp: String { tr("Screen.labelNotSetUp", "Not set up") }
         static var labelNothingIsSentUntilYouConfirm: String { tr("Screen.labelNothingIsSentUntilYouConfirm", "Nothing is sent until you confirm.") }
-        static var labelNothingToShow: String { tr("Screen.labelNothingToShow", "Nothing to show.") }
+        static var labelNothingToShow: String { tr("Screen.labelNothingToShow", "Nothing to show") }
         static func labelNumberInQueue(_ value1: String) -> String { tr("Screen.labelNumberInQueue", "Number {1} in queue", value1) }
         static var labelOauth: String { tr("Screen.labelOauth", "OAuth") }
         static var labelOff: String { tr("Screen.labelOff", "Off") }
@@ -10465,7 +10465,7 @@ extension Copy {
         static var labelOpenWindow: String { tr("Screen.labelOpenWindow", "Open window") }
         static var labelOpening: String { tr("Screen.labelOpening", "Opening") }
         static var labelOpeningSession: String { tr("Screen.labelOpeningSession", "Opening session") }
-        static var labelOpensASmallWindowForOneQuestion: String { tr("Screen.labelOpensASmallWindowForOneQuestion", "Opens a small window for one question. Reads files and answers. Changes nothing.") }
+        static var labelOpensASmallWindowForOneQuestion: String { tr("Screen.labelOpensASmallWindowForOneQuestion", "Opens a small window for one question. Reads files and answers. Makes no changes.") }
         static var labelOpensReadOnlyPreview: String { tr("Screen.labelOpensReadOnlyPreview", "Opens read-only preview") }
         static var labelOpensTheFile: String { tr("Screen.labelOpensTheFile", "Opens the file") }
         static var labelOpensTheFolder: String { tr("Screen.labelOpensTheFolder", "Opens the folder") }
@@ -10487,7 +10487,7 @@ extension Copy {
         static var labelPair: String { tr("Screen.labelPair", "Pair") }
         static var labelPairAPhone: String { tr("Screen.labelPairAPhone", "Pair a device") }
         static var labelPairAPhone2: String { tr("Screen.labelPairAPhone2", "Pair a device…") }
-        static var labelPairAgainWithANewCode: String { tr("Screen.labelPairAgainWithANewCode", "Pair again with a new code") }
+        static var labelPairAgainWithANewCode: String { tr("Screen.labelPairAgainWithANewCode", "Pair again with a new QR code") }
         static var labelPairAnother: String { tr("Screen.labelPairAnother", "Pair another") }
         static var labelPairAnotherPhone: String { tr("Screen.labelPairAnotherPhone", "Pair another phone") }
         static var labelPairManually: String { tr("Screen.labelPairManually", "Pair manually") }
@@ -10508,7 +10508,7 @@ extension Copy {
         static var labelPinOrUnpinSession: String { tr("Screen.labelPinOrUnpinSession", "Pin or unpin session") }
         static var labelPipe: String { tr("Screen.labelPipe", "Pipe") }
         static var labelPlan: String { tr("Screen.labelPlan", "Plan") }
-        static var labelPointYourCameraAtThePairingCode: String { tr("Screen.labelPointYourCameraAtThePairingCode", "Point your camera at the pairing code.") }
+        static var labelPointYourCameraAtThePairingCode: String { tr("Screen.labelPointYourCameraAtThePairingCode", "Point your camera at the QR code.") }
         static func labelPortIsInUse(_ value1: String) -> String { tr("Screen.labelPortIsInUse", "Port {1} is in use", value1) }
         static func labelPortStopsWhenYouQuit(_ value1: String) -> String { tr("Screen.labelPortStopsWhenYouQuit", "Port {1}. Stops when you quit.", value1) }
         static var labelPressNewShortcut: String { tr("Screen.labelPressNewShortcut", "Press new shortcut") }
@@ -10578,13 +10578,13 @@ extension Copy {
         static func labelRestores(_ value1: String) -> String { tr("Screen.labelRestores", "Restores {1}.", value1) }
         static var labelRetrying2: String { tr("Screen.labelRetrying2", "Retrying") }
         static var labelReturn: String { tr("Screen.labelReturn", "Return") }
-        static var labelReturnQueuesThisSteerNowInterruptsThe: String { tr("Screen.labelReturnQueuesThisSteerNowInterruptsThe", "Return queues this. Steer now interrupts the agent.") }
+        static var labelReturnQueuesThisSteerNowInterruptsThe: String { tr("Screen.labelReturnQueuesThisSteerNowInterruptsThe", "Return queues this. “Steer now” interrupts the agent.") }
         static var labelReviewTheChangesInThisFolderAnd: String { tr("Screen.labelReviewTheChangesInThisFolderAnd", "Review the changes in this folder and explain each one. Do not edit files.") }
         static var labelRightArrow: String { tr("Screen.labelRightArrow", "Right arrow") }
         static var labelRights: String { tr("Screen.labelRights", "Rights") }
         static var labelRunAgentsAndModelsOnYourMac: String { tr("Screen.labelRunAgentsAndModelsOnYourMac", "Run agents and models on your Mac, where your projects and conversations live.") }
-        static var labelRunHygFromAnyFolderToStart: String { tr("Screen.labelRunHygFromAnyFolderToStart", "Run hyg from any folder to start sessions, follow progress, and get answers.") }
-        static func labelRunHygFromAnyFolderInstalledAt(_ value1: String) -> String { tr("Screen.labelRunHygFromAnyFolderInstalledAt", "Run hyg from any folder. Installed at {1}.", value1) }
+        static var labelRunHygFromAnyFolderToStart: String { tr("Screen.labelRunHygFromAnyFolderToStart", "Run `hyg` from any folder to start sessions, follow progress, and get answers.") }
+        static func labelRunHygFromAnyFolderInstalledAt(_ value1: String) -> String { tr("Screen.labelRunHygFromAnyFolderInstalledAt", "Run `hyg` from any folder. Installed at {1}.", value1) }
         static var labelRunThisCommand: String { tr("Screen.labelRunThisCommand", "Run this command?") }
         static var labelRunning: String { tr("Screen.labelRunning", "Running") }
         static var labelRunningATool: String { tr("Screen.labelRunningATool", "Running a tool") }
@@ -10600,7 +10600,7 @@ extension Copy {
         static var labelSave: String { tr("Screen.labelSave", "Save") }
         static var labelSaveKey: String { tr("Screen.labelSaveKey", "Save key") }
         static var labelSaved: String { tr("Screen.labelSaved", "Saved") }
-        static var labelSavedKeyCouldnTBeReadEnter: String { tr("Screen.labelSavedKeyCouldnTBeReadEnter", "Saved key couldn’t be read. Enter it again.") }
+        static var labelSavedKeyCouldnTBeReadEnter: String { tr("Screen.labelSavedKeyCouldnTBeReadEnter", "Couldn’t read the saved key. Enter it again.") }
         static var labelSavedOnYourMac: String { tr("Screen.labelSavedOnYourMac", "Saved on your Mac") }
         static var labelSaved2: String { tr("Screen.labelSaved2", "Saved") }
         static var labelSaving: String { tr("Screen.labelSaving", "Saving") }
@@ -10695,7 +10695,7 @@ extension Copy {
         static var labelStartingCopies: String { tr("Screen.labelStartingCopies", "Starting 2 copies") }
         static var labelSteerAgentWhileWorking: String { tr("Screen.labelSteerAgentWhileWorking", "Steer agent while working") }
         static var labelSteerNow: String { tr("Screen.labelSteerNow", "Steer now") }
-        static var labelSteerNowInterruptsTheAgent: String { tr("Screen.labelSteerNowInterruptsTheAgent", "Steer now interrupts the agent.") }
+        static var labelSteerNowInterruptsTheAgent: String { tr("Screen.labelSteerNowInterruptsTheAgent", "“Steer now” interrupts the agent.") }
         static func labelStep2(_ value1: String) -> String { tr("Screen.labelStep2", "Step {1}", value1) }
         static var labelStop: String { tr("Screen.labelStop", "Stop") }
         static var labelStopRun: String { tr("Screen.labelStopRun", "Stop run") }
@@ -10718,24 +10718,24 @@ extension Copy {
         static var labelThatConversationIsnTOnThisIphone: String { tr("Screen.labelThatConversationIsnTOnThisIphone", "That conversation isn’t on this iPhone anymore.") }
         static func labelTheAppStoreCouldnTVerifyThe(_ value1: String) -> String { tr("Screen.labelTheAppStoreCouldnTVerifyThe", "The App Store couldn’t verify the tip. {1}", value1) }
         static var labelTheAgentWritesAPlanForLonger: String { tr("Screen.labelTheAgentWritesAPlanForLonger", "The agent writes a plan for longer work, or when you choose Plan.") }
-        static func labelTheBackgroundServiceStoppedTimesAndRestarts(_ value1: String) -> String { tr("Screen.labelTheBackgroundServiceStoppedTimesAndRestarts", "The background service stopped {1} times and restarts each time. Check the log for details.", value1) }
+        static func labelTheBackgroundServiceStoppedTimesAndRestarts(_ value1: String) -> String { tr("Screen.labelTheBackgroundServiceStoppedTimesAndRestarts", "The background service stopped {1} times and restarted each time. Check the log for details.", value1) }
         static var labelTheConnectionToYourMacIsEncrypted2: String { tr("Screen.labelTheConnectionToYourMacIsEncrypted2", "The connection to your Mac is now encrypted. Scan the QR code on your Mac to pair again.") }
         static var labelTheConnectionToYourMacIsEncrypted: String { tr("Screen.labelTheConnectionToYourMacIsEncrypted", "The connection to your Mac is now encrypted. Update Hypergravity on your Mac, then scan the new QR code.") }
         static var labelTheConnectionToYourIphoneIsEncrypted: String { tr("Screen.labelTheConnectionToYourIphoneIsEncrypted", "The connection to your iPhone is encrypted now. Update Hypergravity on your iPhone, then scan this QR code to pair again. Anyone with this QR code can access this Mac’s sessions, so keep it private.") }
-        static var labelTheFileWasnTChangedRestoreA: String { tr("Screen.labelTheFileWasnTChangedRestoreA", "The file wasn’t changed. Restore a backup, or move it aside to start fresh. If you start fresh, paired phones will need to pair again.") }
+        static var labelTheFileWasnTChangedRestoreA: String { tr("Screen.labelTheFileWasnTChangedRestoreA", "The file wasn’t changed. Restore a backup, or move the file aside to start fresh. If you start fresh, paired devices will need to pair again.") }
         static var labelTheFolderYouChoose: String { tr("Screen.labelTheFolderYouChoose", "The folder you choose") }
         static var labelTheReplyDidNotMatchThisRequest: String { tr("Screen.labelTheReplyDidNotMatchThisRequest", "The response didn’t match this request.") }
         static var labelThinking: String { tr("Screen.labelThinking", "Thinking") }
         static var labelThisMac: String { tr("Screen.labelThisMac", "Model on this Mac") }
         static var labelThisMacRunsTheSessionsFromYour: String { tr("Screen.labelThisMacRunsTheSessionsFromYour", "This Mac runs the sessions. From your phone, start work, follow progress, and approve changes. Your phone can connect only while Hypergravity is open on this Mac.") }
         static var labelThisCanTakeAMinute: String { tr("Screen.labelThisCanTakeAMinute", "This can take a minute.") }
-        static var labelThisDeviceForgetsYourMacAndIts: String { tr("Screen.labelThisDeviceForgetsYourMacAndIts", "This device forgets your Mac and its keys. Your sessions stay on the Mac.") }
-        static var labelThisDraftMayContainAKeyCheck: String { tr("Screen.labelThisDraftMayContainAKeyCheck", "This draft may contain a key. Check it before sending.") }
+        static var labelThisDeviceForgetsYourMacAndIts: String { tr("Screen.labelThisDeviceForgetsYourMacAndIts", "This device forgets your Mac and its pairing keys. Sessions on your Mac won’t be deleted.") }
+        static var labelThisDraftMayContainAKeyCheck: String { tr("Screen.labelThisDraftMayContainAKeyCheck", "Your message may contain a secret. Check before sending.") }
         static var labelThisFolderIsnTTrackedByGit: String { tr("Screen.labelThisFolderIsnTTrackedByGit", "This folder isn’t tracked by Git, so changes can’t be compared here. Every change is in the conversation.") }
         static var labelThisIsnTAPairingLinkCopy: String { tr("Screen.labelThisIsnTAPairingLinkCopy", "This isn’t a pairing link. Copy it again from Hypergravity on your Mac.") }
         static var labelThisModelDoesnTSupportImagesChoose: String { tr("Screen.labelThisModelDoesnTSupportImagesChoose", "This model doesn’t support images. Choose another model.") }
         static func labelThisModelNeedsOfMemoryMoreThan(_ value1: String, _ value2: String, _ value3: String) -> String { tr("Screen.labelThisModelNeedsOfMemoryMoreThan", "This model needs {1} of memory, more than your {2} gives models. Loading it may slow down your {3} or fail.", value1, value2, value3) }
-        static func labelThisModelUses(_ value1: String) -> String { tr("Screen.labelThisModelUses", "This model uses {1}.", value1) }
+        static func labelThisModelUses(_ value1: String) -> String { tr("Screen.labelThisModelUses", "This model uses {1} of memory.", value1) }
         static var labelThisPage: String { tr("Screen.labelThisPage", "This page") }
         static var labelThisPairing: String { tr("Screen.labelThisPairing", "This pairing") }
         static var labelThisSessionWillUseItOnceLoaded: String { tr("Screen.labelThisSessionWillUseItOnceLoaded", "This session will use it once loaded.") }
@@ -10763,7 +10763,7 @@ extension Copy {
         static var labelTurnsTheCameraLightOff: String { tr("Screen.labelTurnsTheCameraLightOff", "Turns the camera light off") }
         static var labelTurnsTheCameraLightOn: String { tr("Screen.labelTurnsTheCameraLightOn", "Turns the camera light on") }
         static var labelTurnsWithoutProgressTo: String { tr("Screen.labelTurnsWithoutProgressTo", "Turns without progress (3 to 30)") }
-        static var labelTypeAtTheLastTap: String { tr("Screen.labelTypeAtTheLastTap", "Type at the last tap") }
+        static var labelTypeAtTheLastTap: String { tr("Screen.labelTypeAtTheLastTap", "Type where you last tapped") }
         static func labelUncommittedChangesOn(_ value: String, _ summary: String) -> String { tr("Screen.labelUncommittedChangesOn", "Uncommitted changes on {1}. {2}.", value, summary) }
         static func labelUncommittedChanges(_ value1: String) -> String { tr("Screen.labelUncommittedChanges", "Uncommitted changes. {1}.", value1) }
         static func labelUncommittedChanges2(_ value1: String, _ value2: String) -> String { tr("Screen.labelUncommittedChanges2", "Uncommitted changes{1}. {2}.", value1, value2) }
@@ -10771,7 +10771,7 @@ extension Copy {
         static var labelUndoLastListChange: String { tr("Screen.labelUndoLastListChange", "Undo last list change") }
         static var labelUnknown: String { tr("Screen.labelUnknown", "Unknown") }
         static func labelUnknownCommand(_ value1: String) -> String { tr("Screen.labelUnknownCommand", "Unknown command: {1}.", value1) }
-        static func labelUnknownModeUseAskPlanAgentOr(_ value1: String) -> String { tr("Screen.labelUnknownModeUseAskPlanAgentOr", "Unknown mode “{1}”. Use ask, plan, agent, or auto.", value1) }
+        static func labelUnknownModeUseAskPlanAgentOr(_ value1: String) -> String { tr("Screen.labelUnknownModeUseAskPlanAgentOr", "Unknown mode “{1}”. Use Ask, Plan, Agent, or Auto.", value1) }
         static var labelUnpair2: String { tr("Screen.labelUnpair2", "Unpair") }
         static var labelUnpairYourMac: String { tr("Screen.labelUnpairYourMac", "Unpair your Mac") }
         static func labelUnpair(_ value1: String) -> String { tr("Screen.labelUnpair", "Unpair {1}?", value1) }
@@ -10827,7 +10827,7 @@ extension Copy {
         static func whereTheLinkIs(_ button: String) -> String { tr("Screen.whereTheLinkIs", "Open Hypergravity on your Mac and choose “{1}”.", "\(button)") }
         static var labelWorkFromYourPhone: String { tr("Screen.labelWorkFromYourPhone", "Work from your phone") }
         static var labelWorking: String { tr("Screen.labelWorking", "Working") }
-        static var labelWorkspaceEditsAreAllowedUnapprovedCommandsWait: String { tr("Screen.labelWorkspaceEditsAreAllowedUnapprovedCommandsWait", "Workspace edits are allowed. Unapproved commands wait for you.") }
+        static var labelWorkspaceEditsAreAllowedUnapprovedCommandsWait: String { tr("Screen.labelWorkspaceEditsAreAllowedUnapprovedCommandsWait", "Project file edits are allowed. Unapproved commands wait for you.") }
         static var labelWriting: String { tr("Screen.labelWriting", "Writing") }
         static func labelYesterday(_ value1: String) -> String { tr("Screen.labelYesterday", "Yesterday {1}", value1) }
         static var labelYouCanChangeBothInSettings: String { tr("Screen.labelYouCanChangeBothInSettings", "You can change both in Settings.") }
@@ -10840,7 +10840,7 @@ extension Copy {
             tr("Screen.labelYourMacIsnTResponding", "Couldn’t reach your Mac.")
             #endif
         }
-        static var labelYourMacRejectedTheKeyScanA: String { tr("Screen.labelYourMacRejectedTheKeyScanA", "Your Mac rejected the key. Scan a new code.") }
+        static var labelYourMacRejectedTheKeyScanA: String { tr("Screen.labelYourMacRejectedTheKeyScanA", "Your Mac rejected the pairing key. Scan a new QR code.") }
         static var labelYourMacSIdentityChangedUnexpectedly: String { tr("Screen.labelYourMacSIdentityChangedUnexpectedly", "Your Mac’s identity changed unexpectedly.") }
         static var labelYourAnswer: String { tr("Screen.labelYourAnswer", "Your answer") }
         static var labelYourPhone: String { tr("Screen.labelYourPhone", "Your phone") }
@@ -10848,7 +10848,7 @@ extension Copy {
         static var labelYourPhoneCanStillConnectUseQuit: String { tr("Screen.labelYourPhoneCanStillConnectUseQuit", "Your phone can still connect. Use Quit to stop.") }
         static var labelYourTipHelpsKeepHypergravityAndThe: String { tr("Screen.labelYourTipHelpsKeepHypergravityAndThe", "Your tip helps keep Hypergravity and the relay running. The app won’t ask again.") }
         static func labelYour(_ value1: String) -> String { tr("Screen.labelYour", "Your {1}", value1) }
-        static func labelYourDidnTReportTheSize(_ value1: String) -> String { tr("Screen.labelYourDidnTReportTheSize", "Your {1} didn’t report the size.", value1) }
+        static func labelYourDidnTReportTheSize(_ value1: String) -> String { tr("Screen.labelYourDidnTReportTheSize", "Your {1} didn’t report how much memory this model uses.", value1) }
         static var labelYouVeAlreadySupportedHypergravityTheApp: String { tr("Screen.labelYouVeAlreadySupportedHypergravityTheApp", "You’ve already supported Hypergravity. The app won’t ask again.") }
         static var labelZoom: String { tr("Screen.labelZoom", "Zoom") }
         static func labelIn2(_ value1: String, _ value2: String) -> String { tr("Screen.labelIn2", "\"{1}\" in {2}", value1, value2) }
@@ -10890,15 +10890,15 @@ extension Copy {
         static func labelEarlierSteps(_ value1: String) -> String { tr("Screen.labelEarlierSteps", "{1} earlier steps", value1) }
         static func labelEst(_ value1: String) -> String { tr("Screen.labelEst", "{1} est.", value1) }
         static func labelFailed2(_ value1: String) -> String { tr("Screen.labelFailed2", "{1} failed", value1) }
-        static func labelFailedToLoad(_ value1: String) -> String { tr("Screen.labelFailedToLoad", "{1} failed to load", value1) }
-        static func labelFilesChangedTheBiggestIs(_ value1: String, _ value2: String) -> String { tr("Screen.labelFilesChangedTheBiggestIs", "{1} files changed, the biggest is {2}.", value1, value2) }
+        static func labelFailedToLoad(_ value1: String) -> String { tr("Screen.labelFailedToLoad", "Couldn’t load {1}", value1) }
+        static func labelFilesChangedTheBiggestIs(_ value1: String, _ value2: String) -> String { tr("Screen.labelFilesChangedTheBiggestIs", "{1} files changed. The biggest is {2}.", value1, value2) }
         static func labelFilesChanged(_ value1: String) -> String { tr("Screen.labelFilesChanged", "{1} files changed.", value1) }
         static func labelH(_ value1: String) -> String { tr("Screen.labelH", "{1} h", value1) }
         static func labelHidden(_ value1: String) -> String { tr("Screen.labelHidden", "{1} hidden", value1) }
         static func labelImages(_ value1: String) -> String { tr("Screen.labelImages", "{1} images", value1) }
-        static func labelIsNotThere(_ value1: String) -> String { tr("Screen.labelIsNotThere", "{1} is not there.", value1) }
+        static func labelIsNotThere(_ value1: String) -> String { tr("Screen.labelIsNotThere", "{1} not found.", value1) }
         static func labelIsReservedForClosingPanelsAndCan(_ value1: String) -> String { tr("Screen.labelIsReservedForClosingPanelsAndCan", "{1} is reserved for closing panels and can’t be changed.", value1) }
-        static func labelIsThereAlready(_ value1: String) -> String { tr("Screen.labelIsThereAlready", "{1} is there already.", value1) }
+        static func labelIsThereAlready(_ value1: String) -> String { tr("Screen.labelIsThereAlready", "{1} already exists.", value1) }
         static func labelIsTooOldForHypergravityUpdateIt(_ value1: String) -> String { tr("Screen.labelIsTooOldForHypergravityUpdateIt", "{1} is too old for Hypergravity. Update it on your Mac.", value1) }
         static func labelIsUsedByHypergravityMenusAndCan(_ value1: String) -> String { tr("Screen.labelIsUsedByHypergravityMenusAndCan", "{1} is used by Hypergravity menus and can’t be changed.", value1) }
         static func labelIsUsedForEditingTextInThis(_ value1: String) -> String { tr("Screen.labelIsUsedForEditingTextInThis", "{1} is used for editing text in this view.", value1) }
@@ -10907,7 +10907,7 @@ extension Copy {
         static func labelIsnTResponding(_ value1: String) -> String { tr("Screen.labelIsnTResponding", "{1} isn’t responding.", value1) }
         static func labelIsnTSignedInOnYourMac(_ value1: String) -> String { tr("Screen.labelIsnTSignedInOnYourMac", "{1} isn’t signed in on your Mac.", value1) }
         static func labelMin(_ value1: String) -> String { tr("Screen.labelMin", "{1} min", value1) }
-        static func labelMinDayFailures(_ value1: String, _ value2: String, _ value3: String, _ value4: String) -> String { tr("Screen.labelMinDayFailures", "{1} min, {2}, {3}/day, {4} failures", value1, value2, value3, value4) }
+        static func labelMinDayFailures(_ value1: String, _ value2: String, _ value3: String, _ value4: String) -> String { tr("Screen.labelMinDayFailures", "{1} min, usage limit {2}, {3} per day, {4} failures", value1, value2, value3, value4) }
         static func labelMore(_ value1: String) -> String { tr("Screen.labelMore", "{1} more", value1) }
         static func labelOf2(_ value1: String, _ value2: String) -> String { tr("Screen.labelOf2", "{1} of {2}", value1, value2) }
         static func labelOfMemoryFree(_ value1: String, _ value2: String) -> String { tr("Screen.labelOfMemoryFree", "{1} of {2} memory free", value1, value2) }
@@ -10922,7 +10922,7 @@ extension Copy {
         static func labelSessionsArenTDone(_ value1: String) -> String { tr("Screen.labelSessionsArenTDone", "{1} sessions aren’t done", value1) }
         static func labelUnknown2(_ value1: String) -> String { tr("Screen.labelUnknown2", "{1} unknown", value1) }
         static func labelWaitingForSignIn2(_ value1: String) -> String { tr("Screen.labelWaitingForSignIn2", "{1} waiting for sign-in", value1) }
-        static func labelWonTFit(_ value1: String) -> String { tr("Screen.labelWonTFit", "{1} won’t fit", value1) }
+        static func labelWonTFit(_ value1: String) -> String { tr("Screen.labelWonTFit", "{1} won’t fit in memory", value1) }
         static func labelAttention(_ count: Int, _ value1: String) -> String { trPlural("Screen.labelAttention", count, "{1} needs attention", "{1} need attention", value1) }
         static func labelOnlyOnYourMac(_ count: Int, _ value1: String) -> String { trPlural("Screen.labelOnlyOnYourMac", count, "{1} is only on your Mac.", "{1} are only on your Mac.", value1) }
         static func labelSignIn(_ count: Int, _ value1: String) -> String { trPlural("Screen.labelSignIn", count, "{1} needs sign-in", "{1} need sign-in", value1) }
@@ -10937,7 +10937,7 @@ extension Copy {
         static func labelAnd3(_ value1: String, _ value2: String, _ value3: String) -> String { tr("Screen.labelAnd3", "{1}, {2}, and {3}", value1, value2, value3) }
         static func labelAndMore(_ value1: String, _ value2: String, _ value3: String) -> String { tr("Screen.labelAndMore", "{1}, {2}, and {3} more", value1, value2, value3) }
         static func labelAndMore3(_ value1: String, _ value2: String, _ value3: String) -> String { tr("Screen.labelAndMore3", "{1}: {2} And {3} more.", value1, value2, value3) }
-        static func labelNotInYet(_ count: Int, _ value1: String, _ value2: String, _ value3: String) -> String { trPlural("Screen.labelNotInYet", count, "{1}{2} is not in {3} yet.", "{1}{2} are not in {3} yet.", value1, value2, value3) }
+        static func labelNotInYet(_ count: Int, _ value1: String, _ value2: String, _ value3: String) -> String { trPlural("Screen.labelNotInYet", count, "{1}{2} isn’t in {3} yet.", "{1}{2} aren’t in {3} yet.", value1, value2, value3) }
         static var labelOovraCorp: String { tr("Screen.labelOovraCorp", "© 2026 Oovra Corp.") }
         static func labelIsnTDone(_ value1: String) -> String { tr("Screen.labelIsnTDone", "“{1}” isn’t done", value1) }
         static var labelTo: String { tr("Screen.labelTo", "⌘1 to ⌘9") }
@@ -11027,7 +11027,7 @@ extension Copy {
         static var labelMoving: String { tr("Transcript.labelMoving", "Moving") }
         static var labelMoved: String { tr("Transcript.labelMoved", "Moved") }
         static var labelMove: String { tr("Transcript.labelMove", "move") }
-        static var labelToNextStep: String { tr("Transcript.labelToNextStep", "to next step") }
+        static var labelToNextStep: String { tr("Transcript.labelToNextStep", "to the next step") }
         static var labelSearchingTheWeb: String { tr("Transcript.labelSearchingTheWeb", "Searching the web") }
         static var labelSearchedTheWeb: String { tr("Transcript.labelSearchedTheWeb", "Searched the web") }
         static var labelSearchTheWeb: String { tr("Transcript.labelSearchTheWeb", "search the web") }
@@ -11097,12 +11097,12 @@ extension Copy {
         static func connectionCanTVerifyYour(_ value: String) -> String { tr("ConnectionNotice.connectionCanTVerifyYour", "Can’t verify your {1}", "\(value)") }
         static var connectionPairingNoLongerValid: String { tr("ConnectionNotice.connectionPairingNoLongerValid", "Pairing no longer valid") }
         static var connectionReconnectsAutomaticallyWhenANetworkIs: String { tr("ConnectionNotice.connectionReconnectsAutomaticallyWhenANetworkIs", "Reconnects automatically when a network is available.") }
-        static var connectionThisPairingOnlyWorksOnThe: String { tr("ConnectionNotice.connectionThisPairingOnlyWorksOnThe", "This pairing only works on the same Wi-Fi network. Scan the code on your Mac to connect from anywhere.") }
+        static var connectionThisPairingOnlyWorksOnThe: String { tr("ConnectionNotice.connectionThisPairingOnlyWorksOnThe", "This pairing only works on the same Wi-Fi network. Scan the QR code on your Mac to connect from anywhere.") }
         static var connectionYourMacMayBeAsleepOr: String { tr("ConnectionNotice.connectionYourMacMayBeAsleepOr", "Your Mac may be asleep, or Hypergravity isn’t open.") }
         static var connectionYourMacMayBeAsleepOrRemote: String { tr("ConnectionNotice.connectionYourMacMayBeAsleepOrRemote", "Your Mac may be asleep or off Wi-Fi, or Hypergravity isn’t open.") }
         static var connectionRelaySleep: String { tr("ConnectionNotice.connectionYourMacMayBeAsleepOrRemote.2", " Your Mac may be asleep, or Hypergravity isn’t open.") }
-        static var connectionAnotherComputerAnsweredAtTheSaved: String { tr("ConnectionNotice.connectionAnotherComputerAnsweredAtTheSaved", "Another computer answered at the saved address, so your key wasn’t sent. If you set up Hypergravity on your Mac again, pair again.") }
-        static var connectionYourMacNoLongerAcceptsThis: String { tr("ConnectionNotice.connectionYourMacNoLongerAcceptsThis", "Your Mac no longer accepts this pairing key. Scan the code on your Mac to pair again.") }
+        static var connectionAnotherComputerAnsweredAtTheSaved: String { tr("ConnectionNotice.connectionAnotherComputerAnsweredAtTheSaved", "Another computer responded at the saved address, so your pairing key wasn’t sent. If you set up Hypergravity on your Mac again, pair again.") }
+        static var connectionYourMacNoLongerAcceptsThis: String { tr("ConnectionNotice.connectionYourMacNoLongerAcceptsThis", "Your Mac no longer accepts this pairing key. Scan the QR code on your Mac to pair again.") }
         static func connectionIfItDoesnTOpenAfter(_ value: String) -> String { tr("ConnectionNotice.connectionIfItDoesnTOpenAfter", " If it doesn’t open after a restart, turn on “{1}” in Hypergravity on your Mac.", "\(value)") }
         static var connectionScanCode: String { tr("ConnectionNotice.connectionScanCode", "Scan code") }
         static var connectionPairAgain: String { tr("ConnectionNotice.connectionPairAgain", "Pair again") }
@@ -11132,13 +11132,13 @@ enum PhoneLocalExtraCopy {
     static var delete: String { tr("PhoneLocalExtra.delete", "Delete") } // words: draft
     static var deleteConversationTitle: String { tr("PhoneLocalExtra.deleteConversationTitle", "Delete this conversation?") } // words: draft
     static var deleteConversationLocalNote: String { tr("PhoneLocalExtra.deleteConversationLocalNote", "Deletes this conversation from this iPhone.") } // words: draft
-    static var deleteConversationSyncedNote: String { tr("PhoneLocalExtra.deleteConversationSyncedNote", "Deletes this copy from this iPhone. Any copy on your Mac stays there.") } // words: draft
+    static var deleteConversationSyncedNote: String { tr("PhoneLocalExtra.deleteConversationSyncedNote", "Deletes this copy from this iPhone. Any copy on your Mac won’t be deleted.") } // words: draft
     static var deleteAddressTitle: String { tr("PhoneLocalExtra.deleteAddressTitle", "Remove this address?") } // words: draft
-    static var deleteAddressNote: String { tr("PhoneLocalExtra.deleteAddressNote", "Removes this address and deletes its key from this iPhone’s Keychain. Existing conversations stay on this iPhone.") } // words: draft
+    static var deleteAddressNote: String { tr("PhoneLocalExtra.deleteAddressNote", "Removes this address and deletes its key from this iPhone’s Keychain. Existing conversations won’t be deleted.") } // words: draft
     static var chooseModel: String { tr("PhoneLocalExtra.chooseModel", "Choose model") } // words: draft
     static var appleSection: String { tr("PhoneLocalExtra.appleSection", "Apple’s model") } // words: draft
     static var addressesSection: String { tr("PhoneLocalExtra.addressesSection", "Keyed HTTPS addresses") } // words: draft
-    static var noAddressesYet: String { tr("PhoneLocalExtra.noAddressesYet", "No addresses saved yet.") } // words: draft
+    static var noAddressesYet: String { tr("PhoneLocalExtra.noAddressesYet", "No addresses saved yet") } // words: draft
     static var copySection: String { tr("PhoneLocalExtra.copySection", "Copy to Mac") } // words: draft
     static var nameLabel: String { tr("PhoneLocalExtra.nameLabel", "Name") } // words: draft
     static var namePlaceholder: String { tr("PhoneLocalExtra.namePlaceholder", "OpenRouter") } // words: draft
@@ -11149,11 +11149,11 @@ enum PhoneLocalExtraCopy {
     static var modelPlaceholder: String { tr("PhoneLocalExtra.modelPlaceholder", "gpt-4o-mini") } // words: draft
     static var keyLabel: String { tr("PhoneLocalExtra.keyLabel", "API key") } // words: draft
     static var keyNewPlaceholder: String { tr("PhoneLocalExtra.keyNewPlaceholder", "Enter API key") } // words: draft
-    static var keyKeepPlaceholder: String { tr("PhoneLocalExtra.keyKeepPlaceholder", "Leave blank to keep saved key") } // words: draft
+    static var keyKeepPlaceholder: String { tr("PhoneLocalExtra.keyKeepPlaceholder", "Leave blank to keep the saved key") } // words: draft
     static var removeSavedKey: String { tr("PhoneLocalExtra.removeSavedKey", "Remove saved key") } // words: draft
-    static var deletedOnMacNote: String { tr("PhoneLocalExtra.deletedOnMacNote", "This conversation was removed on your Mac. New messages stay on this iPhone.") } // words: draft
+    static var deletedOnMacNote: String { tr("PhoneLocalExtra.deletedOnMacNote", "This conversation was deleted on your Mac. New messages stay on this iPhone.") } // words: draft
     static var modelFixedNote: String { tr("PhoneLocalExtra.modelFixedNote", "Start a new conversation to switch models.") } // words: draft
-    static var keyInMessageWarning: String { tr("PhoneLocalExtra.keyInMessageWarning", "This message looks like it contains a key. Remove it before sending.") } // words: draft
+    static var keyInMessageWarning: String { tr("PhoneLocalExtra.keyInMessageWarning", "This message may contain a key. Remove it before sending.") } // words: draft
     static var sendAnyway: String { tr("PhoneLocalExtra.sendAnyway", "Send anyway") } // words: draft
     static var dismiss: String { tr("PhoneLocalExtra.dismiss", "Dismiss") } // words: draft
     static var open: String { tr("PhoneLocalExtra.open", "Open") } // words: draft
@@ -11197,21 +11197,21 @@ extension Copy {
         static var updateMac: String { tr("Transport.updateMac", "Update Hypergravity on your Mac to use this feature.") } // words: draft
         static var unpaired: String { tr("Transport.unpaired", "This device isn’t paired with a Mac yet.") }
         static func invalidAddress(_ value: String) -> String { tr("Transport.invalidAddress", "This address isn’t valid: {1}.", "\(value)") }
-        static var rejectedKey: String { tr("Transport.rejectedKey", "Your Mac doesn’t accept this key anymore. Scan the code on your Mac to pair again.") }
+        static var rejectedKey: String { tr("Transport.rejectedKey", "Your Mac doesn’t accept this pairing key anymore. Scan the QR code on your Mac to pair again.") }
         static var denied: String { tr("Transport.denied", "Your Mac didn’t allow that.") }
         static var untrustedServer: String { tr("Transport.untrustedServer", "Something else responded instead of your Mac.") }
         static func serverError(_ value: String) -> String { tr("Transport.serverError", "Your Mac couldn’t do that ({1}).", "\(value)") }
         static var notResponding: String { tr("Transport.notResponding", "Couldn’t reach your Mac.") }
         static var relayOffline: String { tr("Transport.relayOffline", "Your Mac isn’t connected to the relay.") }
         static var relayFull: String { tr("Transport.relayFull", "Too many devices are connected to the relay.") }
-        static var relayRejectedKey: String { tr("Transport.relayRejectedKey", "The relay rejected this pairing key. Scan the pairing code on your Mac again.") }
-        static var replyTooLarge: String { tr("Transport.replyTooLarge", "The reply from your Mac is too large for the relay.") }
-        static var invalidReply: String { tr("Transport.invalidReply", "Your Mac sent a reply this app doesn’t recognize. Update Hypergravity on both.") }
+        static var relayRejectedKey: String { tr("Transport.relayRejectedKey", "The relay rejected this pairing key. Scan the QR code on your Mac to pair again.") }
+        static var replyTooLarge: String { tr("Transport.replyTooLarge", "The response from your Mac is too large for the relay.") }
+        static var invalidReply: String { tr("Transport.invalidReply", "Your Mac sent a response this app doesn’t recognize. Update Hypergravity on both devices.") }
         static var offline: String { tr("Transport.offline", "Offline") }
         static var connecting: String { tr("Transport.connecting", "Connecting") }
         static var connectedOther: String { tr("Transport.connectedOther", "Connected") }
-        static func reconnecting(_ value: String) -> String { tr("Transport.reconnecting", "Reconnecting ({1})", "\(value)") }
-        static var missingHelper: String { tr("Transport.missingHelper", "This copy of Hypergravity is missing a required component. Reinstall the app.") }
+        static func reconnecting(_ value: String) -> String { tr("Transport.reconnecting", "Reconnecting, attempt {1}", "\(value)") }
+        static var missingHelper: String { tr("Transport.missingHelper", "Hypergravity is missing a required component. Reinstall the app.") }
     }
 }
 
@@ -11350,7 +11350,7 @@ extension Copy {
         static var openASessionFirst: String { tr("CommandReason.openASessionFirst", "Open a session first.") }
         static var filesArentAvailableYet: String { tr("CommandReason.filesArentAvailableYet", "Files aren’t available yet.") }
         static var openAFileFirst: String { tr("CommandReason.openAFileFirst", "Open a file first.") }
-        static var fileCantBeEditedRightNow: String { tr("CommandReason.fileCantBeEditedRightNow", "File can’t be edited right now.") }
+        static var fileCantBeEditedRightNow: String { tr("CommandReason.fileCantBeEditedRightNow", "This file can’t be edited right now.") }
         static var noProjectOpen: String { tr("CommandReason.noProjectOpen", "No project open.") }
         static var updateHypergravityOnYourMac: String { tr("CommandReason.updateHypergravityOnYourMac", "Update Hypergravity on your Mac.") }
         static var notConnectedYet: String { tr("CommandReason.notConnectedYet", "Not connected yet.") }
@@ -11363,11 +11363,11 @@ extension Copy {
         static var noOtherSessionToOpen: String { tr("CommandReason.noOtherSessionToOpen", "No other session to open.") }
         static var notAvailableInASingleSession: String { tr("CommandReason.notAvailableInASingleSession", "Not available in a single-session window.") }
         static var alreadyInASeparateWindow: String { tr("CommandReason.alreadyInASeparateWindow", "Already in a separate window.") }
-        static var unarchiveThisSessionFirst: String { tr("CommandReason.unarchiveThisSessionFirst", "Unarchive this session first.") }
+        static var unarchiveThisSessionFirst: String { tr("CommandReason.unarchiveThisSessionFirst", "Restore this session first.") }
         static var waitUntilThisSessionStops: String { tr("CommandReason.waitUntilThisSessionStops", "Wait until this session stops.") }
         static var noChecksForThisSession: String { tr("CommandReason.noChecksForThisSession", "No checks for this session.") }
         static var noChangesToCopy: String { tr("CommandReason.noChangesToCopy", "No changes to copy.") }
-        static var noNightShiftRunning: String { tr("CommandReason.noNightShiftRunning", "No night shift running.") }
+        static var noNightShiftRunning: String { tr("CommandReason.noNightShiftRunning", "Night shift isn’t running.") }
         static var nothingIsRunning: String { tr("CommandReason.nothingIsRunning", "Nothing is running.") }
         static var nothingIsWaitingForApproval: String { tr("CommandReason.nothingIsWaitingForApproval", "Nothing is waiting for approval.") }
         static var writeAMessageFirst: String { tr("CommandReason.writeAMessageFirst", "Write a message first.") }
@@ -11388,28 +11388,28 @@ extension Copy {
         static func lastError(_ value: String, _ second: String) -> String { tr("Validation.lastError", "{1} Last error: {2}", value, second) }
         static var enterAKeyToSave: String { tr("Validation.enterAKeyToSave", "Enter a key to save.") }
         static var commandIsEmpty: String { tr("Validation.commandIsEmpty", "Command is empty.") }
-        static var deviceRightsMustBeLookAnswer: String { tr("Validation.deviceRightsMustBeLookAnswer", "Device rights must be look, answer, or all.") }
-        static var pairingKindMustBePhoneOr: String { tr("Validation.pairingKindMustBePhoneOr", "Pairing kind must be phone or mac.") }
-        static var pairingRightsMustBeLookAnswer: String { tr("Validation.pairingRightsMustBeLookAnswer", "Pairing rights must be look, answer, or all.") }
-        static var installingTheRemoteHelperRequiresConfirmation: String { tr("Validation.installingTheRemoteHelperRequiresConfirmation", "Installing the remote helper requires confirmation.") }
-        static var movingASessionRequiresConfirmation: String { tr("Validation.movingASessionRequiresConfirmation", "Moving a session requires confirmation.") }
+        static var deviceRightsMustBeLookAnswer: String { tr("Validation.deviceRightsMustBeLookAnswer", "Device rights must be “look”, “answer”, or “all”.") }
+        static var pairingKindMustBePhoneOr: String { tr("Validation.pairingKindMustBePhoneOr", "Pairing kind must be “phone” or “mac”.") }
+        static var pairingRightsMustBeLookAnswer: String { tr("Validation.pairingRightsMustBeLookAnswer", "Pairing rights must be “look”, “answer”, or “all”.") }
+        static var installingTheRemoteHelperRequiresConfirmation: String { tr("Validation.installingTheRemoteHelperRequiresConfirmation", "Confirm before installing Hypergravity.") }
+        static var movingASessionRequiresConfirmation: String { tr("Validation.movingASessionRequiresConfirmation", "Confirm before moving a session.") }
     }
 }
 
 extension Copy {
     enum Bridge {
         static var previewExceedsTheKbLimit: String { tr("Bridge.previewExceedsTheKbLimit", "Preview exceeds the 256 KB limit.") }
-        static var bridgeIsDisabledForThisPreview: String { tr("Bridge.bridgeIsDisabledForThisPreview", "Bridge is disabled for this preview.") }
+        static var bridgeIsDisabledForThisPreview: String { tr("Bridge.bridgeIsDisabledForThisPreview", "The bridge is turned off for this preview.") }
         static var invalidRequest: String { tr("Bridge.invalidRequest", "Invalid request.") }
         static var unsupportedMethod: String { tr("Bridge.unsupportedMethod", "Unsupported method.") }
         static var thisActionRequiresAClickInside: String { tr("Bridge.thisActionRequiresAClickInside", "This action requires a click inside the preview.") }
         static var waitAMomentBeforeTryingAgain: String { tr("Bridge.waitAMomentBeforeTryingAgain", "Wait a moment before trying again.") }
         static var tooManyToolRequestsWaitA: String { tr("Bridge.tooManyToolRequestsWaitA", "Too many tool requests. Wait a moment before trying again.") }
-        static var onlyHttpsLinksCanBeOpened: String { tr("Bridge.onlyHttpsLinksCanBeOpened", "Only https links can be opened.") }
+        static var onlyHttpsLinksCanBeOpened: String { tr("Bridge.onlyHttpsLinksCanBeOpened", "Only HTTPS links can be opened.") }
         static var messageTextIsEmpty: String { tr("Bridge.messageTextIsEmpty", "Message text is empty.") }
-        static var toolServerDoesNotMatchThis: String { tr("Bridge.toolServerDoesNotMatchThis", "Tool server does not match this app.") }
-        static var toolIsNotAllowedForThis: String { tr("Bridge.toolIsNotAllowedForThis", "Tool is not allowed for this app.") }
-        static func toolCallsAreBlockedInMode(_ value: String) -> String { tr("Bridge.toolCallsAreBlockedInMode", "Tool calls are blocked in {1} mode.", value) }
+        static var toolServerDoesNotMatchThis: String { tr("Bridge.toolServerDoesNotMatchThis", "The MCP server doesn’t match this app.") }
+        static var toolIsNotAllowedForThis: String { tr("Bridge.toolIsNotAllowedForThis", "The tool isn’t allowed for this app.") }
+        static func toolCallsAreBlockedInMode(_ value: String) -> String { tr("Bridge.toolCallsAreBlockedInMode", "Tool calls aren’t allowed in {1} mode.", value) }
         static var toolCallsArentAvailableHere: String { tr("Bridge.toolCallsArentAvailableHere", "Tool calls aren’t available here.") }
     }
 }
@@ -11430,23 +11430,23 @@ extension Copy {
     enum Socket {
         static var newSession: String { tr("Socket.newSession", "New session") }
         static var failedWithNoDetails: String { tr("Socket.failedWithNoDetails", "Failed with no details.") }
-        static var updateHypergravityOnYourMacTo: String { tr("Socket.updateHypergravityOnYourMacTo", "Update Hypergravity on your Mac to start a clean hand-over. Files are unchanged.") }
-        static var yourMacIsntRespondingFilesAre: String { tr("Socket.yourMacIsntRespondingFilesAre", "Your Mac isn’t responding. Files are unchanged.") }
+        static var updateHypergravityOnYourMacTo: String { tr("Socket.updateHypergravityOnYourMacTo", "Update Hypergravity on your Mac to start a clean handover. Files are unchanged.") }
+        static var yourMacIsntRespondingFilesAre: String { tr("Socket.yourMacIsntRespondingFilesAre", "Couldn’t reach your Mac. Files are unchanged.") }
         static var yourMacDeniedAccessToThis: String { tr("Socket.yourMacDeniedAccessToThis", "Your Mac denied access to this session.") }
         static var thisSessionNoLongerExistsOn: String { tr("Socket.thisSessionNoLongerExistsOn", "This session no longer exists on your Mac.") }
         static var yourMacClosedTheConnectionTo: String { tr("Socket.yourMacClosedTheConnectionTo", "Your Mac closed the connection to this session. Try again, or pair again if it keeps happening.") }
-        static func yourMessageIsntSentYet(_ value: String) -> String { tr("Socket.yourMessageIsntSentYet", "Your message isn’t sent yet. {1}", value) }
-        static var yourMacIsntRespondingYourMessage: String { tr("Socket.yourMacIsntRespondingYourMessage", "Your Mac isn’t responding. Your message isn’t sent yet.") }
-        static var yourMacIsntRespondingTheMessage: String { tr("Socket.yourMacIsntRespondingTheMessage", "Your Mac isn’t responding. The message is still in line.") }
-        static func theMessageIsStillInLine(_ value: String) -> String { tr("Socket.theMessageIsStillInLine", "The message is still in line. {1}", value) }
-        static var startingLoad: String { tr("Socket.startingLoad", "Starting load") }
+        static func yourMessageIsntSentYet(_ value: String) -> String { tr("Socket.yourMessageIsntSentYet", "Your message wasn’t sent. {1}", value) }
+        static var yourMacIsntRespondingYourMessage: String { tr("Socket.yourMacIsntRespondingYourMessage", "Couldn’t reach your Mac. Your message wasn’t sent.") }
+        static var yourMacIsntRespondingTheMessage: String { tr("Socket.yourMacIsntRespondingTheMessage", "Couldn’t reach your Mac. The message is still queued.") }
+        static func theMessageIsStillInLine(_ value: String) -> String { tr("Socket.theMessageIsStillInLine", "The message is still queued. {1}", value) }
+        static var startingLoad: String { tr("Socket.startingLoad", "Starting to load") }
         static func theModelDidntLoad(_ value: String) -> String { tr("Socket.theModelDidntLoad", "The model didn’t load. {1}", value) }
-        static var notStoppedYourMacIsntResponding: String { tr("Socket.notStoppedYourMacIsntResponding", "Not stopped. Your Mac isn’t responding.") }
-        static func notStopped(_ value: String) -> String { tr("Socket.notStopped", "Not stopped. {1}", value) }
+        static var notStoppedYourMacIsntResponding: String { tr("Socket.notStoppedYourMacIsntResponding", "Couldn’t reach your Mac to stop the session.") }
+        static func notStopped(_ value: String) -> String { tr("Socket.notStopped", "Couldn’t stop the session. {1}", value) }
         static var yourDecisionDidntReachYourMac: String { tr("Socket.yourDecisionDidntReachYourMac", "Your decision didn’t reach your Mac. Try again.") }
         static var yourAnswerDidntReachYourMac: String { tr("Socket.yourAnswerDidntReachYourMac", "Your answer didn’t reach your Mac. Try again.") }
         static var outputShortened: String { tr("Socket.outputShortened", "\n[Output shortened]") }
-        static func userAnswered(_ value: String) -> String { tr("Socket.userAnswered", "User answered: {1}", value) }
+        static func userAnswered(_ value: String) -> String { tr("Socket.userAnswered", "You answered: {1}", value) }
     }
 }
 
@@ -11455,16 +11455,16 @@ extension Copy {
         static var missingAction: String { tr("DecisionError.missingAction", "Missing action.") }
         static var missingSessionId: String { tr("DecisionError.missingSessionId", "Missing session ID.") }
         static var questionAnswersMustGoToApi: String { tr("DecisionError.questionAnswersMustGoToApi", "Question answers must go to /api/questions/{1}.", "{id}") }
-        static var actionIsNotOfferedForThis: String { tr("DecisionError.actionIsNotOfferedForThis", "Action is not offered for this item.") }
+        static var actionIsNotOfferedForThis: String { tr("DecisionError.actionIsNotOfferedForThis", "That action isn’t available for this item.") }
         static var unsupportedApprovalAction: String { tr("DecisionError.unsupportedApprovalAction", "Unsupported approval action.") }
-        static var ruleHoldsCannotBeAnsweredAs: String { tr("DecisionError.ruleHoldsCannotBeAnsweredAs", "Rule holds cannot be answered as questions.") }
+        static var ruleHoldsCannotBeAnsweredAs: String { tr("DecisionError.ruleHoldsCannotBeAnsweredAs", "Held steps can’t be answered as questions.") }
         static var missingQuestionId: String { tr("DecisionError.missingQuestionId", "Missing question ID.") }
-        static var answerCannotBeEmpty: String { tr("DecisionError.answerCannotBeEmpty", "Answer cannot be empty.") }
-        static var customAnswersAreDisabledForThis: String { tr("DecisionError.customAnswersAreDisabledForThis", "Custom answers are disabled for this question.") }
-        static var ruleHoldsUsePutAsideInstead: String { tr("DecisionError.ruleHoldsUsePutAsideInstead", "Rule holds use put aside instead of later.") }
-        static var laterTimeMustBeInThe: String { tr("DecisionError.laterTimeMustBeInThe", "Later time must be in the future.") }
+        static var answerCannotBeEmpty: String { tr("DecisionError.answerCannotBeEmpty", "The answer can’t be empty.") }
+        static var customAnswersAreDisabledForThis: String { tr("DecisionError.customAnswersAreDisabledForThis", "Custom answers aren’t allowed for this question.") }
+        static var ruleHoldsUsePutAsideInstead: String { tr("DecisionError.ruleHoldsUsePutAsideInstead", "Held steps use “Set aside” instead of “Later”.") }
+        static var laterTimeMustBeInThe: String { tr("DecisionError.laterTimeMustBeInThe", "The “Later” time must be in the future.") }
         static var missingRuleId: String { tr("DecisionError.missingRuleId", "Missing rule ID.") }
-        static var ruleStepsCannotBeAlwaysAllowed: String { tr("DecisionError.ruleStepsCannotBeAlwaysAllowed", "Rule steps cannot be always allowed.") }
+        static var ruleStepsCannotBeAlwaysAllowed: String { tr("DecisionError.ruleStepsCannotBeAlwaysAllowed", "Rule steps can’t be set to always allow.") }
         static var missingRuleStepTargetOrPayload: String { tr("DecisionError.missingRuleStepTargetOrPayload", "Missing rule step target or payload hash.") }
         static var unsupportedRuleStepAction: String { tr("DecisionError.unsupportedRuleStepAction", "Unsupported rule step action.") }
     }

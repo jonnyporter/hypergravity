@@ -349,7 +349,7 @@ class Follower:
         # Without the terminal nobody can answer here, but the work goes on.
         self._screen.is_asking = False
         if isinstance(problem, (OSError, EOFError)):
-            self._note(i18n.t("hyg.follow._asked", "Waiting for you. Answer in the app or on your phone."), "asked")
+            self._note(i18n.t("hyg.follow._asked", "Waiting for you. Answer in Hypergravity or on your phone."), "asked")
         elif self._leave is not None and not self._leave.done():
             self._leave.set_exception(problem)
 
@@ -377,7 +377,7 @@ class Follower:
             self._screen.status(None)
             self._note(text, "asked")
             if not options or self._keyboard is None:
-                return self._note(i18n.t("hyg.follow._answer.2", "Waiting for you. Answer in the app or on your phone."), "asked")
+                return self._note(i18n.t("hyg.follow._answer.2", "Waiting for you. Answer in Hypergravity or on your phone."), "asked")
             answer = computer.decision(await self._key(computer.keys(options)))
             self._answered = True
             return await self._reply(f"/api/approvals/{approval['id']}", {"decision": answer})
@@ -399,7 +399,7 @@ class Follower:
         screen.status(None)
         self._note("\n".join(lines), "asked")
         if self._keyboard is None:
-            return self._note(i18n.t("hyg.follow._approve", "Waiting for you. Answer in the app or on your phone."), "asked")
+            return self._note(i18n.t("hyg.follow._approve", "Waiting for you. Answer in Hypergravity or on your phone."), "asked")
         while True:
             keys = {"y": i18n.t("hyg.key.yes", "yes"), "n": i18n.t("hyg.key.no", "no"), "r": i18n.t("hyg.follow._approve.1", "no, say why")}
             if wish.is_file and not serious:
@@ -425,7 +425,7 @@ class Follower:
                 })
                 return
             if key != "n":
-                return self._note(i18n.t("hyg.follow._approve", "Waiting for you. Answer in the app or on your phone."), "asked")
+                return self._note(i18n.t("hyg.follow._approve", "Waiting for you. Answer in Hypergravity or on your phone."), "asked")
         decision = {"y": "approve", "n": "reject", "a": "approve_session"}[key]
         await self._reply(f"/api/approvals/{approval['id']}", {"decision": decision})
 
@@ -440,7 +440,7 @@ class Follower:
 
     async def _say_instead(self, words: str) -> None:
         if self._live is None:
-            return self._note(i18n.t("hyg.follow._say_instead", "Waiting for you. Answer in the app or on your phone."), "asked")
+            return self._note(i18n.t("hyg.follow._say_instead", "Waiting for you. Answer in Hypergravity or on your phone."), "asked")
         await self._live.send(json.dumps({"type": "steer", "content": words, "mode": "interrupt"}))
 
     async def _key(self, keys: dict[str, str], *, default_no: bool = False) -> str:
@@ -462,7 +462,7 @@ class Follower:
         screen.status(None)
         self._note("\n".join(lines), "asked")
         if self._keyboard is None:
-            return self._note(i18n.t("hyg.follow._answer.2", "Waiting for you. Answer in the app or on your phone."), "asked")
+            return self._note(i18n.t("hyg.follow._answer.2", "Waiting for you. Answer in Hypergravity or on your phone."), "asked")
         if computer.is_continue(question):
             await self._key({"1": plain(options[0], strict=True)})
             self._answered = True
@@ -562,7 +562,7 @@ class Follower:
         total = self._screen.counts(sum(c[0] for c in counts), sum(c[1] for c in counts))
         return i18n.tn(
             "hyg.follow._changes", len(files),
-            {"one": " Uncommitted changes in {files}{summary}. View it with hyg diff.",
+            {"one": " Uncommitted changes in {files}{summary}. View them with hyg diff.",
              "other": " Uncommitted changes in {files}{summary}. View them with hyg diff."},
             files=count(len(files), "file"), summary=", " + total if total else "",
         )

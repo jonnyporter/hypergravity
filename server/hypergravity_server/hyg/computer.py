@@ -50,7 +50,7 @@ def _line(value: Any) -> str:
 
 def _path(value: str) -> str:
     if not value.strip() or value in (".", ".."):
-        raise HygProblem(i18n.t("hyg.computer.name", "Give a name or ID."))  # words: draft
+        raise HygProblem(i18n.t("hyg.computer.name", "Specify a name or ID."))  # words: draft
     return quote(value, safe="")
 
 

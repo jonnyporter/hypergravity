@@ -559,7 +559,7 @@ private func refreshSnapshotBestEffort(with client: APIClient) async {
 
 struct GetStatusIntent: AppIntent {
     static var title: LocalizedStringResource = "Check Hypergravity status" // words: draft
-    static var description = IntentDescription("Check what needs you, what is running, and plan limits.") // words: draft
+    static var description = IntentDescription("Check what needs you, what’s running, and plan limits.") // words: draft
     static var openAppWhenRun = false
 
     init() {}

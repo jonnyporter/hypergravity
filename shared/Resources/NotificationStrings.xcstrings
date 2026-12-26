@@ -1637,7 +1637,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Route is not configured."
+            "value": "Route isn’t configured."
           }
         }
       }

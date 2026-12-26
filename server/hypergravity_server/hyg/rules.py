@@ -405,7 +405,7 @@ def _format_stop(stop_data: Any) -> str:
     if not isinstance(stop_data, dict):
         return i18n.t("hyg.rules._format_stop.1", "Not set")
     return (
-        i18n.t("hyg.rules._format_stop", "{value1} min, {value2} tokens, {value3}/day, {value4} failures", value1=_int_or_zero(stop_data.get('max_minutes')), value2=f"{_int_or_zero(stop_data.get('max_tokens')):,}", value3=_int_or_zero(stop_data.get('max_runs_per_day')), value4=_int_or_zero(stop_data.get('max_consecutive_failures')))
+        i18n.t("hyg.rules._format_stop", "{value1} min, usage limit {value2}, {value3} per day, {value4} failures", value1=_int_or_zero(stop_data.get('max_minutes')), value2=f"{_int_or_zero(stop_data.get('max_tokens')):,}", value3=_int_or_zero(stop_data.get('max_runs_per_day')), value4=_int_or_zero(stop_data.get('max_consecutive_failures')))
     )
 
 
@@ -662,7 +662,7 @@ def _rule_detail_lines(screen: Screen, rule: dict[str, Any]) -> list[str]:
             if rule.get("has_webhook_secret")
             else hyg_words.RULES_HOOK_SECRET_MISSING
         )
-        lines.append(f"  {screen.dim(i18n.t("hyg.rules._rule_detail_lines", "Web message URL"))}  {_single_line(rule['hook_url'])}  {screen.dim(secret_state)}")
+        lines.append(f"  {screen.dim(i18n.t("hyg.rules._rule_detail_lines", "Web message address"))}  {_single_line(rule['hook_url'])}  {screen.dim(secret_state)}")
     if rule.get("relay_note"):
         lines.append(f"  {screen.dim(_single_line(rule['relay_note']))}")
     if isinstance(rule.get("next_due_at"), str) and rule["next_due_at"]:
@@ -678,7 +678,7 @@ def _rule_detail_lines(screen: Screen, rule: dict[str, Any]) -> list[str]:
     if isinstance(rule.get("active_run"), dict):
         active = rule["active_run"]
         lines.append(
-            f"  {screen.dim(i18n.t("hyg.rules._rule_detail_lines.4", "Active run"))}  {_single_line(active.get('run_id') or '')}  "
+            f"  {screen.dim(i18n.t("hyg.rules._rule_detail_lines.4", "Current run"))}  {_single_line(active.get('run_id') or '')}  "
             f"{_run_summary_line(active)}"
         )
     for step in _dict_list(rule.get("held_steps")):
