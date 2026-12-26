@@ -4423,6 +4423,12 @@ enum Copy {
         static let stepsLabel = "Steps"
         // words: draft
         static let stepPromptLabel = "Step prompt"
+        // words: draft
+        static let noProjectYet = "Open a project on your Mac before creating a rule."
+        // words: draft
+        static let selectProject = "Choose a project"
+        // words: draft
+        static let projectLabel = "Project"
     }
 
     // MARK: - Standalone iPhone conversations
@@ -7031,5 +7037,200 @@ enum WorkersNavAction: Equatable, Sendable {
             return navAction
         }
         return nil
+    }
+}
+
+// MARK: - Temporary piece 6c decisions (move to shared/Models/RulesWork.swift when writable)
+
+/// View-independent iPhone Rules entry, routing, file-path, and fallback decisions.
+enum RulesPhoneEntry {
+    struct SupportState: Equatable, Sendable {
+        var overview: RulesOverviewResponse?
+        var isSupported = false
+        var hasChecked = false
+
+        var shouldPoll: Bool { isSupported || !hasChecked }
+
+        var summary: String? {
+            RulesPhoneEntry.homeSummary(isSupported: isSupported, overview: overview)
+        }
+
+        mutating func apply(_ result: RulesOverviewResult) {
+            hasChecked = true
+            if result.isSupported, let overview = result.overview {
+                self.overview = overview
+                isSupported = true
+            } else {
+                overview = nil
+                isSupported = false
+            }
+        }
+
+        mutating func takeOverview(_ overview: RulesOverviewResponse) {
+            self.overview = overview
+            isSupported = true
+            hasChecked = true
+        }
+
+        mutating func markUnsupported() {
+            overview = nil
+            isSupported = false
+            hasChecked = true
+        }
+
+        mutating func markDisconnectedForReconnect() {
+            // Reset so the next poll retries even if an earlier transient error occurred before check finished.
+            hasChecked = false
+        }
+
+        mutating func reset() {
+            overview = nil
+            isSupported = false
+            hasChecked = false
+        }
+    }
+
+    static let approvalFaceReason = NotificationCopy.faceReason
+    static let approvalNoPasscode = NotificationCopy.noPasscode
+    static let approvalCachesResult = false
+
+    /// Builds the non-cached Face ID gate used for `external_once`, `unknown`, and `uncertain` rule approvals.
+    @MainActor
+    static func makeApprovalAuthGate(
+        canEvaluate: @escaping () -> Bool,
+        evaluate: @escaping (String) async -> Bool
+    ) -> FaceCheckGate {
+        FaceCheckGate(
+            reason: approvalFaceReason,
+            noPasscodeMessage: approvalNoPasscode,
+            cachesResult: approvalCachesResult,
+            canEvaluate: canEvaluate,
+            evaluate: evaluate
+        )
+    }
+
+    static func shouldReloadDetail(wasInBackground: Bool, isOnTop: Bool, isBusy: Bool) -> Bool {
+        wasInBackground && isOnTop && !isBusy
+    }
+
+    static func isOfflineReadOnly(isConnected: Bool, hasConnectionIssue: Bool) -> Bool {
+        !isConnected && hasConnectionIssue
+    }
+
+    static func canCreateRule(projectPath: String) -> Bool {
+        !projectPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    static func hasItems(in overview: RulesOverviewResponse?) -> Bool {
+        guard let overview else { return false }
+        return !overview.rules.isEmpty || !overview.waiting.isEmpty || !overview.suggestions.isEmpty
+    }
+
+    static func showsInEmptyHome(isSupported: Bool, overview: RulesOverviewResponse?) -> Bool {
+        isSupported && hasItems(in: overview)
+    }
+
+    static func showsInOfflineHome(overview: RulesOverviewResponse?) -> Bool {
+        hasItems(in: overview)
+    }
+
+    /// Resolves a project path only when matching rules all belong to one project; never guesses across slugs.
+    static func uniqueProjectPath(forFilePath rawFilePath: String, in rules: [RuleSummary]) -> String? {
+        let raw = rawFilePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return nil }
+        let projects = Set(
+            rules
+                .filter { $0.filePath.trimmingCharacters(in: .whitespacesAndNewlines) == raw }
+                .map { $0.projectPath.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        )
+        guard projects.count == 1 else { return nil }
+        return projects.first
+    }
+
+    enum SuggestionTap: Equatable, Sendable {
+        case openDraft(sentence: String, projectPath: String)
+        case showMacOnlySheet
+    }
+
+    enum WaitingCancelAction: Equatable, Sendable {
+        case cancelStep(
+            ruleID: String,
+            stepRunID: String,
+            effect: RuleStepEffect,
+            isUncertain: Bool,
+            payloadSHA256: String?
+        )
+        case openDetail(ruleID: String)
+    }
+
+    /// Returns `nil` when rules are unsupported (404/405) or not yet loaded so `HomeScreen` hides the row.
+    static func homeSummary(isSupported: Bool, overview: RulesOverviewResponse?) -> String? {
+        guard isSupported, let overview else { return nil }
+        return RulesOverview.make(response: overview, device: .phone).summaryLine
+    }
+
+    /// Converts a helper-returned rule file path into a safe project-relative path for `/api/files/open`.
+    static func relativeFilePath(_ rawFilePath: String, projectPath: String) -> String? {
+        let raw = rawFilePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return nil }
+        var base = projectPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        while base.count > 1 && base.hasSuffix("/") {
+            base.removeLast()
+        }
+        let candidate: String
+        if !base.isEmpty && base != "/" && raw.hasPrefix(base + "/") {
+            candidate = String(raw.dropFirst(base.count + 1))
+        } else if base == "/" && raw.hasPrefix("/") {
+            candidate = String(raw.dropFirst())
+        } else {
+            candidate = raw
+        }
+        guard !candidate.isEmpty,
+              !candidate.hasPrefix("/"),
+              !candidate.contains("\\"),
+              !candidate.split(separator: "/", omittingEmptySubsequences: false).contains(where: {
+                  $0.isEmpty || $0 == "." || $0 == ".."
+              }) else {
+            return nil
+        }
+        return candidate
+    }
+
+    static func initialProjectPath(
+        explicit: String?,
+        projectPaths: [String],
+        fallbackSessionProjectPaths: [String]
+    ) -> String? {
+        let candidates = [explicit ?? ""] + projectPaths + fallbackSessionProjectPaths
+        for candidate in candidates {
+            let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return trimmed }
+        }
+        return nil
+    }
+
+    /// Rule suggestions prefill the draft editor; `AGENTS.md`/`CLAUDE.md` stay Mac-only on iPhone.
+    static func suggestionTap(for suggestion: RuleSuggestion) -> SuggestionTap {
+        if suggestion.target == .rule {
+            return .openDraft(sentence: suggestion.sentence, projectPath: suggestion.projectPath)
+        }
+        return .showMacOnlySheet
+    }
+
+    static func waitingCancelAction(for item: RuleWaitingItem) -> WaitingCancelAction {
+        let ruleID = item.ruleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let stepRunID = item.stepRunID?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !ruleID.isEmpty,
+           !stepRunID.isEmpty {
+            return .cancelStep(
+                ruleID: ruleID,
+                stepRunID: stepRunID,
+                effect: item.effect,
+                isUncertain: item.kind == .uncertain,
+                payloadSHA256: item.payloadSHA256
+            )
+        }
+        return .openDetail(ruleID: ruleID)
     }
 }

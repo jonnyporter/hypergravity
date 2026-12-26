@@ -160,6 +160,9 @@ private struct BusyHome: View {
                 if !appState.projects.isEmpty || !appState.supportsProjects {
                     projectsRow
                 }
+                if appState.supportsRules {
+                    rulesRow
+                }
 
                 ForEach(groups) { group in
                     let isFirstGroup = group.id == groups.first?.id
@@ -282,6 +285,15 @@ private struct BusyHome: View {
         .padding(.top, 8)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
+    }
+
+    private var rulesRow: some View {
+        HomeRulesRow(
+            summary: appState.rulesSummary,
+            hasTopPadding: appState.projects.isEmpty && appState.supportsProjects
+        ) {
+            navigator.open(.rules)
+        }
     }
 
     private func row(_ session: SessionSummary, place: Int, isFirst: Bool) -> some View {
@@ -783,6 +795,13 @@ private struct EmptyHome: View {
     var body: some View {
         ScreenPage {
             VStack(alignment: .leading, spacing: 0) {
+                if RulesPhoneEntry.showsInEmptyHome(isSupported: appState.supportsRules, overview: appState.rulesOverview) {
+                    HomeRulesRow(summary: appState.rulesSummary, hasBottomRule: true) {
+                        navigator.open(.rules)
+                    }
+                    .padding(.top, 4)
+                    .padding(.bottom, 12)
+                }
                 whoSection
                     .padding(.top, 12)
                 whereSection
@@ -2014,6 +2033,16 @@ private struct OfflineHome: View {
                     NoteBox(text: "Sessions that were working continue on your Mac. Updates appear once reconnected.")
                         .padding(.top, 20)
                 }
+                if RulesPhoneEntry.showsInOfflineHome(overview: appState.rulesOverview) {
+                    HomeRulesRow(
+                        summary: RulesPhoneEntry.homeSummary(isSupported: true, overview: appState.rulesOverview),
+                        isReadOnly: true,
+                        hasBottomRule: true
+                    ) {
+                        navigator.open(.rules)
+                    }
+                    .padding(.top, 20)
+                }
                 if !appState.sessions.isEmpty {
                     SectionLabel(heard.map { "As of \($0)" } ?? "Last known")
                         .padding(.top, 28)
@@ -2048,5 +2077,29 @@ private struct PastRow: View {
         .frame(minHeight: 62)
         .overlay(alignment: .top) { Rule() }
         .accessibilityElement(children: .combine)
+    }
+}
+
+private struct HomeRulesRow: View {
+    let summary: String?
+    var hasTopPadding = false
+    var isReadOnly = false
+    var hasBottomRule = false
+    let onOpen: () -> Void
+
+    var body: some View {
+        Button(action: onOpen) {
+            LinkRowLabel(
+                title: Copy.Rules.title,
+                note: summary,
+                minHeight: 48,
+                titleColor: isReadOnly ? HG.muted : HG.ink
+            )
+        }
+        .buttonStyle(.row)
+        .overlay(alignment: .bottom) { if hasBottomRule { Rule() } }
+        .padding(.top, hasTopPadding ? 8 : 0)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
     }
 }

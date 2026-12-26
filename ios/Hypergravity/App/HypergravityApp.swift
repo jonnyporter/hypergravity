@@ -201,6 +201,10 @@ struct RouteScreen: View {
         case let .projectCheckpoint(path, checkpoint): ProjectCheckpointScreen(path: path, checkpoint: checkpoint)
         case let .race(id): RaceScreen(raceID: id)
         case let .group(id): GroupScreen(groupID: id)
+        case .rules: RulesScreen()
+        case let .ruleDetail(id): RuleDetailScreen(ruleID: id)
+        case let .newRule(editingID, prefilledSentence, projectPath):
+            NewRuleScreen(editingID: editingID, prefilledSentence: prefilledSentence, projectPath: projectPath)
         case let .newSession(draft): NewSessionScreen(draft: draft)
         case let .folder(draft):
             FolderScreen(start: draft.folder) { folder in

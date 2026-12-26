@@ -18,6 +18,9 @@ enum Route: Hashable {
     case projectCheckpoint(path: String, checkpoint: ProjectCheckpoint)
     case race(String)
     case group(String)
+    case rules
+    case ruleDetail(String)
+    case newRule(editingID: String? = nil, prefilledSentence: String? = nil, projectPath: String? = nil)
     case newSession(NewSessionDraft)
     case folder(NewSessionDraft)
     case modelForNew(NewSessionDraft)

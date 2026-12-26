@@ -638,6 +638,190 @@ struct RulesModelsBehaviorTests {
         #expect(!authDetail.isBusy)
     }
 
+    @Test func phoneEntryGuardsMissingRoutesPathsSuggestionsAndFreshAuth() async {
+        // Row stays hidden until GET /api/rules succeeds.
+        #expect(RulesPhoneEntry.homeSummary(isSupported: false, overview: nil) == nil)
+        let activeOverview = RulesOverviewResponse(
+            pausedAll: false,
+            diskPaused: false,
+            waiting: [RuleWaitingItem(id: "w1", ruleID: "r1", ruleName: "Triage", kind: .approval)],
+            rules: [
+                RuleSummary(id: "r1", name: "Triage", enabled: true),
+                RuleSummary(id: "r2", name: "Watch", enabled: true),
+            ]
+        )
+        #expect(RulesPhoneEntry.homeSummary(isSupported: false, overview: activeOverview) == nil)
+        #expect(RulesPhoneEntry.homeSummary(isSupported: true, overview: nil) == nil)
+        #expect(RulesPhoneEntry.homeSummary(isSupported: true, overview: activeOverview) == "2 on, 1 waiting")
+
+        var stopped = activeOverview
+        stopped.pausedAll = true
+        #expect(RulesPhoneEntry.homeSummary(isSupported: true, overview: stopped) == "All stopped")
+
+        var diskPaused = activeOverview
+        diskPaused.diskPaused = true
+        #expect(RulesPhoneEntry.homeSummary(isSupported: true, overview: diskPaused) == "All stopped")
+
+        #expect(RulesPhoneEntry.homeSummary(isSupported: true, overview: RulesOverviewResponse()) == "None on")
+
+        // Relative file paths strip project root safely and block traversal or prefix confusion.
+        #expect(RulesPhoneEntry.relativeFilePath(".hypergravity/rules/triage.toml", projectPath: "/work/app") == ".hypergravity/rules/triage.toml")
+        #expect(RulesPhoneEntry.relativeFilePath("/work/app/.hypergravity/rules/triage.toml", projectPath: "/work/app/") == ".hypergravity/rules/triage.toml")
+        #expect(RulesPhoneEntry.relativeFilePath("/work/app2/.hypergravity/rules/triage.toml", projectPath: "/work/app") == nil)
+        #expect(RulesPhoneEntry.relativeFilePath("../secret", projectPath: "/work/app") == nil)
+        #expect(RulesPhoneEntry.relativeFilePath(".hypergravity/rules/../secret", projectPath: "/work/app") == nil)
+        #expect(RulesPhoneEntry.relativeFilePath(".hypergravity\\rules\\triage.toml", projectPath: "/work/app") == nil)
+        #expect(RulesPhoneEntry.relativeFilePath(".hypergravity/rules/", projectPath: "/work/app") == nil)
+        #expect(RulesPhoneEntry.relativeFilePath("", projectPath: "/work/app") == nil)
+
+        // Initial project path prefers explicit, then known projects, then fallback sessions.
+        #expect(RulesPhoneEntry.initialProjectPath(explicit: " /work/one ", projectPaths: ["/work/two"], fallbackSessionProjectPaths: ["/work/three"]) == "/work/one")
+        #expect(RulesPhoneEntry.initialProjectPath(explicit: "  ", projectPaths: ["/work/two"], fallbackSessionProjectPaths: ["/work/three"]) == "/work/two")
+        #expect(RulesPhoneEntry.initialProjectPath(explicit: nil, projectPaths: [], fallbackSessionProjectPaths: ["/work/three"]) == "/work/three")
+        #expect(RulesPhoneEntry.initialProjectPath(explicit: nil, projectPaths: [], fallbackSessionProjectPaths: []) == nil)
+
+        // Rule suggestions prefill draft editor; AGENTS.md/CLAUDE.md stay Mac-only sheets.
+        let ruleSug = RuleSuggestion(id: "s1", source: .agent, projectPath: "/work/app", target: .rule, sentence: "Check CI")
+        #expect(RulesPhoneEntry.suggestionTap(for: ruleSug) == .openDraft(sentence: "Check CI", projectPath: "/work/app"))
+        for target in [RuleSuggestionTarget.agentsMD, .claudeMD, .unknown] {
+            let sug = RuleSuggestion(id: "s2", source: .correction, projectPath: "/work/app", target: target, sentence: "Use single quotes.")
+            #expect(RulesPhoneEntry.suggestionTap(for: sug) == .showMacOnlySheet)
+        }
+
+        // Waiting Cancel acts directly on stepRunID when present and falls back to detail otherwise.
+        let stepItem = RuleWaitingItem(id: "w1", ruleID: "r1", ruleName: "Triage", stepRunID: "sr-1", kind: .uncertain, effect: .externalOnce, payloadSHA256: "abc")
+        #expect(
+            RulesPhoneEntry.waitingCancelAction(for: stepItem)
+                == .cancelStep(ruleID: "r1", stepRunID: "sr-1", effect: .externalOnce, isUncertain: true, payloadSHA256: "abc")
+        )
+        let detailItem = RuleWaitingItem(id: "w2", ruleID: "r2", ruleName: "Docs", stepRunID: nil, kind: .fileChanged)
+        #expect(RulesPhoneEntry.waitingCancelAction(for: detailItem) == .openDetail(ruleID: "r2"))
+
+        // Missing live /api/rules routes (404/405) keep the Home summary hidden and polling stopped.
+        var support = RulesPhoneEntry.SupportState()
+        #expect(!support.isSupported)
+        #expect(!support.hasChecked)
+        #expect(support.shouldPoll)
+        #expect(support.summary == nil)
+
+        // A transient failure leaves hasChecked false so live polling retries automatically.
+        #expect(support.shouldPoll)
+        support.apply(RulesOverviewResult(overview: activeOverview, isSupported: true))
+        #expect(support.isSupported)
+        #expect(support.hasChecked)
+        #expect(support.shouldPoll)
+        #expect(support.summary == "2 on, 1 waiting")
+
+        // A definite 404/405 stops polling until reconnect.
+        support.apply(RulesOverviewResult(overview: nil, isSupported: false))
+        #expect(!support.isSupported)
+        #expect(support.hasChecked)
+        #expect(!support.shouldPoll)
+        #expect(support.summary == nil)
+
+        // Reconnect clears hasChecked so polling resumes while preserving any cached state.
+        support.takeOverview(activeOverview)
+        support.markDisconnectedForReconnect()
+        #expect(support.isSupported)
+        #expect(!support.hasChecked)
+        #expect(support.shouldPoll)
+        #expect(support.summary == "2 on, 1 waiting")
+
+        support.reset()
+        #expect(!support.isSupported)
+        #expect(!support.hasChecked)
+        #expect(support.shouldPoll)
+        #expect(support.summary == nil)
+
+        // Home visibility in EmptyHome and OfflineHome.
+        #expect(RulesPhoneEntry.showsInEmptyHome(isSupported: true, overview: activeOverview))
+        #expect(!RulesPhoneEntry.showsInEmptyHome(isSupported: false, overview: activeOverview))
+        #expect(!RulesPhoneEntry.showsInEmptyHome(isSupported: true, overview: RulesOverviewResponse()))
+        #expect(RulesPhoneEntry.showsInOfflineHome(overview: activeOverview))
+        #expect(!RulesPhoneEntry.showsInOfflineHome(overview: RulesOverviewResponse()))
+        #expect(!RulesPhoneEntry.showsInOfflineHome(overview: nil))
+
+        // Duplicate slugs across two projects never guess another project's rule file.
+        let alpha = RuleSummary(id: "triage", name: "Alpha triage", projectPath: "/work/alpha", filePath: ".hypergravity/rules/triage.toml")
+        let beta = RuleSummary(id: "triage", name: "Beta triage", projectPath: "/work/beta", filePath: ".hypergravity/rules/triage.toml")
+        let unique = RuleSummary(id: "docs", name: "Docs", projectPath: "/work/beta", filePath: ".hypergravity/rules/docs.toml")
+        #expect(RulesPhoneEntry.uniqueProjectPath(forFilePath: ".hypergravity/rules/docs.toml", in: [alpha, beta, unique]) == "/work/beta")
+        #expect(RulesPhoneEntry.uniqueProjectPath(forFilePath: ".hypergravity/rules/triage.toml", in: [alpha, beta]) == nil)
+        #expect(RulesPhoneEntry.uniqueProjectPath(forFilePath: ".hypergravity/rules/triage.toml", in: [alpha, alpha]) == "/work/alpha")
+        #expect(RulesPhoneEntry.uniqueProjectPath(forFilePath: ".hypergravity/rules/missing.toml", in: [alpha, beta]) == nil)
+
+        // Detail reload ignores Face ID `.inactive` bounces and in-flight decisions.
+        #expect(!RulesPhoneEntry.shouldReloadDetail(wasInBackground: false, isOnTop: true, isBusy: false))
+        #expect(!RulesPhoneEntry.shouldReloadDetail(wasInBackground: true, isOnTop: true, isBusy: true))
+        #expect(!RulesPhoneEntry.shouldReloadDetail(wasInBackground: true, isOnTop: false, isBusy: false))
+        #expect(RulesPhoneEntry.shouldReloadDetail(wasInBackground: true, isOnTop: true, isBusy: false))
+
+        // Offline read-only and empty project creation guards.
+        #expect(RulesPhoneEntry.isOfflineReadOnly(isConnected: false, hasConnectionIssue: true))
+        #expect(!RulesPhoneEntry.isOfflineReadOnly(isConnected: true, hasConnectionIssue: true))
+        #expect(!RulesPhoneEntry.isOfflineReadOnly(isConnected: false, hasConnectionIssue: false))
+        #expect(!RulesPhoneEntry.canCreateRule(projectPath: ""))
+        #expect(!RulesPhoneEntry.canCreateRule(projectPath: "   "))
+        #expect(RulesPhoneEntry.canCreateRule(projectPath: "/work/app"))
+
+        // Non-cached approval FaceCheckGate re-prompts on consecutive external_once approvals and fails closed without passcode.
+        let sender = FakeRulesSender()
+        var prompts: [String] = []
+        let gate = RulesPhoneEntry.makeApprovalAuthGate(
+            canEvaluate: { true },
+            evaluate: { prompt in
+                prompts.append(prompt)
+                return true
+            }
+        )
+        #expect(!gate.cachesResult)
+        let twoHolds = RuleDetailModel(
+            client: sender,
+            ruleID: "deploy",
+            device: .phone,
+            initialDetail: RuleDetail(
+                id: "deploy",
+                enabled: true,
+                heldSteps: [
+                    RuleStepRun(stepRunID: "sr-1", kind: .gate, effect: .externalOnce, state: .waitingApproval, action: "push", payloadSHA256: "h1"),
+                    RuleStepRun(stepRunID: "sr-2", kind: .gate, effect: .externalOnce, state: .waitingApproval, action: "send", payloadSHA256: "h2"),
+                ]
+            )
+        )
+        sender.enqueue(json: #"{"ok":true,"state":"succeeded"}"#)
+        sender.enqueue(json: #"{"ok":true,"state":"succeeded"}"#)
+        let firstOK = await twoHolds.decide(step: twoHolds.heldSteps[0], decision: .allow) {
+            (try? await gate.ask()) == true
+        }
+        let secondOK = await twoHolds.decide(step: twoHolds.heldSteps[0], decision: .allow) {
+            (try? await gate.ask()) == true
+        }
+        #expect(firstOK)
+        #expect(secondOK)
+        #expect(!gate.isKnown)
+        #expect(prompts == [NotificationCopy.faceReason, NotificationCopy.faceReason])
+
+        var evaluatedWithoutPasscode = false
+        let noPasscodeGate = RulesPhoneEntry.makeApprovalAuthGate(
+            canEvaluate: { false },
+            evaluate: { _ in
+                evaluatedWithoutPasscode = true
+                return true
+            }
+        )
+        await #expect(throws: FaceCheckGate.NoPasscodeError(message: NotificationCopy.noPasscode)) {
+            _ = try await noPasscodeGate.ask()
+        }
+        #expect(!evaluatedWithoutPasscode)
+
+        // Missing live /api/rules routes (404/405) leave list, detail, and editor guarded.
+        let list = RulesListModel(client: sender, device: .phone)
+        sender.enqueue(error: APIError.serverError(statusCode: 404, message: "Not Found"))
+        await list.load()
+        #expect(!list.isSupported)
+        #expect(RulesPhoneEntry.homeSummary(isSupported: list.isSupported, overview: list.response) == nil)
+    }
+
     @Test func newDraftCopyFollowsVoiceRules() {
         let samples = [
             Copy.Rules.edit,
@@ -663,6 +847,9 @@ struct RulesModelsBehaviorTests {
             Copy.Rules.askModeStepError,
             Copy.Rules.stepsLabel,
             Copy.Rules.stepPromptLabel,
+            Copy.Rules.noProjectYet,
+            Copy.Rules.selectProject,
+            Copy.Rules.projectLabel,
         ]
         for text in samples {
             #expect(!text.isEmpty)

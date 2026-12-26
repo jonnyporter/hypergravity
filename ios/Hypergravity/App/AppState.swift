@@ -28,6 +28,10 @@ final class AppState: ObservableObject {
     @Published private(set) var hasLoadedSessions = false
     @Published private(set) var projects: [ProjectRow] = []
     @Published private(set) var supportsProjects = true
+    @Published private(set) var rulesSupport = RulesPhoneEntry.SupportState()
+    var rulesOverview: RulesOverviewResponse? { rulesSupport.overview }
+    var supportsRules: Bool { rulesSupport.isSupported }
+    var hasCheckedRules: Bool { rulesSupport.hasChecked }
     @Published private(set) var isConnected: Bool = false
     @Published private(set) var isRefreshing: Bool = false
     @Published private(set) var isSwitchingModel: Bool = false
@@ -69,6 +73,7 @@ final class AppState: ObservableObject {
     private(set) var apiClient: APIClient?
     private var projectWorks: [String: ProjectWork] = [:]
     private var shouldResetProjectCapabilities = false
+    private var rulesGeneration: UInt64 = 0
     private var refreshTask: Task<Void, Never>?
     private var refreshID = 0
     private var deepLinkTask: Task<Void, Never>?
@@ -221,6 +226,8 @@ final class AppState: ObservableObject {
         agentsUnsupported = false
         supportsProjects = true
         shouldResetProjectCapabilities = true
+        rulesSupport.markDisconnectedForReconnect()
+        rulesGeneration &+= 1
         pushUnsupported = false
         presenceTask?.cancel()
         presenceTask = nil
@@ -624,6 +631,8 @@ final class AppState: ObservableObject {
         self.supportsProjects = true
         self.projectWorks = [:]
         self.shouldResetProjectCapabilities = false
+        self.rulesSupport.reset()
+        self.rulesGeneration &+= 1
         forgetLoad()
         defaults.set(Date(), forKey: Key.pairedAt)
         connectionSucceeded()
@@ -724,6 +733,8 @@ final class AppState: ObservableObject {
         supportsProjects = true
         projectWorks = [:]
         shouldResetProjectCapabilities = false
+        rulesSupport.reset()
+        rulesGeneration &+= 1
         forgetLoad()
         lastHeardAt = nil
         defaults.removeObject(forKey: Key.lastHeard)
@@ -827,7 +838,8 @@ final class AppState: ObservableObject {
                 Task { await self.lookForAgents() }
                 async let needsTask: Void = self.refreshNeeds()
                 async let projectsTask: Void = self.refreshProjects()
-                _ = await (needsTask, projectsTask)
+                async let rulesTask: Void = self.refreshRules()
+                _ = await (needsTask, projectsTask, rulesTask)
                 if (self.pushStatus == nil || (self.apnsToken != nil && self.registeredAPNSToken != self.apnsToken)),
                    !self.pushUnsupported,
                    self.notificationChoice != .off {
@@ -1041,6 +1053,9 @@ final class AppState: ObservableObject {
             if supportsProjects {
                 await refreshProjects()
             }
+            if rulesSupport.shouldPoll {
+                await refreshRules()
+            }
             await needsTask
             guard !Task.isCancelled,
                   pairingGeneration == expectedGeneration,
@@ -1105,6 +1120,44 @@ final class AppState: ObservableObject {
             guard !Task.isCancelled, pairingGeneration == expectedGeneration, apiClient === client else { return }
             if projects != result.projects { projects = result.projects }
             if supportsProjects != result.isSupported { supportsProjects = result.isSupported }
+        } catch {
+            return
+        }
+    }
+
+    // MARK: - Rules
+
+    var rulesSummary: String? {
+        rulesSupport.summary
+    }
+
+    func takeRulesOverview(_ overview: RulesOverviewResponse) {
+        rulesGeneration &+= 1
+        var next = rulesSupport
+        next.takeOverview(overview)
+        if rulesSupport != next { rulesSupport = next }
+    }
+
+    func markRulesUnsupported() {
+        rulesGeneration &+= 1
+        var next = rulesSupport
+        next.markUnsupported()
+        if rulesSupport != next { rulesSupport = next }
+    }
+
+    func refreshRules() async {
+        guard let client = apiClient else { return }
+        let expectedGeneration = pairingGeneration
+        let requestGeneration = rulesGeneration
+        do {
+            let result = try await client.fetchRulesStatus()
+            guard !Task.isCancelled,
+                  pairingGeneration == expectedGeneration,
+                  apiClient === client,
+                  requestGeneration == rulesGeneration else { return }
+            var next = rulesSupport
+            next.apply(result)
+            if rulesSupport != next { rulesSupport = next }
         } catch {
             return
         }
