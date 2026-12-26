@@ -1813,6 +1813,8 @@ struct ToolCallItem: Codable, Identifiable, Equatable, Sendable {
     var output: String?
     var approvalID: String?
     var questionID: String?
+    var parentCallID: String?
+    var helperName: String?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -1823,6 +1825,8 @@ struct ToolCallItem: Codable, Identifiable, Equatable, Sendable {
         case output
         case approvalID = "approval_id"
         case questionID = "question_id"
+        case parentCallID = "parent_call_id"
+        case helperName = "helper_name"
     }
 
     init(
@@ -1833,7 +1837,9 @@ struct ToolCallItem: Codable, Identifiable, Equatable, Sendable {
         diffPreview: String? = nil,
         output: String? = nil,
         approvalID: String? = nil,
-        questionID: String? = nil
+        questionID: String? = nil,
+        parentCallID: String? = nil,
+        helperName: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -1843,6 +1849,8 @@ struct ToolCallItem: Codable, Identifiable, Equatable, Sendable {
         self.output = output
         self.approvalID = approvalID
         self.questionID = questionID
+        self.parentCallID = parentCallID
+        self.helperName = helperName
     }
 
     init(from decoder: Decoder) throws {
@@ -1856,6 +1864,10 @@ struct ToolCallItem: Codable, Identifiable, Equatable, Sendable {
         output = try c.decodeIfPresent(String.self, forKey: .output)
         approvalID = try c.decodeIfPresent(String.self, forKey: .approvalID)
         questionID = try c.decodeIfPresent(String.self, forKey: .questionID)
+        let rawParent = (c.kindly(.parentCallID) as String?)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        parentCallID = (rawParent?.isEmpty == false) ? rawParent : nil
+        let rawHelper = (c.kindly(.helperName) as String?)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        helperName = (rawHelper?.isEmpty == false) ? rawHelper : nil
     }
 
     var parsedArguments: [String: Any] {

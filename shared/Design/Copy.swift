@@ -865,6 +865,133 @@ enum Copy {
         static func elsewhere(from device: AgentInfo.Device) -> String {
             "Signing in on your \(device == .mac ? "iPhone" : "Mac"). Finish there, or cancel and start here."
         }
+
+        // words: draft
+        /// Where: quiet link beside the Agents heading on This Mac. Longest: 18.
+        static let manage = "Manage agents"
+        // words: draft
+        /// Where: note below the Agents list on iPhone. Longest: 72.
+        static let manageOnMac = "Manage accounts, endpoints, and external agents on your Mac."
+
+        // words: draft
+        /// Where: button and sheet heading for adding a second account. Longest: 24.
+        static let addAccount = "Add account"
+        // words: draft
+        static let addAccountHeading = "Add another account"
+        // words: draft
+        /// Where: note in the Add account sheet. Longest: 100.
+        static let addAccountNote = "Each account keeps its own sign-in folder. Hypergravity never reads your password or login."
+        // words: draft
+        /// Where: note when an agent cannot use a separate sign-in folder. Longest: 70.
+        static let accountUnsupported = "This agent doesn’t support separate sign-in folders yet."
+        // words: draft
+        /// Where: confirmation question before removing an account.
+        static func removeAccountQuestion(_ displayName: String) -> String {
+            "Remove \(displayName)? Sessions stay, and its sign-in folder stays on disk."
+        }
+        // words: draft
+        static let remove = "Remove"
+
+        // words: draft
+        /// Where: section heading and button in Settings, Agents. Longest: 24.
+        static let customACPHeading = "Custom ACP agents"
+        // words: draft
+        static let addACP = "Add ACP agent"
+        // words: draft
+        /// Where: note in the Add ACP agent sheet. Longest: 90.
+        static let acpProbeNote = "Hypergravity runs the program once to verify ACP version 1 before saving it."
+        // words: draft
+        static let acpProbeFailed = "Couldn’t verify ACP version 1. Check the command path and try again."
+
+        // words: draft
+        /// Where: section heading and button in Settings, Agents. Longest: 24.
+        static let customEndpointsHeading = "Custom endpoints"
+        // words: draft
+        static let addEndpoint = "Add endpoint"
+        // words: draft
+        /// Where: standing text on an endpoint row. Longest: 24.
+        static let endpointKeySaved = "Custom, key saved"
+        // words: draft
+        static let endpointKeyMissing = "Custom, key missing"
+        // words: draft
+        /// Where: note in the Add endpoint sheet. Longest: 110.
+        static let endpointKeyNote = "API keys stay in your Mac’s Keychain. Hypergravity never shows, logs, or passes them to other agents."
+        // words: draft
+        /// Where: validation error for an insecure non-loopback endpoint URL. Longest: 70.
+        static let endpointURLError = "Endpoint address must use https:// unless it’s on this Mac."
+        // words: draft
+        static let testConnection = "Test connection"
+        // words: draft
+        static let checkingConnection = "Checking connection"
+        // words: draft
+        static func endpointTestFailed(_ reason: String) -> String {
+            var cleaned = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+            if cleaned.hasSuffix("."), !cleaned.hasSuffix("..") {
+                cleaned.removeLast()
+                cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            guard !cleaned.isEmpty else { return "Couldn’t reach endpoint. Key stays saved." }
+            return "Couldn’t reach endpoint: \(cleaned). Key stays saved."
+        }
+        // words: draft
+        /// Where: confirmation question before removing a custom endpoint.
+        static func removeEndpointQuestion(_ name: String) -> String {
+            "Remove \(name)? Its API key is removed from Keychain. Sessions stay."
+        }
+        // words: draft
+        static let emptyEndpointKey = "Enter an API key, or leave the field unchanged to keep the saved key."
+
+        // words: draft
+        /// Where: section heading and notes for external MCP access in Settings, Agents.
+        static let externalAgentsHeading = "External agents"
+        // words: draft
+        static let externalAgentsOff = "Let other agents ask Hypergravity about clashes, checks, checkpoints, questions, and merges over MCP."
+        // words: draft
+        static let externalAgentsOn = "Accepting MCP requests on this Mac using a separate access key. Merges always wait for your approval."
+        // words: draft
+        static let copySetup = "Copy setup"
+        // words: draft
+        static let resetAccessKey = "Reset access key"
+
+        // words: draft
+        /// Where: note on an agent row when its installed version is older than recommended.
+        static func outOfDate(name: String, version: String, command: String) -> String {
+            "\(name) \(version) is older than recommended. Run `\(command)` in Terminal to update."
+        }
+
+        // words: draft
+        /// Where: folded sub-agent count under a parent step in the transcript.
+        static func subAgentsSummary(agents: Int, steps: Int) -> String {
+            "\(CountWords.number(agents, "other agent", "other agents")), \(CountWords.number(steps, "step", "steps"))"
+        }
+        // words: draft
+        static let subAgentStopped = "Stopped with parent step"
+
+        // words: draft
+        /// Where: worker picker search field and group headings above four choices.
+        static let pickerSearch = "Search agents or models"
+        // words: draft
+        static func pickerLocal(on device: AgentInfo.Device = .this) -> String {
+            device == .mac ? "This Mac" : "Your Mac"
+        }
+        // words: draft
+        static let pickerAgents = "Agents"
+        // words: draft
+        static let pickerEndpoints = "Custom endpoints"
+        // words: draft
+        static let pickerNoMatch = "No matching agents or models."
+
+        // words: draft
+        /// Where: shown when management routes return 404 on an older helper.
+        static let olderHelper = "Update Hypergravity on your Mac to manage accounts, endpoints, and external agents."
+        // words: draft
+        static let mcpOutsideProject = "This folder isn’t one of your projects."
+        // words: draft
+        static func mcpMergeApproval(_ branch: String) -> String {
+            "Waiting to merge \(branch) for an external agent"
+        }
+        // words: draft
+        static let removeRunningBlock = "Stop the running session before removing this agent."
     }
 
     // MARK: - An approval in the conversation

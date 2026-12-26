@@ -15,6 +15,27 @@ struct Worker: Equatable, Hashable, Sendable {
 /// One of the other agents that can work here: Claude Code, Codex or Antigravity. It is the
 /// program the person has installed, with their own sign-in.
 struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
+    /// What kind of agent entry this represents.
+    enum Kind: String, Codable, Equatable, Hashable, Sendable {
+        case builtin
+        case account
+        case acp
+        case api
+    }
+
+    /// Wire format spoken by a custom HTTP endpoint.
+    enum EndpointProtocol: String, Codable, Equatable, Hashable, Sendable {
+        case openai
+        case anthropic
+
+        var displayName: String {
+            switch self {
+            case .openai: return "OpenAI"
+            case .anthropic: return "Anthropic"
+            }
+        }
+    }
+
     enum State: String, Codable, Sendable {
         case checking, ready, missing, problem
         case signedOut = "signed_out"
@@ -146,6 +167,17 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
     var plan: String?
     /// What does not fit although it works, a sentence each.
     var notes: [String] = []
+    var kind: Kind = .builtin
+    /// Base agent ID for secondary accounts, such as `"claude"`.
+    var parentID: String?
+    /// Optional account label shown after the agent name, such as `"Work"`.
+    var label: String?
+    var endpointProtocol: EndpointProtocol?
+    /// Sanitized endpoint origin and path prefix, without credentials, query, or fragment.
+    var baseURL: String?
+    var hasKey = false
+    var updateCommand: String?
+    var supportsHelpers = false
 
     enum CodingKeys: String, CodingKey {
         case id, name, state, detail, version, models, usage, command, install, plan, notes
@@ -153,11 +185,40 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
         case signInOn = "sign_in_on"
         case signIn = "sign_in"
         case foundIn = "found_in"
+        case kind
+        case parentID = "parent_id"
+        case label
+        case endpointProtocol = "protocol"
+        case baseURL = "base_url"
+        case hasKey = "has_key"
+        case updateCommand = "update_command"
+        case supportsHelpers = "supports_helpers"
     }
 
     init(
-        id: String, name: String, state: State = .ready, detail: String? = nil, version: String? = nil,
-        models: [Model] = [], defaultModel: String = Worker.anyModel, usage: [Usage] = []
+        id: String,
+        name: String,
+        state: State = .ready,
+        detail: String? = nil,
+        version: String? = nil,
+        models: [Model] = [],
+        defaultModel: String = Worker.anyModel,
+        usage: [Usage] = [],
+        command: String? = nil,
+        install: Install? = nil,
+        signInOn: [String]? = nil,
+        signIn: SignIn? = nil,
+        foundIn: String? = nil,
+        plan: String? = nil,
+        notes: [String] = [],
+        kind: Kind = .builtin,
+        parentID: String? = nil,
+        label: String? = nil,
+        endpointProtocol: EndpointProtocol? = nil,
+        baseURL: String? = nil,
+        hasKey: Bool = false,
+        updateCommand: String? = nil,
+        supportsHelpers: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -167,6 +228,21 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
         self.models = models
         self.defaultModel = defaultModel
         self.usage = usage
+        self.command = command
+        self.install = install
+        self.signInOn = signInOn
+        self.signIn = signIn
+        self.foundIn = foundIn
+        self.plan = plan
+        self.notes = notes
+        self.kind = kind
+        self.parentID = Self.nonEmpty(parentID)
+        self.label = Self.nonEmpty(label)
+        self.endpointProtocol = endpointProtocol
+        self.baseURL = Self.sanitizedBaseURL(baseURL)
+        self.hasKey = hasKey
+        self.updateCommand = Self.nonEmpty(updateCommand)
+        self.supportsHelpers = supportsHelpers
     }
 
     init(from decoder: Decoder) throws {
@@ -186,6 +262,52 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
         foundIn = try? c.decodeIfPresent(String.self, forKey: .foundIn)
         plan = try? c.decodeIfPresent(String.self, forKey: .plan)
         notes = (try? c.decodeIfPresent([String].self, forKey: .notes)) ?? []
+        kind = (c.kindly(.kind) as String?).flatMap(Kind.init(rawValue:)) ?? .builtin
+        parentID = Self.nonEmpty(c.kindly(.parentID))
+        label = Self.nonEmpty(c.kindly(.label))
+        endpointProtocol = (c.kindly(.endpointProtocol) as String?).flatMap(EndpointProtocol.init(rawValue:))
+        baseURL = Self.sanitizedBaseURL(c.kindly(.baseURL))
+        hasKey = c.kindly(.hasKey) ?? false
+        updateCommand = Self.nonEmpty(c.kindly(.updateCommand))
+        supportsHelpers = c.kindly(.supportsHelpers) ?? false
+    }
+
+    private static func nonEmpty(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+
+    /// Drops credentials, query parameters, and fragments even if an older or buggy helper sends them.
+    private static func sanitizedBaseURL(_ raw: String?) -> String? {
+        guard let trimmed = nonEmpty(raw),
+              var components = URLComponents(string: trimmed),
+              let scheme = components.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = components.host, !host.isEmpty else {
+            return nil
+        }
+        components.scheme = scheme
+        components.user = nil
+        components.password = nil
+        components.query = nil
+        components.fragment = nil
+        return components.url?.absoluteString
+    }
+
+    /// Agent name with optional account label, avoiding a duplicate suffix if already formatted.
+    var displayName: String {
+        guard let label, !label.isEmpty, !name.hasSuffix(", \(label)") else { return name }
+        return "\(name), \(label)"
+    }
+
+    /// Host part of `baseURL` for compact endpoint rows.
+    var baseURLHost: String? {
+        guard let baseURL, let host = URLComponents(string: baseURL)?.host, !host.isEmpty else {
+            return nil
+        }
+        return host
     }
 
     /// Its first choice, for someone who has not chosen.
@@ -231,15 +353,15 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
     var problem: String? {
         switch state {
         case .ready: return nil
-        case .checking: return "Checking \(name)"
+        case .checking: return "Checking \(displayName)"
         case .missing, .signedOut, .tooOld, .problem:
             if let detail, !detail.isEmpty { return detail }
         }
         switch state {
-        case .missing: return "\(name) isn’t installed on your Mac."
-        case .signedOut: return "\(name) isn’t signed in on your Mac."
-        case .tooOld: return "\(name) is too old for Hypergravity. Update it on your Mac."
-        default: return "\(name) isn’t responding."
+        case .missing: return "\(displayName) isn’t installed on your Mac."
+        case .signedOut: return "\(displayName) isn’t signed in on your Mac."
+        case .tooOld: return "\(displayName) is too old for Hypergravity. Update it on your Mac."
+        default: return "\(displayName) isn’t responding."
         }
     }
 
@@ -275,11 +397,14 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
     /// The helper notices by itself when someone has signed in or installed it.
     var looksByItself: Bool { signInOn != nil }
 
-    /// "Ready, Max, the one inside ChatGPT". `nil` where the problem says it.
+    /// "Ready, Max, from the ChatGPT app" or "Custom, key saved". `nil` where the problem says it.
     var standing: String? {
         switch state {
         case .checking: return Copy.Agents.checking
         case .ready:
+            if kind == .api {
+                return hasKey ? Copy.Agents.endpointKeySaved : Copy.Agents.endpointKeyMissing
+            }
             let ready = plan.map { Copy.Agents.ready($0) } ?? Copy.Agents.ready
             return foundIn.map { "\(ready), \(Copy.Agents.inside($0))" } ?? ready
         case .signedOut, .missing, .tooOld, .problem: return nil
@@ -292,13 +417,195 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
     }
 
     static func name(of id: String, in agents: [AgentInfo]) -> String {
-        if let known = agents.first(where: { $0.id == id }) { return known.name }
+        if let known = agents.first(where: { $0.id == id }) { return known.displayName }
         switch id {
         case "claude": return "Claude Code"
         case "codex": return "Codex"
         case "antigravity": return "Antigravity"
+        case "opencode": return "OpenCode"
+        case "kiro": return "Kiro"
+        case "copilot": return "GitHub Copilot"
+        case "grok": return "Grok Build"
         default: return id
         }
+    }
+}
+
+/// Pure presentation model for the worker picker on Mac and iPhone.
+/// Four or fewer total choices keep `SegmentRow`; five or more switch to a grouped list,
+/// with search enabled above six choices.
+struct WorkerPickerModel: Equatable, Sendable {
+    enum Layout: Equatable, Sendable {
+        case segments
+        case groupedList
+    }
+
+    enum GroupKind: String, CaseIterable, Identifiable, Equatable, Sendable {
+        case local
+        case agents
+        case endpoints
+
+        var id: String { rawValue }
+
+        func title(on device: AgentInfo.Device = .this) -> String {
+            switch self {
+            case .local: return Copy.Agents.pickerLocal(on: device)
+            case .agents: return Copy.Agents.pickerAgents
+            case .endpoints: return Copy.Agents.pickerEndpoints
+            }
+        }
+    }
+
+    enum Entry: Identifiable, Equatable, Sendable {
+        case local(models: [ModelInfo])
+        case agent(AgentInfo, matchedModels: [AgentInfo.Model])
+
+        var id: String {
+            switch self {
+            case .local: return Worker.local
+            case let .agent(agent, _): return agent.id
+            }
+        }
+
+        var isLocal: Bool {
+            if case .local = self { return true }
+            return false
+        }
+
+        var agent: AgentInfo? {
+            if case let .agent(agent, _) = self { return agent }
+            return nil
+        }
+
+        func title(on device: AgentInfo.Device = .this) -> String {
+            switch self {
+            case .local: return Copy.Agents.pickerLocal(on: device)
+            case let .agent(agent, _): return agent.displayName
+            }
+        }
+    }
+
+    struct Group: Identifiable, Equatable, Sendable {
+        let kind: GroupKind
+        let title: String
+        let entries: [Entry]
+
+        var id: GroupKind { kind }
+    }
+
+    static let segmentLimit = 4
+    static let searchThreshold = 6
+
+    let agents: [AgentInfo]
+    let models: [ModelInfo]
+    let device: AgentInfo.Device
+    var query: String
+
+    init(
+        agents: [AgentInfo],
+        models: [ModelInfo] = [],
+        device: AgentInfo.Device = .this,
+        query: String = ""
+    ) {
+        self.agents = agents
+        self.models = models
+        self.device = device
+        self.query = query
+    }
+
+    /// This Mac plus every agent and custom endpoint.
+    var totalCount: Int { 1 + agents.count }
+
+    /// Based on unfiltered totalCount so typing a query never switches layouts mid-search.
+    var layout: Layout {
+        totalCount <= Self.segmentLimit ? .segments : .groupedList
+    }
+
+    var usesSegments: Bool { layout == .segments }
+
+    /// Based on unfiltered totalCount so narrowing results never hides the search field.
+    var showsSearch: Bool { totalCount > Self.searchThreshold }
+
+    var segmentIDs: [String] { [Worker.local] + agents.map(\.id) }
+
+    var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var groups: [Group] {
+        let needle = trimmedQuery
+        var result: [Group] = []
+
+        if let localEntry = filteredLocal(matching: needle) {
+            result.append(Group(kind: .local, title: GroupKind.local.title(on: device), entries: [localEntry]))
+        }
+
+        var agentEntries: [Entry] = []
+        var endpointEntries: [Entry] = []
+        for agent in agents {
+            guard let entry = filteredAgent(agent, matching: needle) else { continue }
+            if agent.kind == .api {
+                endpointEntries.append(entry)
+            } else {
+                agentEntries.append(entry)
+            }
+        }
+
+        if !agentEntries.isEmpty {
+            result.append(Group(kind: .agents, title: GroupKind.agents.title(on: device), entries: agentEntries))
+        }
+        if !endpointEntries.isEmpty {
+            result.append(Group(kind: .endpoints, title: GroupKind.endpoints.title(on: device), entries: endpointEntries))
+        }
+        return result
+    }
+
+    var visibleEntries: [Entry] { groups.flatMap(\.entries) }
+
+    var isEmpty: Bool { groups.isEmpty }
+
+    func canSelect(entryID: String, currentWorker: Worker?, isWorking: Bool) -> Bool {
+        guard isWorking else { return true }
+        return currentWorker.map { entryID == $0.agentID } ?? false
+    }
+
+    private func filteredLocal(matching needle: String) -> Entry? {
+        guard !needle.isEmpty else { return .local(models: models) }
+        let localNames = [
+            Copy.Agents.pickerLocal(on: .mac),
+            Copy.Agents.pickerLocal(on: .phone),
+            Worker.local,
+        ]
+        if localNames.contains(where: { $0.localizedStandardContains(needle) }) {
+            return .local(models: models)
+        }
+        let matchingModels = models.filter { model in
+            [model.displayName, model.id, model.architecture, model.paramsLabel, model.quantFormat]
+                .contains { $0.localizedStandardContains(needle) }
+        }
+        return matchingModels.isEmpty ? nil : .local(models: matchingModels)
+    }
+
+    private func filteredAgent(_ agent: AgentInfo, matching needle: String) -> Entry? {
+        guard !needle.isEmpty else { return .agent(agent, matchedModels: agent.models) }
+        let fields: [String?] = [
+            agent.displayName,
+            agent.name,
+            agent.label,
+            agent.id,
+            agent.parentID,
+            agent.foundIn,
+            agent.plan,
+            agent.endpointProtocol?.displayName,
+            agent.endpointProtocol?.rawValue,
+            agent.baseURLHost,
+        ]
+        if fields.contains(where: { $0?.localizedStandardContains(needle) == true }) {
+            return .agent(agent, matchedModels: agent.models)
+        }
+        let matchingModels = agent.models.filter { model in
+            [model.name, model.id, model.standsFor]
+                .contains { $0?.localizedStandardContains(needle) == true }
+        }
+        return matchingModels.isEmpty ? nil : .agent(agent, matchedModels: matchingModels)
     }
 }
 
