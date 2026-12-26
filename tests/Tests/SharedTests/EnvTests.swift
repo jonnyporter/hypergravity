@@ -399,7 +399,7 @@ import Testing
         let secretHelper = MadeUpEnv([".env": "KEY=old\n"])
         let secretEnv = await open(secretHelper)
         let first = SecretRequest(id: "s1", name: "KEY", path: ".env")
-        #expect(SecretCard(secret: first, env: secretEnv) {}.prompt == "New value")
+        #expect(SecretCard(secret: first, env: secretEnv) {}.prompt == "Enter value")
         await secretHelper.write(".env", "KEY=\n")
         let cardWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
         cardWindow.isReleasedWhenClosed = false
@@ -413,8 +413,8 @@ import Testing
         let second = SecretRequest(id: "s2", name: "KEY", path: ".env")
         cardHost.rootView = SecretCard(secret: second, env: secretEnv) {}
         cardHost.layoutSubtreeIfNeeded()
-        await wait(for: secretEnv) { SecretCard(secret: second, env: secretEnv) {}.prompt == "New value" }
-        #expect(SecretCard(secret: second, env: secretEnv) {}.prompt == "New value")
+        await wait(for: secretEnv) { SecretCard(secret: second, env: secretEnv) {}.prompt == "Enter value" }
+        #expect(SecretCard(secret: second, env: secretEnv) {}.prompt == "Enter value")
         cardWindow.contentView = nil
 
         // KeyNotice reloads so it targets .env.local created after env was first loaded.
@@ -449,7 +449,7 @@ import Testing
         #expect(await env.answer(secret, "made-up") == nil)
         #expect(await helper.texts[".env"] == "KEY=made-up\n")
         await env.settled()
-        #expect(SecretCard(secret: secret, env: env) {}.prompt == "New value")
+        #expect(SecretCard(secret: secret, env: env) {}.prompt == "Enter value")
         let emptyEnv = await open(MadeUpEnv([".env": "KEY=\n"]))
         #expect(SecretCard(secret: secret, env: emptyEnv) {}.prompt == "Value")
         let clearedEnv = await open(MadeUpEnv([".env": "KEY=old\nKEY=\n"]))
