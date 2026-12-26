@@ -15,7 +15,7 @@ from typing import cast
 from .. import __version__
 from .. import words as texts
 from . import commands as c
-from . import decisions, docs, files, mcp, link, tools, widget, work
+from . import decisions, docs, files, mcp, link, imports, keys, tools, widget, work
 from . import words as hyg_words
 from .mac import HygProblem, Mac
 from .screen import Keyboard, Screen
@@ -85,6 +85,7 @@ This Mac
   hyg trash NAME       move a model to the Trash
   hyg pair             pairing code for your phone
   hyg open [FOLDER]    open Hypergravity
+{moving_in}
 
 Session commands use the last session here, or one named by title or ID from
 hyg ls. Press Ctrl-C to stop a run, or twice to exit. If your message starts
@@ -96,7 +97,7 @@ like a command, run: hyg run "stop the timer when the page closes".
     ).replace(
         "  Commands exit 1", f"{hyg_words.HELP_EXT}\n  Commands exit 1", 1
     ),
-).replace("{load_context}", _LOAD_CONTEXT_HELP).replace("{files}", hyg_words.HELP_WITH_FILES).replace("{tools}", tools.HELP_WITH_TOOLS).replace("{widgets}", hyg_words.HELP_WITH_WIDGETS).replace("{list_extra}", hyg_words.HELP_LIST_EXTRA).replace("{decisions_help}", hyg_words.HELP_DECISIONS).replace("{link_help}", hyg_words.HELP_LINK)
+).replace("{load_context}", _LOAD_CONTEXT_HELP).replace("{files}", hyg_words.HELP_WITH_FILES).replace("{tools}", tools.HELP_WITH_TOOLS).replace("{widgets}", hyg_words.HELP_WITH_WIDGETS).replace("{list_extra}", hyg_words.HELP_LIST_EXTRA).replace("{decisions_help}", hyg_words.HELP_DECISIONS).replace("{link_help}", hyg_words.HELP_LINK).replace("{moving_in}", hyg_words.HELP_WITH_MOVING_IN)
 
 
 # These take a message.
@@ -293,6 +294,8 @@ def _parsers() -> dict[str, tuple[argparse.ArgumentParser, Action]]:
     docs.add_parser(add)
     widget.add_parser(add("widget", widget.widget))
     link.add_parser(add("link", link.link))
+    imports.add_parser(made, _Parser)
+    keys.add_parser(made, _Parser)
     return made
 
 
@@ -356,6 +359,8 @@ def _start(args: argparse.Namespace, command: Action, screen: Screen) -> int:
             widget.check_args(args)
         elif command is link.link:
             link.check_args(args)
+        if command is keys.keys:
+            return asyncio.run(keys.start(args, screen))
         return asyncio.run(_do(args, cast(c.Command, command), screen))
     except HygProblem as exc:
         screen.say(screen.bad("hyg: ") + str(exc))

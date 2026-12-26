@@ -43,8 +43,10 @@ def plain(text: str, *, strict: bool = False) -> str:
     return "".join(kept)
 
 
-def one_line(text: str, limit: int = 100) -> str:
-    lines = [line.strip() for line in plain(text).splitlines() if line.strip()]
+def one_line(text: str, limit: int = 100, *, strict: bool = False) -> str:
+    if strict:
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+    lines = [line.strip() for line in plain(text, strict=strict).splitlines() if line.strip()]
     line = lines[0] if lines else ""
     if len(line) > limit:
         return line[: limit - 2].rstrip() + " …"
@@ -981,3 +983,77 @@ LINK_BAD_MESSAGE = "Message ID isn’t valid."  # words: draft
 LINK_BAD_LINE = "Line must be a positive whole number."  # words: draft
 LINK_BAD_FILE_PATH = "File path must stay inside the session’s workspace."  # words: draft
 LINK_BAD_SESSION_ID = "Session ID isn’t valid."  # words: draft
+
+
+# ------------------------------------------------------------------ moving in
+
+# Help lines under This Mac in `hyg help`. 80 characters in a line at most.
+# words: draft
+HELP_WITH_MOVING_IN = """\
+  hyg import           list or continue past tool conversations
+  hyg keys             show shortcuts, --custom, --check, --json"""
+
+# Shown when an older Hypergravity on this Mac does not have /api/imports.
+UPDATE_FOR_IMPORTS = "Update Hypergravity on your Mac to import past conversations."  # words: draft
+
+# Status line while `hyg import --scan` scans local tool histories.
+IMPORT_SCANNING = "Scanning Claude Code, Codex, Pi, and T3 Code"  # words: draft
+
+# Empty states and hints for `hyg import`.
+IMPORT_NOTHING_SCANNED = "Nothing scanned yet. Hypergravity only looks in other tools when you ask."  # words: draft
+IMPORT_SCAN_HINT = "Scan with: hyg import --scan"  # words: draft
+IMPORT_NO_MATCH = "No matching conversations."  # words: draft
+IMPORT_NONE_FOUND = "No conversations found in scanned tools."  # words: draft
+
+# Resume mode labels shown under each conversation row in `hyg import`.
+IMPORT_NATIVE_RESUME = "Native resume"  # words: draft
+IMPORT_SUMMARY_RESUME = "Starts with summary and file link"  # words: draft
+IMPORT_ALREADY_IN = "Already in Hypergravity"  # words: draft
+
+# Fallback group label when a conversation has no project path.
+IMPORT_OTHER_PROJECT = "Other"  # words: draft
+
+# Argument errors for `hyg import`.
+IMPORT_FLAG_CONFLICT = "Use --continue by itself, not with --scan or --search."  # words: draft
+IMPORT_CONTINUE_USAGE = "Name a conversation ID: hyg import --continue ID."  # words: draft
+IMPORT_SEARCH_USAGE = "Enter words to search: hyg import --search WORDS."  # words: draft
+IMPORT_FILE_MISSING_CLI = (  # words: draft
+    "Original file was removed. Use Hypergravity on your Mac or iPhone to start from a cached summary, if available."
+)
+
+
+# Summary line printed after `hyg import --scan`.
+def import_scan_summary(total: int, updated: int, skipped: int) -> str:
+    parts = [count(total, "conversation"), f"{updated:,} updated"]
+    if skipped:
+        parts.append(f"{skipped:,} skipped")
+    return ", ".join(parts) + "."  # words: draft
+
+
+# Footer line when `hyg import` has more matches than one page shows.
+def import_more(remaining: int) -> str:
+    return f"{remaining:,} more. Narrow with: hyg import --search WORDS"  # words: draft
+
+
+# Detail line printed after `hyg import --continue ID`.
+def import_continued_note(resume_kind: str, folder: str, sid: str, *, already: bool) -> str:
+    if already:
+        if sid:
+            return f"{IMPORT_ALREADY_IN}. Open with hyg go -s {sid}."  # words: draft
+        return f"{IMPORT_ALREADY_IN}."  # words: draft
+    label = IMPORT_NATIVE_RESUME if resume_kind == "native" else IMPORT_SUMMARY_RESUME
+    where = f" in {folder}" if folder else ""
+    follow = f". Continue with hyg go -s {sid}." if sid else "."
+    return f"{label}{where}{follow}"  # words: draft
+
+
+# Labels and status notes for `hyg keys`.
+KEYS_UNBOUND = "Unbound"  # words: draft
+KEYS_CUSTOM_TAG = "custom"  # words: draft
+KEYS_NONE = "No shortcuts."  # words: draft
+KEYS_BAD_RESPONSE = "Couldn’t read shortcuts response from Hypergravity."  # words: draft
+KEYS_NO_CUSTOM = "No custom shortcuts."  # words: draft
+KEYS_CHECK_OK = "All shortcuts are valid."  # words: draft
+KEYS_LOCAL_OFFLINE = "Hypergravity isn’t running. Reading local keybindings.json."  # words: draft
+KEYS_LOCAL_OLD = "Hypergravity is older than this version of hyg. Reading local keybindings.json."  # words: draft
+KEYS_LOCAL_UNREACHABLE = "Couldn’t reach Hypergravity. Reading local keybindings.json."  # words: draft
