@@ -35,6 +35,7 @@ from .git_run import GitProblem
 from .lifecycle import STARTED_BY_APP
 from .local_api import require_this_mac
 from .models import AGENT_ID_PATTERN, is_valid_agent_id
+from .rights import allow, require_rights
 from .work_steps import StepRefused
 
 AgentId = Annotated[str, Path(pattern=AGENT_ID_PATTERN)]
@@ -262,13 +263,14 @@ async def _checked_agent_id(id: str, catalog: AgentCatalog) -> str:
 def register_agent_routes(
     app: FastAPI, require_auth: Guard, require_this_mac: Guard
 ) -> None:
-    guards = [Depends(require_auth)]
-    only_here = [Depends(require_auth), Depends(require_this_mac)]
+    look_guards = [Depends(require_auth), allow("look")]
+    answer_guards = [Depends(require_auth), allow("answer")]
+    all_guards = [Depends(require_auth), allow("all")]
+    only_here = [Depends(require_auth), Depends(require_this_mac), allow("mac_only")]
     only_here_no_store = [*only_here, Depends(_no_store)]
     mutation_lock = asyncio.Lock()
-    mac_guards = [Depends(require_auth), Depends(require_this_mac)]
 
-    @app.get("/api/agents", dependencies=guards)
+    @app.get("/api/agents", dependencies=look_guards)
     async def list_agents(
         request: Request, again: bool = False, in_view: bool = False
     ) -> dict[str, Any]:
@@ -765,12 +767,12 @@ def register_agent_routes(
             headers=_NO_STORE,
         )
 
-    @app.get("/api/agents/mcp", dependencies=guards)
+    @app.get("/api/agents/mcp", dependencies=look_guards)
     async def get_mcp(request: Request) -> dict[str, Any]:
         mcp: ExternalMcpServer = request.app.state.work.external_mcp
         return mcp.status()
 
-    @app.patch("/api/agents/mcp", dependencies=mac_guards)
+    @app.patch("/api/agents/mcp", dependencies=only_here)
     async def update_mcp(
         body: McpUpdateRequest, request: Request, response: Response
     ) -> dict[str, Any]:
@@ -779,7 +781,7 @@ def register_agent_routes(
         mcp.set_started_by_app(getattr(request.app.state, "started_by", None) == STARTED_BY_APP)
         return await mcp.set_enabled(body.enabled)
 
-    @app.post("/api/agents/mcp/rotate", dependencies=mac_guards)
+    @app.post("/api/agents/mcp/rotate", dependencies=only_here)
     async def rotate_mcp(request: Request, response: Response) -> dict[str, bool]:
         response.headers["Cache-Control"] = "no-store"
         mcp: ExternalMcpServer = request.app.state.work.external_mcp
@@ -787,12 +789,16 @@ def register_agent_routes(
         await mcp.rotate_token()
         return {"rotated": True}
 
-    @app.post("/api/agents/mcp/requests/{id}", dependencies=guards)
+    @app.post("/api/agents/mcp/requests/{id}", dependencies=answer_guards)
     async def resolve_mcp_request(
         id: Annotated[str, Path(min_length=1, max_length=100)],
         body: ResolveMcpRequest,
         request: Request,
     ) -> dict[str, Any]:
+        if body.decision == "approve":
+            row = await request.app.state.db.get_external_mcp_request(id)
+            if row is not None and row.get("kind") == "bring_in":
+                require_rights(request, "all")
         mcp: ExternalMcpServer = request.app.state.work.external_mcp
 
         async def start_land(session_id: str, message: str | None) -> None:
@@ -811,7 +817,7 @@ def register_agent_routes(
         except ExternalMcpError as exc:
             raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
 
-    @app.post("/api/agents/{id}/sign-in", dependencies=guards, response_model=AgentInfo)
+    @app.post("/api/agents/{id}/sign-in", dependencies=all_guards, response_model=AgentInfo)
     async def sign_in(id: AgentId, body: SignInRequest, request: Request) -> Any:
         """Starts the maker's own way to sign in, and answers once there is a page or a code."""
         catalog: AgentCatalog = request.app.state.agent.agents
@@ -820,7 +826,7 @@ def register_agent_routes(
         except AgentProblem as exc:
             return JSONResponse(status_code=409, content={"detail": str(exc)})
 
-    @app.delete("/api/agents/{id}/sign-in", dependencies=guards, response_model=AgentInfo)
+    @app.delete("/api/agents/{id}/sign-in", dependencies=all_guards, response_model=AgentInfo)
     async def stop_signing_in(id: AgentId, request: Request) -> Any:
         """Also takes away what is said about one that did not work out."""
         catalog: AgentCatalog = request.app.state.agent.agents

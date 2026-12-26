@@ -10,15 +10,15 @@ import asyncio
 import os
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlparse
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel
 
-from . import __version__
+from . import __version__, words
 from .before import Before
-from .clients import is_this_mac
+from .clients import is_this_mac, route_of
 from .config import (
     DEFAULT_WORMHOLE_URL,
     ConfigError,
@@ -33,6 +33,7 @@ from .config import (
 from .db import Database
 from .lmstudio import LMStudioClient, start_local_server
 from .notifications import PRESENCE_TTL_SECONDS, Notifications, PresenceRequest, PushRegistrationRequest
+from .rights import allow, caller_rights
 from .work import can_bundle_approval
 
 if TYPE_CHECKING:
@@ -44,6 +45,10 @@ class UpdateSettingsRequest(BaseModel):
     default_model: str | None = None
     lm_studio_url: str | None = None
     relay_enabled: bool | None = None
+
+
+class UpdateDeviceRightsRequest(BaseModel):
+    rights: Literal["look", "answer", "all"]
 
 
 async def require_this_mac(request: Request) -> None:
@@ -69,7 +74,9 @@ def _checked_model_server_url(raw: str) -> str:
 def register_local_routes(
     app: FastAPI, require_auth: Callable[..., Awaitable[None]]
 ) -> None:
-    guards = [Depends(require_auth), Depends(require_this_mac)]
+    guards = [Depends(require_auth), Depends(require_this_mac), allow("mac_only")]
+    look_guards = [Depends(require_auth), allow("look")]
+    answer_guards = [Depends(require_auth), allow("answer")]
 
     def _settings(request: Request) -> dict[str, Any]:
         cfg: ServerConfig = request.app.state.config
@@ -171,19 +178,45 @@ def register_local_routes(
             "old_phone_here": paired_before and before.is_here,
         }
 
-    @app.put("/api/devices/me/push", dependencies=[Depends(require_auth)])
+    @app.get("/api/devices/me", dependencies=look_guards)
+    async def get_device_me(request: Request) -> dict[str, Any]:
+        """The calling device's identity, kind, rights, and route."""
+        if "phone" not in request.scope:
+            return {
+                "id": "mac",
+                "kind": "mac",
+                "rights": caller_rights(request),
+                "route": None,
+            }
+        phone_id = request.scope["phone"]
+        info = request.app.state.devices.describe(phone_id)
+        if info is None:
+            raise HTTPException(status_code=404, detail="That phone is not paired.")  # words: draft
+        return {
+            "id": phone_id,
+            "kind": info["kind"],
+            "rights": info["rights"],
+            "route": route_of(request.client.host if request.client else None),
+        }
+
+    @app.put("/api/devices/me/push", dependencies=answer_guards)
     async def register_push(body: PushRegistrationRequest, request: Request) -> dict[str, Any]:
         if "phone" not in request.scope:
             raise HTTPException(
                 status_code=403, detail="Only a paired iPhone can register for push alerts."
             )  # words: draft
+        phone_id = request.scope["phone"]
         notifications: Notifications = request.app.state.notifications
         try:
-            return await notifications.register(request.scope["phone"], body)
+            result = await notifications.register(phone_id, body)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if request.app.state.devices.rights_of(phone_id) not in ("answer", "all"):
+            await notifications.clear_device(phone_id)
+            raise HTTPException(status_code=403, detail=words.INSUFFICIENT_RIGHTS)
+        return result
 
-    @app.delete("/api/devices/me/push", dependencies=[Depends(require_auth)])
+    @app.delete("/api/devices/me/push", dependencies=answer_guards)
     async def clear_push(request: Request) -> dict[str, bool]:
         if "phone" not in request.scope:
             raise HTTPException(
@@ -193,7 +226,7 @@ def register_local_routes(
         await notifications.clear_device(request.scope["phone"])
         return {"cleared": True}
 
-    @app.post("/api/presence", dependencies=[Depends(require_auth)])
+    @app.post("/api/presence", dependencies=answer_guards)
     async def report_presence(body: PresenceRequest, request: Request) -> dict[str, Any]:
         who = str(request.scope.get("phone") or "mac")
         notifications: Notifications = request.app.state.notifications
@@ -202,7 +235,7 @@ def register_local_routes(
         )
         return {"ok": True, "ttl_seconds": PRESENCE_TTL_SECONDS}
 
-    @app.delete("/api/devices/me", dependencies=[Depends(require_auth)])
+    @app.delete("/api/devices/me", dependencies=look_guards)
     async def leave(request: Request) -> None:
         """A phone that pairs anew, or forgets this Mac, takes itself off the list. Its connections
         end with that, so the end is the answer."""
@@ -211,6 +244,21 @@ def register_local_routes(
         phone_id = request.scope["phone"]
         request.app.state.devices.remove(phone_id)
         await request.app.state.notifications.clear_device(phone_id)
+
+    @app.patch("/api/devices/{device_id}", dependencies=guards)
+    async def update_device(
+        device_id: str, body: UpdateDeviceRightsRequest, request: Request
+    ) -> dict[str, Any]:
+        try:
+            updated = request.app.state.devices.set_rights(device_id, body.rights)
+        except (ConfigError, OSError) as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        if updated is None:
+            raise HTTPException(status_code=404, detail="That phone is not paired.")  # words: draft
+        if body.rights == "look":
+            await request.app.state.notifications.clear_device(device_id)
+            updated["has_push"] = False
+        return updated
 
     @app.delete("/api/devices/{device_id}", dependencies=guards)
     async def remove_device(device_id: str, request: Request) -> dict[str, str]:
@@ -232,15 +280,15 @@ def register_local_routes(
 def register_overview_routes(
     app: FastAPI, require_auth: Callable[..., Awaitable[None]]
 ) -> None:
-    @app.get("/api/models/loading", dependencies=[Depends(require_auth)])
+    @app.get("/api/models/loading", dependencies=[Depends(require_auth), allow("look")])
     async def get_loading(request: Request) -> dict[str, Any]:
         return {"loading": request.app.state.lmstudio.loading}
 
-    @app.post("/api/models/load/cancel", dependencies=[Depends(require_auth)])
+    @app.post("/api/models/load/cancel", dependencies=[Depends(require_auth), allow("all")])
     async def cancel_load(request: Request) -> dict[str, bool]:
         return {"stopped": request.app.state.lmstudio.cancel_load()}
 
-    @app.get("/api/pending", dependencies=[Depends(require_auth)])
+    @app.get("/api/pending", dependencies=[Depends(require_auth), allow("look")])
     async def get_pending(request: Request) -> dict[str, Any]:
         """Everything that waits for an answer, over all sessions, without their messages."""
         database: Database = request.app.state.db

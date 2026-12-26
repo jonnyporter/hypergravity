@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.types import Receive, Scope, Send
 from starlette.websockets import WebSocketDisconnect
 from office import git, make_repo, own_surroundings
 
@@ -363,12 +364,35 @@ def test_only_the_mac_itself_opens_what_belongs_to_no_project(mac: Mac, tmp_path
     found = mac.client.get("/api/files/open", params=asked).json()
     assert (found["can_write"], found["why_not"], found["text"]) == (True, "alone", "a\n")
     assert mac.client.get("/api/files/names", params={"project": str(elsewhere)}).status_code == 403
-    for host in ("192.168.1.20", "wormhole", "100.100.1.1"):
-        phone = TestClient(mac.client.app, headers=mac.client.headers, client=(host, 1))
-        phone.portal = mac.client.portal
-        answer = phone.get("/api/files/open", params=asked)
-        assert (answer.status_code, answer.json()["detail"]) == (403, words.NO_KNOWN_PROJECT)
-        assert phone.get("/api/files/open", params={**mac.here, "path": "a.txt"}).status_code == 200
+    app = mac.client.app
+    dev_id = "test-phone"
+    app.state.config.devices[dev_id] = {  # type: ignore[attr-defined]
+        "key": "A" * 43,
+        "secret": "B" * 43,
+        "name": "Phone",
+        "paired_at": "2026-01-01T00:00:00Z",
+        "last_seen": "2026-01-01T00:00:00Z",
+        "kind": "phone",
+        "rights": "all",
+    }
+
+    def as_phone(scope_app: Any) -> Any:
+        async def wrapped(scope: Scope, receive: Receive, send: Send) -> None:
+            scope["phone"] = dev_id
+            scope["rights"] = "all"
+            await scope_app(scope, receive, send)
+
+        return wrapped
+
+    try:
+        for host in ("192.168.1.20", "wormhole", "100.100.1.1"):
+            phone = TestClient(as_phone(app), client=(host, 1))
+            phone.portal = mac.client.portal
+            answer = phone.get("/api/files/open", params=asked)
+            assert (answer.status_code, answer.json()["detail"]) == (403, words.NO_KNOWN_PROJECT)
+            assert phone.get("/api/files/open", params={**mac.here, "path": "a.txt"}).status_code == 200
+    finally:
+        app.state.config.devices.pop(dev_id, None)  # type: ignore[attr-defined]
     assert mac.client.get("/api/files/open", params={"path": "a.txt"}).status_code == 422
 
 

@@ -2344,3 +2344,17 @@ SIMULATOR_ACCESSIBILITY_MISSING: Sentence = (
 # The booted simulator window could not be found or did not respond to input.
 # words: draft
 SIMULATOR_NOT_RESPONDING: Sentence = "Simulator isn’t responding."
+
+
+# ------------------------------------------------------------- rights
+
+# A paired device tried an action beyond its allowed rights.
+# words: draft
+INSUFFICIENT_RIGHTS: Sentence = "This device doesn’t have permission for that. Change rights on your Mac."
+
+# A guest tried an action outside its shared session.
+# words: draft
+GUEST_NO_ACCESS: Sentence = "Guest links only allow viewing and suggesting in that session."
+
+# An action is only available directly on the Mac running Hypergravity.
+MAC_ONLY: Sentence = "This can only be done on your Mac."

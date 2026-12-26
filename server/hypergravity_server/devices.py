@@ -22,6 +22,14 @@ from .clients import route_of
 from .config import ConfigError, ServerConfig, decode_key, encode_key, update_saved_config
 from .db import utc_now
 from .noise import KEY, TAG, Channel, NoiseError, Responder, public
+from .rights import (
+    DEFAULT_DEVICE_KIND,
+    DEFAULT_DEVICE_RIGHTS,
+    LOOK,
+    RIGHTS_RANK,
+    VALID_DEVICE_KINDS,
+    VALID_DEVICE_RIGHTS,
+)
 
 logger = logging.getLogger("hypergravity.devices")
 
@@ -73,16 +81,30 @@ def _said(about: dict[str, Any], name: str, otherwise: str) -> str:
     return "".join(c for c in words if c.isprintable())[:60].strip() or otherwise
 
 
+def _device_kind(record: dict[str, Any]) -> str:
+    kind = record.get("kind")
+    return kind if isinstance(kind, str) and kind in VALID_DEVICE_KINDS else DEFAULT_DEVICE_KIND
+
+
+def _device_rights(record: dict[str, Any]) -> str | None:
+    if "rights" not in record:
+        return DEFAULT_DEVICE_RIGHTS
+    rights = record["rights"]
+    return rights if isinstance(rights, str) and rights in VALID_DEVICE_RIGHTS else None
+
+
 class Devices:
     """Everything here runs on the event loop of the helper, so nothing comes in between."""
 
     def __init__(self, config: ServerConfig) -> None:
         self._config = config
-        self._invitations: dict[bytes, tuple[bytes, float]] = {}
+        self._invitations: dict[bytes, tuple[bytes, float, str, str]] = {}
         self._here: dict[str, list[Connection]] = {}
         self._tasks: set[asyncio.Task[None]] = set()
         self._saved_at = time.monotonic()
         self.on_remove: Callable[[str], None] = lambda name: None
+        self.on_change: Callable[[str], None] = lambda name: None
+        self.on_rights_downgraded: Callable[[str], None] = lambda name: None
         self.on_push_status: Callable[[], set[str]] = set
 
     # ------------------------------------------------------------ coming in
@@ -95,27 +117,35 @@ class Devices:
     def public_key(self) -> str:
         return encode_key(public(self._key))
 
-    def invite(self) -> str:
-        """A secret for one phone. It goes into the pairing code and nowhere else."""
+    def invite(self, *, kind: str = DEFAULT_DEVICE_KIND, rights: str | None = None) -> str:
+        """A secret for one device. It goes into the pairing code and nowhere else."""
+        if kind not in VALID_DEVICE_KINDS:
+            raise ValueError(f"Invalid device kind: {kind!r}")
+        if rights is None:
+            rights = DEFAULT_DEVICE_RIGHTS if kind == DEFAULT_DEVICE_KIND else LOOK
+        if rights not in VALID_DEVICE_RIGHTS:
+            raise ValueError(f"Invalid device rights: {rights!r}")
         now = time.monotonic()
         self._invitations = {name: kept for name, kept in self._invitations.items() if kept[1] > now}
         while len(self._invitations) >= MAX_INVITATIONS:
             del self._invitations[next(iter(self._invitations))]
         secret = secrets.token_bytes(KEY)
-        self._invitations[secret_id(secret)] = secret, now + INVITATION_SECONDS
+        self._invitations[secret_id(secret)] = secret, now + INVITATION_SECONDS, kind, rights
         return encode_key(secret)
 
     @property
     def has_invitations(self) -> bool:
         now = time.monotonic()
-        return any(until > now for _, until in self._invitations.values())
+        return any(kept[1] > now for kept in self._invitations.values())
 
     def forget_invitations(self) -> None:
         self._invitations.clear()
 
-    def _invited(self, name: bytes) -> bytes | None:
-        secret, until = self._invitations.get(name, (b"", 0.0))
-        return secret if until > time.monotonic() else None
+    def _invited(self, name: bytes) -> tuple[bytes, str, str] | None:
+        entry = self._invitations.get(name)
+        if entry is None or entry[1] <= time.monotonic():
+            return None
+        return entry[0], entry[2], entry[3]
 
     def meet(self, hello: bytes) -> Guest:
         """Reads a first message. A stranger, who does not know the key of this Mac, is a
@@ -125,8 +155,11 @@ class Devices:
         noise = Responder(self._key, VERSION, hello[len(VERSION) :])
         record = self._config.devices.get(device_id(noise.phone))
         if record is None:
-            secret = self._invited(noise.payload)
+            invited = self._invited(noise.payload)
+            secret = invited[0] if invited is not None else None
         else:
+            if _device_rights(record) is None:
+                raise NotKnown
             secret = decode_key(record["secret"])
             if record["key"] != encode_key(noise.phone) or secret_id(secret) != noise.payload:
                 secret = None
@@ -136,23 +169,38 @@ class Devices:
         return Guest(noise.phone, secret, answer, channel)
 
     def welcome(self, guest: Guest, about: dict[str, Any], connection: Connection) -> None:
-        """The guest has shown that they hold the key. A new phone is written down now, with the
-        secret of its invitation, which nobody can use a second time."""
+        """The guest has shown that they hold the key. A new device is written down now, with the
+        secret, kind, and rights bound to its invitation, which nobody can use a second time."""
         name, invitation, now = device_id(guest.phone), secret_id(guest.secret), utc_now()
         before = self._config.devices.get(name)
-        # Asked again: since the first message the phone may have been removed, or somebody else
+        # Asked again: since the first message the device may have been removed, or somebody else
         # may have used the invitation.
-        secret = self._invited(invitation) if before is None else decode_key(before["secret"])
-        if secret != guest.secret:
-            raise NotKnown
+        if before is None:
+            invited = self._invited(invitation)
+            if invited is None or invited[0] != guest.secret:
+                raise NotKnown
+            _, kind, rights = invited
+        else:
+            secret = decode_key(before["secret"])
+            saved_rights = _device_rights(before)
+            if secret != guest.secret or saved_rights is None:
+                raise NotKnown
+            kind, rights = _device_kind(before), saved_rights
+        default_name = "Mac" if kind == "mac" else "iPhone"
         record = {
             **(before or {"key": encode_key(guest.phone), "secret": encode_key(guest.secret), "paired_at": now}),
-            "name": _said(about, "name", "iPhone"),
+            "name": _said(about, "name", default_name),
             "model": _said(about, "model", ""),
             "app": _said(about, "app", ""),
+            "kind": kind,
+            "rights": rights,
             "last_seen": now,
         }
-        is_new = before is None or any(before.get(key) != record[key] for key in ("name", "model", "app"))
+        is_new = (
+            before is None
+            or any(before.get(key) != record[key] for key in ("name", "model", "app"))
+            or any(key in before and before.get(key) != record[key] for key in ("kind", "rights"))
+        )
         self._keep({**self._config.devices, name: record}, at_once=is_new)
         self._invitations.pop(invitation, None)
         connection.device = name
@@ -188,21 +236,63 @@ class Devices:
             left = {**record, "last_seen": utc_now()}
             self._keep({**self._config.devices, connection.device: left}, at_once=False)
 
+    def kind_of(self, name: str) -> str | None:
+        record = self._config.devices.get(name)
+        return _device_kind(record) if record is not None else None
+
+    def rights_of(self, name: str) -> str | None:
+        record = self._config.devices.get(name)
+        return _device_rights(record) if record is not None else None
+
+    def describe(self, name: str) -> dict[str, Any] | None:
+        record = self._config.devices.get(name)
+        if record is None:
+            return None
+        return {
+            "id": name,
+            "kind": _device_kind(record),
+            "rights": _device_rights(record),
+        }
+
+    def _row(self, name: str, record: dict[str, Any], push_ids: set[str]) -> dict[str, Any]:
+        here = self._here.get(name, [])
+        return {
+            "id": name,
+            **{key: record.get(key) for key in ("name", "model", "app", "paired_at")},
+            "kind": _device_kind(record),
+            "rights": _device_rights(record),
+            "last_seen": utc_now() if here else record["last_seen"],
+            "connected": bool(here),
+            # "lan", "tailscale" or "relay", as in the list of clients.
+            "route": route_of(here[-1].address) if here else None,
+            "has_push": name in push_ids,
+        }
+
+    def set_rights(self, name: str, rights: str) -> dict[str, Any] | None:
+        """Persist new rights for a paired device, closing open connections on downgrade."""
+        if rights not in VALID_DEVICE_RIGHTS:
+            raise ValueError(f"Invalid device rights: {rights!r}")
+        record = self._config.devices.get(name)
+        if record is None:
+            return None
+        old_rights = _device_rights(record)
+        updated = {**record, "kind": _device_kind(record), "rights": rights}
+        changed = record.get("rights") != rights or "kind" not in record
+        if changed:
+            self._keep({**self._config.devices, name: updated}, at_once=True)
+        # Close active sockets when rights drop or when repairing an invalid saved value.
+        if old_rights is None or RIGHTS_RANK[rights] < RIGHTS_RANK[old_rights]:
+            self._end(name)
+        if rights == "look" and old_rights != "look":
+            self.on_rights_downgraded(name)
+        if old_rights != rights:
+            self.on_change(name)
+        return self._row(name, self._config.devices[name], self.on_push_status())
+
     def summary(self) -> list[dict[str, Any]]:
         """For the list of phones, the one that was here last first."""
         push_ids = self.on_push_status()
-        rows = []
-        for name, record in self._config.devices.items():
-            here = self._here.get(name, [])
-            rows.append({
-                "id": name,
-                **{key: record.get(key) for key in ("name", "model", "app", "paired_at")},
-                "last_seen": utc_now() if here else record["last_seen"],
-                "connected": bool(here),
-                # "lan", "tailscale" or "relay", as in the list of clients.
-                "route": route_of(here[-1].address) if here else None,
-                "has_push": name in push_ids,
-            })
+        rows = [self._row(name, record, push_ids) for name, record in self._config.devices.items()]
         return sorted(rows, key=lambda row: row["last_seen"], reverse=True)
 
     def remove(self, name: str) -> bool:

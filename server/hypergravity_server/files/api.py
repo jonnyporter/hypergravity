@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from .. import words
 from ..clients import is_this_mac
+from ..rights import allow, caller_rights, require_rights
 from .asked import Asked
 from .finding import Finder
 from .keys import Keys
@@ -102,8 +103,8 @@ class AnswerSecretRequest(BaseModel):
 
 
 def may_see_keys(connection: HTTPConnection) -> bool:
-    """On this Mac, or for a phone, whose connection nobody in between can read, at home or through the relay."""
-    return "phone" in connection.scope or is_this_mac(connection.client.host if connection.client else None)
+    """Only callers with 'all' or 'mac_only' rights may read or write secret values."""
+    return caller_rights(connection) in ("all", "mac_only")
 
 
 async def place_for(connection: HTTPConnection, session: str | None, project: str | None) -> Place:
@@ -244,76 +245,80 @@ def register_file_routes(
         response.headers["Cache-Control"] = "no-store"
 
     guards.append(Depends(is_not_kept))
-    with_values = [*guards, Depends(need_a_safe_way)]
+    look_guards = [*guards, allow("look")]
+    all_guards = [*guards, allow("all")]
+    with_values = [*all_guards, Depends(need_a_safe_way)]
 
-    @app.get("/api/files/open", dependencies=guards)
+    @app.get("/api/files/open", dependencies=look_guards)
     async def open_file(place: AnyPlace, path: str, request: Request, as_text: bool = False) -> dict[str, Any]:
         return await files(request).open(place, path, as_text=as_text, may_see=may_see_keys(request))
 
-    @app.put("/api/files/save", dependencies=guards)
+    @app.put("/api/files/save", dependencies=all_guards)
     async def save_file(place: AnyPlace, body: SaveRequest, request: Request) -> dict[str, Any]:
         await _wait_for_watches(request.app.state)
+        require_rights(request, "all")
         return await files(request).save(
             place, body.path, body.text, body.based_on, body.base, may_see=may_see_keys(request)
         )
 
-    @app.post("/api/files/new", dependencies=guards)
+    @app.post("/api/files/new", dependencies=all_guards)
     async def new_file(place: OwnPlace, body: NewRequest, request: Request) -> dict[str, Any]:
         made = await files(request).new(place, body.path, body.text, is_folder=body.is_folder)
         finder(request).look_again()
         return made
 
-    @app.post("/api/files/rename", dependencies=guards)
+    @app.post("/api/files/rename", dependencies=all_guards)
     async def rename_file(place: OwnPlace, body: RenameRequest, request: Request) -> dict[str, Any]:
         moved = await files(request).rename(place, body.path, body.to)
         finder(request).look_again()
         return moved
 
-    @app.post("/api/files/delete", dependencies=guards)
+    @app.post("/api/files/delete", dependencies=all_guards)
     async def delete_file(place: OwnPlace, body: PathRequest, request: Request) -> dict[str, Any]:
         gone = await files(request).delete(place, body.path)
         finder(request).look_again()
         return gone
 
-    @app.post("/api/files/undo", dependencies=guards)
+    @app.post("/api/files/undo", dependencies=all_guards)
     async def undo_delete(body: UndoRequest, request: Request) -> dict[str, Any]:
         back = await files(request).undo(body.undo)
         finder(request).look_again()
         return back
 
-    @app.get("/api/files/dropped", dependencies=guards)
+    @app.get("/api/files/dropped", dependencies=all_guards)
     async def dropped_lines(place: OwnPlace, request: Request) -> dict[str, Any]:
         return await files(request).dropped(place)
 
-    @app.post("/api/files/dropped/{id}/back", dependencies=guards)
+    @app.post("/api/files/dropped/{id}/back", dependencies=all_guards)
     async def bring_lines_back(place: OwnPlace, id: str, request: Request) -> dict[str, Any]:
         await _wait_for_watches(request.app.state)
+        require_rights(request, "all")
         return await files(request).bring_back(place, id)
 
-    @app.delete("/api/files/dropped/{id}", dependencies=guards)
+    @app.delete("/api/files/dropped/{id}", dependencies=all_guards)
     async def let_lines_go(place: OwnPlace, id: str, request: Request) -> dict[str, Any]:
         await files(request).let_go(place, id)
         return {}
 
-    @app.get("/api/files/names", dependencies=guards)
+    @app.get("/api/files/names", dependencies=look_guards)
     async def find_names(
         place: OwnPlace, request: Request, query: Annotated[str, Query(max_length=200)] = "",
         limit: Annotated[int, Query(ge=1, le=200)] = 50,
     ) -> dict[str, Any]:  # fmt: skip
         return await finder(request).names(place, query, limit)
 
-    @app.get("/api/files/words", dependencies=guards)
+    @app.get("/api/files/words", dependencies=look_guards)
     async def find_words(
         place: OwnPlace, request: Request, query: Annotated[str, Query(max_length=1000)], case: bool = False,
         regex: bool = False, whole: bool = False, limit: Annotated[int, Query(ge=1, le=1000)] = 200,
     ) -> dict[str, Any]:  # fmt: skip
         return await finder(request).words(place, query, is_case=case, is_regex=regex, is_whole=whole, limit=limit)
 
-    @app.get("/api/files/folder", dependencies=guards)
+    @app.get("/api/files/folder", dependencies=look_guards)
     async def list_folder(place: OwnPlace, request: Request, path: str = "") -> dict[str, Any]:
         return await finder(request).folder(place, path)
 
-    @app.get("/api/env", dependencies=guards)
+    @app.get("/api/env", dependencies=look_guards)
     async def names_and_values(place: OwnPlace, request: Request) -> dict[str, Any]:
         return await keys(request).page(place)
 
@@ -321,11 +326,12 @@ def register_file_routes(
     async def show_value(place: OwnPlace, body: ShowKeyRequest, request: Request) -> dict[str, Any]:
         return {"value": await keys(request).show(place, body.path, body.name)}
 
-    @app.post("/api/env/save", dependencies=guards)
+    @app.post("/api/env/save", dependencies=all_guards)
     async def save_values(place: OwnPlace, body: SaveKeysRequest, request: Request) -> dict[str, Any]:
         if body.set:
             need_a_safe_way(request)
         await _wait_for_watches(request.app.state)
+        require_rights(request, "all")
         return await keys(request).save(
             place, body.path, body.set, remove=body.remove, take=body.take, everywhere=body.everywhere,
             only_new=body.only_new,
@@ -334,31 +340,35 @@ def register_file_routes(
     @app.post("/api/env/paste", dependencies=with_values)
     async def paste_values(place: OwnPlace, body: PasteKeysRequest, request: Request) -> dict[str, Any]:
         await _wait_for_watches(request.app.state)
+        require_rights(request, "all")
         return await keys(request).paste(place, body.path, body.text, body.replaces)
 
-    @app.post("/api/env/make", dependencies=guards)
+    @app.post("/api/env/make", dependencies=all_guards)
     async def make_from_example(place: OwnPlace, body: MakeKeysRequest, request: Request) -> dict[str, Any]:
         await _wait_for_watches(request.app.state)
+        require_rights(request, "all")
         return await keys(request).make(place, body.path)
 
-    @app.get("/api/env/kept", dependencies=guards)
+    @app.get("/api/env/kept", dependencies=look_guards)
     async def kept_keys(place: OwnPlace, request: Request) -> list[dict[str, Any]]:
         return await losses(request).list(place)
 
-    @app.post("/api/env/kept/{id}/back", dependencies=guards)
+    @app.post("/api/env/kept/{id}/back", dependencies=all_guards)
     async def put_back_keys(
         place: OwnPlace, id: str, body: PutBackKeysRequest, request: Request
     ) -> dict[str, Any]:
         await _wait_for_watches(request.app.state)
+        require_rights(request, "all")
         return await losses(request).back(place, id, body.names)
 
     @app.post("/api/secrets/{id}", dependencies=with_values)
     async def answer_secret(id: str, body: AnswerSecretRequest, request: Request) -> dict[str, Any]:
         await _wait_for_watches(request.app.state)
+        require_rights(request, "all")
         await asked(request).answer(id, body.value, refused=body.refused)
         return {}
 
-    @app.websocket(FILES_SOCKET)
+    @app.websocket(FILES_SOCKET, dependencies=[allow("look")])
     async def files_socket(websocket: WebSocket) -> None:
         if not await may_listen(websocket):
             return

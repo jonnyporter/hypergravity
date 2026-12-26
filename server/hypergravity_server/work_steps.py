@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from . import git_work, words
 from .models import Asked, SessionSummary, Work
+from .rights import DO_ANSWER_STEPS, has_rights
 from .work import can_bundle_approval
 from .work_checks import CheckProblem
 from .work_details import moment
@@ -99,7 +100,16 @@ class WorkSteps:
             except git_work.GitProblem as exc:
                 raise StepRefused(str(exc)) from exc
 
-    async def do(self, session: SessionSummary, wanted: StepRequest) -> None:
+    async def do(
+        self,
+        session: SessionSummary,
+        wanted: StepRequest,
+        *,
+        rights: str | None,
+    ) -> None:
+        needed = "answer" if wanted.do in DO_ANSWER_STEPS else "all"
+        if not has_rights(rights, needed):
+            raise StepRefused(words.INSUFFICIENT_RIGHTS)
         also: tuple[str, str, str, str, list[str]] | None = None
         async with self.lock_for(session.id):
             if self._keeper.is_paused(session.id):

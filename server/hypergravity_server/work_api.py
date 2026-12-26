@@ -20,6 +20,7 @@ from .engine import EngineProblem
 from .git_api import Session
 from .git_run import GitProblem
 from .git_work import project_of
+from .local_api import require_this_mac
 from .models import CommentSide, LineComment, SessionSummary, Work
 from .races import (
     CreateRaceRequest,
@@ -29,6 +30,7 @@ from .races import (
     RaceNotFound,
     RemoveLoserRequest,
 )
+from .rights import DO_ANSWER_STEPS, allow, caller_rights, require_rights
 from .work_checkpoints import (
     Checkpoint,
     CheckpointConflict,
@@ -167,23 +169,28 @@ async def as_it_is_now(session: SessionSummary, request: Request) -> SessionSumm
 
 
 def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
-    guards = [Depends(require_auth)]
+    look_guards = [Depends(require_auth), allow("look")]
+    answer_guards = [Depends(require_auth), allow("answer")]
+    all_guards = [Depends(require_auth), allow("all")]
+    mac_guards = [Depends(require_auth), Depends(require_this_mac), allow("mac_only")]
 
-    @app.post("/api/sessions/{session_id}/seen", dependencies=guards)
+    @app.post("/api/sessions/{session_id}/seen", dependencies=look_guards)
     async def mark_seen(session: Session, request: Request) -> SessionSummary:
         """A person has looked at the newest state, on any device."""
         keeper: WorkKeeper = request.app.state.work
         await keeper.seen(session.id)
         return await as_it_is_now(session, request)
 
-    @app.post("/api/sessions/{session_id}/do", dependencies=guards, response_model=Work)
+    @app.post("/api/sessions/{session_id}/do", dependencies=answer_guards, response_model=Work)
     async def do_step(session: Session, body: StepRequest, request: Request) -> Any:
         """One of the steps that are offered now. Otherwise nothing happens, and the answer has the
         state as it is."""
+        if body.do not in DO_ANSWER_STEPS:
+            require_rights(request, "all")
         steps: WorkSteps = request.app.state.steps
         problem: str | None = None
         try:
-            await steps.do(session, body)
+            await steps.do(session, body, rights=caller_rights(request))
         except StepRefused as exc:
             problem = str(exc)
         work = (await as_it_is_now(session, request)).work
@@ -192,7 +199,7 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
             return JSONResponse(status_code=409, content={"detail": problem, "work": work.model_dump()})
         return work
 
-    @app.get("/api/sessions/{session_id}/agreed", dependencies=guards)
+    @app.get("/api/sessions/{session_id}/agreed", dependencies=look_guards)
     async def get_agreed(session: Session, request: Request) -> AgreedAnswer:
         try:
             return await _agreed_of(request).get(session)
@@ -203,7 +210,7 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
         except (CheckProblem, EngineProblem, GitProblem) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
-    @app.patch("/api/sessions/{session_id}/agreed", dependencies=guards, response_model=AgreedAnswer)
+    @app.patch("/api/sessions/{session_id}/agreed", dependencies=all_guards, response_model=AgreedAnswer)
     async def patch_agreed(session: Session, body: AgreedPatch, request: Request) -> Any:
         try:
             return await _agreed_of(request).patch(session, body)
@@ -219,7 +226,7 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
         except (CheckProblem, EngineProblem, GitProblem) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
-    @app.post("/api/sessions/{session_id}/comments", dependencies=guards)
+    @app.post("/api/sessions/{session_id}/comments", dependencies=all_guards)
     async def create_comment(
         session: Session, body: CreateCommentRequest, request: Request
     ) -> LineComment:
@@ -243,7 +250,7 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
         except sqlite3.IntegrityError as exc:
             raise HTTPException(status_code=404, detail="Session not found") from exc
 
-    @app.patch("/api/sessions/{session_id}/comments/{cid}", dependencies=guards)
+    @app.patch("/api/sessions/{session_id}/comments/{cid}", dependencies=all_guards)
     async def update_comment(
         session: Session, cid: str, body: UpdateCommentRequest, request: Request
     ) -> LineComment:
@@ -267,7 +274,7 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
         assert updated is not None
         return updated
 
-    @app.delete("/api/sessions/{session_id}/comments/{cid}", dependencies=guards)
+    @app.delete("/api/sessions/{session_id}/comments/{cid}", dependencies=all_guards)
     async def delete_comment(
         session: Session, cid: str, request: Request
     ) -> dict[str, bool]:
@@ -278,12 +285,12 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
             raise HTTPException(status_code=409, detail=words.COMMENT_ALREADY_SENT)
         return {"deleted": True}
 
-    @app.get("/api/sessions/{session_id}/checks", dependencies=guards)
+    @app.get("/api/sessions/{session_id}/checks", dependencies=look_guards)
     async def get_checks(session: Session, request: Request) -> CheckAnswer:
         """What can be run in its project, how it stands, and what counts."""
         return await _checks(session, request)
 
-    @app.post("/api/sessions/{session_id}/checks", dependencies=guards)
+    @app.post("/api/sessions/{session_id}/checks", dependencies=all_guards)
     async def run_checks(session: Session, body: CheckRequest, request: Request) -> CheckAnswer:
         checker = request.app.state.work.checker
         try:
@@ -296,12 +303,12 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return await _checks(session, request)
 
-    @app.delete("/api/sessions/{session_id}/checks", dependencies=guards)
+    @app.delete("/api/sessions/{session_id}/checks", dependencies=answer_guards)
     async def stop_checks(session: Session, request: Request) -> CheckAnswer:
         await request.app.state.work.checker.stop(session.id)
         return await _checks(session, request)
 
-    @app.get("/api/sessions/{session_id}/clash", dependencies=guards)
+    @app.get("/api/sessions/{session_id}/clash", dependencies=look_guards)
     async def get_clash(
         session: Session, request: Request, other: Annotated[str | None, Query(alias="with", max_length=100)] = None
     ) -> ClashPlaces:
@@ -311,22 +318,22 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
         except GitProblem as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
-    @app.post("/api/sessions/{session_id}/fix", dependencies=guards)
+    @app.post("/api/sessions/{session_id}/fix", dependencies=all_guards)
     async def fix(session: Session, body: FixRequest, request: Request) -> Any:
         """Gives what is wrong to the agent, as the step of the same name does."""
         return await do_step(session, StepRequest(do=f"fix_{body.what}"), request)
 
-    @app.post("/api/sessions/{session_id}/land", dependencies=guards, response_model=Work)
+    @app.post("/api/sessions/{session_id}/land", dependencies=all_guards, response_model=Work)
     async def land(session: Session, body: LandRequest, request: Request) -> Any:
         """Sends it on its way into main. How far it is stands in `landing`."""
         return await do_step(session, StepRequest(do="land", message=body.message), request)
 
-    @app.delete("/api/sessions/{session_id}/land", dependencies=guards)
+    @app.delete("/api/sessions/{session_id}/land", dependencies=answer_guards)
     async def do_not_land(session: Session, request: Request) -> Work | None:
         await request.app.state.work.lander.stop(session.id)
         return (await as_it_is_now(session, request)).work
 
-    @app.post("/api/sessions/{session_id}/clean-up", dependencies=guards, response_model=Work)
+    @app.post("/api/sessions/{session_id}/clean-up", dependencies=all_guards, response_model=Work)
     async def clean_up(session: Session, request: Request) -> Any:
         return await do_step(session, StepRequest(do="clean_up"), request)
 
@@ -340,36 +347,36 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
         except (CheckProblem, CheckpointConflict, EngineProblem, GitProblem) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
-    @app.get("/api/projects", dependencies=guards)
+    @app.get("/api/projects", dependencies=look_guards)
     async def list_projects(request: Request) -> dict[str, list[ProjectRow]]:
         return {"projects": await request.app.state.work.projects.listed()}
 
-    @app.get("/api/project", dependencies=guards)
+    @app.get("/api/project", dependencies=look_guards)
     async def get_project(path: ProjectFolder, request: Request) -> ProjectPicture:
         """Everything in one of them. With `is_looking` there is more to see in a moment."""
         return await tried(request.app.state.work.projects.picture(path))
 
-    @app.patch("/api/project", dependencies=guards)
+    @app.patch("/api/project", dependencies=all_guards)
     async def change_project(path: ProjectFolder, body: ProjectChange, request: Request) -> ProjectPicture:
         return await tried(request.app.state.work.projects.change(path, body))
 
-    @app.get("/api/project/piece", dependencies=guards)
+    @app.get("/api/project/piece", dependencies=look_guards)
     async def get_piece(path: ProjectFolder, id: Annotated[str, Query(max_length=4096)], request: Request) -> PieceInFull:
         return await tried(request.app.state.work.projects.piece(path, id))
 
-    @app.post("/api/project/init", dependencies=guards)
+    @app.post("/api/project/init", dependencies=mac_guards)
     async def init_project(path: ProjectFolder, request: Request) -> ProjectPicture:
         return await tried(request.app.state.work.projects.init(path))
 
-    @app.get("/api/project/checkpoints", dependencies=guards)
+    @app.get("/api/project/checkpoints", dependencies=look_guards)
     async def list_checkpoints(path: ProjectFolder, request: Request) -> CheckpointList:
         return await tried(request.app.state.work.checkpoints.listed(path))
 
-    @app.post("/api/project/checkpoints", dependencies=guards)
+    @app.post("/api/project/checkpoints", dependencies=all_guards)
     async def save_checkpoint(path: ProjectFolder, body: SaveCheckpointRequest, request: Request) -> Checkpoint:
         return await tried(request.app.state.work.checkpoints.save(path, body.label))
 
-    @app.post("/api/project/checkpoints/{id}/preview", dependencies=guards)
+    @app.post("/api/project/checkpoints/{id}/preview", dependencies=look_guards)
     async def preview_checkpoint(
         id: Annotated[str, PathParam(min_length=1, max_length=120)],
         path: ProjectFolder,
@@ -378,7 +385,7 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
     ) -> CheckpointPreview:
         return await tried(request.app.state.work.checkpoints.preview(path, id, body.files))
 
-    @app.post("/api/project/checkpoints/{id}/restore", dependencies=guards)
+    @app.post("/api/project/checkpoints/{id}/restore", dependencies=all_guards)
     async def restore_checkpoint(
         id: Annotated[str, PathParam(min_length=1, max_length=120)],
         path: ProjectFolder,
@@ -387,15 +394,15 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
     ) -> CheckpointRestore:
         return await tried(request.app.state.work.checkpoints.restore(path, id, body.files, is_undo=body.is_undo))
 
-    @app.get("/api/running", dependencies=guards)
+    @app.get("/api/running", dependencies=look_guards)
     async def get_running(request: Request) -> dict[str, list[Program]]:
         return {"programs": await request.app.state.work.projects.running()}
 
-    @app.post("/api/running/stop", dependencies=guards)
+    @app.post("/api/running/stop", dependencies=all_guards)
     async def stop_program(body: StopRequest, request: Request) -> Stopped:
         return await tried(request.app.state.work.projects.stop(body))
 
-    @app.post("/api/races", dependencies=guards, response_model=RaceComparison)
+    @app.post("/api/races", dependencies=all_guards, response_model=RaceComparison)
     async def create_race(body: CreateRaceRequest, request: Request) -> RaceComparison:
         project = await _checked_project(body.project, request)
         try:
@@ -403,14 +410,14 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
         except RaceConflict as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
-    @app.get("/api/races/{race_id}", dependencies=guards, response_model=RaceComparison)
+    @app.get("/api/races/{race_id}", dependencies=look_guards, response_model=RaceComparison)
     async def get_race(race_id: RaceId, request: Request) -> RaceComparison:
         try:
             return await request.app.state.races.get(race_id)
         except RaceNotFound as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-    @app.post("/api/races/{race_id}/keep", dependencies=guards, response_model=RaceComparison)
+    @app.post("/api/races/{race_id}/keep", dependencies=all_guards, response_model=RaceComparison)
     async def keep_race(race_id: RaceId, body: KeepRaceRequest, request: Request) -> RaceComparison:
         try:
             return await request.app.state.races.keep(race_id, body.session_id)
@@ -419,7 +426,7 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
         except RaceConflict as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
-    @app.post("/api/races/{race_id}/remove-loser", dependencies=guards, response_model=RaceComparison)
+    @app.post("/api/races/{race_id}/remove-loser", dependencies=all_guards, response_model=RaceComparison)
     async def remove_race_loser(race_id: RaceId, body: RemoveLoserRequest, request: Request) -> RaceComparison:
         try:
             return await request.app.state.races.remove_loser(

@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from ..lmstudio import LMStudioClient
 from ..models import LoadModelRequest
+from ..rights import allow
 from . import drives, words
 from .downloads import NoRoom
 from .find import DRIVE_MISSING, DRIVE_SILENT, NO_ACCESS, Place, drive_of
@@ -53,8 +54,9 @@ class DownloadChange(BaseModel):
 
 
 def register_model_routes(app: FastAPI, require_auth: Guard, require_this_mac: Guard) -> None:
-    guards = [Depends(require_auth)]
-    only_here = [Depends(require_auth), Depends(require_this_mac)]
+    look_guards = [Depends(require_auth), allow("look")]
+    all_guards = [Depends(require_auth), allow("all")]
+    only_here = [Depends(require_auth), Depends(require_this_mac), allow("mac_only")]
 
     def client(request: Request) -> LMStudioClient:
         found: LMStudioClient = request.app.state.lmstudio
@@ -66,7 +68,7 @@ def register_model_routes(app: FastAPI, require_auth: Guard, require_this_mac: G
             raise HTTPException(status_code=409, detail=words.ENGINE_MISSING)
         return found
 
-    @app.get("/api/models", dependencies=guards)
+    @app.get("/api/models", dependencies=look_guards)
     async def get_models(request: Request, again: bool = False) -> dict[str, Any]:
         lm = client(request)
         if not isinstance(lm, LocalModels):
@@ -85,7 +87,7 @@ def register_model_routes(app: FastAPI, require_auth: Guard, require_this_mac: G
             "looking": lm.is_looking,
         }
 
-    @app.post("/api/models/load", dependencies=guards)
+    @app.post("/api/models/load", dependencies=all_guards)
     async def load_model(body: LoadModelRequest, request: Request) -> dict[str, Any]:
         lm = client(request)
         try:
@@ -99,7 +101,7 @@ def register_model_routes(app: FastAPI, require_auth: Guard, require_this_mac: G
             "context_length": lm.context_in_use(body.context_length),
         }
 
-    @app.post("/api/models/unload", dependencies=guards)
+    @app.post("/api/models/unload", dependencies=all_guards)
     async def unload_models(request: Request) -> dict[str, str]:
         try:
             await client(request).unload_all()
@@ -108,7 +110,7 @@ def register_model_routes(app: FastAPI, require_auth: Guard, require_this_mac: G
         request.app.state.model_memory.forget()
         return {"status": "unloaded"}
 
-    @app.get("/api/models/settings", dependencies=guards)
+    @app.get("/api/models/settings", dependencies=look_guards)
     async def get_model_settings(request: Request) -> dict[str, Any]:
         return await _settings(ours(request))
 
@@ -138,25 +140,25 @@ def register_model_routes(app: FastAPI, require_auth: Guard, require_this_mac: G
 
     # --- Getting models and getting rid of them ---
 
-    @app.get("/api/models/suggested", dependencies=guards)
+    @app.get("/api/models/suggested", dependencies=look_guards)
     async def suggested_models(request: Request) -> dict[str, Any]:
         return await ours(request).getting.suggested()
 
-    @app.get("/api/models/search", dependencies=guards)
+    @app.get("/api/models/search", dependencies=look_guards)
     async def search_models(request: Request, q: str = "") -> dict[str, Any]:
         getting = ours(request).getting
         return await getting.search(q) if q.strip() else await getting.suggested()
 
-    @app.get("/api/models/downloads", dependencies=guards)
+    @app.get("/api/models/downloads", dependencies=look_guards)
     async def get_downloads(request: Request) -> dict[str, Any]:
         return {"downloads": ours(request).getting.downloads.rows()}
 
-    @app.post("/api/models/downloads", dependencies=guards)
+    @app.post("/api/models/downloads", dependencies=all_guards)
     async def start_download(body: DownloadRequest, request: Request) -> dict[str, Any]:
         with _trouble_told():
             return (await ours(request).getting.get(body.repo, body.variant)).row()
 
-    @app.post("/api/models/helper", dependencies=guards)
+    @app.post("/api/models/helper", dependencies=all_guards)
     async def get_helper_model(body: ModelRequest, request: Request) -> dict[str, Any]:
         lm = ours(request)
         entry = lm.library.get(body.model_id)
@@ -165,7 +167,7 @@ def register_model_routes(app: FastAPI, require_auth: Guard, require_this_mac: G
         with _trouble_told():
             return (await lm.getting.get_helper(entry)).row()
 
-    @app.post("/api/models/downloads/{id}", dependencies=guards)
+    @app.post("/api/models/downloads/{id}", dependencies=all_guards)
     async def change_download(id: str, body: DownloadChange, request: Request) -> dict[str, Any]:
         downloads = ours(request).getting.downloads
         download = downloads.get(id)
@@ -179,7 +181,7 @@ def register_model_routes(app: FastAPI, require_auth: Guard, require_this_mac: G
             raise HTTPException(status_code=409, detail=_failed(exc, words.WHY_DRIVE)) from exc
         return download.row()
 
-    @app.post("/api/models/trash", dependencies=guards)
+    @app.post("/api/models/trash", dependencies=all_guards)
     async def move_model_to_trash(body: ModelRequest, request: Request) -> Any:
         try:
             await ours(request).trash(body.model_id, confirmed=body.confirmed)

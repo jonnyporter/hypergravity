@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-import secrets
 import shutil
 import socket
 import time
@@ -14,7 +13,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import (
     Depends,
@@ -28,7 +27,7 @@ from fastapi import (
 )
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.requests import HTTPConnection
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from . import __version__, words
 from .agent import AgentRunner, ApprovalManager, QuestionManager, SessionBroadcaster
@@ -96,6 +95,16 @@ from .pairing import identity, new_pairing_code, pairing_places
 from .projects import Projects
 from .races import Races
 from .relay import Relay
+from .rights import (
+    MAC_VERIFIED_SCOPE_KEY,
+    SINGLE_SHOT_APPROVAL_DECISIONS,
+    allow,
+    caller_rights,
+    extract_bearer,
+    has_rights,
+    require_rights,
+    token_matches,
+)
 from .search import SearchIndex, register_search_routes
 from .tools import (
     BinaryFileError,
@@ -217,26 +226,27 @@ async def _purge_session(
     return kept, note
 
 
-def _token_matches(provided: str | None, expected: str) -> bool:
-    if (
-        not isinstance(provided, str)
-        or not provided
-        or not isinstance(expected, str)
-        or not expected
-    ):
-        return False
-    if not provided.isascii() or not expected.isascii():
-        return False
-    return secrets.compare_digest(provided.encode("utf-8"), expected.encode("utf-8"))
+class PairingRequest(BaseModel):
+    kind: Literal["phone", "mac"] = "phone"
+    rights: Literal["look", "answer", "all"]
 
 
-def _extract_bearer(authorization: str | None) -> str | None:
-    if not authorization:
-        return None
-    parts = authorization.split(" ", 1)
-    if len(parts) == 2 and parts[0].lower() == "bearer":
-        return parts[1].strip()
-    return None
+class _ScopedInvite:
+    def __init__(self, devices: Devices, *, kind: str, rights: str) -> None:
+        self._devices = devices
+        self._kind = kind
+        self._rights = rights
+
+    @property
+    def public_key(self) -> str:
+        return self._devices.public_key
+
+    def invite(self) -> str:
+        return self._devices.invite(kind=self._kind, rights=self._rights)
+
+
+_token_matches = token_matches
+_extract_bearer = extract_bearer
 
 
 def _memory_of(in_use: dict[str, Any] | None) -> dict[str, float | None]:
@@ -387,21 +397,34 @@ async def dispatch_ws_client_event(
     payload: Any,
     agent: AgentRunner,
     send_json: Callable[[dict[str, Any]], Awaitable[None]],
+    rights: str | None,
 ) -> None:
     """Does what came over the WebSocket of a session."""
     if not isinstance(payload, dict):
         return
     msg_type = payload.get("type")
 
+    async def deny() -> None:
+        await send_json({"type": "error", "message": words.INSUFFICIENT_RIGHTS})
+
     if msg_type == "ping":
+        if not has_rights(rights, "look"):
+            await deny()
+            return
         await send_json({"type": "pong"})
     elif msg_type == "send_message":
+        if not has_rights(rights, "all"):
+            await deny()
+            return
         content = str(payload.get("content") or "")
         images = payload.get("images") or []
         if not isinstance(images, list):
             images = []
         await agent.handle_user_message(session_id, content, images)
     elif msg_type == "steer":
+        if not has_rights(rights, "all"):
+            await deny()
+            return
         content = str(payload.get("content") or "")
         mode = str(payload.get("mode") or "queue")
         images = payload.get("images") or []
@@ -409,6 +432,9 @@ async def dispatch_ws_client_event(
             images = []
         await agent.handle_steer(session_id, content, mode=mode, images=images)
     elif msg_type == "cancel_steer":
+        if not has_rights(rights, "all"):
+            await deny()
+            return
         steer_id = str(payload.get("steer_id") or "")
         removed = await agent.cancel_steer(session_id, steer_id)
         if not removed:
@@ -419,6 +445,9 @@ async def dispatch_ws_client_event(
                 }
             )
     elif msg_type == "approval_decision":
+        if not has_rights(rights, "answer"):
+            await deny()
+            return
         approval_id = str(payload.get("approval_id") or "")
         decision = str(payload.get("decision") or "")
         if decision not in ("approve", "reject", "approve_session", "approve_always"):
@@ -428,6 +457,9 @@ async def dispatch_ws_client_event(
                     "message": f"Invalid approval decision: {decision}",
                 }
             )
+            return
+        if decision not in SINGLE_SHOT_APPROVAL_DECISIONS and not has_rights(rights, "all"):
+            await deny()
             return
         outcome = await agent.resolve_approval(
             approval_id,
@@ -443,6 +475,9 @@ async def dispatch_ws_client_event(
                 }
             )
     elif msg_type == "question_answer":
+        if not has_rights(rights, "answer"):
+            await deny()
+            return
         question_id = str(payload.get("question_id") or "")
         answer = str(payload.get("answer") or "")
         outcome = await agent.resolve_question(
@@ -459,6 +494,9 @@ async def dispatch_ws_client_event(
                 }
             )
     elif msg_type == "load_model":
+        if not has_rights(rights, "all"):
+            await deny()
+            return
         try:
             req = LoadModelRequest.model_validate(
                 {
@@ -480,8 +518,14 @@ async def dispatch_ws_client_event(
             context_length=req.context_length,
         )
     elif msg_type == "stop_generation":
+        if not has_rights(rights, "answer"):
+            await deny()
+            return
         await agent.stop(session_id)
     else:
+        if not has_rights(rights, "look"):
+            await deny()
+            return
         await send_json(
             {
                 "type": "error",
@@ -744,6 +788,11 @@ def create_app(
             relay=relay,
         )
         await notifications.start()
+        devices.on_rights_downgraded = notifications._handle_device_removed
+        for row in await database.list_device_pushes():
+            dev_id = str(row["device_id"])
+            if devices.rights_of(dev_id) not in ("answer", "all"):
+                await notifications.clear_device(dev_id)
         app.state.relay = relay
         app.state.notifications = notifications
         app.state.pending_purges = {}
@@ -797,7 +846,7 @@ def create_app(
 
     app = FastAPI(title="Hypergravity", version=__version__, lifespan=lifespan, openapi_url=None)
 
-    app.state.devices, app.state.before = devices, before
+    app.state.devices, app.state.before, app.state.callers = devices, before, callers
 
     # C02: No wildcard CORS by default; opt-in via HYPERGRAVITY_CORS_ORIGINS.
     cors_origins = get_cors_origins()
@@ -811,14 +860,19 @@ def create_app(
         )
 
     async def require_auth(connection: HTTPConnection) -> None:
+        if "guest" in connection.scope:
+            raise HTTPException(status_code=403, detail=words.GUEST_NO_ACCESS)
         # Only the channel can put a phone in the scope.
         if "phone" in connection.scope:
             return
-        token = _extract_bearer(connection.headers.get("authorization"))
-        if not _token_matches(token, connection.app.state.config.token):
+        if connection.scope.get(MAC_VERIFIED_SCOPE_KEY):
+            return
+        token = extract_bearer(connection.headers.get("authorization"))
+        if not token_matches(token, connection.app.state.config.token):
             raise HTTPException(status_code=401, detail="Unauthorized")
         if callers and (problem := await callers.problem(*(connection.client or ("", 0)))):
             raise HTTPException(status_code=403, detail=problem)
+        connection.scope[MAC_VERIFIED_SCOPE_KEY] = True
 
     async def socket_is_allowed(websocket: WebSocket) -> bool:
         try:
@@ -827,6 +881,11 @@ def create_app(
         except HTTPException as exc:
             await websocket.close(code=4000 + exc.status_code)
             return False
+
+    look_guards = [Depends(require_auth), allow("look")]
+    answer_guards = [Depends(require_auth), allow("answer")]
+    all_guards = [Depends(require_auth), allow("all")]
+    mac_guards = [Depends(require_auth), Depends(require_this_mac), allow("mac_only")]
 
     register_local_routes(app, require_auth)
     register_overview_routes(app, require_auth)
@@ -840,7 +899,7 @@ def create_app(
     register_tools_routes(app, require_auth, require_this_mac)
     register_first_start_routes(app, require_auth)
 
-    @app.get("/health")
+    @app.get("/health", dependencies=[allow("public")])
     async def health(request: Request) -> dict[str, str]:
         return identity(request.app.state.config)
 
@@ -851,24 +910,32 @@ def create_app(
             cfg, lan_url=lan_url, tailscale_url=tailscale_url, relay_url=request.app.state.relay.url
         )
 
-    @app.get("/api/pairing", dependencies=[Depends(require_auth), Depends(require_this_mac)])
+    @app.get("/api/pairing", dependencies=mac_guards)
     async def get_pairing(request: Request) -> dict[str, str | None]:
         return await _places(request)
 
-    @app.post("/api/pairing", dependencies=[Depends(require_auth), Depends(require_this_mac)])
-    async def make_pairing_code(request: Request, response: Response) -> dict[str, Any]:
-        """A new code, for one phone and for `seconds`. The codes made before still work too."""
+    @app.post("/api/pairing", dependencies=mac_guards)
+    async def make_pairing_code(
+        request: Request,
+        response: Response,
+        body: PairingRequest | None = None,
+    ) -> dict[str, Any]:
+        """A new code, for one device and for `seconds`. The codes made before still work too."""
         response.headers["Cache-Control"] = "no-store"
         await request.app.state.mdns.ensure_started()
-        return new_pairing_code(request.app.state.config, request.app.state.devices, await _places(request))
+        kind = body.kind if body is not None else "phone"
+        rights = body.rights if body is not None else "all"
+        scoped = _ScopedInvite(request.app.state.devices, kind=kind, rights=rights)
+        code = new_pairing_code(request.app.state.config, scoped, await _places(request))  # type: ignore[arg-type]
+        return {**code, "kind": kind, "rights": rights}
 
-    @app.delete("/api/pairing", dependencies=[Depends(require_auth), Depends(require_this_mac)])
+    @app.delete("/api/pairing", dependencies=mac_guards)
     async def forget_pairing_codes() -> dict[str, str]:
         """When the window with the code is closed. Nobody can use a picture of it any more."""
         devices.forget_invitations()
         return {"status": "forgotten"}
 
-    @app.get("/api/status", dependencies=[Depends(require_auth)])
+    @app.get("/api/status", dependencies=look_guards)
     async def get_status(request: Request) -> dict[str, Any]:
         cfg: ServerConfig = request.app.state.config
         relay: RelayControl = request.app.state.relay
@@ -912,7 +979,7 @@ def create_app(
         }
 
 
-    @app.get("/api/workspaces", dependencies=[Depends(require_auth)])
+    @app.get("/api/workspaces", dependencies=all_guards)
     async def list_workspaces(
         request: Request,
         path: str | None = Query(default=None),
@@ -967,7 +1034,7 @@ def create_app(
             "entries": entries,
         }
 
-    @app.get("/api/sessions", dependencies=[Depends(require_auth)])
+    @app.get("/api/sessions", dependencies=look_guards)
     async def list_sessions(
         request: Request,
         include_archived: bool = Query(default=False),
@@ -1008,7 +1075,7 @@ def create_app(
             "archived_count": archived_count,
         }
 
-    @app.post("/api/sessions", dependencies=[Depends(require_auth)])
+    @app.post("/api/sessions", dependencies=all_guards)
     async def create_session(
         body: CreateSessionRequest, request: Request
     ) -> SessionSummary:
@@ -1047,7 +1114,7 @@ def create_app(
         await request.app.state.work.created(session)
         return _as_it_is_now(session, request)
 
-    @app.get("/api/sessions/{session_id}", dependencies=[Depends(require_auth)])
+    @app.get("/api/sessions/{session_id}", dependencies=look_guards)
     async def get_session(session_id: str, request: Request) -> SessionDetail:
         database: Database = request.app.state.db
         agent: AgentRunner = request.app.state.agent
@@ -1071,7 +1138,7 @@ def create_app(
             active_started_at=session.active_started_at,
         )
 
-    @app.patch("/api/sessions/{session_id}", dependencies=[Depends(require_auth)])
+    @app.patch("/api/sessions/{session_id}", dependencies=all_guards)
     async def update_session(
         session_id: str,
         body: UpdateSessionRequest,
@@ -1185,7 +1252,7 @@ def create_app(
                 work.note_later(updated, shown.work)
             return shown
 
-    @app.delete("/api/sessions/{session_id}", dependencies=[Depends(require_auth)])
+    @app.delete("/api/sessions/{session_id}", dependencies=all_guards)
     async def delete_session(
         session_id: str,
         request: Request,
@@ -1336,7 +1403,7 @@ def create_app(
             **({"note": note} if note else {}),
         }
 
-    @app.post("/api/sessions/{session_id}/undo-delete", dependencies=[Depends(require_auth)])
+    @app.post("/api/sessions/{session_id}/undo-delete", dependencies=all_guards)
     async def undo_delete_session(session_id: str, request: Request) -> SessionSummary:
         database: Database = request.app.state.db
         work: WorkKeeper = request.app.state.work
@@ -1361,7 +1428,7 @@ def create_app(
             return _as_it_is_now(restored, request)
 
     @app.get(
-        "/api/sessions/{session_id}/changes", dependencies=[Depends(require_auth)]
+        "/api/sessions/{session_id}/changes", dependencies=look_guards
     )
     async def get_session_changes(
         session_id: str, request: Request
@@ -1379,7 +1446,7 @@ def create_app(
             file["is_own"] = request.app.state.work.is_own(session, file["path"])
         return changes
 
-    @app.get("/api/sessions/{session_id}/file", dependencies=[Depends(require_auth)])
+    @app.get("/api/sessions/{session_id}/file", dependencies=look_guards)
     async def get_session_file(
         session_id: str,
         request: Request,
@@ -1404,12 +1471,14 @@ def create_app(
         except BinaryFileError as exc:
             raise HTTPException(status_code=415, detail=str(exc)) from exc
 
-    @app.post("/api/approvals/{approval_id}", dependencies=[Depends(require_auth)])
+    @app.post("/api/approvals/{approval_id}", dependencies=answer_guards)
     async def decide_approval(
         approval_id: str,
         body: ApprovalDecisionRequest,
         request: Request,
     ) -> dict[str, str]:
+        if body.decision not in SINGLE_SHOT_APPROVAL_DECISIONS:
+            require_rights(request, "all")
         agent: AgentRunner = request.app.state.agent
         outcome = await agent.resolve_approval(approval_id, body.decision)
         if outcome.status == "not_found":
@@ -1420,7 +1489,7 @@ def create_app(
             raise HTTPException(status_code=400, detail=outcome.detail or "Invalid approval decision")
         return {"approval_id": approval_id, "decision": body.decision}
 
-    @app.post("/api/questions/{question_id}", dependencies=[Depends(require_auth)])
+    @app.post("/api/questions/{question_id}", dependencies=answer_guards)
     async def answer_question(
         question_id: str,
         body: QuestionAnswerRequest,
@@ -1436,7 +1505,7 @@ def create_app(
             raise HTTPException(status_code=400, detail=outcome.detail or "Invalid answer")
         return {"question_id": question_id, "answer": body.answer.strip()}
 
-    @app.websocket("/ws/events")
+    @app.websocket("/ws/events", dependencies=[allow("look")])
     async def events_websocket(websocket: WebSocket) -> None:
         if not await socket_is_allowed(websocket):
             return
@@ -1456,7 +1525,7 @@ def create_app(
             events.disconnect(websocket)
             live_sockets.discard(websocket)
 
-    @app.websocket("/ws/sessions/{session_id}")
+    @app.websocket("/ws/sessions/{session_id}", dependencies=[allow("look")])
     async def session_websocket(websocket: WebSocket, session_id: str) -> None:
         database: Database = websocket.app.state.db
         broadcaster: SessionBroadcaster = websocket.app.state.broadcaster
@@ -1482,6 +1551,7 @@ def create_app(
                     payload=payload,
                     agent=agent,
                     send_json=websocket.send_json,
+                    rights=caller_rights(websocket),
                 )
         except WebSocketDisconnect:
             pass

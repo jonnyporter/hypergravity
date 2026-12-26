@@ -97,7 +97,7 @@ class Office:
         """What a person presses."""
         now = await self.desk.runner.db.get_session(session.id)
         assert now is not None
-        await self.steps.do(now, StepRequest(do=step, **more))
+        await self.steps.do(now, StepRequest(do=step, **more), rights="mac_only")
 
     async def heard(self, why: str) -> None:
         """The apps that have the session open are told, without asking."""

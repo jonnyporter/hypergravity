@@ -360,6 +360,8 @@ class Phone:
             self.put(b"X", 0, UNKNOWN_PHONE.to_bytes(2))
             return self.end(politely=True)
         self._guest = None
+        device_kind = self.devices.kind_of(self.device)
+        rights = self.devices.rights_of(self.device)
         self.scope = {
             "asgi": {"version": "3.0", "spec_version": "2.4"},
             "server": ("phone", 0),
@@ -367,6 +369,8 @@ class Phone:
             "root_path": "",
             # Set here and nowhere else. It takes the place of the token of this Mac.
             "phone": self.device,
+            "device_kind": device_kind or "phone",
+            "rights": rights,
         }
         self._watch.cancel()
         self._watch = self._loop.call_later(QUIET_SECONDS, self._check)

@@ -18,6 +18,7 @@ from .models import (
     RestoreRequest,
     SessionSummary,
 )
+from .rights import allow
 
 logger = logging.getLogger(__name__)
 _RECORD_TIMEOUT_SECONDS = 8.0
@@ -34,7 +35,8 @@ Session = Annotated[SessionSummary, Depends(_found)]
 
 
 def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
-    guards = [Depends(require_auth)]
+    look_guards = [Depends(require_auth), allow("look")]
+    all_guards = [Depends(require_auth), allow("all")]
 
     async def tried[T](work: Coroutine[Any, Any, T]) -> T:
         try:
@@ -44,7 +46,7 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
         except FileNotFoundError as exc:
             raise HTTPException(status_code=409, detail="This folder no longer exists.") from exc
 
-    @app.get("/api/sessions/{session_id}/git", dependencies=guards)
+    @app.get("/api/sessions/{session_id}/git", dependencies=look_guards)
     async def get_git(session: Session, pull_request: bool = False) -> GitState:
         return await tried(
             git_work.state_of(
@@ -52,7 +54,7 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
             )
         )
 
-    @app.post("/api/sessions/{session_id}/git/commit", dependencies=guards)
+    @app.post("/api/sessions/{session_id}/git/commit", dependencies=all_guards)
     async def commit(session: Session, body: CommitRequest, request: Request) -> dict[str, str | None]:
         name = await tried(git_work.commit(session.workspace_path, body.message))
         request.app.state.work.look_soon(session.id)
@@ -67,13 +69,13 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
                 ) from exc
         return {"commit": name, "pushed": pushed}
 
-    @app.post("/api/sessions/{session_id}/git/push", dependencies=guards)
+    @app.post("/api/sessions/{session_id}/git/push", dependencies=all_guards)
     async def push(session: Session, request: Request) -> dict[str, str]:
         pushed = await tried(git_work.push(session.workspace_path))
         request.app.state.work.look_soon(session.id)
         return {"pushed": pushed}
 
-    @app.post("/api/sessions/{session_id}/git/bring-back", dependencies=guards)
+    @app.post("/api/sessions/{session_id}/git/bring-back", dependencies=all_guards)
     async def bring_back(session: Session, request: Request) -> dict[str, str]:
         if session.copy_of is None or not session.is_in_copy:
             raise HTTPException(status_code=409, detail="This session doesn’t have a copy.")
@@ -81,11 +83,11 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
         request.app.state.work.look_soon(session.id)
         return {"into": into}
 
-    @app.post("/api/sessions/{session_id}/git/branch", dependencies=guards)
+    @app.post("/api/sessions/{session_id}/git/branch", dependencies=all_guards)
     async def new_branch(session: Session, body: BranchRequest) -> dict[str, str]:
         return {"branch": await tried(git_work.new_branch(session.workspace_path, body.name))}
 
-    @app.post("/api/sessions/{session_id}/git/pull-request", dependencies=guards)
+    @app.post("/api/sessions/{session_id}/git/pull-request", dependencies=all_guards)
     async def open_pull_request(session: Session, body: PullRequestRequest, request: Request) -> PullRequest:
         made = await tried(
             git_work.open_pull_request(
@@ -95,13 +97,13 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
         await request.app.state.work.requests.opened(session.id, made)
         return made
 
-    @app.get("/api/sessions/{session_id}/restore", dependencies=guards)
+    @app.get("/api/sessions/{session_id}/restore", dependencies=look_guards)
     async def look_back(
         session: Session, message_id: Annotated[str, Query(pattern=r"^[A-Za-z0-9-]{1,64}$")]
     ) -> Restore:
         return await tried(git_work.look_back(session.workspace_path, session.id, message_id))
 
-    @app.post("/api/sessions/{session_id}/restore", dependencies=guards)
+    @app.post("/api/sessions/{session_id}/restore", dependencies=all_guards)
     async def go_back(session: Session, body: RestoreRequest, request: Request) -> Restore:
         if request.app.state.agent.is_running(session.id):
             raise HTTPException(status_code=409, detail="The agent is still working. Stop it first.")
