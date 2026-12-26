@@ -382,6 +382,7 @@ class Follower:
             self._answered = True
             return await self._reply(f"/api/approvals/{approval['id']}", {"decision": answer})
         screen, wish = self._screen, wish_of(approval)
+        serious = bool(approval.get("serious"))
         lines = [screen.bold(wish.question)]
         rest: list[str] = []
         if wish.command:
@@ -401,11 +402,11 @@ class Follower:
             return self._note(i18n.t("hyg.follow._approve", "Waiting for you. Answer in the app or on your phone."), "asked")
         while True:
             keys = {"y": i18n.t("hyg.key.yes", "yes"), "n": i18n.t("hyg.key.no", "no"), "r": i18n.t("hyg.follow._approve.1", "no, say why")}
-            if wish.is_file:
+            if wish.is_file and not serious:
                 keys["a"] = i18n.t("hyg.follow._approve.2", "allow all file changes in this session")
             if rest:
                 keys["v"] = i18n.t("hyg.follow._approve.3", "view {value1}", value1=count(len(rest), 'more line'))
-            key = await self._key(keys)
+            key = await self._key(keys, default_no=serious)
             if key == "v":
                 self._note("\n".join(rest), "asked")
                 rest = []
@@ -442,13 +443,15 @@ class Follower:
             return self._note(i18n.t("hyg.follow._say_instead", "Waiting for you. Answer in the app or on your phone."), "asked")
         await self._live.send(json.dumps({"type": "steer", "content": words, "mode": "interrupt"}))
 
-    async def _key(self, keys: dict[str, str]) -> str:
+    async def _key(self, keys: dict[str, str], *, default_no: bool = False) -> str:
         assert self._keyboard is not None
         screen = self._screen
         screen.is_asking = True
-        screen.say("  ".join(f"{screen.accent(key)} {screen.dim(words)}" for key, words in keys.items()), "asked")
+        choices = "  ".join(f"{screen.accent(key)} {screen.dim(words)}" for key, words in keys.items())
+        screen.say(("[y/N]  " if default_no else "") + choices, "asked")
         try:
-            return await self._keyboard.key("".join(keys))
+            pressed = await self._keyboard.key("".join(keys) + ("\r\n" if default_no else ""))
+            return "n" if default_no and pressed in ("\r", "\n") else pressed
         finally:
             screen.is_asking = False
 

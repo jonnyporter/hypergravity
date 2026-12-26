@@ -11,6 +11,7 @@ import pytest
 
 from hypergravity_server.hyg.__main__ import read
 from hypergravity_server.hyg.confirm import CODE, NotConfirmed, Review
+from hypergravity_server.hyg.follow import Follower
 from hypergravity_server.hyg.mac import HygProblem, Mac
 from hypergravity_server.hyg.screen import Keyboard, Screen
 
@@ -109,3 +110,23 @@ def test_yes_is_an_option() -> None:
     assert read(["land", "--yes"])[1].yes
     assert read(["--yes", "push"])[1].yes
     assert read(["run", "--", "--yes"])[1].text == "--yes"
+
+
+@pytest.mark.parametrize("key,decision", [("\r", "reject"), ("\n", "reject"), ("n", "reject"), ("y", "approve")])
+async def test_serious_agent_action_is_a_single_decision(key: str, decision: str) -> None:
+    sent = []
+
+    def reply(req: httpx.Request) -> httpx.Response:
+        assert req.url.path == "/api/approvals/one"
+        sent.append(json.loads(req.content))
+        return httpx.Response(200, json={})
+
+    err = io.StringIO()
+    client = httpx.AsyncClient(transport=httpx.MockTransport(reply), base_url="http://test")
+    async with Mac("http://test", "test", client=client) as mac:
+        screen = Screen(io.StringIO(), err)
+        await Follower(mac, screen, Keys(key), "session")._approve(
+            {"id": "one", "tool_name": "run_command", "command": "git push", "serious": True},
+        )
+    assert err.getvalue().index("git push") < err.getvalue().index("[y/N]")
+    assert sent == [{"decision": decision}]
