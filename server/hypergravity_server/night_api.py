@@ -233,31 +233,8 @@ class ApiNightRunner(NightRunner):
             return False, status, self._pause_reason or words.NIGHT_NOT_STARTED
         return status_ok, status, reason
 
-    async def _launch_task(
-        self, shift_id: str, task: Mapping[str, Any]
-    ) -> asyncio.Task[None] | None:
-        task_id = str(task["id"])
-        fit_state = str(task.get("fit_state") or "")
-        assigned = task.get("assigned_agent")
-        if fit_state == "waits" or not assigned:
-            reason = str(task.get("defer_reason") or words.NIGHT_WAIT_NO_AGENT)
-            if str(task.get("state") or "") != "waiting":
-                with suppress(OSError, sqlite3.OperationalError, NightStoreError):
-                    await self.store.update_task(task_id, state="waiting", defer_reason=reason)
-            remaining = await self.store.list_tasks(
-                shift_id=shift_id, states=("queued", "waiting")
-            )
-            has_fitting = any(
-                str(item["id"]) != task_id
-                and str(item.get("fit_state") or "") != "waits"
-                and bool(item.get("assigned_agent"))
-                for item in remaining
-            )
-            if not has_fitting:
-                self._pause_requested = True
-                self._pause_reason = reason
-            return None
-        return await super()._launch_task(shift_id, task)
+    def _deferred(self, task: Mapping[str, Any]) -> bool:
+        return super()._deferred(task) or not task.get("assigned_agent")
 
     async def start(self, shift_id: str | None = None) -> NightReport | None:
         if shift_id is not None:

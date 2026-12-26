@@ -1035,6 +1035,23 @@ class NightRunner:
         task.add_done_callback(self._background_monitors.discard)
         return task
 
+    def _deferred(self, task: Mapping[str, Any]) -> bool:
+        return task.get("fit_state") == "waits"
+
+    async def _runnable(self, tasks: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+        ready = []
+        for task in tasks:
+            if task["state"] not in ("queued", "waiting"):
+                continue
+            if not self._deferred(task):
+                ready.append(task)
+            elif task["state"] != "waiting":
+                await self.store.update_task(
+                    task["id"], state="waiting",
+                    defer_reason=task.get("defer_reason") or words.NIGHT_WAIT_NO_AGENT,
+                )
+        return ready
+
     async def _launch_task(
         self, shift_id: str, task: Mapping[str, Any]
     ) -> asyncio.Task[None] | None:
@@ -1266,7 +1283,7 @@ class NightRunner:
 
         try:
             all_tasks = await self.store.list_tasks(shift_id=sid)
-            queued = [t for t in all_tasks if str(t["state"]) in ("queued", "waiting")]
+            queued = await self._runnable(all_tasks)
             recoverable = [
                 t
                 for t in all_tasks
@@ -1309,7 +1326,7 @@ class NightRunner:
             }
             while not self._stop_requested and not self._pause_requested:
                 tasks = await self.store.list_tasks(shift_id=sid)
-                queued = [t for t in tasks if str(t["state"]) in ("queued", "waiting")]
+                queued = await self._runnable(tasks)
                 recoverable = [
                     t
                     for t in tasks
@@ -1414,7 +1431,7 @@ class NightRunner:
                             active_monitors.add(monitor)
                 elif not self._pause_requested and not self._stop_requested and not recoverable and active_monitors:
                     # Keep power status fresh while the final task(s) run so keep_awake drops on battery.
-                    active_tasks = [t for t in tasks if str(t["state"]) not in TERMINAL_TASK_STATES]
+                    active_tasks = [t for t in tasks if str(t["state"]) not in TERMINAL_TASK_STATES and not self._deferred(t)]
                     active_projects = [str(t["project"]) for t in active_tasks]
                     any_local = any(
                         str(t.get("assigned_agent") or t.get("preferred_agent") or "local") == "local"
@@ -1470,7 +1487,10 @@ class NightRunner:
 
             remaining_tasks = await self.store.list_tasks(shift_id=sid)
             if any(str(t["state"]) not in TERMINAL_TASK_STATES for t in remaining_tasks):
-                reason = self._pause_reason or words.NIGHT_NOT_STARTED
+                deferred = next(
+                    (task.get("defer_reason") for task in remaining_tasks if task["state"] == "waiting"), None
+                )
+                reason = self._pause_reason or deferred or words.NIGHT_NOT_STARTED
                 with suppress(OSError, sqlite3.OperationalError, NightStoreError):
                     await self.store.update_shift(sid, state="paused", stop_reason=reason)
                 return await self._finalize_report_and_notify(sid, paused=True, stop_reason=reason)

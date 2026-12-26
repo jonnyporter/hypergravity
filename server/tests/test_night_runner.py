@@ -1790,3 +1790,28 @@ async def test_night_runner_scrubs_journal_events_tasks_and_shift(
         assert secret_val.encode("utf-8") not in db_bytes
     await runner.close()
     await keeper.close()
+
+
+async def test_deferred_local_task_does_not_gate_remote_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _make_repo(tmp_path / "repo")
+    db, _, store, _, _, _, runner = _make_stack(tmp_path, probe=_healthy_probe(mem_avail=1))
+    await db.init()
+    waiting = await store.add_task(
+        project=str(repo), prompt="Later", assigned_agent="local", fit_state="waits",
+        defer_reason="Waiting for memory",
+    )
+    ready = await store.add_task(project=str(repo), prompt="Now", assigned_agent="codex")
+    launched: list[str] = []
+
+    async def finish(shift_id: str, task: dict[str, Any]) -> None:
+        launched.append(task["id"])
+        await store.update_task(task["id"], state="ready")
+
+    monkeypatch.setattr(runner, "_launch_task", finish)
+    report = await runner.start()
+    assert launched == [ready["id"]]
+    deferred = await store.get_task(waiting["id"])
+    assert deferred and deferred["state"] == "waiting"
+    assert report and report.stop_reason == deferred["defer_reason"] == "Waiting for memory"
