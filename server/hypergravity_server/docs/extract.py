@@ -276,6 +276,10 @@ def _call_docs_helper(
         return reply["ok"]
     why = str(reply.get("why") or "").lower()
     err = str(reply.get("error") or "").lower()
+    if why == "timeout":
+        raise Refused(504, words.DOC_HELPER_TIMEOUT)
+    if why == "limit":
+        raise Refused(413, words.DOC_UNREADABLE)
     if why == "encrypted" or "password" in err or "encrypted" in err:
         raise Refused(400, words.DOC_ENCRYPTED)
     raise Refused(400, words.DOC_HELPER_FAILED)
