@@ -626,6 +626,283 @@ struct ReviewWorkTests {
             Issue.record("Expected reviewUpdated event")
         }
     }
+
+    // MARK: - Shared transcript view logic
+
+    @Test func checksGuardSectionOrdersClearFirstAndCapsAtTwenty() {
+        let warnings = (0..<25).map { GuardFinding(id: "w\($0)", path: "test_\($0).py", clear: false) }
+        let clears = [
+            GuardFinding(id: "c1", path: "auth.test.ts", clear: true, before: "expect(ok).toBe(true)", after: "expect(true).toBe(true)", fact: "Weakened."),
+            GuardFinding(id: "c2", path: "date.test.ts", clear: true),
+        ]
+
+        let capped = ChecksGuardSection(findings: warnings + clears)
+        #expect(capped.hasClear)
+        #expect(capped.visible.count == 20)
+        #expect(capped.hiddenCount == 7)
+        #expect(capped.visible.prefix(2).map(\.id) == ["c1", "c2"])
+
+        let expanded = ChecksGuardSection(findings: warnings + clears, showsAll: true)
+        #expect(expanded.visible.count == 27)
+        #expect(expanded.hiddenCount == 0)
+        #expect(expanded.ordered.first?.clear == true)
+        #expect(expanded.ordered.last?.clear == false)
+
+        let warningsOnly = ChecksGuardSection(findings: Array(warnings.prefix(2)))
+        #expect(!warningsOnly.hasClear)
+        #expect(!warningsOnly.isEmpty)
+
+        #expect(CheckRoundsOptions.all == [0, 1, 2, 3])
+        #expect(CheckRoundsOptions.clamp(-1) == 0)
+        #expect(CheckRoundsOptions.clamp(2) == 2)
+        #expect(CheckRoundsOptions.clamp(8) == 3)
+        #expect(CheckRoundsOptions.label(3) == "3")
+    }
+
+    @Test func askedSeparatorFormatsAutoFixRounds() {
+        let auto = AskedSeparator(Asked(step: "fix_checks", round: 2, ofRounds: 3, auto: true))
+        #expect(auto.isAutoFixRound)
+        #expect(auto.line == Copy.Asked.fixChecksAuto(round: 2, of: 3))
+
+        let first = AskedSeparator(Asked(step: "fix_checks", round: 1, ofRounds: 3, auto: true))
+        #expect(first.isAutoFixRound)
+        #expect(first.line == "Asked agent to fix failed checks, round 1 of 3")
+
+        let manualWithRounds = AskedSeparator(Asked(step: "fix_checks", round: 2, ofRounds: 3, auto: false))
+        #expect(!manualWithRounds.isAutoFixRound)
+        #expect(manualWithRounds.line == Asked(step: "fix_checks", round: 2, ofRounds: 3, auto: false).line)
+
+        let manual = AskedSeparator(Asked(step: "fix_checks"))
+        #expect(!manual.isAutoFixRound)
+        #expect(manual.line == Copy.Asked.fixChecks)
+
+        let missingTotal = AskedSeparator(Asked(step: "fix_checks", round: 2, ofRounds: nil, auto: true))
+        #expect(!missingTotal.isAutoFixRound)
+        #expect(missingTotal.line == Copy.Asked.fixChecks)
+
+        let clash = AskedSeparator(Asked(step: "fix_clash", branch: "main"))
+        #expect(!clash.isAutoFixRound)
+        #expect(clash.line == Copy.Asked.fixClash("main"))
+    }
+
+    @Test func quickQuestionAnswersCapAtThreeAndRequireQuestionState() throws {
+        let question = Made.question(options: ["ISO 8601", " ", "Day first", "Month first", "Unix timestamp"])
+        let waiting = try Made.work("needs_you", "question", "Which date format?")
+        let failed = try Made.work("needs_you", "checks_failed", "2 checks failed")
+
+        #expect(QuickQuestionAnswers.options(from: question, work: waiting) == ["ISO 8601", "Day first", "Month first"])
+        #expect(QuickQuestionAnswers.options(from: question, work: nil) == ["ISO 8601", "Day first", "Month first"])
+        #expect(QuickQuestionAnswers.options(from: question, work: failed).isEmpty)
+        #expect(QuickQuestionAnswers.options(from: ["Yes", "Yes", "No"]) == ["Yes", "No"])
+
+        let questionRow = try #require(WorkRow(
+            waiting, now: .init(run: .waiting(.answer), approval: nil, question: question)
+        ))
+        let approvalRow = try #require(WorkRow(
+            waiting, now: .init(run: .waiting(.approval), approval: Made.command("pytest"), question: question, isInSight: true)
+        ))
+        let lookRow = try #require(WorkRow(
+            waiting, now: .init(run: .waiting(.approval), approval: Made.command("pytest"), question: question, isInSight: false)
+        ))
+        #expect(QuickQuestionAnswers.shown(for: questionRow, options: ["Yes", "No"], hasHandler: true) == ["Yes", "No"])
+        #expect(QuickQuestionAnswers.shown(for: questionRow, options: ["Yes", "No"], hasHandler: false).isEmpty)
+        #expect(QuickQuestionAnswers.shown(for: approvalRow, options: ["Yes", "No"], hasHandler: true).isEmpty)
+        #expect(QuickQuestionAnswers.shown(for: lookRow, options: ["Yes", "No"], hasHandler: true).isEmpty)
+
+        let longFirst = UserQuestion(
+            id: "q2", sessionID: "s1", toolCallID: "t2", question: "Pick one",
+            options: [String(repeating: "a", count: QuickQuestionAnswers.maxLength + 1), "No"]
+        )
+        #expect(QuickQuestionAnswers.options(from: longFirst, work: waiting).isEmpty)
+
+        let longFourth = UserQuestion(
+            id: "q3", sessionID: "s1", toolCallID: "t3", question: "Pick one",
+            options: ["Yes", "No", "Maybe", String(repeating: "z", count: 80)]
+        )
+        #expect(QuickQuestionAnswers.options(from: longFourth, work: waiting) == ["Yes", "No", "Maybe"])
+    }
+
+    @Test func diffPartBinderUsesCanonicalHeadersAndIgnoresClientStops() {
+        let raw = """
+        diff --git a/importer.py b/importer.py
+        --- a/importer.py
+        +++ b/importer.py
+        @@ -10,3 +10,3 @@ def first():
+         keep1
+        -old1
+        +new1
+         keep2
+        @@ -50,7 +50,7 @@ def second():
+         zero
+        -a
+        +b
+         one
+         two
+         three
+         four
+         five
+        -c
+        +d
+         end
+        """
+        let diff = FileDiff(raw)
+        #expect(diff.places.count == 2)
+        #expect(diff.places[0].oldStart == 10 && diff.places[0].oldCount == 3)
+        #expect(diff.places[0].newStart == 10 && diff.places[0].newCount == 3)
+        #expect(!diff.places[0].isClientStop)
+        #expect(diff.stops.count == 3)
+        #expect(diff.stops.allSatisfy { $0.isClientStop })
+
+        let partA = FilePart(id: "canon-a", header: "@@ -10,3 +10,3 @@", oldStart: 10, oldCount: 3, newStart: 10, newCount: 3)
+        let partB = FilePart(id: "canon-b", header: "@@ -50,7 +50,7 @@", oldStart: 50, oldCount: 7, newStart: 50, newCount: 7, excluded: true)
+        let file = ChangedFileItem(path: "importer.py", status: "M", diff: raw, contentHash: "hash1", parts: [partA, partB])
+
+        let bound = DiffPartBinder.bind(places: diff.places, in: file)
+        #expect(bound[diff.places[0].id]?.target.partID == "canon-a")
+        #expect(bound[diff.places[1].id]?.target.partID == "canon-b")
+        #expect(bound[diff.places[1].id]?.part.excluded == true)
+        #expect(DiffPartBinder.bind(places: diff.stops, in: file).isEmpty)
+
+        // When ignore_space drops hunk A and narrows hunk B, binding stays on canon-b rather than shifting to canon-a.
+        let spaceFiltered = FileDiff("@@ -51,3 +51,3 @@\n keep\n-a\n+b\n")
+        let filteredBound = DiffPartBinder.bind(places: spaceFiltered.places, in: file)
+        #expect(filteredBound[spaceFiltered.places[0].id]?.target.partID == "canon-b")
+
+        // An ambiguous overlap touching two canonical parts binds neither.
+        let partC = FilePart(id: "canon-c", oldStart: 52, oldCount: 3, newStart: 52, newCount: 3)
+        let ambiguousFile = ChangedFileItem(path: "importer.py", status: "M", diff: raw, parts: [partB, partC])
+        #expect(DiffPartBinder.bind(places: spaceFiltered.places, in: ambiguousFile).isEmpty)
+
+        // One canonical hunk split into two slices by ignore_space=true binds neither slice.
+        let combinedPart = FilePart(id: "canon-split", oldStart: 10, oldCount: 15, newStart: 10, newCount: 15)
+        let splitFile = ChangedFileItem(path: "importer.py", status: "M", diff: "", contentHash: "h", parts: [combinedPart])
+        let splitDiff = FileDiff("@@ -10,7 +10,7 @@\n keep\n-old\n+new\n@@ -18,7 +18,7 @@\n keep\n-old2\n+new2\n")
+        #expect(splitDiff.places.count == 2)
+        #expect(DiffPartBinder.bind(places: splitDiff.places, in: splitFile).isEmpty)
+    }
+
+    @Test func diffCommentAnchorsAndLayoutBindToCanonicalPartsAndLines() {
+        let raw = """
+        @@ -40,4 +40,4 @@
+         context_top
+        -expect(valid).toBe(true)
+        +expect(true).toBe(true)
+         context_bottom
+        """
+        let diff = FileDiff(raw)
+        let part = FilePart(id: "h7f9", header: "@@ -40,4 +40,4 @@", oldStart: 40, oldCount: 4, newStart: 40, newCount: 4)
+        let file = ChangedFileItem(path: "auth.test.ts", status: "M", diff: raw, contentHash: "abc", parts: [part])
+        let bound = DiffPartBinder.bind(places: diff.places, in: file)
+        let boundPart = bound[diff.places[0].id]!
+
+        let partAnchor = DiffCommentAnchor.forPart(boundPart, lines: diff.places[0].lines)
+        #expect(partAnchor.partID == "h7f9")
+        #expect(partAnchor.line == 41)
+        #expect(partAnchor.side == .old)
+
+        let addedLine = diff.places[0].lines[2]
+        let addedAnchor = DiffCommentAnchor.forLine(path: "auth.test.ts", line: addedLine, boundPart: boundPart)
+        #expect(addedAnchor?.partID == "h7f9")
+        #expect(addedAnchor?.line == 41)
+        #expect(addedAnchor?.side == .new)
+        #expect(addedAnchor?.draft(body: "Restore it").body == "Restore it")
+
+        let noteLine = DiffLine(id: 99, kind: .note, text: "No line break at end of file", number: nil)
+        #expect(DiffCommentAnchor.forLine(path: "auth.test.ts", line: noteLine, boundPart: boundPart) == nil)
+        #expect(DiffBlock.tappedLine(y: 42, pitch: 20, in: [addedLine, nil, noteLine]) == nil)
+        #expect(DiffBlock.tappedLine(y: 5, pitch: 20, in: [addedLine, noteLine]) == addedLine)
+
+        let matched = LineComment(id: "c1", path: "auth.test.ts", line: 41, side: .new, body: "Restore assertion")
+        let otherFile = LineComment(id: "c2", path: "other.ts", line: 41, side: .new, body: "Wrong file")
+        let unmatched = LineComment(id: "c3", path: "auth.test.ts", line: 999, side: .new, body: "Hidden line")
+        #expect(DiffPartBinder.part(for: matched, in: file)?.partID == "h7f9")
+        #expect(DiffPartBinder.part(for: otherFile, in: file) == nil)
+        #expect(DiffPartBinder.part(for: unmatched, in: file) == nil)
+
+        let layout = DiffRowLayout.make(
+            places: diff.places, path: "auth.test.ts", partBindings: bound,
+            comments: [matched, otherFile, unmatched], editing: addedAnchor
+        )
+        #expect(layout.sections.count == 1)
+        #expect(layout.unmatchedComments.map(\.id) == ["c3"])
+        #expect(layout.unmatchedEditor == nil)
+        let chunks = layout.sections[0].chunks
+        #expect(chunks.count == 4)
+        if case let .comment(comment) = chunks[1] { #expect(comment.id == "c1") } else { Issue.record("Expected inline comment") }
+        if case let .editor(anchor) = chunks[2] { #expect(anchor.partID == "h7f9") } else { Issue.record("Expected inline editor") }
+
+        // A file with 250 plain lines stays split into 120-line blocks.
+        let manyLines = (1...250).map { DiffLine(id: $0, kind: .added, text: "line \($0)", number: $0) }
+        let largeLayout = DiffRowLayout.make(places: [DiffPlace(id: 0, lines: manyLines)], path: "big.swift")
+        let sizes = largeLayout.sections[0].chunks.compactMap { chunk -> Int? in
+            if case let .lines(lines) = chunk { return lines.count }
+            return nil
+        }
+        #expect(sizes == [120, 120, 10])
+
+        // Chunk IDs stay stable when a comment above is removed or an editor opens above.
+        let comment40 = LineComment(id: "c40", path: "auth.test.ts", line: 40, side: .new, body: "First")
+        let comment42 = LineComment(id: "c42", path: "auth.test.ts", line: 42, side: .new, body: "Second")
+        let beforeRemoval = DiffRowLayout.make(places: diff.places, path: "auth.test.ts", comments: [comment40, comment42])
+        let afterRemoval = DiffRowLayout.make(places: diff.places, path: "auth.test.ts", comments: [comment42])
+        #expect(beforeRemoval.sections[0].chunks.contains { $0.id == "comment:c42" })
+        #expect(afterRemoval.sections[0].chunks.contains { $0.id == "comment:c42" })
+
+        // Editors belonging to another file never render as headerEditor or unmatchedEditor.
+        let headerAnchor = DiffCommentAnchor(path: "auth.test.ts", line: nil, side: .new, excerpt: "", partID: "h7f9")
+        let headerLayout = DiffRowLayout.make(
+            places: diff.places, path: "auth.test.ts", partBindings: bound, editing: headerAnchor
+        )
+        #expect(headerLayout.sections[0].headerEditor == headerAnchor)
+        #expect(headerLayout.unmatchedEditor == nil)
+
+        let otherFilePart = FilePart(id: "h7f9", header: "@@ -40,4 +40,4 @@", oldStart: 40, oldCount: 4, newStart: 40, newCount: 4)
+        let otherFileItem = ChangedFileItem(path: "importer.py", status: "M", diff: raw, parts: [otherFilePart])
+        let otherBound = DiffPartBinder.bind(places: diff.places, in: otherFileItem)
+        let crossFileHeader = DiffRowLayout.make(
+            places: diff.places, path: "importer.py", partBindings: otherBound, editing: headerAnchor
+        )
+        #expect(crossFileHeader.sections[0].headerEditor == nil)
+        #expect(crossFileHeader.unmatchedEditor == nil)
+
+        let crossFileLine = DiffRowLayout.make(places: diff.places, path: "importer.py", editing: addedAnchor)
+        #expect(crossFileLine.unmatchedEditor == nil)
+
+        // When limit cuts off a commented line or active editor, both remain surfaced as unmatched.
+        let limited = DiffRowLayout.make(
+            places: diff.places, path: "auth.test.ts", limit: 1, comments: [matched], editing: addedAnchor
+        )
+        #expect(limited.unmatchedComments.map(\.id) == ["c1"])
+        #expect(limited.unmatchedEditor == addedAnchor)
+
+        // Draft store preserves unsaved text and errors across anchor switches and path changes.
+        let line42Anchor = DiffCommentAnchor(path: "auth.test.ts", line: 42, side: .new, excerpt: "context_bottom", partID: "h7f9")
+        var store = DiffCommentDraftStore()
+        store.open(addedAnchor!)
+        store.setText("Keep assertion", for: addedAnchor!)
+        store.open(line42Anchor)
+        #expect(store.editing == line42Anchor)
+        #expect(store.text(for: addedAnchor!) == "Keep assertion")
+
+        store.beginSave(addedAnchor!)
+        store.cancel(addedAnchor!)
+        #expect(store.isSaving(addedAnchor!))
+        #expect(store.text(for: addedAnchor!) == "Keep assertion")
+
+        store.switchPath(to: "importer.py")
+        #expect(store.editing == nil)
+        let otherAnchor = DiffCommentAnchor(path: "importer.py", line: 10, side: .new, excerpt: "x", partID: nil)
+        store.open(otherAnchor)
+        store.finishSave(addedAnchor!, error: "Timed out")
+        #expect(store.editing == otherAnchor)
+        #expect(store.text(for: addedAnchor!) == "Keep assertion")
+        #expect(store.error(for: addedAnchor!) == "Timed out")
+
+        store.finishSave(addedAnchor!, error: nil)
+        #expect(store.text(for: addedAnchor!).isEmpty)
+        #expect(store.error(for: addedAnchor!) == nil)
+        #expect(store.editing == otherAnchor)
+    }
 }
 
 @MainActor

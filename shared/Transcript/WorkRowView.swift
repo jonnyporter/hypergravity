@@ -1,5 +1,35 @@
 import SwiftUI
 
+/// Selects up to three short, non-empty options for quick answer buttons above the message box.
+enum QuickQuestionAnswers {
+    static let maxCount = 3
+    static let maxLength = 48
+
+    static func options(from question: UserQuestion?, work: Work?) -> [String] {
+        guard let question, work == nil || work?.reason == .question else { return [] }
+        return options(from: question.choices)
+    }
+
+    static func shown(for row: WorkRow, options: [String], hasHandler: Bool) -> [String] {
+        guard hasHandler, row.next?.action == .answer else { return [] }
+        return Self.options(from: options)
+    }
+
+    static func options(from raw: [String]) -> [String] {
+        var seen: Set<String> = []
+        var picked: [String] = []
+        for item in raw {
+            let trimmed = item.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, seen.insert(trimmed).inserted else { continue }
+            picked.append(trimmed)
+            if picked.count == maxCount { break }
+        }
+        // Hide quick buttons rather than dropping an overlong first option and biasing the rest.
+        guard picked.allSatisfy({ $0.count <= maxLength }) else { return [] }
+        return picked
+    }
+}
+
 /// The row above the message box: how the session stands and the one thing to do about it.
 ///
 /// While something is under way it keeps to one line, so that nothing moves when the words
@@ -15,6 +45,9 @@ struct WorkRowView: View {
     var subject: String?
     /// Whether a choice can be made now. An answer has to be there before it can be sent.
     var isReady: (WorkRow.Choice) -> Bool = { _ in true }
+    /// Up to three short options shown as outlined quick-answer buttons when a question waits.
+    var quickAnswers: [String] = []
+    var onQuickAnswer: ((String) -> Void)?
     /// Set where a tap on the sentence shows more.
     var onOpen: (() -> Void)?
     let onChoose: (WorkRow.Choice) -> Void
@@ -22,24 +55,63 @@ struct WorkRowView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var armed: String?
 
+    private var shownQuickAnswers: [String] {
+        QuickQuestionAnswers.shown(for: row, options: quickAnswers, hasHandler: onQuickAnswer != nil)
+    }
+
     private var key: String {
-        ([subject ?? ""] + ([row.next].compactMap { $0 } + row.also).map(\.id)).joined(separator: " ")
+        ([subject ?? ""] + ([row.next].compactMap { $0 } + row.also).map(\.id) + shownQuickAnswers).joined(separator: " ")
     }
 
     /// Without the running clock and the live words, which change all the time.
     private var spokenState: String { row.isWorking ? "working" : "\(row.mark) \(row.line)" }
 
     var body: some View {
-        content
-            .frame(minHeight: 44)
-            .task(id: key) {
-                armed = nil
-                try? await Task.sleep(for: ApprovalGuard.delay)
-                if !Task.isCancelled { armed = key }
+        Group {
+            if !shownQuickAnswers.isEmpty, let onQuickAnswer {
+                VStack(alignment: .leading, spacing: 10) {
+                    content
+                    quickAnswerButtons(shownQuickAnswers, onQuickAnswer)
+                }
+            } else {
+                content
             }
-            .onChange(of: spokenState) { _, _ in
-                AccessibilityNotification.Announcement("\(row.mark.spoken). \(row.line.withoutMarks)").post()
+        }
+        .frame(minHeight: 44)
+        .task(id: key) {
+            armed = nil
+            try? await Task.sleep(for: ApprovalGuard.delay)
+            if !Task.isCancelled { armed = key }
+        }
+        .onChange(of: spokenState) { _, _ in
+            AccessibilityNotification.Announcement("\(row.mark.spoken). \(row.line.withoutMarks)").post()
+        }
+    }
+
+    @ViewBuilder
+    private func quickAnswerButtons(_ options: [String], _ onAnswer: @escaping (String) -> Void) -> some View {
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(options, id: \.self) { option in
+                    quickAnswerButton(option, onAnswer)
+                }
             }
+        } else {
+            Flow(spacing: 8, lineSpacing: 8) {
+                ForEach(options, id: \.self) { option in
+                    quickAnswerButton(option, onAnswer)
+                }
+            }
+        }
+    }
+
+    private func quickAnswerButton(_ option: String, _ onAnswer: @escaping (String) -> Void) -> some View {
+        Button(option) {
+            guard armed == key else { return }
+            onAnswer(option)
+        }
+        .mainButton(isFilled: false, size: .small)
+        .disabled(!isInReach || running != nil)
     }
 
     @ViewBuilder

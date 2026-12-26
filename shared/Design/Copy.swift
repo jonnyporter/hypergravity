@@ -348,6 +348,22 @@ enum Copy {
         static func someFailed(_ failed: Int, of count: Int) -> String { "\(failed) of \(count) checks failed" }
         // words: draft
         static func blocked(_ count: Int) -> String { "\(CountWords.number(count, "check", "checks")) blocked" }
+        // words: draft
+        static let guardBlockedLabel = "Blocked"
+        // words: draft
+        static let guardWarningLabel = "Warning"
+        // words: draft
+        static let guardWarnings = "Test warnings"
+        // words: draft
+        static let guardBefore = "Before"
+        // words: draft
+        static let guardAfter = "After"
+        // words: draft
+        static func guardBeforeLine(_ line: Int) -> String { "Before, line \(CountWords.number(line))" }
+        // words: draft
+        static func guardAfterLine(_ line: Int) -> String { "After, line \(CountWords.number(line))" }
+        // words: draft
+        static func showMoreFindings(_ count: Int) -> String { "Show \(CountWords.number(count)) more" }
 
         /// Where: one or two sentences below the title. Longest each: 220.
         /// When: nothing was found. Says what checks are and that the project's files name none.
@@ -730,6 +746,22 @@ enum Copy {
         static let fine = "Fine"
         // words: draft
         static let unmark = "Clear fine"
+        // words: draft
+        static let leftOutPart = "Left out"
+        // words: draft
+        static let commentPlaceholder = "Write a comment for the next message"
+        // words: draft
+        static func commentOnLine(_ line: Int) -> String { "Comment on line \(CountWords.number(line))" }
+        // words: draft
+        static let commentSave = "Save"
+        // words: draft
+        static let commentCancel = "Cancel"
+        // words: draft
+        static let commentRemove = "Remove"
+        // words: draft
+        static let commentSaving = "Saving"
+        // words: draft
+        static let commentEditHint = "Edits or removes comment"
     }
 
     // MARK: - Commit and pull request

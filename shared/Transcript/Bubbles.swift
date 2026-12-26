@@ -39,6 +39,18 @@ struct OwnMessage: View {
     }
 }
 
+/// Display details for an `AskedMessage` separator row in the transcript.
+struct AskedSeparator: Equatable, Sendable {
+    let line: String
+    let isAutoFixRound: Bool
+
+    init(_ asked: Asked) {
+        line = asked.line
+        isAutoFixRound = asked.auto && asked.step == "fix_checks"
+            && (asked.round ?? 0) > 0 && (asked.ofRounds ?? 0) > 0
+    }
+}
+
 /// What was sent to the agent: your own words as a bubble, or what a button wrote as one line.
 struct SentMessage: View {
     let message: ChatMessage
@@ -48,11 +60,12 @@ struct SentMessage: View {
     var body: some View {
         let byHand = message.byHand.filter { !$0.isEmpty }
         if let asked = message.wasAsked {
+            let separator = AskedSeparator(asked)
             VStack(alignment: .center, spacing: 6) {
                 if !byHand.isEmpty {
                     ByHandLine(paths: byHand, alignment: .center)
                 }
-                AskedMessage(line: asked.line, text: message.content)
+                AskedMessage(line: separator.line, text: message.content, isAutoFixRound: separator.isAutoFixRound)
             }
         } else {
             VStack(alignment: .trailing, spacing: 6) {
@@ -70,24 +83,34 @@ struct SentMessage: View {
 struct AskedMessage: View {
     let line: String
     let text: String
+    var isAutoFixRound = false
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var isOpen = false
 
     var body: some View {
+        let hasText = !text.isEmpty
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
                 Rule()
-                Button { isOpen.toggle() } label: {
-                    HStack(spacing: 8) {
-                        Text(line).multilineTextAlignment(.center).lineLimit(2)
-                        Chevron(direction: isOpen ? .up : .down, width: 7, lineWidth: 1.5)
+                if hasText {
+                    Button { isOpen.toggle() } label: {
+                        HStack(spacing: 8) {
+                            separatorText
+                            Chevron(direction: isOpen ? .up : .down, width: 7, lineWidth: 1.5)
+                        }
                     }
+                    .buttonStyle(.quiet(HG.muted, .label))
+                    .layoutPriority(1)
+                    .accessibilityHint(isOpen ? Copy.Asked.closes : Copy.Asked.opens)
+                } else {
+                    separatorText
+                        .type(.label)
+                        .foregroundStyle(HG.muted)
+                        .layoutPriority(1)
                 }
-                .buttonStyle(.quiet(HG.muted, .label))
-                .layoutPriority(1)
-                .accessibilityHint(isOpen ? Copy.Asked.closes : Copy.Asked.opens)
                 Rule()
             }
-            if isOpen {
+            if isOpen, hasText {
                 SaidText(text: text)
                     .textSelection(.enabled)
                     .padding(14)
@@ -95,7 +118,15 @@ struct AskedMessage: View {
                     .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(HG.rule, lineWidth: 1) }
             }
         }
+        .padding(.vertical, isAutoFixRound ? 4 : 0)
         .frame(maxWidth: .infinity)
+    }
+
+    private var separatorText: some View {
+        Text(line)
+            .multilineTextAlignment(.center)
+            .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 

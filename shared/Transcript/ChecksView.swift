@@ -1,5 +1,46 @@
 import SwiftUI
 
+/// Ordering and inline display cap for test-guard findings in `ChecksView`.
+struct ChecksGuardSection: Equatable, Sendable {
+    static let inlineLimit = 20
+
+    let clearFindings: [GuardFinding]
+    let warningFindings: [GuardFinding]
+    let ordered: [GuardFinding]
+    let visible: [GuardFinding]
+    let hiddenCount: Int
+
+    var isEmpty: Bool { ordered.isEmpty }
+    var hasClear: Bool { !clearFindings.isEmpty }
+
+    init(findings: [GuardFinding], showsAll: Bool = false, limit: Int = Self.inlineLimit) {
+        clearFindings = findings.filter(\.clear)
+        warningFindings = findings.filter { !$0.clear }
+        ordered = clearFindings + warningFindings
+        let cap = max(0, limit)
+        if showsAll || ordered.count <= cap {
+            visible = ordered
+            hiddenCount = 0
+        } else {
+            visible = Array(ordered.prefix(cap))
+            hiddenCount = ordered.count - cap
+        }
+    }
+}
+
+/// Allowed values for the project automatic fix rounds picker.
+enum CheckRoundsOptions {
+    static let all = [0, 1, 2, 3]
+
+    static func clamp(_ value: Int) -> Int {
+        min(max(value, all.first ?? 0), all.last ?? 3)
+    }
+
+    static func label(_ value: Int) -> String {
+        CountWords.number(value)
+    }
+}
+
 /// The checks of a session: which ones there are, what they print while they run, and what came
 /// out, the first failure on top.
 struct ChecksView: View {
@@ -16,8 +57,10 @@ struct ChecksView: View {
     var running: Work.Action?
     let onStep: (Work.Step) -> Void
 
+    @Environment(\.isMacInReach) private var isMacInReach
     /// The check whose output is open.
     @State private var open: String?
+    @State private var showsAllFindings = false
 
     var body: some View {
         let words = ChecksWords(checks.list, work: work?.checks, project: project)
@@ -32,7 +75,11 @@ struct ChecksView: View {
                     )
                     choices
                 } else {
-                    WorkHead(title: words.title, note: words.note, since: words.stage == .running ? since : nil)
+                    if words.isBlocked {
+                        blockedHead(title: words.title, note: words.note)
+                    } else {
+                        WorkHead(title: words.title, note: words.note, since: words.stage == .running ? since : nil)
+                    }
                     if words.stage == .nothing {
                         ownCommand(isAlone: true).padding(.top, 20)
                     } else if words.stage.isUnderWay {
@@ -58,8 +105,31 @@ struct ChecksView: View {
 
     // MARK: - What came out
 
+    /// Matches `WorkHead` layout while colouring a blocked guard title in `HG.bad`.
+    private func blockedHead(title: String, note: String?) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text.marked(title, code: Sized.mono)
+                .type(Sized.title)
+                .foregroundStyle(HG.bad)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            if let note, !note.isEmpty {
+                Text.marked(note, code: Sized.mono)
+                    .type(Sized.row)
+                    .foregroundStyle(HG.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, Sized.side)
+        .padding(.top, Sized.top)
+    }
+
     @ViewBuilder
     private func results(_ words: ChecksWords) -> some View {
+        if words.stage != .old, let findings = checks.list?.guardFindings, !findings.isEmpty {
+            guardSection(findings, isBlocked: words.isBlocked)
+        }
         if let failure = words.firstFailure {
             VStack(alignment: .leading, spacing: 6) {
                 Text((checks.list?.chosen.count ?? 0) > 1 ? Copy.Checks.firstFailure(in: failure.check) : Copy.Checks.firstFailure)
@@ -143,8 +213,113 @@ struct ChecksView: View {
         }
         .switchLook()
         .padding(.vertical, 8)
+        roundsRow(list)
         Button(Copy.Checks.chooseOthers(list.checks.count - list.chosen.count)) { checks.startChoosing() }
             .plainButton()
+    }
+
+    private func roundsRow(_ list: CheckList) -> some View {
+        let selection = Binding(
+            get: { CheckRoundsOptions.clamp(list.rounds) },
+            set: { newValue in
+                guard isMacInReach, newValue != list.rounds else { return }
+                Task { await checks.setRounds(newValue, project: path) }
+            }
+        )
+        return VStack(alignment: .leading, spacing: 8) {
+            RowText(title: Copy.Review.rounds, note: Copy.Review.roundsNote)
+            SegmentRow(
+                label: Copy.Review.rounds,
+                options: CheckRoundsOptions.all,
+                selection: selection,
+                isMono: true,
+                title: CheckRoundsOptions.label
+            )
+            .disabled(!isMacInReach)
+        }
+        .padding(.vertical, 8)
+        .overlay(alignment: .top) { Rule() }
+    }
+
+    @ViewBuilder
+    private func guardSection(_ findings: [GuardFinding], isBlocked: Bool) -> some View {
+        let section = ChecksGuardSection(findings: findings, showsAll: showsAllFindings)
+        VStack(alignment: .leading, spacing: 12) {
+            if !isBlocked {
+                Text(Copy.Checks.guardWarnings)
+                    .type(Sized.note)
+                    .foregroundStyle(HG.muted)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            ForEach(Array(section.visible.enumerated()), id: \.offset) { index, finding in
+                guardFindingRow(finding, hasRule: index > 0 || !isBlocked)
+            }
+            if section.hiddenCount > 0 {
+                Button(Copy.Checks.showMoreFindings(section.hiddenCount)) { showsAllFindings = true }
+                    .plainButton()
+            }
+        }
+        .padding(.horizontal, Sized.side)
+        .padding(.top, 20)
+    }
+
+    private func guardFindingRow(_ finding: GuardFinding, hasRule: Bool) -> some View {
+        let label = finding.clear ? Copy.Checks.guardBlockedLabel : Copy.Checks.guardWarningLabel
+        let color = finding.clear ? HG.bad : HG.muted
+        let pathText = finding.line.map { "\(finding.path):\($0)" } ?? finding.path
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                StatusMark(kind: finding.clear ? .failed : .unfinished, size: 12)
+                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(label).type(Sized.note).foregroundStyle(color)
+                    FileLink(spot: FileSpot(path: finding.path, line: finding.line)) {
+                        Text(verbatim: pathText)
+                            .type(Sized.mono)
+                            .foregroundStyle(HG.ink)
+                            .lineLimit(1)
+                            .truncationMode(.head)
+                    }
+                    if !finding.name.isEmpty {
+                        Text(verbatim: finding.name)
+                            .type(Sized.mono)
+                            .foregroundStyle(HG.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if !finding.fact.isEmpty {
+                Text(verbatim: finding.fact)
+                    .type(Sized.note)
+                    .foregroundStyle(HG.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, WorkLine.indent)
+            }
+            if !finding.before.isEmpty {
+                findingCode(
+                    label: finding.beforeLine.map(Copy.Checks.guardBeforeLine) ?? Copy.Checks.guardBefore,
+                    text: finding.before
+                )
+                .padding(.leading, WorkLine.indent)
+            }
+            if !finding.after.isEmpty {
+                findingCode(
+                    label: finding.afterLine.map(Copy.Checks.guardAfterLine) ?? Copy.Checks.guardAfter,
+                    text: finding.after
+                )
+                .padding(.leading, WorkLine.indent)
+            }
+        }
+        .padding(.top, hasRule ? 12 : 0)
+        .overlay(alignment: .top) { if hasRule { Rule() } }
+    }
+
+    private func findingCode(label: String, text: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label).type(Sized.note).foregroundStyle(HG.muted)
+            CodeLines(text: text)
+        }
     }
 
     // MARK: - While they run
