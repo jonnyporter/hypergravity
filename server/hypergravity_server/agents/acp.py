@@ -16,7 +16,7 @@ from ..models import PlanStep, SessionSummary
 from ..outcomes import record_ending
 from ..tools import _make_unified_diff
 from ..words import clean_error, program_failed
-from ..work_details import limit_of
+from ..work_details import Guard, limit_of
 from .bridge import (
     CALL_TOOL_NAME,
     DESCRIBE_TOOL_NAME,
@@ -28,7 +28,14 @@ from .bridge import (
     PermissionBridge,
 )
 from .process import AgentProblem, AgentProcess, RpcError, RpcPeer, SessionGone
-from .turn import AgentTurn, Ending, short_path
+from .turn import (
+    AgentTurn,
+    Ending,
+    check_pre_write_bytes,
+    check_pre_write_sequence,
+    resolve_guard_path,
+    short_path,
+)
 
 NEEDS_SIGN_IN = -32000
 logger = logging.getLogger(__name__)
@@ -580,6 +587,56 @@ class AcpAgent:
     def _short(self, path: str) -> str:
         return short_path(path, self._turn.folder)
 
+    async def _check_pre_write(self, step: dict[str, Any]) -> tuple[Guard, str] | None:
+        settings = self._turn.guard_settings()
+        saved = self._turn.is_guard_saved()
+        changes = [
+            item for item in step.get("content") or [] if isinstance(item, dict) and item.get("type") == "diff"
+        ]
+        grouped: dict[str, tuple[str, list[tuple[Any, ...]]]] = {}
+        for change in changes:
+            raw_path = str(change.get("path") or "")
+            resolved = resolve_guard_path(self._turn.folder, raw_path)
+            if resolved is None:
+                continue
+            _, rel = resolved
+            old_text = change.get("oldText")
+            new_text = str(change.get("newText") or "")
+            op: tuple[Any, ...] = (
+                ("bytes", new_text.encode("utf-8"))
+                if old_text is None
+                else ("edit", str(old_text), new_text, False)
+            )
+            grouped.setdefault(rel, (raw_path, []))[1].append(op)
+        for raw_path, ops in grouped.values():
+            hit = await asyncio.to_thread(
+                check_pre_write_sequence,
+                self._turn.folder,
+                raw_path,
+                ops,
+                settings=settings,
+                saved=saved,
+            )
+            if hit is not None:
+                guard, message = hit
+                return guard, self._turn.scrub_text(message)
+        if not changes and step.get("kind") == "delete":
+            for place in step.get("locations") or []:
+                if not isinstance(place, dict) or not place.get("path"):
+                    continue
+                hit = await asyncio.to_thread(
+                    check_pre_write_bytes,
+                    self._turn.folder,
+                    str(place["path"]),
+                    b"",
+                    settings=settings,
+                    saved=saved,
+                )
+                if hit is not None:
+                    guard, message = hit
+                    return guard, self._turn.scrub_text(message)
+        return None
+
     async def _answer(self, method: str, params: dict[str, Any]) -> Any:
         if method != "session/request_permission":
             raise RpcError(-32601, "Not supported")
@@ -601,6 +658,38 @@ class AcpAgent:
                     raise
                 return {"outcome": {"outcome": "cancelled"}}
         else:
+            step_data = self._steps[id]
+            has_diff = any(
+                isinstance(c, dict) and c.get("type") == "diff"
+                for c in step_data.get("content") or []
+            )
+            is_change = (
+                name in ("edit_file", "write_file")
+                or step_data.get("kind") in ("edit", "delete", "move")
+                or has_diff
+            )
+            session = await self._turn.session_now()
+            if session.agent_mode in ("ask", "plan") or (
+                is_change and session.sandbox_policy == "read_only"
+            ):
+                reason = (
+                    "Blocked: this session may only look."
+                    if session.agent_mode in ("ask", "plan")
+                    else "Blocked: this session may not change files."
+                )
+                await self._turn.refuse_step(id, reason)
+                for option in params.get("options") or []:
+                    if option.get("kind") in ("reject_once", "reject_always"):
+                        return {"outcome": {"outcome": "selected", "optionId": option["optionId"]}}
+                return {"outcome": {"outcome": "cancelled"}}
+            if hit := await self._check_pre_write(step_data):
+                guard, message = hit
+                await self._turn.refuse_step(id, message)
+                await self._turn.trip_guard(guard)
+                for option in params.get("options") or []:
+                    if option.get("kind") in ("reject_once", "reject_always"):
+                        return {"outcome": {"outcome": "selected", "optionId": option["optionId"]}}
+                return {"outcome": {"outcome": "cancelled"}}
             given = self._in_our_words(self._steps[id])[1]
             command = str(given.get("command") or "") if name == "run_command" else None
             try:

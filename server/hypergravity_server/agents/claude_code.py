@@ -20,7 +20,7 @@ from ..models import PlanStep, RunOutcome, SessionSummary
 from ..outcomes import record_ending
 from ..tools import _make_unified_diff
 from ..words import clean_error, clean_said, program_failed, sign_in_first
-from ..work_details import limit_of, moment
+from ..work_details import Guard, limit_of, moment
 from .bridge import (
     CALL_TOOL_NAME,
     DESCRIBE_TOOL_NAME,
@@ -33,7 +33,14 @@ from .bridge import (
     PermissionBridge,
 )
 from .process import AgentProblem, AgentProcess, SessionGone
-from .turn import AgentTurn, Ending, read_text, short_path
+from .turn import (
+    AgentTurn,
+    Ending,
+    check_pre_write_bytes,
+    check_pre_write_edit,
+    read_text,
+    short_path,
+)
 
 _PLAN_STATUS = {"pending": "pending", "in_progress": "in_progress", "completed": "done"}
 _HIDDEN = {"ToolSearch", "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet",
@@ -632,6 +639,39 @@ class ClaudeCode:
             old, new = before, after
         return _make_unified_diff(old, new, f"a/{label}", f"b/{label}")
 
+    async def _check_pre_write(self, name: str, given: dict[str, Any]) -> tuple[Guard, str] | None:
+        settings = self._turn.guard_settings()
+        saved = self._turn.is_guard_saved()
+        file_path = str(given.get("file_path") or "")
+        if not file_path:
+            return None
+        if name == "Write":
+            content = str(given.get("content") or "").encode("utf-8")
+            hit = await asyncio.to_thread(
+                check_pre_write_bytes, self._turn.folder, file_path, content, settings=settings, saved=saved
+            )
+        elif name == "Edit":
+            edits = [(str(given.get("old_string") or ""), str(given.get("new_string") or ""), bool(given.get("replace_all")))]
+            hit = await asyncio.to_thread(
+                check_pre_write_edit, self._turn.folder, file_path, edits, settings=settings, saved=saved
+            )
+        elif name == "MultiEdit":
+            raw_edits = given.get("edits") if isinstance(given.get("edits"), list) else []
+            edits = [
+                (str(item.get("old_string") or ""), str(item.get("new_string") or ""), bool(item.get("replace_all")))
+                for item in raw_edits
+                if isinstance(item, dict)
+            ]
+            hit = await asyncio.to_thread(
+                check_pre_write_edit, self._turn.folder, file_path, edits, settings=settings, saved=saved
+            )
+        else:
+            return None
+        if hit is None:
+            return None
+        guard, message = hit
+        return guard, self._turn.scrub_text(message)
+
     async def _decide(self, name: str, given: dict[str, Any], id: str) -> dict[str, Any]:
         def no(why: str) -> dict[str, Any]:
             return {"behavior": "deny", "message": why}
@@ -694,6 +734,23 @@ class ClaudeCode:
             and id not in self._provisional
         ):
             return no("The person said no to this step. Ask what they want instead, or go on without it.")
+        if name in ("Write", "Edit", "MultiEdit"):
+            session = await self._turn.session_now()
+            if session.agent_mode in ("ask", "plan") or session.sandbox_policy == "read_only":
+                await self._note_step(id, name, given, parent_call_id=parent_id)
+                reason = (
+                    "Blocked: this session may only look."
+                    if session.agent_mode in ("ask", "plan")
+                    else "Blocked: this session may not change files."
+                )
+                await self._turn.refuse_step(id, reason)
+                return no(_LOOK_ONLY if session.agent_mode in ("ask", "plan") else reason)
+            if hit := await self._check_pre_write(name, given):
+                guard, message = hit
+                await self._note_step(id, name, given, parent_call_id=parent_id)
+                await self._turn.refuse_step(id, message)
+                await self._turn.trip_guard(guard)
+                return no(message)
         await self._note_step(id, name, given, parent_call_id=parent_id)
         command = str(given.get("command") or "") if name == "Bash" else None
         if await self._turn.may(id, command=command, why=str(given.get("description") or "")):

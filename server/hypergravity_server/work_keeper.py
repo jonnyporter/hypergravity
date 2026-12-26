@@ -57,7 +57,7 @@ from .work import (
 from .work_checkpoints import WorkCheckpoints
 from .work_checks import WorkChecker
 from .work_clashes import WorkClashes
-from .work_details import Limit, fits_banner, is_at_stake, limit_of, line_of, question_of, stake_of
+from .work_details import Guard, Limit, fits_banner, is_at_stake, limit_of, line_of, question_of, stake_of
 from .work_landing import WorkLander
 from .work_projects import WorkProjects
 from .work_requests import WorkRequests
@@ -947,6 +947,38 @@ class WorkKeeper:
         await self.save(session_id)
         self.tell(session_id)
 
+    async def record_guard(self, session_id: str, guard: Guard) -> Guard | None:
+        """Persist a stop-guard record on the session and notify listeners."""
+        if session_id in self._paused:
+            return None
+        record = self._records.get(session_id)
+        if record is None:
+            session = await self._db.get_session(session_id)
+            if session is None or session_id in self._paused:
+                return None
+            await self.created(session)
+            record = self._records.get(session_id)
+            if record is None or session_id in self._paused:
+                return None
+        saved = bool(guard.saved and record.can_go_back)
+        stored = guard.model_copy(update={"saved": saved})
+        record.guard = stored
+        record.seen = False
+        await self.save(session_id)
+        self.tell(session_id)
+        return stored
+
+    async def clear_guard(self, session_id: str) -> None:
+        """Clear any active stop-guard record on the session."""
+        if session_id in self._paused:
+            return
+        record = self._records.get(session_id)
+        if record is None or record.guard is None:
+            return
+        record.guard = None
+        await self.save(session_id)
+        self.tell(session_id)
+
     def waiting_for_limits(self) -> list[tuple[str, str]]:
         """The sessions that go on by themselves, with the time."""
         found = []
@@ -1150,7 +1182,7 @@ class WorkKeeper:
                 live.run.clear()
                 self.checker.drop(session.id)
                 # Whoever writes has read what was there.
-                record.seen, record.run_files, record.limit, record.not_landed = True, 0, None, None
+                record.seen, record.run_files, record.limit, record.guard, record.not_landed = True, 0, None, None, None
                 record.landing_pending = False
                 if effective_asked is None:
                     record.fix_round = 0

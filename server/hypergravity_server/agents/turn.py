@@ -12,12 +12,15 @@ import ipaddress
 import json
 import logging
 import os
+import re
 import sqlite3
+import subprocess
 import time
 import uuid
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -25,6 +28,7 @@ from .. import tools_web, words
 from ..db import utc_now
 from ..files import env
 from ..git_run import GitProblem
+from ..guards import GuardSettings, check_file_emptied, emptied_message
 from ..hyg.words import plain, web_place
 from ..mcp_client import McpError, sanitize_error
 from ..mcp_secrets import SecretStoreError
@@ -38,9 +42,10 @@ from ..models import (
     UserQuestion,
 )
 from ..skills import SkillSecurityError, SkillSummary, discover_skills, use_skill
-from ..tools import MAX_OUTPUT_CHARS, is_rule_protected_path, starts_programs, truncate_output
+from ..tools import MAX_OUTPUT_CHARS, is_rule_protected_path, SKIP_DIRS, find_git_binary, starts_programs, truncate_output
 from ..work_agreed import AgreedMissing, WorkAgreed
 from ..work import clean_taint_source
+from ..work_details import Guard
 from .bridge import redact_secrets
 
 if TYPE_CHECKING:
@@ -49,9 +54,739 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 _OPEN = ("running", "pending_approval", "waiting_answer")
 _CHANGES = ("edit_file", "write_file")
+_ONLY_LOOKS = frozenset({
+    "ask_for_key", "ask_user", "describe_tool", "find_files", "git_diff", "git_status", "list_dir",
+    "read_file", "search_files", "update_focus", "update_plan", "use_skill", "web_fetch", "web_search",
+})
 _SAVE_EVERY_SECONDS = 2.0
 _PROXY_APPROVAL_TTL_SECONDS = 60.0
 _AGREED_BY_KEEPER: weakref.WeakKeyDictionary[Any, WorkAgreed] = weakref.WeakKeyDictionary()
+_MAX_GUARD_FILE_BYTES = 4 * 1024 * 1024
+_MAX_BASELINE_FILES = 20_000
+_MAX_BASELINE_LINE_BYTES = 16 * 1024 * 1024
+_MAX_FINGERPRINT_BYTES = 2_000_000
+_BASELINE_SKIP_DIRS = SKIP_DIRS | {
+    ".cache", ".dart_tool", ".gradle", ".next", ".nox", ".nuxt", ".parcel-cache",
+    ".ruff_cache", ".svelte-kit", ".swiftpm", ".tox", ".turbo", "Pods",
+}
+_HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+
+
+@dataclass(frozen=True)
+class FileEntry:
+    """Size, modification time, and line count captured for post-step emptying checks."""
+
+    size: int
+    mtime_ns: int
+    lines: int
+
+
+def _utc_now() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def check_emptied_stats(
+    path: str,
+    old_bytes: int,
+    old_lines: int,
+    new_data: bytes,
+    *,
+    settings: GuardSettings | None = None,
+    saved: bool = True,
+    before: bool = False,
+) -> Guard | None:
+    """Match `guards.check_file_emptied` using pre-step size and line count."""
+    cfg = settings or GuardSettings()
+    was_large_lines = old_lines >= cfg.emptied_min_lines
+    was_large_bytes = old_bytes >= cfg.emptied_min_bytes
+    if not (was_large_lines or was_large_bytes):
+        return None
+    new_bytes = len(new_data)
+    new_lines = len(new_data.splitlines())
+
+    def tripped() -> Guard:
+        return Guard(
+            kind="file_emptied",
+            count=old_lines,
+            at=_utc_now(),
+            file=path,
+            saved=saved,
+            before=before,
+        )
+
+    if not new_data.strip():
+        return tripped()
+    if old_bytes > 0 and new_bytes <= max(16, int(old_bytes * 0.05)):
+        return tripped()
+    if (
+        was_large_lines
+        and new_lines <= max(1, int(old_lines * 0.05))
+        and new_bytes <= int(old_bytes * 0.10)
+    ):
+        return tripped()
+    return None
+
+
+def resolve_guard_path(folder: str, raw_path: str) -> tuple[Path, str] | None:
+    if not folder or not raw_path:
+        return None
+    try:
+        root = Path(os.path.realpath(folder))
+        candidate = Path(raw_path).expanduser()
+        joined = candidate if candidate.is_absolute() else root / candidate
+        if joined.is_symlink():
+            return None
+        resolved = Path(os.path.realpath(joined))
+        if not resolved.is_relative_to(root):
+            return None
+        rel = resolved.relative_to(root).as_posix()
+        return resolved, rel
+    except (OSError, ValueError):
+        return None
+
+
+def _count_lines_bounded(path: Path, size: int) -> int:
+    if size > 1024 * 1024:
+        return 0
+    try:
+        return len(path.read_bytes().splitlines())
+    except OSError:
+        return 0
+
+
+def _apply_text_edit(
+    updated: str, old_text: str, new_text: str, replace_all: bool = False
+) -> tuple[str, bool] | None:
+    if not old_text:
+        return updated, False
+    if old_text in updated:
+        return updated.replace(old_text, new_text, -1 if replace_all else 1), True
+    if old_text.rstrip("\r\n") == updated.rstrip("\r\n"):
+        return new_text, True
+    return None
+
+
+def extract_added_diff_text(diff: str) -> str:
+    """Extract added file content from a unified `add` diff, or return raw text unchanged."""
+    lines = diff.splitlines(keepends=True)
+    if not lines:
+        return diff
+    has_hunk = any(_HUNK_RE.match(line) for line in lines)
+    has_pair_header = len(lines) >= 2 and lines[0].startswith("--- ") and lines[1].startswith("+++ ")
+    starts_like_diff = lines[0].startswith(("diff --git ", "--- ", "@@ ", "new file "))
+    if not (starts_like_diff and (has_hunk or has_pair_header)):
+        return diff
+    added: list[str] = []
+    in_hunk = not has_hunk
+    for line in lines:
+        if line.startswith(("diff ", "index ", "new file", "deleted file", "--- ", "+++ ")):
+            continue
+        if _HUNK_RE.match(line):
+            in_hunk = True
+            continue
+        if not in_hunk:
+            continue
+        if line.startswith("\\"):
+            if added:
+                added[-1] = added[-1].rstrip("\r\n")
+        elif line.startswith("+"):
+            added.append(line[1:])
+        elif line in ("\n", "\r\n"):
+            added.append(line)
+    return "".join(added)
+
+
+def _estimate_large_file_size(old_size: int, ops: Sequence[tuple[Any, ...]]) -> int | None:
+    """Estimate resulting byte size for edit/diff ops without loading >4 MB files into memory."""
+    current_size = old_size
+    applied = False
+    for op in ops:
+        kind = op[0]
+        if kind == "bytes":
+            current_size = len(bytes(op[1]))
+            applied = True
+        elif kind == "edit":
+            old_text = str(op[1])
+            new_text = str(op[2])
+            if not old_text:
+                continue
+            old_len = len(old_text.encode("utf-8"))
+            new_len = len(new_text.encode("utf-8"))
+            current_size = max(0, current_size - old_len + new_len)
+            applied = True
+        elif kind == "diff":
+            diff_lines = str(op[1]).splitlines(keepends=True)
+            has_hunk = any(_HUNK_RE.match(line) for line in diff_lines)
+            in_hunk = not has_hunk
+            old_left = 0
+            new_left = 0
+            removed_bytes = 0
+            added_bytes = 0
+            saw_change = False
+            for line in diff_lines:
+                if header := _HUNK_RE.match(line):
+                    old_left = int(header.group(2)) if header.group(2) is not None else 1
+                    new_left = int(header.group(4)) if header.group(4) is not None else 1
+                    in_hunk = True
+                    continue
+                if not in_hunk or (
+                    (not has_hunk or (old_left <= 0 and new_left <= 0))
+                    and line.startswith(("--- ", "+++ ", "diff ", "index ", "new file", "deleted file"))
+                ):
+                    continue
+                if line.startswith("\\"):
+                    continue
+                if line.startswith("-"):
+                    removed_bytes += len(line[1:].encode("utf-8"))
+                    old_left -= 1
+                    saw_change = True
+                elif line.startswith("+"):
+                    added_bytes += len(line[1:].encode("utf-8"))
+                    new_left -= 1
+                    saw_change = True
+                elif line.startswith(" ") or line in ("\n", "\r\n"):
+                    old_left -= 1
+                    new_left -= 1
+            if saw_change:
+                current_size = max(0, current_size - removed_bytes + added_bytes)
+                applied = True
+    return current_size if applied else None
+
+
+def check_pre_write_sequence(
+    folder: str,
+    raw_path: str,
+    ops: Sequence[tuple[Any, ...]],
+    *,
+    settings: GuardSettings | None = None,
+    saved: bool = True,
+) -> tuple[Guard, str] | None:
+    """Apply sequential byte, edit, or unified-diff operations in memory before approving."""
+    if not ops:
+        return None
+    cfg = settings or GuardSettings()
+    resolved_pair = resolve_guard_path(folder, raw_path)
+    if resolved_pair is None:
+        return None
+    path, rel = resolved_pair
+    try:
+        st = path.lstat()
+        if not path.is_file() or path.is_symlink():
+            return None
+        if st.st_size > _MAX_GUARD_FILE_BYTES:
+            last = ops[-1]
+            if last[0] == "bytes":
+                new_data = bytes(last[1])
+                guard = check_emptied_stats(
+                    rel, st.st_size, 0, new_data, settings=cfg, saved=saved, before=True
+                )
+                if guard is None:
+                    return None
+                return guard, words.guard_blocked_write_bytes(rel, st.st_size, len(new_data))
+            estimated_size = _estimate_large_file_size(st.st_size, ops)
+            if estimated_size is None or st.st_size < cfg.emptied_min_bytes:
+                return None
+            if st.st_size > 0 and estimated_size <= max(16, int(st.st_size * 0.05)):
+                guard = Guard(
+                    kind="file_emptied",
+                    count=0,
+                    at=_utc_now(),
+                    file=rel,
+                    saved=saved,
+                    before=True,
+                )
+                return guard, words.guard_blocked_write_bytes(rel, st.st_size, estimated_size)
+            return None
+        old_data = path.read_bytes()
+    except OSError:
+        return None
+
+    current_data = old_data
+    applied = False
+    for op in ops:
+        kind = op[0]
+        if kind == "bytes":
+            current_data = bytes(op[1])
+            applied = True
+        elif kind == "edit":
+            try:
+                current_text = current_data.decode("utf-8")
+            except UnicodeDecodeError:
+                return None
+            result = _apply_text_edit(current_text, str(op[1]), str(op[2]), bool(op[3]))
+            if result is None:
+                return None
+            current_text, changed = result
+            if changed:
+                current_data = current_text.encode("utf-8")
+                applied = True
+        elif kind == "diff":
+            try:
+                current_text = current_data.decode("utf-8")
+            except UnicodeDecodeError:
+                return None
+            updated = _apply_unified_diff(current_text, str(op[1]))
+            if updated is None:
+                return None
+            current_data = updated.encode("utf-8")
+            applied = True
+    if not applied:
+        return None
+    guard = check_file_emptied(rel, old_data, current_data, settings=cfg, saved=saved, before=True)
+    if guard is None:
+        return None
+    return guard, emptied_message(rel, old_data, current_data, settings=cfg)
+
+
+def check_pre_write_bytes(
+    folder: str,
+    raw_path: str,
+    new_data: bytes,
+    *,
+    settings: GuardSettings | None = None,
+    saved: bool = True,
+) -> tuple[Guard, str] | None:
+    """Check an existing workspace file against proposed `new_data` without modifying it."""
+    return check_pre_write_sequence(
+        folder, raw_path, [("bytes", new_data)], settings=settings, saved=saved
+    )
+
+
+def check_pre_write_edit(
+    folder: str,
+    raw_path: str,
+    edits: Sequence[tuple[str, str, bool]],
+    *,
+    settings: GuardSettings | None = None,
+    saved: bool = True,
+) -> tuple[Guard, str] | None:
+    """Simulate text replacements against an existing workspace file before approving."""
+    return check_pre_write_sequence(
+        folder,
+        raw_path,
+        [("edit", old_text, new_text, replace_all) for old_text, new_text, replace_all in edits],
+        settings=settings,
+        saved=saved,
+    )
+
+
+def _match_diff_slice(old_lines: list[str], pattern: list[str]) -> int | None:
+    if not pattern or len(pattern) > len(old_lines):
+        return None
+    wanted = [line.rstrip("\r\n") for line in pattern]
+    if len(pattern) == len(old_lines) and all(
+        a.rstrip("\r\n") == b for a, b in zip(old_lines, wanted, strict=True)
+    ):
+        return 0
+    for start in range(len(old_lines) - len(pattern) + 1):
+        if all(
+            old_lines[start + offset].rstrip("\r\n") == target
+            for offset, target in enumerate(wanted)
+        ):
+            return start
+    return None
+
+
+def _apply_unified_diff(old_text: str, diff: str) -> str | None:
+    """Apply a unified diff in memory so pre-write guards can check resulting file size."""
+    if not diff.strip():
+        return None
+    old_lines = old_text.splitlines(keepends=True)
+    diff_lines = diff.splitlines(keepends=True)
+    first_hunk = next((i for i, line in enumerate(diff_lines) if line.startswith("@@")), None)
+    if first_hunk is None:
+        removed: list[str] = []
+        added: list[str] = []
+        saw_change = False
+        for line in diff_lines:
+            if line.startswith(("--- ", "+++ ", "diff ", "index ", "new file", "deleted file")):
+                continue
+            if line.startswith("\\"):
+                if added:
+                    added[-1] = added[-1].rstrip("\r\n")
+                continue
+            if line.startswith("-"):
+                removed.append(line[1:])
+                saw_change = True
+            elif line.startswith("+"):
+                added.append(line[1:])
+                saw_change = True
+            elif line.startswith(" "):
+                removed.append(line[1:])
+                added.append(line[1:])
+            elif line in ("\n", "\r\n"):
+                removed.append(line)
+                added.append(line)
+            elif not line.strip():
+                continue
+            else:
+                return None
+        if not saw_change:
+            return None
+        at = _match_diff_slice(old_lines, removed)
+        if at is None:
+            return None
+        return "".join([*old_lines[:at], *added, *old_lines[at + len(removed) :]])
+
+    out: list[str] = []
+    src = 0
+    idx = first_hunk
+    while idx < len(diff_lines):
+        header = _HUNK_RE.match(diff_lines[idx])
+        if header is None:
+            return None
+        old_start = int(header.group(1))
+        old_count = int(header.group(2)) if header.group(2) is not None else 1
+        new_count = int(header.group(4)) if header.group(4) is not None else 1
+        old_left = old_count
+        new_left = new_count
+        target = 0 if (old_count == 0 and old_start == 0) else max(0, old_start - 1)
+        if target < src or target > len(old_lines):
+            return None
+        out.extend(old_lines[src:target])
+        src = target
+        idx += 1
+        last_target = ""
+        while idx < len(diff_lines) and not diff_lines[idx].startswith("@@"):
+            line = diff_lines[idx]
+            if line.startswith("\\"):
+                if last_target == "out" and out:
+                    out[-1] = out[-1].rstrip("\r\n")
+            elif line.startswith(" "):
+                if src >= len(old_lines) or old_lines[src].rstrip("\r\n") != line[1:].rstrip("\r\n"):
+                    return None
+                out.append(old_lines[src])
+                src += 1
+                old_left -= 1
+                new_left -= 1
+                last_target = "out"
+            elif line in ("\n", "\r\n"):
+                if old_left <= 0 and new_left <= 0:
+                    look = idx
+                    while look < len(diff_lines) and diff_lines[look] in ("\n", "\r\n"):
+                        look += 1
+                    if look == len(diff_lines) or diff_lines[look].startswith(
+                        ("@@", "diff ", "--- ", "+++ ")
+                    ):
+                        idx = look
+                        continue
+                if src >= len(old_lines) or old_lines[src].rstrip("\r\n") != "":
+                    return None
+                out.append(old_lines[src])
+                src += 1
+                old_left -= 1
+                new_left -= 1
+                last_target = "out"
+            elif line.startswith("-"):
+                if src >= len(old_lines) or old_lines[src].rstrip("\r\n") != line[1:].rstrip("\r\n"):
+                    return None
+                src += 1
+                old_left -= 1
+                last_target = "old"
+            elif line.startswith("+"):
+                out.append(line[1:])
+                new_left -= 1
+                last_target = "out"
+            elif line.startswith(("diff ", "--- ", "+++ ")):
+                idx = len(diff_lines)
+                break
+            else:
+                return None
+            idx += 1
+    out.extend(old_lines[src:])
+    return "".join(out)
+
+
+def check_pre_write_diff(
+    folder: str,
+    raw_path: str,
+    diff: str,
+    *,
+    settings: GuardSettings | None = None,
+    saved: bool = True,
+) -> tuple[Guard, str] | None:
+    """Apply a unified diff in memory and report if it empties a large workspace file."""
+    return check_pre_write_sequence(
+        folder, raw_path, [("diff", diff)], settings=settings, saved=saved
+    )
+
+
+def scan_file_baseline(
+    folder: str, settings: GuardSettings | None = None
+) -> dict[str, FileEntry]:
+    """Capture sizes and line counts of large regular files for post-step emptying detection."""
+    cfg = settings or GuardSettings()
+    root = Path(os.path.realpath(folder)) if folder else None
+    if root is None or not root.is_dir():
+        return {}
+    min_size = min(cfg.emptied_min_bytes, cfg.emptied_min_lines)
+    baseline: dict[str, FileEntry] = {}
+    large_to_count: list[tuple[str, Path, int, int]] = []
+    seen_files = 0
+    small_spent = 0
+    stack = [root]
+    while stack and seen_files < _MAX_BASELINE_FILES:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as entries:
+                for entry in entries:
+                    if entry.name in _BASELINE_SKIP_DIRS:
+                        continue
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(Path(entry.path))
+                            continue
+                        if not entry.is_file(follow_symlinks=False):
+                            continue
+                        st = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    seen_files += 1
+                    if seen_files > _MAX_BASELINE_FILES:
+                        break
+                    if st.st_size < min_size:
+                        continue
+                    rel = Path(entry.path).relative_to(root).as_posix()
+                    # Count byte-small files first so large files cannot starve multi-line files.
+                    if st.st_size >= cfg.emptied_min_bytes:
+                        baseline[rel] = FileEntry(size=st.st_size, mtime_ns=st.st_mtime_ns, lines=0)
+                        if st.st_size <= 1024 * 1024:
+                            large_to_count.append((rel, Path(entry.path), st.st_size, st.st_mtime_ns))
+                    elif small_spent + st.st_size <= _MAX_BASELINE_LINE_BYTES:
+                        lines = _count_lines_bounded(Path(entry.path), st.st_size)
+                        small_spent += st.st_size
+                        if lines >= cfg.emptied_min_lines:
+                            baseline[rel] = FileEntry(size=st.st_size, mtime_ns=st.st_mtime_ns, lines=lines)
+        except OSError:
+            continue
+    read_budget = max(0, _MAX_BASELINE_LINE_BYTES - small_spent)
+    for rel, path, size, mtime_ns in large_to_count:
+        if read_budget < size:
+            continue
+        lines = _count_lines_bounded(path, size)
+        read_budget -= size
+        baseline[rel] = FileEntry(size=size, mtime_ns=mtime_ns, lines=lines)
+    return baseline
+
+
+def check_post_step_baseline(
+    folder: str,
+    baseline: dict[str, FileEntry],
+    *,
+    paths: Sequence[str] | None = None,
+    settings: GuardSettings | None = None,
+    saved: bool = True,
+) -> Guard | None:
+    """Compare files against `baseline` after a step and update entries that stayed valid."""
+    cfg = settings or GuardSettings()
+    root = Path(os.path.realpath(folder)) if folder else None
+    if root is None or not root.is_dir():
+        return None
+    if paths is not None:
+        targets: list[str] = []
+        for raw in paths:
+            resolved_pair = resolve_guard_path(str(root), raw)
+            if resolved_pair is not None:
+                targets.append(resolved_pair[1])
+        targets = list(dict.fromkeys(targets))
+    else:
+        targets = list(baseline)
+
+    for rel in targets:
+        entry = baseline.get(rel)
+        target = root / rel
+        if entry is None:
+            if paths is None:
+                continue
+            try:
+                if target.is_file() and not target.is_symlink():
+                    st = target.lstat()
+                    lines = _count_lines_bounded(target, st.st_size)
+                    if st.st_size >= cfg.emptied_min_bytes or lines >= cfg.emptied_min_lines:
+                        baseline[rel] = FileEntry(size=st.st_size, mtime_ns=st.st_mtime_ns, lines=lines)
+            except OSError:
+                continue
+            continue
+        try:
+            exists = target.exists()
+            is_link = target.is_symlink()
+            if not exists and not is_link:
+                tripped = check_emptied_stats(
+                    rel, entry.size, entry.lines, b"", settings=cfg, saved=saved, before=False
+                )
+                baseline.pop(rel, None)
+                if tripped is not None:
+                    return tripped
+                continue
+            if is_link or not target.is_file():
+                baseline.pop(rel, None)
+                continue
+            st = target.lstat()
+        except OSError:
+            continue
+        if st.st_size == entry.size and st.st_mtime_ns == entry.mtime_ns:
+            continue
+        if st.st_size <= _MAX_GUARD_FILE_BYTES:
+            try:
+                new_data = target.read_bytes()
+            except OSError:
+                continue
+            tripped = check_emptied_stats(
+                rel, entry.size, entry.lines, new_data, settings=cfg, saved=saved, before=False
+            )
+            if tripped is not None:
+                return tripped
+            new_lines = len(new_data.splitlines())
+            if st.st_size >= cfg.emptied_min_bytes or new_lines >= cfg.emptied_min_lines:
+                baseline[rel] = FileEntry(size=st.st_size, mtime_ns=st.st_mtime_ns, lines=new_lines)
+            else:
+                baseline.pop(rel, None)
+        else:
+            if (
+                entry.size > 0
+                and (entry.size >= cfg.emptied_min_bytes or entry.lines >= cfg.emptied_min_lines)
+                and st.st_size <= max(16, int(entry.size * 0.05))
+            ):
+                return Guard(
+                    kind="file_emptied",
+                    count=entry.lines,
+                    at=_utc_now(),
+                    file=rel,
+                    saved=saved,
+                    before=False,
+                )
+            baseline[rel] = FileEntry(size=st.st_size, mtime_ns=st.st_mtime_ns, lines=0)
+
+    if paths is None:
+        # Pick up newly created large files so later redirections in the same run are checked too.
+        fresh = scan_file_baseline(str(root), cfg)
+        for rel, info in fresh.items():
+            if rel not in baseline:
+                baseline[rel] = info
+    return None
+
+
+def _hash_untracked(root: Path, rel: str, budget: int) -> tuple[bytes, int]:
+    path = root / rel
+    try:
+        if path.is_symlink() or not path.is_file():
+            return b"", budget
+        st = path.lstat()
+        if st.st_size <= min(budget, 256 * 1024):
+            data = path.read_bytes()
+            return data, budget - len(data)
+        return f"{st.st_size}:{st.st_mtime_ns}".encode("utf-8"), budget
+    except OSError:
+        return b"", budget
+
+
+def workspace_fingerprint(folder: str) -> str | None:
+    """Return a SHA-256 fingerprint of workspace state without exposing file contents."""
+    root = Path(os.path.realpath(folder)) if folder else None
+    if root is None or not root.is_dir():
+        return None
+    digest = hashlib.sha256()
+    git_bin = find_git_binary()
+    if git_bin:
+        git_env = {
+            **os.environ,
+            "GIT_TERMINAL_PROMPT": "0",
+            "GH_PROMPT_DISABLED": "1",
+            "GIT_OPTIONAL_LOCKS": "0",
+        }
+
+        def _run_git(*args: str, timeout: float = 5.0) -> subprocess.CompletedProcess[bytes]:
+            # Disable optional locks and fsmonitor to avoid index contention and repo-configured commands.
+            return subprocess.run(
+                [git_bin, "-c", "core.fsmonitor=false", *args],
+                cwd=root,
+                env=git_env,
+                capture_output=True,
+                timeout=timeout,
+                check=False,
+            )
+
+        try:
+            check = _run_git("rev-parse", "--is-inside-work-tree", timeout=3.0)
+            if check.returncode == 0 and check.stdout.strip() == b"true":
+                head = _run_git("rev-parse", "--verify", "HEAD", timeout=3.0)
+                status = _run_git("status", "--porcelain=v1", "-z", "-uall")
+                if status.returncode == 0:
+                    digest.update(b"git\0")
+                    digest.update(head.stdout.strip() if head.returncode == 0 else b"no-head")
+                    digest.update(b"\0")
+                    digest.update(status.stdout)
+                    digest.update(b"\0")
+                    if head.returncode == 0:
+                        diff = _run_git("diff", "--no-ext-diff", "--no-textconv", "HEAD")
+                        if diff.returncode != 0 or len(diff.stdout) > _MAX_FINGERPRINT_BYTES:
+                            return None
+                        digest.update(diff.stdout)
+                        budget = _MAX_FINGERPRINT_BYTES - len(diff.stdout)
+                    else:
+                        staged = _run_git("diff", "--no-ext-diff", "--no-textconv", "--cached")
+                        unstaged = _run_git("diff", "--no-ext-diff", "--no-textconv")
+                        if (
+                            staged.returncode != 0
+                            or unstaged.returncode != 0
+                            or len(staged.stdout) + len(unstaged.stdout) > _MAX_FINGERPRINT_BYTES
+                        ):
+                            return None
+                        digest.update(b"cached\0")
+                        digest.update(staged.stdout)
+                        digest.update(b"\0work\0")
+                        digest.update(unstaged.stdout)
+                        budget = _MAX_FINGERPRINT_BYTES - len(staged.stdout) - len(unstaged.stdout)
+                    tokens = status.stdout.split(b"\0")
+                    for raw in tokens:
+                        if raw.startswith(b"?? "):
+                            if budget <= 0:
+                                return None
+                            rel = raw[3:].decode("utf-8", errors="replace")
+                            payload, budget = _hash_untracked(root, rel, budget)
+                            digest.update(b"\0u\0")
+                            digest.update(raw[3:])
+                            digest.update(b"\0")
+                            digest.update(payload)
+                    return digest.hexdigest()
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    digest.update(b"plain\0")
+    entries_found: list[tuple[str, int, int]] = []
+    stack = [root]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as entries:
+                for entry in entries:
+                    if entry.name in _BASELINE_SKIP_DIRS:
+                        continue
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(Path(entry.path))
+                            continue
+                        if not entry.is_file(follow_symlinks=False):
+                            continue
+                        if len(entries_found) >= 2_000:
+                            return None
+                        st = entry.stat(follow_symlinks=False)
+                        rel = Path(entry.path).relative_to(root).as_posix()
+                        entries_found.append((rel, st.st_size, st.st_mtime_ns))
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    budget = _MAX_FINGERPRINT_BYTES
+    for rel, size, mtime_ns in sorted(entries_found):
+        digest.update(f"{rel}\0{size}\0".encode("utf-8"))
+        if size <= min(budget, 256 * 1024):
+            payload, budget = _hash_untracked(root, rel, budget)
+            digest.update(payload)
+            digest.update(b"\0")
+        else:
+            digest.update(f"{mtime_ns}\0".encode("utf-8"))
+    return digest.hexdigest()
 
 
 @dataclass
@@ -144,6 +879,26 @@ class AgentTurn:
         self._prompt_open = True
         self._key_waits: list[tuple[str, str]] = []
         self._proxy_approvals: list[_ProxyApproval] = []
+        self.counted_step_turn = False
+
+    def guard_settings(self) -> GuardSettings:
+        getter = getattr(self._runner, "guard_settings", None)
+        return getter() if callable(getter) else GuardSettings()
+
+    def is_guard_saved(self) -> bool:
+        checker = getattr(self._runner, "is_guard_saved", None)
+        return bool(checker(self.session.id)) if callable(checker) else False
+
+    def _note_activity(self) -> None:
+        note = getattr(self._runner, "note_guard_activity", None)
+        if callable(note):
+            note(self.session.id)
+
+    async def trip_guard(self, guard: Guard) -> bool:
+        tripper = getattr(self._runner, "trip_guard", None)
+        if not callable(tripper):
+            return False
+        return await tripper(self.session.id, self._run_id, guard, cancel_run=True)
 
     @property
     def folder(self) -> str:
@@ -159,6 +914,7 @@ class AgentTurn:
         self.session = session
         self._has_spoken = False
         self._prompt_open = True
+        self.counted_step_turn = False
 
     def close_prompt(self) -> None:
         """Marks the current prompt as ending so late tool calls cannot open new key cards."""
@@ -183,6 +939,8 @@ class AgentTurn:
             state, words = "waiting_answer", self._key_waits[0][1]
         if self._status == (state, words):
             return
+        if state in ("waiting_approval", "waiting_answer"):
+            self._note_activity()
         if state == "thinking" and self._status[0] != "thinking":
             self._quiet_since = time.monotonic()
         self._status = (state, words)
@@ -193,6 +951,7 @@ class AgentTurn:
     async def think(self, words: str) -> None:
         if not words:
             return
+        self._note_activity()
         message = self._message
         if message is None or message.content or message.tool_calls:
             message = await self._begin_message()
@@ -206,6 +965,7 @@ class AgentTurn:
     async def say(self, words: str) -> None:
         if not words:
             return
+        self._note_activity()
         message = self._message
         if message is None or message.tool_calls:
             message = await self._begin_message()
@@ -317,6 +1077,7 @@ class AgentTurn:
         helper_name: str | None = None,
     ) -> None:
         """A tool it uses. Called again for one that is known, it completes what is known."""
+        self._note_activity()
         await self._ensure_nets()
         self._runner.nets.hear(self.session.id, arguments)
         written = json.dumps(arguments, ensure_ascii=False)
@@ -369,6 +1130,7 @@ class AgentTurn:
 
     async def step_output(self, id: str, words: str) -> None:
         if (known := self._steps.get(id)) and words:
+            self._note_activity()
             message, tool = known
             tool.output = truncate_output((tool.output or "") + words)
             event: dict[str, Any] = {
@@ -392,9 +1154,54 @@ class AgentTurn:
         if output is not None:
             tool.output = truncate_output(output)
         tool.diff_preview = diff or tool.diff_preview
+        self._note_activity()
         await self._changed(message, tool)
         if not worked:
             await self._record_failed_try(tool)
+        if tool.name not in _ONLY_LOOKS:
+            post_checker = getattr(self._runner, "check_post_step_files", None)
+            if callable(post_checker):
+                paths: list[str] | None = None
+                if tool.name in _CHANGES:
+                    try:
+                        parsed = json.loads(tool.arguments_json or "{}")
+                    except ValueError:
+                        parsed = {}
+                    if isinstance(parsed, dict):
+                        named = [
+                            str(p)
+                            for p in (parsed.get("path"), *(parsed.get("others") or []))
+                            if isinstance(p, str) and p.strip()
+                        ]
+                        paths = named or None
+                if (post_guard := await post_checker(self.session.id, self._run_id, paths=paths)) is not None:
+                    await self.trip_guard(post_guard)
+                    return
+        if not worked:
+            err_checker = getattr(self._runner, "record_guard_error", None)
+            if callable(err_checker):
+                cleaned = self.scrub_text(tool.output or "")
+                if (err_guard := err_checker(self.session.id, self._run_id, tool.name, cleaned)) is not None:
+                    await self.trip_guard(err_guard)
+                    return
+        disk_checker = getattr(self._runner, "check_guard_disk", None)
+        if callable(disk_checker):
+            if (disk_guard := disk_checker(self.session.id, self._run_id)) is not None:
+                await self.trip_guard(disk_guard)
+                return
+        if tool.name not in ("ask_user", "ask_for_key") and not any(
+            other.status in _OPEN for other_id, (_, other) in self._steps.items() if other_id != id
+        ):
+            self.counted_step_turn = True
+            turn_checker = getattr(self._runner, "record_guard_turn", None)
+            if callable(turn_checker):
+                current_session = await self.session_now()
+                if (
+                    turn_guard := await turn_checker(
+                        self.session.id, self._run_id, session=current_session
+                    )
+                ) is not None:
+                    await self.trip_guard(turn_guard)
 
     async def _record_failed_try(self, tool: ToolCallItem) -> None:
         keeper = self._runner.keeper

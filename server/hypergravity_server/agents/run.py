@@ -628,11 +628,28 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
             )
             if not interrupted and ending is None:
                 return
+            if runner.has_guard_trip(session_id, run_id):
+                raise asyncio.CancelledError()
             if interrupted:
                 if runner.asked is not None:
                     await runner.asked.stop(session_id)
                 await turn.settle("stopped", "Interrupted by user steering.")
             else:
+                if (
+                    ending.outcome == "completed"
+                    and not turn.counted_step_turn
+                    and runner._has_queued_steers(session_id)
+                ):
+                    if (
+                        turn_guard := await runner.record_guard_turn(
+                            session_id, run_id, session=await turn.session_now()
+                        )
+                    ) is not None:
+                        await runner.trip_guard(session_id, run_id, turn_guard, cancel_run=False)
+                        raise asyncio.CancelledError()
+                if (disk_guard := runner.check_guard_disk(session_id, run_id)) is not None:
+                    await runner.trip_guard(session_id, run_id, disk_guard, cancel_run=False)
+                    raise asyncio.CancelledError()
                 await turn.settle(ending.outcome, "Interrupted.")
                 if ending.outcome == "error":
                     # Perhaps the person has signed out meanwhile.
@@ -648,7 +665,12 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
                 await runner.finish_run(session_id, run_id, "stopped", None)
                 return
     except asyncio.CancelledError:
-        await turn.settle("stopped")
+        why = (
+            runner.guard_line(session_id, tripped)
+            if (tripped := runner.guard_trip_of(session_id, run_id)) is not None
+            else "Cancelled by user."
+        )
+        await turn.settle("stopped", why)
         await asyncio.shield(remember())
         raise
     except Exception:

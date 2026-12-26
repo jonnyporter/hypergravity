@@ -17,7 +17,7 @@ from ..models import PlanStep, SessionSummary, ToolCallItem
 from ..outcomes import record_ending
 from ..tools import _make_unified_diff
 from ..words import clean_error, program_failed, sign_in_first
-from ..work_details import limit_of, moment
+from ..work_details import Guard, limit_of, moment
 from .bridge import (
     CALL_TOOL_NAME,
     DESCRIBE_TOOL_NAME,
@@ -29,7 +29,15 @@ from .bridge import (
     PermissionBridge,
 )
 from .process import AgentProblem, AgentProcess, RpcError, RpcPeer, SessionGone
-from .turn import AgentTurn, Ending, is_taint_gated, short_path
+from .turn import (
+    AgentTurn,
+    Ending,
+    check_pre_write_sequence,
+    extract_added_diff_text,
+    is_taint_gated,
+    resolve_guard_path,
+    short_path,
+)
 
 # A person may need an hour to find a key and paste it into the card.
 _KEY_TIMEOUT_SECONDS = 3600
@@ -95,6 +103,7 @@ class Codex:
         self._done: asyncio.Future[Ending] | None = None
         self._streamed: set[str] = set()
         self._files: dict[str, list[str]] = {}
+        self._raw_changes: dict[str, list[dict[str, Any]]] = {}
         # Maps spawned child thread IDs to the collabAgentToolCall that started them.
         self._child_parents: dict[str, str] = {}
         self._helper_names: dict[str, str] = {}
@@ -127,6 +136,7 @@ class Codex:
             self._active_asks = None
             self._streamed.clear()
             self._files.clear()
+            self._raw_changes.clear()
             self._child_parents.clear()
             self._helper_names.clear()
             self._proxy_steps.clear()
@@ -493,6 +503,7 @@ class Codex:
             ):
                 return
             self._files[id] = steps
+            self._raw_changes[id] = [c for c in changes if isinstance(c, dict)]
             for step, change in zip(steps, changes):
                 name, path, diff = self._change(change)
                 await self._turn.step(
@@ -545,6 +556,7 @@ class Codex:
             return
         await self._begin(item, parent_call_id=parent_call_id)  # Some come only once they are done.
         steps = self._files.get(id) or [id]
+        self._raw_changes.pop(id, None)
         status = item.get("status")
         for step in steps:
             if not turn.has_step(step) or turn.parent_of(step) != parent_call_id:
@@ -621,6 +633,42 @@ class Codex:
 
     # What it asks
 
+    async def _check_pre_write(self, item_id: str) -> tuple[Guard, str] | None:
+        changes = self._raw_changes.get(item_id) or []
+        if not changes:
+            return None
+        settings = self._turn.guard_settings()
+        saved = self._turn.is_guard_saved()
+        grouped: dict[str, tuple[str, list[tuple[Any, ...]]]] = {}
+        for change in changes:
+            raw_path = str(change.get("path") or "")
+            resolved = resolve_guard_path(self._turn.folder, raw_path)
+            if resolved is None:
+                continue
+            _, rel = resolved
+            diff = str(change.get("diff") or "")
+            kind = (change.get("kind") or {}).get("type")
+            if kind == "delete":
+                op: tuple[Any, ...] = ("bytes", b"")
+            elif kind == "add":
+                op = ("bytes", extract_added_diff_text(diff).encode("utf-8"))
+            else:
+                op = ("diff", diff)
+            grouped.setdefault(rel, (raw_path, []))[1].append(op)
+        for raw_path, ops in grouped.values():
+            hit = await asyncio.to_thread(
+                check_pre_write_sequence,
+                self._turn.folder,
+                raw_path,
+                ops,
+                settings=settings,
+                saved=saved,
+            )
+            if hit is not None:
+                guard, message = hit
+                return guard, self._turn.scrub_text(message)
+        return None
+
     async def _answer(self, method: str, params: dict[str, Any]) -> Any:
         id = str(params.get("itemId") or "")
         thread_id = params.get("threadId")
@@ -652,6 +700,22 @@ class Codex:
                 not self._turn.has_step(step) or self._turn.parent_of(step) != parent_call_id
                 for step in steps
             ):
+                return {"decision": "decline"}
+            session = await self._turn.session_now()
+            if session.agent_mode in ("ask", "plan") or session.sandbox_policy == "read_only":
+                reason = (
+                    "Blocked: this session may only look."
+                    if session.agent_mode in ("ask", "plan")
+                    else "Blocked: this session may not change files."
+                )
+                for step in steps:
+                    await self._turn.refuse_step(step, reason)
+                return {"decision": "decline"}
+            if hit := await self._check_pre_write(id):
+                guard, message = hit
+                for step in steps:
+                    await self._turn.refuse_step(step, message)
+                await self._turn.trip_guard(guard)
                 return {"decision": "decline"}
             allowed = True
             for step in steps:
