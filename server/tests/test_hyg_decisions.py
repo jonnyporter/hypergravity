@@ -982,3 +982,48 @@ def test_cli_entrypoint_json_and_help(tmp_path: Path) -> None:
     finally:
         server.shutdown()
         server.server_close()
+
+
+async def test_held_rule_question_reaches_the_waiting_step(tmp_path: Path) -> None:
+    from hypergravity_server.rules_runner import canonical_payload_sha256
+    from tests.test_rules_api import _schedule_spec
+
+    repo = make_repo(tmp_path / "rule")
+    app = create_app(
+        config=ServerConfig(token=KEY, default_workspace=str(tmp_path)),
+        db=Database(tmp_path / "home" / "test.db"),
+        lmstudio=LMStudioClient(base_url="http://127.0.0.1:9"),
+        enable_mdns=False, enable_wormhole=False,
+    )
+    async with app.router.lifespan_context(app), httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 50000)),
+        base_url="http://mac", headers={"Authorization": f"Bearer {KEY}"},
+    ) as http:
+        store = app.state.rules_store
+        payload = {"question": "Which format?", "options": ["CSV", "JSON"]}
+        spec = _schedule_spec("format", steps=[
+            {"id": "format", "kind": "ask", "effect": "read_only", **payload}
+        ])
+        created = await http.post("/api/rules", json={
+            "project_path": str(repo), "spec": spec, "confirm": True,
+        })
+        assert created.status_code == 200, created.text
+        run = await store.create_run(
+            owner_kind="rule", owner_id="format", rule_id="format",
+            trigger_kind="manual", state="waiting_approval", has_result=True,
+        )
+        _, sha = canonical_payload_sha256(payload)
+        step = await store.begin_step(
+            run_id=run["run_id"], owner_kind="rule", owner_id="format", step_id="format",
+            attempt=1, kind="ask", effect="read_only", state="waiting_approval", payload_sha256=sha,
+        )
+        sid = step["step_run_id"]
+        await store.update_step(sid, result_json={"payload": payload})
+        out, err = io.StringIO(), io.StringIO()
+        _, args, action = read(["decisions"])
+        async with Mac("http://mac", KEY, client=http) as mac:
+            result = await action(Desk(mac, Screen(out=out, err=err), _FakeKeyboard(lines=["CSV"]), args))
+            assert result == 0, (out.getvalue(), err.getvalue())
+        after = await store.get_step(sid)
+        assert after["state"] == "succeeded", (out.getvalue(), err.getvalue())
+        assert json.loads(after["result_json"])["answer"] == "CSV"

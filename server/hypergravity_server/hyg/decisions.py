@@ -125,7 +125,9 @@ def _plan_of(item: dict[str, Any]) -> _Plan:
         # Fail closed when an older or partial payload omits `allow_custom` or carries an unsafe effect.
         allow_custom = item.get("allow_custom") is True
         rule_blocked = is_rule and (
-            bool(item.get("is_uncertain")) or _text(item.get("effect")) not in _SAFE_RULE_EFFECTS
+            bool(item.get("is_uncertain"))
+            or _text(item.get("effect")) not in _SAFE_RULE_EFFECTS
+            or not all(_safe_id(item.get(field)) for field in ("rule_id", "step_run_id", "payload_sha256"))
         )
         defer_reason = (
             defer_fallback
@@ -155,7 +157,6 @@ def _plan_of(item: dict[str, Any]) -> _Plan:
         )
 
     if is_rule:
-        # Guard held rule step fields until r7-5 populates them in /api/decisions.
         rule_id = _safe_id(item.get("rule_id"))
         step_run_id = _safe_id(item.get("step_run_id"))
         payload_sha256 = _safe_id(item.get("payload_sha256"))
@@ -455,12 +456,21 @@ async def _handle_question(desk: Desk, item: dict[str, Any], plan: _Plan) -> str
                 break
             screen.say(screen.dim(hyg_words.DECISION_QUESTION_INVALID), "asked")
 
-    target = _Target(
-        "POST",
-        f"/api/questions/{quote(plan.question_id, safe='')}",
-        {"answer": answer},
-        hyg_words.decision_answered(plan.title),
-    )
+    if plan.is_rule:
+        rule = quote(_safe_id(item.get("rule_id")), safe="")
+        step = quote(_safe_id(item.get("step_run_id")), safe="")
+        target = _Target(
+            "POST", f"/api/rules/{rule}/steps/{step}/decide",
+            {"decision": "allow", "payload_sha256": item["payload_sha256"], "answer": answer},
+            hyg_words.decision_answered(plan.title), is_rule=True,
+        )
+    else:
+        target = _Target(
+            "POST",
+            f"/api/questions/{quote(plan.question_id, safe='')}",
+            {"answer": answer},
+            hyg_words.decision_answered(plan.title),
+        )
     return "done" if await _send_target(desk, target) else "failed"
 
 
