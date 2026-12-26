@@ -155,6 +155,46 @@ async def test_private(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "example-private" not in str(exc.value)
 
 
+async def test_devices_and_connections(monkeypatch: pytest.MonkeyPatch) -> None:
+    req = await request("devices", "edit", "phone", "--rights", "look", "--allow-terminal", "false", "--yes")
+    assert json.loads(req.content) == {"rights": "look", "allow_terminal": False}
+    req = await request("places", "uninstall", "one", "--yes")
+    assert req.url.params["confirmed"] == "true"
+    req = await request("rules", "delete", "one", "--yes")
+    assert json.loads(req.content) == {"confirm": True}
+    req = await request("models", "set", "--folder", "/new", "--idle-minutes", "3", "--yes")
+    assert json.loads(req.content) == {"folder": "/new", "idle_minutes": 3}
+    req = await request("servers", "edit", "x", "--args", "foo", "--args", "bar", "--yes")
+    assert json.loads(req.content) == {"args": ["foo", "bar"]}
+
+
+async def test_hook_key_only_in_new_file(tmp_path: Path) -> None:
+    count = 0
+
+    def reply(req: httpx.Request) -> httpx.Response:
+        nonlocal count
+        count += 1
+        return httpx.Response(200, json={"webhook_secret": "private", "id": "one"})
+
+    key = tmp_path / "hook"
+    _, args, command = read(["rules", "rotate", "one", "--key-file", str(key), "--yes", "--json"])
+    client = httpx.AsyncClient(transport=httpx.MockTransport(with_preview(reply)), base_url="http://test")
+    out = io.StringIO()
+    async with Mac("http://test", "test", client=client) as mac:
+        desk = Desk(mac, Screen(out, io.StringIO()), None, args)
+        args.yes = False
+        with pytest.raises(NotConfirmed, match="--yes"):
+            await command(Desk(mac, desk.screen, None, args))
+        assert not key.exists() and count == 0
+        args.yes = True
+        assert await command(Desk(mac, desk.screen, None, args)) == 0
+        assert json.loads(out.getvalue()) == {"id": "one"}
+        assert key.read_text() == "private" and key.stat().st_mode & 0o077 == 0
+        with pytest.raises(HygProblem):
+            await command(desk)
+        assert count == 1
+
+
 async def test_session_destination_and_image(tmp_path: Path) -> None:
     with pytest.raises(HygProblem):
         read(["session", "send", "--content", "hello"])
@@ -195,3 +235,66 @@ async def test_real_files_and_undo(client: TestClient, tmp_path: Path) -> None:
     assert not (project / "notes").exists()
     await run("undo", "--undo", deleted["undo"])
     assert (project / "notes").read_text() == "Hello"
+
+
+async def test_private_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def secret(label: str) -> str:
+        return "test-only"
+
+    monkeypatch.setattr("hypergravity_server.hyg.more._private_input", secret)
+    req = await request("servers", "key", "one", "--env", "MY_TOKEN", "--yes")
+    assert json.loads(req.content) == {"env": {"MY_TOKEN": "test-only"}}
+    req = await request("servers", "key", "one", "--header", "Authorization", "--yes")
+    assert json.loads(req.content) == {"header": "Authorization", "value": "test-only"}
+    for action in (["web", "key"], ["hosts", "token", "git"]):
+        with pytest.raises(NotConfirmed):
+            await request(*action, "--clear", "true")
+        req = await request(*action, "--clear", "true", "--yes")
+        assert json.loads(req.content) == {"clear": True}
+    with pytest.raises(HygProblem):
+        read(["servers", "key", "one", "--header", "Name", "--env", "KEY"])
+    with pytest.raises(HygProblem, match="key-file"):
+        read(["rules", "edit", "one", "--spec", '{"when":{"kind":"webhook"}}', "--expected-hash", "123"])
+
+
+async def test_cancelling_rotation_never_creates_a_file(tmp_path: Path) -> None:
+    key = tmp_path / "key"
+
+    def reply(req: httpx.Request) -> httpx.Response:
+        assert req.url.path == "/api/sure" and not key.exists()
+        return httpx.Response(200, json={"required": True, "title": "Rotate?", "facts": [], "code": "receipt"})
+
+    _, args, command = read(["rules", "rotate", "one", "--key-file", str(key)])
+    connection = httpx.AsyncClient(transport=httpx.MockTransport(reply), base_url="http://test")
+    async with Mac("http://test", "test", client=connection) as mac:
+        with pytest.raises(NotConfirmed):
+            await command(Desk(mac, Screen(io.StringIO(), io.StringIO()), None, args))
+    assert not key.exists()
+
+
+async def test_empty_options_still_send_a_body() -> None:
+    for argv in (["environment", "make"], ["environment", "restore", "one"],
+                 ["simulators", "boot"], ["terminals", "excerpt", "one"]):
+        req = await request(*argv, "--yes")
+        assert json.loads(req.content) == {}
+    with pytest.raises(HygProblem):
+        read(["simulators", "tap", "one", "--x", "nan", "--y", "1"])
+
+
+async def test_paste_reports_unsaved_names_and_never_values(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def secret(label: str) -> str:
+        return "KEY=private"
+
+    def answer(req: httpx.Request) -> httpx.Response:
+        assert json.loads(req.content) == {"text": "KEY=private", "path": ".env"}
+        return httpx.Response(200, json={"saved": [], "would_change": ["KEY"], "env": {"value": "private"}})
+
+    monkeypatch.setattr("hypergravity_server.hyg.more._private_input", secret)
+    _, options, command = read(["environment", "paste", "--path", ".env", "--json"])
+    connection = httpx.AsyncClient(transport=httpx.MockTransport(answer), base_url="http://test")
+    out, err = io.StringIO(), io.StringIO()
+    async with Mac("http://test", "test", client=connection) as mac:
+        assert await command(Desk(mac, Screen(out, err), None, options)) == 1
+    assert json.loads(out.getvalue())["would_change"] == ["KEY"]
+    assert "--replaces NAME" in err.getvalue()
+    assert "private" not in out.getvalue() + err.getvalue()

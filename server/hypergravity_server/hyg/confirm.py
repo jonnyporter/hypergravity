@@ -113,7 +113,9 @@ class Review:
         return code
 
 
-async def send(mac: Mac, request: httpx.Request, prompt: Prompt | None = None) -> httpx.Response:
+async def send(
+    mac: Mac, request: httpx.Request, prompt: Prompt | None = None, before_send: Callable[[], None] | None = None,
+) -> httpx.Response:
     request.headers["X-Hypergravity-Sure"] = "1"
     body = json.loads(request.content) if request.content else {}
     kind = _kind(request, body)
@@ -137,6 +139,8 @@ async def send(mac: Mac, request: httpx.Request, prompt: Prompt | None = None) -
         else:
             if code := await review.ask(view, changed=False, prompt=prompt):
                 request.headers[CODE] = code
+    if before_send:
+        before_send()
     while True:
         response = await mac._http.send(request)
         if response.status_code != 409:

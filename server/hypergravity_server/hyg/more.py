@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import os
 import re
 import sys
 import textwrap
@@ -62,16 +63,59 @@ _ROUTES = (
     Route("GET", "/api/workspaces", "folders list", "", "path"),
     Route("GET", "/api/workspaces/starters", "folders starters", "path"),
     Route("GET", "/api/workspaces/suggested", "folders suggested"),
+    Route("DELETE", "/api/agents/accounts/{id}", "accounts remove"),
+    Route("DELETE", "/api/agents/acp/{id}", "acp remove"),
+    Route("DELETE", "/api/agents/endpoints/{id}", "endpoints remove"),
+    Route("DELETE", "/api/devices/{device_id}", "devices remove"),
     Route("DELETE", "/api/files/dropped/{id}", "files forget"),
+    Route("DELETE", "/api/guests/{guest_id}", "guests remove"),
+    Route("DELETE", "/api/hosts/{kind}/sign-in", "hosts cancel"),
+    Route("DELETE", "/api/imports/index", "imports clear"),
+    Route("DELETE", "/api/models/places", "models forget", "path"),
+    Route("DELETE", "/api/pairing", "devices cancel"),
+    Route("DELETE", "/api/places/{place_id}", "places forget"),
+    Route("DELETE", "/api/places/{place_id}/helper", "places uninstall"),
+    Route("DELETE", "/api/places/{place_id}/ports/{tunnel_id}", "places close"),
+    Route("DELETE", "/api/rules/suggestions/{suggestion_id}", "rules forget"),
+    Route("DELETE", "/api/rules/{rule_id}", "rules delete", "", "remove_file"),
     Route("DELETE", "/api/sessions/{session_id}", "session delete"),
     Route("DELETE", "/api/sessions/{session_id}/comments/{cid}", "comments delete"),
+    Route("DELETE", "/api/tools/servers/{id}/sign-in", "servers cancel"),
+    Route("DELETE", "/api/tools/skill-folders", "skills forget", "path"),
+    Route(
+        "PATCH", "/api/agents/endpoints/{id}", "endpoints edit",
+        "", "name protocol base_url default_model extra_models clear_key replace_key",
+    ),
+    Route("PATCH", "/api/agents/mcp", "connections set", "enabled"),
+    Route("PATCH", "/api/devices/{device_id}", "devices edit", "", "rights allow_terminal"),
     Route(
         "PATCH", "/api/groups/{group_id}", "groups edit",
         "", "title target agent_mode sandbox_policy reasoning_effort parts",
     ),
+    Route("PATCH", "/api/models/settings", "models set", "", "idle_minutes folder keep_read_gb run_with"),
     Route("PATCH", "/api/project/issues/{number}", "issues edit", "", "tracker state labels"),
+    Route("PATCH", "/api/rules/{rule_id}", "rules edit", "spec expected_hash"),
     Route("PATCH", "/api/sessions/{session_id}/comments/{cid}", "comments edit", "body"),
     Route("PATCH", "/api/sessions/{session_id}/parts/include", "parts include", "path part_id included"),
+    Route(
+        "PATCH", "/api/settings", "settings set",
+        "", "default_workspace default_model lm_studio_url relay_enabled",
+    ),
+    Route(
+        "PATCH", "/api/tools/servers/{id}", "servers edit",
+        "", "name transport command args env_keys url header_name auth_kind client_id scope projects timeout_seconds enabled tool_policies",
+    ),
+    Route("PATCH", "/api/tools/skills/{id}", "skills edit", "", "project enabled is_hidden scope projects"),
+    Route("PATCH", "/api/tools/web", "web set", "", "enabled provider custom_url allowed_domains blocked_domains"),
+    Route("POST", "/api/agents/accounts", "accounts add", "kind label"),
+    Route("POST", "/api/agents/acp", "acp add", "name command", "args"),
+    Route(
+        "POST", "/api/agents/endpoints", "endpoints add",
+        "name protocol base_url default_model", "extra_models",
+    ),
+    Route("POST", "/api/agents/endpoints/{id}/test", "endpoints test"),
+    Route("POST", "/api/agents/mcp/requests/{id}", "connections decide", "decision", "answer"),
+    Route("POST", "/api/agents/mcp/rotate", "connections rotate"),
     Route("POST", "/api/env/kept/{id}/back", "environment restore", "", "names"),
     Route("POST", "/api/env/make", "environment make", "", "path"),
     Route("POST", "/api/env/paste", "environment paste", "path", "replaces"),
@@ -84,6 +128,14 @@ _ROUTES = (
         "POST", "/api/groups", "groups new",
         "title parts", "target source_session_id agent_mode sandbox_policy reasoning_effort",
     ),
+    Route("POST", "/api/hosts/{kind}/sign-in", "hosts sign-in"),
+    Route("POST", "/api/hosts/{kind}/token", "hosts token", "", "account url clear"),
+    Route("POST", "/api/lmstudio/start", "studio start"),
+    Route("POST", "/api/models/load/cancel", "models cancel"),
+    Route("POST", "/api/models/places", "models add", "path"),
+    Route("POST", "/api/pairing/rotate", "devices reset"),
+    Route("POST", "/api/places/mac", "places mac"),
+    Route("POST", "/api/places/{place_id}/ports", "places forward", "port", "session_id"),
     Route(
         "POST", "/api/project/actions", "actions add",
         "name command", "preview_url run_on_create async stop_on_settle run_on_settle auto_open_preview",
@@ -92,6 +144,11 @@ _ROUTES = (
     Route("POST", "/api/project/issues/{number}/link-pr", "issues link", "pr_url", "tracker"),
     Route("POST", "/api/project/publish", "publish", "name visibility", "host_account"),
     Route("POST", "/api/requests/open", "requests open", "number", "own_copy"),
+    Route(
+        "POST", "/api/rules/suggestions", "rules propose",
+        "source target sentence", "draft_content fingerprint evidence",
+    ),
+    Route("POST", "/api/rules/{rule_id}/hook/rotate", "rules rotate"),
     Route("POST", "/api/secrets/{id}", "secret answer", "", "refuse"),
     Route("POST", "/api/sessions/{session_id}/comments", "comments add", "path body", "line side excerpt"),
     Route("POST", "/api/sessions/{session_id}/git/branch", "session branch", "name"),
@@ -108,21 +165,42 @@ _ROUTES = (
     Route("POST", "/api/simulators/boot", "simulators boot", "", "udid confirm_second"),
     Route("POST", "/api/simulators/{udid}/tap", "simulators tap", "x y", "text"),
     Route("POST", "/api/terminals/{terminal_id}/excerpt", "terminals excerpt", "", "text lines"),
+    Route("POST", "/api/tools/servers/{id}/secret", "servers key", "", "header env"),
+    Route("POST", "/api/tools/servers/{id}/sign-in", "servers sign-in"),
+    Route("POST", "/api/tools/skill-folders", "skills add", "path"),
+    Route("POST", "/api/tools/web/secret", "web key", "", "clear"),
     Route("PUT", "/api/files/save", "files save", "path based_on"),
     Route("PUT", "/api/sessions/{session_id}/fine", "parts fine", "path content_hash fine"),
 )
 _BY_NAME = {r.name: r for r in _ROUTES}
 _GROUPS = {name.split()[0] for name in _BY_NAME}
-_EXISTING = {"actions", "workers", "models"}
+_EXISTING = {"actions", "workers", "models", "rules", "places"}
 _BOOLEAN = {
     "included", "fine", "enabled", "own_copy", "run_on_create", "async", "stop_on_settle", "run_on_settle",
     "auto_open_preview", "case", "regex", "whole", "is_folder", "refuse", "confirm_second",
+    "allow_terminal", "is_hidden", "relay_enabled", "remove_file", "clear_key", "replace_key", "clear",
 }
-_INTEGER = {"number", "line", "days", "limit", "offset", "lines", "tail_bytes"}
-_LIST = {"labels", "reviewers", "names", "replaces"}
-_JSON = {"parts"}
+_INTEGER = {"number", "line", "days", "limit", "offset", "lines", "tail_bytes", "idle_minutes", "keep_read_gb", "timeout_seconds", "port"}
+_LIST = {
+    "labels", "reviewers", "names", "replaces", "args", "env_keys", "projects", "allowed_domains",
+    "blocked_domains", "extra_models",
+}
+_JSON = {"parts", "spec", "evidence", "tool_policies"}
+_PRIVATE = {
+    "environment paste": "text", "secret answer": "value", "hosts token": "token",
+    "servers key": "value", "web key": "key", "places mac": "uri", "endpoints add": "api_key",
+}
+_LOCAL = {
+    "accounts add", "endpoints edit", "endpoints add", "acp add", "hosts token", "models set", "models add",
+    "rules forget", "servers key", "settings set", "skills add", "web key",
+}
 _REQUESTS = ("merge", "squash", "ready", "close", "reopen", "auto_merge", "reply", "reviewers", "watch", "update_base")
 _CHOICES = {
+    "auth_kind": ("none", "oauth", "header", "env"), "provider": ("duckduckgo", "custom"),
+    "source": ("correction", "agent"),
+    "rights": ("look", "answer", "all"), "decision": ("approve", "reject"),
+    "run_with": ("own", "lmstudio"), "protocol": ("openai", "anthropic"),
+    "scope": ("global", "project"), "transport": ("http", "stdio"),
     "visibility": ("private", "public"), "state": ("open", "closed"), "action": ("accept", "dismiss"),
     "side": ("new", "old", "context"), "agent_mode": ("ask", "plan", "agent", "auto"),
     "sandbox_policy": ("workspace", "read_only", "unrestricted"),
@@ -156,6 +234,8 @@ def _parser(route: Route) -> _Parser:
         parser.set_defaults(json=False)
     if route.name.split()[0] in ("files", "environment"):
         parser.add_argument("--session", nargs=1)
+    if route.name in ("rules rotate", "rules edit"):
+        parser.add_argument("--key-file", required=route.name == "rules rotate")
     if route.name == "session send":
         parser.add_argument("--image", action="append", default=[])
     for field in route.ids:
@@ -167,6 +247,8 @@ def _parser(route: Route) -> _Parser:
         options: dict[str, Any] = {"required": field in route.required.split()}
         if field in _CHOICES:
             options.update(choices=_CHOICES[field])
+        elif field == "target" and route.name == "rules propose":
+            options.update(choices=("agents_md", "claude_md", "rule"))
         elif field == "kind" and route.name == "session draft":
             options.update(choices=("commit", "pull_request", "branch"))
         elif field in _BOOLEAN:
@@ -200,6 +282,10 @@ def help_for(argv: list[str]) -> str | None:
         lines.append(textwrap.fill(words.MORE_GROUPS, width=78))
     if query.split()[0] in ("files", "environment", "secret"):
         lines.append(textwrap.fill(words.MORE_INPUT, width=78))
+    if any(name.startswith(query) for name in _PRIVATE) or query == "endpoints edit":
+        lines.append(textwrap.fill(words.MORE_SECRET, width=78))
+    if query in ("rules", "rules rotate", "rules edit"):
+        lines.append(textwrap.fill(words.MORE_HOOK, width=78))
     if query in ("files", "files raw"):
         lines.append(textwrap.fill(words.RAW_OUTPUT, width=78))
     return "\n".join(lines)
@@ -224,6 +310,17 @@ def read_action(argv: list[str]) -> argparse.Namespace | None:
         from ..files.hiding import looks_secret
         if looks_secret(args.path):
             raise HygProblem(words.MORE_ENV)
+    if route.name == "servers key" and bool(args.header) == bool(args.env):
+        raise HygProblem(words.more_usage(argv[0]))
+    if route.name == "endpoints edit" and args.replace_key and args.clear_key:
+        raise HygProblem(words.more_usage(argv[0]))
+    if route.name == "simulators tap" and not (0 <= args.x <= 1 and 0 <= args.y <= 1):
+        raise HygProblem(words.more_usage(argv[0]))
+    if route.name == "rules edit":
+        if not isinstance(args.spec, dict) or not isinstance(args.spec.get("when"), dict):
+            raise HygProblem(words.more_usage(argv[0]))
+        if args.spec["when"].get("kind") == "webhook" and not args.key_file:
+            raise HygProblem(words.MORE_HOOK)
     if route.name == "session send" and not (args.content or args.image):
         raise HygProblem(words.more_usage(argv[0]))
     args.route = route
@@ -255,6 +352,37 @@ async def _private_input(label: str) -> str:
         from .screen import Screen
         return await _read_secret(Screen(), words.env_prompt(label))
     raise HygProblem(words.ENV_NEEDS_TERMINAL)
+
+
+async def _with_hook(desk: Desk, route: Route, path: str, options: dict[str, Any]) -> dict[str, Any]:
+    """Reserve the destination before rotation. Keep an existing key intact."""
+    name = desk.args.key_file
+    fd: int | None = None
+
+    def reserve() -> None:
+        nonlocal fd
+        fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+
+    try:
+        try:
+            answer = await desk.mac.call(route.method, path, before_send=reserve, **options)
+            secret = answer.pop("webhook_secret", None)
+            if secret and fd is not None:
+                with os.fdopen(fd, "w", encoding="utf-8", closefd=False) as stream:
+                    stream.write(secret)
+            elif route.name == "rules rotate":
+                raise HygProblem(words.MORE_HOOK_FAILED)
+            return answer
+        finally:
+            if fd is not None:
+                try:
+                    info = os.fstat(fd)
+                    if not info.st_size and os.path.samestat(info, os.lstat(name)):
+                        os.unlink(name)
+                finally:
+                    os.close(fd)
+    except (OSError, TypeError, AttributeError, UnicodeError):
+        raise HygProblem(words.MORE_HOOK_FAILED) from None
 
 
 def _images(paths: list[str]) -> list[str]:
@@ -327,16 +455,37 @@ async def perform(desk: Desk) -> int:
             raise HygProblem(words.MORE_INPUT) from exc
         if len(data["text"].encode()) > 4_000_000:
             raise HygProblem(words.MORE_INPUT)
-    private = route.name in ("environment paste", "secret answer")
+    local = route.name in _LOCAL and not data.get("clear")
+    if local or (route.name == "web set" and not data.keys() & {"enabled", "allowed_domains", "blocked_domains"}):
+        target = next((str(data[k]) for k in ("name", "label", "path", "provider") if k in data), "")
+        if not await desk.confirm(words.more_confirm(route.name, words.one_line(target or path, 160))):
+            return FAILED
+    if route.name == "places uninstall":
+        params["confirmed"] = True
+    if route.name == "skills edit" and "project" in data:
+        params["project"] = data.pop("project")
+    if route.name in ("rules delete", "rules edit"):
+        data["confirm"] = True
+    if route.name == "rules propose":
+        data["project_path"] = str(desk.folder)
+    private = None if data.get("clear") else _PRIVATE.get(route.name)
+    if route.name == "endpoints edit" and data.pop("replace_key", False):
+        private = "api_key"
     if route.name == "secret answer" and data.pop("refuse", False):
         data["refused"] = True
     elif private:
-        data["text" if route.name == "environment paste" else "value"] = await _private_input(route.name)
+        value = await _private_input(route.name)
+        if route.name == "servers key" and "env" in data:
+            data["env"] = {data["env"]: value}
+        else:
+            data[private] = value
     options: dict[str, Any] = {"params": params}
-    if route.method != "GET" and (data or route.name == "requests act"):
+    if route.method != "GET" and (data or route.fields):
         options["json"] = data
     try:
-        if route.name == "terminals log":
+        if getattr(args, "key_file", None):
+            answer = await _with_hook(desk, route, path, options)
+        elif route.name == "terminals log":
             log = io.BytesIO()
             await desk.mac.download(path, params, log)
             answer = log.getvalue().decode("utf-8", "replace")
@@ -346,7 +495,12 @@ async def perform(desk: Desk) -> int:
         if private:
             raise HygProblem(words.MORE_PRIVATE) from None
         raise
-    if private:
+    if route.name in ("environment paste", "environment make") and isinstance(answer, dict):
+        answer = {k: answer[k] for k in ("saved", "would_change", "odd_lines", "ok") if k in answer}
+        if answer.get("would_change") or answer.get("odd_lines"):
+            desk.screen.say(words.MORE_REPLACE)
+            answer["ok"] = False
+    elif private:
         answer = {"ok": not isinstance(answer, dict) or answer.get("ok", True)}
     if isinstance(answer, dict):
         answer.pop("webhook_secret", None)

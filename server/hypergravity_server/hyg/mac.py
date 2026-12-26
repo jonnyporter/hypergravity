@@ -134,11 +134,12 @@ class Mac:
         try:
             headers = {"Accept-Language": self._headers["Accept-Language"], **more.pop("headers", {})}
             prompt = more.pop("prompt", None)
+            before_send = more.pop("before_send", None)
             request = self._http.build_request(method, path, timeout=limit, headers=headers, **more)
             if method in {"POST", "PUT", "PATCH", "DELETE"}:
                 from .confirm import send
 
-                answer = await send(self, request, prompt)
+                answer = await send(self, request, prompt, before_send)
             else:
                 answer = await self._http.send(request)
         except httpx.TimeoutException as exc:

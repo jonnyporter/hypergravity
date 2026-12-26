@@ -81,7 +81,6 @@ REQUESTS = {
 }
 CONDITIONAL = {
     "POST /api/models/trash", "POST /api/hosts/{kind}/token",
-    "POST /api/models/trash",
     "PATCH /api/tools/web", "PATCH /api/tools/skills/{id}", "POST /api/tools/web/secret",
     "POST /api/rules/pause-all", "POST /api/agents/mcp/requests/{id}",
     "POST /api/sessions/{session_id}/do", "POST /api/approvals/{approval_id}",
@@ -109,9 +108,6 @@ def action(route: str, path: dict[str, str], body: dict[str, Any]) -> str | None
         return "model" if enabled(body.get("confirmed")) else None
     if route == "POST /api/hosts/{kind}/token":
         return "keys" if enabled(body.get("clear")) else None
-    if route == "POST /api/models/trash":
-        # Without confirmation the route only returns sizes and other owners.
-        return "model" if enabled(body.get("confirmed")) else None
     if route == "POST /api/tools/web/secret":
         return "keys" if enabled(body.get("clear")) else None
     if route.startswith("PATCH /api/tools/skills/") or route == "PATCH /api/tools/web":

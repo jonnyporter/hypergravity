@@ -1743,7 +1743,7 @@ def week_items_more(shown: int, total: int, next_offset: int) -> str:
     return _i.t("hyg.week_items_more", "Showing {shown} of {total}. Next page: --offset {next_offset}", shown=_i.number(shown, ","), total=_i.number(total, ","), next_offset=_i.number(next_offset, ","))  # words: draft
 
 
-MORE_HELP = _i.Word("hyg.MORE_HELP", "More commands, see hyg help COMMAND\n  glance, pending, session, comments, parts, dictionary, groups, workers\n  issues, requests, publish, actions, files, environment, secret, folders\n  terminals, simulators, models, devices, guests, hosts, connections\n  servers, skills")  # words: draft
+MORE_HELP = _i.Word("hyg.MORE_HELP", "More commands, see hyg help COMMAND\n  glance, pending, session, comments, parts, dictionary, groups, workers\n  issues, requests, publish, actions, files, environment, secret, folders\n  accounts, acp, endpoints, models, studio, settings, imports, web\n  devices, guests, hosts, places, connections, servers, skills, rules\n  terminals, simulators")  # words: draft
 MORE_FLAGS = _i.Word("hyg.MORE_FLAGS", "Use -C DIR for the project. Repeat list options. Use --json for scripts.")  # words: draft
 MORE_DONE = _i.Word("hyg.MORE_DONE", "Done.")  # words: draft
 RAW_OUTPUT = _i.Word("hyg.RAW_OUTPUT", "Redirect file bytes to a file without --json. For details use hyg doc info.")  # words: draft
@@ -1765,6 +1765,10 @@ def more_confirm(command: str, target: str) -> str:
     return _i.t("hyg.more_confirm", "Run hyg {command} for {target}?", command=command, target=target)  # words: draft
 
 
+MORE_SECRET = _i.Word("hyg.MORE_SECRET", "Pipe the key or pairing link, or enter it at the private prompt.")  # words: draft
+MORE_HOOK = _i.Word("hyg.MORE_HOOK", "Use --key-file NEW_FILE to save the new hook key with owner-only access.")  # words: draft
+MORE_HOOK_FAILED = _i.Word("hyg.MORE_HOOK_FAILED", "Check the hook in Rules. To rotate again, choose a new writable file.")  # words: draft
+MORE_REPLACE = _i.Word("hyg.MORE_REPLACE", "Some lines weren’t saved. Check the names and use --replaces NAME for each replacement.")  # words: draft
 __getattr__ = _i.constants(globals())
 
 

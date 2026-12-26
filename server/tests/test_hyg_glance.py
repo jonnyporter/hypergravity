@@ -184,16 +184,17 @@ def test_help_and_widget_lifecycle_all_four_forms(home: Home) -> None:
     assert texts.WIDGET_TOO_FULL in full.stderr
 
     # Remove frees a slot; removing a missing slot exits 1 without the update message.
-    removed = home.hyg(folder, "widget", "rm", "slot-6")
+    assert home.hyg(folder, "widget", "rm", "slot-6").returncode == 3
+    removed = home.hyg(folder, "widget", "rm", "slot-6", "--yes")
     assert removed.returncode == 0, removed.stderr
     assert removed.stdout.strip() == hyg_words.widget_removed("slot-6")
 
-    missing = home.hyg(folder, "widget", "rm", "slot-6")
+    missing = home.hyg(folder, "widget", "rm", "--yes", "slot-6")
     assert missing.returncode == 1
     assert "Widget not found." in missing.stderr
     assert hyg_words.UPDATE_FOR_WIDGETS not in missing.stderr
 
-    rm_json = home.hyg(folder, "widget", "rm", "slot-5", "--json")
+    rm_json = home.hyg(folder, "widget", "rm", "--yes", "slot-5", "--json")
     assert rm_json.returncode == 0, rm_json.stderr
     assert json.loads(rm_json.stdout) == {"deleted": True, "slot": "slot-5"}
 
@@ -259,7 +260,7 @@ def test_widget_scrubbing_omitted_and_relative_project_and_dash_values(home: Hom
             assert secret not in done.stdout
             return dict(json.loads(done.stdout))
         finally:
-            assert home.hyg(cwd, "widget", "rm", slot).returncode == 0
+            assert home.hyg(cwd, "widget", "rm", "--yes", slot).returncode == 0
 
     # Separate non-home cwd with no --project/-C/--session must still scrub all known sessions.
     other = tmp_path / "outside-cwd"
@@ -332,6 +333,9 @@ def test_widget_older_helper_404_shows_update_message(home: Home, tmp_path: Path
         def do_GET(self) -> None:  # noqa: N802
             self._reply()
 
+        def do_POST(self) -> None:  # noqa: N802
+            self._reply()
+
         def do_PUT(self) -> None:  # noqa: N802
             self._reply()
 
@@ -349,7 +353,7 @@ def test_widget_older_helper_404_shows_update_message(home: Home, tmp_path: Path
         for argv in (
             ["widget", "ls"],
             ["widget", "set", "m-1", "--form", "status", "--title", "T", "--status", "ready"],
-            ["widget", "rm", "m-1"],
+            ["widget", "rm", "--yes", "m-1"],
         ):
             done = subprocess.run(
                 [sys.executable, "-m", "hypergravity_server.hyg", *argv],
