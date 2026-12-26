@@ -477,6 +477,8 @@ def _compute_clashes(parts: list[_PartRow]) -> dict[str, list[str]]:
 
 
 def _group_line(row: _GroupRow) -> str:
+    if row.state == "failed" and row.error:
+        return line_of(row.error)
     total = len(row.parts)
     if row.state == "draft":
         return words.group_draft_line(total)

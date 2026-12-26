@@ -869,6 +869,8 @@ def test_part_clash_into_group_marks_failed_and_scrubs_error(
     assert failed["error"] is not None
     assert "clashes" in failed["error"]
     assert secret not in failed["error"]
+    assert "clashes" in failed["line"]
+    assert secret not in failed["line"]
     assert (repo / "app.py").read_text() == "base\n"
 
 
@@ -1433,6 +1435,7 @@ def test_land_survives_project_values_error_and_start_reconciles_persisted_state
         rec1 = restarted.get(f"/api/groups/{g1_id}").json()
         assert rec1["state"] == "failed"
         assert rec1["error"] == words.LANDING_INTERRUPTED
+        assert words.LANDING_INTERRUPTED.rstrip(".") in rec1["line"]
 
         rec2 = restarted.get(f"/api/groups/{g2_id}").json()
         assert rec2["state"] == "landed"
