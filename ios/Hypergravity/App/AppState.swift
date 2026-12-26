@@ -395,9 +395,9 @@ final class AppState: ObservableObject {
         connectionSucceeded()
         self.lastError = nil
 
-        // New keys came with the new code, so the ones from before are over.
+        // The keys from before are over when new ones came with a new code.
         if let previousClient, previousClient !== client {
-            Task { await previousClient.leave() }
+            Task { [updated] in await previousClient.leave(for: updated) }
         }
 
         await refreshAll()

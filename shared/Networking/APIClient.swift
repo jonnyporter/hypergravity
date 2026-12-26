@@ -391,8 +391,11 @@ actor APIClient {
 
     /// Before this phone gives up its keys: it takes itself off the list on the Mac. There is no answer,
     /// since the connection ends with it. When the Mac cannot be reached, its person can do it there.
-    func leave() async {
-        if config.keys != nil { let _: Empty? = try? await send(method: "DELETE", path: "/api/devices/me", timeout: 5) }
+    /// A phone that goes on with the same keys, at another address or after the same code again, stays.
+    func leave(for next: ConnectionConfig? = nil) async {
+        if config.keys != nil, config.token != next?.token {
+            let _: Empty? = try? await send(method: "DELETE", path: "/api/devices/me", timeout: 5)
+        }
         await disconnect()
     }
 
