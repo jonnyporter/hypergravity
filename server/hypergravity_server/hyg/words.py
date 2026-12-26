@@ -570,3 +570,12 @@ def edit_folder_not_found(path: str) -> str:
 # Shown when `hyg edit` is given an empty file path.
 # words: draft
 EDIT_EMPTY_PATH = "Name a file to open: hyg edit FILE."
+
+
+# ------------------------------------------------------------------ first start
+
+# `choose_worker` when neither a ready agent nor an eligible local model is available.
+# words: draft
+FIRST_START_NO_WORKER = (
+    "No agent or model is ready on this Mac. Run hyg agents to sign in, or hyg get to download a model."
+)

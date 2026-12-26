@@ -23,6 +23,7 @@ from .follow import DONE, FAILED, Follower, mark_of
 from .mac import HygProblem, Mac, NeedsYes, open_app
 from .screen import Keyboard, Screen
 from .words import (
+    FIRST_START_NO_WORKER,
     MODES,
     count,
     folder_of,
@@ -218,30 +219,166 @@ def why_not(agent: dict[str, Any]) -> str:
     return agent["detail"] or f"{agent['name']} isn’t responding."
 
 
+_READY_AGENT_ORDER = ("claude", "codex", "antigravity")
+_OLD_HELPER = "Hypergravity is older than this version of hyg. Update the app."
+_THIS_MAC_ONLY = "This can only be done on your Mac."
+_SETTINGS_TIMEOUT = 5.0
+_UNRUNNABLE_MODEL_STATES = frozenset(
+    {"downloading", "incomplete", "drive_missing", "no_access", "unsupported"}
+)
+
+
+def _is_eligible_model(model: dict[str, Any]) -> bool:
+    model_id = model.get("id")
+    if not isinstance(model_id, str) or not model_id or model_id.startswith("download:"):
+        return False
+    state = model.get("state")
+    if state == "loaded" or (state is None and model.get("loaded")):
+        return True
+    if state == "ready" or state is None:
+        return model.get("fit") != "no" and model.get("fits_in_memory") is not False
+    return False
+
+
+def _is_loaded_model(model: dict[str, Any]) -> bool:
+    return _is_eligible_model(model) and (
+        model.get("state") == "loaded" or bool(model.get("loaded"))
+    )
+
+
+def _is_ready_fitting_model(model: dict[str, Any]) -> bool:
+    return _is_eligible_model(model) and not _is_loaded_model(model)
+
+
+def _is_selectable_local_model(model: dict[str, Any], *, allow_too_large: bool) -> bool:
+    """Whether `-m` may resolve to this local model entry."""
+    model_id = model.get("id")
+    if not isinstance(model_id, str) or not model_id or model_id.startswith("download:"):
+        return False
+    state = model.get("state")
+    if state in _UNRUNNABLE_MODEL_STATES:
+        return False
+    if state == "too_large":
+        return allow_too_large
+    if state in ("loaded", "loading"):
+        return True
+    if state == "ready" or state is None:
+        return allow_too_large or bool(model.get("loaded")) or (
+            model.get("fit") != "no" and model.get("fits_in_memory") is not False
+        )
+    return False
+
+
+def _pick_ready_model(models: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Prefers models that fit comfortably, can call tools, and are largest."""
+    if not models:
+        return None
+    yes = [m for m in models if m.get("fit") != "tight"]
+    pool = yes or models
+    able = [m for m in pool if m.get("uses_tools", True)] or pool
+    return max(able, key=lambda m: m.get("size_bytes") or 0)
+
+
+def _first_ready_agent(agents: list[dict[str, Any]]) -> dict[str, Any] | None:
+    ready = [a for a in agents if a.get("state") == "ready"]
+    for agent_id in _READY_AGENT_ORDER:
+        if found := next((a for a in ready if a.get("id") == agent_id), None):
+            return found
+    return ready[0] if ready else None
+
+
+async def _agents_or_empty(mac: Mac) -> list[dict[str, Any]]:
+    """Treats a missing `/api/agents` route on an older helper as no agents."""
+    try:
+        return await all_agents(mac)
+    except HygProblem as exc:
+        if str(exc) == _OLD_HELPER:
+            return []
+        raise
+
+
+async def _default_model_id(mac: Mac) -> str | None:
+    try:
+        default_id = (await mac.get("/api/settings", limit=_SETTINGS_TIMEOUT)).get("default_model")
+    except HygProblem as exc:
+        if str(exc) in (_OLD_HELPER, _THIS_MAC_ONLY):
+            return None
+        raise
+    return default_id if isinstance(default_id, str) and default_id else None
+
+
+async def _pick_ready_local_model(
+    mac: Mac, ready: list[dict[str, Any]], sessions: list[dict[str, Any]]
+) -> dict[str, Any] | None:
+    if not ready:
+        return None
+    ready_ids = {m["id"] for m in ready}
+    default_id = await _default_model_id(mac)
+    if default_id in ready_ids:
+        return next(m for m in ready if m["id"] == default_id)
+    used = next(
+        (
+            s["model_id"]
+            for s in sessions
+            if s["agent_id"] == "local" and s.get("model_id") in ready_ids
+        ),
+        None,
+    )
+    if used:
+        return next(m for m in ready if m["id"] == used)
+    return _pick_ready_model(ready)
+
+
 async def choose_worker(
     mac: Mac, agent: str | None, model: str | None, sessions: list[dict[str, Any]]
 ) -> tuple[str, str | None]:
-    """An agent and one of its models. Without a choice, whoever worked last."""
+    """An agent and one of its models. Without a choice, follows the unified default order."""
     if agent is None and model is None:
         last = sessions[0] if sessions else None
+        agents: list[dict[str, Any]] | None = None
         if last and last["agent_id"] != "local":
-            known = next((a for a in await all_agents(mac) if a["id"] == last["agent_id"]), None)
+            agents = await _agents_or_empty(mac)
+            known = next((a for a in agents if a["id"] == last["agent_id"]), None)
             if known and known["state"] == "ready":
                 return last["agent_id"], last["model_id"]
+
         models = (await mac.get("/api/models"))["models"]
-        loaded = next((m for m in models if m["loaded"]), None)
-        if loaded:
+        eligible = [m for m in models if _is_eligible_model(m)]
+        eligible_ids = {m["id"] for m in eligible}
+        if last and last["agent_id"] == "local" and last.get("model_id") in eligible_ids:
+            return "local", last["model_id"]
+
+        if loaded := next((m for m in eligible if _is_loaded_model(m)), None):
             return "local", loaded["id"]
-        ids = {m["id"] for m in models}
-        used = next((s["model_id"] for s in sessions if s["agent_id"] == "local" and s["model_id"] in ids), None)
-        return "local", used or (models[0]["id"] if len(models) == 1 else None)
+
+        if agents is None:
+            agents = await _agents_or_empty(mac)
+        if ready_agent := _first_ready_agent(agents):
+            return ready_agent["id"], None
+
+        ready = [m for m in eligible if _is_ready_fitting_model(m)]
+        if chosen := await _pick_ready_local_model(mac, ready, sessions):
+            return "local", chosen["id"]
+
+        raise HygProblem(FIRST_START_NO_WORKER)
 
     if agent in (None, "local"):
         models = (await mac.get("/api/models"))["models"]
         if model is None:
-            loaded = next((m for m in models if m["loaded"]), None)
-            return "local", loaded["id"] if loaded else None
-        if found := find_model(models, model, "display_name"):
+            eligible = [m for m in models if _is_eligible_model(m)]
+            if loaded := next((m for m in eligible if _is_loaded_model(m)), None):
+                return "local", loaded["id"]
+            ready = [m for m in eligible if _is_ready_fitting_model(m)]
+            if chosen := await _pick_ready_local_model(mac, ready, sessions):
+                return "local", chosen["id"]
+            # words: draft
+            raise HygProblem(
+                "No model on this Mac is ready. List models with hyg models, or download one with hyg get."
+            )
+        selectable = [
+            m for m in models if _is_selectable_local_model(m, allow_too_large=agent == "local")
+        ]
+        if found := find_model(selectable, model, "display_name"):
             return "local", found["id"]
         if agent == "local":
             raise HygProblem(f"No model on this Mac matches “{model}”. List models with hyg models.")
@@ -305,33 +442,26 @@ def with_piped(words: str, piped: str) -> str:
     return f"{words}\n\n{fence}\n{piped}\n{fence}".strip()
 
 
-async def _default_local_model(
-    mac: Mac, listed: dict[str, Any], models: list[dict[str, Any]]
-) -> dict[str, Any] | None:
+async def _default_local_model(mac: Mac, models: list[dict[str, Any]]) -> dict[str, Any] | None:
     """Matches `LocalModels.default_model` when no local model is loaded."""
-    default_id = listed.get("default_model")
-    if not default_id:
-        with contextlib.suppress(HygProblem):
-            default_id = (await mac.get("/api/settings")).get("default_model")
+    default_id = await _default_model_id(mac)
     if default_id and (found := next((m for m in models if m["id"] == default_id), None)):
         return found
     ready = [m for m in models if m.get("state") == "ready" and m.get("fit") == "yes"]
-    able = [m for m in ready if m.get("uses_tools")] or ready
-    return max(able, key=lambda m: m.get("size_bytes") or 0) if able else None
+    return _pick_ready_model(ready)
 
 
 async def check_effort(mac: Mac, agent_id: str, model_id: str | None, effort: str) -> None:
     """Refuses a level that the chosen model does not have."""
     shown = plain(effort, strict=True)
     if agent_id == "local":
-        listed = await mac.get("/api/models")
-        models = listed["models"]
+        models = (await mac.get("/api/models"))["models"]
         if model_id:
             chosen = next((m for m in models if m["id"] == model_id), None)
         else:
             chosen = next((m for m in models if m.get("loaded")), None)
             if chosen is None:
-                chosen = await _default_local_model(mac, listed, models)
+                chosen = await _default_local_model(mac, models)
         if chosen is not None:
             available = list(chosen.get("efforts") or [])
             # A thinking model with an empty list has not had its levels populated yet.

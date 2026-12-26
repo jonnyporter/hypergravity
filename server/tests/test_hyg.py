@@ -25,8 +25,15 @@ from hypergravity_server import words as texts
 from hypergravity_server.engine import find_engine
 from hypergravity_server.hyg import words
 from hypergravity_server.hyg.__main__ import read
-from hypergravity_server.hyg.commands import _spare_the_work, find_download, find_session, in_folder, with_piped
-from hypergravity_server.hyg.mac import HygProblem
+from hypergravity_server.hyg.commands import (
+    _spare_the_work,
+    choose_worker,
+    find_download,
+    find_session,
+    in_folder,
+    with_piped,
+)
+from hypergravity_server.hyg.mac import HygProblem, Mac
 
 SUPPORT = Path(__file__).parent / "support"
 ENGINE = find_engine()
@@ -81,6 +88,7 @@ class Home:
             "HYPERGRAVITY_CONFIG": str(root / "config.json"),
             "HYPERGRAVITY_DB": str(root / "helper.db"),
             "HYPERGRAVITY_AGENTS_IN": str(root / "programs"),
+            "HYPERGRAVITY_ENGINES": str(root / "no-engines"),
             "HYPERGRAVITY_LMS_BIN": str(SUPPORT / "fake_lms.py"),
             "FAKE_LMS_STATE": str(self.state),
             "HYPERGRAVITY_HOST": "127.0.0.1",
@@ -744,3 +752,303 @@ def test_nothing_moves_the_cursor() -> None:
     assert words.plain("a\x1b[2Jb\r\n") == "a\\u001b[2Jb\n"
     assert words.plain("naïve 日本\t🙂") == "naïve 日本\t🙂"
     assert words.plain("a\u202eb", strict=True) == "a\\u202eb"
+
+
+class _FakeMac:
+    def __init__(
+        self,
+        *,
+        agents: list[dict[str, Any]] | None = None,
+        models: list[dict[str, Any]] | None = None,
+        settings_default_model: str | None = None,
+        settings_error: Exception | None = None,
+    ) -> None:
+        self.agents = agents or []
+        self.models = models or []
+        self.settings_default_model = settings_default_model
+        self.settings_error = settings_error
+        self.calls: list[str] = []
+
+    async def get(self, path: str, **_: Any) -> dict[str, Any]:
+        self.calls.append(path)
+        if path == "/api/agents":
+            return {"agents": self.agents}
+        if path == "/api/models":
+            return {"models": self.models}
+        if path == "/api/settings":
+            if self.settings_error is not None:
+                raise self.settings_error
+            return {"default_model": self.settings_default_model} if self.settings_default_model else {}
+        raise AssertionError(f"Unexpected path: {path}")
+
+
+def test_empty_mac_prints_guidance_and_exits_1(tmp_path: Path) -> None:
+    empty_root = tmp_path.resolve()
+    (empty_root / "models.json").write_text(json.dumps({"models": [], "loaded": []}))
+    empty = Home(empty_root)
+    try:
+        done = empty.hyg(empty.folder("first"), "hello")
+    finally:
+        empty.close()
+    assert done.returncode == 1
+    assert done.stdout == ""
+    assert words.FIRST_START_NO_WORKER in done.stderr
+    assert "hyg agents" in done.stderr and "hyg get" in done.stderr
+
+
+async def test_choose_worker_zero_sessions_prefers_ready_agent_in_order() -> None:
+    ready_local = {"id": "coder-8b", "state": "ready", "loaded": False, "fit": "yes", "fits_in_memory": True}
+    cases = (
+        (
+            [
+                {"id": "antigravity", "state": "ready"},
+                {"id": "codex", "state": "ready"},
+                {"id": "claude", "state": "ready"},
+            ],
+            ("claude", None),
+        ),
+        (
+            [
+                {"id": "antigravity", "state": "ready"},
+                {"id": "codex", "state": "ready"},
+                {"id": "claude", "state": "signed_out"},
+            ],
+            ("codex", None),
+        ),
+        (
+            [
+                {"id": "antigravity", "state": "ready"},
+                {"id": "codex", "state": "missing"},
+                {"id": "claude", "state": "signed_out"},
+            ],
+            ("antigravity", None),
+        ),
+        (
+            [
+                {"id": "opencode", "state": "ready"},
+                {"id": "claude", "state": "signed_out"},
+            ],
+            ("opencode", None),
+        ),
+    )
+    for agents, expected in cases:
+        mac = _FakeMac(agents=agents, models=[ready_local])
+        assert await choose_worker(mac, None, None, []) == expected  # type: ignore[arg-type]
+        assert "/api/settings" not in mac.calls
+
+
+async def test_choose_worker_skips_unusable_local_models() -> None:
+    unusable = [
+        {"id": "m-downloading", "state": "downloading", "loaded": False, "fit": "yes", "fits_in_memory": True},
+        {"id": "download:abc", "state": "loaded", "loaded": True, "fit": "yes", "fits_in_memory": True},
+        {"id": "m-incomplete", "state": "incomplete", "loaded": False, "fit": "yes", "fits_in_memory": True},
+        {"id": "m-drive", "state": "drive_missing", "loaded": False, "fit": "yes", "fits_in_memory": True},
+        {"id": "m-access", "state": "no_access", "loaded": False, "fit": "yes", "fits_in_memory": True},
+        {"id": "m-large", "state": "too_large", "loaded": False, "fit": "no", "fits_in_memory": False},
+        {"id": "m-unsup", "state": "unsupported", "loaded": False, "fit": "yes", "fits_in_memory": True},
+        {"id": "m-loading", "state": "loading", "loaded": True, "fit": "yes", "fits_in_memory": True},
+        {"id": "m-fit-no", "state": "ready", "loaded": False, "fit": "no", "fits_in_memory": False},
+    ]
+    agents = [{"id": "claude", "state": "signed_out"}, {"id": "codex", "state": "missing"}]
+    mac = _FakeMac(agents=agents, models=unusable, settings_default_model="m-downloading")
+    with pytest.raises(HygProblem, match=re.escape(words.FIRST_START_NO_WORKER)):
+        await choose_worker(mac, None, None, [])  # type: ignore[arg-type]
+
+    stale = [{"agent_id": "local", "model_id": "download:abc"}]
+    mac_with_codex = _FakeMac(agents=[{"id": "codex", "state": "ready"}], models=unusable)
+    assert await choose_worker(mac_with_codex, None, None, stale) == ("codex", None)  # type: ignore[arg-type]
+
+    with pytest.raises(HygProblem, match="hyg models.*hyg get"):
+        await choose_worker(mac, "local", None, [])  # type: ignore[arg-type]
+
+    ready_only = [{"id": "coder-8b", "state": "ready", "loaded": False, "fit": "yes", "fits_in_memory": True}]
+    mac_ready = _FakeMac(agents=agents, models=ready_only)
+    assert await choose_worker(mac_ready, "local", None, []) == ("local", "coder-8b")  # type: ignore[arg-type]
+
+    loaded_and_ready = [
+        *ready_only,
+        {"id": "muse-30b", "state": "loaded", "loaded": True, "fit": "yes", "fits_in_memory": True},
+    ]
+    mac_loaded = _FakeMac(agents=agents, models=loaded_and_ready)
+    assert await choose_worker(mac_loaded, "local", None, []) == ("local", "muse-30b")  # type: ignore[arg-type]
+
+
+async def test_choose_worker_explicit_model_ignores_downloads_and_unrunnable() -> None:
+    downloading = {"id": "download:abc", "display_name": "Qwen3.5 9B", "state": "downloading"}
+    unrunnable = [
+        downloading,
+        {"id": "qwen-inc", "display_name": "Qwen Incomplete", "state": "incomplete"},
+        {"id": "qwen-drive", "display_name": "Qwen Drive", "state": "drive_missing"},
+        {"id": "qwen-access", "display_name": "Qwen Access", "state": "no_access"},
+        {"id": "qwen-unsup", "display_name": "Qwen Unsupported", "state": "unsupported"},
+    ]
+    mac_only_bad = _FakeMac(agents=[], models=unrunnable)
+    with pytest.raises(HygProblem, match="No model matches"):
+        await choose_worker(mac_only_bad, None, "qwen", [])  # type: ignore[arg-type]
+    with pytest.raises(HygProblem, match="No model on this Mac matches"):
+        await choose_worker(mac_only_bad, "local", "qwen", [])  # type: ignore[arg-type]
+    with pytest.raises(HygProblem, match="No model on this Mac matches"):
+        await choose_worker(mac_only_bad, "local", "download:abc", [])  # type: ignore[arg-type]
+
+    installed = {"id": "qwen-9b", "display_name": "Qwen3.5 9B", "state": "ready", "fit": "yes", "fits_in_memory": True}
+    mac_both = _FakeMac(agents=[], models=[downloading, installed])
+    assert await choose_worker(mac_both, None, "qwen", []) == ("local", "qwen-9b")  # type: ignore[arg-type]
+    assert await choose_worker(mac_both, "local", "qwen", []) == ("local", "qwen-9b")  # type: ignore[arg-type]
+
+    codex = {"id": "codex", "state": "ready", "models": [{"id": "qwen-code", "name": "Qwen"}]}
+    mac_agent = _FakeMac(agents=[codex], models=[downloading])
+    assert await choose_worker(mac_agent, None, "qwen", []) == ("codex", "qwen-code")  # type: ignore[arg-type]
+
+    big = {"id": "big-70b", "display_name": "Big 70B", "state": "too_large", "fit": "no", "fits_in_memory": False}
+    mac_big = _FakeMac(agents=[], models=[big])
+    assert await choose_worker(mac_big, "local", "big", []) == ("local", "big-70b")  # type: ignore[arg-type]
+    with pytest.raises(HygProblem, match="No model matches"):
+        await choose_worker(mac_big, None, "big", [])  # type: ignore[arg-type]
+
+
+async def test_choose_worker_handles_old_helper_without_agents() -> None:
+    seen_timeouts: dict[str, float | None] = {}
+
+    def make_mac(handler: Callable[[httpx.Request], httpx.Response]) -> Mac:
+        client = httpx.AsyncClient(base_url="http://127.0.0.1", transport=httpx.MockTransport(handler))
+        return Mac("http://127.0.0.1", "tok", client=client)
+
+    def old_helper(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/agents":
+            return httpx.Response(404, json={"detail": "Not Found"})
+        if request.url.path == "/api/models":
+            return httpx.Response(200, json={"models": [{"id": "coder-8b", "loaded": False, "fits_in_memory": True}]})
+        if request.url.path == "/api/settings":
+            seen_timeouts["settings"] = request.extensions.get("timeout", {}).get("read")
+            return httpx.Response(403, json={"detail": "This can only be done on your Mac."})
+        raise AssertionError(f"Unexpected path: {request.url.path}")
+
+    async with make_mac(old_helper) as mac:
+        assert await choose_worker(mac, None, None, []) == ("local", "coder-8b")
+        assert await choose_worker(mac, None, None, [{"agent_id": "codex", "model_id": "default"}]) == (
+            "local",
+            "coder-8b",
+        )
+    assert seen_timeouts["settings"] is not None and seen_timeouts["settings"] <= 5.0
+
+    def old_empty(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/agents":
+            return httpx.Response(404, json={"detail": "Not Found"})
+        return httpx.Response(200, json={"models": []})
+
+    async with make_mac(old_empty) as mac:
+        with pytest.raises(HygProblem, match=re.escape(words.FIRST_START_NO_WORKER)):
+            await choose_worker(mac, None, None, [])
+
+    def auth_error(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/agents":
+            return httpx.Response(401, json={"detail": "Unauthorized"})
+        return httpx.Response(200, json={"models": [{"id": "coder-8b", "state": "ready", "fit": "yes"}]})
+
+    async with make_mac(auth_error) as mac:
+        with pytest.raises(HygProblem, match="key changed"):
+            await choose_worker(mac, None, None, [])
+
+    def settings_auth_error(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/agents":
+            return httpx.Response(200, json={"agents": []})
+        if request.url.path == "/api/settings":
+            return httpx.Response(401, json={"detail": "Unauthorized"})
+        return httpx.Response(200, json={"models": [{"id": "coder-8b", "state": "ready", "fit": "yes"}]})
+
+    async with make_mac(settings_auth_error) as mac:
+        with pytest.raises(HygProblem, match="key changed"):
+            await choose_worker(mac, None, None, [])
+
+    def agents_timeout(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/agents":
+            raise httpx.ReadTimeout("slow")
+        return httpx.Response(200, json={"models": [{"id": "coder-8b", "state": "ready", "fit": "yes"}]})
+
+    async with make_mac(agents_timeout) as mac:
+        with pytest.raises(HygProblem, match="timed out"):
+            await choose_worker(mac, None, None, [])
+
+
+async def test_choose_worker_loaded_local_model_wins_over_ready_agent() -> None:
+    models = [
+        {"id": "coder-8b", "state": "ready", "loaded": False, "fit": "yes", "fits_in_memory": True},
+        {"id": "muse-30b", "state": "loaded", "loaded": True, "fit": "yes", "fits_in_memory": True},
+    ]
+    agents = [{"id": "claude", "state": "ready"}, {"id": "codex", "state": "ready"}]
+    mac = _FakeMac(agents=agents, models=models)
+    assert await choose_worker(mac, None, None, []) == ("local", "muse-30b")  # type: ignore[arg-type]
+    assert "/api/agents" not in mac.calls
+
+    signed_out_last = [{"agent_id": "antigravity", "model_id": "default"}]
+    agents_with_out = [{"id": "antigravity", "state": "signed_out"}, {"id": "codex", "state": "ready"}]
+    mac_after_out = _FakeMac(agents=agents_with_out, models=models)
+    assert await choose_worker(mac_after_out, None, None, signed_out_last) == ("local", "muse-30b")  # type: ignore[arg-type]
+
+    ready_last = [{"agent_id": "codex", "model_id": "default"}]
+    assert await choose_worker(mac, None, None, ready_last) == ("codex", "default")  # type: ignore[arg-type]
+
+    local_last = [{"agent_id": "local", "model_id": "coder-8b"}]
+    assert await choose_worker(mac, None, None, local_last) == ("local", "coder-8b")  # type: ignore[arg-type]
+
+
+async def test_choose_worker_ready_local_model_fallback_order() -> None:
+    models = [
+        {"id": "m-downloading", "state": "downloading", "loaded": False, "fit": "yes", "fits_in_memory": True},
+        {"id": "m-tight", "state": "ready", "loaded": False, "fit": "tight", "fits_in_memory": True},
+        {"id": "m-yes-a", "state": "ready", "loaded": False, "fit": "yes", "fits_in_memory": True},
+        {"id": "m-yes-b", "state": "ready", "loaded": False, "fit": "yes", "fits_in_memory": True},
+    ]
+    agents = [{"id": "claude", "state": "missing"}]
+
+    mac_settings_default = _FakeMac(agents=agents, models=models, settings_default_model="m-yes-b")
+    assert await choose_worker(mac_settings_default, None, None, []) == ("local", "m-yes-b")  # type: ignore[arg-type]
+
+    older_sessions = [
+        {"agent_id": "claude", "model_id": "default"},
+        {"agent_id": "local", "model_id": "m-yes-b"},
+    ]
+    mac_unusable_default = _FakeMac(agents=agents, models=models, settings_default_model="m-downloading")
+    assert await choose_worker(mac_unusable_default, None, None, older_sessions) == ("local", "m-yes-b")  # type: ignore[arg-type]
+
+    mac_no_default = _FakeMac(agents=agents, models=models)
+    assert await choose_worker(mac_no_default, None, None, []) == ("local", "m-yes-a")  # type: ignore[arg-type]
+
+    tool_models = [
+        {"id": "alpha-chat-2b", "state": "ready", "loaded": False, "fit": "yes", "uses_tools": False, "size_bytes": 2_000},
+        {"id": "zeta-coder-14b", "state": "ready", "loaded": False, "fit": "yes", "uses_tools": True, "size_bytes": 14_000},
+    ]
+    assert await choose_worker(_FakeMac(agents=agents, models=tool_models), None, None, []) == (  # type: ignore[arg-type]
+        "local",
+        "zeta-coder-14b",
+    )
+
+    size_models = [
+        {"id": "alpha-coder-4b", "state": "ready", "loaded": False, "fit": "yes", "uses_tools": True, "size_bytes": 4_000},
+        {"id": "zeta-coder-14b", "state": "ready", "loaded": False, "fit": "yes", "uses_tools": True, "size_bytes": 14_000},
+    ]
+    assert await choose_worker(_FakeMac(agents=agents, models=size_models), None, None, []) == (  # type: ignore[arg-type]
+        "local",
+        "zeta-coder-14b",
+    )
+
+    tight_vs_yes = [
+        {"id": "tight-coder-14b", "state": "ready", "loaded": False, "fit": "tight", "uses_tools": True, "size_bytes": 14_000},
+        {"id": "yes-chat-2b", "state": "ready", "loaded": False, "fit": "yes", "uses_tools": False, "size_bytes": 2_000},
+    ]
+    assert await choose_worker(_FakeMac(agents=agents, models=tight_vs_yes), None, None, []) == (  # type: ignore[arg-type]
+        "local",
+        "yes-chat-2b",
+    )
+
+    tight_only = [{"id": "m-tight", "state": "ready", "loaded": False, "fit": "tight", "fits_in_memory": True}]
+    mac_tight = _FakeMac(agents=agents, models=tight_only)
+    assert await choose_worker(mac_tight, None, None, []) == ("local", "m-tight")  # type: ignore[arg-type]
+
+    legacy_loaded = [{"id": "legacy-on", "loaded": True}, {"id": "legacy-off", "loaded": False}]
+    mac_legacy_loaded = _FakeMac(agents=agents, models=legacy_loaded)
+    assert await choose_worker(mac_legacy_loaded, None, None, []) == ("local", "legacy-on")  # type: ignore[arg-type]
+
+    legacy_ready = [{"id": "legacy-off", "loaded": False}]
+    mac_legacy_ready = _FakeMac(agents=agents, models=legacy_ready)
+    assert await choose_worker(mac_legacy_ready, None, None, []) == ("local", "legacy-off")  # type: ignore[arg-type]
