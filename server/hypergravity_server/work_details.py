@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel
 
 from . import words
+from . import i18n
 from .hyg.words import folder_of, given, lines_changed, plain, short_command, short_path, web_place
 from .models import ApprovalRequest, GuardKind, LastRun, PlanStep, SessionSummary, ToolCallItem
 from .preview.browser_tools import SIGN_IN_GATED_TOOL_NAMES, detect_risky_action, origin_of_url
@@ -76,14 +77,14 @@ def clock(stamp: str | None, now: datetime | None = None, *, past: bool = False)
         elif days == 1:
             day = words.YESTERDAY
         elif days < 7:
-            day = f"{at:%A}"
+            day = i18n.date(at, True)
         else:
-            day = f"{at:%b} {at.day}"
+            day = i18n.date(at, False)
     else:
         days = (at.date() - today).days
-        day = f"{at:%A}" if days < 7 else f"{at:%b} {at.day}"
+        day = i18n.date(at, True) if days < 7 else i18n.date(at, False)
         day = None if days <= 0 else words.TOMORROW if days == 1 else day
-    return words.at_a_time(f"{at:%I:%M %p}".removeprefix("0"), day)
+    return words.at_a_time(i18n.clock(at), day)
 
 
 # What it does

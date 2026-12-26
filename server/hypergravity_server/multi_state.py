@@ -28,15 +28,15 @@ from .models import (
 )
 from .projects import MAX_ROUNDS, ChosenCheck
 from .work import (
-    _CHOOSE_CHECKS,
-    _FIX_CHECKS,
-    _GO_BACK,
-    _GO_ON,
-    _RETRY,
-    _RUN_CHECKS,
-    _SHOW_CHANGES,
-    _SHOW_CHECKS,
-    _STOP,
+    _choose_checks_step,
+    _fix_checks_step,
+    _go_back_step,
+    _go_on_step,
+    _retry_step,
+    _run_checks_step,
+    _show_changes_step,
+    _show_checks_step,
+    _stop_step,
     Checking,
     Facts,
     Now,
@@ -793,7 +793,7 @@ def _checking_work(
             state="working",
             why="checking",
             line=words.multi_running_checks(running_repo.name),
-            next=_STOP,
+            next=_stop_step(),
             **given,
         )
     if waiting_repo is not None:
@@ -801,7 +801,7 @@ def _checking_work(
             state="working",
             why="waiting",
             line=words.WAITS_FOR_CHECKS,
-            next=_STOP,
+            next=_stop_step(),
             **given,
         )
     return None
@@ -918,8 +918,8 @@ def _landing_outcome(
                     state="needs_you",
                     why="checks_failed",
                     line=words.multi_checks_failed(_names_of(landing.failed_check_repos, by_id)),
-                    next=_FIX_CHECKS,
-                    also=[_SHOW_CHECKS],
+                    next=_fix_checks_step(),
+                    also=[_show_checks_step()],
                     **given,
                 )
             if landing.errors:
@@ -1175,7 +1175,7 @@ def multi_work_of(
             state="working",
             why="writing",
             line=doing(session.active_state, now.detail, now.step, plan, scrub=scrub),
-            next=_STOP,
+            next=_stop_step(),
             **given,
         )
     if checking_work := _checking_work(git_repos, now, given):
@@ -1242,21 +1242,21 @@ def multi_work_of(
                 state="needs_you",
                 why="checks_failed",
                 line=words.multi_checks_failed(failed_names),
-                next=_FIX_CHECKS,
-                also=[_SHOW_CHECKS],
+                next=_fix_checks_step(),
+                also=[_show_checks_step()],
                 **given,
             )
 
     if session.last_run and outcome in ("error", "cut_off", "turn_limit", "interrupted", "empty"):
         line, is_retry = failure(session.last_run)
-        step = _RETRY if is_retry else _GO_ON
+        step = _retry_step() if is_retry else _go_on_step()
         return Work(state="needs_you", why="failed", line=line, next=step, **given)
 
     if outcome == "stopped":
         if record.run_files:
             line = words.you_stopped_it(record.run_files, step_of_plan(session.plan_steps))
-            also = [_GO_BACK] if record.can_go_back else []
-            return Work(state="needs_you", why="stopped", line=line, next=_GO_ON, also=also, **given)
+            also = [_go_back_step()] if record.can_go_back else []
+            return Work(state="needs_you", why="stopped", line=line, next=_go_on_step(), also=also, **given)
         if own := _own_multi_work(
             session, record, git_repos, plain_changed, repo_now_map, agg_checks, agg_main,
             weakest_main_repo, weakest_req_pair, branch, now, given,
@@ -1266,7 +1266,7 @@ def multi_work_of(
             state="done",
             why="stopped",
             line=words.YOU_STOPPED_IT_EARLY,
-            next=_quiet(_GO_ON),
+            next=_quiet(_go_on_step()),
             **given,
         )
 
@@ -1303,8 +1303,8 @@ def _own_multi_work(
                 state="done" if record.seen else "ready",
                 why="changed",
                 line=words.changed_in_folder(total, label),
-                next=_quiet(_SHOW_CHANGES) if record.seen else _SHOW_CHANGES,
-                also=[_GO_BACK] if record.can_go_back else [],
+                next=_quiet(_show_changes_step()) if record.seen else _show_changes_step(),
+                also=[_go_back_step()] if record.can_go_back else [],
                 **given,
             )
         if not now.has_engine and (agg_changes := given.get("changes")) is not None:
@@ -1312,8 +1312,8 @@ def _own_multi_work(
                 state="done" if record.seen else "ready",
                 why="changed",
                 line=words.changed_in_folder(agg_changes.files, folder_name(session)),
-                next=_quiet(_SHOW_CHANGES) if record.seen else _SHOW_CHANGES,
-                also=[_GO_BACK] if record.can_go_back else [],
+                next=_quiet(_show_changes_step()) if record.seen else _show_changes_step(),
+                also=[_go_back_step()] if record.can_go_back else [],
                 **given,
             )
         return None
@@ -1381,7 +1381,7 @@ def _own_multi_work(
                 why="committed",
                 line=words.only_on_this_mac(unpushed_direct),
                 next=WorkStep(do="push_all", title=words.PUSH_ALL),
-                also=[_beside(_RUN_CHECKS)] if is_open else [],
+                also=[_beside(_run_checks_step())] if is_open else [],
                 **given,
             )
 
@@ -1404,7 +1404,7 @@ def _own_multi_work(
         return _requested(
             weakest_req_pair[1],
             branch,
-            [_beside(_RUN_CHECKS)] if is_open else [],
+            [_beside(_run_checks_step())] if is_open else [],
             given,
         )
 
@@ -1418,7 +1418,7 @@ def _own_multi_work(
             state="ready",
             why="no_checks",
             line=words.multi_changed_repos(len(git_repos)),
-            next=_SHOW_CHANGES,
+            next=_show_changes_step(),
             **given,
         )
 
@@ -1501,7 +1501,7 @@ def _own_multi_work(
             state="ready",
             why="unchecked",
             line=line,
-            next=_RUN_CHECKS,
+            next=_run_checks_step(),
             also=[_beside(land), *others],
             **given,
         )
@@ -1512,7 +1512,7 @@ def _own_multi_work(
             why="no_checks",
             line=words.multi_without_checks(len(open_repos)),
             next=land,
-            also=[_CHOOSE_CHECKS, *others],
+            also=[_choose_checks_step(), *others],
             **given,
         )
 
@@ -1521,7 +1521,7 @@ def _own_multi_work(
         why="no_checks",
         line=words.multi_changed_repos(len(open_repos)),
         next=land,
-        also=[_beside(_RUN_CHECKS), *others],
+        also=[_beside(_run_checks_step()), *others],
         **given,
     )
 

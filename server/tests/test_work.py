@@ -428,7 +428,7 @@ def _texts() -> list[tuple[str, str, str]]:
         found = getattr(words, name)
         kind = kind.removeprefix("dict[str, ").removeprefix("tuple[").removesuffix("]").removesuffix(", ...")
         several = found.values() if isinstance(found, dict) else found if isinstance(found, tuple) else [found]
-        texts += [(name, kind, text) for text in several]
+        texts += [(name, kind, text() if callable(text) else text) for text in several]
     for name, function in vars(words).items():
         kind = getattr(function, "__annotations__", {}).get("return")
         if name.startswith("_") or kind not in ("Line", "Button", "Note", "Part", "Sentence", "Question", "Message"):

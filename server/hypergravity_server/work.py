@@ -521,17 +521,48 @@ def order_of(state: WorkState, why: str, updated_at: str) -> int:
 # The steps on the way into main that nobody can stop any more. They take a moment.
 GOES_TO_ITS_END = ("merge", "apply_local", "prove")
 
-_STOP = WorkStep(do="stop", title=words.STOP)
-_GO_ON = WorkStep(do="go_on", title=words.GO_ON)
-_RETRY = WorkStep(do="retry", title=words.TRY_AGAIN)
-_SHOW_CHANGES = WorkStep(do="show_changes", title=words.SHOW_CHANGES)
-_GO_BACK = OtherStep(do="go_back", title=words.UNDO_CHANGES)
-_CHOOSE_CHECKS = OtherStep(do="choose_checks", title=words.CHOOSE_CHECKS)
-_RUN_CHECKS = WorkStep(do="check", title=words.RUN_CHECKS)
-_FIX_CHECKS = WorkStep(do="fix_checks", title=words.FIX_CHECKS)
-_SHOW_CHECKS = OtherStep(do="show_checks", title=words.SHOW_CHECKS)
-_PULL_REQUEST = OtherStep(do="pull_request", title=words.PULL_REQUEST)
-_OPEN_REQUEST = WorkStep(do="open_request", title=words.OPEN_REQUEST)
+def _stop_step() -> WorkStep:
+    return WorkStep(do="stop", title=words.STOP)
+
+
+def _go_on_step() -> WorkStep:
+    return WorkStep(do="go_on", title=words.GO_ON)
+
+
+def _retry_step() -> WorkStep:
+    return WorkStep(do="retry", title=words.TRY_AGAIN)
+
+
+def _show_changes_step() -> WorkStep:
+    return WorkStep(do="show_changes", title=words.SHOW_CHANGES)
+
+
+def _go_back_step() -> OtherStep:
+    return OtherStep(do="go_back", title=words.UNDO_CHANGES)
+
+
+def _choose_checks_step() -> OtherStep:
+    return OtherStep(do="choose_checks", title=words.CHOOSE_CHECKS)
+
+
+def _run_checks_step() -> WorkStep:
+    return WorkStep(do="check", title=words.RUN_CHECKS)
+
+
+def _fix_checks_step() -> WorkStep:
+    return WorkStep(do="fix_checks", title=words.FIX_CHECKS)
+
+
+def _show_checks_step() -> OtherStep:
+    return OtherStep(do="show_checks", title=words.SHOW_CHECKS)
+
+
+def _pull_request_step() -> OtherStep:
+    return OtherStep(do="pull_request", title=words.PULL_REQUEST)
+
+
+def _open_request_step() -> WorkStep:
+    return WorkStep(do="open_request", title=words.OPEN_REQUEST)
 
 
 def work_of(
@@ -653,7 +684,7 @@ def _case(
         plan = step_of_plan(session.plan_steps)
         return Work(
             state="working", why="writing", line=doing(session.active_state, now.detail, now.step, plan, scrub=scrub),
-            next=_STOP, **facts,
+            next=_stop_step(), **facts,
         )  # fmt: skip
     if now.checking is not None:
         return _checking(now.checking, facts)
@@ -681,19 +712,19 @@ def _case(
         return work
     if session.last_run and outcome in ("error", "cut_off", "turn_limit", "interrupted", "empty"):
         line, is_retry = failure(session.last_run)
-        step = _RETRY if is_retry else _GO_ON
+        step = _retry_step() if is_retry else _go_on_step()
         if is_from_before:
             return Work(state="done", why="stopped", line=line, next=_quiet(step), **facts)
         return Work(state="needs_you", why="failed", line=line, next=step, **facts)
     if outcome == "stopped":
         if record.run_files:
             line = words.you_stopped_it(record.run_files, step_of_plan(session.plan_steps))
-            also = [_GO_BACK] if record.can_go_back else []
-            return Work(state="needs_you", why="stopped", line=line, next=_GO_ON, also=also, **facts)
+            also = [_go_back_step()] if record.can_go_back else []
+            return Work(state="needs_you", why="stopped", line=line, next=_go_on_step(), also=also, **facts)
         if work := _own_work(session, record, now, facts):
             return work
         line = words.YOU_STOPPED_IT if is_from_before else words.YOU_STOPPED_IT_EARLY
-        return Work(state="done", why="stopped", line=line, next=_quiet(_GO_ON), **facts)
+        return Work(state="done", why="stopped", line=line, next=_quiet(_go_on_step()), **facts)
     if work := _own_work(session, record, now, facts):
         return work
     if record.seen:
@@ -921,7 +952,7 @@ def _checks(
 
 def _checking(run: Checking, facts: dict[str, Any]) -> Work:
     why = "waiting" if run.is_waiting else "checking"
-    return Work(state="working", why=why, line=_what_runs(run), next=_STOP, **facts)
+    return Work(state="working", why=why, line=_what_runs(run), next=_stop_step(), **facts)
 
 
 def _what_runs(run: Checking) -> str:
@@ -935,7 +966,7 @@ def _landing(landing: WorkLanding, now: Now, facts: dict[str, Any]) -> Work:
     line = landing.line if now.checking is None else _what_runs(now.checking)
     return Work(
         state="working", why="landing" if landing.place == 1 else "waiting", line=line,
-        next=None if landing.step in GOES_TO_ITS_END and now.checking is None else _STOP,
+        next=None if landing.step in GOES_TO_ITS_END and now.checking is None else _stop_step(),
         landing=landing.model_copy(update={"line": line}), **facts,
     )  # fmt: skip
 
@@ -950,7 +981,7 @@ def _not_landed(record: WorkRecord, facts: dict[str, Any]) -> Work | None:
     if record.not_landed is None or known is None or "main" not in facts or _has_arrived(known) or known.clash:
         return None
     has_excluded = any(ids for ids in record.excluded_parts.values())
-    also = [_beside(_SHOW_CHANGES)] if has_excluded else [_PULL_REQUEST] if known.takes_requests else []
+    also = [_beside(_show_changes_step())] if has_excluded else [_pull_request_step()] if known.takes_requests else []
     return Work(
         state="needs_you", why="not_landed", line=words.not_landed(known.target, record.not_landed),
         next=WorkStep(do="land", title=words.TRY_AGAIN), also=also, **facts,
@@ -992,8 +1023,8 @@ def _tests_bent(record: WorkRecord, facts: dict[str, Any]) -> Work | None:
         state="needs_you",
         why="tests_bent",
         line=words.tests_bent(len(blocked), paths, {f.kind for f in blocked}),
-        next=_FIX_CHECKS,
-        also=[_beside(_SHOW_CHANGES), _SHOW_CHECKS],
+        next=_fix_checks_step(),
+        also=[_beside(_show_changes_step()), _show_checks_step()],
         **facts,
     )
 
@@ -1017,7 +1048,7 @@ def _failed_checks(record: WorkRecord, now: Now, facts: dict[str, Any]) -> Work 
         line = said_by(chosen[bad[0].check], bad[0])
     else:
         line = words.check_failed(chosen[bad[0].check].name, len(bad) - 1)
-    return Work(state="needs_you", why="checks_failed", line=line, next=_FIX_CHECKS, also=[_SHOW_CHECKS], **facts)
+    return Work(state="needs_you", why="checks_failed", line=line, next=_fix_checks_step(), also=[_show_checks_step()], **facts)
 
 
 def _has_arrived(facts: Facts) -> bool:
@@ -1054,12 +1085,12 @@ def _limit(limit: Limit, now: Now, facts: dict[str, Any]) -> Work:
     state = WorkLimit(agent=limit.agent, name=limit.name, until=limit.until)
     if (until := moment(limit.until)) and until <= datetime.now().astimezone():
         line = words.limit_is_over(limit.name)
-        return Work(state="needs_you", why="limit", line=line, next=_GO_ON, limit=state, **facts)
+        return Work(state="needs_you", why="limit", line=line, next=_go_on_step(), limit=state, **facts)
     at = clock(limit.until)
     line = words.limit_starts_again(limit.name, at) if at else words.limit_used_up(limit.name)
     wait = OtherStep(do="wait", title=words.go_on_at(at)) if at else None
     if not now.helpers:
-        step = WorkStep(do="wait", title=wait.title) if wait else _RETRY
+        step = WorkStep(do="wait", title=wait.title) if wait else _retry_step()
         return Work(state="needs_you", why="limit", line=line, next=step, limit=state, **facts)
     helper, name, left = now.helpers[0]
     percent = None if left is None else round(left * 100)
@@ -1075,7 +1106,7 @@ def _limit(limit: Limit, now: Now, facts: dict[str, Any]) -> Work:
 def _waiting_for_limit(limit: Limit, facts: dict[str, Any]) -> Work:
     line = words.still_used_up if limit.is_again else words.goes_on_at
     return Work(
-        state="working", why="waiting", line=line(clock(limit.until) or ""), next=_STOP,
+        state="working", why="waiting", line=line(clock(limit.until) or ""), next=_stop_step(),
         limit=WorkLimit(agent=limit.agent, name=limit.name, until=limit.until, goes_on=True), **facts,
     )  # fmt: skip
 
@@ -1108,8 +1139,8 @@ def _guard(guard: Guard, record: WorkRecord, facts: dict[str, Any]) -> Work:
         saved=saved,
         line=line_of(line),
     )
-    also = [_GO_BACK] if saved else []
-    return Work(state="needs_you", why="guard", line=line, next=_GO_ON, also=also, guard=state, **facts)
+    also = [_go_back_step()] if saved else []
+    return Work(state="needs_you", why="guard", line=line, next=_go_on_step(), also=also, guard=state, **facts)
 
 
 def _own_work(session: SessionSummary, record: WorkRecord, now: Now, given: dict[str, Any]) -> Work | None:
@@ -1123,11 +1154,11 @@ def _own_work(session: SessionSummary, record: WorkRecord, now: Now, given: dict
         return None
     if now.has_engine and (facts is None or facts.is_repo):
         # The engine is about to say more.
-        return Work(state="ready", why="no_checks", line=words.changed(files), next=_SHOW_CHANGES, **given)
+        return Work(state="ready", why="no_checks", line=words.changed(files), next=_show_changes_step(), **given)
     return Work(
         state="done" if record.seen else "ready", why="changed",
         line=words.changed_in_folder(files, folder_name(session)),
-        next=_quiet(_SHOW_CHANGES) if record.seen else _SHOW_CHANGES, also=[_GO_BACK] if record.can_go_back else [], **given,
+        next=_quiet(_show_changes_step()) if record.seen else _show_changes_step(), also=[_go_back_step()] if record.can_go_back else [], **given,
     )  # fmt: skip
 
 
@@ -1139,7 +1170,7 @@ def _in_repository(record: WorkRecord, facts: Facts, now: Now, given: dict[str, 
         if not _has_arrived(facts):
             return Work(
                 state="ready", why="committed", line=words.only_on_this_mac(facts.unpushed),
-                next=WorkStep(do="push", title=words.PUSH), also=[_beside(_RUN_CHECKS)] if is_open else [], **given,
+                next=WorkStep(do="push", title=words.PUSH), also=[_beside(_run_checks_step())] if is_open else [], **given,
             )  # fmt: skip
         landed = facts.landed
         if not landed.is_complete:
@@ -1160,7 +1191,7 @@ def _in_repository(record: WorkRecord, facts: Facts, now: Now, given: dict[str, 
         )  # fmt: skip
 
     if record.request is not None and record.request.state != "closed" and facts.is_pushed:
-        return _requested(record.request, branch, [_beside(_RUN_CHECKS)] if is_open else [], given)
+        return _requested(record.request, branch, [_beside(_run_checks_step())] if is_open else [], given)
 
     others: list[OtherStep] = []
     clash = None
@@ -1173,9 +1204,9 @@ def _in_repository(record: WorkRecord, facts: Facts, now: Now, given: dict[str, 
             note = words.takes_in_first(facts.behind, branch)
         land = WorkStep(do="land", title=words.merge_into(branch), note=note)
         if facts.takes_requests:
-            others = [_PULL_REQUEST]
+            others = [_pull_request_step()]
             if now.lands_by_request:
-                others, land = [_beside(land)], WorkStep(do=_PULL_REQUEST.do, title=_PULL_REQUEST.title)
+                others, land = [_beside(land)], WorkStep(do=_pull_request_step().do, title=_pull_request_step().title)
     if checks.state == "passed":
         only = facts.results[0] if len(now.checks) == 1 and len(facts.results) == 1 else None
         line = said_by(now.checks[0], only) if only else words.checks_passed(checks.passed)
@@ -1187,13 +1218,13 @@ def _in_repository(record: WorkRecord, facts: Facts, now: Now, given: dict[str, 
     if is_open:
         line = (words.changed_checks_stopped if checks.state == "stopped" else words.changed_not_checked)(facts.files)
         return Work(
-            state="ready", why="unchecked", line=line, next=_RUN_CHECKS, also=[_beside(land), *others], **given
+            state="ready", why="unchecked", line=line, next=_run_checks_step(), also=[_beside(land), *others], **given
         )
     # None are chosen, or it is not known yet what they said.
     if checks.state == "none":
-        line, first = words.changed_without_checks(facts.files), _CHOOSE_CHECKS
+        line, first = words.changed_without_checks(facts.files), _choose_checks_step()
     else:
-        line, first = words.changed(facts.files), _beside(_RUN_CHECKS)
+        line, first = words.changed(facts.files), _beside(_run_checks_step())
     return Work(state="ready", why="no_checks", line=line, next=land, also=[first, *others], **given)
 
 
@@ -1204,16 +1235,16 @@ def _requested(request: WorkRequest, branch: str | None, also: list[OtherStep], 
         return Work(state="done", why="in_main", line=words.request_was_merged(number), **given)
     if request.failed:
         line = words.request_checks_failed(request.failed, number)
-        return Work(state="needs_you", why="checks_failed", line=line, next=_OPEN_REQUEST, also=also, **given)
+        return Work(state="needs_you", why="checks_failed", line=line, next=_open_request_step(), also=also, **given)
     match request.waits_for:
         case "checks" | "review":
             say = words.request_waits_for_checks if request.waits_for == "checks" else words.request_waits_for_review
-            return Work(state="working", why="request_open", line=say(number), next=_quiet(_OPEN_REQUEST), also=also, **given)
+            return Work(state="working", why="request_open", line=say(number), next=_quiet(_open_request_step()), also=also, **given)
         case "changes" | "clash":
             line = words.request_needs_changes(number) if request.waits_for == "changes" else words.request_clashes(number, branch)
-            return Work(state="needs_you", why="request_open", line=line, next=_OPEN_REQUEST, also=also, **given)
+            return Work(state="needs_you", why="request_open", line=line, next=_open_request_step(), also=also, **given)
     line = words.request_is_draft(number) if request.waits_for == "draft" else words.request_can_be_merged(number)
-    return Work(state="ready", why="request_open", line=line, next=_OPEN_REQUEST, also=also, **given)
+    return Work(state="ready", why="request_open", line=line, next=_open_request_step(), also=also, **given)
 
 
 def _beside(step: WorkStep) -> OtherStep:
