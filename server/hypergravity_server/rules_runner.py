@@ -693,6 +693,24 @@ class RulesRunner:
         await self._emit_event({"type": "rules_paused_changed", "paused_all": True})
         return globals_row
 
+    async def delete_rule(self, rule_id: str) -> None:
+        """Cancel waiting decisions before their rule and project disappear."""
+        if rule_id in self._active_rules:
+            raise RuleRunConflictError(words.RULE_RUNNING)
+        async with self._lock_for(rule_id):
+            runs = [run for run in await self.store.load_open_runs("rule") if run["owner_id"] == rule_id]
+            for run in runs:
+                if run["state"] == "uncertain" or any(
+                    step["state"] == "uncertain" or (step["state"] == "running" and step["effect"] == "external_once")
+                    for step in run["steps"]
+                ):
+                    raise RuleRunConflictError(words.RULE_REVIEW_BEFORE_DELETE)
+                if run["state"] not in ("waiting_approval", "paused_disk"):
+                    raise RuleRunConflictError(words.RULE_RUNNING)
+            for run in runs:
+                await self._cancel_run_and_steps(run["run_id"], rule_id=rule_id, reason=words.RULE_REMOVED)
+            await self.store.delete_rule_state(rule_id)
+
     async def _cancel_run_and_steps(
         self,
         run_id: str,
@@ -723,7 +741,7 @@ class RulesRunner:
             elif state in ("waiting_approval", "running"):
                 next_state = "denied" if state == "waiting_approval" else "skipped"
                 await self.store.update_step(step_run_id, state=next_state, error=reason, ended_at=now_iso)
-            elif state == "pending":
+            elif state in ("pending", "paused_disk"):
                 await self.store.update_step(step_run_id, state="skipped", ended_at=now_iso)
         if saw_uncertain:
             await self.store.update_run(run_id, state="uncertain", summary=words.RULE_UNCERTAIN)

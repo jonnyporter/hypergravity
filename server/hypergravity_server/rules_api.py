@@ -1794,14 +1794,17 @@ def register_rules_routes(
 
     @app.delete("/api/rules/{rule_id}", dependencies=all_guards)
     async def delete_rule(rule_id: str, body: DeleteRuleRequest, request: Request) -> dict[str, Any]:
-        store, _, triggers = _require_store_runner_triggers(request)
+        store, runner, triggers = _require_store_runner_triggers(request)
         if not body.confirm:
             raise HTTPException(status_code=400, detail=words.RULE_CONFIRM_REQUIRED)
         state = await store.get_rule_state(rule_id)
         if state is None:
             raise HTTPException(status_code=404, detail=words.RULE_NOT_FOUND)
         project_path = await _ensure_project_allowed(request, str(state["project_path"]))
-        await store.delete_rule_state(rule_id)
+        try:
+            await runner.delete_rule(rule_id)
+        except RuleRunnerError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
         removed_file = False
         if body.remove_file:
             try:

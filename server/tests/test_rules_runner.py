@@ -2267,3 +2267,21 @@ async def test_retrying_first_agent_step_keeps_external_content(tmp_path: Path) 
     assert calls[1][0] == "s1" and calls[1][1] is not None and '<external_content source="webhook">' in calls[1][1]
     assert '"note":"payload"' in calls[1][2]
     assert calls[2][0] == "s2" and calls[2][1] is None
+
+
+async def test_delete_preserves_uncertain_external_steps(tmp_path: Path) -> None:
+    _, store = await _init_store(tmp_path)
+    spec = _make_spec()
+    await _seed_state(store, spec, tmp_path)
+    run = await store.create_run(
+        owner_kind="rule", owner_id=spec.id, rule_id=spec.id, trigger_kind="manual", state="waiting_approval",
+    )
+    # The step can be uncertain before its run has been updated.
+    step = await store.begin_step(
+        run_id=run["run_id"], owner_kind="rule", owner_id=spec.id, step_id="publish", attempt=1,
+        kind="gate", effect="external_once", state="uncertain",
+    )
+    with pytest.raises(RuleRunConflictError):
+        await RulesRunner(store).delete_rule(spec.id)
+    assert await store.get_rule_state(spec.id) is not None
+    assert (await store.list_steps(run["run_id"]))[0]["step_run_id"] == step["step_run_id"]

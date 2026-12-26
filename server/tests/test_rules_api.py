@@ -1416,7 +1416,8 @@ def test_runs_scrubs_json_key_context_keys_and_nested_ids(tmp_path: Path) -> Non
         assert step_out["payload_sha256"] == seeded["payload_sha256"]
 
 
-def test_waiting_rule_is_visible_in_the_session_list_until_paused(tmp_path: Path) -> None:
+@pytest.mark.parametrize("remove", [False, True])
+def test_waiting_rule_is_visible_in_the_session_list_until_stopped(tmp_path: Path, remove: bool) -> None:
     repo = make_repo(tmp_path / "project")
     spec = _schedule_spec(steps=[
         {"id": "choose", "kind": "ask", "effect": "read_only", "question": "Which colour?"},
@@ -1436,5 +1437,12 @@ def test_waiting_rule_is_visible_in_the_session_list_until_paused(tmp_path: Path
         assert row["work"]["why"] == "rule_step"
         assert mac.get("/api/glance").json()["counts"]["needs_you"] == 1
         assert mac.get(f"/api/sessions/{sid}").json()["session"]["work"] == row["work"]
-        assert mac.post("/api/rules/pause-all", json={"paused": True}).status_code == 200
+        if remove:
+            assert mac.post(path + "/enable", json={"enabled": False}).status_code == 200
+            deleted = mac.request("DELETE", path, json={"confirm": True, "remove_file": True})
+            assert deleted.status_code == 200 and deleted.json()["removed_file"]
+        else:
+            assert mac.post("/api/rules/pause-all", json={"paused": True}).status_code == 200
+        assert mac.get("/api/decisions").json()["count"] == 0
+        assert mac.get("/api/rules").json()["waiting"] == []
         assert mac.get(f"/api/sessions/{sid}").json()["session"]["work"]["why"] != "rule_step"

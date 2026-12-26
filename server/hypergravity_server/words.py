@@ -3906,6 +3906,8 @@ RULE_TOKEN_BUDGET: Sentence = _i.Word("RULE_TOKEN_BUDGET", "Stopped at the token
 # Shown when a second run is requested while the same rule is already running.
 # words: draft
 RULE_RUNNING: Sentence = _i.Word("RULE_RUNNING", "This rule is already running.")
+RULE_REVIEW_BEFORE_DELETE: Sentence = "Check whether the step finished before deleting this rule."  # words: draft
+RULE_REMOVED: Sentence = "The rule was deleted."  # words: draft
 
 # Shown when approving or denying a step whose state or payload hash changed.
 # words: draft
