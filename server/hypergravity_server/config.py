@@ -32,6 +32,62 @@ DEFAULT_LM_STUDIO_URL = "http://127.0.0.1:1234"
 DEFAULT_MODEL = "muse-glimmer-1.5-30b-mlx"
 DEFAULT_WORKSPACE = "~/Developer"
 DEFAULT_WORMHOLE_URL = "https://oovra-relay.pages.dev"
+DEFAULT_FALLBACK_ORDER: tuple[str, ...] = ("codex", "antigravity", "local")
+DEFAULT_GUARD_SETTINGS: dict[str, int | float] = {
+    "same_error_limit": 4,
+    "no_progress_turns": 7,
+    "no_progress_share": 0.05,
+    "stall_seconds": 180,
+    "emptied_min_lines": 200,
+    "emptied_min_bytes": 8192,
+    "min_free_disk_gb": 2.0,
+    "max_run_disk_drop_gb": 5.0,
+}
+_GUARD_BOUNDS: dict[str, tuple[type[int | float], int | float, int | float]] = {
+    "same_error_limit": (int, 2, 20),
+    "no_progress_turns": (int, 3, 30),
+    "no_progress_share": (float, 0.01, 0.50),
+    "stall_seconds": (int, 60, 1800),
+    "emptied_min_lines": (int, 20, 5000),
+    "emptied_min_bytes": (int, 512, 1048576),
+    "min_free_disk_gb": (float, 0.5, 50.0),
+    "max_run_disk_drop_gb": (float, 1.0, 100.0),
+}
+
+
+def default_worker_settings() -> dict[str, Any]:
+    return {
+        "hand_over_auto": False,
+        "suggest_local_when_low": True,
+        "fallback_order": list(DEFAULT_FALLBACK_ORDER),
+        "guards": dict(DEFAULT_GUARD_SETTINGS),
+    }
+
+
+def normalize_worker_settings(raw: object) -> dict[str, Any]:
+    """Merge saved worker settings over defaults, keeping only valid values."""
+    settings = default_worker_settings()
+    if not isinstance(raw, dict):
+        return settings
+    if isinstance(raw.get("hand_over_auto"), bool):
+        settings["hand_over_auto"] = raw["hand_over_auto"]
+    if isinstance(raw.get("suggest_local_when_low"), bool):
+        settings["suggest_local_when_low"] = raw["suggest_local_when_low"]
+    raw_order = raw.get("fallback_order")
+    if isinstance(raw_order, list) and all(isinstance(item, str) for item in raw_order):
+        settings["fallback_order"] = list(dict.fromkeys(raw_order))
+    raw_guards = raw.get("guards")
+    if isinstance(raw_guards, dict):
+        guards = settings["guards"]
+        for key, (kind, low, high) in _GUARD_BOUNDS.items():
+            value = raw_guards.get(key)
+            if isinstance(value, bool):
+                continue
+            if kind is int and isinstance(value, int) and low <= value <= high:
+                guards[key] = value
+            elif kind is float and isinstance(value, (int, float)) and low <= float(value) <= high:
+                guards[key] = float(value)
+    return settings
 # The relay's first address. It leads to the same rooms, so phones paired with it keep working.
 FORMER_WORMHOLE_URLS = frozenset({"https://hypergravity-wormhole.example.workers.dev"})
 
@@ -254,6 +310,7 @@ class ServerConfig:
     # There may be a phone from before version 3, which has to scan the code once more. Until the
     # first phone is paired (before.py).
     before: dict[str, str] | None = field(default=None, repr=False)
+    workers: dict[str, Any] = field(default_factory=default_worker_settings)
 
     def lan_url(self) -> str:
         ip = get_lan_ip()
@@ -416,6 +473,7 @@ def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
     if not isinstance(devices, dict) or not all(_is_device(row) for row in devices.values()):
         raise ConfigError(f"Invalid list of phones in {path}.")
     before = _kept_from_before(data.get("before"))
+    workers = normalize_worker_settings(data.get("workers"))
     cfg = ServerConfig(
         token=token,
         server_id=server_id,
@@ -431,6 +489,7 @@ def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
         mac_key=mac_key,
         devices=devices,
         before=before,
+        workers=workers,
     )
 
     if dirty or not path.exists():
@@ -456,6 +515,7 @@ def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
             mac_key=mac_key,
             devices=devices,
             before=before,
+            workers=workers,
         )
         save_config(persisted, path)
     else:

@@ -65,6 +65,8 @@ _ROUTES = {
     "GET /api/agents": 200,
     "POST /api/agents/{id}/sign-in": 422,
     "DELETE /api/agents/{id}/sign-in": 422,
+    "GET /api/workers": 200,
+    "PATCH /api/workers/settings": _HERE,
     "GET /api/workspaces": 200,
     "GET /api/projects": 200,
     "GET /api/project": 422,

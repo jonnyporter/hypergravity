@@ -8,12 +8,16 @@ When nobody does, nothing is started.
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from collections.abc import Coroutine
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Protocol
 
 from .. import words
+from ..config import _write_private_file, get_config_path
+from ..pacing import Pacer
 from .acp import AcpAgent
 from .adapters import ADAPTERS
 from .checks import AGENT_NAMES, AgentInfo, AgentUsage, antigravity_limits, check, missing
@@ -37,6 +41,7 @@ LOCAL_AGENT = "local"
 _PROGRAMS = {spec.id: spec.program for spec in ADAPTERS.values()}
 
 _FRESH_SECONDS = 600.0
+_LIMITS_FRESH_SECONDS = 60.0
 # The same while somebody looks at the list of agents. Who is not signed in may be doing that right
 # now, in Terminal or in an app of the maker.
 _FRESH_IN_VIEW = {"signed_out": 3.0, "problem": 20.0}
@@ -63,8 +68,12 @@ class _Known:
     place: Place | None = None
     marks: tuple[Any, ...] = ()
     checked_at: float | None = None
+    limits_at: float | None = None
     took: float = 0.0
     check: asyncio.Task[None] | None = None
+    saved_plan: str | None = None
+    saved_fingerprint: str | None = None
+    generation: int = 0
 
     @property
     def is_checked_now(self) -> bool:
@@ -75,22 +84,75 @@ class _Known:
 
 
 class AgentCatalog:
-    def __init__(self) -> None:
+    def __init__(self, pacer: Pacer | None = None) -> None:
+        self.pacer = (
+            pacer if pacer is not None else Pacer(get_config_path().parent / "pacing" / "plans.json")
+        )
+        self._accounts_file: Path | None = (
+            self.pacer._file.with_name("accounts.json") if self.pacer._file is not None else None
+        )
+        self._accounts = self._load_accounts()
+        now = time.time()
         self._known = {
-            spec.id: _Known(
-                AgentInfo(
-                    id=spec.id,
-                    name=spec.name,
-                    update_command=spec.update_command,
-                    supports_helpers=spec.supports_helpers,
-                )
-            )
+            spec.id: self._make_known(spec, now)
             for spec in ADAPTERS.values()
             if spec.always_shown
         }
         self._tasks: set[asyncio.Task[None]] = set()
         self._sign_ins = SignIns(done=self.recheck)
         self._path_refreshed_at: float | None = None
+
+    def _make_known(self, spec: Any, now: float) -> _Known:
+        account = self._accounts.get(spec.id) or {}
+        return _Known(
+            AgentInfo(
+                id=spec.id,
+                name=spec.name,
+                usage=[AgentUsage(**row) for row in self.pacer.readings(spec.id, now)],
+                update_command=spec.update_command,
+                supports_helpers=spec.supports_helpers,
+            ),
+            saved_plan=account.get("plan"),
+            saved_fingerprint=account.get("fingerprint"),
+        )
+
+    def _load_accounts(self) -> dict[str, dict[str, str | None]]:
+        if self._accounts_file is None or not self._accounts_file.exists():
+            return {}
+        try:
+            raw = json.loads(self._accounts_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            return {}
+        if not isinstance(raw, dict):
+            return {}
+        loaded: dict[str, dict[str, str | None]] = {}
+        for agent_id, row in raw.items():
+            if not isinstance(agent_id, str) or not isinstance(row, dict):
+                continue
+            plan = row.get("plan")
+            fingerprint = row.get("fingerprint")
+            loaded[agent_id] = {
+                "plan": plan if isinstance(plan, str) else None,
+                "fingerprint": fingerprint if isinstance(fingerprint, str) else None,
+            }
+        return loaded
+
+    def _set_account(self, id: str, plan: str | None, fingerprint: str | None) -> None:
+        if plan is None and fingerprint is None:
+            self._accounts.pop(id, None)
+        else:
+            self._accounts[id] = {"plan": plan, "fingerprint": fingerprint}
+
+    def _save_accounts(self) -> None:
+        if self._accounts_file is None:
+            return
+        try:
+            if self._accounts:
+                _write_private_file(self._accounts_file, json.dumps(self._accounts, indent=1) + "\n")
+            else:
+                self._accounts_file.unlink(missing_ok=True)
+        except OSError:
+            pass
 
     def _refresh_search_path(self) -> bool:
         if has_agents_override():
@@ -111,18 +173,12 @@ class AgentCatalog:
         """Adds allowlisted optional built-in agents found on the search path."""
         if path is None:
             path = await search_path()
+        now = time.time()
         for spec in ADAPTERS.values():
             if spec.always_shown or spec.id in self._known:
                 continue
             if find_places(spec.program, path):
-                self._known[spec.id] = _Known(
-                    AgentInfo(
-                        id=spec.id,
-                        name=spec.name,
-                        update_command=spec.update_command,
-                        supports_helpers=spec.supports_helpers,
-                    )
-                )
+                self._known[spec.id] = self._make_known(spec, now)
 
     async def _ensure_known(self, id: str) -> _Known | None:
         """Discovers an installed optional built-in agent when it is not known yet."""
@@ -246,18 +302,96 @@ class AgentCatalog:
                 break
         if self._known.get(id) is not known:
             return
-        if info.state != "signed_out":  # Whoever signs in next may be somebody else.
-            info.usage = info.usage or known.info.usage
+        fresh_usage = list(info.usage)
+        plan_changed = (
+            known.saved_plan is not None
+            and info.plan is not None
+            and info.plan != known.saved_plan
+        )
+        account_changed = (
+            known.saved_fingerprint is not None
+            and info._account_fingerprint is not None
+            and info._account_fingerprint != known.saved_fingerprint
+        )
+        if info.state == "signed_out" or plan_changed or account_changed:  # Whoever signs in next may be somebody else.
+            self.pacer.forget(id)
+            known.generation += 1
+            known.limits_at = None
+            if info.state == "signed_out":
+                known.saved_plan = None
+                known.saved_fingerprint = None
+            else:
+                known.saved_plan = info.plan
+                known.saved_fingerprint = info._account_fingerprint
+            self._set_account(id, known.saved_plan, known.saved_fingerprint)
+            self._save_accounts()
+        else:
+            now_ts = time.time()
+            kept_usage = [u for u in known.info.usage if not u.resets_at or u.resets_at > now_ts]
+            info.usage = info.usage or kept_usage
+            if info.plan is not None or info._account_fingerprint is not None:
+                next_plan = info.plan if info.plan is not None else known.saved_plan
+                next_fp = (
+                    info._account_fingerprint
+                    if info._account_fingerprint is not None
+                    else known.saved_fingerprint
+                )
+                if (next_plan, next_fp) != (known.saved_plan, known.saved_fingerprint):
+                    known.saved_plan = next_plan
+                    known.saved_fingerprint = next_fp
+                    self._set_account(id, next_plan, next_fp)
+                    self._save_accounts()
         known.info, known.place, known.marks = info, place, marks
         known.checked_at = time.monotonic()
         known.took = known.checked_at - began
         if info.state == "ready":
+            if fresh_usage:
+                self.pacer.saw(id, [u.model_dump() for u in fresh_usage], time.time())
             self._sign_ins.drop(id)
             if id == "antigravity" and place is not None:
-                self._start(self._ask_for_limits(info, place, env))
+                known.limits_at = time.monotonic()
+                self._start(self._ask_for_limits(info, place, env, known, known.generation))
 
-    async def _ask_for_limits(self, info: AgentInfo, place: Place, env: dict[str, str]) -> None:
-        info.usage = await antigravity_limits(info, place, env) or info.usage
+    def refresh_limits(self, id: str, *, force: bool = False) -> None:
+        """Refreshes limits in the background for agents with a usage command, throttled to 60 s."""
+        if id != "antigravity":
+            return
+        known = self._known.get(id)
+        if known is None or known.info.state != "ready" or known.place is None:
+            return
+        now = time.monotonic()
+        if not force and known.limits_at is not None and now - known.limits_at < _LIMITS_FRESH_SECONDS:
+            return
+        known.limits_at = now
+        self._start(self._refresh_antigravity_limits(known, known.info, known.place, known.generation))
+
+    async def _refresh_antigravity_limits(
+        self, known: _Known, info: AgentInfo, place: Place, generation: int
+    ) -> None:
+        env = surroundings(await search_path())
+        await self._ask_for_limits(info, place, env, known, generation)
+
+    async def _ask_for_limits(
+        self,
+        info: AgentInfo,
+        place: Place,
+        env: dict[str, str],
+        known: _Known | None = None,
+        generation: int | None = None,
+    ) -> None:
+        if known is not None:
+            known.limits_at = time.monotonic()
+        found = await antigravity_limits(info, place, env)
+        if not found:
+            return
+        if known is not None and (
+            self._known.get(info.id) is not known
+            or known.info is not info
+            or (generation is not None and known.generation != generation)
+        ):
+            return
+        info.usage = found
+        self.pacer.saw(info.id, [u.model_dump() for u in found], time.time())
 
     async def _checked(self, id: str, *, even_ready: bool = False) -> _Known:
         """What is true at this moment, for something that is to be done with it."""
@@ -330,19 +464,38 @@ class AgentCatalog:
             raise AgentProblem(known.info.detail or words.does_not_answer(name))
         program, env = known.place.program, surroundings(await search_path())
 
+        generation = known.generation
+
         def note(usage: list[dict[str, Any]]) -> None:
-            if usage:
-                known.info.usage = [AgentUsage(**u) for u in usage]
+            if not usage or self._known.get(id) is not known or known.generation != generation:
+                return
+            known.info.usage = [AgentUsage(**u) for u in usage]
+            self.pacer.saw(id, usage, time.time())
+
+        def note_limit(until: float | None) -> None:
+            if self._known.get(id) is not known or known.generation != generation:
+                return
+            self.pacer.said_no(id, until, time.time())
 
         def efforts_of(model_id: str) -> list[str] | None:
             return self.efforts_of(id, model_id)
 
         spec = ADAPTERS.get(id)
         if spec is not None and spec.driver_kind == "claude":
-            return ClaudeCode(program, env, turn, ref, note, efforts_of)
+            return ClaudeCode(program, env, turn, ref, note, efforts_of, note_limit=note_limit)
         if spec is not None and spec.driver_kind == "codex":
-            return Codex(program, env, turn, ref, note, efforts_of)
+            return Codex(program, env, turn, ref, note, efforts_of, note_limit=note_limit)
         acp_args = spec.acp_args if spec is not None else ("acp",)
-        return AcpAgent(
+        acp = AcpAgent(
             [program, *acp_args], name, words.sign_in_first(name), env, turn, ref, efforts_of
         )
+        if id == "antigravity":
+            self.refresh_limits(id)
+            orig_close = acp.close
+
+            async def close_and_refresh() -> None:
+                await orig_close()
+                self.refresh_limits(id)
+
+            acp.close = close_and_refresh  # type: ignore[method-assign]
+        return acp

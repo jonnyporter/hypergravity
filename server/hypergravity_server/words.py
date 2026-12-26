@@ -1679,3 +1679,27 @@ TRUST_HOOK: Button = "Trust hook"
 # A previously approved Git hook changed on disk.
 # words: draft
 HOOK_CHANGED: Sentence = "This hook changed since you allowed it."
+
+# ------------------------------------------------------------- pacing and limits
+
+
+# Task-level pacing note when a subscription is ahead of pace.
+# words: draft
+def advice_saving(recommended: str, plan_name: str, until: str | None) -> Line:
+    if until:
+        return f"Small fixes suggest {recommended} until {until.removeprefix('at ')}"
+    return f"Small fixes suggest {recommended} while {plan_name} catches up"
+
+
+# Task-level pacing note when a subscription limit is reached.
+# words: draft
+def advice_used_up(recommended: str, plan_name: str, until: str | None) -> Line:
+    if until:
+        return f"{plan_name} limit resets {until}, small fixes suggest {recommended}"
+    return f"{plan_name} limit reached, small fixes suggest {recommended}"
+
+
+# Task-level pacing note when a subscription has room.
+# words: draft
+def advice_plenty(plan_name: str) -> Line:
+    return f"{plan_name} has room for long work"

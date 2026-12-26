@@ -139,6 +139,130 @@ def test_the_file(tmp_path: Path) -> None:
     assert not file.exists() and pacer.outlook("one", NOW) is None
 
 
+def test_five_hour_window_pacing(tmp_path: Path) -> None:
+    file = tmp_path / "pacing" / "plans.json"
+    pacer = Pacer(file)
+    pacer.saw("one", [{"name": "5 hours", "used": 0.6, "resets_at": NOW + 4 * HOUR}], NOW - 60)
+    look = pacer.outlook("one", NOW)
+    assert look is not None
+    assert look.left == pytest.approx(0.4)
+    assert look.resets_at == NOW + 4 * HOUR
+    assert look.to_come == pytest.approx(0.8)
+    assert look.runs_out_at == pytest.approx(NOW + (0.4 / 0.6) * (0.2 / 0.8) * 4 * HOUR)
+    advice = pacer.advise(SMALL, ["one"], ["mac"], NOW)
+    assert (advice.worker, advice.because, advice.plan) == ("mac", "saving", "one")
+    assert advice.until == pytest.approx((NOW + 4 * HOUR) - 0.4 * 5 * HOUR)
+    assert pacer.advise(HARD, ["one"], ["mac"], NOW).worker == "one"
+
+    # Five-hour pace warns even while Week still has plenty left.
+    pacer.saw(
+        "two",
+        [
+            {"name": "5 hours", "used": 0.92, "resets_at": NOW + 4 * HOUR},
+            {"name": "Week", "used": 0.2, "resets_at": NOW + 5 * DAY},
+        ],
+        NOW - 60,
+    )
+    two_look = pacer.outlook("two", NOW)
+    assert two_look is not None
+    assert two_look.left == pytest.approx(0.08)
+    assert two_look.resets_at == NOW + 4 * HOUR
+    assert two_look.runs_out_at is not None
+    two_advice = pacer.advise(SMALL, ["two"], ["mac"], NOW)
+    assert (two_advice.worker, two_advice.because, two_advice.plan) == ("mac", "saving", "two")
+    assert two_advice.until == pytest.approx(NOW + 3.6 * HOUR)
+
+    # Short non-"5 hours" windows infer a 5-hour span from ends - at <= 6 hours.
+    pacer.saw("three", [{"name": "Session", "used": 0.7, "resets_at": NOW + 4 * HOUR}], NOW - 60)
+    saved_three = json.loads(file.read_text())["plans"]["three"]["limits"]["Session"]
+    assert saved_three["span"] == 5 * HOUR
+    assert pacer.advise(SMALL, ["three"], ["mac"], NOW).because == "saving"
+
+    # Week near its reset keeps its weekly span instead of shrinking to 5 hours.
+    pacer.saw("four", [{"name": "Week", "used": 0.9, "resets_at": NOW + 3 * HOUR}], NOW - 60)
+    saved_four = json.loads(file.read_text())["plans"]["four"]["limits"]["Week"]
+    assert saved_four["span"] == 7 * DAY
+    assert pacer.advise(SMALL, ["four"], ["mac"], NOW).because == "plenty"
+
+
+def test_forget_single_plan(tmp_path: Path) -> None:
+    file = tmp_path / "pacing" / "plans.json"
+    pacer = Pacer(file)
+    pacer.saw("one", used(0.6, 5), NOW)
+    pacer.saw("two", used(0.2, 5), NOW)
+    pacer.forget("one")
+    assert file.exists()
+    assert pacer.outlook("one", NOW) is None
+    assert Pacer(file).outlook("one", NOW) is None
+    two = Pacer(file).outlook("two", NOW)
+    assert two is not None and two.left == pytest.approx(0.8)
+    pacer.forget("missing")
+    assert file.exists() and pacer.outlook("two", NOW) is not None
+    pacer.forget("two")
+    assert not file.exists() and pacer.outlook("two", NOW) is None
+
+
+def test_non_five_hour_window_recovers_after_reset(tmp_path: Path) -> None:
+    file = tmp_path / "pacing" / "plans.json"
+    pacer = Pacer(file)
+    pacer.saw("claude", [{"name": "seven day opus", "used": 0.9, "resets_at": NOW + 3 * HOUR}], NOW)
+    assert json.loads(file.read_text())["plans"]["claude"]["limits"]["seven day opus"]["span"] == 5 * HOUR
+
+    after_reset = NOW + 4 * HOUR
+    pacer.saw("claude", [{"name": "seven day opus", "used": 0.0, "resets_at": after_reset + 7 * DAY}], after_reset)
+    saved = json.loads(file.read_text())["plans"]["claude"]["limits"]["seven day opus"]
+    assert saved["span"] == 7 * DAY
+    look = pacer.outlook("claude", after_reset)
+    assert look is not None and look.to_come == pytest.approx(1.0)
+    advice = pacer.advise(SMALL, ["claude"], ["local"], after_reset)
+    assert (advice.worker, advice.because) == ("claude", "plenty")
+
+
+def test_five_hour_spike_keeps_week_slack_after_reset() -> None:
+    pacer = Pacer()
+    pacer.saw(
+        "claude",
+        [
+            {"name": "5 hours", "used": 0.9, "resets_at": NOW + 4 * HOUR},
+            {"name": "Week", "used": 0.35, "resets_at": NOW + 5 * DAY},
+        ],
+        NOW,
+    )
+    now_advice = pacer.advise(SMALL, ["claude"], ["local"], NOW)
+    assert (now_advice.worker, now_advice.because, now_advice.plan) == ("local", "saving", "claude")
+
+    # Without another reading, 5 hours has reset and Week is still inside 10% slack.
+    after_reset = NOW + 4 * HOUR
+    after_advice = pacer.advise(SMALL, ["claude"], ["local"], after_reset)
+    assert (after_advice.worker, after_advice.because) == ("claude", "plenty")
+
+    # With another reading after reset, Week still keeps its 10% slack.
+    pacer.saw(
+        "claude",
+        [
+            {"name": "5 hours", "used": 0.0, "resets_at": after_reset + 5 * HOUR},
+            {"name": "Week", "used": 0.35, "resets_at": NOW + 5 * DAY},
+        ],
+        after_reset,
+    )
+    refreshed = pacer.advise(SMALL, ["claude"], ["local"], after_reset)
+    assert (refreshed.worker, refreshed.because) == ("claude", "plenty")
+
+
+def test_readings_omits_expired_windows_when_now_given() -> None:
+    pacer = Pacer()
+    pacer.saw(
+        "one",
+        [
+            {"name": "5 hours", "used": 1.0, "resets_at": NOW - 60},
+            {"name": "Week", "used": 0.4, "resets_at": NOW + 5 * DAY},
+        ],
+        NOW - 120,
+    )
+    assert [r["name"] for r in pacer.readings("one", NOW)] == ["Week"]
+    assert {r["name"] for r in pacer.readings("one")} == {"5 hours", "Week"}
+
+
 def test_months(capsys: pytest.CaptureFixture[str]) -> None:
     """In no life it is worse than the best habit, and in all of them together it is better."""
     advisers: dict[str, Callable[[], Any]] = {**HABITS, "pacer": Pacer}

@@ -1,0 +1,228 @@
+"""Routes for agent pacing, advice, and worker settings."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import time
+from collections.abc import Awaitable, Callable
+from dataclasses import asdict
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Annotated, Any
+
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from pydantic import BaseModel, BeforeValidator, Field, StrictBool
+
+from . import words
+from .agents import AGENT_NAMES, LOCAL_AGENT, AgentCatalog
+from .agents.adapters import ADAPTERS
+from .clients import is_this_mac
+from .config import ConfigError, ServerConfig, normalize_worker_settings, update_saved_config
+from .models import ModelInfo, is_valid_agent_id
+from .pacing import Advice, Piece
+from .work_details import clock
+
+Guard = Callable[..., Awaitable[None]]
+
+
+def _reject_bool(value: Any) -> Any:
+    if isinstance(value, bool):
+        raise ValueError("Expected a number, not a boolean.")
+    return value
+
+
+_Int = Annotated[int, BeforeValidator(_reject_bool)]
+_Float = Annotated[float, BeforeValidator(_reject_bool)]
+
+
+class GuardSettingsPatch(BaseModel):
+    same_error_limit: _Int | None = Field(default=None, ge=2, le=20)
+    no_progress_turns: _Int | None = Field(default=None, ge=3, le=30)
+    no_progress_share: _Float | None = Field(default=None, ge=0.01, le=0.50, allow_inf_nan=False)
+    stall_seconds: _Int | None = Field(default=None, ge=60, le=1800)
+    emptied_min_lines: _Int | None = Field(default=None, ge=20, le=5000)
+    emptied_min_bytes: _Int | None = Field(default=None, ge=512, le=1048576)
+    min_free_disk_gb: _Float | None = Field(default=None, ge=0.5, le=50.0, allow_inf_nan=False)
+    max_run_disk_drop_gb: _Float | None = Field(default=None, ge=1.0, le=100.0, allow_inf_nan=False)
+
+
+class WorkerSettingsPatch(BaseModel):
+    hand_over_auto: StrictBool | None = None
+    suggest_local_when_low: StrictBool | None = None
+    fallback_order: list[str] | None = Field(default=None, max_length=20)
+    guards: GuardSettingsPatch | None = None
+
+
+async def _check_project_scope(path: str | None, request: Request) -> str | None:
+    if not path:
+        return None
+    is_remote = "phone" in request.scope or not is_this_mac(
+        request.client.host if request.client else None
+    )
+    if is_remote:
+        state = request.app.state
+        sessions = await state.db.list_sessions()
+        known = {os.path.realpath(state.work.project_of(s)) for s in sessions}
+        copies = {os.path.realpath(s.workspace_path) for s in sessions if s.is_in_copy}
+        resolved = Path(os.path.realpath(Path(path).expanduser()))
+        if not any(resolved.is_relative_to(Path(allowed)) for allowed in known | copies):
+            raise HTTPException(status_code=403, detail=words.NO_KNOWN_PROJECT)
+    return path
+
+
+async def _usable_local_models(request: Request) -> list[ModelInfo]:
+    lm = request.app.state.lmstudio
+    try:
+        async with asyncio.timeout(2.0):
+            models = await lm.list_models()
+    except Exception:
+        return []
+    usable = [
+        m for m in models
+        if m.state in ("loaded", "ready") and m.fit == "yes" and m.uses_tools
+    ]
+    return sorted(usable, key=lambda m: (not m.loaded, -m.size_bytes, m.display_name.lower()))
+
+
+def _clock_at(timestamp: float | None) -> str | None:
+    if timestamp is None:
+        return None
+    iso = datetime.fromtimestamp(timestamp, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return clock(iso)
+
+
+def _advice_line(
+    advice: Advice,
+    names: dict[str, str],
+    local_name: str | None,
+) -> str | None:
+    if advice.because == "plenty" and advice.plan:
+        return words.advice_plenty(names.get(advice.plan, advice.plan))
+    if advice.because not in ("saving", "used up") or not advice.plan:
+        return None
+    plan_name = names.get(advice.plan, advice.plan)
+    until = _clock_at(advice.until)
+    if advice.worker is None:
+        return words.limit_starts_again(plan_name, until) if until else words.limit_used_up(plan_name)
+    recommended = (
+        (local_name or "This Mac")
+        if advice.worker == LOCAL_AGENT
+        else names.get(advice.worker, advice.worker)
+    )
+    if advice.because == "used up":
+        return words.advice_used_up(recommended, plan_name, until)
+    return words.advice_saving(recommended, plan_name, until)
+
+
+def _ordered_plans(ready_ids: list[str], fallback_order: list[str]) -> list[str]:
+    if not ready_ids:
+        return []
+    rank = {agent_id: idx for idx, agent_id in enumerate(fallback_order)}
+    order_index = {agent_id: idx for idx, agent_id in enumerate(ready_ids)}
+    if ready_ids[0] in rank:
+        return sorted(ready_ids, key=lambda aid: (rank.get(aid, len(fallback_order)), order_index[aid]))
+    primary, *rest = ready_ids
+    return [primary, *sorted(rest, key=lambda aid: (rank.get(aid, len(fallback_order)), order_index[aid]))]
+
+
+def register_worker_routes(
+    app: FastAPI, require_auth: Guard, require_this_mac: Guard
+) -> None:
+    guards = [Depends(require_auth)]
+    only_here = [Depends(require_auth), Depends(require_this_mac)]
+    settings_lock = asyncio.Lock()
+
+    @app.get("/api/workers", dependencies=guards)
+    async def get_workers(
+        request: Request,
+        path: str | None = Query(default=None, max_length=4096),
+        days: int = Query(default=7, ge=1, le=365),
+    ) -> dict[str, Any]:
+        """Per-agent limits and pacing outlook, task-level advice, and worker settings."""
+        await _check_project_scope(path, request)
+        _ = days
+        cfg: ServerConfig = request.app.state.config
+        catalog: AgentCatalog = request.app.state.agent.agents
+        settings = normalize_worker_settings(cfg.workers)
+        now = time.time()
+        infos = catalog.infos()
+        names = {**AGENT_NAMES, **{info.id: info.name for info in infos}}
+
+        agents = []
+        ready_ids = []
+        for info in infos:
+            if info.state == "ready":
+                ready_ids.append(info.id)
+            outlook = catalog.pacer.outlook(info.id, now)
+            agents.append(
+                {
+                    "id": info.id,
+                    "name": info.name,
+                    "state": info.state,
+                    "plan": info.plan,
+                    "usage": [entry.model_dump() for entry in info.usage],
+                    "outlook": asdict(outlook) if outlook is not None else None,
+                    "record": None,
+                    "cost": None,
+                }
+            )
+
+        local_models = (
+            await _usable_local_models(request)
+            if settings["suggest_local_when_low"]
+            else []
+        )
+        local_ids = [LOCAL_AGENT] if local_models else []
+        local_name = local_models[0].display_name if local_models else None
+        plans = _ordered_plans(ready_ids, settings["fallback_order"])
+        advice = catalog.pacer.advise(Piece(is_hard=False), plans, local_ids, now)
+        return {
+            "agents": agents,
+            "advice": {
+                "worker": advice.worker,
+                "others": list(advice.others),
+                "because": advice.because,
+                "plan": advice.plan,
+                "until": advice.until,
+                "line": _advice_line(advice, names, local_name),
+            },
+            "settings": settings,
+        }
+
+    @app.patch("/api/workers/settings", dependencies=only_here)
+    async def update_worker_settings(
+        body: WorkerSettingsPatch, request: Request
+    ) -> dict[str, Any]:
+        """Validate and persist worker routing and guard threshold settings."""
+        cfg: ServerConfig = request.app.state.config
+        catalog: AgentCatalog = request.app.state.agent.agents
+        async with settings_lock:
+            updated = normalize_worker_settings(cfg.workers)
+
+            if body.hand_over_auto is not None:
+                updated["hand_over_auto"] = body.hand_over_auto
+            if body.suggest_local_when_low is not None:
+                updated["suggest_local_when_low"] = body.suggest_local_when_low
+            if body.fallback_order is not None:
+                known_ids = {LOCAL_AGENT, *ADAPTERS.keys(), *(info.id for info in catalog.infos())}
+                seen: set[str] = set()
+                for agent_id in body.fallback_order:
+                    if not is_valid_agent_id(agent_id) or agent_id not in known_ids:
+                        raise HTTPException(status_code=422, detail=f"Unknown agent ID: {agent_id}.")
+                    if agent_id in seen:
+                        raise HTTPException(
+                            status_code=422,
+                            detail=f"Duplicate agent ID in fallback order: {agent_id}.",
+                        )
+                    seen.add(agent_id)
+                updated["fallback_order"] = list(body.fallback_order)
+            if body.guards is not None:
+                updated["guards"].update(body.guards.model_dump(exclude_none=True))
+
+            try:
+                await asyncio.to_thread(update_saved_config, {"workers": updated})
+            except (ConfigError, OSError) as exc:
+                raise HTTPException(status_code=500, detail=str(exc)) from exc
+            cfg.workers = updated
+            return updated

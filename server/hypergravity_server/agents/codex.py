@@ -14,7 +14,7 @@ from ..files.rules import FOR_AGENTS
 from ..models import PlanStep, SessionSummary
 from ..tools import _make_unified_diff
 from ..words import clean_error, program_failed, sign_in_first
-from ..work_details import limit_of
+from ..work_details import limit_of, moment
 from .bridge import KEY_TOOL_NAME, SERVER_NAME, PermissionBridge
 from .process import AgentProblem, AgentProcess, RpcError, RpcPeer, SessionGone
 from .turn import AgentTurn, Ending, short_path
@@ -55,12 +55,14 @@ class Codex:
         ref: str | None,
         note_usage: Any = None,
         efforts_of: Callable[[str], list[str] | None] | None = None,
+        note_limit: Any = None,
     ) -> None:
         self._program = program
         self._env = env
         self._turn = turn
         self.ref = ref
         self._note_usage = note_usage or (lambda _: None)
+        self._note_limit = note_limit or (lambda _: None)
         self._efforts_of = efforts_of
         self._bridge = PermissionBridge(ask_for_key=self._turn.ask_for_key)
         self._peer: RpcPeer | None = None
@@ -208,11 +210,17 @@ class Codex:
             answer = await self._ask(method, base)
             self.ref = str(answer["thread"]["id"])
 
+    def _note_limit_if_hit(self, detail: str) -> None:
+        if (hit := limit_of(detail, "", "", [])) is not None:
+            parsed = moment(hit.until) if hit.until else None
+            self._note_limit(parsed.timestamp() if parsed is not None else None)
+
     async def _ask(self, method: str, params: dict[str, Any]) -> Any:
         assert self._peer is not None
         try:
             return await self._peer.ask(method, params)
         except RpcError as exc:
+            self._note_limit_if_hit(clean_error(str(exc)))
             raise AgentProblem(_in_words(str(exc), "couldn’t complete the request")) from exc
 
     async def _interrupt(self) -> None:
@@ -302,6 +310,7 @@ class Codex:
             return
         if turn.get("status") == "failed":
             detail = _in_words(str((turn.get("error") or {}).get("message") or ""))
+            self._note_limit_if_hit(detail)
             self._done.set_result(Ending("error", detail))
         elif turn.get("status") == "interrupted":
             self._done.set_result(Ending("stopped"))

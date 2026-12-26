@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import suppress
+import hashlib
 import json
 import os
 import re
@@ -19,7 +20,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 
 from .. import words
 from ..efforts import is_effort, ordered
@@ -181,6 +182,15 @@ class AgentInfo(BaseModel):
     has_key: bool = False
     update_command: str | None = None
     supports_helpers: bool = False
+    # Kept in memory only so account changes clear cached pacing without exposing account details.
+    _account_fingerprint: str | None = PrivateAttr(default=None)
+
+
+def _fingerprint(*parts: object) -> str | None:
+    values = [str(p).strip() for p in parts if isinstance(p, (str, int)) and str(p).strip()]
+    if not values:
+        return None
+    return hashlib.sha256("\0".join(values).encode("utf-8")).hexdigest()[:16]
 
 
 class _Lacks(Exception):
@@ -521,6 +531,9 @@ async def _check_claude(info: AgentInfo, place: Place, env: dict[str, str]) -> N
         status = json.loads(said)
         is_signed_in = bool(status.get("loggedIn", is_signed_in))
         info.plan = _CLAUDE_PLANS.get(str(status.get("subscriptionType")))
+        info._account_fingerprint = _fingerprint(
+            status.get("accountUuid"), status.get("orgId"), status.get("email"), info.plan
+        )
     except (AttributeError, ValueError) as exc:
         # The number it ends with says the same. But without the question every answer is a no.
         if not is_signed_in:
@@ -560,6 +573,9 @@ async def _check_codex(info: AgentInfo, place: Place, env: dict[str, str]) -> No
             return _signed_out(info, place)
         info.state = "ready"
         info.plan = _CODEX_PLANS.get(str(account.get("planType")))
+        info._account_fingerprint = _fingerprint(
+            account.get("accountId"), account.get("id"), account.get("email"), info.plan
+        )
         try:
             for model in (await ask("model/list", "data"))["data"]:
                 if model.get("hidden"):

@@ -32,6 +32,7 @@ __all__ = ["Advice", "Outlook", "Pacer", "Piece"]
 
 _VERSION = 1
 _HOUR = 3600
+_FIVE_HOURS = 5 * _HOUR
 _WEEK = 7 * 24 * _HOUR
 _MONTH = 30 * 24 * _HOUR
 # A subscription may be behind by so much before other work goes elsewhere. Readings are rounded and come late.
@@ -108,18 +109,42 @@ class Pacer:
         known = self._plan(plan)
         if at < known["at"]:
             return
-        known["saves"] = self._saves(known, at)
+        known["saves"] = self._saves_flag(known, at)
         known["at"] = at
+        had_long = _has_long(known)
         for limit in limits:
+            name = limit["name"]
             used, ends = float(limit.get("used") or 0), limit.get("resets_at")
-            old = known["limits"].get(limit["name"])
+            old = known["limits"].get(name)
             if old and used < old["used"] - 0.02:  # It started over since then.
                 known["no"] = None
-                known["saves"] = known["saves"] and limit["name"] != "Week"
-            # Some plans count a month in the same place. That shows when more than a week is still to come.
-            span = _MONTH if (old and old["span"] == _MONTH) or (ends and ends - at > _WEEK + _HOUR) else _WEEK
-            known["limits"][limit["name"]] = {"used": used, "ends": ends, "span": span}
-        known["saves"] = self._saves(known, at)
+                old_long = old is not None and _is_long(name, old["span"])
+                other_long = any(
+                    _is_long(other_name, other["span"]) and other_name != name
+                    for other_name, other in known["limits"].items()
+                )
+                if name == "Week" or not _has_long(known) or (old_long and not other_long):
+                    known["saves"] = False
+            # Infer 5-hour windows, monthly limits in the same slot, and default weekly limits.
+            if name == "5 hours":
+                span = _FIVE_HOURS
+            elif (old and old["span"] == _MONTH) or (ends and ends - at > _WEEK + _HOUR):
+                span = _MONTH
+            elif ends and ends - at > 6 * _HOUR:
+                span = _WEEK
+            elif (old and old["span"] == _FIVE_HOURS) or (
+                name != "Week"
+                and not (old and old["span"] == _WEEK)
+                and ends
+                and 0 < ends - at <= 6 * _HOUR
+            ):
+                span = _FIVE_HOURS
+            else:
+                span = _WEEK
+            known["limits"][name] = {"used": used, "ends": ends, "span": span}
+        if not had_long and _has_long(known):
+            known["saves"] = False
+        known["saves"] = self._saves_flag(known, at)
         self._save()
 
     def said_no(self, plan: str, until: float | None, at: float) -> None:
@@ -130,17 +155,38 @@ class Pacer:
         known["no"] = until or min(ends, default=at + _HOUR)
         self._save()
 
-    def forget(self) -> None:
+    def forget(self, plan: str | None = None) -> None:
+        if plan is not None:
+            if self._plans.pop(plan, None) is not None:
+                if self._plans:
+                    self._save()
+                elif self._file:
+                    self._file.unlink(missing_ok=True)
+            return
         self._plans = {}
         if self._file:
             self._file.unlink(missing_ok=True)
+
+    def readings(self, plan: str, now: float | None = None) -> list[dict[str, Any]]:
+        """Last saved limits for `plan`, as `name`, `used`, and `resets_at` dicts.
+
+        When `now` is given, expired windows are omitted so they agree with `outlook()`.
+        """
+        known = self._plans.get(plan)
+        if not known:
+            return []
+        return [
+            {"name": name, "used": limit["used"], "resets_at": limit["ends"]}
+            for name, limit in known["limits"].items()
+            if now is None or not limit["ends"] or limit["ends"] > now
+        ]
 
     def outlook(self, plan: str, now: float) -> Outlook | None:
         """Nothing when it was never read."""
         known = self._plans.get(plan)
         if not known:
             return None
-        left, ends, to_come = _week(known, now)
+        _, left, ends, to_come, _ = _pick_window(known, now)
         full = [limit["ends"] for limit in known["limits"].values() if limit["used"] >= 1 and limit["ends"] and limit["ends"] > now]
         if known["no"] and known["no"] > now:
             full.append(known["no"])
@@ -178,9 +224,9 @@ class Pacer:
         if piece.is_hard or plan in plenty:
             return because("unknown" if not looks[plan] else "hard" if piece.is_hard else "plenty", plan)
         if worker != plan:
-            look, span = looks[plan], self._plans[plan]["limits"]["Week"]["span"]
-            assert look and look.resets_at
-            return because("saving", plan, look.resets_at - look.left * span)
+            _, left, ends, _, span = _pick_window(self._plans[plan], now)
+            assert ends is not None
+            return because("saving", plan, ends - left * span)
         return because("failed" if any(model in piece.tried for model in local) else "nothing", plan)
 
     # Inside
@@ -189,12 +235,31 @@ class Pacer:
         return self._plans.setdefault(plan, {"at": 0.0, "limits": {}, "no": None, "saves": False})
 
     @staticmethod
-    def _saves(known: dict[str, Any] | None, now: float) -> bool:
-        """It begins when it is behind by more than the slack, and ends when it is even again."""
+    def _saves_flag(known: dict[str, Any] | None, now: float) -> bool:
+        """Hysteresis state for long windows when present, or for short windows alone."""
         if not known:
             return False
-        left, _, to_come = _week(known, now)
-        return left - to_come < (0 if known["saves"] else -_SLACK)
+        has_long = _has_long(known)
+        threshold = 0.0 if known["saves"] else -_SLACK
+        for name, limit in known["limits"].items():
+            if has_long and not _is_long(name, limit["span"]):
+                continue
+            left, ends, to_come = _window(limit, now)
+            if ends is not None and left - to_come < threshold:
+                return True
+        return False
+
+    @staticmethod
+    def _saves(known: dict[str, Any] | None, now: float) -> bool:
+        """It begins when a window is behind by more than the slack, and ends when even again."""
+        if not known:
+            return False
+        has_long = _has_long(known)
+        for name, limit in known["limits"].items():
+            left, ends, to_come = _window(limit, now)
+            if ends is not None and left - to_come < _threshold(known, name, limit["span"], has_long):
+                return True
+        return False
 
     def _save(self) -> None:
         if not self._file:
@@ -205,12 +270,52 @@ class Pacer:
         os.replace(new, self._file)
 
 
-def _week(known: dict[str, Any], now: float) -> tuple[float, float | None, float]:
-    """What is left of it, when it starts over, and the part of it that is still to come."""
-    limit = known["limits"].get("Week")
-    if not limit or not limit["ends"]:
-        return 1 - min(1.0, limit["used"]) if limit else 1.0, None, 0.0 if limit and limit["used"] else 1.0
-    used, ends, span = limit["used"], limit["ends"], limit["span"]
+def _is_long(name: str, span: int) -> bool:
+    return name == "Week" or span != _FIVE_HOURS
+
+
+def _has_long(known: dict[str, Any]) -> bool:
+    return any(_is_long(name, limit["span"]) for name, limit in known["limits"].items())
+
+
+def _threshold(known: dict[str, Any], name: str, span: int, has_long: bool) -> float:
+    # Reserve the persisted hysteresis flag for long windows so a 5-hour spike never removes
+    # Week's slack after the 5-hour window resets.
+    if _is_long(name, span) or not has_long:
+        return 0.0 if known["saves"] else -_SLACK
+    return -_SLACK
+
+
+def _window(limit: Mapping[str, Any], now: float) -> tuple[float, float | None, float]:
+    """What is left of one limit window, when it starts over, and the part still to come."""
+    ends, used, span = limit["ends"], limit["used"], limit["span"]
+    if not ends:
+        return 1 - min(1.0, used), None, 0.0 if used else 1.0
     if ends <= now:
         used, ends = 0.0, ends + span * (1 + (now - ends) // span)
     return max(0.0, 1 - used), ends, (ends - now) / span
+
+
+def _pick_window(known: dict[str, Any], now: float) -> tuple[str | None, float, float | None, float, int]:
+    """Selects the window governing pacing: the saving window that recovers last, else Week, else
+    the tightest window with a reset."""
+    windows = [
+        (name, *_window(limit, now), limit["span"])
+        for name, limit in known["limits"].items()
+    ]
+    if not windows:
+        return None, 1.0, None, 1.0, _WEEK
+    has_long = _has_long(known)
+    behind = [
+        w for w in windows
+        if w[2] is not None and w[1] - w[3] < _threshold(known, w[0], w[4], has_long)
+    ]
+    if behind:
+        return max(behind, key=lambda w: ((w[2] or 0.0) - w[1] * w[4], w[4]))
+    week = next((w for w in windows if w[0] == "Week"), None)
+    if week is not None:
+        return week
+    with_end = [w for w in windows if w[2] is not None]
+    if with_end:
+        return min(with_end, key=lambda w: (w[1] - w[3], w[4]))
+    return min(windows, key=lambda w: w[1])

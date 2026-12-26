@@ -102,6 +102,7 @@ from .tools import (
     read_workspace_file_raw,
 )
 from .work_api import register_work_routes
+from .workers_api import register_worker_routes
 from .work_keeper import WorkKeeper
 from .work_steps import WorkSteps
 
@@ -654,6 +655,7 @@ def create_app(
     register_search_routes(app, require_auth)
     register_git_routes(app, require_auth)
     register_agent_routes(app, require_auth)
+    register_worker_routes(app, require_auth, require_this_mac)
     register_work_routes(app, require_auth)
     register_file_routes(app, require_auth, socket_is_allowed)
     register_model_routes(app, require_auth, require_this_mac)

@@ -19,7 +19,7 @@ from ..files.rules import claude_config_folder, for_claude_code
 from ..models import PlanStep, SessionSummary
 from ..tools import _make_unified_diff
 from ..words import clean_error, clean_said, program_failed, sign_in_first
-from ..work_details import limit_of
+from ..work_details import limit_of, moment
 from .bridge import KEY_TOOL_NAME, SERVER_NAME, TOOL_NAME, PermissionBridge
 from .process import AgentProblem, AgentProcess, SessionGone
 from .turn import AgentTurn, Ending, read_text, short_path
@@ -43,12 +43,14 @@ class ClaudeCode:
         ref: str | None,
         note_usage: Any = None,
         efforts_of: Callable[[str], list[str] | None] | None = None,
+        note_limit: Any = None,
     ) -> None:
         self._program = program
         self._env = env
         self._turn = turn
         self.ref = ref
         self._note_usage = note_usage or (lambda _: None)
+        self._note_limit = note_limit or (lambda _: None)
         self._efforts_of = efforts_of
         self._bridge = PermissionBridge(
             self._decide, ask_for_key=lambda name, why: self._turn.ask_for_key(name, why)
@@ -394,7 +396,9 @@ class ClaudeCode:
             return Ending("error", "Claude Code couldn’t finish the turn and gave no details.")  # words: draft
         if "/login" in detail or "authentication" in detail.lower():
             return Ending("error", sign_in_first("Claude Code"))
-        if limit_of(detail, "", "", []) is not None:
+        if (hit := limit_of(detail, "", "", [])) is not None:
+            parsed = moment(hit.until) if hit.until else None
+            self._note_limit(parsed.timestamp() if parsed is not None else None)
             return Ending("error", clean_error(detail))
         return Ending(
             "error",
