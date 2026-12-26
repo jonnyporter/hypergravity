@@ -95,13 +95,7 @@ extension APIClient {
         // The first one may still have to open the connection.
         for _ in 0..<3 {
             let start = ContinuousClock.now
-            switch activeRoute() {
-            case .wormhole:
-                _ = try await verifyWormholeRoute(timeout: 6)
-            case .lan, .tailscale:
-                guard let base = activeBaseURL() else { throw APIError.notConfigured }
-                _ = try await healthCheck(baseURL: base, timeout: 3)
-            }
+            _ = try await health(activeRoute(), timeout: 6)
             let time = start.duration(to: .now).components
             best = min(best, Int(time.seconds) * 1000 + Int(time.attoseconds / 1_000_000_000_000_000))
         }

@@ -69,11 +69,12 @@ actor FilesSocket {
         while !Task.isCancelled {
             do {
                 let line = try await open()
-                guard !Task.isCancelled else { return line.close() }
+                defer { line.close() }
+                try Task.checkCancellation()
                 try await line.send(list())
                 self.line = line
                 let beat = beat(line)
-                defer { beat.cancel(); line.close() }
+                defer { beat.cancel() }
                 if wasConnected { tell(.connected) }
                 wasConnected = true
                 for try await data in line.received {
@@ -100,12 +101,12 @@ actor FilesSocket {
             do {
                 switch try await api.prepareTransport(for: route, path: Self.path) {
                 case .directWebSocket(let request): return try await Self.open(request, session)
-                case .wormhole(let client, let auth): return try await Self.open(client, auth)
+                case .channel(let client): return try await Self.open(client)
                 case nil: continue
                 }
             } catch {
                 try Task.checkCancellation()
-                last = error
+                last = APIError.from(error)
             }
         }
         throw last
@@ -153,12 +154,14 @@ actor FilesSocket {
         }
     }
 
-    private static func open(_ client: WormholeClient, _ auth: String) async throws -> Line {
+    private static func open(_ client: MacChannel) async throws -> Line {
+        let id = UUID().uuidString
+        try await client.openChannel(channelID: id, path: path, timeout: 8)
         let (stream, continuation) = AsyncThrowingStream<Data, any Error>.makeStream()
-        let id = try await client.openChannel(path: path, authHeader: auth) { data in
+        await client.listen(channelID: id) { data in
             continuation.yield(data)
-        } onClose: { _, reason in
-            continuation.finish(throwing: APIError.networkError(reason))
+        } onClose: { code, reason in
+            continuation.finish(throwing: APIError.from(MacChannelError.closed(code, reason)))
         }
         return Line(received: stream) { try await client.sendChannelEvent(channelID: id, payloadData: $0) } close: {
             Task { await client.closeChannel(channelID: id) }

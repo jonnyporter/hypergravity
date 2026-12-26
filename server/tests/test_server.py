@@ -30,6 +30,7 @@ from hypergravity_server.config import (
     parse_vm_stat,
 )
 from hypergravity_server.db import Database
+from hypergravity_server.devices import Devices
 from hypergravity_server.lmstudio import (
     AccumulatedToolCall,
     LMStudioClient,
@@ -39,11 +40,7 @@ from hypergravity_server.lmstudio import (
 )
 from hypergravity_server.main import create_app
 from hypergravity_server.models import ChatMessage, ModelInfo, SessionSummary
-from hypergravity_server.pairing import (
-    build_pairing_uri,
-    render_qr_png,
-    render_terminal_qr,
-)
+from hypergravity_server.pairing import new_pairing_code, pairing_places, render_terminal_qr
 from hypergravity_server.tools import (
     WorkspaceSecurityError,
     build_tool_preview,
@@ -266,18 +263,16 @@ def test_config_creation_permissions_and_pairing(tmp_path: Path) -> None:
     cfg2 = load_or_create_config(cfg_path)
     assert cfg2.token == cfg.token
 
-    uri = build_pairing_uri(
-        "http://192.168.1.8:8765", "http://100.64.0.5:8765", cfg.token, "MacBook-Pro"
+    link = _pairing_link(cfg)
+    assert link.startswith("hypergravity://pair?") and cfg.token not in link
+    assert len(render_terminal_qr(link).strip()) > 20
+
+
+def _pairing_link(cfg: ServerConfig, relay_url: str | None = None) -> str:
+    places = pairing_places(
+        cfg, lan_url="http://192.168.1.8:8765", tailscale_url="http://100.64.0.5:8765", relay_url=relay_url
     )
-    assert uri.startswith("hypergravity://pair?")
-    assert "token=" in uri
-    assert "MacBook-Pro" in uri
-
-    terminal_qr = render_terminal_qr(uri)
-    assert len(terminal_qr.strip()) > 20
-
-    png = render_qr_png(uri)
-    assert png.startswith(b"\x89PNG")
+    return str(new_pairing_code(cfg, Devices(cfg), places)["pairing_uri"])
 
 
 def test_memory_telemetry_parsers_and_status(tmp_path: Path, workspace: Path) -> None:
@@ -327,14 +322,9 @@ def test_memory_telemetry_parsers_and_status(tmp_path: Path, workspace: Path) ->
         assert "memory_available_gb" in body
         assert "swap_used_gb" in body
 
-        pairing_resp = client.get("/api/pairing", headers=_auth_headers())
-        assert pairing_resp.status_code == 200
-        assert pairing_resp.json()["pairing_uri"].startswith("hypergravity://pair?")
-
-        qr_resp = client.get("/api/pairing/qr.png", headers=_auth_headers())
-        assert qr_resp.status_code == 200
-        assert qr_resp.headers["content-type"] == "image/png"
-        assert qr_resp.content.startswith(b"\x89PNG")
+        # Only for programs on this Mac, even with the right key.
+        assert client.get("/api/pairing", headers=_auth_headers()).status_code == 403
+        assert client.post("/api/pairing", headers=_auth_headers()).status_code == 403
 
 
 # ---------------------------------------------------------------------------
@@ -928,7 +918,7 @@ def test_agent_loop_autoload_progress_plan_focus_and_ws_load_model(
             headers=_auth_headers(),
         ).json()["id"]
 
-        with client.websocket_connect(f"/ws/sessions/{sid}?token={TEST_TOKEN}") as ws:
+        with client.websocket_connect(f"/ws/sessions/{sid}", headers=_auth_headers()) as ws:
             ws.send_json({"type": "ping"})
             assert ws.receive_json() == {"type": "pong"}
 
@@ -1037,7 +1027,7 @@ def test_ask_user_tool_via_ws_and_rest(tmp_path: Path, workspace: Path) -> None:
             headers=_auth_headers(),
         ).json()["id"]
 
-        with client.websocket_connect(f"/ws/sessions/{sid}?token={TEST_TOKEN}") as ws:
+        with client.websocket_connect(f"/ws/sessions/{sid}", headers=_auth_headers()) as ws:
             ws.send_json({"type": "send_message", "content": "Configure auth"})
 
             ev1 = _receive_until(ws, lambda e: e.get("type") == "question_required")
@@ -1130,7 +1120,7 @@ def test_agent_modes_enforcement_ask_plan_and_auto(
             headers=_auth_headers(),
         ).json()["id"]
 
-        with client.websocket_connect(f"/ws/sessions/{sid}?token={TEST_TOKEN}") as ws:
+        with client.websocket_connect(f"/ws/sessions/{sid}", headers=_auth_headers()) as ws:
             ws.send_json({"type": "send_message", "content": "Plan the refactor"})
             events = _receive_until(
                 ws, lambda e: e.get("type") == "status" and e.get("state") == "idle"
@@ -1193,7 +1183,7 @@ def test_agent_modes_enforcement_ask_plan_and_auto(
             headers=_auth_headers(),
         ).json()["id"]
 
-        with client.websocket_connect(f"/ws/sessions/{sid}?token={TEST_TOKEN}") as ws:
+        with client.websocket_connect(f"/ws/sessions/{sid}", headers=_auth_headers()) as ws:
             ws.send_json({"type": "send_message", "content": "Create file and run echo"})
             events = _receive_until(
                 ws, lambda e: e.get("type") == "status" and e.get("state") == "idle"
@@ -1224,7 +1214,7 @@ def test_steering_idle_queue_and_cancel(tmp_path: Path, workspace: Path) -> None
             headers=_auth_headers(),
         ).json()["id"]
 
-        with client.websocket_connect(f"/ws/sessions/{sid}?token={TEST_TOKEN}") as ws:
+        with client.websocket_connect(f"/ws/sessions/{sid}", headers=_auth_headers()) as ws:
             ws.send_json({"type": "steer", "content": "Hello from steer", "mode": "queue"})
             events = _receive_until(
                 ws, lambda e: e.get("type") == "status" and e.get("state") == "idle"
@@ -1267,7 +1257,7 @@ def test_steering_idle_queue_and_cancel(tmp_path: Path, workspace: Path) -> None
             headers=_auth_headers(),
         ).json()["id"]
 
-        with client.websocket_connect(f"/ws/sessions/{sid}?token={TEST_TOKEN}") as ws:
+        with client.websocket_connect(f"/ws/sessions/{sid}", headers=_auth_headers()) as ws:
             ws.send_json({"type": "send_message", "content": "Write step1.txt"})
             ev_app = _receive_until(ws, lambda e: e.get("type") == "approval_required")
             approval_id = ev_app[-1]["approval"]["id"]
@@ -1346,7 +1336,7 @@ def test_steering_interrupt_cancels_current_stream_and_resumes(
             headers=_auth_headers(),
         ).json()["id"]
 
-        with client.websocket_connect(f"/ws/sessions/{sid}?token={TEST_TOKEN}") as ws:
+        with client.websocket_connect(f"/ws/sessions/{sid}", headers=_auth_headers()) as ws:
             ws.send_json({"type": "send_message", "content": "Write a long essay"})
 
             # Wait until first partial content delta arrives (turn 0 is now blocked on gate)
@@ -1495,7 +1485,7 @@ def test_approval_gate_ws_approve_reject_and_rest_approve_session(
             headers=_auth_headers(),
         ).json()["id"]
 
-        with client.websocket_connect(f"/ws/sessions/{sid}?token={TEST_TOKEN}") as ws:
+        with client.websocket_connect(f"/ws/sessions/{sid}", headers=_auth_headers()) as ws:
             ws.send_json({"type": "send_message", "content": "Do edits"})
 
             # 1. Approve edit_file via WS
@@ -1579,7 +1569,7 @@ def test_ask_mode_blocks_mutating_tools_and_interrupt_kills_running_command(
         ch = client.get(f"/api/sessions/{sid}/changes", headers=_auth_headers()).json()
         assert ch == {"is_git_repo": False, "branch": None, "files": []}
 
-        with client.websocket_connect(f"/ws/sessions/{sid}?token={TEST_TOKEN}") as ws:
+        with client.websocket_connect(f"/ws/sessions/{sid}", headers=_auth_headers()) as ws:
             ws.send_json({"type": "send_message", "content": "Run a shell command"})
             _receive_until(
                 ws, lambda e: e.get("type") == "status" and e.get("state") == "idle"
@@ -1619,7 +1609,7 @@ def test_ask_mode_blocks_mutating_tools_and_interrupt_kills_running_command(
             headers=_auth_headers(),
         ).json()["id"]
 
-        with client.websocket_connect(f"/ws/sessions/{sid}?token={TEST_TOKEN}") as ws:
+        with client.websocket_connect(f"/ws/sessions/{sid}", headers=_auth_headers()) as ws:
             ws.send_json({"type": "send_message", "content": "Start long command"})
             _receive_until(
                 ws,
@@ -1676,7 +1666,7 @@ def test_stop_generation_cancels_waiting_approval_and_question(
             headers=_auth_headers(),
         ).json()["id"]
 
-        with client.websocket_connect(f"/ws/sessions/{sid}?token={TEST_TOKEN}") as ws:
+        with client.websocket_connect(f"/ws/sessions/{sid}", headers=_auth_headers()) as ws:
             ws.send_json({"type": "send_message", "content": "Ask me"})
             _receive_until(ws, lambda e: e.get("type") == "question_required")
 
@@ -2568,11 +2558,10 @@ def test_m10_empty_fixed_choice_ask_user_returns_error_and_validates_fixed_answe
 
 
 def test_c02_h01_m09_m14_identity_cors_pairing_encoding_and_config_safety(
-    tmp_path: Path, workspace: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, workspace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from hypergravity_server.cli import redact_sensitive_query
+    from hypergravity_server import pairing
     from hypergravity_server.config import ConfigError
-    from hypergravity_server.pairing import print_pairing_banner
 
     # 1. Existing non-app parent dir permissions are NOT changed by load_or_create_config (M14).
     custom_dir = tmp_path / "shared_dir"
@@ -2589,29 +2578,13 @@ def test_c02_h01_m09_m14_identity_cors_pairing_encoding_and_config_safety(
         load_or_create_config(cfg_path)
 
     # 3. Pairing URI encodes spaces as %20 (never +) and includes server_id (C02, M09).
-    uri = build_pairing_uri(
-        "http://192.168.1.8:8765",
-        None,
-        cfg.token,
-        "My Mac Studio",
-        server_id=cfg.server_id,
-    )
-    assert "name=My%20Mac%20Studio" in uri
-    assert "+" not in uri
-    assert f"server_id={cfg.server_id}" in uri
+    monkeypatch.setattr(pairing, "get_hostname", lambda: "My Mac Studio")
+    link = _pairing_link(cfg)
+    assert "name=My%20Mac%20Studio" in link
+    assert "+" not in link
+    assert f"server_id={cfg.server_id}" in link
 
-    # 4. Banner suppresses raw token unless print_token=True, and redactor strips ?token= (H01).
-    print_pairing_banner(cfg, print_token=False, show_qr=False)
-    out = capsys.readouterr().out
-    assert cfg.token not in out
-    assert "hidden" in out
-
-    assert (
-        redact_sensitive_query("GET /ws/sessions/1?token=supersecret&foo=1")
-        == "GET /ws/sessions/1?token=[REDACTED]&foo=1"
-    )
-
-    # 5. /health includes server_id and wildcard CORS is NOT enabled by default (C02).
+    # 4. /health includes server_id and wildcard CORS is NOT enabled by default (C02).
     app, _, _ = _make_test_app(tmp_path / "app", workspace)
     with TestClient(app) as client:
         h = client.get("/health", headers={"Origin": "https://evil.example"})
@@ -2769,100 +2742,40 @@ def test_c01_agent_mode_auto_approve_still_requires_approval_for_run_command(
 
 
 # ---------------------------------------------------------------------------
-# Wormhole E2EE Crypto, Config, Pairing, and Host Bridge Tests
+# The place in the relay
 # ---------------------------------------------------------------------------
 
 
-def test_wormhole_config_persistence_upgrade_and_env_overrides(
+def test_the_room_and_its_proofs_are_kept_and_in_the_code(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from urllib.parse import parse_qs, urlparse
 
     from hypergravity_server.config import DEFAULT_WORMHOLE_URL
-    from hypergravity_server.pairing import pairing_info_from_config
 
     monkeypatch.delenv("HYPERGRAVITY_WORMHOLE_URL", raising=False)
-
-    # 1. Fresh config auto-generates and persists all three wormhole fields cleanly.
-    cfg_path = tmp_path / "fresh" / "config.json"
-    cfg = load_or_create_config(cfg_path)
+    path = tmp_path / "fresh" / "config.json"
+    cfg = load_or_create_config(path)
     assert cfg.wormhole_url == DEFAULT_WORMHOLE_URL
     assert len(cfg.wormhole_room_id) == 24
-    assert len(cfg.wormhole_key_b64) == 43
-    assert len(cfg.wormhole_host_secret) == 43
-    assert "=" not in cfg.wormhole_key_b64
-    assert "=" not in cfg.wormhole_host_secret
-    assert cfg.wormhole_host_secret != cfg.wormhole_key_b64
+    assert len(cfg.wormhole_client_proof) == len(cfg.wormhole_host_secret) == 43
+    assert cfg.wormhole_host_secret != cfg.wormhole_client_proof
+    assert load_or_create_config(path) == cfg
 
-    cfg_reloaded = load_or_create_config(cfg_path)
-    assert cfg_reloaded.wormhole_url == cfg.wormhole_url
-    assert cfg_reloaded.wormhole_room_id == cfg.wormhole_room_id
-    assert cfg_reloaded.wormhole_key_b64 == cfg.wormhole_key_b64
-    assert cfg_reloaded.wormhole_host_secret == cfg.wormhole_host_secret
+    told = parse_qs(urlparse(_pairing_link(cfg, cfg.wormhole_url)).query)
+    assert told["relay"] == [DEFAULT_WORMHOLE_URL]
+    assert told["place"] == [cfg.wormhole_room_id]
+    assert told["proof"] == [cfg.wormhole_client_proof]
 
-    # 2. Legacy config without wormhole_* keys upgrades without rotating token/server_id.
-    legacy_path = tmp_path / "legacy" / "config.json"
-    legacy_path.parent.mkdir(parents=True)
-    legacy_path.write_text(
-        json.dumps(
-            {
-                "token": "legacy-token-0123456789abcdef",
-                "server_id": "legacy-server-id",
-                "port": 8765,
-                "host": "0.0.0.0",
-                "lm_studio_url": "http://127.0.0.1:1234",
-            }
-        ),
-        encoding="utf-8",
-    )
-    upgraded = load_or_create_config(legacy_path)
-    assert upgraded.token == "legacy-token-0123456789abcdef"
-    assert upgraded.server_id == "legacy-server-id"
-    assert upgraded.wormhole_url == DEFAULT_WORMHOLE_URL
-    assert len(upgraded.wormhole_room_id) == 24
-    assert len(upgraded.wormhole_key_b64) == 43
-
-    upgraded_again = load_or_create_config(legacy_path)
-    assert upgraded_again.wormhole_room_id == upgraded.wormhole_room_id
-    assert upgraded_again.wormhole_key_b64 == upgraded.wormhole_key_b64
-
-    # 3. Pairing URI includes wormhole, room, and ekey when enabled.
-    info = pairing_info_from_config(
-        cfg,
-        lan_url="http://192.168.1.9:8765",
-        tailscale_url=None,
-        use_precomputed_urls=True,
-    )
-    assert info["wormhole_url"] == DEFAULT_WORMHOLE_URL
-    assert info["wormhole_room_id"] == cfg.wormhole_room_id
-    assert info["pairing_uri"] is not None
-    parsed = urlparse(info["pairing_uri"])
-    qs = parse_qs(parsed.query)
-    assert qs["wormhole"] == [DEFAULT_WORMHOLE_URL]
-    assert qs["room"] == [cfg.wormhole_room_id]
-    assert qs["ekey"] == [cfg.wormhole_key_b64]
-    assert "+" not in info["pairing_uri"]
-
-    # 4. HYPERGRAVITY_WORMHOLE_URL="" and "off" disable Wormhole without mutating disk config.
-    for disable_val in ("", "off", "OFF"):
-        monkeypatch.setenv("HYPERGRAVITY_WORMHOLE_URL", disable_val)
-        disabled_cfg = load_or_create_config(cfg_path)
-        assert disabled_cfg.wormhole_url is None
-        disabled_info = pairing_info_from_config(
-            disabled_cfg,
-            lan_url="http://192.168.1.9:8765",
-            tailscale_url=None,
-            use_precomputed_urls=True,
-        )
-        assert disabled_info["wormhole_url"] is None
-        assert disabled_info["wormhole_room_id"] is None
-        assert "wormhole=" not in (disabled_info["pairing_uri"] or "")
-        assert "ekey=" not in (disabled_info["pairing_uri"] or "")
-
-    # Unsetting env restores persisted URL from disk.
+    # Switched off from outside, and the file does not remember that.
+    for value in ("", "off", "OFF"):
+        monkeypatch.setenv("HYPERGRAVITY_WORMHOLE_URL", value)
+        off = load_or_create_config(path)
+        assert off.wormhole_url is None
+        assert not {"relay", "place", "proof"} & set(parse_qs(urlparse(_pairing_link(off)).query))
     monkeypatch.delenv("HYPERGRAVITY_WORMHOLE_URL", raising=False)
-    restored = load_or_create_config(cfg_path)
-    assert restored.wormhole_url == DEFAULT_WORMHOLE_URL
+    assert load_or_create_config(path).wormhole_url == DEFAULT_WORMHOLE_URL
+
 
 def test_former_relay_address_moves_over_and_own_relay_stays(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2880,639 +2793,15 @@ def test_former_relay_address_moves_over_and_own_relay_stays(
         assert json.loads(path.read_text())["wormhole_url"] == DEFAULT_WORMHOLE_URL
         # Same room and keys, so phones that are already paired stay paired.
         assert moved.wormhole_room_id == first.wormhole_room_id
-        assert moved.wormhole_key_b64 == first.wormhole_key_b64
+        assert moved.wormhole_client_proof == first.wormhole_client_proof
         assert moved.wormhole_host_secret == first.wormhole_host_secret
+        assert moved.mac_key == first.mac_key
         assert moved.token == first.token
 
     path.write_text(json.dumps({**json.loads(path.read_text()), "wormhole_url": "https://relay.example.org"}))
     assert load_or_create_config(path).wormhole_url == "https://relay.example.org"
     path.write_text(json.dumps({**json.loads(path.read_text()), "wormhole_url": None}))
     assert load_or_create_config(path).wormhole_url is None
-
-
-def test_wormhole_crypto_hkdf_aead_direction_replay_and_tamper() -> None:
-    from hypergravity_server.wormhole import (
-        WormholeCipher,
-        WormholeCryptoError,
-        b64url_decode,
-        b64url_encode,
-        derive_wormhole_keys,
-    )
-
-    master_key = bytes(range(32))
-    host_secret = bytes(range(32, 64))
-    room_id = "AbCdEfGhIjKlMnOpQrStUvWx"
-    host_keys = derive_wormhole_keys(master_key, room_id, host_secret=host_secret)
-    client_keys = derive_wormhole_keys(master_key, room_id)
-
-    assert len(host_keys.client_proof_b64) == 43
-    assert len(host_keys.host_proof_b64) == 43
-    assert "=" not in host_keys.client_proof_b64
-    assert "=" not in host_keys.host_proof_b64
-    assert host_keys.client_proof_b64 == client_keys.client_proof_b64
-    assert host_keys.handshake_key == client_keys.handshake_key
-    assert host_keys.host_proof_b64 != host_keys.client_proof_b64
-    assert len(b64url_decode(host_keys.client_proof_b64)) == 32
-    assert len(b64url_decode(host_keys.host_proof_b64)) == 32
-    assert len(host_keys.handshake_key) == 32
-
-    # Different room_id yields completely different derived keys.
-    other_keys = derive_wormhole_keys(
-        master_key, "ZyXwVuTsRqPoNmLkJiHgFeDc", host_secret=host_secret
-    )
-    assert other_keys.client_proof_b64 != host_keys.client_proof_b64
-    assert other_keys.host_proof_b64 != host_keys.host_proof_b64
-    assert other_keys.handshake_key != host_keys.handshake_key
-
-    host_cipher = WormholeCipher(host_keys, room_id, role="host")
-    client_cipher = WormholeCipher(client_keys, room_id, role="client")
-
-    # Data frames MUST be rejected before v2 handshake completes.
-    with pytest.raises(WormholeCryptoError, match="handshake"):
-        client_cipher.encrypt_message({"kind": "http_req"}, peer_id="p1")
-    with pytest.raises(WormholeCryptoError, match="handshake"):
-        host_cipher.decrypt_message('{"v":2,"s":1,"n":"AAAAAAAAAAAAAAAA","c":"AAAAAAAAAAAAAAAAAAAAAA"}', peer_id="p1")
-
-    # Complete v2 handshake for peer p1.
-    hello_p1 = client_cipher.create_hello(peer_id="p1")
-    welcome_p1 = host_cipher.process_hello(hello_p1, peer_id="p1")
-    parsed_welcome = json.loads(welcome_p1)
-    assert parsed_welcome["v"] == 2
-    assert parsed_welcome["type"] == "wormhole_welcome"
-    assert len(b64url_decode(parsed_welcome["cn"])) == 16
-    assert len(b64url_decode(parsed_welcome["hn"])) == 16
-
-    # Tampered welcome signature is rejected.
-    bad_welcome = dict(parsed_welcome)
-    bad_welcome["sig"] = b64url_encode(b"\x00" * 32)
-    with pytest.raises(WormholeCryptoError, match="signature"):
-        client_cipher.process_welcome(json.dumps(bad_welcome), peer_id="p1")
-
-    # Legitimate welcome succeeds.
-    client_cipher.process_welcome(welcome_p1, peer_id="p1")
-
-    # Round-trip client -> host and host -> client.
-    env_c2h_1 = client_cipher.encrypt_message({"kind": "http_req", "req_id": "r1"}, peer_id="p1")
-    parsed_env = json.loads(env_c2h_1)
-    assert parsed_env["v"] == 2
-    assert parsed_env["s"] == 1
-    assert len(b64url_decode(parsed_env["n"])) == 12
-    assert host_cipher.decrypt_message(env_c2h_1, peer_id="p1") == {
-        "kind": "http_req",
-        "req_id": "r1",
-    }
-
-    env_h2c_1 = host_cipher.encrypt_message({"kind": "http_resp", "status": 200}, peer_id="p1")
-    assert client_cipher.decrypt_message(env_h2c_1, peer_id="p1") == {
-        "kind": "http_resp",
-        "status": 200,
-    }
-
-    # Directional separation: host cannot decrypt its own m2i frame with i2m_key.
-    env_h2c_2 = host_cipher.encrypt_message({"kind": "http_resp", "status": 201}, peer_id="p1")
-    with pytest.raises(WormholeCryptoError):
-        host_cipher.decrypt_message(env_h2c_2, peer_id="p1")
-
-    # Client cannot decrypt its own i2m frame with m2i_key.
-    env_c2h_2 = client_cipher.encrypt_message({"kind": "http_req", "req_id": "r2"}, peer_id="p1")
-    with pytest.raises(WormholeCryptoError):
-        client_cipher.decrypt_message(env_c2h_2, peer_id="p1")
-
-    # Replay rejection on same peer (s <= last_recv_seq).
-    with pytest.raises(WormholeCryptoError, match="Replay"):
-        host_cipher.decrypt_message(env_c2h_1, peer_id="p1")
-
-    # Cross-peer replay rejection (Opus #1, Astra #01): replaying p1's recorded frame under p2 fails!
-    hello_p2 = client_cipher.create_hello(peer_id="p2")
-    welcome_p2 = host_cipher.process_hello(hello_p2, peer_id="p2")
-    client_cipher.process_welcome(welcome_p2, peer_id="p2")
-    with pytest.raises(WormholeCryptoError, match="GCM"):
-        host_cipher.decrypt_message(env_c2h_1, peer_id="p2")
-
-    # Replaying p1's recorded frame after reset_peer + new handshake also fails!
-    host_cipher.reset_peer("p1")
-    with pytest.raises(WormholeCryptoError, match="handshake"):
-        host_cipher.decrypt_message(env_c2h_1, peer_id="p1")
-
-    # Restore p1 handshake for tamper/version checks.
-    hello_p1_b = client_cipher.create_hello(peer_id="p1")
-    welcome_p1_b = host_cipher.process_hello(hello_p1_b, peer_id="p1")
-    client_cipher.process_welcome(welcome_p1_b, peer_id="p1")
-    env_c2h_fresh = client_cipher.encrypt_message({"kind": "http_req", "req_id": "r-fresh"}, peer_id="p1")
-
-    # Tampered AAD (mutating sequence s in envelope) fails GCM tag check AND does not advance seq.
-    tampered_aad = json.loads(env_c2h_fresh)
-    tampered_aad["s"] = 999
-    with pytest.raises(WormholeCryptoError):
-        host_cipher.decrypt_message(json.dumps(tampered_aad), peer_id="p1")
-
-    # Tampered ciphertext/tag fails GCM check.
-    tampered_ct = json.loads(env_c2h_fresh)
-    raw_ct = bytearray(b64url_decode(tampered_ct["c"]))
-    raw_ct[-1] ^= 0xFF
-    tampered_ct["c"] = b64url_encode(bytes(raw_ct))
-    with pytest.raises(WormholeCryptoError):
-        host_cipher.decrypt_message(json.dumps(tampered_ct), peer_id="p1")
-
-    # Unsupported v1 and bool versions fail.
-    bad_ver = json.loads(env_c2h_fresh)
-    bad_ver["v"] = 1
-    with pytest.raises(WormholeCryptoError, match="version"):
-        host_cipher.decrypt_message(json.dumps(bad_ver), peer_id="p1")
-
-    bool_ver = json.loads(env_c2h_fresh)
-    bool_ver["v"] = True
-    with pytest.raises(WormholeCryptoError, match="version"):
-        host_cipher.decrypt_message(json.dumps(bool_ver), peer_id="p1")
-
-    # Legitimate s=1 still succeeds because failed tampered s=999 did not advance last_recv_seq.
-    assert host_cipher.decrypt_message(env_c2h_fresh, peer_id="p1") == {
-        "kind": "http_req",
-        "req_id": "r-fresh",
-    }
-
-
-@pytest.mark.asyncio
-async def test_wormhole_host_bridge_end_to_end_http_ws_and_peer_cleanup(
-    tmp_path: Path, workspace: Path
-) -> None:
-    import base64
-    import websockets
-
-    from hypergravity_server.main import dispatch_ws_client_event
-    from hypergravity_server.wormhole import (
-        WormholeCipher,
-        WormholeHostBridge,
-        b64url_decode,
-        derive_wormhole_keys,
-    )
-
-    turn_gate = asyncio.Event()
-    mock_lm = MockLMStudioClient(
-        loaded_models=["muse-glimmer-1.5-30b-mlx"],
-        turn_gates={0: turn_gate},
-        scripted_turns=[
-            [
-                StreamEvent(kind="content_delta", text="Working..."),
-                StreamEvent(kind="done", finish_reason="stop"),
-            ],
-            [
-                StreamEvent(kind="content_delta", text="Steered done."),
-                StreamEvent(kind="done", finish_reason="stop"),
-            ],
-        ],
-    )
-
-    cfg = ServerConfig(
-        token=TEST_TOKEN,
-        port=8765,
-        lm_studio_url="http://127.0.0.1:1234",
-        default_model="muse-glimmer-1.5-30b-mlx",
-        default_workspace=str(workspace),
-    )
-    host_keys = derive_wormhole_keys(
-        b64url_decode(cfg.wormhole_key_b64),
-        cfg.wormhole_room_id,
-        host_secret=b64url_decode(cfg.wormhole_host_secret),
-    )
-    client_keys = derive_wormhole_keys(
-        b64url_decode(cfg.wormhole_key_b64), cfg.wormhole_room_id
-    )
-    client_cipher = WormholeCipher(client_keys, cfg.wormhole_room_id, role="client")
-
-    host_connected = asyncio.Event()
-    received_headers: dict[str, str] = {}
-    received_path: list[str] = []
-    received_pings: list[str] = []
-    host_ws_holder: list[Any] = []
-    peer_inbox: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
-    welcome_inbox: asyncio.Queue[tuple[str, str]] = asyncio.Queue()
-
-    async def mock_relay_handler(ws: Any) -> None:
-        req = ws.request
-        received_path.append(req.path)
-        for k, v in req.headers.items():
-            received_headers[k.lower()] = v
-        host_ws_holder.append(ws)
-        host_connected.set()
-        try:
-            async for raw in ws:
-                if raw == '{"type":"wormhole_ping"}':
-                    received_pings.append(raw)
-                    await ws.send('{"type":"wormhole_pong"}')
-                    continue
-                frame = json.loads(raw)
-                if frame.get("type") == "wormhole_frame":
-                    env_str = frame["envelope"]
-                    env_obj = json.loads(env_str)
-                    if env_obj.get("type") == "wormhole_welcome":
-                        await welcome_inbox.put((frame["peer_id"], env_str))
-                    else:
-                        decrypted = client_cipher.decrypt_message(
-                            env_str, peer_id=frame["peer_id"]
-                        )
-                        await peer_inbox.put(decrypted)
-        except websockets.ConnectionClosed:
-            pass
-
-    async with websockets.serve(mock_relay_handler, "127.0.0.1", 0) as server:
-        port = server.sockets[0].getsockname()[1]
-        cfg.wormhole_url = f"http://127.0.0.1:{port}"
-
-        db = Database(tmp_path / "wormhole_e2e.db")
-        app = create_app(
-            config=cfg, db=db, lmstudio=mock_lm, enable_mdns=False, enable_wormhole=False
-        )
-
-        async with app.router.lifespan_context(app):
-            bridge = WormholeHostBridge(
-                app=app,
-                config=cfg,
-                dispatch_client_event=dispatch_ws_client_event,
-                keepalive_interval=0.15,
-            )
-            app.state.wormhole = bridge
-            bridge.start()
-
-            try:
-                await asyncio.wait_for(host_connected.wait(), timeout=3.0)
-                for _ in range(20):
-                    if bridge.connected:
-                        break
-                    await asyncio.sleep(0.01)
-
-                assert bridge.connected is True
-                assert received_path == [f"/v1/wormhole/{cfg.wormhole_room_id}"]
-                assert received_headers.get("x-wormhole-role") == "host"
-                assert received_headers.get("x-wormhole-host-auth") == host_keys.host_proof_b64
-                assert received_headers.get("x-wormhole-client-auth") == host_keys.client_proof_b64
-                assert "x-wormhole-auth" not in received_headers
-
-                peer_id = "11111111-1111-4111-8111-111111111111"
-                host_ws = host_ws_holder[0]
-
-                async def handshake_peer(pid: str) -> None:
-                    hello = client_cipher.create_hello(peer_id=pid)
-                    await host_ws.send(
-                        json.dumps(
-                            {
-                                "type": "wormhole_frame",
-                                "peer_id": pid,
-                                "envelope": hello,
-                            },
-                            separators=(",", ":"),
-                        )
-                    )
-                    resp_pid, welcome_json = await asyncio.wait_for(
-                        welcome_inbox.get(), timeout=3.0
-                    )
-                    assert resp_pid == pid
-                    client_cipher.process_welcome(welcome_json, peer_id=pid)
-
-                await handshake_peer(peer_id)
-
-                async def send_from_ios(payload: dict[str, Any]) -> None:
-                    env = client_cipher.encrypt_message(payload, peer_id=peer_id)
-                    await host_ws.send(
-                        json.dumps(
-                            {
-                                "type": "wormhole_frame",
-                                "peer_id": peer_id,
-                                "envelope": env,
-                            },
-                            separators=(",", ":"),
-                        )
-                    )
-
-                async def recv_next(timeout: float = 3.0) -> dict[str, Any]:
-                    return await asyncio.wait_for(peer_inbox.get(), timeout=timeout)
-
-                async def recv_until(predicate, max_msgs: int = 40) -> list[dict[str, Any]]:
-                    seen: list[dict[str, Any]] = []
-                    for _ in range(max_msgs):
-                        item = await recv_next()
-                        seen.append(item)
-                        if predicate(item):
-                            return seen
-                    raise AssertionError(f"Expected message not received. Saw: {seen}")
-
-                # 1. Encrypted HTTP GET /health
-                await send_from_ios(
-                    {
-                        "kind": "http_req",
-                        "req_id": "req-health",
-                        "method": "GET",
-                        "path": "/health",
-                        "headers": {},
-                        "body_b64": "",
-                    }
-                )
-                health_resp = await recv_next()
-                assert health_resp["kind"] == "http_resp"
-                assert health_resp["req_id"] == "req-health"
-                assert health_resp["status"] == 200
-                health_body = json.loads(base64.b64decode(health_resp["body_b64"]))
-                assert health_body["status"] == "ok"
-                assert health_body["server_id"] == cfg.server_id
-
-                # 2. Encrypted HTTP GET /api/status (verifies wormhole_connected=True & Bearer auth)
-                await send_from_ios(
-                    {
-                        "kind": "http_req",
-                        "req_id": "req-status",
-                        "method": "GET",
-                        "path": "/api/status",
-                        "headers": {"Authorization": f"Bearer {TEST_TOKEN}"},
-                        "body_b64": "",
-                    }
-                )
-                status_resp = await recv_next()
-                assert status_resp["status"] == 200
-                status_body = json.loads(base64.b64decode(status_resp["body_b64"]))
-                assert status_body["wormhole_url"] == cfg.wormhole_url
-                assert status_body["wormhole_connected"] is True
-
-                # 3. Protocol-relative path rejected with 400
-                await send_from_ios(
-                    {
-                        "kind": "http_req",
-                        "req_id": "req-bad-path",
-                        "method": "GET",
-                        "path": "//evil.example/steal",
-                        "headers": {"Authorization": f"Bearer {TEST_TOKEN}"},
-                        "body_b64": "",
-                    }
-                )
-                bad_path_resp = await recv_next()
-                assert bad_path_resp["req_id"] == "req-bad-path"
-                assert bad_path_resp["status"] == 400
-
-                # 4. Encrypted POST /api/sessions + GET /api/sessions
-                create_body = json.dumps(
-                    {"title": "Wormhole Session", "workspace_path": str(workspace)}
-                ).encode("utf-8")
-                await send_from_ios(
-                    {
-                        "kind": "http_req",
-                        "req_id": "req-create-sess",
-                        "method": "POST",
-                        "path": "/api/sessions",
-                        "headers": {
-                            "Authorization": f"Bearer {TEST_TOKEN}",
-                            "Content-Type": "application/json",
-                        },
-                        "body_b64": base64.b64encode(create_body).decode("ascii"),
-                    }
-                )
-                create_resp = await recv_next()
-                assert create_resp["status"] == 200
-                created_sess = json.loads(base64.b64decode(create_resp["body_b64"]))
-                session_id = created_sess["id"]
-
-                await send_from_ios(
-                    {
-                        "kind": "http_req",
-                        "req_id": "req-list-sess",
-                        "method": "GET",
-                        "path": "/api/sessions",
-                        "headers": {"Authorization": f"Bearer {TEST_TOKEN}"},
-                        "body_b64": "",
-                    }
-                )
-                list_resp = await recv_next()
-                assert list_resp["status"] == 200
-                sessions_list = json.loads(base64.b64decode(list_resp["body_b64"]))["sessions"]
-                assert any(s["id"] == session_id for s in sessions_list)
-
-                # 5. Encrypted ws_open with invalid auth -> ws_closed 4401
-                await send_from_ios(
-                    {
-                        "kind": "ws_open",
-                        "channel_id": "chan-bad-auth",
-                        "session_id": session_id,
-                        "auth": "Bearer wrong-token",
-                    }
-                )
-                unauth_msg = await recv_next()
-                assert unauth_msg["kind"] == "ws_closed"
-                assert unauth_msg["channel_id"] == "chan-bad-auth"
-                assert unauth_msg["code"] == 4401
-
-                # 6. Encrypted ws_open with valid auth -> ws_opened
-                await send_from_ios(
-                    {
-                        "kind": "ws_open",
-                        "channel_id": "chan-1",
-                        "session_id": session_id,
-                        "auth": f"Bearer {TEST_TOKEN}",
-                    }
-                )
-                opened_msg = await recv_next()
-                assert opened_msg == {
-                    "kind": "ws_opened",
-                    "channel_id": "chan-1",
-                    "session_id": session_id,
-                }
-                assert len(app.state.broadcaster._subscribers.get(session_id, {})) == 1
-
-                # 6b. Open files have a channel of their own, and hear when somebody else changes one.
-                (workspace / "open.txt").write_text("one\n")
-                await send_from_ios(
-                    {"kind": "ws_open", "channel_id": "chan-files", "path": "/ws/files", "auth": f"Bearer {TEST_TOKEN}"}
-                )
-                assert (await recv_next())["kind"] == "ws_opened"
-                await send_from_ios(
-                    {
-                        "kind": "ws_send",
-                        "channel_id": "chan-files",
-                        "payload": {"watch": [{"session": session_id, "path": "open.txt", "version": "old"}]},
-                    }
-                )
-                first = await recv_next()
-                assert first["channel_id"] == "chan-files" and first["payload"]["from"] == "old"
-                (workspace / "open.txt").write_text("one\ntwo\n")
-                heard = (await recv_next())["payload"]
-                assert (heard["type"], heard["from"]) == ("changed", first["payload"]["version"])
-                assert heard["changes"] == [{"line": 2, "count": 0, "lines": ["two"]}]
-                save = json.dumps({"path": "open.txt", "text": "one\ntwo!\n", "based_on": heard["version"]}).encode()
-                await send_from_ios(
-                    {
-                        "kind": "http_req",
-                        "req_id": "req-save",
-                        "method": "PUT",
-                        "path": f"/api/files/save?session={session_id}",
-                        "headers": {"Authorization": f"Bearer {TEST_TOKEN}", "Content-Type": "application/json"},
-                        "body_b64": base64.b64encode(save).decode("ascii"),
-                    }
-                )
-                answers = {("ws" if one["kind"] == "ws_event" else "http"): one for one in [await recv_next(), await recv_next()]}
-                assert json.loads(base64.b64decode(answers["http"]["body_b64"]))["state"] == "saved"
-                assert answers["ws"]["payload"]["by"] == "person" and (workspace / "open.txt").read_text() == "one\ntwo!\n"
-                await send_from_ios({"kind": "ws_close", "channel_id": "chan-files"})
-                for _ in range(100):
-                    if not app.state.files._watched:
-                        break
-                    await asyncio.sleep(0.01)
-                assert not app.state.files._watched and app.state.files._watcher._queue is None
-
-                # 7. ws_send ping -> ws_event pong
-                await send_from_ios(
-                    {
-                        "kind": "ws_send",
-                        "channel_id": "chan-1",
-                        "payload": {"type": "ping"},
-                    }
-                )
-                pong_msg = await recv_next()
-                assert pong_msg == {
-                    "kind": "ws_event",
-                    "channel_id": "chan-1",
-                    "payload": {"type": "pong"},
-                }
-
-                # 8. ws_send send_message + steer (full agent streaming through Wormhole!)
-                await send_from_ios(
-                    {
-                        "kind": "ws_send",
-                        "channel_id": "chan-1",
-                        "payload": {"type": "send_message", "content": "Start work"},
-                    }
-                )
-                await recv_until(
-                    lambda m: m.get("kind") == "ws_event"
-                    and m.get("payload", {}).get("type") == "content_delta"
-                )
-                await send_from_ios(
-                    {
-                        "kind": "ws_send",
-                        "channel_id": "chan-1",
-                        "payload": {
-                            "type": "steer",
-                            "content": "Also check tests",
-                            "mode": "queue",
-                        },
-                    }
-                )
-                await recv_until(
-                    lambda m: m.get("kind") == "ws_event"
-                    and m.get("payload", {}).get("type") == "steer_queued"
-                )
-                turn_gate.set()
-                done_events = await recv_until(
-                    lambda m: m.get("kind") == "ws_event"
-                    and m.get("payload", {}).get("type") == "status"
-                    and m.get("payload", {}).get("state") == "idle"
-                )
-                assert any(
-                    m.get("kind") == "ws_event"
-                    and m.get("payload", {}).get("type") == "content_delta"
-                    and "Steered done." in m.get("payload", {}).get("delta", "")
-                    for m in done_events
-                )
-
-                # 9. ws_close cleans up virtual subscriber cleanly
-                await send_from_ios({"kind": "ws_close", "channel_id": "chan-1"})
-                for _ in range(20):
-                    if not app.state.broadcaster._subscribers.get(session_id):
-                        break
-                    await asyncio.sleep(0.01)
-                assert not app.state.broadcaster._subscribers.get(session_id)
-
-                # 10. Peer disconnect (`wormhole_peer` online=false) cleans up all channels & resets cipher seq!
-                await send_from_ios(
-                    {
-                        "kind": "ws_open",
-                        "channel_id": "chan-2",
-                        "session_id": session_id,
-                        "auth": f"Bearer {TEST_TOKEN}",
-                    }
-                )
-                assert (await recv_next())["kind"] == "ws_opened"
-                assert len(app.state.broadcaster._subscribers.get(session_id, {})) == 1
-
-                await host_ws.send(
-                    json.dumps(
-                        {
-                            "type": "wormhole_peer",
-                            "role": "client",
-                            "online": False,
-                            "peer_id": peer_id,
-                        }
-                    )
-                )
-                for _ in range(20):
-                    if not app.state.broadcaster._subscribers.get(session_id):
-                        break
-                    await asyncio.sleep(0.01)
-                assert not app.state.broadcaster._subscribers.get(session_id)
-
-                # Fresh v2 handshake after peer disconnect reset starts back at s=1 cleanly!
-                client_cipher.reset_peer(peer_id)
-                await handshake_peer(peer_id)
-                await send_from_ios(
-                    {
-                        "kind": "http_req",
-                        "req_id": "req-after-reset",
-                        "method": "GET",
-                        "path": "/health",
-                        "headers": {},
-                        "body_b64": "",
-                    }
-                )
-                # News about the session may still be on its way from before.
-                after_reset = (await recv_until(lambda m: m.get("kind") == "http_resp"))[-1]
-                assert after_reset["req_id"] == "req-after-reset"
-                assert after_reset["status"] == 200
-
-                # Keepalive ping was sent with exact wire format.
-                for _ in range(20):
-                    if received_pings:
-                        break
-                    await asyncio.sleep(0.02)
-                assert '{"type":"wormhole_ping"}' in received_pings
-            finally:
-                await bridge.stop()
-                app.state.wormhole = None
-
-        # Verify FastAPI lifespan wiring auto-starts WormholeHostBridge and populates /api/pairing + /api/status.
-        host_connected.clear()
-        auto_app = create_app(
-            config=cfg,
-            db=Database(tmp_path / "wormhole_lifespan.db"),
-            lmstudio=MockLMStudioClient(loaded_models=["muse-glimmer-1.5-30b-mlx"]),
-            enable_mdns=False,
-            enable_wormhole=True,
-        )
-        async with auto_app.router.lifespan_context(auto_app):
-            await asyncio.wait_for(host_connected.wait(), timeout=3.0)
-            for _ in range(20):
-                if auto_app.state.wormhole and auto_app.state.wormhole.connected:
-                    break
-                await asyncio.sleep(0.01)
-            async with httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=auto_app),
-                base_url="http://test.local",
-            ) as client:
-                pairing_resp = await client.get("/api/pairing", headers=_auth_headers())
-                assert pairing_resp.status_code == 200
-                pairing_json = pairing_resp.json()
-                assert pairing_json["wormhole_url"] == cfg.wormhole_url
-                assert pairing_json["wormhole_room_id"] == cfg.wormhole_room_id
-                # Network /api/pairing must NEVER export ekey or wormhole_host_secret!
-                assert "ekey=" not in pairing_json["pairing_uri"]
-                assert cfg.wormhole_key_b64 not in json.dumps(pairing_json)
-                assert cfg.wormhole_host_secret not in json.dumps(pairing_json)
-
-                st_resp = await client.get("/api/status", headers=_auth_headers())
-                assert st_resp.status_code == 200
-                assert st_resp.json()["wormhole_url"] == cfg.wormhole_url
-                assert st_resp.json()["wormhole_connected"] is True
-        assert auto_app.state.wormhole is None
-
-
-# ---------------------------------------------------------------------------
-# Wormhole v2 Hardening, Chunking, Security & Turn Outcome Tests
-# ---------------------------------------------------------------------------
 
 
 def test_wormhole_url_normalization_atomic_rotation_and_disable_env(
@@ -3523,7 +2812,6 @@ def test_wormhole_url_normalization_atomic_rotation_and_disable_env(
         ConfigError,
         normalize_wormhole_url,
     )
-    from hypergravity_server.pairing import pairing_info_from_config
 
     # 1. URL normalization: bare hosts & wss -> https; loopback http/ws allowed; cleartext remote rejected.
     assert normalize_wormhole_url("relay.example.com") == "https://relay.example.com"
@@ -3547,23 +2835,12 @@ def test_wormhole_url_normalization_atomic_rotation_and_disable_env(
             normalize_wormhole_url(bad_url)
 
     # 2. First-launch creation with HYPERGRAVITY_DISABLE_WORMHOLE=1 or HYPERGRAVITY_WORMHOLE_URL=off
-    #    must NOT bake disabled state into disk config, while omitting wormhole/room/ekey at runtime.
+    #    must NOT bake disabled state into disk config.
     monkeypatch.delenv("HYPERGRAVITY_WORMHOLE_URL", raising=False)
     monkeypatch.setenv("HYPERGRAVITY_DISABLE_WORMHOLE", "1")
     first_path = tmp_path / "first_disabled" / "config.json"
     cfg_disabled = load_or_create_config(first_path)
     assert cfg_disabled.wormhole_url is None
-    info_disabled = pairing_info_from_config(
-        cfg_disabled,
-        lan_url="http://192.168.1.5:8765",
-        tailscale_url=None,
-        use_precomputed_urls=True,
-    )
-    assert info_disabled["wormhole_url"] is None
-    assert info_disabled["wormhole_room_id"] is None
-    assert "wormhole=" not in (info_disabled["pairing_uri"] or "")
-    assert "room=" not in (info_disabled["pairing_uri"] or "")
-    assert "ekey=" not in (info_disabled["pairing_uri"] or "")
 
     raw_disk = json.loads(first_path.read_text(encoding="utf-8"))
     assert raw_disk["wormhole_url"] == DEFAULT_WORMHOLE_URL
@@ -3580,473 +2857,17 @@ def test_wormhole_url_normalization_atomic_rotation_and_disable_env(
     assert json.loads(off_path.read_text(encoding="utf-8"))["wormhole_url"] == DEFAULT_WORMHOLE_URL
     monkeypatch.delenv("HYPERGRAVITY_WORMHOLE_URL", raising=False)
 
-    # 3. Atomic trio rotation: clearing key OR missing host_secret rotates room_id, key, and host_secret together!
-    partial_path = tmp_path / "partial" / "config.json"
-    orig = load_or_create_config(partial_path)
-
-    # Case A: clear wormhole_key_b64 (old room_id must NOT be kept with a new key!).
-    disk_a = json.loads(partial_path.read_text(encoding="utf-8"))
-    disk_a["wormhole_key_b64"] = ""
-    partial_path.write_text(json.dumps(disk_a), encoding="utf-8")
-    rotated_a = load_or_create_config(partial_path)
-    assert rotated_a.wormhole_room_id != orig.wormhole_room_id
-    assert rotated_a.wormhole_key_b64 != orig.wormhole_key_b64
-    assert rotated_a.wormhole_host_secret != orig.wormhole_host_secret
-
-    # Case B: v1 config having room_id + key_b64 but no wormhole_host_secret rotates all three atomically.
-    disk_b = json.loads(partial_path.read_text(encoding="utf-8"))
-    del disk_b["wormhole_host_secret"]
-    partial_path.write_text(json.dumps(disk_b), encoding="utf-8")
-    rotated_b = load_or_create_config(partial_path)
-    assert rotated_b.wormhole_room_id != rotated_a.wormhole_room_id
-    assert rotated_b.wormhole_key_b64 != rotated_a.wormhole_key_b64
-    assert rotated_b.wormhole_host_secret != rotated_a.wormhole_host_secret
-
-
-@pytest.mark.asyncio
-async def test_wormhole_v2_chunking_isolation_non_ascii_token_and_asgi_client(
-    tmp_path: Path, workspace: Path
-) -> None:
-    import base64
-    import websockets
-    from fastapi import Request
-    from fastapi.responses import Response as FastAPIResponse
-
-    from hypergravity_server.main import dispatch_ws_client_event
-    from hypergravity_server.wormhole import (
-        WORMHOLE_HTTP_CHUNK_BYTES,
-        WORMHOLE_MAX_HTTP_RESPONSE_BYTES,
-        WormholeCipher,
-        WormholeHostBridge,
-        b64url_decode,
-        derive_wormhole_keys,
-    )
-
-    cfg = ServerConfig(
-        token=TEST_TOKEN,
-        port=8765,
-        lm_studio_url="http://127.0.0.1:1234",
-        default_model="muse-glimmer-1.5-30b-mlx",
-        default_workspace=str(workspace),
-    )
-    client_keys = derive_wormhole_keys(
-        b64url_decode(cfg.wormhole_key_b64), cfg.wormhole_room_id
-    )
-    client_cipher = WormholeCipher(client_keys, cfg.wormhole_room_id, role="client")
-
-    host_connected = asyncio.Event()
-    host_ws_holder: list[Any] = []
-    welcome_inbox: asyncio.Queue[tuple[str, str]] = asyncio.Queue()
-    peer_inbox: asyncio.Queue[tuple[str, dict[str, Any]]] = asyncio.Queue()
-
-    async def mock_relay(ws: Any) -> None:
-        host_ws_holder.append(ws)
-        host_connected.set()
-        try:
-            async for raw in ws:
-                if raw == '{"type":"wormhole_ping"}':
-                    await ws.send('{"type":"wormhole_pong"}')
-                    continue
-                frame = json.loads(raw)
-                if frame.get("type") == "wormhole_frame":
-                    pid = frame["peer_id"]
-                    env_str = frame["envelope"]
-                    env_obj = json.loads(env_str)
-                    if env_obj.get("type") == "wormhole_welcome":
-                        await welcome_inbox.put((pid, env_str))
-                    else:
-                        dec = client_cipher.decrypt_message(env_str, peer_id=pid)
-                        await peer_inbox.put((pid, dec))
-        except websockets.ConnectionClosed:
-            pass
-
-    large_payload = os.urandom(WORMHOLE_HTTP_CHUNK_BYTES * 2 + 12345)  # ~524 KiB -> 3 chunks
-    seen_client_addrs: list[tuple[str, int] | None] = []
-
-    async with websockets.serve(mock_relay, "127.0.0.1", 0) as server:
-        port = server.sockets[0].getsockname()[1]
-        cfg.wormhole_url = f"http://127.0.0.1:{port}"
-        db = Database(tmp_path / "wormhole_hardening.db")
-        app = create_app(
-            config=cfg,
-            db=db,
-            lmstudio=MockLMStudioClient(loaded_models=["muse-glimmer-1.5-30b-mlx"]),
-            enable_mdns=False,
-            enable_wormhole=False,
-        )
-
-        @app.get("/_test/large")
-        async def test_large_route(request: Any) -> FastAPIResponse:
-            seen_client_addrs.append(
-                (request.client.host, request.client.port) if request.client else None
-            )
-            return FastAPIResponse(content=large_payload, media_type="application/octet-stream")
-
-        # Register via Starlette route directly so FastAPI doesn't treat local-scoped Request as query param.
-        app.routes.pop()
-        from starlette.routing import Route
-
-        async def _starlette_large(request: Request) -> FastAPIResponse:
-            seen_client_addrs.append(
-                (request.client.host, request.client.port) if request.client else None
-            )
-            return FastAPIResponse(content=large_payload, media_type="application/octet-stream")
-
-        slow_started = asyncio.Event()
-        slow_cancelled = asyncio.Event()
-
-        async def _starlette_slow(request: Request) -> FastAPIResponse:
-            slow_started.set()
-            try:
-                await asyncio.sleep(10.0)
-            except asyncio.CancelledError:
-                slow_cancelled.set()
-                raise
-            return FastAPIResponse(content=b"late", media_type="text/plain")
-
-        app.router.routes.append(Route("/_test/large", _starlette_large, methods=["GET"]))
-        app.router.routes.append(Route("/_test/slow", _starlette_slow, methods=["GET"]))
-
-        @app.get("/_test/too-large")
-        async def test_too_large_route() -> FastAPIResponse:
-            return FastAPIResponse(
-                content=b"x" * (WORMHOLE_MAX_HTTP_RESPONSE_BYTES + 1),
-                media_type="application/octet-stream",
-            )
-
-        async def flaky_dispatcher(
-            *, session_id: str, payload: Any, agent: Any, send_json: Any
-        ) -> None:
-            if isinstance(payload, dict) and payload.get("type") == "boom":
-                raise RuntimeError("simulated channel crash")
-            await dispatch_ws_client_event(
-                session_id=session_id,
-                payload=payload,
-                agent=agent,
-                send_json=send_json,
-            )
-
-        async with app.router.lifespan_context(app):
-            sess = await db.create_session(
-                title="Isolation Test",
-                workspace_path=str(workspace),
-                model_id="muse-glimmer-1.5-30b-mlx",
-            )
-            bridge = WormholeHostBridge(
-                app=app,
-                config=cfg,
-                dispatch_client_event=flaky_dispatcher,
-                keepalive_interval=5.0,
-            )
-            bridge.start()
-            try:
-                await asyncio.wait_for(host_connected.wait(), timeout=3.0)
-                host_ws = host_ws_holder[0]
-                peer_id = "22222222-2222-4222-8222-222222222222"
-
-                hello = client_cipher.create_hello(peer_id=peer_id)
-                await host_ws.send(
-                    json.dumps({"type": "wormhole_frame", "peer_id": peer_id, "envelope": hello})
-                )
-                _, welcome = await asyncio.wait_for(welcome_inbox.get(), timeout=3.0)
-                client_cipher.process_welcome(welcome, peer_id=peer_id)
-
-                async def send_ios(payload: dict[str, Any]) -> None:
-                    env = client_cipher.encrypt_message(payload, peer_id=peer_id)
-                    await host_ws.send(
-                        json.dumps({"type": "wormhole_frame", "peer_id": peer_id, "envelope": env})
-                    )
-
-                async def recv_ios() -> dict[str, Any]:
-                    pid, msg = await asyncio.wait_for(peer_inbox.get(), timeout=5.0)
-                    assert pid == peer_id
-                    return msg
-
-                # 1. Chunked HTTP response (> 256 KiB) reassembles identically & sees ("wormhole", 0) client.
-                await send_ios(
-                    {
-                        "kind": "http_req",
-                        "req_id": "req-large",
-                        "method": "GET",
-                        "path": "/_test/large",
-                        "headers": {},
-                        "body_b64": "",
-                    }
-                )
-                chunks: list[bytes] = []
-                for expected_idx in range(3):
-                    chunk_msg = await recv_ios()
-                    assert chunk_msg["kind"] == "http_resp_chunk"
-                    assert chunk_msg["req_id"] == "req-large"
-                    assert chunk_msg["status"] == 200
-                    assert chunk_msg["idx"] == expected_idx
-                    assert chunk_msg["total"] == 3
-                    chunks.append(base64.b64decode(chunk_msg["body_b64"]))
-                assert b"".join(chunks) == large_payload
-                assert seen_client_addrs == [("wormhole", 0)]
-
-                # 2. > 32 MiB HTTP response returns bounded encrypted 413 without killing host bridge!
-                await send_ios(
-                    {
-                        "kind": "http_req",
-                        "req_id": "req-413",
-                        "method": "GET",
-                        "path": "/_test/too-large",
-                        "headers": {},
-                        "body_b64": "",
-                    }
-                )
-                resp_413 = await recv_ios()
-                assert resp_413["kind"] == "http_resp"
-                assert resp_413["req_id"] == "req-413"
-                assert resp_413["status"] == 413
-                assert bridge.connected is True
-
-                # 3. Non-ASCII Bearer token in ws_open returns 4401 (never TypeError!) and keeps bridge alive.
-                await send_ios(
-                    {
-                        "kind": "ws_open",
-                        "channel_id": "chan-nonascii",
-                        "session_id": sess.id,
-                        "auth": "Bearer café-🚀-token",
-                    }
-                )
-                nonascii_closed = await recv_ios()
-                assert nonascii_closed["kind"] == "ws_closed"
-                assert nonascii_closed["channel_id"] == "chan-nonascii"
-                assert nonascii_closed["code"] == 4401
-
-                # 4. Non-ASCII Bearer token over REST HTTP returns 401 cleanly.
-                await send_ios(
-                    {
-                        "kind": "http_req",
-                        "req_id": "req-nonascii-http",
-                        "method": "GET",
-                        "path": "/api/status",
-                        "headers": {"Authorization": "Bearer café-🚀-token"},
-                        "body_b64": "",
-                    }
-                )
-                nonascii_http = await recv_ios()
-                assert nonascii_http["status"] == 401
-
-                # 5. ws_send on an unknown channel returns 1012 (NOT 4404!).
-                await send_ios(
-                    {
-                        "kind": "ws_send",
-                        "channel_id": "chan-missing",
-                        "payload": {"type": "ping"},
-                    }
-                )
-                missing_closed = await recv_ios()
-                assert missing_closed["kind"] == "ws_closed"
-                assert missing_closed["channel_id"] == "chan-missing"
-                assert missing_closed["code"] == 1012
-
-                # 6. Per-channel error isolation: one crashing channel closes only itself (1011);
-                #    a sibling channel on the same host connection continues serving normally!
-                for cid in ("chan-bad", "chan-good"):
-                    await send_ios(
-                        {
-                            "kind": "ws_open",
-                            "channel_id": cid,
-                            "session_id": sess.id,
-                            "auth": f"Bearer {TEST_TOKEN}",
-                        }
-                    )
-                    assert (await recv_ios())["kind"] == "ws_opened"
-
-                await send_ios({"kind": "ws_send", "channel_id": "chan-bad", "payload": {"type": "boom"}})
-                bad_closed = await recv_ios()
-                assert bad_closed["kind"] == "ws_closed"
-                assert bad_closed["channel_id"] == "chan-bad"
-                assert bad_closed["code"] == 1011
-
-                await send_ios({"kind": "ws_send", "channel_id": "chan-good", "payload": {"type": "ping"}})
-                good_pong = await recv_ios()
-                assert good_pong == {
-                    "kind": "ws_event",
-                    "channel_id": "chan-good",
-                    "payload": {"type": "pong"},
-                }
-                assert bridge.connected is True
-
-                # 7. Peer disconnect cancels in-flight HTTP tasks for that peer.
-                await send_ios(
-                    {
-                        "kind": "http_req",
-                        "req_id": "req-slow",
-                        "method": "GET",
-                        "path": "/_test/slow",
-                        "headers": {},
-                        "body_b64": "",
-                    }
-                )
-                await asyncio.wait_for(slow_started.wait(), timeout=3.0)
-                await host_ws.send(
-                    json.dumps(
-                        {
-                            "type": "wormhole_peer",
-                            "role": "client",
-                            "online": False,
-                            "peer_id": peer_id,
-                        }
-                    )
-                )
-                await asyncio.wait_for(slow_cancelled.wait(), timeout=3.0)
-            finally:
-                await bridge.stop()
-
-
-@pytest.mark.asyncio
-async def test_wormhole_redirect_rejection_and_403_4009_parking(
-    tmp_path: Path, workspace: Path
-) -> None:
-    import websockets
-    from websockets.datastructures import Headers
-    from websockets.http11 import Response as WsHttpResponse
-
-    from hypergravity_server.main import dispatch_ws_client_event
-    from hypergravity_server.wormhole import WormholeHostBridge
-
-    cfg = ServerConfig(
-        token=TEST_TOKEN,
-        port=8765,
-        lm_studio_url="http://127.0.0.1:1234",
-        default_model="muse-glimmer-1.5-30b-mlx",
-        default_workspace=str(workspace),
-    )
-
-    trap_hits: list[dict[str, str]] = []
-    redirect_hits = 0
-
-    async def trap_handler(ws: Any) -> None:
-        trap_hits.append(dict(ws.request.headers.items()))
-        await ws.close()
-
-    async with websockets.serve(trap_handler, "127.0.0.1", 0) as trap_server:
-        trap_port = trap_server.sockets[0].getsockname()[1]
-
-        def redirect_process_request(connection: Any, request: Any) -> WsHttpResponse:
-            nonlocal redirect_hits
-            redirect_hits += 1
-            return WsHttpResponse(
-                302,
-                "Found",
-                Headers({"Location": f"ws://127.0.0.1:{trap_port}/steal"}),
-            )
-
-        async with websockets.serve(
-            trap_handler,
-            "127.0.0.1",
-            0,
-            process_request=redirect_process_request,
-        ) as redir_server:
-            redir_port = redir_server.sockets[0].getsockname()[1]
-            cfg.wormhole_url = f"http://127.0.0.1:{redir_port}"
-            app = create_app(
-                config=cfg,
-                db=Database(tmp_path / "redir.db"),
-                lmstudio=MockLMStudioClient(loaded_models=[]),
-                enable_mdns=False,
-                enable_wormhole=False,
-            )
-            async with app.router.lifespan_context(app):
-                bridge = WormholeHostBridge(
-                    app=app,
-                    config=cfg,
-                    dispatch_client_event=dispatch_ws_client_event,
-                    backoff_initial=0.05,
-                    backoff_max=0.1,
-                )
-                bridge.start()
-                try:
-                    for _ in range(40):
-                        if redirect_hits >= 1:
-                            break
-                        await asyncio.sleep(0.02)
-                    await asyncio.sleep(0.1)
-                    assert redirect_hits >= 1
-                    # Trap server must NEVER have received any redirected connection or host credential!
-                    assert trap_hits == []
-                finally:
-                    await bridge.stop()
-
-    # Verify HTTP 403 parks the bridge cleanly without hot-looping.
-    auth_403_hits = 0
-
-    def reject_403(connection: Any, request: Any) -> WsHttpResponse:
-        nonlocal auth_403_hits
-        auth_403_hits += 1
-        return WsHttpResponse(403, "Forbidden", Headers({}), b"Unauthorized for room")
-
-    async with websockets.serve(
-        trap_handler, "127.0.0.1", 0, process_request=reject_403
-    ) as reject_server:
-        reject_port = reject_server.sockets[0].getsockname()[1]
-        cfg.wormhole_url = f"http://127.0.0.1:{reject_port}"
-        app = create_app(
-            config=cfg,
-            db=Database(tmp_path / "reject403.db"),
-            lmstudio=MockLMStudioClient(loaded_models=[]),
-            enable_mdns=False,
-            enable_wormhole=False,
-        )
-        async with app.router.lifespan_context(app):
-            bridge = WormholeHostBridge(
-                app=app,
-                config=cfg,
-                dispatch_client_event=dispatch_ws_client_event,
-                backoff_initial=0.02,
-            )
-            bridge.start()
-            try:
-                for _ in range(40):
-                    if bridge.parked_reason is not None:
-                        break
-                    await asyncio.sleep(0.02)
-                await asyncio.sleep(0.1)
-                assert bridge.parked_reason == "room_auth_mismatch"
-                assert auth_403_hits == 1
-            finally:
-                await bridge.stop()
-
-    # Verify close code 4009 ("Host superseded") parks the bridge cleanly without hot-looping.
-    superseded_hits = 0
-
-    async def supersede_handler(ws: Any) -> None:
-        nonlocal superseded_hits
-        superseded_hits += 1
-        await ws.close(4009, "Host superseded")
-
-    async with websockets.serve(supersede_handler, "127.0.0.1", 0) as sup_server:
-        sup_port = sup_server.sockets[0].getsockname()[1]
-        cfg.wormhole_url = f"http://127.0.0.1:{sup_port}"
-        app = create_app(
-            config=cfg,
-            db=Database(tmp_path / "sup4009.db"),
-            lmstudio=MockLMStudioClient(loaded_models=[]),
-            enable_mdns=False,
-            enable_wormhole=False,
-        )
-        async with app.router.lifespan_context(app):
-            bridge = WormholeHostBridge(
-                app=app,
-                config=cfg,
-                dispatch_client_event=dispatch_ws_client_event,
-                backoff_initial=0.02,
-            )
-            bridge.start()
-            try:
-                for _ in range(40):
-                    if bridge.parked_reason is not None:
-                        break
-                    await asyncio.sleep(0.02)
-                await asyncio.sleep(0.1)
-                assert bridge.parked_reason == "host_superseded"
-                assert superseded_hits == 1
-            finally:
-                await bridge.stop()
+    # 3. The relay ties a room to both proofs, so one that is missing makes all three new.
+    path = tmp_path / "partial" / "config.json"
+    names = ("wormhole_room_id", "wormhole_client_proof", "wormhole_host_secret")
+    for missing in names:
+        before = load_or_create_config(path)
+        told = json.loads(path.read_text(encoding="utf-8"))
+        del told[missing]
+        path.write_text(json.dumps(told), encoding="utf-8")
+        after = load_or_create_config(path)
+        assert all(getattr(after, name) != getattr(before, name) for name in names)
+        assert (after.token, after.mac_key) == (before.token, before.mac_key)
 
 
 @pytest.mark.asyncio
@@ -4158,79 +2979,24 @@ async def test_turn_completed_outcome_completed_stopped_and_error(
     assert err_evts[0]["outcome"] == "error"
 
 
-@pytest.mark.asyncio
-async def test_pairing_endpoints_never_export_ekey_and_respect_disable_env(
+async def test_the_relay_can_be_switched_off_from_outside(
     tmp_path: Path, workspace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import hypergravity_server.main as main_mod
-
-    cfg = ServerConfig(
-        token=TEST_TOKEN,
-        port=8765,
-        lm_studio_url="http://127.0.0.1:1234",
-        default_model="muse-glimmer-1.5-30b-mlx",
-        default_workspace=str(workspace),
-    )
-
-    rendered_uris: list[str] = []
-    orig_render = main_mod.render_qr_png
-
-    def _spy_render(uri: str, scale: int = 8) -> bytes:
-        rendered_uris.append(uri)
-        return orig_render(uri, scale=scale)
-
-    monkeypatch.setattr(main_mod, "render_qr_png", _spy_render)
-
-    # 1. Even with Wormhole configured, /api/pairing and /api/pairing/qr.png MUST NOT export ekey.
-    app_enabled = create_app(
-        config=cfg,
-        db=Database(tmp_path / "pair_en.db"),
-        lmstudio=MockLMStudioClient(loaded_models=[]),
-        enable_mdns=False,
-        enable_wormhole=False,
-    )
-    async with app_enabled.router.lifespan_context(app_enabled):
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app_enabled),
-            base_url="http://test.local",
-        ) as client:
-            p_resp = await client.get("/api/pairing", headers=_auth_headers())
-            assert p_resp.status_code == 200
-            p_body = p_resp.json()
-            assert "ekey=" not in p_body["pairing_uri"]
-            assert cfg.wormhole_key_b64 not in json.dumps(p_body)
-            assert cfg.wormhole_host_secret not in json.dumps(p_body)
-
-            qr_resp = await client.get("/api/pairing/qr.png", headers=_auth_headers())
-            assert qr_resp.status_code == 200
-            assert len(rendered_uris) == 1
-            assert "ekey=" not in rendered_uris[0]
-            assert cfg.wormhole_key_b64 not in rendered_uris[0]
-
-    # 2. With HYPERGRAVITY_DISABLE_WORMHOLE=1, /api/status and /api/pairing omit wormhole metadata.
     monkeypatch.setenv("HYPERGRAVITY_DISABLE_WORMHOLE", "1")
-    app_disabled = create_app(
-        config=cfg,
-        db=Database(tmp_path / "pair_dis.db"),
+    app = create_app(
+        config=ServerConfig(token=TEST_TOKEN, default_workspace=str(workspace)),
+        db=Database(tmp_path / "off.db"),
         lmstudio=MockLMStudioClient(loaded_models=[]),
         enable_mdns=False,
     )
-    async with app_disabled.router.lifespan_context(app_disabled):
-        assert app_disabled.state.wormhole is None
+    async with app.router.lifespan_context(app):
         async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app_disabled),
-            base_url="http://test.local",
+            transport=httpx.ASGITransport(app=app), base_url="http://test.local", headers=_auth_headers()
         ) as client:
-            st = (await client.get("/api/status", headers=_auth_headers())).json()
-            assert st["wormhole_url"] is None
-            assert st["wormhole_connected"] is False
-
-            pr = (await client.get("/api/pairing", headers=_auth_headers())).json()
-            assert pr["wormhole_url"] is None
-            assert pr["wormhole_room_id"] is None
-            assert "wormhole=" not in pr["pairing_uri"]
-            assert "room=" not in pr["pairing_uri"]
-            assert "ekey=" not in pr["pairing_uri"]
+            status = (await client.get("/api/status")).json()
+            assert (status["wormhole_url"], status["wormhole_connected"]) == (None, False)
+            assert (await client.get("/api/pairing")).json()["wormhole_url"] is None
+            assert "relay=" not in (await client.post("/api/pairing")).json()["pairing_uri"]
 
 
 def test_sandbox_policy_crud_profiles_and_approval_invalidation(

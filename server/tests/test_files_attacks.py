@@ -260,8 +260,8 @@ def test_links_to_keys_are_files_with_keys(mac: Mac) -> None:
         (mac.repo / example).write_text("KEY=\n")
         assert mac.open(example)["kind"] == "text"
     assert mac.get("words", query="marked")["places"] == []
-    # In a network at home others could listen. The relay cannot.
-    for host, status in (("192.168.1.20", 403), ("100.100.1.1", 403), ("wormhole", 200)):
+    # A host name alone never identifies a phone.
+    for host, status in (("192.168.1.20", 403), ("100.100.1.1", 403), ("wormhole", 403)):
         phone = TestClient(mac.client.app, headers=mac.client.headers, client=(host, 1))
         asked = phone.get("/api/files/open", params={**mac.here, "path": ".env", "as_text": True})
         body = {"path": ".env", "text": "KEY=other\n", "based_on": "x"}

@@ -6,6 +6,7 @@ import asyncio
 import os
 import secrets
 import shutil
+import socket
 import uuid
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -15,7 +16,6 @@ from typing import Any
 from fastapi import (
     Depends,
     FastAPI,
-    Header,
     HTTPException,
     Query,
     Request,
@@ -24,6 +24,7 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.requests import HTTPConnection
 from pydantic import ValidationError
 
 from . import __version__, words
@@ -31,7 +32,8 @@ from .agent import AgentRunner, ApprovalManager, QuestionManager, SessionBroadca
 from .agents import LOCAL_AGENT
 from .agents.leftovers import remove_leftovers
 from .agents_api import register_agent_routes
-from .clients import RELAY_HOST, ClientTracker
+from .before import Before, RoomBefore
+from .callers import Callers
 from .config import (
     DEFAULT_WORKSPACE,
     GIB,
@@ -40,11 +42,12 @@ from .config import (
     get_cors_origins,
     get_hostname,
     get_memory_telemetry,
-    load_or_create_config,
     normalize_wormhole_url,
     resolve_effective_wormhole_url,
 )
 from .db import Database
+from .devices import Devices
+from .door import Door
 from .engine import Engine
 from .files.api import register_file_routes
 from .files.disk import clear_workshop
@@ -76,8 +79,9 @@ from .models import (
     SessionSummary,
     UpdateSessionRequest,
 )
-from .pairing import pairing_info_from_config, render_qr_png
+from .pairing import identity, new_pairing_code, pairing_places
 from .projects import Projects
+from .relay import Relay
 from .tools import (
     BinaryFileError,
     FileTooLargeError,
@@ -88,7 +92,6 @@ from .tools import (
 from .work_api import register_work_routes
 from .work_keeper import WorkKeeper
 from .work_steps import WorkSteps
-from .wormhole import WormholeHostBridge
 
 
 def _token_matches(provided: str | None, expected: str) -> bool:
@@ -170,7 +173,7 @@ async def dispatch_ws_client_event(
     agent: AgentRunner,
     send_json: Callable[[dict[str, Any]], Awaitable[None]],
 ) -> None:
-    """Shared session client-event dispatcher for direct WebSockets and Wormhole channels."""
+    """Does what came over the WebSocket of a session."""
     if not isinstance(payload, dict):
         return
     msg_type = payload.get("type")
@@ -273,44 +276,39 @@ async def dispatch_ws_client_event(
 
 
 class RelayControl:
-    """Starts and stops the bridge to the relay while the helper keeps running."""
+    """Starts and stops the way in through the relay while the helper keeps running."""
 
-    def __init__(self, app: FastAPI, config: ServerConfig, *, enabled: bool | None) -> None:
-        self._app = app
-        self._config = config
+    def __init__(
+        self, app: FastAPI, config: ServerConfig, devices: Devices, before: Before, *, enabled: bool | None
+    ) -> None:
+        self._app, self._config, self._devices, self._before = app, config, devices, before
         self._enabled = enabled
+        self._relay: Relay | None = None
+        self._room_before: RoomBefore | None = None
+        # Where phones find it. `None` while it is switched off.
+        self.url: str | None = None
 
     @property
     def connected(self) -> bool:
-        bridge: WormholeHostBridge | None = self._app.state.wormhole
-        return bridge is not None and bridge.connected
-
-    async def _dispatch(self, **event: Any) -> None:
-        self._app.state.clients.note(RELAY_HOST)
-        await dispatch_ws_client_event(**event)
+        return self._relay is not None and self._relay.connected
 
     def start(self) -> None:
         if self._enabled is True:
-            url = normalize_wormhole_url(self._config.wormhole_url)
+            self.url = normalize_wormhole_url(self._config.wormhole_url)
         else:
-            url = resolve_effective_wormhole_url(self._config.wormhole_url)
-        self._app.state.wormhole_url = url
-        if not url or self._enabled is False:
-            return
-        bridge = WormholeHostBridge(
-            app=self._app,
-            config=self._config,
-            dispatch_client_event=self._dispatch,
-            wormhole_url=url,
-        )
-        self._app.state.wormhole = bridge
-        bridge.start()
+            self.url = resolve_effective_wormhole_url(self._config.wormhole_url)
+        if self.url and self._enabled is not False:
+            self._relay = Relay(self._app, self._devices, self._config, self.url)
+            self._relay.start()
+            if "room" in (self._before.kept or {}):
+                self._room_before = RoomBefore(self._before, self.url)
+                self._room_before.start()
 
     async def stop(self) -> None:
-        bridge: WormholeHostBridge | None = self._app.state.wormhole
-        self._app.state.wormhole = None
-        if bridge is not None:
-            await bridge.stop()
+        rooms, self._relay, self._room_before = (self._relay, self._room_before), None, None
+        for room in rooms:
+            if room is not None:
+                await room.stop()
 
     async def restart(self) -> None:
         await self.stop()
@@ -319,15 +317,22 @@ class RelayControl:
 
 def create_app(
     *,
-    config: ServerConfig | None = None,
+    config: ServerConfig,
     db: Database | None = None,
     lmstudio: LMStudioClient | None = None,
     enable_mdns: bool | None = None,
     enable_wormhole: bool | None = None,
+    network: socket.socket | None = None,
+    callers: Callers | None = None,
 ) -> FastAPI:
+    """The helper. What serves it over HTTP must listen on 127.0.0.1 alone. Phones come in through
+    `network` and the relay, and only over their own channel (door.py). `callers` sends away
+    programs that the helper has started itself."""
+    devices, before = Devices(config), Before(config)
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        cfg = config or load_or_create_config()
+        cfg = config
         database = db or Database()
         await database.init()
         lm_client = lmstudio or models_for(cfg)
@@ -368,8 +373,6 @@ def create_app(
         app.state.files = files
         app.state.finder = Finder(files, work)
         app.state.keys = keys = Keys(files, database)
-        app.state.wormhole = None
-        app.state.clients = ClientTracker()
         app.state.live_sockets = set()
         app.state.model_memory = ModelMemory()
         lm_client.tell_everyone(broadcaster.broadcast_all)
@@ -380,8 +383,16 @@ def create_app(
             else os.environ.get("HYPERGRAVITY_DISABLE_MDNS", "").lower()
             not in ("1", "true", "yes")
         )
+        relay = RelayControl(app, cfg, devices, before, enabled=enable_wormhole)
+        app.state.relay = relay
+        relay.start()
+        door = Door(app, devices, before)
+        if network is not None:
+            await door.open(network)
+
         mdns_proc: asyncio.subprocess.Process | None = None
-        if should_mdns and shutil.which("dns-sd"):
+        # Only when there is somebody to find.
+        if should_mdns and network is not None and shutil.which("dns-sd"):
             try:
                 mdns_proc = await asyncio.create_subprocess_exec(
                     "dns-sd",
@@ -396,14 +407,12 @@ def create_app(
             except OSError:
                 mdns_proc = None
 
-        relay = RelayControl(app, cfg, enabled=enable_wormhole)
-        app.state.relay = relay
-        relay.start()
-
         try:
             yield
         finally:
+            door.close()
             await relay.stop()
+            await devices.close()
             await keys.close()
             await files.close()
             await steps.close()
@@ -423,6 +432,8 @@ def create_app(
 
     app = FastAPI(title="Hypergravity", version=__version__, lifespan=lifespan)
 
+    app.state.devices, app.state.before = devices, before
+
     # C02: No wildcard CORS by default; opt-in via HYPERGRAVITY_CORS_ORIGINS.
     cors_origins = get_cors_origins()
     if cors_origins:
@@ -434,22 +445,23 @@ def create_app(
             allow_headers=["*"],
         )
 
-    def socket_is_allowed(websocket: WebSocket) -> bool:
-        # Prefer Authorization: Bearer header; keep query param fallback only for older clients.
-        token = _extract_bearer(
-            websocket.headers.get("authorization")
-        ) or websocket.query_params.get("token")
-        return _token_matches(token, websocket.app.state.config.token)
-
-    async def require_auth(
-        request: Request,
-        authorization: str | None = Header(default=None),
-    ) -> None:
-        cfg: ServerConfig = request.app.state.config
-        token = _extract_bearer(authorization)
-        if not _token_matches(token, cfg.token):
+    async def require_auth(connection: HTTPConnection) -> None:
+        # Only the channel can put a phone in the scope.
+        if "phone" in connection.scope:
+            return
+        token = _extract_bearer(connection.headers.get("authorization"))
+        if not _token_matches(token, connection.app.state.config.token):
             raise HTTPException(status_code=401, detail="Unauthorized")
-        request.app.state.clients.note(request.client.host if request.client else None)
+        if callers and (problem := await callers.problem(*(connection.client or ("", 0)))):
+            raise HTTPException(status_code=403, detail=problem)
+
+    async def socket_is_allowed(websocket: WebSocket) -> bool:
+        try:
+            await require_auth(websocket)
+            return True
+        except HTTPException as exc:
+            await websocket.close(code=4000 + exc.status_code)
+            return False
 
     register_local_routes(app, require_auth)
     register_overview_routes(app, require_auth)
@@ -461,61 +473,35 @@ def create_app(
 
     @app.get("/health")
     async def health(request: Request) -> dict[str, str]:
-        cfg: ServerConfig = request.app.state.config
-        return {
-            "status": "ok",
-            "app": "Hypergravity",
-            "server_id": cfg.server_id,
-            "hostname": get_hostname(),
-            "version": __version__,
-        }
+        return identity(request.app.state.config)
 
-    @app.get("/api/pairing", dependencies=[Depends(require_auth)])
+    async def _places(request: Request) -> dict[str, str | None]:
+        cfg: ServerConfig = request.app.state.config
+        lan_url, tailscale_url = await async_get_network_urls(cfg.port)
+        return pairing_places(
+            cfg, lan_url=lan_url, tailscale_url=tailscale_url, relay_url=request.app.state.relay.url
+        )
+
+    @app.get("/api/pairing", dependencies=[Depends(require_auth), Depends(require_this_mac)])
     async def get_pairing(request: Request) -> dict[str, str | None]:
-        cfg: ServerConfig = request.app.state.config
-        effective_wormhole_url = getattr(
-            request.app.state, "wormhole_url", cfg.wormhole_url
-        )
-        lan_url, tailscale_url = await async_get_network_urls(cfg.port)
-        # Never export the Wormhole E2EE master key (ekey) over network endpoints;
-        # full Wormhole QR pairing stays strictly in the local Mac CLI/terminal flow.
-        return pairing_info_from_config(
-            cfg,
-            lan_url=lan_url,
-            tailscale_url=tailscale_url,
-            use_precomputed_urls=True,
-            wormhole_url=effective_wormhole_url,
-            use_precomputed_wormhole_url=True,
-            include_wormhole_secret=False,
-        )
+        return await _places(request)
 
-    @app.get("/api/pairing/qr.png", dependencies=[Depends(require_auth)])
-    async def get_pairing_qr_png(request: Request) -> Response:
-        cfg: ServerConfig = request.app.state.config
-        effective_wormhole_url = getattr(
-            request.app.state, "wormhole_url", cfg.wormhole_url
-        )
-        lan_url, tailscale_url = await async_get_network_urls(cfg.port)
-        info = pairing_info_from_config(
-            cfg,
-            lan_url=lan_url,
-            tailscale_url=tailscale_url,
-            use_precomputed_urls=True,
-            wormhole_url=effective_wormhole_url,
-            use_precomputed_wormhole_url=True,
-            include_wormhole_secret=False,
-        )
-        uri = info["pairing_uri"]
-        assert uri is not None
-        png_bytes = await asyncio.to_thread(render_qr_png, uri)
-        return Response(content=png_bytes, media_type="image/png")
+    @app.post("/api/pairing", dependencies=[Depends(require_auth), Depends(require_this_mac)])
+    async def make_pairing_code(request: Request, response: Response) -> dict[str, Any]:
+        """A new code, for one phone and for `seconds`. The codes made before still work too."""
+        response.headers["Cache-Control"] = "no-store"
+        return new_pairing_code(request.app.state.config, request.app.state.devices, await _places(request))
+
+    @app.delete("/api/pairing", dependencies=[Depends(require_auth), Depends(require_this_mac)])
+    async def forget_pairing_codes() -> dict[str, str]:
+        """When the window with the code is closed. Nobody can use a picture of it any more."""
+        devices.forget_invitations()
+        return {"status": "forgotten"}
 
     @app.get("/api/status", dependencies=[Depends(require_auth)])
     async def get_status(request: Request) -> dict[str, Any]:
         cfg: ServerConfig = request.app.state.config
-        effective_wormhole_url = getattr(
-            request.app.state, "wormhole_url", cfg.wormhole_url
-        )
+        relay: RelayControl = request.app.state.relay
         lm: LMStudioClient = request.app.state.lmstudio
         model_memory: ModelMemory = request.app.state.model_memory
         (
@@ -533,16 +519,13 @@ def create_app(
             async_get_network_urls(cfg.port),
             lm.about_loaded(),
         )
-        wormhole_bridge: WormholeHostBridge | None = getattr(
-            request.app.state, "wormhole", None
-        )
         return {
             "hostname": get_hostname(),
             "server_id": cfg.server_id,
             "lan_url": lan_url,
             "tailscale_url": tailscale_url,
-            "wormhole_url": effective_wormhole_url,
-            "wormhole_connected": bool(wormhole_bridge and wormhole_bridge.connected),
+            "wormhole_url": relay.url,
+            "wormhole_connected": relay.connected,
             "lm_studio_online": online,
             "loaded_models": loaded_models,
             "default_workspace": cfg.default_workspace,
@@ -865,8 +848,7 @@ def create_app(
         broadcaster: SessionBroadcaster = websocket.app.state.broadcaster
         agent: AgentRunner = websocket.app.state.agent
 
-        if not socket_is_allowed(websocket):
-            await websocket.close(code=4401)
+        if not await socket_is_allowed(websocket):
             return
 
         session = await database.get_session(session_id)
@@ -876,13 +858,11 @@ def create_app(
 
         await websocket.accept()
         broadcaster.connect(session_id, websocket)
-        client_host = websocket.client.host if websocket.client else None
         live_sockets: set[WebSocket] = websocket.app.state.live_sockets
         live_sockets.add(websocket)
         try:
             while True:
                 payload = await websocket.receive_json()
-                websocket.app.state.clients.note(client_host)
                 await dispatch_ws_client_event(
                     session_id=session_id,
                     payload=payload,
@@ -896,6 +876,3 @@ def create_app(
             live_sockets.discard(websocket)
 
     return app
-
-
-app = create_app()

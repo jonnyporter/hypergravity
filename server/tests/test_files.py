@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 from office import git, make_repo, own_surroundings
 
 from hypergravity_server import words
@@ -383,5 +384,6 @@ def test_somebody_without_the_key_hears_nothing(mac: Mac) -> None:
     stranger = TestClient(mac.client.app, client=("127.0.0.1", 1))
     for method, path in (("GET", "open?path=a.txt"), ("PUT", "save"), ("POST", "new"), ("GET", "names"), ("GET", "folder")):
         assert stranger.request(method, f"/api/files/{path}", params=mac.here).status_code == 401
-    with pytest.raises(Exception), stranger.websocket_connect("/ws/files?token=wrong") as socket:  # noqa: B017
-        socket.receive_json()
+    with pytest.raises(WebSocketDisconnect) as refused, stranger.websocket_connect("/ws/files"):
+        pytest.fail("A stranger got in")
+    assert refused.value.code == 4401

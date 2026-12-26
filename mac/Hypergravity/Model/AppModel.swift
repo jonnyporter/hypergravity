@@ -20,7 +20,11 @@ final class AppModel {
     private(set) var approvals: [ApprovalRequest] = []
     private(set) var questions: [UserQuestion] = []
     private(set) var settings: HelperSettings?
-    private(set) var phones: [SeenPhone] = []
+    /// Every phone that may come in, connected or not.
+    private(set) var phones: [PairedPhone] = []
+    /// After the update to version 3, until a phone is paired. The old key of a phone opens nothing any
+    /// more, so its person has to scan a code once.
+    private(set) var hadPhonesBefore = false
     private(set) var loading: ModelLoading?
     /// The sessions have been read at least once.
     private(set) var hasSessions = false
@@ -41,6 +45,8 @@ final class AppModel {
     @ObservationIgnored var onNews: ([SessionNews]) -> Void = { _ in }
     /// Called with what no longer waits for an answer.
     @ObservationIgnored var onAnswered: (Set<String>) -> Void = { _ in }
+    /// Called again and again while a phone from before version 3 is near and waits for a new code.
+    @ObservationIgnored var onOldPhone: () -> Void = {}
 
     /// Counts windows that are on screen. Without any, the helper is asked less often.
     @ObservationIgnored var visibleWindows = 0 { didSet { if visibleWindows > oldValue { refresh() } } }
@@ -141,6 +147,8 @@ final class AppModel {
             return
         }
         await lookAtModels(client)
+        // Its person stands there with the phone.
+        if hadPhonesBefore { await lookForPhones() }
     }
 
     private func connect(_ running: HelperSupervisor.Running) async {
@@ -276,7 +284,7 @@ final class AppModel {
         async let phones = client.fetchPhones()
         async let loading = client.fetchLoading()
         if let new = try? await settings, new != self.settings { self.settings = new }
-        if let new = try? await phones, new != self.phones { self.phones = new }
+        if let new = try? await phones { take(new) }
         if let new = try? await loading, new != self.loading { self.loading = new }
     }
 
@@ -322,8 +330,20 @@ final class AppModel {
     }
 
     func lookForPhones() async {
-        guard let client, !isOldHelper, let new = try? await client.fetchPhones(), new != phones else { return }
-        phones = new
+        guard let client, !isOldHelper, let new = try? await client.fetchPhones() else { return }
+        take(new)
+    }
+
+    private func take(_ new: PairedPhones) {
+        if new.phones != phones { phones = new.phones }
+        if new.hadPhonesBefore != hadPhonesBefore { hadPhonesBefore = new.hadPhonesBefore }
+        if new.isOldPhoneHere { onOldPhone() }
+    }
+
+    /// Takes a phone back. Its connections end at once.
+    func remove(_ phone: PairedPhone) async {
+        await attempt { try await $0.removePhone(id: phone.id) }
+        await lookForPhones()
     }
 
     // MARK: - Words and values for the views
@@ -608,17 +628,16 @@ final class AppModel {
         refresh(all: true)
     }
 
-    func pairingLink() async -> String? {
-        guard let client, let saved = supervisor.readSettings(),
-              let addresses = try? await client.fetchPairingAddresses() else { return nil }
-        return PairingLink.make(addresses, saved)
-    }
+    /// A new code for one phone.
+    func pairingCode() async -> PairingCode? { try? await client?.makePairingCode() }
+
+    func forgetPairingCodes() async { try? await client?.forgetPairingCodes() }
 
     /// Every paired phone has to be paired again afterwards.
-    func makeNewCode() async -> Bool {
+    func endAllPairings() async -> Bool {
         guard let client else { return false }
         do {
-            try await client.makeNewPairingCode()
+            try await client.endAllPairings()
         } catch {
             say(error)
             return false
