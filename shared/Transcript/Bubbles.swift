@@ -46,10 +46,22 @@ struct SentMessage: View {
     var maxWidth: CGFloat = 330
 
     var body: some View {
+        let byHand = message.byHand.filter { !$0.isEmpty }
         if let asked = message.wasAsked {
-            AskedMessage(line: asked.line, text: message.content)
+            VStack(alignment: .center, spacing: 6) {
+                if !byHand.isEmpty {
+                    ByHandLine(paths: byHand, alignment: .center)
+                }
+                AskedMessage(line: asked.line, text: message.content)
+            }
         } else {
-            OwnMessage(text: message.content, pictures: message.imageDataURLs, note: note, maxWidth: maxWidth)
+            VStack(alignment: .trailing, spacing: 6) {
+                if !byHand.isEmpty {
+                    ByHandLine(paths: byHand, alignment: .trailing)
+                        .padding(.leading, 20)
+                }
+                OwnMessage(text: message.content, pictures: message.imageDataURLs, note: note, maxWidth: maxWidth)
+            }
         }
     }
 }

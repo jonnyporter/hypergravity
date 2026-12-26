@@ -63,4 +63,83 @@ import Testing
         let folder: FolderFile = try read(#"{"name": "src", "path": "src", "is_folder": true, "is_ignored": false, "state": "changed"}"#)
         #expect(folder.isFolder && folder.state == .changed)
     }
+
+    @Test func byHandInWorkAndMessages() throws {
+        let work: Work = try read(#"{"state": "ready", "why": "unchecked", "line": "2 files changed", "by_hand": ["src/dates.py", "src/billing.ts"]}"#)
+        #expect(work.byHand == ["src/dates.py", "src/billing.ts"])
+        #expect(try JSONDecoder().decode(Work.self, from: JSONEncoder().encode(work)) == work)
+
+        // An older helper omits by_hand, and blank paths are ignored.
+        let oldWork: Work = try read(#"{"state": "done", "why": "answered", "line": "Answered"}"#)
+        #expect(oldWork.byHand.isEmpty)
+        let nullWork: Work = try read(#"{"state": "done", "why": "answered", "line": "Answered", "by_hand": null}"#)
+        #expect(nullWork.byHand.isEmpty)
+        let emptyWork: Work = try read(#"{"state": "done", "why": "answered", "line": "Answered", "by_hand": [""]}"#)
+        #expect(emptyWork.byHand.isEmpty)
+        let mixedWork: Work = try read(#"{"state": "ready", "why": "unchecked", "line": "1 file changed", "by_hand": ["", "src/dates.py", ""]}"#)
+        #expect(mixedWork.byHand == ["src/dates.py"])
+
+        let user: ChatMessage = try read(#"{"id": "m1", "session_id": "s1", "role": "user", "content": "Check this", "by_hand": ["src/dates.py"]}"#)
+        #expect(user.byHand == ["src/dates.py"])
+        let steer: ChatMessage = try read(#"{"id": "m2", "session_id": "s1", "role": "steer", "content": "Also this", "by_hand": ["src/dates.py", "src/times.py"]}"#)
+        #expect(steer.byHand == ["src/dates.py", "src/times.py"])
+        let oldMessage: ChatMessage = try read(#"{"id": "m3", "session_id": "s1", "role": "user", "content": "Hi"}"#)
+        #expect(oldMessage.byHand.isEmpty)
+        let nullMessage: ChatMessage = try read(#"{"id": "m4", "session_id": "s1", "role": "user", "content": "Hi", "by_hand": null}"#)
+        #expect(nullMessage.byHand.isEmpty)
+        let emptyMessage: ChatMessage = try read(#"{"id": "m5", "session_id": "s1", "role": "user", "content": "Hi", "by_hand": [""]}"#)
+        #expect(emptyMessage.byHand.isEmpty)
+        let mixedMessage: ChatMessage = try read(#"{"id": "m6", "session_id": "s1", "role": "user", "content": "Hi", "by_hand": ["", "src/dates.py", ""]}"#)
+        #expect(mixedMessage.byHand == ["src/dates.py"])
+    }
+
+    @Test func byHandSaysOneToThreeNamesAndCountsMore() {
+        #expect(ByHand.line([]) == nil)
+        #expect(ByHand.line([""]) == nil)
+        #expect(ByHand.line(["src/dates.py"]) == "You changed dates.py")
+        #expect(ByHand.line(["src/dates.py", "src/billing.ts"]) == "You changed dates.py and billing.ts")
+        #expect(ByHand.line(["src/dates.py", "src/billing.ts", "src/importer.py"]) == "You changed dates.py, billing.ts, and importer.py")
+        #expect(ByHand.line(["a.py", "b.py", "c.py", "d.py"]) == "You changed 4 files")
+        #expect(ByHand.line(["a.py", "b.py", "c.py", "d.py", "e.py"]) == "You changed 5 files")
+        // Same basenames show enough folders to tell them apart.
+        #expect(ByHand.line(["src/dates.py", "tests/dates.py"]) == "You changed src/dates.py and tests/dates.py")
+        #expect(ByHand.line(["a/x/dates.py", "b/y/dates.py", "src/billing.ts"]) == "You changed x/dates.py, y/dates.py, and billing.ts")
+        #expect(ByHand.line(["dates.py", "src/dates.py"]) == "You changed dates.py and src/dates.py")
+    }
+
+    @Test func byHandLinksOpenEachNamedFile() throws {
+        func runs(in paths: [String], linked: Bool = true) throws -> [(text: String, path: String?)] {
+            let attributed = try #require(ByHand.attributed(paths, linked: linked))
+            return attributed.runs.map { run in
+                (String(attributed[run.range].characters), run.link.flatMap { FileSpot($0)?.path })
+            }
+        }
+
+        let two = try runs(in: ["src/dates.py", "src/billing.ts"])
+        #expect(two.map(\.text) == ["You changed ", "dates.py", " and ", "billing.ts"])
+        #expect(two.map(\.path) == [nil, "src/dates.py", nil, "src/billing.ts"])
+
+        // File names matching words in the sentence link only the file names, not the surrounding words.
+        let tricky = try runs(in: ["src/changed", "src/and"])
+        #expect(tricky.map(\.text) == ["You changed ", "changed", " and ", "and"])
+        #expect(tricky.map(\.path) == [nil, "src/changed", nil, "src/and"])
+
+        let unlinked = try runs(in: ["src/dates.py"], linked: false)
+        #expect(unlinked.map(\.text) == ["You changed ", "dates.py"])
+        #expect(unlinked.allSatisfy { $0.path == nil })
+
+        #expect(ByHand.attributed([], linked: true) == nil)
+        #expect(ByHand.attributed([""], linked: true) == nil)
+        let counted = try runs(in: ["a.py", "b.py", "c.py", "d.py"])
+        #expect(counted.map(\.text) == ["You changed 4 files"])
+        #expect(counted.allSatisfy { $0.path == nil })
+    }
+
+    @Test func byHandCopyStaysShort() {
+        #expect(Copy.Files.changedByHand([""]).count <= 34)
+        #expect(Copy.Files.changedByHand(["", ""]).count <= 34)
+        #expect(Copy.Files.changedByHand(["", "", ""]).count <= 34)
+        #expect(Copy.Files.changedByHand(4).count <= 34)
+        #expect(Copy.Files.changedByHand(1200).count <= 34)
+    }
 }

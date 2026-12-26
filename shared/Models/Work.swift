@@ -44,6 +44,8 @@ struct Work: Codable, Equatable, Hashable, Sendable {
     var request: Request?
     var limit: Limit?
     var landing: Landing?
+    /// Files changed by hand since the last message. The next message takes them along.
+    var byHand: [String] = []
 
     var reason: Reason? { Reason(rawValue: why) }
 
@@ -292,6 +294,7 @@ extension Work {
     enum CodingKeys: String, CodingKey {
         case state, why, line, next, also, order, asks, changes, checks, clash, main, request, limit, landing
         case isSeen = "seen"
+        case byHand = "by_hand"
     }
 
     init(from decoder: Decoder) throws {
@@ -311,6 +314,7 @@ extension Work {
         request = c.kindly(.request)
         limit = c.kindly(.limit)
         landing = c.kindly(.landing)
+        byHand = (c.kindly(all: .byHand) as [String]).filter { !$0.isEmpty }
     }
 }
 
