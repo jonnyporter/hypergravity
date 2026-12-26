@@ -1127,6 +1127,7 @@ def create_app(
             on_prune_tools=lambda server_id, names: prune_allowed_tools(database, projects, server_id, names)
         )
         await tools_store.start()
+        agent.tools = tools_store
         app.state.tools = tools_store
         lm_client.tell_everyone(broadcaster.broadcast_all)
 

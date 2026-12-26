@@ -5666,6 +5666,73 @@ class AgentRunner:
             if (err_guard := self.record_guard_error(session_id, run_id, tc.name, tc.output or "")) is not None:
                 await self.trip_guard(session_id, run_id, err_guard, cancel_run=False)
 
+    async def call_from_app(
+        self, session: SessionSummary, server: str, tool: str, arguments: dict[str, Any],
+        *, client: Any, schema: str,
+    ) -> ToolCallItem:
+        """Run one verified app action without starting a model turn."""
+        sid = session.id
+        rt = self._rt(sid)
+        blocked = app_words.MCP_APP_NOT_ALLOWED
+        if not self.tools or session.agent_id == "phone" or session.agent_mode in ("ask", "plan"):
+            raise _ToolCallBlocked(blocked)
+        target, policy = self._resolve_mcp_target(server, tool, self._project_path_of(session), exact_id=True)
+        if policy.schema_hash != schema or self.tools._clients.get(server) is not client:
+            raise _ToolCallBlocked(blocked)
+        binding = (client, schema, _server_fingerprint(target))
+        run_id = str(uuid.uuid4())
+        call = ToolCallItem(
+            id=str(uuid.uuid4()), name="call_tool",
+            arguments_json=json.dumps({"server": server, "tool": tool, "arguments": arguments}),
+        )
+        message = ChatMessage(
+            id=str(uuid.uuid4()), session_id=sid, role="assistant", tool_calls=[call], created_at=utc_now(),
+        )
+
+        async def execute() -> None:
+            if not await self._learn_keys(session):
+                raise _ToolCallBlocked(blocked)
+            if self._scrub_json_value(sid, arguments, lambda s: s) != arguments:
+                raise _ToolCallBlocked(blocked)
+            if not await self.db.add_message(message):
+                raise _ToolCallBlocked(blocked)
+            try:
+                await self.broadcaster.broadcast(sid, {"type": "message_created", "message": message.model_dump()})
+                await self._execute_single_tool_call(
+                    session_id=sid, run_id=run_id, assistant_msg=message, tc=call, app_binding=binding,
+                )
+            finally:
+                if call.status in ("running", "pending_approval"):
+                    call.status = "rejected"
+                    call.output = app_words.MCP_APP_UNAVAILABLE
+                    await self.db.update_message(message)
+                    await self.broadcaster.broadcast(sid, {
+                        "type": "tool_call_updated", "message_id": message.id, "tool_call": call.model_dump(),
+                    })
+
+        async with rt.lock:
+            if (self.get_runtime_status(sid)[0] or rt.stopping_run_id or self._move_lock_reason(sid)
+                    or (self.keeper and self.keeper.live(sid).pending_send)):
+                raise _ToolCallBlocked(blocked)
+            task = asyncio.create_task(execute())
+            rt.active_task = task
+            rt.active_detail = ""
+            rt.active_state = "running_tool"
+            rt.active_started_at = utc_now()
+        try:
+            await task
+            return call
+        except asyncio.CancelledError:
+            current = asyncio.current_task()
+            if current is not None and current.cancelling():
+                raise
+            # Stop cancelled the step while the caller is still waiting.
+            raise _ToolCallBlocked(blocked) from None
+        finally:
+            if rt.active_task is task:
+                rt.active_task = None
+                await self._set_status_and_broadcast(sid, "idle", "")
+
     async def _execute_single_tool_call(
         self,
         *,
@@ -5673,6 +5740,7 @@ class AgentRunner:
         run_id: str,
         assistant_msg: ChatMessage,
         tc: ToolCallItem,
+        app_binding: tuple[Any, str, str] | None = None,
         scrub_text: Callable[[str], str] | None = None,
         delta_scrubber_factory: Callable[[], Any] | None = None,
     ) -> None:
@@ -5775,7 +5843,13 @@ class AgentRunner:
                         arguments["server"],
                         arguments["tool"],
                         self._project_path_of(session),
+                        exact_id=app_binding is not None,
                     )
+                    if app_binding is not None:
+                        client, schema, fingerprint = app_binding
+                        if (self.tools is None or self.tools._clients.get(mcp_target[0].id) is not client
+                                or mcp_target[1].schema_hash != schema or _server_fingerprint(mcp_target[0]) != fingerprint):
+                            raise _ToolCallBlocked(app_words.MCP_APP_NOT_ALLOWED, rejected=True)
                 except _ToolCallBlocked as exc:
                     await self._emit_tool_validation_error(
                         session_id,

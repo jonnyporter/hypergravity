@@ -76,14 +76,14 @@ struct MCPAppHost {
     var agentMode: () -> AgentMode = { .agent }
     var currentDraft: () -> String = { "" }
     var setDraft: (String) -> Void = { _ in }
-    var callTool: (SandboxToolRequest) async -> Result<[String: Any], SandboxToolFailure> = { _ in
+    var callTool: (SandboxToolRequest, String) async -> Result<[String: Any], SandboxToolFailure> = { _, _ in
         .failure(.unavailable("Tool calls aren’t available here.")) // words: draft
     }
     var loadDescriptor: ((_ serverID: String, _ uri: String) async throws -> MCPAppDescriptor)? = nil
 }
 
 extension MCPAppHost {
-    /// What the app of a tool may do in a conversation. Calls of tools have no way to the helper yet, so the default refuses them.
+    /// What the app of a tool may do in a conversation.
     static func conversation(
         client: APIClient?, sessionID: String, mode: AgentMode,
         draft: @escaping () -> String, setDraft: @escaping (String) -> Void
@@ -92,7 +92,21 @@ extension MCPAppHost {
         host.agentMode = { mode }
         host.currentDraft = draft
         host.setDraft = setDraft
-        if let client { host.loadDescriptor = { try await client.mcpApp(serverID: $0, uri: $1, sessionID: sessionID) } }
+        if let client {
+            host.loadDescriptor = { try await client.mcpApp(serverID: $0, uri: $1, sessionID: sessionID) }
+            host.callTool = { request, uri in
+                do {
+                    let reply = try await client.callAppTool(request, uri: uri, session: sessionID)
+                    if reply.status == "rejected" { return .failure(.denied(reply.output)) }
+                    return .success([
+                        "content": [["type": "text", "text": reply.output]],
+                        "isError": reply.status != "completed"
+                    ])
+                } catch {
+                    return .failure(.unavailable(error.localizedDescription))
+                }
+            }
+        }
         return host
     }
 }
@@ -215,7 +229,7 @@ struct MCPAppReferenceCard: View {
                     content: descriptor.html,
                     title: descriptor.title
                 )
-                MCPAppCard(descriptor: descriptor)
+                MCPAppCard(descriptor: descriptor, uri: reference.uri)
                     .id(cardKey)
             } else if host?.loadDescriptor == nil {
                 unloadedCard(message: Copy.Docs.couldNotOpenFile, canRetry: false)
@@ -432,7 +446,10 @@ struct MCPAppCard: View {
         self.title = MCPAppCardState.title(for: policy, descriptorTitle: title)
     }
 
-    init(descriptor: MCPAppDescriptor) {
+    private var resourceURI: String?
+
+    init(descriptor: MCPAppDescriptor, uri: String? = nil) {
+        resourceURI = uri
         let policy = WebSandboxPolicy.forMCPApp(descriptor)
         self.policy = policy
         self.content = descriptor.html
@@ -755,7 +772,7 @@ struct MCPAppCard: View {
     @MainActor
     private func runToolCall(_ request: SandboxToolRequest) {
         let activeChannel = channel
-        guard let host else {
+        guard let host, let resourceURI else {
             if let reqID = request.requestID {
                 activeChannel?.sendError(id: reqID, code: -32001, message: "Tool calls aren’t available here.") // words: draft
             }
@@ -765,7 +782,7 @@ struct MCPAppCard: View {
         let capturedKey = contentKey
         let callID = pendingTools.begin(name: request.toolName)
         let task = Task {
-            let outcome = await host.callTool(request)
+            let outcome = await host.callTool(request, resourceURI)
             toolTasks.removeValue(forKey: callID)
             pendingTools.finish(id: callID)
             guard !Task.isCancelled, contentKey == capturedKey else { return }

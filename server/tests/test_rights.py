@@ -52,6 +52,8 @@ _EXPECTED_SCOPES: dict[str, str] = {
     "GET /api/workers/runs": "look",
     "PATCH /api/workers/settings": "mac_only",
     "GET /api/tools": "look",
+    "GET /api/tools/mcp-app": "look",
+    "POST /api/tools/mcp-app/call": "all",
     "PATCH /api/tools/web": "all",
     "POST /api/tools/web/secret": "all",
     "GET /api/tools/servers/{id}": "look",
@@ -907,6 +909,7 @@ async def test_route_enforcement_for_look_and_answer(tmp_path: Path) -> None:
                 ("GET", "/api/workspaces", None),
                 ("POST", "/api/tools/servers/missing/stop", None),
                 ("PATCH", "/api/tools/web", {}),
+                ("POST", "/api/tools/mcp-app/call", {}),
                 ("POST", f"/api/sessions/{session}/reset-care", None),
                 ("DELETE", "/api/project/merge-all", None),
                 ("POST", "/api/approvals/missing", {"decision": "approve"}),
@@ -926,6 +929,7 @@ async def test_route_enforcement_for_look_and_answer(tmp_path: Path) -> None:
                 assert (await look.request(method, path, json=body)).status == 403, f"look {method} {path}"
 
             assert (await look.get("/api/tools")).status == 200
+            assert (await answer.request("POST", "/api/tools/mcp-app/call", json={})).status == 403
             assert (await answer.request("POST", "/api/tools/servers/missing/stop")).status == 404
             assert (await answer.request("POST", "/api/tools/servers/missing/retry")).status == 403
             assert (await full.request("PATCH", "/api/workers/settings", json={})).status == 403

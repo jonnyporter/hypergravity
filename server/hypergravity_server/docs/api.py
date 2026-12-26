@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import mimetypes
 import os
 import re
@@ -13,9 +14,11 @@ from urllib.parse import quote, urlsplit
 
 from fastapi import Depends, FastAPI, Query, Request, Response
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
 from .. import words
+from ..agent import _ToolCallBlocked, _visible_to_project
 from ..files.api import place_for
 from ..files.hiding import looks_secret
 from ..files.pages import (
@@ -35,6 +38,7 @@ from ..mcp_client import (
     McpError,
     McpTimeoutError,
     clamp_call_timeout,
+    normalize_tools,
 )
 from ..rights import allow
 from ..tools_store import ServerRecord, ToolsStore
@@ -475,6 +479,14 @@ def _match_app_tools(record: ServerRecord, raw_tools: list[dict[str, Any]], uri:
     return matched, first_title
 
 
+class AppCall(BaseModel):
+    session: str = Field(min_length=1, max_length=200)
+    server: str = Field(min_length=1, max_length=200)
+    uri: str = Field(min_length=1, max_length=2048)
+    tool: str = Field(min_length=1, max_length=200)
+    arguments: str = Field(max_length=MAX_MCP_APP_BYTES)
+
+
 def register_docs_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
     """Registers raw ranged file, table, archive, and MCP App preview routes."""
     look_guards = [Depends(require_auth), Depends(_preview_headers), allow("look")]
@@ -654,3 +666,44 @@ def register_docs_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
             "server_id": record.id,
             "allowed_tools": allowed_tools,
         }
+
+    @app.post("/api/tools/mcp-app/call", dependencies=[Depends(require_auth), Depends(_preview_headers), allow("all")])
+    async def mcp_app_call(request: Request, body: AppCall) -> dict[str, str]:
+        uri = _validate_ui_uri(body.uri)
+        state = request.app.state
+        session = await state.db.get_session(body.session)
+        if session is None:
+            raise Refused(404, "Session not found")
+        tools: ToolsStore = state.tools
+        record = next((s for s in tools.config.servers if s.id == body.server and s.enabled), None)
+        client = tools._clients.get(body.server)
+        if (record is None or client is None or session.agent_mode in ("ask", "plan")
+                or session.agent_id == "phone" or not _visible_to_project(
+                    record.scope, record.projects, state.agent._project_path_of(session)
+                )):
+            raise Refused(403, words.MCP_APP_NOT_ALLOWED)
+        try:
+            arguments = json.loads(body.arguments)
+            if not isinstance(arguments, dict):
+                raise ValueError
+            json.dumps(arguments, allow_nan=False)
+        except (ValueError, RecursionError) as exc:
+            raise Refused(400, words.MCP_APP_NOT_ALLOWED) from exc
+        try:
+            async with asyncio.timeout(240):
+                listed = await _list_raw_tools(client)
+                allowed, _ = _match_app_tools(record, listed, uri)
+                matches = [t for t in normalize_tools(listed).tools if t.name == body.tool]
+                if body.tool not in allowed or len(matches) != 1:
+                    raise Refused(403, words.MCP_APP_NOT_ALLOWED)
+                call = await state.agent.call_from_app(
+                    session, record.id, body.tool, arguments, client=client, schema=matches[0].schema_hash,
+                )
+        except _ToolCallBlocked as exc:
+            raise Refused(403, words.MCP_APP_NOT_ALLOWED) from exc
+        except (TimeoutError, McpTimeoutError) as exc:
+            raise Refused(504, words.MCP_APP_UNAVAILABLE) from exc
+        except McpError as exc:
+            raise Refused(502, words.MCP_APP_UNAVAILABLE) from exc
+        output = _scrub_mcp_text(call.output or "", tools=tools, nets=state.agent.nets, session_id=session.id)
+        return {"status": call.status, "output": output}

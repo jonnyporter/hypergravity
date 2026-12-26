@@ -66,6 +66,7 @@ _ROUTES = {
     "POST /api/models/trash": 422,
     "GET /api/tools": 200,
     "GET /api/tools/mcp-app": 422,
+    "POST /api/tools/mcp-app/call": 422,
     "PATCH /api/tools/web": 422,
     "POST /api/tools/web/secret": 422,
     "GET /api/tools/servers/{id}": 404,

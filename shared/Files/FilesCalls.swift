@@ -249,3 +249,20 @@ extension APIClient {
         )
     }
 }
+
+struct AppToolReply: Decodable, Sendable {
+    let status: String
+    let output: String
+}
+
+extension APIClient {
+    private struct AppCall: Encodable {
+        let session, server, uri, tool, arguments: String
+    }
+
+    func callAppTool(_ request: SandboxToolRequest, uri: String, session: String) async throws -> AppToolReply {
+        let call = AppCall(session: session, server: request.serverID, uri: uri,
+                           tool: request.toolName, arguments: request.argumentsJSON)
+        return try await send(method: "POST", path: "/api/tools/mcp-app/call", body: call, timeout: 250)
+    }
+}
