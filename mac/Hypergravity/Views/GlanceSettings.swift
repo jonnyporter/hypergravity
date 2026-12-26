@@ -6,7 +6,6 @@ struct GlanceSettings: View {
     private let store = GlanceSnapshotStore()
     @State private var showTitles = GlanceSnapshotStore().showTitlesLocked
     @State private var slots: [AgentWidget]?
-    @State private var selected: AgentWidget?
     @State private var problem: String?
     @State private var deleting = false
 
@@ -32,17 +31,12 @@ struct GlanceSettings: View {
                         }.foregroundStyle(HG.muted)
                     }
                     Spacer()
-                    Button(GlanceCopy.removeButton) { selected = slot }
+                    Button(GlanceCopy.removeButton) {
+                        let generation = app.connectionGeneration
+                        Task { await remove(slot, generation: generation) }
+                    }
                         .buttonStyle(.macQuiet(HG.bad))
                         .disabled(deleting)
-                }
-            }
-            .confirmationDialog(GlanceCopy.removeWidgetAsk(selected?.slot ?? ""), isPresented: Binding(
-                get: { selected != nil }, set: { if !$0 { selected = nil } }
-            ), titleVisibility: .visible, presenting: selected) { slot in
-                Button(GlanceCopy.removeButton, role: .destructive) {
-                    let generation = app.connectionGeneration
-                    Task { await remove(slot, generation: generation) }
                 }
             }
         }
@@ -56,7 +50,6 @@ struct GlanceSettings: View {
         let generation = app.connectionGeneration
         problem = nil
         slots = nil
-        selected = nil
         guard let client = app.client else { return }
         do {
             let response: AgentWidgetsResponse = try await client.send(method: "GET", path: "/api/widgets")
@@ -80,7 +73,7 @@ struct GlanceSettings: View {
             guard generation == app.connectionGeneration else { return }
             if !result.deleted { problem = GlanceCopy.removeFailed; return }
         } catch {
-            guard generation == app.connectionGeneration else { return }
+            guard generation == app.connectionGeneration, !error.isCancellation else { return }
             if (error as? APIError)?.statusCode != 404 { problem = GlanceCopy.removeFailed; return }
         }
         slots?.removeAll { $0.slot == slot.slot }

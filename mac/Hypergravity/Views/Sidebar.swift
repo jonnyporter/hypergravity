@@ -2016,6 +2016,6 @@ struct SessionMenu: View {
         Button(Copy.Screen.labelOpenTerminalInFolder) { Outside.openTerminal(in: session.workspacePath) }
         Divider()
         Button(Copy.Screen.labelRename) { window.ask = .rename(session.id) }
-        Button(Copy.Screen.labelDelete3) { window.ask = .delete(session.id) }
+        Button(Copy.Screen.labelDelete3) { Task { await app.delete(session.id) } }
     }
 }

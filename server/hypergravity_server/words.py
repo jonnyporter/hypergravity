@@ -4416,6 +4416,7 @@ def joined_clash(path: str, start: int, ours: int, theirs: int, sha: str, undone
 
 
 SURE_ACTIONS = {
+    "widget": _i.Word("sure.actions.widget", "Remove widget"),  # words: draft
     "edit_server": _i.Word("sure.actions.edit_server", "Change tool server"),  # words: draft
     "disconnect": _i.Word("sure.actions.disconnect", "Disconnect account"),  # words: draft
     "commit": _i.Word("sure.actions.commit", "Commit on shared branch"),  # words: draft
@@ -4527,6 +4528,15 @@ SURE_LOST = _i.Word("SURE_LOST", "Some lines would be lost.")  # words: draft
 SURE_AFTER_COPY = _i.Word("SURE_AFTER_COPY", "Removes the copy and its branch if the branch is merged")  # words: draft
 SURE_ON_MAC = _i.Word("SURE_ON_MAC", "Stays on this Mac. Nothing is pushed.")  # words: draft
 SURE_ELSEWHERE = _i.Word("SURE_ELSEWHERE", "Sends work outside this Mac")  # words: draft
+SURE_CHECK_WARNING = {
+    "none": _i.Word("sure.check_warning.none", "No checks have run on this version."),  # words: draft
+    "waiting": _i.Word("sure.check_warning.waiting", "This version is waiting for checks."),  # words: draft
+    "looking": _i.Word("sure.check_warning.looking", "The files are still being checked."),  # words: draft
+    "running": _i.Word("sure.check_warning.running", "Checks are still running on this version."),  # words: draft
+    "failed": _i.Word("sure.check_warning.failed", "Checks failed on this version."),  # words: draft
+    "old": _i.Word("sure.check_warning.old", "The files changed after the last checks."),  # words: draft
+    "stopped": _i.Word("sure.check_warning.stopped", "Checks stopped before they finished."),  # words: draft
+}
 SURE_CHECKS = {
     "none": _i.Word("sure.checks.none", "No checks ran"),  # words: draft
     "old": _i.Word("sure.checks.old", "Files changed after checks"),  # words: draft
@@ -4537,6 +4547,10 @@ SURE_CHECKS = {
     "passed": _i.Word("sure.checks.passed", "Checks passed"),  # words: draft
     "failed": _i.Word("sure.checks.failed", "Checks failed"),  # words: draft
 }
+
+
+def sure_failed(failed: int, total: int) -> str:
+    return _i.t("sure.failed", "{failed} of {total} checks failed on this version.", failed=failed, total=total)  # words: draft
 
 
 def sure_merge(branch: str) -> str:

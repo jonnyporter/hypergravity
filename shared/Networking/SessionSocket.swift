@@ -1629,6 +1629,8 @@ final class SessionSocket: ObservableObject {
             lastError = apiError.localizedDescription
             await reloadHistory()
             return false
+        } catch is CancellationError {
+            return false
         } catch {
             lastError = Copy.Socket.yourDecisionDidntReachYourMac
             return false

@@ -34,9 +34,9 @@ ROUTES = {
     "POST /api/files/dropped/{id}/back": "restore",
     "DELETE /api/files/dropped/{id}": "lines",
     "POST /api/env/kept/{id}/back": "restore",
-    "POST /api/models/trash": "model",
     "DELETE /api/models/places": "folder",
     "DELETE /api/imports/index": "index",
+    "DELETE /api/widgets/{slot}": "widget",
     "POST /api/guests": "guest",
     "DELETE /api/guests/{guest_id}": "end_guest",
     "POST /api/pairing/rotate": "rotate",
@@ -80,6 +80,7 @@ REQUESTS = {
     "ready": "ready", "auto_merge": "auto_merge", "reviewers": "reviewers", "update_base": "base",
 }
 CONDITIONAL = {
+    "POST /api/models/trash", "POST /api/hosts/{kind}/token",
     "PATCH /api/tools/web", "PATCH /api/tools/skills/{id}", "POST /api/tools/web/secret",
     "POST /api/rules/pause-all", "POST /api/agents/mcp/requests/{id}",
     "POST /api/sessions/{session_id}/do", "POST /api/approvals/{approval_id}",
@@ -102,6 +103,11 @@ def action(route: str, path: dict[str, str], body: dict[str, Any]) -> str | None
         return ROUTES[route]
     if route not in CONDITIONAL:
         return None
+    if route == "POST /api/models/trash":
+        # The first call only asks for size and other owners.
+        return "model" if enabled(body.get("confirmed")) else None
+    if route == "POST /api/hosts/{kind}/token":
+        return "keys" if enabled(body.get("clear")) else None
     if route == "POST /api/tools/web/secret":
         return "keys" if enabled(body.get("clear")) else None
     if route.startswith("PATCH /api/tools/skills/") or route == "PATCH /api/tools/web":

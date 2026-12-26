@@ -651,7 +651,7 @@ final class MultiRepoChangesModel: ObservableObject {
     @Published var undoBanner: String?
 
     let sessionID: String
-    private let client: any MultiRepoHelper
+    fileprivate let client: any MultiRepoHelper
     private let refreshWork: (() async -> Work?)?
     private var spaceState = IgnoreSpaceState()
     private var loadClock: UInt64 = 0
@@ -880,6 +880,21 @@ final class MultiRepoChangesModel: ObservableObject {
         }
     }
 
+    func landRequest(why: String?) -> MultiRepoLandRequest {
+        let messages = commitMessages.landMessages(for: repos)
+        var tips: [String: RepoExpectedTip] = [:]
+        for repo in repos where repo.isGitRepo && !repo.readOnly && !repo.isPlain {
+            if let tip = repo.tip, let tree = repo.tree {
+                tips[repo.id] = RepoExpectedTip(tip: tip, tree: tree, targetTip: repo.targetTip)
+            }
+        }
+        return MultiRepoLandRequest(
+            why: why,
+            repoMessages: messages.isEmpty ? nil : messages,
+            expectedTips: tips.isEmpty ? nil : tips
+        )
+    }
+
     func landAll(why: String?, sessionTitle: String = "") async -> (work: Work?, succeeded: Bool) {
         guard !isBusy else { return (nil, false) }
         guard response != nil else {
@@ -895,18 +910,7 @@ final class MultiRepoChangesModel: ObservableObject {
         isBusy = true
         problem = nil
         defer { isBusy = false }
-        let messages = commitMessages.landMessages(for: repos)
-        var tips: [String: RepoExpectedTip] = [:]
-        for repo in repos where repo.isGitRepo && !repo.readOnly && !repo.isPlain {
-            if let tip = repo.tip, let tree = repo.tree {
-                tips[repo.id] = RepoExpectedTip(tip: tip, tree: tree, targetTip: repo.targetTip)
-            }
-        }
-        let request = MultiRepoLandRequest(
-            why: why,
-            repoMessages: messages.isEmpty ? nil : messages,
-            expectedTips: tips.isEmpty ? nil : tips
-        )
+        let request = landRequest(why: why)
         do {
             let updated = try await client.landRepos(sessionID: sessionID, request)
             await load(sessionTitle: sessionTitle)
@@ -1140,50 +1144,44 @@ struct MultiRepoMergeConfirmSheet: View {
             }
         let names = MultiRepo.displayNames(for: participants)
         let missing = hasLoadedChanges ? model.commitMessages.missingMessages(for: participants) : []
-        VStack(alignment: .leading, spacing: 0) {
-            AskText(
-                title: Copy.Multi.confirmMergeTitle(participants.count, branch: targetBranch),
-                text: Copy.Multi.confirmMergeNote
-            )
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(participants) { repo in
-                        let displayName = names[repo.id] ?? repo.name
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 8) {
-                                Text(verbatim: displayName)
-                                    .type(.macRowStrong)
-                                    .foregroundStyle(HG.ink)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                Spacer(minLength: 0)
-                                Text(verbatim: repo.target ?? targetBranch)
-                                    .type(.macMonoSmall)
-                                    .foregroundStyle(HG.muted)
-                            }
-                            if hasLoadedChanges, repo.needsCommitBox {
-                                GitField(
-                                    label: Copy.Multi.commitMessageFor(displayName),
-                                    text: Binding(
-                                        get: { model.commitMessages[repo.id] },
-                                        set: { model.commitMessages[repo.id] = $0 }
-                                    ),
-                                    lines: 1...3
-                                )
-                            } else if !repo.hasRemote {
-                                Text(Copy.Multi.noRemote)
-                                    .type(.macNote)
-                                    .foregroundStyle(HG.muted)
-                            }
+        SureForm(client: model.client as? APIClient, path: (try? SurePath.land(model.sessionID)) ?? "",
+                 request: model.landRequest(why: why), title: Copy.Multi.confirmMergeTitle(participants.count, branch: targetBranch),
+                 action: Copy.Multi.confirmMergeButton(participants.count), working: model.isBusy,
+                 allowed: !model.isLoading && hasLoadedChanges && !participants.isEmpty && missing.isEmpty) {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(participants) { repo in
+                    let displayName = names[repo.id] ?? repo.name
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 8) {
+                            Text(verbatim: displayName)
+                                .type(.macRowStrong)
+                                .foregroundStyle(HG.ink)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer(minLength: 0)
+                            Text(verbatim: repo.target ?? targetBranch)
+                                .type(.macMonoSmall)
+                                .foregroundStyle(HG.muted)
                         }
-                        .padding(.top, 8)
-                        .overlay(alignment: .top) { Rule() }
+                        if hasLoadedChanges, repo.needsCommitBox {
+                            GitField(
+                                label: Copy.Multi.commitMessageFor(displayName),
+                                text: Binding(
+                                    get: { model.commitMessages[repo.id] },
+                                    set: { model.commitMessages[repo.id] = $0 }
+                                ),
+                                lines: 1...3
+                            )
+                        } else if !repo.hasRemote {
+                            Text(Copy.Multi.noRemote)
+                                .type(.macNote)
+                                .foregroundStyle(HG.muted)
+                        }
                     }
+                    .padding(.top, 8)
+                    .overlay(alignment: .top) { Rule() }
                 }
             }
-            .frame(maxHeight: 280)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.top, 14)
 
             if !hasLoadedChanges && model.isLoading {
                 Text(Copy.Changes.checking)
@@ -1207,32 +1205,12 @@ struct MultiRepoMergeConfirmSheet: View {
                 WorkProblem(text: problem)
                     .padding(.top, 12)
             }
-
-            HStack(spacing: 10) {
-                Spacer()
-                Button(Copy.Agreed.cancel) { dismiss() }
-                    .buttonStyle(.macPill(isFilled: false))
-                    .keyboardShortcut(.cancelAction)
-                    .disabled(model.isBusy)
-                Button(model.isBusy ? Copy.Multi.merging : Copy.Multi.confirmMergeButton(participants.count)) {
-                    Task {
-                        let outcome = await model.landAll(why: why, sessionTitle: sessionTitle)
-                        if let updated = outcome.work { onTakeWork(updated) }
-                        onRefreshChanges()
-                        if outcome.succeeded { dismiss() }
-                    }
-                }
-                .buttonStyle(.macPill())
-                .keyboardShortcut(.defaultAction)
-                .disabled(model.isBusy || model.isLoading || !hasLoadedChanges || participants.isEmpty || !missing.isEmpty)
-            }
-            .padding(.top, 22)
+        } submit: {
+            let outcome = await model.landAll(why: why, sessionTitle: sessionTitle)
+            if let updated = outcome.work { onTakeWork(updated) }
+            onRefreshChanges()
+            if outcome.succeeded { dismiss() }
         }
-        .padding(26)
-        .frame(width: 460, alignment: .leading)
-        .background(HG.raised)
-        .preferredColorScheme(.dark)
-        .tint(HG.accent)
     }
 }
 
@@ -1243,64 +1221,38 @@ struct MultiRepoPushConfirmSheet: View {
 
     var body: some View {
         let plan = model.pushPlan
-        VStack(alignment: .leading, spacing: 0) {
-            AskText(
-                title: Copy.Multi.confirmPushTitle(plan.repos.count),
-                text: Copy.Multi.confirmPushNote
-            )
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(plan.repos) { repo in
-                        HStack(spacing: 10) {
-                            Text(verbatim: plan.names[repo.id] ?? repo.name)
-                                .type(.macRow)
-                                .foregroundStyle(HG.ink)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                            Spacer(minLength: 0)
-                            Text(verbatim: repo.remote ?? "")
-                                .type(.macMonoSmall)
-                                .foregroundStyle(HG.muted)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                        }
-                        .frame(minHeight: 38)
-                        .overlay(alignment: .top) { Rule() }
+        SureForm(client: model.client as? APIClient, path: (try? SurePath.pushAll(model.sessionID)) ?? "",
+                 request: plan.request(), title: Copy.Multi.confirmPushTitle(plan.repos.count),
+                 action: Copy.Multi.confirmPushButton(plan.repos.count), working: model.isBusy,
+                 allowed: !plan.isEmpty) {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(plan.repos) { repo in
+                    HStack(spacing: 10) {
+                        Text(verbatim: plan.names[repo.id] ?? repo.name)
+                            .type(.macRow)
+                            .foregroundStyle(HG.ink)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer(minLength: 0)
+                        Text(verbatim: repo.remote ?? "")
+                            .type(.macMonoSmall)
+                            .foregroundStyle(HG.muted)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                     }
+                    .frame(minHeight: 38)
+                    .overlay(alignment: .top) { Rule() }
                 }
             }
-            .frame(maxHeight: 240)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.top, 14)
 
             if let problem = model.problem {
                 WorkProblem(text: problem).padding(.top, 12)
             }
-
-            HStack(spacing: 10) {
-                Spacer()
-                Button(Copy.Agreed.cancel) { dismiss() }
-                    .buttonStyle(.macPill(isFilled: false))
-                    .keyboardShortcut(.cancelAction)
-                    .disabled(model.isBusy)
-                Button(model.isBusy ? Copy.Multi.pushing : Copy.Multi.confirmPushButton(plan.repos.count)) {
-                    Task {
-                        let result = await model.pushAll()
-                        onRefreshChanges()
-                        if result != nil { dismiss() }
-                    }
-                }
-                .buttonStyle(.macPill())
-                .keyboardShortcut(.defaultAction)
-                .disabled(model.isBusy || plan.isEmpty)
-            }
-            .padding(.top, 22)
+        } submit: {
+            let result = await model.pushAll()
+            onRefreshChanges()
+            if result != nil { dismiss() }
         }
-        .padding(26)
-        .frame(width: 440, alignment: .leading)
-        .background(HG.raised)
-        .preferredColorScheme(.dark)
-        .tint(HG.accent)
     }
 }
 
@@ -1314,62 +1266,56 @@ struct MultiRepoPullRequestsConfirmSheet: View {
         let eligible = model.prEligibleRepos
         let names = MultiRepo.displayNames(for: model.effectiveWorkRepos)
         let missing = model.pullRequestDrafts.missingTitles(for: eligible)
-        VStack(alignment: .leading, spacing: 0) {
-            AskText(
-                title: Copy.Multi.openPullRequestsTitle(eligible.count),
-                text: Copy.Multi.openPullRequestsNote
-            )
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    ForEach(eligible) { repo in
-                        let displayName = names[repo.id] ?? repo.name
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(verbatim: displayName)
-                                .type(.macRowStrong)
-                                .foregroundStyle(HG.ink)
-                            GitField(
-                                label: Copy.Multi.pullRequestTitle(displayName),
-                                text: Binding(
-                                    get: { model.pullRequestDrafts[repo.id].title },
-                                    set: { model.pullRequestDrafts[repo.id].title = $0 }
-                                )
+        SureForm(client: model.client as? APIClient, path: (try? SurePath.requests(model.sessionID)) ?? "",
+                 request: model.pullRequestDrafts.request(for: eligible), title: Copy.Multi.openPullRequestsTitle(eligible.count),
+                 action: Copy.Multi.openPullRequestsButton(eligible.count), working: model.isBusy,
+                 allowed: !eligible.isEmpty && model.pullRequestDrafts.canOpen(for: eligible)) {
+            VStack(alignment: .leading, spacing: 14) {
+                ForEach(eligible) { repo in
+                    let displayName = names[repo.id] ?? repo.name
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(verbatim: displayName)
+                            .type(.macRowStrong)
+                            .foregroundStyle(HG.ink)
+                        GitField(
+                            label: Copy.Multi.pullRequestTitle(displayName),
+                            text: Binding(
+                                get: { model.pullRequestDrafts[repo.id].title },
+                                set: { model.pullRequestDrafts[repo.id].title = $0 }
                             )
-                            GitField(
-                                label: Copy.Multi.pullRequestBody,
-                                text: Binding(
-                                    get: { model.pullRequestDrafts[repo.id].body },
-                                    set: { model.pullRequestDrafts[repo.id].body = $0 }
-                                ),
-                                lines: 2...4
+                        )
+                        GitField(
+                            label: Copy.Multi.pullRequestBody,
+                            text: Binding(
+                                get: { model.pullRequestDrafts[repo.id].body },
+                                set: { model.pullRequestDrafts[repo.id].body = $0 }
+                            ),
+                            lines: 2...4
+                        )
+                        SwitchRow(
+                            title: Copy.Multi.openAsDraft,
+                            hasRule: false,
+                            isOn: Binding(
+                                get: { model.pullRequestDrafts[repo.id].isDraft },
+                                set: { model.pullRequestDrafts[repo.id].isDraft = $0 }
                             )
-                            SwitchRow(
-                                title: Copy.Multi.openAsDraft,
-                                hasRule: false,
-                                isOn: Binding(
-                                    get: { model.pullRequestDrafts[repo.id].isDraft },
-                                    set: { model.pullRequestDrafts[repo.id].isDraft = $0 }
-                                )
-                            )
-                        }
-                        .padding(.top, 10)
-                        .overlay(alignment: .top) { Rule() }
+                        )
                     }
-                    if eligible.count >= 2 {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(Copy.Multi.relatedPullRequests)
-                                .type(.macNote)
-                                .foregroundStyle(HG.dim)
-                            Text(eligible.map { names[$0.id] ?? $0.name }.joined(separator: ", "))
-                                .type(.macNote)
-                                .foregroundStyle(HG.muted)
-                        }
-                        .padding(.top, 6)
+                    .padding(.top, 10)
+                    .overlay(alignment: .top) { Rule() }
+                }
+                if eligible.count >= 2 {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(Copy.Multi.relatedPullRequests)
+                            .type(.macNote)
+                            .foregroundStyle(HG.dim)
+                        Text(eligible.map { names[$0.id] ?? $0.name }.joined(separator: ", "))
+                            .type(.macNote)
+                            .foregroundStyle(HG.muted)
                     }
+                    .padding(.top, 6)
                 }
             }
-            .frame(maxHeight: 340)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.top, 14)
 
             if let banner = model.pullRequestBanner {
                 ProblemLine(text: banner) { model.pullRequestBanner = nil }
@@ -1381,33 +1327,11 @@ struct MultiRepoPullRequestsConfirmSheet: View {
             } else if let problem = model.problem {
                 WorkProblem(text: problem).padding(.top, 12)
             }
-
-            HStack(spacing: 10) {
-                Spacer()
-                Button(Copy.Agreed.cancel) { dismiss() }
-                    .buttonStyle(.macPill(isFilled: false))
-                    .keyboardShortcut(.cancelAction)
-                    .disabled(model.isBusy)
-                if !eligible.isEmpty {
-                    Button(model.isBusy ? Copy.Multi.openingPullRequests : Copy.Multi.openPullRequestsButton(eligible.count)) {
-                        Task {
-                            let result = await model.openPullRequests()
-                            onRefreshChanges()
-                            if result?.allSucceeded == true { dismiss() }
-                        }
-                    }
-                    .buttonStyle(.macPill())
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(model.isBusy || !model.pullRequestDrafts.canOpen(for: eligible))
-                }
-            }
-            .padding(.top, 22)
+        } submit: {
+            let result = await model.openPullRequests()
+            onRefreshChanges()
+            if result?.allSucceeded == true { dismiss() }
         }
-        .padding(26)
-        .frame(width: 480, alignment: .leading)
-        .background(HG.raised)
-        .preferredColorScheme(.dark)
-        .tint(HG.accent)
         .onAppear { model.prefillPullRequests(sessionTitle: sessionTitle) }
     }
 }
@@ -1421,31 +1345,28 @@ struct MultiRepoUndoMergeConfirmSheet: View {
 
     var body: some View {
         let plan = MultiRepoUndoPlan(work: work)
-        VStack(alignment: .leading, spacing: 0) {
-            AskText(title: plan.title, text: plan.note)
+        SureForm(client: model.client as? APIClient, path: (try? SurePath.undoMerge(model.sessionID)) ?? "",
+                 request: plan.request(), title: plan.title,
+                 action: Copy.Multi.undoMerge, working: model.isBusy,
+                 allowed: plan.eligibility.isAllowed) {
             if !plan.affectedRepos.isEmpty {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(plan.affectedRepos) { repo in
-                            HStack(spacing: 10) {
-                                Text(verbatim: plan.names[repo.id] ?? repo.name)
-                                    .type(.macRow)
-                                    .foregroundStyle(HG.ink)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                Spacer(minLength: 0)
-                                Text(verbatim: repo.main?.branch ?? "main")
-                                    .type(.macMonoSmall)
-                                    .foregroundStyle(HG.muted)
-                            }
-                            .frame(minHeight: 38)
-                            .overlay(alignment: .top) { Rule() }
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(plan.affectedRepos) { repo in
+                        HStack(spacing: 10) {
+                            Text(verbatim: plan.names[repo.id] ?? repo.name)
+                                .type(.macRow)
+                                .foregroundStyle(HG.ink)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer(minLength: 0)
+                            Text(verbatim: repo.main?.branch ?? "main")
+                                .type(.macMonoSmall)
+                                .foregroundStyle(HG.muted)
                         }
+                        .frame(minHeight: 38)
+                        .overlay(alignment: .top) { Rule() }
                     }
                 }
-                .frame(maxHeight: 220)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 14)
             }
 
             if let reason = plan.eligibility.blockReason {
@@ -1453,32 +1374,12 @@ struct MultiRepoUndoMergeConfirmSheet: View {
             } else if let problem = model.problem {
                 WorkProblem(text: problem).padding(.top, 12)
             }
-
-            HStack(spacing: 10) {
-                Spacer()
-                Button(Copy.Agreed.cancel) { dismiss() }
-                    .buttonStyle(.macPill(isFilled: false))
-                    .keyboardShortcut(.cancelAction)
-                    .disabled(model.isBusy)
-                Button(model.isBusy ? Copy.Multi.undoing : Copy.Multi.undoMerge) {
-                    Task {
-                        let outcome = await model.undoMerge(work: work)
-                        if let refreshed = outcome.refreshedWork { onTakeWork(refreshed) }
-                        onRefreshChanges()
-                        if outcome.response != nil { dismiss() }
-                    }
-                }
-                .buttonStyle(.macPill(removes: true))
-                .keyboardShortcut(.defaultAction)
-                .disabled(model.isBusy || !plan.eligibility.isAllowed)
-            }
-            .padding(.top, 22)
+        } submit: {
+            let outcome = await model.undoMerge(work: work)
+            if let refreshed = outcome.refreshedWork { onTakeWork(refreshed) }
+            onRefreshChanges()
+            if outcome.response != nil { dismiss() }
         }
-        .padding(26)
-        .frame(width: 440, alignment: .leading)
-        .background(HG.raised)
-        .preferredColorScheme(.dark)
-        .tint(HG.accent)
     }
 }
 

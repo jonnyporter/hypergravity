@@ -228,7 +228,7 @@ final class ProjectMergeModel: ObservableObject {
     @Published private(set) var publishResult: PublishProjectResponse?
 
     let path: String
-    private let client: (any MergeQueueHelper & PullRequestHelper)?
+    fileprivate let client: (any MergeQueueHelper & PullRequestHelper)?
     private let cancelSingleItem: CancelItemCall?
 
     private var latestPieces: [ProjectPiece] = []
@@ -684,20 +684,21 @@ struct ProjectMergeView: View {
             set: { if !$0 { confirmingBatch = nil } }
         )) {
             if let batch = confirmingBatch {
-                MergeAllConfirmSheet(
-                    sessions: batch.sessions,
-                    branch: batch.target,
-                    autoResolve: $autoResolveDraft,
-                    isSubmitting: model.isSubmittingMerge,
-                    problem: model.problem
-                ) {
-                    Task {
-                        guard !effectiveReadOnly else { return }
-                        let outcome = await model.startMergeAll(target: batch.target, sessions: batch.sessions, autoResolve: autoResolveDraft)
-                        if outcome == .started || outcome == .refused {
-                            confirmingBatch = nil
-                        }
-                    }
+                let request = MergeAllRequest(
+                    path: path, target: batch.target, sessions: batch.sessions.map(MergeAllRequest.SessionRef.init),
+                    autoResolve: autoResolveDraft
+                )
+                SureForm(client: model.client as? APIClient, path: SurePath.mergeAll, request: request,
+                         title: Copy.MergeQueue.confirmTitle(batch.sessions.count, branch: batch.target),
+                         action: Copy.MergeQueue.confirmButton(batch.sessions.count), working: model.isSubmittingMerge,
+                         allowed: !effectiveReadOnly && !batch.sessions.isEmpty) {
+                    SwitchRow(title: Copy.MergeQueue.autoResolve, note: Copy.MergeQueue.autoResolveNote,
+                              hasRule: true, isOn: $autoResolveDraft)
+                    if let problem = model.problem, !problem.isEmpty { WorkProblem(text: problem) }
+                } submit: {
+                    guard !effectiveReadOnly else { return }
+                    let outcome = await model.startMergeAll(target: batch.target, sessions: batch.sessions, autoResolve: autoResolveDraft)
+                    if outcome == .started || outcome == .refused { confirmingBatch = nil }
                 }
             }
         }
@@ -1339,72 +1340,6 @@ struct ProjectMergeView: View {
         } else {
             Outside.open(url)
         }
-    }
-}
-
-private struct MergeAllConfirmSheet: View {
-    @Environment(\.dismiss) private var dismiss
-
-    let sessions: [MergeQueue.Eligible]
-    let branch: String
-    @Binding var autoResolve: Bool
-    let isSubmitting: Bool
-    let problem: String?
-    let onConfirm: () -> Void
-
-    var body: some View {
-        let preview = ProjectMergePolicy.visibleConfirmTitles(from: sessions)
-        VStack(alignment: .leading, spacing: 0) {
-            AskText(
-                title: Copy.MergeQueue.confirmTitle(sessions.count, branch: branch),
-                text: Copy.MergeQueue.confirmNote(branch: branch)
-            )
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(Array(preview.shown.enumerated()), id: \.offset) { _, title in
-                    Text(verbatim: title.cut(to: 60))
-                        .type(.macRow)
-                        .foregroundStyle(HG.ink)
-                        .lineLimit(1)
-                }
-                if preview.moreCount > 0 {
-                    Text(CountWords.more(preview.moreCount))
-                        .type(.macNote)
-                        .foregroundStyle(HG.muted)
-                }
-            }
-            .padding(.top, 14)
-
-            SwitchRow(
-                title: Copy.MergeQueue.autoResolve,
-                note: Copy.MergeQueue.autoResolveNote,
-                hasRule: true,
-                isOn: $autoResolve
-            )
-            .padding(.top, 14)
-
-            if let problem, !problem.isEmpty {
-                WorkProblem(text: problem)
-                    .padding(.top, 12)
-            }
-
-            HStack(spacing: 10) {
-                Spacer()
-                Button(Copy.MergeQueue.cancel) { dismiss() }
-                    .buttonStyle(.macPill(isFilled: false))
-                    .keyboardShortcut(.cancelAction)
-                    .disabled(isSubmitting)
-                Button(Copy.MergeQueue.confirmButton(sessions.count), action: onConfirm)
-                    .buttonStyle(.macPill(isFilled: true))
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(isSubmitting || sessions.isEmpty)
-            }
-            .padding(.top, 20)
-        }
-        .padding(26)
-        .frame(width: 440, alignment: .leading)
-        .background(HG.raised)
-        .preferredColorScheme(.dark)
-        .tint(HG.accent)
     }
 }
 

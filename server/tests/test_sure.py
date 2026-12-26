@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -10,7 +11,7 @@ from fastapi.testclient import TestClient
 from office import client, git, make_repo, own_surroundings
 from test_routes import _ROUTES
 
-from hypergravity_server import words
+from hypergravity_server import glance, words
 from hypergravity_server.sure.actions import CONDITIONAL, ROUTES, action
 
 CURRENT = {"X-Hypergravity-Sure": "1"}
@@ -34,6 +35,35 @@ def yes(view: dict[str, Any]) -> dict[str, str]:
 def test_names_match_registered_routes() -> None:
     assert not (ROUTES.keys() | CONDITIONAL) - _ROUTES.keys()
     assert not set(ROUTES.values()) - words.SURE_ACTIONS.keys()
+
+
+def test_a_new_widget_in_the_same_slot_is_not_deleted(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    now = 1_800_000_000
+    monkeypatch.setattr(glance, "time", SimpleNamespace(time=lambda: now))
+    path = "/api/widgets/queue"
+    saved = {"form": "metric", "title": "Drafts", "value": "3"}
+    assert client.put(path, json=saved).is_success
+    first = see(client, "DELETE", path)
+    assert "Drafts" in first["facts"]
+    now += 20
+    assert client.put(path, json=saved | {"title": "Outbox"}).is_success
+    reply = client.delete(path, headers=yes(first))
+    assert reply.status_code == 409
+    second = reply.json()["sure"]
+    assert "Outbox" in second["facts"]
+    assert client.delete(path, headers=yes(second)).json()["deleted"]
+
+
+def test_only_the_second_trash_call_can_move_a_model(client: TestClient) -> None:
+    path = "/api/models/trash"
+    body = {"model_id": "sample"}
+    assert see(client, "POST", path, body) == {"required": False}
+    body["confirmed"] = True
+    reply = client.post(path, headers=CURRENT, json=body)
+    assert reply.status_code == 409
+    assert reply.json()["sure"]["action"] == words.SURE_ACTIONS["model"]
+    assert action("POST /api/hosts/{kind}/token", {}, {"clear": True}) == "keys"
+    assert action("POST /api/hosts/{kind}/token", {}, {"account": "name"}) is None
 
 
 def test_session_change_code_replay_and_old_client(client: TestClient, tmp_path: Path) -> None:
@@ -101,6 +131,7 @@ def test_branch_and_uncommitted_edits_are_checked(client: TestClient, tmp_path: 
     path = session(client, repo)
     first = see(client, "POST", path + "/land", {"message": "Initial"})
     assert "main" in first["title"] and first["checks"]
+    assert first["warning"] and first["warning"] != first["checks"]["text"]
     assert not first["reversible"] and first["undo"] == words.SURE_REVERT
     assert first["afterwards"] == words.SURE_ON_MAC
     assert first["tasks"][0]["project"] == "project"

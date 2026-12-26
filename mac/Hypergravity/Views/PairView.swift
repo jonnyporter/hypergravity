@@ -9,7 +9,6 @@ struct PairView: View {
     @State private var problem: String?
     @State private var creating = false
     @State private var link: String?
-    @State private var asksForNew = false
     @State private var didCopy = false
     /// A link was taken along and may be opened on the phone after this window has closed.
     @State private var isElsewhere = false
@@ -49,7 +48,6 @@ struct PairView: View {
             guard app.isConnected else { return }
             await app.watchAgents()
         }
-        .sheet(isPresented: $asksForNew) { question }
     }
 
     private func makeCode() async {
@@ -129,7 +127,9 @@ struct PairView: View {
                 Button(didCopy ? Copy.Screen.labelCopied : Copy.Screen.labelCopyPairingLink) { copy() }
                     .buttonStyle(.macPill(isFilled: false, height: 36))
                     .disabled(link == nil)
-                Button(Copy.Screen.labelDisconnectAllDevices) { asksForNew = true } // words: draft
+                Button(Copy.Screen.labelDisconnectAllDevices) {
+                    Task { if await app.endAllPairings() { link = nil } }
+                }
                     .buttonStyle(.macQuiet(HG.muted, .macRow, height: 36))
                     .padding(.leading, 8)
                     .disabled(creating || !app.isConnected || app.isOldHelper)
@@ -183,31 +183,6 @@ struct PairView: View {
         }
     }
 
-    private var question: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(Copy.Screen.labelDisconnectAllDevices2).type(.macTitle).foregroundStyle(HG.ink).accessibilityAddTraits(.isHeader) // words: draft
-            Text(Copy.Screen.labelEveryPairedDeviceWillBeDisconnectedAt) // words: draft
-                .type(.macBody)
-                .foregroundStyle(HG.muted)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 10) {
-                Spacer()
-                Button(Copy.Screen.labelCancel) { asksForNew = false }
-                    .buttonStyle(.macPill(isFilled: false))
-                    .keyboardShortcut(.cancelAction)
-                Button(Copy.Screen.labelDisconnectAll, role: .destructive) { // words: draft
-                    asksForNew = false
-                    Task { if await app.endAllPairings() { link = nil } }
-                }
-                .buttonStyle(.macPill())
-            }
-            .padding(.top, 14)
-        }
-        .padding(26)
-        .frame(width: 420)
-        .background(HG.raised)
-        .preferredColorScheme(.dark)
-    }
 }
 
 /// The code's squares, drawn sharp at any size.

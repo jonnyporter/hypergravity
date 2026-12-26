@@ -1551,7 +1551,6 @@ struct ToolsView: View {
     @FocusState private var isListFocused: Bool
     @State private var webSheetItem: WebSheetItem?
     @State private var showsAddServerSheet = false
-    @State private var folderToForget: SkillFolder?
 
     var body: some View {
         let overview = store.overview(isAccessibilitySize: typeSize.isAccessibilitySize)
@@ -1634,11 +1633,6 @@ struct ToolsView: View {
         .sheet(isPresented: $showsAddServerSheet) {
             AddToolServerSheet(store: store) { created in
                 window.macPage = .toolServer(created.id)
-            }
-        }
-        .sheet(item: $folderToForget) { folder in
-            ForgetSkillFolderSheet(folder: folder) {
-                Task { _ = await store.removeSkillFolder(path: folder.path) }
             }
         }
     }
@@ -2054,7 +2048,7 @@ struct ToolsView: View {
                             .truncationMode(.middle)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         Button(Copy.Tools.forgetFolder) {
-                            folderToForget = folder
+                            Task { _ = await store.removeSkillFolder(path: folder.path) }
                         }
                         .buttonStyle(.macQuiet(HG.muted, .macNote, height: 28))
                         .disabled(store.removingFolders.contains(folder.path))
@@ -2497,50 +2491,5 @@ private struct AddToolServerSheet: View {
             dismiss()
             onAdded(created)
         }
-    }
-}
-
-private struct ForgetSkillFolderSheet: View {
-    @Environment(\.dismiss) private var dismiss
-
-    let folder: SkillFolder
-    let onConfirm: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(Copy.Tools.forgetFolderTitle)
-                .type(.macTitle)
-                .foregroundStyle(HG.ink)
-                .accessibilityAddTraits(.isHeader)
-            Text(Copy.Tools.forgetFolderNote)
-                .type(.macBody)
-                .foregroundStyle(HG.muted)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 8)
-            Text(verbatim: PathWords.short(folder.path))
-                .type(.macMonoSmall)
-                .foregroundStyle(HG.dim)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .padding(.top, 10)
-            HStack(spacing: 10) {
-                Spacer()
-                Button(Copy.Tools.cancel) { dismiss() }
-                    .buttonStyle(.macPill(isFilled: false))
-                    .keyboardShortcut(.cancelAction)
-                Button(Copy.Tools.forgetFolder) {
-                    onConfirm()
-                    dismiss()
-                }
-                .buttonStyle(.macPill(removes: true))
-                .keyboardShortcut(.defaultAction)
-            }
-            .padding(.top, 22)
-        }
-        .padding(26)
-        .frame(width: 440, alignment: .leading)
-        .background(HG.raised)
-        .preferredColorScheme(.dark)
-        .tint(HG.accent)
     }
 }

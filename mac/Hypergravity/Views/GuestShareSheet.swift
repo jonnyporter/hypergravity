@@ -113,8 +113,6 @@ struct SessionPlacesMenu: View {
     @State private var supported = false
     @State private var canShare = false
     @State private var destinations: [PlaceInfo] = []
-    @State private var target: PlaceInfo?
-    @State private var fork = false
     @State private var moving = false
     @State private var notice: String?
     @State private var committed = false
@@ -126,11 +124,11 @@ struct SessionPlacesMenu: View {
                 Menu(Copy.Places.title) {
                     if canShare { Button(Copy.Places.share) { window.isSharing = true } }
                     if committed || session.move?.moveState == .committed {
-                        Button(Copy.Places.forkHere) { fork = true }
+                        Button(Copy.Places.forkHere) { transfer(to: nil) }
                     } else if supported {
                         Menu(Copy.Places.moveToPlace) {
                             ForEach(destinations) { place in
-                                Button(place.name) { target = place }.disabled(!place.isReady)
+                                Button(place.name) { transfer(to: place) }.disabled(!place.isReady)
                             }
                         }.disabled(destinations.isEmpty || session.isActive)
                     }
@@ -153,16 +151,6 @@ struct SessionPlacesMenu: View {
         .sheet(isPresented: Binding(get: { window.isSharing == true }, set: { window.isSharing = $0 })) {
             GuestShareSheet(session: session)
         }
-        .confirmationDialog(Copy.Places.moveConfirmTitle(target?.name ?? ""), isPresented: Binding(
-            get: { target != nil }, set: { if !$0 { target = nil } }
-        ), titleVisibility: .visible, presenting: target) { place in
-            Button(Copy.Places.move) { transfer(to: place) }
-        } message: { _ in
-            Text((session.copyOf ?? session.workspacePath) + "\n" + Copy.Places.moveConfirmNote)
-        }
-        .confirmationDialog(Copy.Places.forkConfirmTitle, isPresented: $fork, titleVisibility: .visible) {
-            Button(Copy.Places.forkHere) { transfer(to: nil) }
-        } message: { Text(Copy.Places.forkConfirmNote) }
         .alert(notice ?? "", isPresented: Binding(
             get: { notice != nil }, set: { if !$0 { notice = nil } }
         )) { Button(Copy.Places.dismiss) { notice = nil } }
@@ -188,7 +176,7 @@ struct SessionPlacesMenu: View {
                     let copy = try await client.reclaimSession(id: session.id)
                     if let id = copy.newSessionID ?? copy.sessionID { window.show(id) }
                 }
-            } catch { notice = error.localizedDescription }
+            } catch { if !error.isCancellation { notice = error.localizedDescription } }
         }
     }
 }

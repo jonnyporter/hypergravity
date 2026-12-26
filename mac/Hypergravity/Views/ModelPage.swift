@@ -71,17 +71,18 @@ struct ModelPage: View {
             if !isConfirmingTrash { work?.cancelTrash() }
         }) {
             if let question = work?.question, question.modelID == modelID {
-                TrashModelSheet(question: question) {
+                let words = TrashPrompt(question)
+                SureForm(client: app.client, path: ModelIDBody.trashPath,
+                         request: ModelIDBody(modelID: modelID, confirmed: true),
+                         title: words.title, action: Copy.Models.moveToTrash, working: isConfirmingTrash, allowed: true) {
+                    Text(verbatim: question.question)
+                } submit: {
                     isConfirmingTrash = true
-                    Task {
-                        defer { isConfirmingTrash = false }
-                        await app.confirmTrashModel()
-                        if model == nil && work?.problem(for: modelID) == nil {
-                            window.macPage = .overview
-                        }
+                    defer { isConfirmingTrash = false }
+                    await app.confirmTrashModel()
+                    if model == nil && work?.problem(for: modelID) == nil {
+                        window.macPage = .overview
                     }
-                } onCancel: {
-                    work?.cancelTrash()
                 }
             }
         }

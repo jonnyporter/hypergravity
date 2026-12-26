@@ -6,6 +6,7 @@ enum Main {
 
     @MainActor
     static func main() {
+        SurePrompt.install()
         let application = NSApplication.shared
         application.delegate = delegate
         #if HG_SWIFTMATH

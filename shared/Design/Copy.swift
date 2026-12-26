@@ -11502,3 +11502,108 @@ extension Copy {
         static func labelFor(_ value: String, _ second: String) -> String { tr("ReadAloud.labelFor", "{1} for {2}", value, second) }
     }
 }
+
+extension Copy {
+    enum Sure {
+        static var widget: String { tr("Sure.widget", "Remove widget") }  // words: draft
+        static var changeBack: String { tr("Sure.changeBack", "You can change this setting again. Work already done will remain.") }  // words: draft
+        static var loadAgain: String { tr("Sure.loadAgain", "You can load the model again.") }  // words: draft
+        static var projectLabel: String { tr("Sure.projectLabel", "Project") }  // words: draft
+        static var into: String { tr("Sure.into", "Into") }  // words: draft
+        static var branch: String { tr("Sure.branch", "Branch") }  // words: draft
+        static var changes: String { tr("Sure.changes", "Changes") }  // words: draft
+        static var checks: String { tr("Sure.checks", "Checks") }  // words: draft
+        static var afterwards: String { tr("Sure.afterwards", "Afterwards") }  // words: draft
+        static var undoLabel: String { tr("Sure.undoLabel", "Undo") }  // words: draft
+        static var passed: String { tr("Sure.passed", "Passed") }  // words: draft
+        static var failed: String { tr("Sure.failed", "Failed") }  // words: draft
+        static var task: String { tr("Sure.task", "Task") }  // words: draft
+        static var back: String { tr("Sure.back", "Back") }  // words: draft
+        static var detail: String { tr("Sure.detail", "Details") }  // words: draft
+        static var noChanges: String { tr("Sure.noChanges", "No changes to show.") }  // words: draft
+        static var acceptRule: String { tr("Sure.accept_rule", "Create rule") }  // words: draft
+        static var access: String { tr("Sure.access", "Change access") }  // words: draft
+        static var account: String { tr("Sure.account", "Remove account") }  // words: draft
+        static var addServer: String { tr("Sure.add_server", "Add tool server") }  // words: draft
+        static var agent: String { tr("Sure.agent", "Remove agent") }  // words: draft
+        static var allowApp: String { tr("Sure.allow_app", "Allow app") }  // words: draft
+        static var always: String { tr("Sure.always", "Always allow") }  // words: draft
+        static var apps: String { tr("Sure.apps", "Allow app use") }  // words: draft
+        static var autoMerge: String { tr("Sure.auto_merge", "Change automatic merge") }  // words: draft
+        static var base: String { tr("Sure.base", "Change target branch") }  // words: draft
+        static var closePr: String { tr("Sure.close_pr", "Close pull request") }  // words: draft
+        static var comment: String { tr("Sure.comment", "Delete comment") }  // words: draft
+        static var commit: String { tr("Sure.commit", "Commit on shared branch") }  // words: draft
+        static var commitPush: String { tr("Sure.commit_push", "Commit and push") }  // words: draft
+        static var copy: String { tr("Sure.copy", "Remove copy") }  // words: draft
+        static var deleteSession: String { tr("Sure.delete_session", "Delete session") }  // words: draft
+        static var device: String { tr("Sure.device", "Remove device") }  // words: draft
+        static var discard: String { tr("Sure.discard", "Discard changes") }  // words: draft
+        static var disconnect: String { tr("Sure.disconnect", "Disconnect account") }  // words: draft
+        static var download: String { tr("Sure.download", "Cancel download") }  // words: draft
+        static var editRule: String { tr("Sure.edit_rule", "Change rule") }  // words: draft
+        static var editServer: String { tr("Sure.edit_server", "Change tool server") }  // words: draft
+        static var enable: String { tr("Sure.enable", "Enable rule") }  // words: draft
+        static var endGuest: String { tr("Sure.end_guest", "Revoke guest link") }  // words: draft
+        static var endpoint: String { tr("Sure.endpoint", "Remove connection") }  // words: draft
+        static var file: String { tr("Sure.file", "Move to Trash") }  // words: draft
+        static var folder: String { tr("Sure.folder", "Remove folder") }  // words: draft
+        static var guest: String { tr("Sure.guest", "Create guest link") }  // words: draft
+        static var hook: String { tr("Sure.hook", "Trust hook") }  // words: draft
+        static var index: String { tr("Sure.index", "Delete index") }  // words: draft
+        static var install: String { tr("Sure.install", "Install helper") }  // words: draft
+        static var issue: String { tr("Sure.issue", "Update issue") }  // words: draft
+        static var keys: String { tr("Sure.keys", "Change keys") }  // words: draft
+        static var lines: String { tr("Sure.lines", "Delete saved lines") }  // words: draft
+        static var linkPr: String { tr("Sure.link_pr", "Link pull request") }  // words: draft
+        static var merge: String { tr("Sure.merge", "Merge") }  // words: draft
+        static var mergeAll: String { tr("Sure.merge_all", "Merge all") }  // words: draft
+        static var mergePr: String { tr("Sure.merge_pr", "Merge pull request") }  // words: draft
+        static var model: String { tr("Sure.model", "Move to Trash") }  // words: draft
+        static var move: String { tr("Sure.move", "Move session") }  // words: draft
+        static var night: String { tr("Sure.night", "Start night") }  // words: draft
+        static var nightTask: String { tr("Sure.night_task", "Remove task") }  // words: draft
+        static var pair: String { tr("Sure.pair", "Allow full access") }  // words: draft
+        static var place: String { tr("Sure.place", "Remove computer") }  // words: draft
+        static var port: String { tr("Sure.port", "Forward port") }  // words: draft
+        static var publish: String { tr("Sure.publish", "Publish project") }  // words: draft
+        static var pull: String { tr("Sure.pull", "Open pull request") }  // words: draft
+        static var pulls: String { tr("Sure.pulls", "Open pull requests") }  // words: draft
+        static var push: String { tr("Sure.push", "Push") }  // words: draft
+        static var ready: String { tr("Sure.ready", "Request review") }  // words: draft
+        static var reclaim: String { tr("Sure.reclaim", "Recover session") }  // words: draft
+        static var reopenPr: String { tr("Sure.reopen_pr", "Reopen pull request") }  // words: draft
+        static var restore: String { tr("Sure.restore", "Restore files") }  // words: draft
+        static var reviewers: String { tr("Sure.reviewers", "Invite reviewers") }  // words: draft
+        static var revoke: String { tr("Sure.revoke", "Remove permission") }  // words: draft
+        static var revokeApp: String { tr("Sure.revoke_app", "Remove permission") }  // words: draft
+        static var rights: String { tr("Sure.rights", "Change access") }  // words: draft
+        static var rotate: String { tr("Sure.rotate", "Replace key") }  // words: draft
+        static var rule: String { tr("Sure.rule", "Delete rule") }  // words: draft
+        static var runRule: String { tr("Sure.run_rule", "Run rule") }  // words: draft
+        static var server: String { tr("Sure.server", "Remove tool server") }  // words: draft
+        static var site: String { tr("Sure.site", "Allow site") }  // words: draft
+        static var space: String { tr("Sure.space", "Delete folders") }  // words: draft
+        static var squash: String { tr("Sure.squash", "Squash and merge") }  // words: draft
+        static var stop: String { tr("Sure.stop", "Stop program") }  // words: draft
+        static var stopNight: String { tr("Sure.stop_night", "Stop night") }  // words: draft
+        static var stopServer: String { tr("Sure.stop_server", "Stop tool server") }  // words: draft
+        static var terminal: String { tr("Sure.terminal", "Close terminal") }  // words: draft
+        static var trust: String { tr("Sure.trust", "Trust commands") }  // words: draft
+        static var undoMerge: String { tr("Sure.undo_merge", "Undo merge") }  // words: draft
+        static var uninstall: String { tr("Sure.uninstall", "Remove helper") }  // words: draft
+        static var unpair: String { tr("Sure.unpair", "Disconnect device") }  // words: draft
+        static func anyway(_ action: String) -> String { tr("Sure.anyway", "{1} anyway", action) }  // words: draft
+        static func question(_ action: String) -> String { tr("Sure.question", "{1}?", action) }  // words: draft
+        static var look: String { tr("Sure.look", "Checking details…") }  // words: draft
+        static var changed: String { tr("Sure.changed", "This changed while the question was open. Review it again.") }  // words: draft
+        static var old: String { tr("Sure.old", "This helper can’t check for changes. Review the details before continuing.") }  // words: draft
+        static var undo: String { tr("Sure.undo", "This can’t be undone.") }  // words: draft
+        static var review: String { tr("Sure.review", "Review") }  // words: draft
+        static var cancel: String { tr("Sure.cancel", "Cancel") }  // words: draft
+        static var retry: String { tr("Sure.retry", "Try again") }  // words: draft
+        static var unavailable: String { tr("Sure.unavailable", "Couldn’t check the details. Nothing changed.") }  // words: draft
+        static var project: String { tr("Sure.project", "Remove project") }  // words: draft
+        static var projectUndo: String { tr("Sure.projectUndo", "The files stay on this Mac. You can add the folder again.") }  // words: draft
+    }
+}

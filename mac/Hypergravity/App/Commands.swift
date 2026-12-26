@@ -270,7 +270,7 @@ extension Desk {
         case .later: if let session { presentLaterMenu(for: session) }
         case .archive: if let session { app.setArchived(session.id, !session.isArchived) }
         case .rename: if let session { current?.ask = .rename(session.id) }
-        case .delete: if let session { current?.ask = .delete(session.id) }
+        case .delete: if let session { Task { await app.delete(session.id) } }
         case .showInFinder: if let session { Outside.showInFinder(session.workspacePath) }
         case .terminal: current?.terminal.toggle()
         case .openTerminal: if let session { Outside.openTerminal(in: session.workspacePath) }

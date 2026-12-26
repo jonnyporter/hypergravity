@@ -246,6 +246,10 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         }
         switch state.handleAction(eventID: eventID, actionID: actionID, userInfoSessionID: sessionID) {
         case let .decide(approval, decision):
+            if decision == .approveAlways || decision == .approveHook {
+                desk.show(approval.sessionID)
+                desk.current?.look(at: approval)
+            }
             switch await desk.app.decideFromNotification(approval, decision) {
             case .sent, .conflict:
                 takeBack([eventID])

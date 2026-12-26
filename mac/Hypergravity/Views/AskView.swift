@@ -11,32 +11,25 @@ struct AskView: View {
     @FocusState private var isTyping: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            switch ask {
-            case let .rename(id): rename(id)
-            case let .delete(id): delete(id)
-            case let .auto(id): auto(id)
-            case let .restore(id, message): RestoreView(sessionID: id, messageID: message)
-            case .unload: unload
+        switch ask {
+        case let .auto(id): auto(id)
+        case .unload: unload
+        case let .delete(id): delete(id)
+        case .rename, .restore:
+            VStack(alignment: .leading, spacing: 0) {
+                if case let .rename(id) = ask { rename(id) }
+                if case let .restore(id, message) = ask { RestoreView(sessionID: id, messageID: message) }
             }
+            .padding(26)
+            .frame(width: 420, alignment: .leading)
+            .background(HG.raised)
+            .preferredColorScheme(.dark)
+            .tint(HG.accent)
         }
-        .padding(26)
-        .frame(width: 420, alignment: .leading)
-        .background(HG.raised)
-        .preferredColorScheme(.dark)
-        .tint(HG.accent)
     }
 
     private func title(_ text: String) -> some View {
         Text(text).type(.macTitle).foregroundStyle(HG.ink).accessibilityAddTraits(.isHeader)
-    }
-
-    private func text(_ text: String) -> some View {
-        Text(text)
-            .type(.macBody)
-            .foregroundStyle(HG.muted)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.top, 8)
     }
 
     private func buttons(_ yes: String, isReady: Bool = true, _ action: @escaping () -> Void) -> some View {
@@ -79,20 +72,22 @@ struct AskView: View {
         }
     }
 
-    @ViewBuilder
     private func delete(_ id: String) -> some View {
-        let session = app.session(id)
-        title(Copy.Screen.labelDelete("\(session?.title ?? "this session")"))
-        text(Copy.Delete.note(isWorking: session?.isActive == true, isInCopy: session?.isInCopy == true))
-        buttons(Copy.Screen.labelDelete2) { Task { await app.delete(id) } }
+        ProgressView().task {
+            await app.delete(id)
+            dismiss()
+        }
     }
 
     @ViewBuilder
     private var unload: some View {
         let count = app.sessions.filter(\.usesLoadedModel).count
-        title(Copy.Unload.question(sessions: count))
-        text(Copy.Unload.note(sessions: count))
-        buttons(Copy.Unload.action(models: app.models.filter(\.loaded).count)) { Task { await app.unloadModels() } }
+        SureLocal(Sure(title: Copy.Unload.question(sessions: count),
+                       action: Copy.Unload.action(models: app.models.filter(\.loaded).count),
+                       facts: [Copy.Unload.note(sessions: count)], undo: Copy.Sure.loadAgain,
+                       reversible: false, destructive: false)) {
+            Task { await app.unloadModels() }
+        }
     }
 
     @ViewBuilder
@@ -100,12 +95,9 @@ struct AskView: View {
         let session = id.flatMap(app.session)
         let policy = session?.sandboxPolicy ?? window?.new.sandbox ?? .workspace
         let folder = session?.workspacePath ?? window?.new.folder ?? app.suggestedFolder
-        title(Copy.Screen.labelTurnOnAuto)
-        text(policy.autoNotice)
-        if let folder {
-            Text(verbatim: PathWords.short(folder)).type(.mono).foregroundStyle(HG.ink).padding(.top, 10)
-        }
-        buttons(Copy.Screen.labelTurnOnAuto2) {
+        SureLocal(Sure(title: Copy.Screen.labelTurnOnAuto, action: Copy.Screen.labelTurnOnAuto2,
+                       facts: [policy.autoNotice, folder.map { PathWords.short($0) }].compactMap { $0 },
+                       undo: Copy.Sure.changeBack, reversible: false, destructive: false)) {
             if let id {
                 app.choose(id, SessionChanges(mode: .auto))
             } else {

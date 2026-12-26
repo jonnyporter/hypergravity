@@ -146,13 +146,6 @@ enum PullRequestPanelPolicy {
 
 /// Pull request tab rendered inside `SidePanel` for a session.
 struct PullRequestPanelView: View {
-    private struct ConfirmingAction: Identifiable, Equatable {
-        let id = UUID()
-        let action: PullRequestAction
-        let number: Int
-        let headSHA: String
-    }
-
     @Environment(\.dynamicTypeSize) private var typeSize
 
     let sessionID: String
@@ -165,7 +158,6 @@ struct PullRequestPanelView: View {
     let onOpenURL: (URL) -> Void
 
     @StateObject private var prWork: PullRequestWork
-    @State private var confirmingAction: ConfirmingAction?
 
     init(
         sessionID: String,
@@ -213,17 +205,6 @@ struct PullRequestPanelView: View {
                 await git.look()
             }
             await loadPR
-        }
-        .onChange(of: sessionID) { _, _ in
-            confirmingAction = nil
-        }
-        .sheet(item: $confirmingAction) { confirm in
-            if let prompt = PullRequestPanelPolicy.confirmPrompt(for: confirm.action, number: confirm.number, headSHA: confirm.headSHA) {
-                PullRequestConfirmSheet(prompt: prompt, isDestructive: confirm.action == .close) {
-                    confirmingAction = nil
-                    Task { await prWork.perform(confirm.action, headSHA: confirm.headSHA) }
-                }
-            }
         }
     }
 
@@ -486,11 +467,7 @@ struct PullRequestPanelView: View {
                             prWork.problem = Copy.Row.changedMeanwhile
                             return
                         }
-                        confirmingAction = ConfirmingAction(
-                            action: action,
-                            number: detail.request?.number ?? work?.request?.number ?? 0,
-                            headSHA: sha
-                        )
+                        Task { await prWork.perform(action, headSHA: sha) }
                         return
                     }
                     Task {
@@ -507,34 +484,5 @@ struct PullRequestPanelView: View {
                 .disabled(!isConnected || prWork.isSending || !hasHead)
             }
         }
-    }
-}
-
-private struct PullRequestConfirmSheet: View {
-    @Environment(\.dismiss) private var dismiss
-
-    let prompt: PullRequestPanelPolicy.ConfirmPrompt
-    let isDestructive: Bool
-    let onConfirm: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            AskText(title: prompt.title, text: prompt.note)
-            HStack(spacing: 10) {
-                Spacer()
-                Button(Copy.Git.notNow) { dismiss() }
-                    .buttonStyle(.macPill(isFilled: false))
-                    .keyboardShortcut(.cancelAction)
-                Button(prompt.button, action: onConfirm)
-                    .buttonStyle(.macPill(removes: isDestructive))
-                    .keyboardShortcut(.defaultAction)
-            }
-            .padding(.top, 22)
-        }
-        .padding(26)
-        .frame(width: 420, alignment: .leading)
-        .background(HG.raised)
-        .preferredColorScheme(.dark)
-        .tint(HG.accent)
     }
 }

@@ -192,6 +192,7 @@ actor APIClient {
         for listener in diskListeners.values { listener.yield(line) }
     }
 
+    private let presenter: SurePrompt.Present?
     private var config: ConnectionConfig
     private let session: URLSession
     private let redirectDelegate: StrictRedirectDelegate
@@ -206,7 +207,8 @@ actor APIClient {
     private var workersSupportCache: (epoch: Int, supported: Bool)?
 
     init(config: ConnectionConfig, urlSessionConfiguration: URLSessionConfiguration = .default,
-         decoder: JSONDecoder = JSONDecoder()) {
+         decoder: JSONDecoder = JSONDecoder(), presenter: SurePrompt.Present? = nil) {
+        self.presenter = presenter
         self.config = config
         self.redirectDelegate = StrictRedirectDelegate()
         let configuration = (urlSessionConfiguration.copy() as? URLSessionConfiguration) ?? .default
@@ -469,6 +471,7 @@ actor APIClient {
         }
         var request = URLRequest(url: url)
         request.setValue(AppLanguage.current, forHTTPHeaderField: "Accept-Language")
+        request.setValue("1", forHTTPHeaderField: "X-Hypergravity-Sure")
         request.setValue("Bearer \(config.token)", forHTTPHeaderField: "Authorization")
         return .directWebSocket(request)
     }
@@ -614,7 +617,7 @@ actor APIClient {
         on route: ActiveRoute,
         timeout: TimeInterval
     ) async throws -> (statusCode: Int, data: Data) {
-        let (status, data) = try await transfer(
+        let (status, data) = try await reviewed(
             method, path, queryItems: queryItems, bodyData: bodyData, on: route,
             timeout: route == .wormhole ? max(timeout, 12) : timeout
         )
@@ -633,6 +636,78 @@ actor APIClient {
         }
     }
 
+    /// Keep the decision on the connection that showed the facts.
+    private func reviewed(
+        _ method: String, _ path: String, queryItems: [URLQueryItem], bodyData: Data?,
+        on route: ActiveRoute, timeout: TimeInterval
+    ) async throws -> (status: Int, data: Data) {
+        guard ["PUT", "POST", "DELETE", "PATCH"].contains(method) else {
+            return try await transfer(method, path, queryItems: queryItems, bodyData: bodyData, on: route, timeout: timeout)
+        }
+        let epoch = networkEpoch
+        let application = await SurePrompt.presenter
+        let present = presenter ?? application
+        var code: String?
+        if let draft = Sure.draft(method: method, path: path, body: bodyData) {
+            if let choice = Sure.approval {
+                guard choice.client == ObjectIdentifier(self), choice.epoch == epoch,
+                      choice.method == method, choice.target == (try Self.buildTarget(path: path, queryItems: queryItems)),
+                      choice.body == (try Sure.normalized(bodyData)) else { throw CancellationError() }
+                code = choice.facts.code
+            } else if let present {
+                let target = try Self.buildTarget(path: path, queryItems: queryItems)
+                let question = await SurePrompt(draft, client: self) {
+                    try await self.preview(draft, method: method, target: target, bodyData: bodyData, on: route, epoch: epoch)
+                }
+                code = try await present(question)?.code
+            }
+        }
+        while true {
+            try Task.checkCancellation()
+            guard networkEpoch == epoch else { throw APIError.notConfigured }
+            let reply = try await transfer(method, path, queryItems: queryItems, bodyData: bodyData,
+                                           confirmation: code, on: route, timeout: timeout)
+            guard reply.status == 409, let fresh = try Sure.replacement(reply.data) else { return reply }
+            if let update = Sure.update {
+                await update.receive(fresh)
+                throw CancellationError()
+            }
+            guard Sure.approval == nil, let present else { return reply }
+            guard let confirmed = try await present(SurePrompt(fresh, client: self)) else { throw CancellationError() }
+            code = confirmed.code
+        }
+    }
+
+    private func preview(
+        _ draft: Sure, method: String, target: String, bodyData: Data?, on route: ActiveRoute, epoch: Int
+    ) async throws -> Sure? {
+        guard epoch == networkEpoch else { throw APIError.notConfigured }
+        let body = try Sure.proposal(method: method, target: target, body: bodyData)
+        let (status, data) = try await transfer("POST", "/api/sure", bodyData: body, on: route, timeout: 45)
+        guard epoch == networkEpoch else { throw APIError.notConfigured }
+        if status == 404 || status == 405 {
+            var legacy = draft
+            legacy.warning = Copy.Sure.old
+            return legacy
+        }
+        guard status == 200 else { throw failure(status, data) }
+        return try Sure.decode(data)
+    }
+
+    func prepare<Body: Encodable & Sendable>(path: String, body proposed: Body) async throws -> Sure.Decision? {
+        let body = try encoder.encode(proposed)
+        let method = "POST"
+        guard let draft = Sure.draft(method: method, path: path, body: body) else { return nil }
+        var route = config.activeRoute
+        if !(await isVerified(route)) { (route, _) = try await probeFastestRoute(timeout: 3.5) }
+        let epoch = networkEpoch
+        let target = try Self.buildTarget(path: path, queryItems: [])
+        guard let facts = try await preview(draft, method: method, target: target, bodyData: body, on: route, epoch: epoch)
+        else { return nil }
+        return Sure.Decision(client: ObjectIdentifier(self), epoch: epoch, method: method, target: target,
+                           body: try Sure.normalized(body), facts: facts)
+    }
+
     /// One request on one way: through the channel of a phone, or in plain HTTP on this same Mac.
     private func transfer(
         _ method: String,
@@ -640,12 +715,17 @@ actor APIClient {
         queryItems: [URLQueryItem] = [],
         bodyData: Data? = nil,
         withKey: Bool = true,
+        confirmation: String? = nil,
         on route: ActiveRoute,
         timeout: TimeInterval
     ) async throws -> (status: Int, data: Data) {
         let target = try Self.buildTarget(path: path, queryItems: queryItems)
         var headers = ["Accept": "application/json", "Accept-Language": AppLanguage.current]
         if bodyData != nil { headers["Content-Type"] = "application/json" }
+        if method != "GET" && method != "HEAD" {
+            headers["X-Hypergravity-Sure"] = "1"
+            headers["X-Hypergravity-Code"] = confirmation
+        }
 
         if let channel = try channel(for: route) {
             do {

@@ -1027,8 +1027,6 @@ struct TrackersSettingsView: View {
 
     @State private var model = TrackersSettingsModel()
     @State private var tokenSheetAdapter: TrackerAdapter?
-    @State private var pendingRemoveKeyAdapter: TrackerAdapter?
-    @State private var pendingSignOutAdapter: TrackerAdapter?
     @State private var confirmsOriginChangeSave = false
     @State private var linkPRTarget: LinkPRSheetTarget?
     @State private var copiedCommandAdapterID: String?
@@ -1083,49 +1081,13 @@ struct TrackersSettingsView: View {
                 model: model
             )
         }
-        .confirmationDialog(
-            removeKeyTitle(pendingRemoveKeyAdapter),
-            isPresented: Binding(
-                get: { pendingRemoveKeyAdapter != nil },
-                set: { if !$0 { pendingRemoveKeyAdapter = nil } }
-            ),
-            titleVisibility: .visible,
-            presenting: pendingRemoveKeyAdapter
-        ) { adapter in
-            Button(Copy.MovingIn.trackersRemoveKey, role: .destructive) {
-                Task { await model.removeToken(adapterID: adapter.id) }
-            }
-            Button(Copy.Agents.cancel, role: .cancel) {}
-        } message: { _ in
-            Text(Copy.MovingIn.trackersRemoveKeyNote)
-        }
-        .confirmationDialog(
-            signOutTitle(pendingSignOutAdapter),
-            isPresented: Binding(
-                get: { pendingSignOutAdapter != nil },
-                set: { if !$0 { pendingSignOutAdapter = nil } }
-            ),
-            titleVisibility: .visible,
-            presenting: pendingSignOutAdapter
-        ) { adapter in
-            Button(Copy.MovingIn.trackersSignOut, role: .destructive) {
-                Task { await model.cancelSignIn(adapterID: adapter.id) }
-            }
-            Button(Copy.Agents.cancel, role: .cancel) {}
-        } message: { _ in
-            Text(Copy.MovingIn.trackersSignOutNote)
-        }
-        .confirmationDialog(
-            Copy.MovingIn.trackersChangeOriginTitle,
-            isPresented: $confirmsOriginChangeSave,
-            titleVisibility: .visible
-        ) {
-            Button(Copy.MovingIn.trackersChangeOriginConfirm, role: .destructive) {
+        .sheet(isPresented: $confirmsOriginChangeSave) {
+            SureLocal(Sure(title: Copy.MovingIn.trackersChangeOriginTitle,
+                           action: Copy.MovingIn.trackersChangeOriginConfirm,
+                           facts: [Copy.MovingIn.trackersOriginChangeWarning],
+                           undo: Copy.Sure.undo, reversible: false, destructive: true)) {
                 Task { await model.saveBinding() }
             }
-            Button(Copy.Agents.cancel, role: .cancel) {}
-        } message: {
-            Text(Copy.MovingIn.trackersOriginChangeWarning)
         }
     }
 
@@ -1362,7 +1324,7 @@ struct TrackersSettingsView: View {
         case .cli:
             if adapter.isConnected {
                 Button(Copy.MovingIn.trackersSignOut) {
-                    pendingSignOutAdapter = adapter
+                    Task { await model.cancelSignIn(adapterID: adapter.id) }
                 }
                 .buttonStyle(.macQuiet(HG.muted))
                 .disabled(isBusy)
@@ -1384,7 +1346,7 @@ struct TrackersSettingsView: View {
         case .oauth:
             if adapter.isConnected {
                 Button(Copy.MovingIn.trackersSignOut) {
-                    pendingSignOutAdapter = adapter
+                    Task { await model.cancelSignIn(adapterID: adapter.id) }
                 }
                 .buttonStyle(.macQuiet(HG.muted))
                 .disabled(isBusy)
@@ -1403,7 +1365,7 @@ struct TrackersSettingsView: View {
             .disabled(isBusy)
             if adapter.hasToken {
                 Button(Copy.MovingIn.trackersRemoveKey) {
-                    pendingRemoveKeyAdapter = adapter
+                    Task { await model.removeToken(adapterID: adapter.id) }
                 }
                 .buttonStyle(.macQuiet(HG.bad))
                 .disabled(isBusy)

@@ -181,7 +181,7 @@ enum NotificationPolicy {
                     requiresAuthentication: true,
                     isDestructive: true
                 ),
-                NotificationActionSpec(id: .alwaysAllow, title: NotificationCopy.alwaysHere, requiresAuthentication: true),
+                NotificationActionSpec(id: .alwaysAllow, title: NotificationCopy.alwaysHere, requiresForeground: true, requiresAuthentication: true),
             ]
         case .commandAtStake:
             // Route through `.review` so a tap can never bypass the full command screen and Face ID.

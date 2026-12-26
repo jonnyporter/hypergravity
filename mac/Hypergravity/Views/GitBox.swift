@@ -493,7 +493,7 @@ private struct RestoreSteps: View {
     private var action: some View {
         switch work.phase {
         case let .ready(restore) where !restore.files.isEmpty:
-            Button(restore.action) { change { await work.goBack() } }.buttonStyle(.macPill(removes: restore.removesFiles))
+            Button(Copy.Sure.review) { change { await work.goBack() } }.buttonStyle(.macPill())
         case .done: Button(Copy.Screen.labelUndo) { change { await work.undo() } }.buttonStyle(.macPill(isFilled: false))
         // Otherwise the way back would be gone with this question.
         case .failed(.undoing, _): Button(Copy.Screen.labelTryAgain) { change { await work.undo() } }.buttonStyle(.macPill(isFilled: false))

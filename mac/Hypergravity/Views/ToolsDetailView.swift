@@ -20,7 +20,6 @@ struct ToolServerDetailView: View {
     @State private var secretValue = ""
     @State private var secretError: String?
     @State private var isSavingSecret = false
-    @State private var isConfirmingRemove = false
 
     private var server: ToolServer? { store.server(id: serverID) }
     private var hasLoadedDetail: Bool { store.loadedServerDetails.contains(serverID) }
@@ -70,17 +69,7 @@ struct ToolServerDetailView: View {
             }
         }
         .onExitCommand { window.macPage = .tools }
-        .sheet(isPresented: $isConfirmingRemove) {
-            if let server {
-                RemoveToolServerSheet(name: server.name) {
-                    Task {
-                        if await store.removeServer(id: server.id) {
-                            window.macPage = .tools
-                        }
-                    }
-                }
-            }
-        }
+
     }
 
     private enum PrimaryAction {
@@ -518,7 +507,11 @@ struct ToolServerDetailView: View {
                 .disabled(!store.isReachable || isBusy)
             }
             Spacer(minLength: 8)
-            Button(Copy.Tools.remove) { isConfirmingRemove = true }
+            Button(Copy.Tools.remove) {
+                Task {
+                    if await store.removeServer(id: server.id) { window.macPage = .tools }
+                }
+            }
                 .buttonStyle(.macQuiet(HG.bad, .macRow))
                 .disabled(!store.isReachable || isBusy)
         }
@@ -627,45 +620,6 @@ struct ToolServerDetailView: View {
                 secretHeader = confirmed
             }
         }
-    }
-}
-
-private struct RemoveToolServerSheet: View {
-    @Environment(\.dismiss) private var dismiss
-
-    let name: String
-    let onConfirm: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(Copy.Tools.removeServerTitle(name))
-                .type(.macTitle)
-                .foregroundStyle(HG.ink)
-                .accessibilityAddTraits(.isHeader)
-            Text(Copy.Tools.removeServerNote)
-                .type(.macBody)
-                .foregroundStyle(HG.muted)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 8)
-            HStack(spacing: 10) {
-                Spacer()
-                Button(Copy.Tools.cancel) { dismiss() }
-                    .buttonStyle(.macPill(isFilled: false))
-                    .keyboardShortcut(.cancelAction)
-                Button(Copy.Tools.remove) {
-                    onConfirm()
-                    dismiss()
-                }
-                .buttonStyle(.macPill(removes: true))
-                .keyboardShortcut(.defaultAction)
-            }
-            .padding(.top, 22)
-        }
-        .padding(26)
-        .frame(width: 440, alignment: .leading)
-        .background(HG.raised)
-        .preferredColorScheme(.dark)
-        .tint(HG.accent)
     }
 }
 

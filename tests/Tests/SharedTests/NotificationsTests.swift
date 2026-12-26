@@ -282,6 +282,7 @@ struct NotificationPolicyTests {
         let d2 = NotificationPolicy.decision(for: always)
         #expect(d2.category == .commandSafeAlways)
         #expect(d2.actions.map(\.id) == [.allow, .deny, .alwaysAllow])
+        #expect(d2.actions.last?.requiresForeground == true)
         #expect(d2.actions.map(\.title) == [NotificationCopy.allow, NotificationCopy.deny, NotificationCopy.alwaysHere])
         #expect(NotificationPolicy.resolveTap(
             actionID: .alwaysAllow,

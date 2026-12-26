@@ -16,6 +16,8 @@ The helper gives the facts for a write. Send `X-Hypergravity-Sure: 1` on **every
 
 For display in columns the preview can also contain an ordered `tasks` list and an `afterwards` line. A task has `id`, `title` and `project`. Optional fields are `branch`, `files`, `added`, `removed`, `summary` and `multi`. The flat facts still work on their own. Show the changes for that task without closing the question. Undo merge in the app requires a multi-repository landing on unchanged, clean, unpushed targets. A single local merge can be reverted with Git. It has no Return shortcut.
 
+The first model Trash call with confirmed=false returns the size and shared owners. Only confirmed=true can move files. Clearing a tracker token also needs review.
+
 Only `required` is present for a step with no question. `checks`, its time `at`, and `warning` can be missing or null. Show the facts in order. Use the checks state for colour and the timestamp for age. Show one warning first. Red means permanent loss. Return is allowed only when reversible. Wait half a second and until the facts are ready. Keep local form fields, selections and messages. Refresh the preview when they change.
 
 Only after confirmation, repeat the proposed request with `X-Hypergravity-Code` set to the code, keeping `X-Hypergravity-Sure: 1`. Never put a code in a URL. No or stale code on a serious step returns HTTP 409 with `{"detail":"…","sure":{…}}`. Nothing was done. Replace the facts, show the warning and ask again. A different 409 is a normal refusal. The code is opaque, single use and short lived. It binds the caller, verb, path, query, JSON including all choices, and the state seen by the helper. Changes of key order in an object do not count.
@@ -48,7 +50,7 @@ The table records the starting points on the common branch. “Some” means tha
 | Remove or replace environment keys, copy everywhere, restore old values | Keys in Files, hyg | Some | Ask without showing values |
 | Remove copy or its merged branch, discard other run in a race | Work, project, race comparison on both, hyg | Some | Ask with the copy that goes |
 | Delete session now or after Undo expires | Lists and session menus on both | Some | Ask, keep Undo when offered |
-| Remove project from list, clear generated folders, remove import index | Project list, storage, import on Mac, hyg | Some | Ask locally for the list, helper for storage |
+| Remove project from list, clear generated folders, remove import index or widget | Project list, storage, widgets on both, import on Mac, hyg | Some | Ask locally for the list, helper for storage |
 | Delete model, remove model folder, discard download | Model settings on both, hyg | Some | Ask, keep the Trash and any other owners visible |
 | Remove server, skill folder, account, adapter, endpoint or place, sign out | Settings, tools and places on both, hyg | Some | Ask |
 | Stop program or tool server, end terminal | Project, tools, terminal on both, hyg | Some | Ask with name or process |

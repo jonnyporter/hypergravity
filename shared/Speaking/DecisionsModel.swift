@@ -17,6 +17,8 @@ final class DecisionsModel {
     private var output: SpeechOutput?
     private var timeout: Task<Void, Never>?
     private let fetch: () async throws -> DecisionsResponse
+    private var preview: ((DecisionDispatchTarget) async throws -> Sure.Decision?)?
+    private var spoken: Sure.Decision?
     private let send: (DecisionDispatchTarget) async throws -> Void
     private let review: (DecisionReviewTarget) -> Void
     private let authenticate: () async throws -> Bool
@@ -48,6 +50,12 @@ final class DecisionsModel {
             guard isCurrent() else { throw APIError.notConfigured }
             try await Self.execute(target, client: client)
         }, review: review, authenticate: authenticate)
+        self.preview = { target in
+            guard isCurrent() else { throw APIError.notConfigured }
+            guard case let .sessionDo(id, action, why, asks) = target else { return nil }
+            let body = ["do": action, "why": why, "asks": asks].compactMapValues { $0 }
+            return try await client.prepare(path: "/api/sessions/\(id)/do", body: body)
+        }
     }
 
     static func load(_ client: APIClient) async throws -> DecisionsResponse {
@@ -130,7 +138,7 @@ final class DecisionsModel {
         submit(DecisionQueue.dispatchQuestion(for: item, answer: text, isCustom: custom), on: item)
     }
 
-    private func submit(_ target: DecisionDispatchTarget, on item: DecisionItem, verify: Bool = false) {
+    private func submit(_ target: DecisionDispatchTarget, on item: DecisionItem, verify: Bool = false, approved: Sure.Decision? = nil) {
         guard ready, !busy, item == queue.current else { return }
         silence()
         problem = nil
@@ -147,7 +155,7 @@ final class DecisionsModel {
                         guard try await authenticate() else { return }
                     }
                     guard current == revision else { return }
-                    try await send(target)
+                    try await Sure.$approval.withValue(approved) { try await send(target) }
                     guard current == revision else { return }
                     queue.remove(id: item.id)
                     changed()
@@ -178,6 +186,7 @@ final class DecisionsModel {
         listening = false
         reading = false
         confirmation = nil
+        spoken = nil
     }
 
     func read() {
@@ -236,12 +245,13 @@ final class DecisionsModel {
         let started = ProcessInfo.processInfo.systemUptime
         mic.onFinal = { [weak self] text in
             guard let self, self.audioID == token, self.queue.current == item else { return }
+            let approved = self.spoken
             self.silence()
             if let pending {
                 let elapsed = ProcessInfo.processInfo.systemUptime - started
                 switch VoiceDecisionParser.parseConfirmation(text, pending: pending, elapsed: elapsed) {
                 case .confirmed where pending.itemID == item.id:
-                    self.submit(DecisionQueue.dispatch(action: pending.actionName, for: item), on: item, verify: true)
+                    self.submit(DecisionQueue.dispatch(action: pending.actionName, for: item), on: item, verify: true, approved: approved)
                 case .unmatched(let message): self.problem = message
                 default: break
                 }
@@ -271,7 +281,20 @@ final class DecisionsModel {
         case .action(let name, _): choose(name, on: item)
         case .answer(let answer, let custom): reply(answer, on: item, custom: custom)
         case .blockedRequiresReview(let message), .unmatched(let message): problem = message
-        case .needsConfirmation(let pending): speak(pending.prompt, on: item, then: pending)
+        case .needsConfirmation(let pending):
+            let token = audioID
+            Task {
+                do {
+                    let target = DecisionQueue.dispatch(action: pending.actionName, for: item)
+                    let read = try await preview?(target)
+                    guard audioID == token, item == queue.current else { return }
+                    spoken = read
+                    let text = [read?.facts.spoken, pending.prompt].compactMap { $0 }.joined(separator: " ")
+                    speak(text, on: item, then: pending)
+                } catch {
+                    if audioID == token { problem = Copy.Sure.unavailable }
+                }
+            }
         case .later: choose("later", on: item)
         case .putAside: move()
         case .previous: move(back: true)

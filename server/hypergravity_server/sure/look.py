@@ -20,7 +20,7 @@ GIT = {"commit", "merge", "merge_all", "push", "commit_push", "copy", "restore",
        "undo_merge", "publish", "move", "merge_pr", "squash", "close_pr", "ready", "base", "auto_merge"}
 OUTSIDE = {"push", "commit_push", "pull", "pulls", "publish", "move", "merge_pr", "squash", "close_pr",
            "reopen_pr", "ready", "auto_merge", "reviewers", "base", "link_pr", "issue"}
-LOSS = {"lines", "discard", "space", "comment", "rule", "night_task", "delete_session", "keys", "index"}
+LOSS = {"lines", "discard", "space", "comment", "rule", "night_task", "delete_session", "keys", "index", "widget"}
 
 
 @dataclass
@@ -178,8 +178,10 @@ async def _session(request: Request, view: View, sid: str) -> None:
         text = words.SURE_CHECKS[status]
         if not view.checks or view.checks["state"] == "passed" or status == "failed":
             view.checks = {"state": status, "text": text, "at": checks.at if checks else None}
-        if status != "passed":
-            view.warning = view.warning or text
+        if status == "failed" and checks and checks.failed:
+            view.warning = view.warning or words.sure_failed(checks.failed, checks.failed + checks.passed)
+        elif status != "passed":
+            view.warning = view.warning or words.SURE_CHECK_WARNING[status]
     if multi:
         item["multi"] = True
         for repo in record.repos:
@@ -256,6 +258,12 @@ async def look(
         if item := await get(path["id"]):
             view.seen.append(asdict(item))
             view.subject = _short(getattr(item, "label", None) or item.name)
+    if slot := path.get("slot"):
+        widget = await state.db.get_agent_widget(slot)
+        view.seen.append(widget)
+        view.subject = _short(slot)
+        if widget:
+            view.facts.append(_short(widget.get("title")))
     if kind == "model" and isinstance(body.get("model_id"), str):
         library = getattr(state.lmstudio, "library", None)
         if library and (model := library.get(body["model_id"])):

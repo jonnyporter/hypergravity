@@ -365,8 +365,6 @@ private struct AgentsPage: View {
     @State private var accountSheetMaker: String?
     @State private var showsACPSheet = false
     @State private var endpointSheetMode: EndpointSheetMode?
-    @State private var pendingRemoval: PendingRemoval?
-    @State private var showsResetMCPConfirm = false
     @State private var rowProblem: String?
     @State private var copiedText: String?
 
@@ -419,27 +417,6 @@ private struct AgentsPage: View {
             case let .edit(agent): EndpointSheet(existing: agent)
             }
         }
-        .confirmationDialog(
-            pendingRemoval?.title ?? "",
-            isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
-            titleVisibility: .visible,
-            presenting: pendingRemoval
-        ) { target in
-            Button(Copy.Agents.remove, role: .destructive) { performRemoval(target) }
-            Button(Copy.Agents.cancel, role: .cancel) {}
-        }
-        .confirmationDialog(
-            Copy.Agents.externalAgentsResetTitle,
-            isPresented: $showsResetMCPConfirm,
-            titleVisibility: .visible
-        ) {
-            Button(Copy.Agents.resetAccessKey, role: .destructive) {
-                Task { await app.rotateExternalMCPKey() }
-            }
-            Button(Copy.Agents.cancel, role: .cancel) {}
-        } message: {
-            Text(Copy.Agents.externalAgentsResetQuestion)
-        }
     }
 
     // MARK: - Installed agents
@@ -488,7 +465,7 @@ private struct AgentsPage: View {
             agentInfoBlock(account, trailingAction: {
                 if !app.isOldHelper && !app.agentManagementUnsupported {
                     Button(Copy.Agents.remove) {
-                        pendingRemoval = .account(account)
+                        performRemoval(.account(account))
                     }
                     .buttonStyle(.macQuiet(HG.bad))
                     .disabled(managementDisabled)
@@ -515,7 +492,7 @@ private struct AgentsPage: View {
                             agentInfoBlock(account, trailingAction: {
                                 if !app.isOldHelper && !app.agentManagementUnsupported {
                                     Button(Copy.Agents.remove) {
-                                        pendingRemoval = .account(account)
+                                        performRemoval(.account(account))
                                     }
                                     .buttonStyle(.macQuiet(HG.bad))
                                     .disabled(managementDisabled)
@@ -581,7 +558,7 @@ private struct AgentsPage: View {
                         agentInfoBlock(agent, trailingAction: {
                             if !app.isOldHelper && !app.agentManagementUnsupported {
                                 Button(Copy.Agents.remove) {
-                                    pendingRemoval = .acp(agent)
+                                    performRemoval(.acp(agent))
                                 }
                                 .buttonStyle(.macQuiet(HG.bad))
                                 .disabled(managementDisabled)
@@ -698,7 +675,7 @@ private struct AgentsPage: View {
         .disabled(managementDisabled)
         .fixedSize()
         Button(Copy.Agents.remove) {
-            pendingRemoval = .endpoint(endpoint)
+            performRemoval(.endpoint(endpoint))
         }
         .buttonStyle(.macQuiet(HG.bad))
         .disabled(managementDisabled)
@@ -812,7 +789,7 @@ private struct AgentsPage: View {
         .fixedSize()
 
         Button(Copy.Agents.resetAccessKey) {
-            showsResetMCPConfirm = true
+            Task { await app.rotateExternalMCPKey() }
         }
         .buttonStyle(.macQuiet(HG.muted))
         .disabled(app.isExternalMCPBusy)
@@ -1563,12 +1540,10 @@ private struct KeyboardPage: View {
             }
         }
         .onDisappear { stopListening() }
-        .confirmationDialog(
-            Copy.MovingIn.resetConfirmTitle,
-            isPresented: $showsResetConfirm,
-            titleVisibility: .visible
-        ) {
-            Button(Copy.MovingIn.resetShortcut, role: .destructive) {
+        .sheet(isPresented: $showsResetConfirm) {
+            SureLocal(Sure(title: Copy.MovingIn.resetConfirmTitle, action: Copy.MovingIn.resetShortcut,
+                           facts: [Copy.MovingIn.resetConfirmNote], undo: Copy.Sure.undo,
+                           reversible: false, destructive: true)) {
                 stopListening()
                 editingCommand = nil
                 pendingClash = nil
@@ -1576,9 +1551,6 @@ private struct KeyboardPage: View {
                 pageProblem = nil
                 _ = keymap.resetAll()
             }
-            Button(Copy.MovingIn.cancel, role: .cancel) {}
-        } message: {
-            Text(Copy.MovingIn.resetConfirmNote)
         }
     }
 

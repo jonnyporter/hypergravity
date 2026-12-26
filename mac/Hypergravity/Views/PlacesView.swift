@@ -14,19 +14,6 @@ struct PlacesView: View {
     @State private var busy = false
     @State private var problem: String?
     @State private var supported = false
-    @State private var confirmation: Action?
-
-    private enum Action {
-        case install(PlaceInfo), remove(PlaceInfo), forget(PlaceInfo)
-        var title: String {
-            switch self {
-            case .install(let p): Copy.Places.installConfirmTitle(p.name)
-            case .remove(let p): Copy.Places.removeConfirmTitle(p.name)
-            case .forget(let p): "\(Copy.Places.forgetPlace) \(p.name)?"
-            }
-        }
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             if supported {
@@ -127,24 +114,6 @@ struct PlacesView: View {
                 try? await Task.sleep(for: .seconds(8))
             }
         }
-        .confirmationDialog(confirmation?.title ?? "", isPresented: Binding(
-            get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }
-        ), titleVisibility: .visible, presenting: confirmation) { action in
-            switch action {
-            case .install(let p):
-                Button(Copy.Places.installHelper) { change { _ = try await $0.installPlaceHelper(id: p.id, confirmed: true) } }
-            case .remove(let p):
-                Button(Copy.Places.removeHelper, role: .destructive) { change { _ = try await $0.removePlaceHelper(id: p.id) } }
-            case .forget(let p):
-                Button(Copy.Places.forgetPlace, role: .destructive) { change { try await $0.forgetPlace(id: p.id) } }
-            }
-        } message: { action in
-            switch action {
-            case .install: Text(Copy.Places.installConfirmNote)
-            case .remove: Text(Copy.Places.removeConfirmNote)
-            case .forget: EmptyView()
-            }
-        }
     }
 
     private var pairButton: some View {
@@ -173,12 +142,12 @@ struct PlacesView: View {
                     Button(Copy.Places.checkAgain) { change { detail = try await $0.fetchPlace(id: place.id) } }
                     if place.kind == .ssh {
                         if place.helperVersion == nil {
-                            Button(Copy.Places.installHelper) { confirmation = .install(place) }
+                            Button(Copy.Places.installHelper) { change { _ = try await $0.installPlaceHelper(id: place.id, confirmed: true) } }
                         } else {
-                            Button(Copy.Places.removeHelper) { confirmation = .remove(place) }
+                            Button(Copy.Places.removeHelper) { change { _ = try await $0.removePlaceHelper(id: place.id) } }
                         }
                     }
-                    Button(Copy.Places.forgetPlace) { confirmation = .forget(place) }
+                    Button(Copy.Places.forgetPlace) { change { try await $0.forgetPlace(id: place.id) } }
                 }
             }
         }

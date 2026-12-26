@@ -1255,7 +1255,6 @@ struct RacePanelView: View {
     @State private var isLoading = false
     @State private var isActing = false
     @State private var errorMessage: String?
-    @State private var confirmingRemoveLoser = false
     @State private var watchedRaceID: String?
 
     private var race: RaceComparison? {
@@ -1303,18 +1302,6 @@ struct RacePanelView: View {
                 app.stopWatchingRace(id: watchedRaceID)
                 self.watchedRaceID = nil
             }
-        }
-        .confirmationDialog(
-            Copy.Screen.labelRemoveLosingCopy, // words: draft
-            isPresented: $confirmingRemoveLoser,
-            titleVisibility: .visible
-        ) {
-            Button(Copy.Workers.removeOtherCopy, role: .destructive) {
-                Task { await removeLoser() }
-            }
-            Button(Copy.Screen.labelCancel, role: .cancel) {} // words: draft
-        } message: {
-            Text(Copy.Screen.labelMovesTheLosingCopyOutOfDisk) // words: draft
         }
     }
 
@@ -1372,7 +1359,7 @@ struct RacePanelView: View {
             let hasRemovableLoser = race.entries.contains { $0.sessionID != race.keptSessionID && !$0.copyRemoved }
             if hasRemovableLoser {
                 Button(isActing ? Copy.Screen.labelRemovingCopy : Copy.Workers.removeOtherCopy) { // words: draft
-                    confirmingRemoveLoser = true
+                    Task { await removeLoser() }
                 }
                 .buttonStyle(.macQuiet(HG.bad))
                 .disabled(isActing || !app.isConnected)

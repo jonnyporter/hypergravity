@@ -1147,18 +1147,6 @@ private struct ImportSheetBody: View {
             model.moveSelection(offset: -1)
             return .handled
         }
-        .confirmationDialog(
-            Copy.MovingIn.importClearTitle,
-            isPresented: $model.showsClearConfirm,
-            titleVisibility: .visible
-        ) {
-            Button(Copy.MovingIn.importClearIndex, role: .destructive) {
-                Task { await model.clearIndex() }
-            }
-            Button(Copy.MovingIn.importCancel, role: .cancel) {}
-        } message: {
-            Text(Copy.MovingIn.importClearNote)
-        }
     }
 
     // MARK: - Header
@@ -1609,7 +1597,7 @@ private struct ImportSheetBody: View {
 
     private var clearButton: some View {
         Button(Copy.MovingIn.importClearIndex) {
-            model.requestClearIndex()
+            Task { await model.clearIndex() }
         }
         .buttonStyle(.macQuiet(HG.muted, .macRow))
         .disabled(!model.canClearIndex || notice != nil)

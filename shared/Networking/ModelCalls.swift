@@ -22,7 +22,8 @@ protocol ModelsHelper: AnyObject, Sendable {
     func changeDownload(id: String, action: DownloadAction) async throws -> ModelDownload
 }
 
-private struct ModelIDBody: Encodable {
+struct ModelIDBody: Encodable, Equatable, Sendable {
+    static let trashPath = "/api/models/trash"
     let modelID: String
     var confirmed: Bool?
 
@@ -79,7 +80,7 @@ extension APIClient: ModelsHelper {
     func trashModel(modelID: String, confirmed: Bool) async throws -> TrashAnswer {
         let (statusCode, data) = try await sendStatus(
             method: "POST",
-            path: "/api/models/trash",
+            path: ModelIDBody.trashPath,
             body: ModelIDBody(modelID: modelID, confirmed: confirmed),
             timeout: 30
         )

@@ -1,0 +1,515 @@
+import SwiftUI
+
+/// The title appears immediately. Only a fresh preview can arm the button.
+@MainActor @Observable
+final class SurePrompt {
+    typealias Preview = @Sendable () async throws -> Sure?
+
+    private(set) var facts: Sure
+    private(set) var ready = false
+    private(set) var armed = false
+    private(set) var revision = 0
+    private(set) var error: String?
+    private(set) var finished = false
+    let client: APIClient?
+    private let preview: Preview?
+    private var resolve: ((Result<Sure?, Error>) -> Void)?
+
+    init(_ draft: Sure, client: APIClient? = nil, preview: Preview? = nil) {
+        self.client = client
+        facts = draft
+        self.preview = preview
+        ready = preview == nil
+    }
+
+    func load() async {
+        guard let preview, !ready, !finished else { return }
+        error = nil
+        do {
+            guard let value = try await preview() else {
+                finish(.success(nil))
+                return
+            }
+            try Task.checkCancellation()
+            edit(value)
+        } catch is CancellationError {
+            cancel()
+        } catch {
+            self.error = Copy.Sure.unavailable
+        }
+    }
+
+    func edit(_ value: Sure? = nil, problem: String? = nil) {
+        revision += 1
+        armed = false
+        ready = value != nil
+        error = problem
+        if let value { facts = value }
+    }
+
+    func arm() async {
+        guard ready, !finished else { return }
+        let before = revision
+        do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+        if revision == before && ready && !finished { armed = true }
+    }
+
+    func accept() {
+        guard ready, armed else { return }
+        finish(.success(facts))
+    }
+
+    func cancel() { finish(.failure(CancellationError())) }
+
+    private func finish(_ result: Result<Sure?, Error>) {
+        guard !finished else { return }
+        finished = true
+        armed = false
+        let done = resolve
+        resolve = nil
+        done?(result)
+    }
+
+    // The apps install the presenter at launch. Background transports have no window.
+    typealias Present = @MainActor @Sendable (SurePrompt) async throws -> Sure?
+    static var presenter: Present?
+
+    static func install() { presenter = { try await $0.ask() } }
+    private static var active: SurePrompt?
+
+    func ask() async throws -> Sure? {
+        try Task.checkCancellation()
+        guard Self.active == nil else { throw CancellationError() }
+        Self.active = self
+        defer { Self.active = nil }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                present { continuation.resume(with: $0) }
+            }
+        } onCancel: {
+            Task { @MainActor in self.cancel() }
+        }
+    }
+
+    private func present(_ done: @escaping (Result<Sure?, Error>) -> Void) {
+        resolve = done
+        #if os(macOS)
+        guard let parent = NSApp.keyWindow ?? NSApp.mainWindow, parent.isVisible else {
+            cancel()
+            return
+        }
+        var host = parent
+        while let next = host.attachedSheet { host = next }
+        let controller = NSHostingController(rootView: SureSheet(prompt: self))
+        let sheet = NSWindow(contentViewController: controller)
+        sheet.styleMask = [.titled, .fullSizeContentView]
+        sheet.titlebarAppearsTransparent = true
+        sheet.titleVisibility = .hidden
+        sheet.isReleasedWhenClosed = false
+        resolve = { result in
+            host.endSheet(sheet)
+            done(result)
+        }
+        host.beginSheet(sheet) { [weak self] _ in self?.cancel() }
+        #else
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+            .first(where: { $0.activationState == .foregroundActive }),
+              var host = scene.keyWindow?.rootViewController else {
+            cancel()
+            return
+        }
+        while let next = host.presentedViewController { host = next }
+        guard !host.isBeingDismissed, host.viewIfLoaded?.window != nil else {
+            cancel()
+            return
+        }
+        let sheet = UIHostingController(rootView: SureSheet(prompt: self))
+        sheet.modalPresentationStyle = .pageSheet
+        let large = host.traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        sheet.sheetPresentationController?.detents = large ? [.large()] : [.medium(), .large()]
+        sheet.sheetPresentationController?.prefersGrabberVisible = true
+        resolve = { [weak sheet] result in
+            guard let sheet, sheet.presentingViewController != nil, !sheet.isBeingDismissed else {
+                done(result)
+                return
+            }
+            sheet.dismiss(animated: true) { done(result) }
+        }
+        host.present(sheet, animated: true)
+        #endif
+    }
+}
+
+struct SureSheet: View {
+    let prompt: SurePrompt
+    var editor: AnyView?
+    var working = false
+    var allowed = true
+    var submit: (() -> Void)?
+    var cancel: (() -> Void)?
+    var retry: (() -> Void)?
+    @State private var changes: Sure.Item?
+    @Environment(\.dynamicTypeSize) private var size
+    @FocusState private var cancelFocused: Bool
+    @AccessibilityFocusState private var reading: Bool
+
+    private var facts: Sure { prompt.facts }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            ViewThatFits(in: .vertical) {
+                details.fixedSize(horizontal: false, vertical: true)
+                ScrollView { details }
+            }
+            buttons
+        }
+        #if os(macOS)
+        .padding(26)
+        #else
+        .padding(.horizontal, 20)
+        .padding(.vertical, 24)
+        #endif
+        #if os(macOS)
+        .frame(width: 456, alignment: .leading)
+        .frame(maxHeight: 510)
+        .fixedSize(horizontal: false, vertical: true)
+        #else
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        #endif
+        .background(HG.raised.ignoresSafeArea())
+        .foregroundStyle(HG.ink)
+        .tint(HG.accent)
+        .preferredColorScheme(.dark)
+        .task { await prompt.load() }
+        .task(id: prompt.revision) {
+            if editor == nil {
+                cancelFocused = true
+                reading = true
+            }
+            await prompt.arm()
+        }
+        .onAppear {
+            cancelFocused = true
+            reading = true
+        }
+        .sheet(item: $changes) { item in
+            SureChanges(item: item, client: prompt.client)
+        }
+        .onDisappear { if editor == nil && changes == nil { prompt.cancel() } }
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(verbatim: facts.title)
+                    #if os(macOS)
+                    .type(.macTitle)
+                    #else
+                    .type(.sheetTitle)
+                    #endif
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                if let warning = facts.warning {
+                    Text(verbatim: warning).foregroundStyle(HG.bad)
+                }
+                if let tasks = facts.tasks, tasks.count == 1, let task = tasks.first,
+                   !facts.title.contains(task.title) {
+                    Text(verbatim: task.title).foregroundStyle(HG.muted)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilitySortPriority(2)
+            .accessibilityFocused($reading)
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 18, verticalSpacing: 10) {
+                let tasks = facts.tasks ?? []
+                let sameProject = Set(tasks.map(\.project)).count == 1
+                if sameProject, let project = tasks.first?.project, !project.isEmpty {
+                    row(Copy.Sure.projectLabel) { Text(verbatim: project) }
+                }
+                ForEach(tasks) { item in
+                    if tasks.count > 1 {
+                        row(Copy.Sure.task) { Text(verbatim: item.title) }
+                    }
+                    if !sameProject, !item.project.isEmpty {
+                        row(Copy.Sure.projectLabel) { Text(verbatim: item.project) }
+                    }
+                    if let branch = item.branch, !branch.isEmpty, !facts.title.contains(branch) {
+                        row(Copy.Sure.branch) { Text(verbatim: branch) }
+                    }
+                    if let count = item.files {
+                        row(Copy.Sure.changes) {
+                            Button { changes = item } label: {
+                                ButtonPair(spacing: 8) {
+                                    Text(CountWords.files(count)).underline()
+                                    ChangeCounts(added: item.added ?? 0, removed: item.removed ?? 0)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                if !facts.details.isEmpty {
+                    row(Copy.Sure.detail) { Text(verbatim: facts.details.joined(separator: "\n")) }
+                }
+                if let checks = facts.checks {
+                    row(Copy.Sure.checks) { result(checks) }
+                }
+                if let after = facts.afterwards {
+                    row(Copy.Sure.afterwards) { Text(verbatim: after) }
+                }
+                if prompt.ready {
+                    row(Copy.Sure.undoLabel) { Text(verbatim: facts.undo) }
+                }
+            }
+            if let editor { editor.disabled(working) }
+            if let error = prompt.error {
+                Text(verbatim: error).foregroundStyle(HG.bad)
+            } else if !prompt.ready {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(Copy.Sure.look)
+                }
+                .foregroundStyle(HG.muted)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        #if os(macOS)
+        .type(.macRow)
+        #else
+        .type(.row)
+        #endif
+    }
+
+    @ViewBuilder private func row(_ label: String, @ViewBuilder value: () -> some View) -> some View {
+        if size.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(label).foregroundStyle(HG.muted)
+                value()
+            }
+            .gridCellColumns(2)
+        } else {
+            GridRow {
+                Text(label).foregroundStyle(HG.muted).fixedSize()
+                value()
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private func result(_ checks: Sure.Checks) -> some View {
+        let passed = checks.state == "passed"
+        let failed = checks.state == "failed"
+        let color = passed ? HG.added : failed ? HG.bad : HG.muted
+        let text = passed ? Copy.Sure.passed : failed ? Copy.Sure.failed : checks.text
+        return HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Circle().fill(color).frame(width: 7, height: 7).accessibilityHidden(true)
+            if let at = checks.at, let date = Self.date(at) {
+                TimelineView(.periodic(from: .now, by: 60)) { time in
+                    let age = RelativeDateTimeFormatter().localizedString(for: date, relativeTo: time.date)
+                    Text(verbatim: "\(text) \(age)")
+                }
+            } else {
+                Text(verbatim: text)
+            }
+        }
+        .foregroundStyle(color)
+        .accessibilityElement(children: .combine)
+    }
+
+    private static func date(_ raw: String) -> Date? {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions.insert(.withFractionalSeconds)
+        return formatter.date(from: raw) ?? ISO8601DateFormatter().date(from: raw)
+    }
+
+    private var buttons: some View {
+        ButtonPair {
+            #if os(macOS)
+            Spacer(minLength: 0)
+            #endif
+            Button(Copy.Sure.cancel) {
+                if let cancel { cancel() } else { prompt.cancel() }
+            }
+                .disabled(working)
+                .keyboardShortcut(.cancelAction)
+                .focused($cancelFocused)
+                #if os(macOS)
+                .buttonStyle(.macPill(isFilled: false))
+                #else
+                .buttonStyle(PillButtonStyle(kind: .outlined))
+                #endif
+            if prompt.error != nil {
+                Button(Copy.Sure.retry) {
+                    if let retry { retry() } else { Task { await prompt.load() } }
+                }
+            } else {
+                Button(facts.button) {
+                    guard prompt.armed else { return }
+                    if let submit { submit() } else { prompt.accept() }
+                }
+                .keyboardShortcut(facts.acceptsReturn ? .defaultAction : nil)
+                .disabled(!prompt.armed || !allowed || working)
+                #if os(macOS)
+                .buttonStyle(.macPill(removes: facts.destructive))
+                #else
+                .buttonStyle(PillButtonStyle(kind: facts.destructive ? .removing : .filled))
+                #endif
+            }
+        }
+    }
+}
+
+private struct SureChanges: View {
+    let item: Sure.Item
+    let client: APIClient?
+    @Environment(\.dismiss) private var dismiss
+    @State private var value: MultiRepoChangesResponse?
+    @State private var failed = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Button(Copy.Sure.back) { dismiss() }
+                .keyboardShortcut(.cancelAction)
+            Text(verbatim: item.title).type(.sheetTitle)
+            if let value {
+                ScrollView {
+                    LazyVStack(alignment: .leading) {
+                        if value.isMultiRepo, let repos = value.repos {
+                            ForEach(repos) { repo in
+                                Text(verbatim: repo.name)
+                                files(repo.files)
+                            }
+                        } else {
+                            files(value.files)
+                        }
+                    }
+                }
+            } else if failed {
+                Text(Copy.Sure.unavailable)
+            } else {
+                ProgressView()
+            }
+        }
+        .padding(20)
+        #if os(macOS)
+        .frame(width: 560, height: 490, alignment: .topLeading)
+        #else
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        #endif
+        .background(HG.raised.ignoresSafeArea())
+        .foregroundStyle(HG.ink)
+        .task {
+            value = try? await client?.fetchMultiRepoChanges(sessionID: item.id)
+            failed = value == nil
+        }
+    }
+
+    @ViewBuilder private func files(_ files: [ChangedFileItem]) -> some View {
+        if files.isEmpty { Text(Copy.Sure.noChanges) }
+        ForEach(files) { file in
+            DiffView(path: file.path, diff: .cached(file.diff), file: file)
+        }
+    }
+}
+
+/// A decision that never goes over the connection.
+struct SureLocal: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var prompt: SurePrompt
+    let submit: () -> Void
+
+    init(_ question: Sure, submit: @escaping () -> Void) {
+        _prompt = State(initialValue: SurePrompt(question))
+        self.submit = submit
+    }
+
+    var body: some View {
+        SureSheet(prompt: prompt, submit: {
+            guard prompt.armed, !prompt.finished else { return }
+            prompt.accept()
+            dismiss()
+            submit()
+        }, cancel: { dismiss() })
+    }
+}
+
+/// Editing a message or the selection retires the previous decision.
+@MainActor
+struct SureForm<Body: Encodable & Equatable & Sendable, Editor: View>: View {
+    let client: APIClient?
+    let path: String
+    let request: Body
+    let working: Bool
+    let allowed: Bool
+    @ViewBuilder let editor: () -> Editor
+    let submit: () async -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var approved: Sure.Decision?
+    @State private var shown: Body?
+    @State private var busy = false
+    @State private var retry = 0
+    @State private var prompt: SurePrompt
+
+    init(client: APIClient?, path: String, request: Body, title: String, action: String,
+         working: Bool, allowed: Bool, @ViewBuilder editor: @escaping () -> Editor,
+         submit: @escaping () async -> Void) {
+        self.client = client
+        self.path = path
+        self.request = request
+        self.working = working
+        self.allowed = allowed
+        self.editor = editor
+        self.submit = submit
+        _prompt = State(initialValue: SurePrompt(Sure(title: title, action: action, facts: [],
+                                                     undo: Copy.Sure.undo, reversible: false, destructive: false), client: client))
+    }
+
+    var body: some View {
+        SureSheet(prompt: prompt, editor: AnyView(editor()), working: working || busy,
+                  allowed: allowed && shown == request && approved != nil,
+                  submit: send, cancel: { dismiss() }, retry: { retry += 1 })
+            .interactiveDismissDisabled(working || busy)
+            .task(id: Reload(request: request, path: path, retry: retry)) {
+                approved = nil
+                prompt.edit()
+                do {
+                    try await Task.sleep(for: .milliseconds(180))
+                    guard let answer = try await client?.prepare(path: path, body: request) else {
+                        throw APIError.notConfigured
+                    }
+                    try Task.checkCancellation()
+                    approved = answer
+                    shown = request
+                    prompt.edit(answer.facts)
+                } catch {
+                    if !Task.isCancelled { prompt.edit(problem: Copy.Sure.unavailable) }
+                }
+            }
+    }
+
+    private struct Reload: Equatable {
+        let request: Body
+        let path: String
+        let retry: Int
+    }
+
+    private func send() {
+        guard !busy, !working, allowed, shown == request, let approved, prompt.armed else { return }
+        busy = true
+        Task {
+            let update = Sure.Update()
+            await Sure.$update.withValue(update) {
+                await Sure.$approval.withValue(approved) { await submit() }
+            }
+            busy = false
+            if let fresh = update.facts, shown == request {
+                self.approved = approved.replacing(fresh)
+                prompt.edit(fresh)
+            } else {
+                retry += 1
+            }
+        }
+    }
+}

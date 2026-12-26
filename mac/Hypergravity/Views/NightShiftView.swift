@@ -62,7 +62,6 @@ struct NightShiftView: View {
     @State private var report: NightReport?
     @State private var busy = false
     @State private var problem: String?
-    @State private var confirmation: NightPlanResponse?
     @State private var settings = NightSettings()
     @State private var editing = false
     @State private var expanded = false
@@ -127,11 +126,7 @@ struct NightShiftView: View {
         .task { run {} }
         .onChange(of: window.stopNightRequest) { _, _ in stop() }
         .onChange(of: app.night?.shift?.state) { _, _ in if !busy { run {} } }
-        .confirmationDialog(Copy.Night.startConfirmTitle(confirmation?.items.count ?? 0),
-                            isPresented: Binding(get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }),
-                            titleVisibility: .visible, presenting: confirmation) { shown in
-            Button(Copy.Night.startNight) { run { _ = try await client.startNight(planHash: shown.planHash) } }
-        } message: { _ in Text(Copy.Night.startConfirmNote) }
+
     }
 
     @ViewBuilder private func buttons(_ now: NightQueueState) -> some View {
@@ -142,7 +137,7 @@ struct NightShiftView: View {
                 }.buttonStyle(.macPill())
             } else if now.contentState == .paused || now.contentState == .ready {
                 Button(now.contentState == .paused ? Copy.Night.resume : Copy.Night.startNight) {
-                    confirmation = plan
+                    if let plan { run { _ = try await client.startNight(planHash: plan.planHash) } }
                 }
                 .buttonStyle(.macPill())
                 .disabled(plan?.hasPlanHash != true || (!now.canStart && now.contentState != .paused))

@@ -1,5 +1,25 @@
 import Foundation
 
+enum SurePath {
+    static let mergeAll = "/api/project/merge-all"
+
+    static func land(_ id: String) throws -> String {
+        "/api/sessions/\(try ProjectPath.segment(id))/land"
+    }
+
+    static func pushAll(_ id: String) throws -> String {
+        "/api/sessions/\(try ProjectPath.segment(id))/push-all"
+    }
+
+    static func requests(_ id: String) throws -> String {
+        "/api/sessions/\(try ProjectPath.segment(id))/pull-requests"
+    }
+
+    static func undoMerge(_ id: String) throws -> String {
+        "/api/sessions/\(try ProjectPath.segment(id))/undo-merge"
+    }
+}
+
 // MARK: - What the Mac answers
 
 /// The new state of a session after something was done with it. Some answers bring the whole
@@ -831,14 +851,14 @@ extension APIClient: AgreedHelper, ChecksHelper, MergeQueueHelper, PullRequestHe
 
     @discardableResult
     func cancelProjectLanding(sessionID: String) async throws -> Work? {
-        let path = "/api/sessions/\(try ProjectPath.segment(sessionID))/land"
+        let path = try SurePath.land(sessionID)
         let answer: WorkAnswer = try await send(method: "DELETE", path: path, timeout: 30)
         return answer.work
     }
 
     func startMergeAll(_ request: MergeAllRequest) async throws -> MergeAllResponse {
         let (status, data) = try await sendStatus(
-            method: "POST", path: "/api/project/merge-all", body: request, timeout: 60
+            method: "POST", path: SurePath.mergeAll, body: request, timeout: 60
         )
         if status == 409 {
             let refusal = (try? JSONDecoder().decode(MergeAllRefusal.self, from: data)) ?? MergeAllRefusal()
@@ -984,22 +1004,22 @@ extension APIClient: AgreedHelper, ChecksHelper, MergeQueueHelper, PullRequestHe
     }
 
     func pushAll(sessionID: String, _ request: PushAllRequest) async throws -> PushAllResponse {
-        let path = "/api/sessions/\(try ProjectPath.segment(sessionID))/push-all"
+        let path = try SurePath.pushAll(sessionID)
         return try await send(method: "POST", path: path, body: request, timeout: 320)
     }
 
     func openPullRequests(sessionID: String, _ request: MultiRepoPullRequestsRequest) async throws -> MultiRepoPullRequestsResponse {
-        let path = "/api/sessions/\(try ProjectPath.segment(sessionID))/pull-requests"
+        let path = try SurePath.requests(sessionID)
         return try await send(method: "POST", path: path, body: request, timeout: 400)
     }
 
     func undoMerge(sessionID: String, _ request: UndoMergeRequest) async throws -> UndoMergeResponse {
-        let path = "/api/sessions/\(try ProjectPath.segment(sessionID))/undo-merge"
+        let path = try SurePath.undoMerge(sessionID)
         return try await send(method: "POST", path: path, body: request, timeout: 120)
     }
 
     func landRepos(sessionID: String, _ request: MultiRepoLandRequest) async throws -> Work? {
-        let path = "/api/sessions/\(try ProjectPath.segment(sessionID))/land"
+        let path = try SurePath.land(sessionID)
         let answer: WorkAnswer = try await send(method: "POST", path: path, body: request, timeout: 900)
         return answer.work
     }

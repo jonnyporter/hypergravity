@@ -1,0 +1,174 @@
+import Foundation
+import Testing
+@testable import Shared
+
+private final class QuestionTransport: URLProtocol {
+    private static let lock = NSLock()
+    private static var requests: [URLRequest] = []
+    static var sent: [URLRequest] { lock.withLock { requests } }
+    static func clear() { lock.withLock { requests.removeAll() } }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        Self.lock.withLock { Self.requests.append(request) }
+        let status: Int
+        let text: String
+        switch request.url?.path {
+        case "/health":
+            status = 200
+            text = #"{"status":"ok","app":"Hypergravity","hostname":"Test","version":"1.0"}"#
+        case "/api/sure":
+            status = 200
+            text = #"{"required":true,"code":"first","title":"Merge into main?","action":"Merge","facts":["Calendar"],"undo":"No undo","reversible":false,"destructive":false}"#
+        case "/api/sessions/one/land" where request.value(forHTTPHeaderField: "X-Hypergravity-Code") == "first":
+            status = 409
+            text = #"{"sure":{"required":true,"code":"second","title":"Merge into main?","action":"Merge","warning":"New files","facts":["Calendar"],"undo":"No undo","reversible":false,"destructive":false}}"#
+        case "/api/sessions/one/land" where request.value(forHTTPHeaderField: "X-Hypergravity-Code") == "second":
+            status = 200
+            text = #"{"done":true}"#
+        default:
+            status = 403
+            text = "{}"
+        }
+        let answer = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: answer, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(text.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+
+@Suite(.serialized)
+@MainActor
+struct SureTests {
+    private func client(_ review: @escaping SurePrompt.Present) -> APIClient {
+        QuestionTransport.clear()
+        let session = URLSessionConfiguration.ephemeral
+        session.protocolClasses = [QuestionTransport.self]
+        return APIClient(config: ConnectionConfig(macName: "Test", lanURL: "http://127.0.0.1:28931", token: "local"),
+                         urlSessionConfiguration: session, presenter: review)
+    }
+
+    @Test func newFactsNeedAnotherYes() async throws {
+        let client = client { prompt in
+            await prompt.load()
+            #expect(prompt.ready)
+            if prompt.facts.code == "second" { #expect(prompt.facts.warning == "New files") }
+            else { #expect(prompt.facts.warning == nil) }
+            return prompt.facts
+        }
+        let result: [String: Bool] = try await client.send(method: "POST", path: "/api/sessions/one/land", body: ["message": "Title"])
+        #expect(result["done"] == true)
+        let sent = QuestionTransport.sent.filter { $0.httpMethod == "POST" }
+        #expect(sent.compactMap { $0.url?.path } == ["/api/sure", "/api/sessions/one/land", "/api/sessions/one/land"])
+        #expect(sent.allSatisfy { $0.value(forHTTPHeaderField: "X-Hypergravity-Sure") == "1" })
+        #expect(sent.compactMap { $0.value(forHTTPHeaderField: "X-Hypergravity-Code") } == ["first", "second"])
+    }
+
+    @Test func cancelBeforeOrAfterRefresh() async throws {
+        for code in ["first", "second"] {
+            let client = client { prompt in
+                await prompt.load()
+                if prompt.facts.code == code { throw CancellationError() }
+                return prompt.facts
+            }
+            do {
+                let _: [String: Bool] = try await client.send(method: "POST", path: "/api/sessions/one/land", body: ["message": "Title"])
+                Issue.record("Cancelled action ran")
+            } catch is CancellationError {}
+            let attempts = QuestionTransport.sent.filter { $0.url?.path.hasSuffix("/land") == true }
+            #expect(attempts.count == (code == "first" ? 0 : 1))
+        }
+    }
+
+    @Test func noImmediateOrRepeatedPress() async throws {
+        let facts = try #require(Sure.draft(method: "POST", path: "/api/sessions/a/land", body: nil))
+        let prompt = SurePrompt(facts, preview: { facts })
+        prompt.accept()
+        #expect(!prompt.finished)
+        await prompt.load()
+        prompt.accept()
+        #expect(!prompt.finished)
+        async let delay: Void = prompt.arm()
+        try await Task.sleep(for: .milliseconds(120))
+        #expect(!prompt.armed)
+        await delay
+        #expect(prompt.armed)
+        prompt.accept()
+        #expect(prompt.finished && !prompt.armed)
+        prompt.accept()
+        #expect(prompt.finished && !prompt.armed)
+    }
+
+    @Test func editedFormRetiresTheButtonAndTheOldCode() async throws {
+        let client = client { _ in
+            Issue.record("Opened a second sheet on top of the editor")
+            throw CancellationError()
+        }
+        let body = ["message": "Title"]
+        let path = "/api/sessions/one/land"
+        let approved = try #require(try await client.prepare(path: path, body: body))
+        let prompt = SurePrompt(approved.facts)
+        async let before: Void = prompt.arm()
+        try await Task.sleep(for: .milliseconds(100))
+        prompt.edit()
+        prompt.edit(approved.facts)
+        await before
+        #expect(!prompt.armed)
+        let update = Sure.Update()
+        await Sure.$update.withValue(update) {
+            await Sure.$approval.withValue(approved) {
+                for message in ["Edit", "Title"] {
+                    do {
+                        let _: [String: Bool] = try await client.send(method: "POST", path: path, body: ["message": message])
+                        Issue.record("Changed request ran")
+                    } catch is CancellationError {
+                    } catch {
+                        Issue.record(error)
+                    }
+                }
+            }
+        }
+        #expect(update.facts?.warning == "New files")
+        #expect(QuestionTransport.sent.filter { $0.url?.path == path }.count == 1)
+    }
+
+    @Test func aWarningAlwaysRetiresReturn() {
+        var facts = Sure(title: "Merge into main?", action: "Merge", facts: [], undo: "Undo merge",
+                         reversible: true, destructive: false)
+        #expect(facts.acceptsReturn && facts.button == facts.action)
+        facts.warning = "Checks are still running."
+        #expect(!facts.acceptsReturn && facts.button == Copy.Sure.anyway(facts.action))
+    }
+
+    @Test func choicesAndTargets() throws {
+        func draft(_ method: String, _ path: String, _ body: String = "{}") -> Sure? {
+            Sure.draft(method: method, path: path, body: Data(body.utf8))
+        }
+        #expect(draft("POST", "/api/models/trash", #"{"confirmed":false}"#) == nil)
+        #expect(draft("POST", "/api/models/trash", #"{"confirmed":true}"#) != nil)
+        #expect(draft("POST", "/api/hosts/a/token", #"{"clear":true}"#) != nil)
+        #expect(draft("POST", "/api/sessions/a/do", #"{"do":"land"}"#)?.action == Copy.Sure.merge)
+        #expect(draft("POST", "/api/sessions/a/do", #"{"do":"allow"}"#) == nil)
+        #expect(draft("POST", "/api/approvals/b", #"{"decision":"approve_always"}"#) != nil)
+        #expect(draft("POST", "/api/approvals/b", #"{"decision":"approve"}"#) == nil)
+        #expect(draft("POST", "/api/sessions/a/request/merge") != nil)
+        #expect(draft("POST", "/api/sessions/a/request/reply") == nil)
+        #expect(draft("DELETE", "/api/guests/id") != nil)
+        #expect(draft("GET", "/api/guests/id") == nil)
+        #expect(draft("PATCH", "/api/sessions/a", #"{"pinned":true}"#) == nil)
+        #expect(draft("DELETE", "/api/sessions/a/computer/allowed/a/b") != nil)
+        let body = Data(#"{"name":"A & B","token":"hidden"}"#.utf8)
+        let value = try #require(Sure.draft(method: "POST", path: "/api/project/publish", body: body))
+        #expect(!value.spoken.contains("hidden"))
+        let data = try Sure.proposal(method: "POST", target: "/api/project/publish?path=a%20b", body: body)
+        let sent = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(sent["path"] as? String == "/api/project/publish?path=a%20b")
+        #expect((sent["body"] as? [String: String])?["name"] == "A & B")
+        #expect(try Sure.decode(Data(#"{"required":false}"#.utf8)) == nil)
+        #expect(throws: (any Error).self) { try Sure.decode(Data(#"{"required":true}"#.utf8)) }
+    }
+}

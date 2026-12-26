@@ -300,11 +300,6 @@ struct ChangesName: View {
 
 // MARK: - Changes
 
-private struct UndoPartRequest: Identifiable {
-    let target: PartActionTarget
-    var id: String { "\(target.path):\(target.partID)" }
-}
-
 /// What differs from the last commit, file by file.
 struct ChangesPage: View {
     @Environment(AppModel.self) private var app
@@ -337,7 +332,6 @@ struct ChangesPage: View {
     @State private var showsAllFindings = false
     @State private var showsAllPlaces = false
     @State private var showsAllNotes = false
-    @State private var confirmingUndo: UndoPartRequest?
     @State private var whyLineUnsupported = false
     @State private var speechError: String?
 
@@ -446,11 +440,6 @@ struct ChangesPage: View {
                     onUnsupported: { whyLineUnsupported = true },
                     onClose: { window.clearWhyLine() }
                 )
-            }
-        }
-        .sheet(item: $confirmingUndo) { request in
-            UndoPartSheet(target: request.target) {
-                Task { _ = await conversation.takeBackPart(request.target) }
             }
         }
         .task { await conversation.loadChanges() }
@@ -619,7 +608,7 @@ struct ChangesPage: View {
         DiffPartActions(
             isInReach: app.isConnected,
             inFlightPartIDs: conversation.inFlightPartIDs,
-            onTakeBackPart: { target in confirmingUndo = UndoPartRequest(target: target) },
+            onTakeBackPart: { target in Task { _ = await conversation.takeBackPart(target) } },
             onSetPartIncluded: { target, included in
                 Task { await conversation.setPartIncluded(target, included: included) }
             },
@@ -1123,36 +1112,6 @@ struct ChangesPage: View {
     private func ask() {
         if conversation.draft.isEmpty { conversation.draft = Copy.Screen.labelReviewTheChangesInThisFolderAnd }
         if width >= 0, window.hasSide { window.focus() }
-    }
-}
-
-private struct UndoPartSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    let target: PartActionTarget
-    let onConfirm: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            AskText(title: Copy.Changes.takeBackAsk(target.path), text: Copy.Changes.takeBackNote)
-            HStack(spacing: 10) {
-                Spacer()
-                Button(Copy.Agreed.cancel) { dismiss() }
-                    .buttonStyle(.macPill(isFilled: false))
-                    .keyboardShortcut(.cancelAction)
-                Button(Copy.Changes.takeBack) {
-                    onConfirm()
-                    dismiss()
-                }
-                .buttonStyle(.macPill(removes: true))
-                .keyboardShortcut(.defaultAction)
-            }
-            .padding(.top, 22)
-        }
-        .padding(26)
-        .frame(width: 420, alignment: .leading)
-        .background(HG.raised)
-        .preferredColorScheme(.dark)
-        .tint(HG.accent)
     }
 }
 
