@@ -69,6 +69,9 @@ class Codex:
         self._done: asyncio.Future[Ending] | None = None
         self._streamed: set[str] = set()
         self._files: dict[str, list[str]] = {}
+        # Maps spawned child thread IDs to the collabAgentToolCall that started them.
+        self._child_parents: dict[str, str] = {}
+        self._helper_names: dict[str, str] = {}
 
     async def open(self) -> None:
         await self._bridge.start()
@@ -228,8 +231,26 @@ class Codex:
 
     async def _notice(self, method: str, params: dict[str, Any]) -> None:
         turn = self._turn
-        if params.get("threadId") not in (None, self.ref):
-            return  # A helper it started. Its steps stay behind the one that started it.
+        thread_id = params.get("threadId")
+        if thread_id in (None, self.ref):
+            parent_call_id = None
+        elif isinstance(thread_id, str) and (mapped := self._child_parents.get(thread_id)):
+            parent_call_id = mapped
+        else:
+            return  # Unknown thread. Nothing of it belongs in the conversation.
+
+        if parent_call_id is not None:
+            match method:
+                case "item/commandExecution/outputDelta":
+                    item_id = params["itemId"]
+                    if turn.has_step(item_id) and turn.parent_of(item_id) == parent_call_id:
+                        await turn.step_output(item_id, params.get("delta") or "")
+                case "item/started":
+                    await self._begin(params["item"], parent_call_id=parent_call_id)
+                case "item/completed":
+                    await self._finish(params["item"], parent_call_id=parent_call_id)
+            return
+
         match method:
             case "item/agentMessage/delta":
                 if params["itemId"] not in self._streamed:
@@ -243,7 +264,9 @@ class Codex:
                 if params["itemId"] in self._streamed:
                     await turn.think("\n\n")
             case "item/commandExecution/outputDelta":
-                await turn.step_output(params["itemId"], params.get("delta") or "")
+                item_id = params["itemId"]
+                if turn.parent_of(item_id) is None:
+                    await turn.step_output(item_id, params.get("delta") or "")
             case "item/started":
                 await self._begin(params["item"])
             case "item/completed":
@@ -284,38 +307,81 @@ class Codex:
         else:
             self._done.set_result(Ending("completed" if self._turn.has_spoken else "empty"))
 
-    async def _begin(self, item: dict[str, Any]) -> None:
-        id = item["id"]
-        if item["type"] == "fileChange":
-            self._files[id] = []
-            for number, change in enumerate(item.get("changes") or []):
-                name, path, diff = self._change(change)
-                step = id if number == 0 else f"{id}_{number}"
-                self._files[id].append(step)
-                await self._turn.step(step, name, {"path": path}, diff=diff)
-        elif step := self._in_our_words(item):
-            await self._turn.step(id, *step)
+    def _record_child_threads(self, item: dict[str, Any], step_id: str) -> None:
+        receivers = item.get("receiverThreadIds")
+        if not isinstance(receivers, list):
+            return
+        for child_id in receivers:
+            if isinstance(child_id, str) and child_id and child_id != self.ref:
+                # Keep the original spawning call when later wait/sendInput items reuse the thread.
+                self._child_parents.setdefault(child_id, step_id)
 
-    async def _finish(self, item: dict[str, Any]) -> None:
+    async def _begin(
+        self, item: dict[str, Any], *, parent_call_id: str | None = None
+    ) -> None:
+        id = item["id"]
+        if self._turn.has_step(id) and self._turn.parent_of(id) != parent_call_id:
+            return
+        helper = self._helper_names.get(parent_call_id) if parent_call_id else None
+        if item["type"] == "fileChange":
+            changes = item.get("changes") or []
+            steps = [id if number == 0 else f"{id}_{number}" for number in range(len(changes))]
+            if any(
+                self._turn.has_step(step) and self._turn.parent_of(step) != parent_call_id
+                for step in steps
+            ):
+                return
+            self._files[id] = steps
+            for step, change in zip(steps, changes):
+                name, path, diff = self._change(change)
+                await self._turn.step(
+                    step,
+                    name,
+                    {"path": path},
+                    diff=diff,
+                    parent_call_id=parent_call_id,
+                    helper_name=helper,
+                )
+        elif step := self._in_our_words(item):
+            step_name, arguments = step
+            if step_name == "helper" and item.get("tool") in (None, "spawnAgent"):
+                helper = _helper_name(item)
+                if helper:
+                    self._helper_names[id] = helper
+                self._record_child_threads(item, id)
+            await self._turn.step(
+                id,
+                step_name,
+                arguments,
+                parent_call_id=parent_call_id,
+                helper_name=helper,
+            )
+
+    async def _finish(
+        self, item: dict[str, Any], *, parent_call_id: str | None = None
+    ) -> None:
         id, kind, turn = item["id"], item["type"], self._turn
-        if kind == "agentMessage":
-            if id not in self._streamed:
+        if kind in ("agentMessage", "reasoning", "plan"):
+            if parent_call_id is not None:
+                return
+            if kind == "agentMessage":
+                if id not in self._streamed:
+                    await turn.new_paragraph()
+                    await turn.say(item.get("text") or "")
+            elif kind == "reasoning":
+                if id not in self._streamed:
+                    parts = item.get("summary") or item.get("content") or []
+                    await turn.think("\n\n".join(str(p) for p in parts))
+            else:
                 await turn.new_paragraph()
                 await turn.say(item.get("text") or "")
             return
-        if kind == "reasoning":
-            if id not in self._streamed:
-                parts = item.get("summary") or item.get("content") or []
-                await turn.think("\n\n".join(str(p) for p in parts))
-            return
-        if kind == "plan":
-            await turn.new_paragraph()
-            await turn.say(item.get("text") or "")
-            return
-        await self._begin(item)  # Some come only once they are done.
+        await self._begin(item, parent_call_id=parent_call_id)  # Some come only once they are done.
         steps = self._files.get(id) or [id]
         status = item.get("status")
         for step in steps:
+            if not turn.has_step(step) or turn.parent_of(step) != parent_call_id:
+                continue
             if status == "declined":
                 await turn.refuse_step(step, "Rejected by user.")
             else:
@@ -323,7 +389,8 @@ class Codex:
                     step, output=_output(item), worked=status not in ("failed",)
                     and not item.get("exitCode"),
                 )  # fmt: skip
-        await turn.status("thinking", "Thinking")
+        if parent_call_id is None:
+            await turn.status("thinking", "Thinking")
 
     def _change(self, change: dict[str, Any]) -> tuple[str, str, str]:
         path = short_path(str(change.get("path") or ""), self._turn.folder)
@@ -357,8 +424,10 @@ class Codex:
             if self._bridge.is_running and place == SERVER_NAME and item.get("tool") == KEY_TOOL_NAME:
                 return KEY_TOOL_NAME, {"name": given.get("name") or "", "why": given.get("why") or ""}
             return "other_tool", {"tool": item.get("tool"), "from": place, "with": item.get("arguments")}
-        if kind == "collabAgentToolCall" and item.get("prompt"):
-            return "helper", {"task": item["prompt"]}
+        if kind == "collabAgentToolCall" and (
+            item.get("tool") == "spawnAgent" or item.get("prompt")
+        ):
+            return "helper", {"task": str(item.get("prompt") or "")}
         if kind == "imageView":
             return "read_file", {"path": short_path(str(item.get("path")), self._turn.folder)}
         return None
@@ -367,15 +436,36 @@ class Codex:
 
     async def _answer(self, method: str, params: dict[str, Any]) -> Any:
         id = str(params.get("itemId") or "")
+        thread_id = params.get("threadId")
+        if thread_id in (None, self.ref):
+            parent_call_id = None
+        elif isinstance(thread_id, str) and (mapped := self._child_parents.get(thread_id)):
+            parent_call_id = mapped
+        else:
+            return _decline(method)
+        helper = self._helper_names.get(parent_call_id) if parent_call_id else None
         if method == "item/commandExecution/requestApproval":
+            if self._turn.has_step(id) and self._turn.parent_of(id) != parent_call_id:
+                return {"decision": "decline"}
             command = plain_command(str(params.get("command") or ""))
             if command:
                 # In full, whatever it was shown as before.
-                await self._turn.step(id, "run_command", {"command": command})
+                await self._turn.step(
+                    id,
+                    "run_command",
+                    {"command": command},
+                    parent_call_id=parent_call_id,
+                    helper_name=helper,
+                )
             allowed = await self._allowed(id, command=command, why=str(params.get("reason") or ""))
             return {"decision": "accept" if allowed else "decline"}
         if method == "item/fileChange/requestApproval":
             steps = self._files.get(id) or [id]
+            if any(
+                not self._turn.has_step(step) or self._turn.parent_of(step) != parent_call_id
+                for step in steps
+            ):
+                return {"decision": "decline"}
             allowed = True
             for step in steps:
                 allowed = allowed and await self._allowed(step, why=str(params.get("reason") or ""))
@@ -390,7 +480,13 @@ class Codex:
                     if o.get("description")
                 ]
                 words = "\n".join([str(asked.get("question") or ""), *(["", *lines] if lines else [])])
-                said = await self._turn.answer_to(id, words, options)
+                said = await self._turn.answer_to(
+                    id,
+                    words,
+                    options,
+                    parent_call_id=parent_call_id,
+                    helper_name=helper,
+                )
                 answers[asked["id"]] = {"answers": [said]}
             return {"answers": answers}
         if method == "item/permissions/requestApproval":
@@ -414,6 +510,26 @@ class Codex:
             if (task := asyncio.current_task()) is not None and task.cancelling():
                 raise
             return False  # Only the question was taken back, by a stop or a new message.
+
+
+def _decline(method: str) -> Any:
+    if method in ("item/commandExecution/requestApproval", "item/fileChange/requestApproval"):
+        return {"decision": "decline"}
+    if method == "item/permissions/requestApproval":
+        return {"permissions": {}, "scope": "turn"}
+    if method == "mcpServer/elicitation/request":
+        return {"action": "decline"}
+    if method == "item/tool/requestUserInput":
+        return {"answers": {}}
+    raise RpcError(-32601, "Not supported")
+
+
+def _helper_name(item: dict[str, Any]) -> str | None:
+    for key in ("name", "nickname", "agentType", "model"):
+        value = item.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
 
 
 def plain_command(command: str) -> str:

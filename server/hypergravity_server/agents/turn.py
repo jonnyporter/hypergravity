@@ -10,6 +10,7 @@ import asyncio
 import json
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -167,30 +168,86 @@ class AgentTurn:
 
     # What it does
 
+    def has_step(self, id: str) -> bool:
+        """Whether a step with this ID is already known in this turn."""
+        return id in self._steps
+
+    def parent_of(self, id: str) -> str | None:
+        """The spawning helper call ID for a step, if it belongs to one."""
+        known = self._steps.get(id)
+        return known[1].parent_call_id if known is not None else None
+
+    async def attach_parent(
+        self,
+        id: str,
+        parent_call_id: str | None,
+        helper_name: str | None = None,
+    ) -> bool:
+        """Backfills missing parent metadata without mutating tool arguments or status."""
+        known = self._steps.get(id)
+        if known is None:
+            return False
+        message, tool = known
+        parent = parent_call_id if parent_call_id and parent_call_id != id else None
+        helper = helper_name.strip() or None if isinstance(helper_name, str) else None
+        changed = False
+        if tool.parent_call_id is None and parent is not None:
+            tool.parent_call_id = parent
+            changed = True
+        if tool.helper_name is None and helper is not None and tool.parent_call_id == parent:
+            tool.helper_name = helper
+            changed = True
+        if changed:
+            await self._changed(message, tool)
+        return changed
+
     async def step(
-        self, id: str, name: str, arguments: dict[str, Any], *, diff: str | None = None
+        self,
+        id: str,
+        name: str,
+        arguments: dict[str, Any],
+        *,
+        diff: str | None = None,
+        parent_call_id: str | None = None,
+        helper_name: str | None = None,
     ) -> None:
         """A tool it uses. Called again for one that is known, it completes what is known."""
         self._runner.nets.hear(self.session.id, arguments)
         written = json.dumps(arguments, ensure_ascii=False)
+        parent = parent_call_id if parent_call_id and parent_call_id != id else None
+        helper = helper_name.strip() or None if isinstance(helper_name, str) else None
         if known := self._steps.get(id):
             message, tool = known
             # What someone is being asked about stays what it is.
             if tool.status != "running":
                 return
-            if (tool.name, tool.arguments_json, diff or tool.diff_preview) == (
+            next_diff = diff or tool.diff_preview
+            next_parent = tool.parent_call_id or parent
+            next_helper = tool.helper_name or helper
+            if (tool.name, tool.arguments_json, next_diff, next_parent, next_helper) == (
                 name,
                 written,
                 tool.diff_preview,
+                tool.parent_call_id,
+                tool.helper_name,
             ):
                 return
             tool.name, tool.arguments_json = name, written
-            tool.diff_preview = diff or tool.diff_preview
+            tool.diff_preview = next_diff
+            tool.parent_call_id = next_parent
+            tool.helper_name = next_helper
             await self._changed(message, tool)
             return
         message = self._message or await self._begin_message()
         self._end_thought(message)
-        tool = ToolCallItem(id=id, name=name, arguments_json=written, diff_preview=diff)
+        tool = ToolCallItem(
+            id=id,
+            name=name,
+            arguments_json=written,
+            diff_preview=diff,
+            parent_call_id=parent,
+            helper_name=helper,
+        )
         message.tool_calls.append(tool)
         self._steps[id] = (message, tool)
         await self._runner.db.update_message(message)
@@ -208,14 +265,15 @@ class AgentTurn:
         if (known := self._steps.get(id)) and words:
             message, tool = known
             tool.output = truncate_output((tool.output or "") + words)
-            await self._tell(
-                {
-                    "type": "tool_output_delta",
-                    "message_id": message.id,
-                    "tool_call_id": id,
-                    "delta": words,
-                }
-            )
+            event: dict[str, Any] = {
+                "type": "tool_output_delta",
+                "message_id": message.id,
+                "tool_call_id": id,
+                "delta": words,
+            }
+            if tool.parent_call_id is not None:
+                event["parent_call_id"] = tool.parent_call_id
+            await self._tell(event)
 
     async def end_step(
         self, id: str, *, output: str | None = None, worked: bool = True, diff: str | None = None
@@ -331,11 +389,28 @@ class AgentTurn:
         )
         return False
 
-    async def answer_to(self, id: str, question: str, options: list[str]) -> str:
+    async def answer_to(
+        self,
+        id: str,
+        question: str,
+        options: list[str],
+        *,
+        parent_call_id: str | None = None,
+        helper_name: str | None = None,
+        on_step: Callable[[str], None] | None = None,
+    ) -> str:
         """Asks the person and gives back what they said."""
         # Each question is a step of its own, also where the agent asked several at once.
         step = f"{id}_{uuid.uuid4().hex[:6]}"
-        await self.step(step, "ask_user", {"question": question, "options": options})
+        await self.step(
+            step,
+            "ask_user",
+            {"question": question, "options": options},
+            parent_call_id=parent_call_id,
+            helper_name=helper_name,
+        )
+        if on_step is not None:
+            on_step(step)
         message, tool = self._steps[step]
         asked = UserQuestion(
             id=str(uuid.uuid4()),

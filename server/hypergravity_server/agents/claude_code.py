@@ -57,7 +57,14 @@ class ClaudeCode:
         self._started_with: list[str] = []
         self._todo: dict[str, PlanStep] = {}
         self._streamed: set[str] = set()
-        self._drafts: dict[int, list[str]] = {}
+        # Keyed by (parent_tool_use_id, block index) so parent and child streams do not collide.
+        self._drafts: dict[tuple[str | None, int], list[str]] = {}
+        self._child_parents: dict[str, str] = {}
+        self._parent_owned: set[str] = set()
+        # Step IDs whose permission callback ran before stdout delivered their assistant message.
+        self._provisional: set[str] = set()
+        self._provisional_children: defaultdict[str, set[str]] = defaultdict(set)
+        self._helper_names: dict[str, str] = {}
         # The steps that its output has told of. The question about one comes over another line.
         self._told: defaultdict[str, asyncio.Event] = defaultdict(asyncio.Event)
 
@@ -196,23 +203,24 @@ class ClaudeCode:
 
     async def _take(self, message: dict[str, Any]) -> Ending | None:
         kind = message.get("type")
-        # What its helpers say to each other stays between them. Their steps show as one.
-        if kind != "result" and message.get("parent_tool_use_id"):
-            self._has_told(message.get("message") or {})
-            return None
+        raw_parent = message.get("parent_tool_use_id")
+        parent_id = str(raw_parent) if raw_parent else None
         if kind == "system":
-            await self._take_system(message)
+            if parent_id is None:
+                await self._take_system(message)
         elif kind == "stream_event":
-            await self._take_piece(message.get("event") or {})
+            await self._take_piece(message.get("event") or {}, parent_id)
         elif kind == "assistant":
-            await self._take_message(message.get("message") or {})
-            self._has_told(message.get("message") or {})
+            await self._take_message(message.get("message") or {}, parent_id)
+            self._has_told(message.get("message") or {}, parent_id)
         elif kind == "user":
-            await self._take_results(message)
+            await self._take_results(message, parent_id)
         elif kind == "rate_limit_event":
-            self._note_usage(_usage(message.get("rate_limit_info") or {}))
+            if parent_id is None:
+                self._note_usage(_usage(message.get("rate_limit_info") or {}))
         elif kind == "result":
-            return self._ending(message)
+            if parent_id is None:
+                return self._ending(message)
         return None
 
     async def _take_system(self, message: dict[str, Any]) -> None:
@@ -231,61 +239,142 @@ class ClaudeCode:
             if count >= 1000:
                 await self._turn.status("thinking", f"Thinking, {count / 1000:.0f}K tokens")
 
-    async def _take_piece(self, event: dict[str, Any]) -> None:
+    async def _take_piece(
+        self, event: dict[str, Any], parent_id: str | None = None
+    ) -> None:
         kind, index = event.get("type"), int(event.get("index") or 0)
+        key = (parent_id, index)
         if kind == "message_start":
-            self._streamed.add(str((event.get("message") or {}).get("id")))
-            self._drafts.clear()
+            if parent_id is None:
+                self._streamed.add(str((event.get("message") or {}).get("id")))
+            for existing in [k for k in self._drafts if k[0] == parent_id]:
+                del self._drafts[existing]
         elif kind == "content_block_start":
             block = event.get("content_block") or {}
-            if block.get("type") == "text":
+            if block.get("type") == "text" and parent_id is None:
                 await self._turn.new_paragraph()
             elif block.get("type") == "tool_use":
-                self._drafts[index] = [str(block.get("name")), ""]
+                self._drafts[key] = [str(block.get("name")), ""]
+        elif kind == "content_block_stop":
+            self._drafts.pop(key, None)
         elif kind == "content_block_delta":
             delta = event.get("delta") or {}
-            if delta.get("type") == "text_delta":
+            if delta.get("type") == "text_delta" and parent_id is None:
                 await self._turn.say(delta.get("text") or "")
-            elif delta.get("type") == "thinking_delta":
+            elif delta.get("type") == "thinking_delta" and parent_id is None:
                 await self._turn.think(delta.get("thinking") or "")
-            elif delta.get("type") == "input_json_delta" and index in self._drafts:
-                draft = self._drafts[index]
+            elif delta.get("type") == "input_json_delta" and key in self._drafts:
+                draft = self._drafts[key]
                 draft[1] += delta.get("partial_json") or ""
-                if words := _draft_words(*draft):
+                if parent_id is None and (words := _draft_words(*draft)):
                     await self._turn.status("streaming", words)
 
-    async def _take_message(self, message: dict[str, Any]) -> None:
-        was_streamed = message.get("id") in self._streamed
+    def _owner_of(self, tool_id: str) -> tuple[bool, str | None]:
+        if self._turn.has_step(tool_id):
+            if tool_id in self._provisional:
+                return False, None
+            return True, self._turn.parent_of(tool_id)
+        if tool_id in self._parent_owned:
+            return True, None
+        if tool_id in self._child_parents:
+            return True, self._child_parents[tool_id]
+        return False, None
+
+    async def _claim_owner(
+        self,
+        tool_id: str,
+        parent_id: str | None,
+        *,
+        helper_name: str | None = None,
+    ) -> bool:
+        known, owner = self._owner_of(tool_id)
+        if known and owner != parent_id:
+            return False
+        was_provisional = tool_id in self._provisional
+        self._provisional.discard(tool_id)
+        if parent_id is None:
+            self._parent_owned.add(tool_id)
+        elif parent_id != tool_id:
+            self._child_parents.setdefault(tool_id, parent_id)
+        if was_provisional:
+            helper = helper_name or (self._helper_names.get(parent_id) if parent_id else None)
+            await self._turn.attach_parent(tool_id, parent_id, helper)
+            parent_helper = self._helper_names.get(parent_id) if parent_id else None
+            for sub_id in self._provisional_children.pop(tool_id, ()):
+                await self._turn.attach_parent(sub_id, parent_id, parent_helper)
+        return True
+
+    async def _take_message(
+        self, message: dict[str, Any], parent_id: str | None = None
+    ) -> None:
+        was_streamed = parent_id is None and message.get("id") in self._streamed
         for block in message.get("content") or []:
+            if not isinstance(block, dict):
+                continue
             kind = block.get("type")
-            if kind == "text" and not was_streamed:
+            if kind == "text" and parent_id is None and not was_streamed:
                 await self._turn.new_paragraph()
                 await self._turn.say(block.get("text") or "")
-            elif kind == "thinking" and not was_streamed:
+            elif kind == "thinking" and parent_id is None and not was_streamed:
                 await self._turn.think(block.get("thinking") or "")
             elif kind == "tool_use":
-                await self._note_step(block["id"], block["name"], block.get("input") or {})
+                tool_id = str(block["id"])
+                given = block.get("input") or {}
+                helper = (
+                    _helper_name(given)
+                    if block.get("name") in ("Task", "Agent")
+                    else None
+                )
+                if not await self._claim_owner(tool_id, parent_id, helper_name=helper):
+                    continue
+                await self._note_step(
+                    tool_id,
+                    block["name"],
+                    given,
+                    parent_call_id=parent_id,
+                )
 
-    def _has_told(self, message: dict[str, Any]) -> None:
+    def _has_told(
+        self, message: dict[str, Any], parent_id: str | None = None
+    ) -> None:
         content = message.get("content")
         for block in content if isinstance(content, list) else []:
-            if block.get("type") == "tool_use":
-                self._told[str(block.get("id"))].set()
+            if isinstance(block, dict) and block.get("type") == "tool_use":
+                tool_id = str(block.get("id"))
+                known, owner = self._owner_of(tool_id)
+                if known and owner != parent_id:
+                    continue
+                if parent_id is None:
+                    self._parent_owned.add(tool_id)
+                elif parent_id != tool_id:
+                    self._child_parents.setdefault(tool_id, parent_id)
+                self._told[tool_id].set()
 
-    async def _take_results(self, message: dict[str, Any]) -> None:
+    async def _take_results(
+        self, message: dict[str, Any], parent_id: str | None = None
+    ) -> None:
         content = (message.get("message") or {}).get("content")
         detail = message.get("tool_use_result")
         for block in content if isinstance(content, list) else []:
-            if block.get("type") != "tool_result":
+            if not isinstance(block, dict) or block.get("type") != "tool_result":
+                continue
+            tool_use_id = str(block["tool_use_id"])
+            if tool_use_id in self._provisional:
+                if not await self._claim_owner(tool_use_id, parent_id):
+                    continue
+            elif not self._turn.has_step(tool_use_id) or self._turn.parent_of(tool_use_id) != parent_id:
                 continue
             output = _as_text(block.get("content"))
             if isinstance(detail, dict) and "stdout" in detail:
                 parts = [detail.get("stdout") or "", detail.get("stderr") or ""]
                 output = "\n".join(p for p in parts if p) or output
             await self._turn.end_step(
-                block["tool_use_id"], output=output, worked=not block.get("is_error")
+                tool_use_id, output=output, worked=not block.get("is_error")
             )
-            await self._turn.status("thinking", "Thinking")
+            for draft_key in [k for k in self._drafts if k[0] == tool_use_id]:
+                del self._drafts[draft_key]
+            if parent_id is None:
+                await self._turn.status("thinking", "Thinking")
 
     def _ending(self, message: dict[str, Any]) -> Ending:
         self.ref = message.get("session_id") or self.ref
@@ -303,33 +392,62 @@ class ClaudeCode:
 
     # What it does
 
-    async def _note_step(self, id: str, name: str, given: dict[str, Any]) -> None:
-        if name == "TodoWrite":
-            await self._turn.plan(
-                [
-                    PlanStep(
-                        title=str(item.get("content") or ""),
-                        status=_PLAN_STATUS.get(item.get("status"), "pending"),  # type: ignore[arg-type]
-                    )
-                    for item in given.get("todos") or []
-                    if isinstance(item, dict) and item.get("content")
-                ]
-            )
-        elif name == "TaskCreate":
-            self._todo[str(len(self._todo) + 1)] = PlanStep(title=str(given.get("subject") or ""))
-            await self._turn.plan(list(self._todo.values()))
-        elif name == "TaskUpdate":
-            number = str(given.get("taskId") or "")
-            if (step := self._todo.get(number)) and given.get("status"):
-                if given["status"] == "deleted":
-                    del self._todo[number]
-                else:
-                    step.status = _PLAN_STATUS.get(given["status"], "pending")  # type: ignore[assignment]
+    async def _note_step(
+        self,
+        id: str,
+        name: str,
+        given: dict[str, Any],
+        *,
+        parent_call_id: str | None = None,
+    ) -> None:
+        if parent_call_id is None:
+            if name == "TodoWrite":
+                await self._turn.plan(
+                    [
+                        PlanStep(
+                            title=str(item.get("content") or ""),
+                            status=_PLAN_STATUS.get(item.get("status"), "pending"),  # type: ignore[arg-type]
+                        )
+                        for item in given.get("todos") or []
+                        if isinstance(item, dict) and item.get("content")
+                    ]
+                )
+                return
+            if name == "TaskCreate":
+                self._todo[str(len(self._todo) + 1)] = PlanStep(
+                    title=str(given.get("subject") or "")
+                )
                 await self._turn.plan(list(self._todo.values()))
-        elif name not in _HIDDEN:
-            step_name, arguments = self._in_our_words(name, given)
-            diff = None if self._turn.has_change(id) else await self._preview(name, given)
-            await self._turn.step(id, step_name, arguments, diff=diff)
+                return
+            if name == "TaskUpdate":
+                number = str(given.get("taskId") or "")
+                if (step := self._todo.get(number)) and given.get("status"):
+                    if given["status"] == "deleted":
+                        del self._todo[number]
+                    else:
+                        step.status = _PLAN_STATUS.get(given["status"], "pending")  # type: ignore[assignment]
+                    await self._turn.plan(list(self._todo.values()))
+                return
+        if name in _HIDDEN:
+            return
+        if self._turn.has_step(id) and self._turn.parent_of(id) != parent_call_id:
+            return
+        step_name, arguments = self._in_our_words(name, given)
+        if step_name == "helper":
+            helper = _helper_name(given)
+            if helper:
+                self._helper_names[id] = helper
+        else:
+            helper = self._helper_names.get(parent_call_id) if parent_call_id else None
+        diff = None if self._turn.has_change(id) else await self._preview(name, given)
+        await self._turn.step(
+            id,
+            step_name,
+            arguments,
+            diff=diff,
+            parent_call_id=parent_call_id,
+            helper_name=helper,
+        )
 
     def _in_our_words(self, name: str, given: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         def path(key: str = "file_path") -> str:
@@ -394,33 +512,64 @@ class ClaudeCode:
         # Else a step could stand above the words that announce it, when this Mac is busy.
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(self._told[id].wait(), _PATIENCE)
+        told = self._told[id].is_set()
+        if not told and id not in self._parent_owned and id not in self._child_parents:
+            self._provisional.add(id)
+        parent_id = self._child_parents.get(id)
+        helper = self._helper_names.get(parent_id) if parent_id else None
         allowed = {"behavior": "allow", "updatedInput": given}
         if name == f"mcp__{SERVER_NAME}__{KEY_TOOL_NAME}":
             return allowed
         if name == "AskUserQuestion":
             answers: dict[str, str] = {}
             for asked in given.get("questions") or []:
+                current_parent = self._child_parents.get(id)
+                current_helper = self._helper_names.get(current_parent) if current_parent else None
                 options = [o for o in asked.get("options") or [] if isinstance(o, dict)]
                 lines = [f"{o['label']}: {o['description']}" for o in options if o.get("description")]
                 words = "\n".join([str(asked.get("question") or ""), *(["", *lines] if lines else [])])
+                on_step = (
+                    (lambda step_id, qid=id: self._provisional_children[qid].add(step_id))
+                    if id in self._provisional
+                    else None
+                )
                 answers[asked.get("question") or ""] = await self._turn.answer_to(
-                    id, words, [str(o.get("label") or "") for o in options]
+                    id,
+                    words,
+                    [str(o.get("label") or "") for o in options],
+                    parent_call_id=current_parent,
+                    helper_name=current_helper,
+                    on_step=on_step,
                 )
             return {"behavior": "allow", "updatedInput": {**given, "answers": answers}}
         if name == "ExitPlanMode":
-            if plan := str(given.get("plan") or "").strip():
+            if told and parent_id is None and (plan := str(given.get("plan") or "").strip()):
                 await self._turn.new_paragraph()
                 await self._turn.say(plan)
             return no("The person reads the plan now and will say how to go on. Stop here.")
         if name in _HIDDEN:
             return allowed
-        await self._note_step(id, name, given)
+        if (
+            self._turn.has_step(id)
+            and self._turn.parent_of(id) != parent_id
+            and id not in self._provisional
+        ):
+            return no("The person said no to this step. Ask what they want instead, or go on without it.")
+        await self._note_step(id, name, given, parent_call_id=parent_id)
         command = str(given.get("command") or "") if name == "Bash" else None
         if await self._turn.may(id, command=command, why=str(given.get("description") or "")):
             return allowed
         if self._turn.session.agent_mode in ("ask", "plan"):
             return no(_LOOK_ONLY)
         return no("The person said no to this step. Ask what they want instead, or go on without it.")
+
+
+def _helper_name(given: dict[str, Any]) -> str | None:
+    for key in ("name", "subagent_type", "description"):
+        value = given.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
 
 
 def _as_text(content: Any) -> str:

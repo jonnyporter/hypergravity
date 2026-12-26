@@ -146,6 +146,8 @@ class ToolCallItem(BaseModel):
     output: str | None = None
     approval_id: str | None = None
     question_id: str | None = None
+    parent_call_id: str | None = None
+    helper_name: str | None = None
 
 
 class Asked(BaseModel):
