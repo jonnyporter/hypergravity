@@ -3533,6 +3533,138 @@ enum Copy {
         static let updateMac = "Update Hypergravity on your Mac to manage web, tool servers, and skills."
         // words: draft
         static func serverFailed(_ name: String) -> String { "\(name) couldn’t start. Other servers still work." }
+
+        // words: draft
+        /// Where: Mac Tools forms, detail rows, and inline notes.
+        static let serverName = "Name"
+        // words: draft
+        static let serverNamePlaceholder = "Linear"
+        // words: draft
+        static let transport = "Connection"
+        // words: draft
+        static let transportHTTP = "Remote address"
+        // words: draft
+        static let transportStdio = "Local command"
+        // words: draft
+        static let serverURL = "Address"
+        // words: draft
+        static let serverURLPlaceholder = "https://mcp.example.com/mcp"
+        // words: draft
+        static let serverCommand = "Command"
+        // words: draft
+        static let serverCommandPlaceholder = "npx"
+        // words: draft
+        static let serverArgs = "Arguments"
+        // words: draft
+        static let serverArgsPlaceholder = "-y server-package"
+        // words: draft
+        static let serverEnvKeys = "Environment variables"
+        // words: draft
+        static let serverEnvKeysPlaceholder = "One name per line"
+        // words: draft
+        static let serverAuth = "Sign-in"
+        // words: draft
+        static let authNone = "None"
+        // words: draft
+        static let authOAuth = "OAuth"
+        // words: draft
+        static let authHeader = "Header key"
+        // words: draft
+        static let authEnv = "Env key"
+        // words: draft
+        static let serverHeaderName = "Header name"
+        // words: draft
+        static let serverHeaderPlaceholder = "Authorization"
+        // words: draft
+        static let serverScope = "Scope"
+        // words: draft
+        static let scopeGlobal = "Global"
+        // words: draft
+        static let scopeProject = "Project"
+        // words: draft
+        static let serverProject = "Project folder"
+        // words: draft
+        static let serverProjectPlaceholder = "/path/to/project"
+        // words: draft
+        static let chooseFolder = "Choose"
+        // words: draft
+        static let serverTimeout = "Timeout (seconds)"
+        // words: draft
+        static let customURL = "Search endpoint"
+        // words: draft
+        static let customURLPlaceholder = "https://search.example.com/query"
+        // words: draft
+        static let allowedDomainsPlaceholder = "docs.rs, github.com"
+        // words: draft
+        static let blockedDomainsPlaceholder = "One domain per line"
+        // words: draft
+        static let webKeyLabel = "API key"
+        // words: draft
+        static let webKeyPlaceholder = "Paste key"
+        // words: draft
+        static let clearKey = "Clear key"
+        // words: draft
+        static let secretHeading = "Authentication"
+        // words: draft
+        static let secretSaved = "Saved"
+        // words: draft
+        static let secretNotSet = "Not set"
+        // words: draft
+        static let secretValuePlaceholder = "Paste value"
+        // words: draft
+        static let envKeyName = "Variable name"
+        // words: draft
+        static let envKeyPlaceholder = "API_TOKEN"
+        // words: draft
+        static let processHeading = "Running process"
+        // words: draft
+        static let toolsListHeading = "Tools"
+        // words: draft
+        static let noToolsYet = "No tools reported yet."
+        // words: draft
+        static let scriptsHeading = "Scripts"
+        // words: draft
+        static let allowedToolsHeading = "Allowed tools"
+        // words: draft
+        static let previewHeading = "SKILL.md"
+        // words: draft
+        static let detailsHeading = "Details"
+        // words: draft
+        static let cuesHeading = "Capabilities"
+        // words: draft
+        static let skillFoldersHeading = "Skill folders"
+        // words: draft
+        static let forgetFolderTitle = "Forget this folder?"
+        // words: draft
+        static let forgetFolderNote = "Hypergravity stops looking here. Files on disk stay untouched."
+        // words: draft
+        static let done = "Done"
+        // words: draft
+        static let clear = "Clear"
+        // words: draft
+        static let missingServer = "This server is no longer available."
+        // words: draft
+        static let missingSkill = "This skill is no longer available."
+        // words: draft
+        static let invalidURL = "Enter an https address, or a loopback http address on this Mac."
+        // words: draft
+        static let nameRequired = "Enter a name."
+        // words: draft
+        static let commandRequired = "Enter a command."
+        // words: draft
+        static let projectRequired = "Choose a project folder."
+        // words: draft
+        static let invalidTimeout = "Enter a timeout from 5 to 120 seconds."
+        // words: draft
+        static let envKeyRequired = "Enter a variable name."
+        // words: draft
+        static let headerNameRequired = "Enter a header name."
+        // words: draft
+        static let requestTimedOut = "Request timed out. Try again."
+        // words: draft
+        static let webSaving = "Web settings are still saving. Try again in a moment."
+        // words: draft
+        static let tooManyToolsCapped = "This server lists more than 64 tools. Only the first 64 are loaded here."
     }
 
     // MARK: - Limits, hand-over, guards, races, and split work

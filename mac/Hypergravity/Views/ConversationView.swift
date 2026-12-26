@@ -16,6 +16,9 @@ struct ConversationView: View {
     @State private var earlier = TranscriptWindow()
     @State private var completedRefreshTargetKey: String?
     @State private var expandedActivityIDs: Set<String> = []
+    @State private var isConfirmingResetCare = false
+    @State private var isResettingCare = false
+    @State private var resetCareProblem: String?
 
     static let column: CGFloat = 720
     static let defaultVisibleStepCount = 7
@@ -27,6 +30,17 @@ struct ConversationView: View {
         let look = WorkSteps.Look(now.work, isHere: isInFront && scenePhase == .active)
         VStack(spacing: 0) {
             header(now)
+            if let work = now.work, let notice = ToolsText.outsideReadNotice(for: work) {
+                TaintBanner(
+                    notice: notice,
+                    externalNote: session.worker.isLocal ? nil : ToolsText.outsideReadExternalNote,
+                    problem: resetCareProblem,
+                    isInReach: now.isInReach,
+                    isBusy: isResettingCare,
+                    onReset: { isConfirmingResetCare = true },
+                    onDismissProblem: { resetCareProblem = nil }
+                )
+            }
             AgreedStrip(
                 agreedWork: conversation.agreed,
                 checks: conversation.checks,
@@ -80,6 +94,48 @@ struct ConversationView: View {
             }
         }
         .onChange(of: isWorking) { _, new in if !new { Task { await conversation.loadChanges() } } }
+        .onChange(of: session.id) { _, _ in
+            isConfirmingResetCare = false
+            resetCareProblem = nil
+        }
+        .onChange(of: now.work?.outsideRead.isEmpty ?? true) { _, isEmpty in
+            if isEmpty {
+                isConfirmingResetCare = false
+                resetCareProblem = nil
+            }
+        }
+        .sheet(isPresented: $isConfirmingResetCare) {
+            ResetCareSheet(isBusy: isResettingCare) {
+                Task { await resetCare() }
+            }
+        }
+    }
+
+    private func resetCare() async {
+        guard !isResettingCare else { return }
+        guard let client = app.client else {
+            isConfirmingResetCare = false
+            resetCareProblem = Copy.Tools.updateMac
+            return
+        }
+        isResettingCare = true
+        defer { isResettingCare = false }
+        switch await ResetCareRunner.run(sessionID: session.id, helper: client) {
+        case let .cleared(updated):
+            resetCareProblem = nil
+            isConfirmingResetCare = false
+            if let updated {
+                socket.take(updated)
+            } else {
+                await socket.refreshHistoryNow()
+            }
+        case let .unsupported(message):
+            isConfirmingResetCare = false
+            resetCareProblem = message
+        case let .failed(message):
+            isConfirmingResetCare = false
+            if !message.isEmpty { resetCareProblem = message }
+        }
     }
 
     private func finishedChanges(_ messages: [ChatMessage]) -> Int {
@@ -324,7 +380,16 @@ struct ConversationView: View {
                     }
                     // The buttons for both stand in the row above the message box.
                     if let approval = now.approval, window.openApproval != approval.id {
-                        ApprovalBox(approval: approval, folder: session.workspacePath, isInSight: inSight(approval.id)) { window.look(at: approval) }
+                        VStack(alignment: .leading, spacing: 6) {
+                            if let work = now.work, let firstSource = work.outsideRead.first {
+                                ApprovalTaintLine(
+                                    line: ApprovalTaintText.line(source: firstSource, action: ApprovalText(approval).line),
+                                    isDisabled: !now.isInReach || isResettingCare,
+                                    onReset: { isConfirmingResetCare = true }
+                                )
+                            }
+                            ApprovalBox(approval: approval, folder: session.workspacePath, isInSight: inSight(approval.id)) { window.look(at: approval) }
+                        }
                     }
                     if let question = now.question {
                         QuestionForm(question: question, draft: conversation.answer, focusRequest: window.answerRequest)
@@ -609,6 +674,122 @@ struct ConversationView: View {
 
     private func value<Value>(_ path: KeyPath<SessionSummary, Value>, _ request: @escaping (Value) -> SessionChanges) -> Binding<Value> {
         Binding(get: { session[keyPath: path] }, set: { change(request($0)) })
+    }
+}
+
+/// Quiet banner shown while `work.outsideRead` is non-empty, with a confirmed Reset care action.
+private struct TaintBanner: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    let notice: String
+    let externalNote: String?
+    let problem: String?
+    let isInReach: Bool
+    let isBusy: Bool
+    let onReset: () -> Void
+    let onDismissProblem: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            let layout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+            layout {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(notice)
+                        .type(Sized.note)
+                        .foregroundStyle(HG.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let externalNote {
+                        Text(externalNote)
+                            .type(.macNote)
+                            .foregroundStyle(HG.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                Button(Copy.Tools.resetCare, action: onReset)
+                    .buttonStyle(.macQuiet(HG.accentText, .macRow))
+                    .disabled(!isInReach || isBusy)
+                    .fixedSize()
+            }
+            if let problem, !problem.isEmpty {
+                ProblemLine(text: problem, onClose: onDismissProblem)
+            }
+        }
+        .padding(.vertical, 8)
+        .frame(maxWidth: ConversationView.column)
+        .padding(.horizontal, 24)
+        .frame(maxWidth: .infinity)
+        .overlay(alignment: .bottom) { Rule() }
+    }
+}
+
+/// Short warning above an approval box when external text tainted the session.
+private struct ApprovalTaintLine: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    let line: String
+    let isDisabled: Bool
+    let onReset: () -> Void
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+        layout {
+            Text.marked(line, code: Sized.mono, HG.muted)
+                .type(.macNote)
+                .foregroundStyle(HG.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(Copy.Tools.resetCare, action: onReset)
+                .buttonStyle(.macQuiet(HG.muted, .macNote, height: 28))
+                .disabled(isDisabled)
+                .fixedSize()
+        }
+        .padding(.horizontal, 4)
+    }
+}
+
+private struct ResetCareSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    let isBusy: Bool
+    let onConfirm: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(Copy.Tools.resetCareTitle)
+                .type(.macTitle)
+                .foregroundStyle(HG.ink)
+                .accessibilityAddTraits(.isHeader)
+            Text(Copy.Tools.resetCareNote)
+                .type(.macBody)
+                .foregroundStyle(HG.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 8)
+            HStack(spacing: 10) {
+                Spacer()
+                Button(Copy.Tools.cancel) { dismiss() }
+                    .buttonStyle(.macPill(isFilled: false))
+                    .keyboardShortcut(.cancelAction)
+                Button(Copy.Tools.resetCare) {
+                    onConfirm()
+                    dismiss()
+                }
+                .buttonStyle(.macPill(isFilled: true))
+                .keyboardShortcut(.defaultAction)
+                .disabled(isBusy)
+            }
+            .padding(.top, 22)
+        }
+        .padding(26)
+        .frame(width: 420, alignment: .leading)
+        .background(HG.raised)
+        .preferredColorScheme(.dark)
+        .tint(HG.accent)
     }
 }
 

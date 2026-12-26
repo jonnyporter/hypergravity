@@ -25,6 +25,9 @@ final class WindowModel {
         case overview
         case model(String)
         case getModel
+        case tools
+        case toolServer(String)
+        case skill(String)
     }
 
     enum Side: String, CaseIterable, Sendable {

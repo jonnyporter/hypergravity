@@ -2160,6 +2160,640 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(model.phase, .idle)
     }
 
+    // MARK: - Tools and taint banner
+
+    func testWindowModelMacPageSupportsToolsPages() {
+        let window = WindowModel()
+        window.isSearching = true
+        window.projectSide = .piece("p1")
+
+        window.showMac(.tools)
+        XCTAssertEqual(window.place, .mac)
+        XCTAssertEqual(window.macPage, .tools)
+        XCTAssertFalse(window.isSearching)
+        XCTAssertNil(window.projectSide)
+
+        window.showMac(.toolServer("srv_linear"))
+        XCTAssertEqual(window.macPage, .toolServer("srv_linear"))
+
+        window.showMac(.skill("sk_swift"))
+        XCTAssertEqual(window.macPage, .skill("sk_swift"))
+    }
+
+    func testMacToolsStoreGuardsMissingRoutesAndRecoversOnReconnect() async {
+        let helper = FakeToolsHelper()
+        await helper.setFetchError(APIError.serverError(statusCode: 404, message: "Not Found"))
+        let store = MacToolsStore(helper: helper, isReachable: true)
+
+        await store.loadSnapshot()
+        XCTAssertFalse(store.isSupported)
+        XCTAssertFalse(store.showsOverviewRow)
+        XCTAssertTrue(store.hasLoaded)
+        XCTAssertNil(store.snapshot)
+        XCTAssertNil(store.problem)
+
+        await helper.setResetCareError(APIError.serverError(statusCode: 404, message: "Not Found"))
+        let resetMissing = await ResetCareRunner.run(sessionID: "s1", helper: helper)
+        XCTAssertEqual(resetMissing, .unsupported(Copy.Tools.updateMac))
+
+        let resetWork = Work(state: .ready, why: "checked", line: "All good")
+        await helper.setResetCareError(nil)
+        await helper.setResetCareWork(resetWork)
+        let resetOK = await ResetCareRunner.run(sessionID: "s1", helper: helper)
+        XCTAssertEqual(resetOK, .cleared(resetWork))
+
+        await helper.setResetCareError(APIError.serverError(statusCode: 500, message: "Helper busy"))
+        let resetFailed = await ResetCareRunner.run(sessionID: "s1", helper: helper)
+        XCTAssertEqual(resetFailed, .failed("Helper busy"))
+
+        // Reconnect clears the unsupported flag so an upgraded helper loads normally.
+        let snapshot = ToolsSnapshot(
+            web: ToolsWeb(enabled: false, provider: .duckDuckGo),
+            servers: [ToolServer(id: "srv_1", name: "Linear", state: .ready, toolCount: 2)],
+            skills: [ToolSkill(id: "sk_1", name: "swift-checks", source: .project)]
+        )
+        await helper.setFetchError(nil)
+        await helper.setSnapshot(snapshot)
+        store.attach(helper: helper, isConnected: true, connectionGeneration: 2)
+        await store.loadSnapshot()
+        XCTAssertTrue(store.isSupported)
+        XCTAssertTrue(store.showsOverviewRow)
+        XCTAssertEqual(store.snapshot?.summaryLine, "Web off, 1 server, 1 skill")
+    }
+
+    func testMacToolsStoreMutationsRollbackAndRedactSecrets() async {
+        let helper = FakeToolsHelper()
+        let tool = ToolServer.Tool(name: "list_issues", description: "Lists issues", mode: .ask)
+        let server = ToolServer(
+            id: "srv_lin",
+            name: "Linear",
+            transport: .http,
+            enabled: true,
+            state: .failed,
+            lastError: "Start failed",
+            url: "https://mcp.linear.app/mcp",
+            headerName: "Authorization",
+            authKind: .header,
+            hasSecret: false,
+            tools: [tool]
+        )
+        let skill = ToolSkill(id: "sk_1", name: "swift-checks", source: .project, enabled: true, isHidden: false)
+        await helper.setSnapshot(ToolsSnapshot(
+            web: ToolsWeb(enabled: false, provider: .duckDuckGo),
+            servers: [server],
+            skills: [skill]
+        ))
+        let store = MacToolsStore(helper: helper, isReachable: true)
+        await store.loadSnapshot()
+
+        // Web toggle failure reverts optimistic value.
+        await helper.setWebError(APIError.serverError(statusCode: 500, message: "Save failed"))
+        await store.toggleWeb(true)
+        XCTAssertEqual(store.snapshot?.web.enabled, false)
+        XCTAssertEqual(store.problem, "Save failed")
+
+        // Web toggle timeout reverts cleanly within the timeout budget.
+        await helper.setWebError(nil)
+        await helper.setWebDelay(.milliseconds(200))
+        await store.toggleWeb(true, timeout: .milliseconds(30))
+        XCTAssertEqual(store.snapshot?.web.enabled, false)
+        XCTAssertEqual(store.problem, Copy.Tools.requestTimedOut)
+        await helper.setWebDelay(.zero)
+
+        // Secret errors redact echoed values.
+        await helper.setSecretError(APIError.serverError(statusCode: 400, message: "Bad value sk-secret-123"))
+        let secretProblem = await store.saveServerHeaderSecret(id: "srv_lin", header: "Authorization", value: "sk-secret-123")
+        XCTAssertEqual(secretProblem, "Bad value [redacted]")
+        XCTAssertFalse(store.serverProblems["srv_lin"]?.contains("sk-secret-123") ?? false)
+
+        await helper.setSecretError(nil)
+        let savedProblem = await store.saveServerHeaderSecret(id: "srv_lin", header: "Authorization", value: "sk-secret-456")
+        XCTAssertNil(savedProblem)
+        XCTAssertEqual(store.server(id: "srv_lin")?.hasSecret, true)
+
+        await helper.setSecretError(APIError.serverError(statusCode: 400, message: "Bad web key web-secret-999"))
+        let webSecretProblem = await store.saveWebSecret("web-secret-999")
+        XCTAssertEqual(webSecretProblem, "Bad web key [redacted]")
+        await helper.setSecretError(nil)
+        let webSaved = await store.saveWebSecret("web-secret-111")
+        XCTAssertNil(webSaved)
+        XCTAssertEqual(store.snapshot?.web.hasSecret, true)
+        let webCleared = await store.clearWebSecret()
+        XCTAssertNil(webCleared)
+        XCTAssertEqual(store.snapshot?.web.hasSecret, false)
+
+        // Stop, retry, and skill folder actions update snapshot state.
+        await store.stopServer(id: "srv_lin")
+        XCTAssertEqual(store.server(id: "srv_lin")?.state, .stopped)
+        XCTAssertEqual(store.server(id: "srv_lin")?.enabled, false)
+        await store.retryServer(id: "srv_lin")
+        XCTAssertEqual(store.server(id: "srv_lin")?.state, .ready)
+        await store.addSkillFolder(path: "/Users/me/custom-skills")
+        XCTAssertEqual(store.snapshot?.skillFolders.map(\.path), ["/Users/me/custom-skills"])
+        let removedFolder = await store.removeSkillFolder(path: "/Users/me/custom-skills")
+        XCTAssertTrue(removedFolder)
+        XCTAssertEqual(store.snapshot?.skillFolders.isEmpty, true)
+
+        // Tool trust update reverts when helper rejects it.
+        await store.loadServerDetail(id: "srv_lin")
+        await helper.setUpdateServerError(APIError.serverError(statusCode: 409, message: "Schema changed"))
+        await store.setToolTrust(serverID: "srv_lin", toolName: "list_issues", mode: .allow)
+        XCTAssertEqual(store.server(id: "srv_lin")?.tools.first?.mode, .ask)
+        XCTAssertEqual(store.serverProblems["srv_lin"], "Schema changed")
+
+        // Failed removal leaves the server row intact.
+        await helper.setDeleteError(APIError.serverError(statusCode: 500, message: "Still running"))
+        let removed = await store.removeServer(id: "srv_lin")
+        XCTAssertFalse(removed)
+        XCTAssertNotNil(store.server(id: "srv_lin"))
+
+        // Skill toggle failure reverts cleanly.
+        await helper.setUpdateSkillError(APIError.serverError(statusCode: 500, message: "Disk busy"))
+        await store.updateSkill(id: "sk_1", ToolSkillUpdate(enabled: false))
+        XCTAssertEqual(store.skill(id: "sk_1")?.enabled, true)
+        XCTAssertEqual(store.skillProblems["sk_1"], "Disk busy")
+
+        // Network failure after load keeps cached rows dimmed and read-only.
+        await helper.setFetchError(APIError.networkError("Offline"))
+        await store.loadSnapshot()
+        let overview = store.overview()
+        XCTAssertTrue(overview.cachedRowsDimmed)
+        XCTAssertTrue(overview.isReadOnly)
+        XCTAssertEqual(overview.primaryAction, .tryAgain)
+
+        // Specific server 404 marks only that server missing, not the whole Tools feature.
+        await helper.setFetchError(nil)
+        store.attach(helper: helper, isConnected: true, connectionGeneration: 2)
+        await store.loadSnapshot()
+        await helper.setServerDetailError(APIError.serverError(statusCode: 404, message: "Unknown server"))
+        await store.loadServerDetail(id: "srv_gone")
+        XCTAssertTrue(store.isSupported)
+        XCTAssertTrue(store.serverMissing.contains("srv_gone"))
+    }
+
+    func testToolsFormsSignInURLAndSelectionHelpers() {
+        var httpForm = ToolServerFormState()
+        httpForm.name = "Docs"
+        httpForm.transport = .http
+        httpForm.url = "http://example.com/mcp"
+        XCTAssertEqual(httpForm.validate(), Copy.Tools.invalidURL)
+
+        httpForm.url = "http://127.0.0.1:8080/mcp"
+        XCTAssertNil(httpForm.validate())
+        XCTAssertEqual(httpForm.makeCreate()?.transport, .http)
+
+        var stdioForm = ToolServerFormState()
+        stdioForm.name = "Postgres"
+        stdioForm.transport = .stdio
+        stdioForm.command = "npx"
+        stdioForm.argsText = #"-y "@org/pg mcp" 'read only'"#
+        stdioForm.envKeysText = "PGHOST, PGUSER\nPGHOST"
+        stdioForm.scope = .project
+        stdioForm.projectPath = ""
+        XCTAssertEqual(stdioForm.validate(), Copy.Tools.projectRequired)
+        stdioForm.projectPath = "/work/harbor"
+        let created = stdioForm.makeCreate()
+        XCTAssertEqual(created?.args, ["-y", "@org/pg mcp", "read only"])
+        XCTAssertEqual(created?.envKeys, ["PGHOST", "PGUSER"])
+
+        let initialWeb = ToolsWeb(
+            enabled: true,
+            provider: .custom,
+            customURL: "https://search.example.com/v1",
+            hasSecret: true,
+            allowedDomains: ["docs.rs"]
+        )
+        var webForm = ToolsWebFormState(initialWeb)
+        XCTAssertFalse(webForm.showsOriginChangeWarning)
+        webForm.customURL = "https://other.example.com/v1"
+        XCTAssertTrue(webForm.showsOriginChangeWarning)
+        webForm.provider = .duckDuckGo
+        XCTAssertTrue(webForm.showsOriginChangeWarning)
+        XCTAssertTrue(webForm.makeUpdate().clearCustomURL)
+
+        XCTAssertNotNil(MacToolsStore.allowedSignInURL("https://auth.linear.app/authorize"))
+        XCTAssertNotNil(MacToolsStore.allowedSignInURL("http://127.0.0.1:5123/callback"))
+        XCTAssertNil(MacToolsStore.allowedSignInURL("http://example.com/login"))
+        XCTAssertNil(MacToolsStore.allowedSignInURL("file:///etc/passwd"))
+
+        let overview = ToolsOverview.make(
+            snapshot: ToolsSnapshot(
+                servers: [ToolServer(id: "s1", name: "Alpha")],
+                skills: [ToolSkill(id: "k1", name: "beta")]
+            ),
+            device: .mac
+        )
+        let items = ToolsListSelection.items(in: overview)
+        XCTAssertEqual(ToolsListSelection.move(nil, delta: 1, in: items), .server("s1"))
+        XCTAssertEqual(ToolsListSelection.move(.server("s1"), delta: 1, in: items), .skill("k1"))
+        XCTAssertEqual(ToolsListSelection.move(.skill("k1"), delta: -1, in: items), .server("s1"))
+    }
+
+    func testToolServerFormRoundTripsArgsDiffOnlyAndPreservesExtraProjects() {
+        let complexArgs = ["-y", "@org/pg mcp", "read only", "", "a\"b", "c\\d", "e'f", "line1\nline2"]
+        let stdio = ToolServer(
+            id: "srv_pg",
+            name: "Postgres",
+            transport: .stdio,
+            command: "npx",
+            args: complexArgs,
+            envKeys: ["PGHOST"],
+            authKind: .env,
+            scope: .project,
+            projects: ["/work/a", "/work/b"],
+            timeoutSeconds: 30
+        )
+        var stdioForm = ToolServerFormState(server: stdio)
+        XCTAssertEqual(ToolServerFormState.tokenizeArgs(stdioForm.argsText), complexArgs)
+        XCTAssertNil(stdioForm.makeUpdate(against: stdio))
+
+        stdioForm.timeoutText = "60"
+        let timeoutOnly = stdioForm.makeUpdate(against: stdio)
+        XCTAssertEqual(timeoutOnly?.timeoutSeconds, 60)
+        XCTAssertNil(timeoutOnly?.name)
+        XCTAssertNil(timeoutOnly?.command)
+        XCTAssertNil(timeoutOnly?.args)
+        XCTAssertNil(timeoutOnly?.envKeys)
+        XCTAssertNil(timeoutOnly?.authKind)
+        XCTAssertNil(timeoutOnly?.scope)
+        XCTAssertNil(timeoutOnly?.projects)
+
+        stdioForm.projectPath = "/work/c"
+        XCTAssertEqual(stdioForm.makeUpdate(against: stdio)?.projects, ["/work/c", "/work/b"])
+
+        let http = ToolServer(
+            id: "srv_lin",
+            name: "Linear",
+            transport: .http,
+            url: "https://mcp.linear.app/mcp",
+            headerName: "X-API-Key",
+            authKind: .header,
+            scope: .project,
+            projects: ["/work/a", "/work/b"],
+            timeoutSeconds: 30
+        )
+        var httpForm = ToolServerFormState(server: http)
+        httpForm.timeoutText = "45"
+        let httpUpdate = httpForm.makeUpdate(against: http)
+        XCTAssertEqual(httpUpdate?.timeoutSeconds, 45)
+        XCTAssertNil(httpUpdate?.url)
+        XCTAssertNil(httpUpdate?.headerName)
+        XCTAssertEqual(httpUpdate?.clearHeaderName, false)
+        XCTAssertNil(httpUpdate?.authKind)
+        XCTAssertNil(httpUpdate?.projects)
+
+        let skill = ToolSkill(id: "sk_1", name: "checks", scope: .project, projects: ["/work/a", "/work/b"])
+        var skillDraft = SkillScopeDraft(skill: skill)
+        XCTAssertNil(skillDraft.makeUpdate(against: skill))
+        skillDraft.projectPath = "/work/c"
+        XCTAssertEqual(skillDraft.makeUpdate(against: skill)?.projects, ["/work/c", "/work/b"])
+    }
+
+    func testMacToolsStoreSummaryMergePreservesDetailFields() async {
+        let helper = FakeToolsHelper()
+        let fullServer = ToolServer(
+            id: "srv_pg",
+            name: "Postgres",
+            transport: .stdio,
+            state: .ready,
+            line: "Ready, 1 tool",
+            command: "npx",
+            args: ["-y", "pg-mcp"],
+            envKeys: ["PGHOST"],
+            headerName: "X-API-Key",
+            authKind: .env,
+            tools: [ToolServer.Tool(name: "query", mode: .allow)]
+        )
+        let summaryServer = ToolServer(
+            id: "srv_pg",
+            name: "Postgres",
+            transport: .stdio,
+            state: .connecting,
+            line: "Connecting",
+            command: "npx",
+            authKind: .env,
+            toolCount: 1
+        )
+        let fullSkill = ToolSkill(
+            id: "sk_1",
+            name: "swift-checks",
+            source: .project,
+            allowedTools: ["read_file"],
+            scripts: ["run.sh"],
+            body: "# Checks",
+            fileCount: 3,
+            sizeBytes: 1024
+        )
+        let summarySkill = ToolSkill(id: "sk_1", name: "swift-checks", source: .project)
+
+        await helper.setSnapshot(ToolsSnapshot(servers: [summaryServer], skills: [summarySkill]))
+        await helper.setServerDetail(fullServer)
+        await helper.setSkillDetail(fullSkill)
+        let store = MacToolsStore(helper: helper, isReachable: true)
+        await store.loadSnapshot()
+        await store.loadServerDetail(id: "srv_pg")
+        await store.loadSkillDetail(id: "sk_1")
+
+        let baseline = ToolServerFormState(server: store.server(id: "srv_pg")!)
+        await store.loadSnapshot()
+
+        let mergedServer = store.server(id: "srv_pg")!
+        XCTAssertEqual(mergedServer.state, .connecting)
+        XCTAssertEqual(mergedServer.args, ["-y", "pg-mcp"])
+        XCTAssertEqual(mergedServer.envKeys, ["PGHOST"])
+        XCTAssertEqual(mergedServer.headerName, "X-API-Key")
+        XCTAssertEqual(mergedServer.tools.map(\.name), ["query"])
+        XCTAssertEqual(ToolServerFormState(server: mergedServer), baseline)
+
+        let mergedSkill = store.skill(id: "sk_1")!
+        XCTAssertEqual(mergedSkill.body, "# Checks")
+        XCTAssertEqual(mergedSkill.scripts, ["run.sh"])
+        XCTAssertEqual(mergedSkill.allowedTools, ["read_file"])
+        XCTAssertEqual(mergedSkill.fileCount, 3)
+        XCTAssertEqual(mergedSkill.sizeBytes, 1024)
+    }
+
+    func testMacToolsStorePollsMultipleTicksAndUsesWatcherCount() async throws {
+        let helper = FakeToolsHelper()
+        await helper.setSnapshot(ToolsSnapshot(servers: [ToolServer(id: "srv_1", name: "Linear", state: .connecting)]))
+        let store = MacToolsStore(helper: helper, isReachable: true, pollInterval: .milliseconds(15))
+        await store.loadSnapshot()
+
+        // Overlapping transition: incoming view starts watching before outgoing stops.
+        store.startWatching()
+        store.startWatching()
+        store.stopWatching()
+
+        for _ in 0..<40 {
+            if await helper.fetchCalls >= 4 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let ticksWhileConnecting = await helper.fetchCalls
+        XCTAssertGreaterThanOrEqual(ticksWhileConnecting, 4)
+
+        await helper.setSnapshot(ToolsSnapshot(servers: [ToolServer(id: "srv_1", name: "Linear", state: .ready)]))
+        for _ in 0..<20 {
+            if store.server(id: "srv_1")?.state == .ready { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try await Task.sleep(for: .milliseconds(40))
+        let settled = await helper.fetchCalls
+        try await Task.sleep(for: .milliseconds(60))
+        let afterReady = await helper.fetchCalls
+        XCTAssertEqual(afterReady, settled)
+        store.stopWatching()
+    }
+
+    func testMacToolsStoreReconnectDiscardsStaleDetailAndMutation() async {
+        let helperA = FakeToolsHelper()
+        let helperB = FakeToolsHelper()
+        let serverA = ToolServer(id: "srv_1", name: "Old Server", state: .ready, args: ["old"])
+        let serverB = ToolServer(id: "srv_1", name: "New Server", state: .ready, args: ["new"])
+        await helperA.setSnapshot(ToolsSnapshot(servers: [serverA]))
+        await helperA.setServerDetail(serverA)
+        await helperA.setDetailDelay(.milliseconds(120))
+        await helperA.setUpdateDelay(.milliseconds(120))
+        await helperA.setUpdateServerError(APIError.serverError(statusCode: 500, message: "Old error"))
+        await helperB.setSnapshot(ToolsSnapshot(servers: [serverB]))
+        await helperB.setServerDetail(serverB)
+
+        let store = MacToolsStore(helper: helperA, isReachable: true)
+        await store.loadSnapshot()
+
+        let staleDetailTask = Task { await store.loadServerDetail(id: "srv_1") }
+        let staleUpdateTask = Task { await store.updateServer(id: "srv_1", ToolServerUpdate(enabled: false)) }
+        try? await Task.sleep(for: .milliseconds(20))
+
+        store.attach(helper: helperB, isConnected: true, connectionGeneration: 2)
+        XCTAssertTrue(store.isSavingServer.isEmpty)
+        await store.loadSnapshot()
+        await store.loadServerDetail(id: "srv_1")
+
+        _ = await staleDetailTask.value
+        _ = await staleUpdateTask.value
+
+        XCTAssertEqual(store.server(id: "srv_1")?.name, "New Server")
+        XCTAssertEqual(store.server(id: "srv_1")?.args, ["new"])
+        XCTAssertNil(store.serverProblems["srv_1"])
+        XCTAssertTrue(store.serverMissing.isEmpty)
+        XCTAssertTrue(store.isSavingServer.isEmpty)
+    }
+
+    func testApprovalTaintTextBalancesTruncatedBackticks() {
+        let short = ApprovalTaintText.line(source: "https://docs.rs/tokio", action: "Waiting to run `npm test`")
+        XCTAssertEqual(short, "After reading docs.rs: waiting to run `npm test`")
+
+        let long = ApprovalTaintText.line(
+            source: "https://very-long-subdomain.example-company-domain.co.uk/docs/api",
+            action: "Waiting to run `npm test --workspace=core --coverage`"
+        )
+        XCTAssertLessThanOrEqual(long.count, 60)
+        XCTAssertEqual(long.filter { $0 == "`" }.count % 2, 0)
+    }
+
+    func testUpdateWebConfigReportsBusyInsteadOfSilentlyDropping() async {
+        let helper = FakeToolsHelper()
+        await helper.setSnapshot(ToolsSnapshot(web: ToolsWeb(enabled: false, provider: .duckDuckGo)))
+        await helper.setWebDelay(.milliseconds(120))
+        let store = MacToolsStore(helper: helper, isReachable: true)
+        await store.loadSnapshot()
+
+        let toggleTask = Task { await store.toggleWeb(true) }
+        try? await Task.sleep(for: .milliseconds(20))
+
+        let busyError = await store.updateWebConfig(ToolsWebUpdate(provider: .custom, customURL: "https://search.example.com"))
+        XCTAssertEqual(busyError, Copy.Tools.webSaving)
+        await toggleTask.value
+        XCTAssertEqual(store.snapshot?.web.enabled, true)
+        XCTAssertEqual(store.snapshot?.web.provider, .duckDuckGo)
+    }
+
+    func testServerSecretReloadsStateKeepsHeaderNameAndMergesNewEnvKeys() async {
+        let helper = FakeToolsHelper()
+        let http = ToolServer(
+            id: "srv_http",
+            name: "Linear",
+            transport: .http,
+            enabled: true,
+            state: .ready,
+            url: "https://mcp.linear.app/mcp",
+            headerName: "Authorization",
+            authKind: .header,
+            hasSecret: false
+        )
+        let stdio = ToolServer(
+            id: "srv_pg",
+            name: "Postgres",
+            transport: .stdio,
+            enabled: true,
+            state: .ready,
+            command: "npx",
+            envKeys: ["PGHOST"],
+            authKind: .env,
+            timeoutSeconds: 30
+        )
+        await helper.setSnapshot(ToolsSnapshot(servers: [http, stdio]))
+        let store = MacToolsStore(helper: helper, isReachable: true)
+        await store.loadSnapshot()
+        await store.loadServerDetail(id: "srv_http")
+        await store.loadServerDetail(id: "srv_pg")
+
+        // Saving a header secret stops the server and preserves the helper's existing header_name.
+        let headerError = await store.saveServerHeaderSecret(id: "srv_http", header: "X-API-Key", value: "sk-123")
+        XCTAssertNil(headerError)
+        XCTAssertEqual(store.server(id: "srv_http")?.state, .stopped)
+        XCTAssertEqual(store.server(id: "srv_http")?.headerName, "Authorization")
+        XCTAssertEqual(store.server(id: "srv_http")?.hasSecret, true)
+
+        // If the follow-up detail fetch fails, save still succeeds without overwriting headerName locally.
+        await helper.setServerDetailError(APIError.serverError(statusCode: 500, message: "Refresh failed"))
+        let retryHeaderError = await store.saveServerHeaderSecret(id: "srv_http", header: "X-Other", value: "sk-456")
+        XCTAssertNil(retryHeaderError)
+        XCTAssertEqual(store.server(id: "srv_http")?.headerName, "Authorization")
+        await helper.setServerDetailError(nil)
+
+        // Saving an env secret while timeout has pending edits merges the new key so Save keeps it.
+        var synced = ToolServerFormState(server: store.server(id: "srv_pg")!)
+        var form = synced
+        form.timeoutText = "60"
+        let envError = await store.saveServerEnvSecret(id: "srv_pg", key: "PGPASSWORD", value: "pw-789")
+        XCTAssertNil(envError)
+        let refreshedPG = store.server(id: "srv_pg")!
+        XCTAssertEqual(refreshedPG.state, .stopped)
+        XCTAssertEqual(refreshedPG.envKeys, ["PGHOST", "PGPASSWORD"])
+
+        ToolServerFormState.mergingNewEnvKeys(into: &form, synced: &synced, serverKeys: refreshedPG.envKeys)
+        let update = form.makeUpdate(against: refreshedPG)
+        XCTAssertEqual(update?.timeoutSeconds, 60)
+        XCTAssertNil(update?.envKeys)
+
+        // Keys explicitly removed by the user from form are not restored when a new secret is added.
+        form.envKeysText = ""
+        ToolServerFormState.mergingNewEnvKeys(into: &form, synced: &synced, serverKeys: ["PGHOST", "PGPASSWORD", "PGUSER"])
+        XCTAssertEqual(ToolServerFormState.parseEnvKeys(form.envKeysText), ["PGUSER"])
+        XCTAssertEqual(ToolServerFormState.parseEnvKeys(synced.envKeysText), ["PGHOST", "PGPASSWORD", "PGUSER"])
+
+        // Secret name validation runs before clearing the pasted value.
+        XCTAssertEqual(
+            ToolServerSecretValidation.validate(transport: .stdio, name: "  ", value: "pw"),
+            Copy.Tools.envKeyRequired
+        )
+        XCTAssertEqual(
+            ToolServerSecretValidation.validate(transport: .http, name: "", value: "tok"),
+            Copy.Tools.headerNameRequired
+        )
+        XCTAssertNil(ToolServerSecretValidation.validate(transport: .http, name: "Authorization", value: "tok"))
+        XCTAssertNil(ToolServerSecretValidation.validate(transport: .stdio, name: "", value: ""))
+    }
+
+    func testSignInServerDoesNotDoubleOpenBrowserOnMac() async {
+        let helper = FakeToolsHelper()
+        let server = ToolServer(
+            id: "srv_oauth",
+            name: "Linear",
+            transport: .http,
+            state: .signInNeeded,
+            url: "https://mcp.linear.app/mcp",
+            authKind: .oauth,
+            signInOn: ["mac"]
+        )
+        await helper.setSnapshot(ToolsSnapshot(servers: [server]))
+        await helper.setSignInResponse(ToolServerSignInResponse(
+            server: nil,
+            signIn: AgentInfo.SignIn(
+                state: "waiting",
+                on: "mac",
+                link: "https://auth.linear.app/authorize",
+                code: nil,
+                line: "Finish signing in in your browser."
+            )
+        ))
+        let store = MacToolsStore(helper: helper, isReachable: true)
+        var opened: [URL] = []
+        store.openSignInURL = { opened.append($0) }
+        await store.loadSnapshot()
+
+        await store.signInServer(id: "srv_oauth")
+        XCTAssertTrue(opened.isEmpty)
+        XCTAssertEqual(store.server(id: "srv_oauth")?.state, .signingIn)
+        XCTAssertEqual(store.server(id: "srv_oauth")?.signIn?.link, "https://auth.linear.app/authorize")
+
+        let phoneSignIn = AgentInfo.SignIn(state: "waiting", on: "phone", link: "https://auth.linear.app/authorize", code: nil, line: "Open page")
+        XCTAssertEqual(MacToolsStore.shouldAutoOpenSignIn(phoneSignIn)?.absoluteString, "https://auth.linear.app/authorize")
+        let unsafePhoneSignIn = AgentInfo.SignIn(state: "waiting", on: "phone", link: "http://example.com/login", code: nil, line: "Open page")
+        XCTAssertNil(MacToolsStore.shouldAutoOpenSignIn(unsafePhoneSignIn))
+    }
+
+    func testMacToolsStoreReloadsServerDetailAfterConnectAndToolChanges() async {
+        let helper = FakeToolsHelper()
+        let connecting = ToolServer(id: "srv_1", name: "Linear", state: .connecting, toolCount: 0, tools: [])
+        let readySummary = ToolServer(id: "srv_1", name: "Linear", state: .ready, toolCount: 1, tools: [])
+        let readyDetail = ToolServer(
+            id: "srv_1",
+            name: "Linear",
+            state: .ready,
+            toolCount: 1,
+            tools: [ToolServer.Tool(name: "list_issues", mode: .ask)]
+        )
+        await helper.setSnapshot(ToolsSnapshot(servers: [connecting]))
+        let store = MacToolsStore(helper: helper, isReachable: true)
+        await store.loadSnapshot()
+        await store.loadServerDetail(id: "srv_1")
+        XCTAssertTrue(store.server(id: "srv_1")?.tools.isEmpty == true)
+
+        await helper.setSnapshot(ToolsSnapshot(servers: [readySummary]))
+        await helper.setServerDetail(readyDetail)
+        await store.loadSnapshot()
+        XCTAssertEqual(store.server(id: "srv_1")?.state, .ready)
+        XCTAssertEqual(store.server(id: "srv_1")?.tools.map(\.name), ["list_issues"])
+
+        let callsAfterConnect = await helper.detailCalls
+        await store.loadSnapshot()
+        let callsAfterSteadyPoll = await helper.detailCalls
+        XCTAssertEqual(callsAfterSteadyPoll, callsAfterConnect)
+
+        // Schema change count bump triggers a detail reload too.
+        let changedSummary = ToolServer(id: "srv_1", name: "Linear", state: .ready, toolCount: 1, schemaChangedCount: 1, tools: [])
+        XCTAssertTrue(MacToolsStore.needsDetailRefresh(previous: readyDetail, summary: changedSummary))
+        await helper.setSnapshot(ToolsSnapshot(servers: [changedSummary]))
+        await store.loadSnapshot()
+        let callsAfterSchemaChange = await helper.detailCalls
+        XCTAssertEqual(callsAfterSchemaChange, callsAfterConnect + 1)
+    }
+
+    func testStaleDetailLoadsDoNotOverwriteNewerMutations() async {
+        let helper = FakeToolsHelper()
+        let initialServer = ToolServer(
+            id: "srv_1",
+            name: "Linear",
+            enabled: true,
+            state: .ready,
+            tools: [ToolServer.Tool(name: "list_issues", mode: .ask)]
+        )
+        let initialSkill = ToolSkill(id: "sk_1", name: "swift-checks", enabled: true)
+        await helper.setSnapshot(ToolsSnapshot(servers: [initialServer], skills: [initialSkill]))
+        await helper.setServerDetail(initialServer)
+        await helper.setSkillDetail(initialSkill)
+        await helper.setDetailDelay(.milliseconds(120))
+        await helper.setSkillDetailDelay(.milliseconds(120))
+
+        let store = MacToolsStore(helper: helper, isReachable: true)
+        await store.loadSnapshot()
+
+        let slowServerLoad = Task { await store.loadServerDetail(id: "srv_1") }
+        let slowSkillLoad = Task { await store.loadSkillDetail(id: "sk_1") }
+        try? await Task.sleep(for: .milliseconds(20))
+
+        await store.updateServer(id: "srv_1", ToolServerUpdate(enabled: false))
+        await store.updateSkill(id: "sk_1", ToolSkillUpdate(enabled: false))
+
+        _ = await slowServerLoad.value
+        _ = await slowSkillLoad.value
+
+        XCTAssertEqual(store.server(id: "srv_1")?.enabled, false)
+        XCTAssertEqual(store.skill(id: "sk_1")?.enabled, false)
+    }
+
     // MARK: - Multi-repository views
 
     private func changedFile(_ path: String, status: String = "M", diff: String = "@@ -1 +1 @@\n-old\n+new\n") -> ChangedFileItem {
@@ -2972,6 +3606,227 @@ private actor FakeWhyLineHelper: WhyLineHelper {
     func fetchWhyLine(path: String, file: String, line: Int, sessionID: String?) async throws -> WhyLine {
         if let error { throw error }
         return result
+    }
+}
+
+private actor FakeToolsHelper: ToolsHelper {
+    var snapshot = ToolsSnapshot()
+    var serverDetailOverride: ToolServer?
+    var skillDetailOverride: ToolSkill?
+    var fetchCalls = 0
+    var detailCalls = 0
+    var detailDelay: Duration = .zero
+    var skillDetailDelay: Duration = .zero
+    var updateDelay: Duration = .zero
+    var fetchError: Error?
+    var serverDetailError: Error?
+    var webError: Error?
+    var webDelay: Duration = .zero
+    var secretError: Error?
+    var updateServerError: Error?
+    var deleteError: Error?
+    var updateSkillError: Error?
+    var signInResponseOverride: ToolServerSignInResponse?
+    var resetCareError: Error?
+    var resetCareWork: Work?
+
+    func setSnapshot(_ value: ToolsSnapshot) { snapshot = value }
+    func setServerDetail(_ value: ToolServer?) { serverDetailOverride = value }
+    func setSkillDetail(_ value: ToolSkill?) { skillDetailOverride = value }
+    func setDetailDelay(_ delay: Duration) { detailDelay = delay }
+    func setSkillDetailDelay(_ delay: Duration) { skillDetailDelay = delay }
+    func setUpdateDelay(_ delay: Duration) { updateDelay = delay }
+    func setFetchError(_ error: Error?) { fetchError = error }
+    func setServerDetailError(_ error: Error?) { serverDetailError = error }
+    func setWebError(_ error: Error?) { webError = error }
+    func setWebDelay(_ delay: Duration) { webDelay = delay }
+    func setSecretError(_ error: Error?) { secretError = error }
+    func setUpdateServerError(_ error: Error?) { updateServerError = error }
+    func setDeleteError(_ error: Error?) { deleteError = error }
+    func setUpdateSkillError(_ error: Error?) { updateSkillError = error }
+    func setSignInResponse(_ value: ToolServerSignInResponse?) { signInResponseOverride = value }
+    func setResetCareError(_ error: Error?) { resetCareError = error }
+    func setResetCareWork(_ work: Work?) { resetCareWork = work }
+
+    func fetchTools(project: String?) async throws -> ToolsSnapshot {
+        fetchCalls += 1
+        if let fetchError { throw fetchError }
+        return snapshot
+    }
+
+    func updateWeb(_ update: ToolsWebUpdate) async throws -> ToolsWeb {
+        if webDelay > .zero { try await Task.sleep(for: webDelay) }
+        if let webError { throw webError }
+        if let enabled = update.enabled { snapshot.web.enabled = enabled }
+        if let provider = update.provider { snapshot.web.provider = provider }
+        if update.clearCustomURL {
+            snapshot.web.customURL = nil
+        } else if let url = update.customURL {
+            snapshot.web.customURL = url
+        }
+        if let allowed = update.allowedDomains { snapshot.web.allowedDomains = allowed }
+        if let blocked = update.blockedDomains { snapshot.web.blockedDomains = blocked }
+        return snapshot.web
+    }
+
+    func updateWebSecret(_ request: WebSecretRequest) async throws -> WebSecretResponse {
+        if let secretError { throw secretError }
+        snapshot.web.hasSecret = request.clear != true && request.key?.isEmpty == false
+        return WebSecretResponse(hasSecret: snapshot.web.hasSecret)
+    }
+
+    func fetchToolServer(id: String) async throws -> ToolServer {
+        detailCalls += 1
+        if detailDelay > .zero { try await Task.sleep(for: detailDelay) }
+        if let serverDetailError { throw serverDetailError }
+        if let serverDetailOverride, serverDetailOverride.id == id { return serverDetailOverride }
+        guard let match = snapshot.servers.first(where: { $0.id == id }) else {
+            throw APIError.serverError(statusCode: 404, message: "Unknown server")
+        }
+        return match
+    }
+
+    func createToolServer(_ server: ToolServerCreate) async throws -> ToolServer {
+        let created = ToolServer(
+            id: "srv_new",
+            name: server.name,
+            transport: server.transport,
+            url: server.url,
+            command: server.command,
+            args: server.args ?? [],
+            envKeys: server.envKeys ?? [],
+            headerName: server.headerName,
+            authKind: server.authKind ?? .none,
+            scope: server.scope ?? .global,
+            projects: server.projects ?? [],
+            timeoutSeconds: server.timeoutSeconds ?? 30
+        )
+        snapshot.servers.append(created)
+        return created
+    }
+
+    func updateToolServer(id: String, _ update: ToolServerUpdate) async throws -> ToolServer {
+        if updateDelay > .zero { try await Task.sleep(for: updateDelay) }
+        if let updateServerError { throw updateServerError }
+        guard let index = snapshot.servers.firstIndex(where: { $0.id == id }) else {
+            throw APIError.serverError(statusCode: 404, message: "Unknown server")
+        }
+        if let enabled = update.enabled { snapshot.servers[index].enabled = enabled }
+        if let policies = update.toolPolicies {
+            for idx in snapshot.servers[index].tools.indices {
+                if let policy = policies[snapshot.servers[index].tools[idx].name] {
+                    snapshot.servers[index].tools[idx].mode = policy.mode
+                }
+            }
+        }
+        return snapshot.servers[index]
+    }
+
+    func deleteToolServer(id: String) async throws -> DeleteToolServerResponse {
+        if let deleteError { throw deleteError }
+        snapshot.servers.removeAll { $0.id == id }
+        return DeleteToolServerResponse(deleted: true)
+    }
+
+    func stopToolServer(id: String) async throws -> ToolServer {
+        guard let index = snapshot.servers.firstIndex(where: { $0.id == id }) else {
+            throw APIError.serverError(statusCode: 404, message: "Unknown server")
+        }
+        snapshot.servers[index].enabled = false
+        snapshot.servers[index].state = .stopped
+        return snapshot.servers[index]
+    }
+
+    func retryToolServer(id: String) async throws -> ToolServer {
+        guard let index = snapshot.servers.firstIndex(where: { $0.id == id }) else {
+            throw APIError.serverError(statusCode: 404, message: "Unknown server")
+        }
+        snapshot.servers[index].state = .ready
+        snapshot.servers[index].lastError = nil
+        return snapshot.servers[index]
+    }
+
+    func saveToolServerSecret(id: String, _ request: ToolServerSecretRequest) async throws -> ToolServerSecretResponse {
+        if let secretError { throw secretError }
+        guard let index = snapshot.servers.firstIndex(where: { $0.id == id }) else {
+            throw APIError.serverError(statusCode: 404, message: "Unknown server")
+        }
+        if let env = request.env {
+            for key in env.keys.sorted() where !key.isEmpty && !snapshot.servers[index].envKeys.contains(key) {
+                snapshot.servers[index].envKeys.append(key)
+            }
+            if snapshot.servers[index].authKind == .none {
+                snapshot.servers[index].authKind = .env
+            }
+        } else if let header = request.header?.trimmingCharacters(in: .whitespacesAndNewlines), !header.isEmpty {
+            if snapshot.servers[index].headerName == nil {
+                snapshot.servers[index].headerName = header
+            }
+            if snapshot.servers[index].authKind == .none {
+                snapshot.servers[index].authKind = .header
+            }
+        }
+        snapshot.servers[index].hasSecret = true
+        if snapshot.servers[index].state == .ready || snapshot.servers[index].state == .tooManyTools {
+            snapshot.servers[index].state = snapshot.servers[index].enabled ? .stopped : .off
+        }
+        return ToolServerSecretResponse(
+            hasSecret: true,
+            secretNames: request.env.map { $0.keys.sorted() } ?? (request.header.map { [$0] } ?? [])
+        )
+    }
+
+    func signInToolServer(id: String) async throws -> ToolServerSignInResponse {
+        if let signInResponseOverride { return signInResponseOverride }
+        guard let match = snapshot.servers.first(where: { $0.id == id }) else {
+            throw APIError.serverError(statusCode: 404, message: "Unknown server")
+        }
+        return ToolServerSignInResponse(server: match, signIn: nil)
+    }
+
+    func cancelToolServerSignIn(id: String) async throws -> ToolServer {
+        guard let match = snapshot.servers.first(where: { $0.id == id }) else {
+            throw APIError.serverError(statusCode: 404, message: "Unknown server")
+        }
+        return match
+    }
+
+    func fetchToolSkill(id: String) async throws -> ToolSkill {
+        if skillDetailDelay > .zero { try await Task.sleep(for: skillDetailDelay) }
+        if let skillDetailOverride, skillDetailOverride.id == id { return skillDetailOverride }
+        guard let match = snapshot.skills.first(where: { $0.id == id }) else {
+            throw APIError.serverError(statusCode: 404, message: "Unknown skill")
+        }
+        return match
+    }
+
+    func updateToolSkill(id: String, _ update: ToolSkillUpdate) async throws -> ToolSkill {
+        if let updateSkillError { throw updateSkillError }
+        guard let index = snapshot.skills.firstIndex(where: { $0.id == id }) else {
+            throw APIError.serverError(statusCode: 404, message: "Unknown skill")
+        }
+        if let enabled = update.enabled { snapshot.skills[index].enabled = enabled }
+        if let hidden = update.isHidden { snapshot.skills[index].isHidden = hidden }
+        if let scope = update.scope { snapshot.skills[index].scope = scope }
+        if let projects = update.projects { snapshot.skills[index].projects = projects }
+        return snapshot.skills[index]
+    }
+
+    func addSkillFolder(path: String) async throws -> SkillFolderResponse {
+        snapshot.skillFolders.append(SkillFolder(path: path, kind: .added))
+        return SkillFolderResponse(looking: false)
+    }
+
+    func removeSkillFolder(path: String) async throws -> SkillFolderResponse {
+        snapshot.skillFolders.removeAll { $0.path == path }
+        return SkillFolderResponse(looking: false)
+    }
+
+    func revealToolSkill(id: String) async throws {}
+
+    func resetCare(sessionID: String) async throws -> Work? {
+        if let resetCareError { throw resetCareError }
+        return resetCareWork
     }
 }
 

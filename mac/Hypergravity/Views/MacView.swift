@@ -5,17 +5,26 @@ import SwiftUI
 struct MacView: View {
     @Environment(AppModel.self) private var app
     @Environment(WindowModel.self) private var window
+    @State private var tools = MacToolsStore()
 
     var body: some View {
         Group {
             switch window.macPage {
             case .overview:
-                MacOverview()
+                MacOverview(tools: tools)
             case let .model(id):
                 ModelPage(modelID: id)
                     .id(id)
             case .getModel:
                 GetModelView()
+            case .tools:
+                ToolsView(store: tools)
+            case let .toolServer(id):
+                ToolServerDetailView(store: tools, serverID: id)
+                    .id(id)
+            case let .skill(id):
+                SkillDetailView(store: tools, skillID: id)
+                    .id(id)
             }
         }
         .background {
@@ -23,6 +32,18 @@ struct MacView: View {
                 ModelsWorkWatcher(work: work)
             }
         }
+        .task(id: toolsSyncKey) {
+            await tools.syncAndLoad(
+                helper: app.client,
+                isConnected: app.isConnected,
+                connectionGeneration: app.connectionGeneration
+            )
+        }
+    }
+
+    private var toolsSyncKey: String {
+        let running = app.supervisor.running
+        return "\(app.connectionGeneration)|\(app.isConnected)|\(running?.port ?? 0)|\(running?.serverID ?? "")"
     }
 }
 
@@ -49,6 +70,8 @@ private struct MacOverview: View {
     @Environment(AppModel.self) private var app
     @Environment(WindowModel.self) private var window
     @Environment(\.dynamicTypeSize) private var typeSize
+
+    let tools: MacToolsStore
 
     @State private var search = ""
     @State private var showsFoldersSheet = false
@@ -107,6 +130,10 @@ private struct MacOverview: View {
                         ModelNotice().padding(.bottom, 20)
                     }
                     modelsSection
+                    if tools.showsOverviewRow, let snapshot = tools.snapshot {
+                        toolsSection(snapshot)
+                            .padding(.top, 28)
+                    }
                 }
                 .frame(maxWidth: 560)
                 .padding(.horizontal, 24)
@@ -394,6 +421,26 @@ private struct MacOverview: View {
     }
 
     // MARK: - Models
+
+    private func toolsSection(_ snapshot: ToolsSnapshot) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            MacLabel(Copy.Tools.title)
+                .padding(.bottom, 6)
+            Button { window.macPage = .tools } label: {
+                HStack(spacing: 12) {
+                    MacRowText(title: Copy.Tools.title, note: snapshot.summaryLine)
+                    Chevron(direction: .forward, width: 5, lineWidth: 1.5)
+                        .foregroundStyle(HG.dim)
+                }
+                .padding(.vertical, 10)
+                .frame(minHeight: 48)
+                .overlay(alignment: .top) { Rule() }
+                .overlay(alignment: .bottom) { Rule() }
+            }
+            .buttonStyle(.row)
+            .accessibilityElement(children: .combine)
+        }
+    }
 
     private var listNotice: ModelListNotice {
         ModelListNotice.make(
