@@ -15,7 +15,7 @@ from typing import cast
 from .. import __version__
 from .. import words as texts
 from . import commands as c
-from . import decisions, docs, files, mcp, tools, work
+from . import decisions, docs, files, mcp, link, tools, widget, work
 from . import words as hyg_words
 from .mac import HygProblem, Mac
 from .screen import Keyboard, Screen
@@ -52,6 +52,7 @@ Sessions
   hyg pin [SESSION]      pin or unpin, --off
   hyg later [SESSION]    set aside, --until TIME, --off
   hyg archive [SESSION]  archive or restore, --undo
+{link_help}
   hyg watch              follow a running session
   hyg stop               stop the current run
 
@@ -68,6 +69,8 @@ Changes
 {files}
 
 {tools}
+
+{widgets}
 
 This Mac
   hyg status           model, memory, relay, and running sessions
@@ -93,7 +96,7 @@ like a command, run: hyg run "stop the timer when the page closes".
     ).replace(
         "  Commands exit 1", f"{hyg_words.HELP_EXT}\n  Commands exit 1", 1
     ),
-).replace("{load_context}", _LOAD_CONTEXT_HELP).replace("{files}", hyg_words.HELP_WITH_FILES).replace("{tools}", tools.HELP_WITH_TOOLS).replace("{list_extra}", hyg_words.HELP_LIST_EXTRA).replace("{decisions_help}", hyg_words.HELP_DECISIONS)
+).replace("{load_context}", _LOAD_CONTEXT_HELP).replace("{files}", hyg_words.HELP_WITH_FILES).replace("{tools}", tools.HELP_WITH_TOOLS).replace("{widgets}", hyg_words.HELP_WITH_WIDGETS).replace("{list_extra}", hyg_words.HELP_LIST_EXTRA).replace("{decisions_help}", hyg_words.HELP_DECISIONS).replace("{link_help}", hyg_words.HELP_LINK)
 
 
 # These take a message.
@@ -288,6 +291,8 @@ def _parsers() -> dict[str, tuple[argparse.ArgumentParser, Action]]:
     mcp_parser.add_argument("--skill", action="store_true")
     made["mcp"] = (mcp_parser, mcp.run)
     docs.add_parser(add)
+    widget.add_parser(add("widget", widget.widget))
+    link.add_parser(add("link", link.link))
     return made
 
 
@@ -309,6 +314,8 @@ def read(argv: list[str]) -> tuple[str, argparse.Namespace, Action]:
         rest = _join_context(rest)
     elif name == "tools":
         rest = tools.join_arg_values(rest)
+    elif name == "widget":
+        rest = widget.join_arg_values(rest)
     parser, command = parsers[name]
     args = parser.parse_intermixed_args(rest)
     if name == "project":
@@ -345,6 +352,10 @@ def _start(args: argparse.Namespace, command: Action, screen: Screen) -> int:
         if command is work.project and args.open:
             asyncio.run(work.check_before_open())
             return work.open_project(args)
+        if command is widget.widget:
+            widget.check_args(args)
+        elif command is link.link:
+            link.check_args(args)
         return asyncio.run(_do(args, cast(c.Command, command), screen))
     except HygProblem as exc:
         screen.say(screen.bad("hyg: ") + str(exc))

@@ -936,3 +936,48 @@ REVIEW_TOUCH_LABELS = {  # words: draft
 # Status line while `hyg review --run` waits for a named reviewer.
 def review_running(agent: str) -> str:
     return f"Reviewing changes with {agent}"  # words: draft
+
+
+# -------------------------------------------------------------------- glance
+
+# Line under Sessions in `hyg help`. 80 characters at most.
+# words: draft
+HELP_LINK = "  hyg link [SESSION]     print a link, --message, --file, --line, --open"
+
+# The part of `hyg help` about agent widgets. 80 characters in a line at most.
+# words: draft
+HELP_WITH_WIDGETS = """\
+Widgets
+  hyg widget ls          list saved agent widgets
+  hyg widget set SLOT    update a widget (--form metric|progress|list|status)
+  hyg widget rm SLOT     remove a saved agent widget"""
+
+# Connected to an older helper without agent widget routes.
+UPDATE_FOR_WIDGETS = "Update Hypergravity on your Mac to use agent widgets."  # words: draft
+
+# Usage errors for `hyg widget`.
+WIDGET_USAGE = "Use hyg widget ls, hyg widget set SLOT --form ..., or hyg widget rm SLOT."  # words: draft
+WIDGET_SET_USAGE = (  # words: draft
+    "Name a widget slot and form: "
+    "hyg widget set SLOT --form metric|progress|list|status --title TITLE."
+)
+WIDGET_RM_USAGE = "Name one widget slot to remove: hyg widget rm SLOT."  # words: draft
+WIDGET_ITEM_USAGE = "Use --item LABEL=VALUE for list rows."  # words: draft
+
+# Empty state and status labels for `hyg widget ls`.
+WIDGET_NONE = "No agent widgets saved."  # words: draft
+WIDGET_OUT_OF_DATE = "out of date"  # words: draft
+
+
+# Shown after `hyg widget rm SLOT`.
+def widget_removed(slot: str) -> str:
+    return f"Removed widget {slot}."  # words: draft
+
+
+# Validation errors for `hyg link`.
+LINK_FLAG_CONFLICT = "Use either --message or --file, not both."  # words: draft
+LINK_LINE_NEEDS_FILE = "Use --line together with --file."  # words: draft
+LINK_BAD_MESSAGE = "Message ID isn’t valid."  # words: draft
+LINK_BAD_LINE = "Line must be a positive whole number."  # words: draft
+LINK_BAD_FILE_PATH = "File path must stay inside the session’s workspace."  # words: draft
+LINK_BAD_SESSION_ID = "Session ID isn’t valid."  # words: draft
