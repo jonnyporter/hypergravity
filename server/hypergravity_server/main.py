@@ -648,6 +648,7 @@ def create_app(
         )
         # Reconcile stale pending approvals/questions from any prior crashed process (H03).
         await agent.reconcile_startup()
+        await agent.agents.load(database)
         remove_leftovers()
         projects = Projects(database)
         await projects.start()
@@ -831,7 +832,7 @@ def create_app(
     register_overview_routes(app, require_auth)
     register_search_routes(app, require_auth)
     register_git_routes(app, require_auth)
-    register_agent_routes(app, require_auth)
+    register_agent_routes(app, require_auth, require_this_mac)
     register_worker_routes(app, require_auth, require_this_mac)
     register_work_routes(app, require_auth)
     register_file_routes(app, require_auth, socket_is_allowed)

@@ -1684,6 +1684,105 @@ def endpoint_disconnected(name: str) -> Sentence:
 def endpoint_not_stream(name: str) -> Sentence:
     return f"{name} didn’t return an event stream."
 
+# Someone tried to add an account for an agent without isolated sign-in folder support.
+# words: draft
+ACCOUNT_UNSUPPORTED: Sentence = "This agent doesn’t support separate sign-in folders yet."
+
+# Someone submitted an empty or invalid label when adding an account.
+# words: draft
+ACCOUNT_LABEL_REQUIRED: Sentence = "Enter a label for this account."
+
+# Someone tried to add an account that already exists for that maker.
+# words: draft
+ACCOUNT_DUPLICATE_ID: Sentence = "An account with that label already exists."
+
+# Someone referenced an account ID that does not exist.
+# words: draft
+ACCOUNT_NOT_FOUND: Sentence = "Account not found."
+
+# Someone tried to remove an account, custom ACP agent, or endpoint while a session uses it.
+# words: draft
+STOP_BEFORE_REMOVE_AGENT: Sentence = "Stop the running session before removing this agent."
+
+# Someone submitted invalid fields when adding a custom ACP agent.
+# words: draft
+ACP_COMMAND_REQUIRED: Sentence = "Enter a name and full command path for this ACP agent."
+
+# Someone gave a relative command path for a custom ACP agent.
+# words: draft
+ACP_NO_RELATIVE_COMMAND: Sentence = "Use the full path to the ACP program."
+
+# Someone gave a custom ACP path that is missing or not executable.
+# words: draft
+ACP_NOT_EXECUTABLE: Sentence = "That command isn’t an executable file on your Mac."
+
+# Someone gave an ACP argument that is too long or contains a null byte.
+# words: draft
+ACP_INVALID_ARGS: Sentence = "One of the ACP arguments is too long or contains invalid characters."
+
+# Someone tried to add a custom ACP agent with a name that is already saved.
+# words: draft
+ACP_DUPLICATE_ID: Sentence = "A custom ACP agent with that name already exists."
+
+# Custom ACP probe did not confirm ACP version 1.
+# words: draft
+ACP_PROBE_FAILED: Sentence = "Couldn’t verify ACP version 1. Check the command path and try again."
+
+# Someone referenced a custom ACP agent ID that does not exist.
+# words: draft
+ACP_NOT_FOUND: Sentence = "Custom ACP agent not found."
+
+# Someone submitted an empty or invalid endpoint name or model.
+# words: draft
+ENDPOINT_NAME_REQUIRED: Sentence = "Enter a name and default model for this endpoint."
+
+# Someone gave an extra model entry that is too long or contains control characters.
+# words: draft
+ENDPOINT_INVALID_EXTRA_MODELS: Sentence = "One of the extra model names is too long or contains invalid characters."
+
+# Someone submitted an empty API key when adding a custom endpoint.
+# words: draft
+ENDPOINT_KEY_REQUIRED: Sentence = "Enter an API key for this endpoint."
+
+# Someone submitted an empty API key when editing a custom endpoint.
+# words: draft
+ENDPOINT_EMPTY_KEY: Sentence = "Enter an API key, or leave the field unchanged to keep the saved key."
+
+# Someone sent both a new API key and clear_key in the same endpoint update.
+# words: draft
+ENDPOINT_KEY_CONFLICT: Sentence = "Either enter a new API key or clear the saved key, not both."
+
+# Someone submitted an API key containing control characters.
+# words: draft
+ENDPOINT_KEY_INVALID: Sentence = "API key contains invalid characters."
+
+# Someone tried to add or rename an endpoint to a name that is already saved.
+# words: draft
+ENDPOINT_DUPLICATE_ID: Sentence = "An endpoint with that name already exists."
+
+# Someone referenced a custom endpoint ID that does not exist.
+# words: draft
+ENDPOINT_NOT_FOUND: Sentence = "Endpoint not found."
+
+# Keychain could not be opened on this Mac.
+# words: draft
+KEYCHAIN_UNAVAILABLE: Sentence = "Couldn’t access your Mac’s Keychain."
+
+# Reasons shown when testing a custom endpoint fails.
+# words: draft
+ENDPOINT_REDIRECT_REFUSED: Part = "Endpoint redirected the request"
+# words: draft
+ENDPOINT_TIMEOUT: Part = "Request timed out"
+# words: draft
+ENDPOINT_UNREACHABLE: Part = "Couldn’t connect"
+# words: draft
+ENDPOINT_BAD_RESPONSE: Part = "Unexpected response"
+
+
+# words: draft
+def endpoint_test_failed(reason: str) -> Sentence:
+    return f"Couldn’t reach endpoint: {reason}. Key stays saved."
+
 
 # ------------------------------------------------------------- notifications
 
