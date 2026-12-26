@@ -740,9 +740,45 @@ final class ModelTests: XCTestCase {
 
     // MARK: - Keys and choices
 
-    func testNoTwoCommandsShareAKey() {
-        let keys = AppCommand.allCases.map(\.keys) + (1...9).map { "⌘\($0)" }
-        XCTAssertEqual(Set(keys).count, keys.count)
+    func testNoTwoCommandsShareAKey() throws {
+        let (app, defaults, name) = try makeApp()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let built = MainMenu(desk: Desk(app: app)).buildMenu()
+        var seen: [String: String] = [:]
+        var menuCommandKeys: [String: String] = [:]
+
+        func record(_ key: String, _ label: String) {
+            if let existing = seen[key] {
+                XCTFail("Shortcut \(key) is used by both \(existing) and \(label)")
+            }
+            seen[key] = label
+        }
+
+        func walk(_ menu: NSMenu) {
+            for item in menu.items {
+                if let key = MainMenu.shortcutText(for: item) {
+                    record(key, "MainMenu.\(menu.title).\(item.title)")
+                    if let raw = item.representedObject as? String {
+                        menuCommandKeys[raw] = key
+                    }
+                }
+                if let submenu = item.submenu {
+                    walk(submenu)
+                }
+            }
+        }
+
+        walk(built.bar)
+        for command in AppCommand.allCases {
+            if command.menuKey.isEmpty {
+                record(command.keys, "AppCommand.\(command.rawValue)")
+            } else {
+                XCTAssertEqual(menuCommandKeys[command.rawValue], command.keys, "Missing or mismatched menu item for \(command.rawValue)")
+            }
+        }
+        for index in 1...9 {
+            record("⌘\(index)", "Open session \(index)")
+        }
     }
 
     func testEveryCommandIsOnTheKeyboardPageOnce() {

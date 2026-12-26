@@ -35,10 +35,16 @@ final class Desk: NSObject {
         case main, session(String), file(FileKey), welcome, pair, settings, about
     }
 
-    private init(app: AppModel) {
+    init(app: AppModel) {
         self.app = app
         super.init()
     }
+
+    #if HG_TESTING
+    func setCurrentForTesting(_ model: WindowModel?) {
+        current = model
+    }
+    #endif
 
     // MARK: - Opening
 
@@ -207,6 +213,19 @@ final class Desk: NSObject {
             window.setFrameAutosaveName(saved)
         }
         return window
+    }
+}
+
+extension Desk: NSMenuItemValidation {
+    /// Responder-chain fallback for `⌘Z` when no text editor has an undoable edit.
+    @objc func undo(_ sender: Any?) {
+        guard current?.ask == nil, app.canUndoList else { return }
+        app.triggerUndo()
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        guard menuItem.action == #selector(undo(_:)) else { return false }
+        return current?.ask == nil && app.canUndoList
     }
 }
 

@@ -398,22 +398,27 @@ private struct KeyboardPage: View {
         PageScroll {
             Grid(alignment: .topLeading, horizontalSpacing: 36, verticalSpacing: 28) {
                 GridRow {
-                    group(.sessions, extra: ("Open sessions 1 to 9", "⌘1 to ⌘9"))
-                    group(.message, extra: ("New line", "⌥Return"))
+                    group(.sessions, extras: [
+                        ("Open sessions 1 to 9", "⌘1 to ⌘9"),
+                        ("Undo last list change", "⌘Z"), // words: draft
+                    ])
+                    group(.message, extras: [("New line", "⌥Return")])
                 }
                 GridRow {
                     group(.window)
-                    group(.more, extra: app.preferences.hasQuickQuestion ? ("Quick question", app.preferences.quickQuestionKey.text) : nil)
+                    group(.more, extras: app.preferences.hasQuickQuestion ? [("Quick question", app.preferences.quickQuestionKey.text)] : [])
                 }
             }
         }
     }
 
-    private func group(_ group: AppCommand.Group, extra: (String, String)? = nil) -> some View {
+    private func group(_ group: AppCommand.Group, extras: [(String, String)] = []) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             MacLabel(group.rawValue).padding(.bottom, 6)
             ForEach(group.commands) { row($0.explanation, $0.keys) }
-            if let extra { row(extra.0, extra.1) }
+            ForEach(Array(extras.enumerated()), id: \.offset) { _, extra in
+                row(extra.0, extra.1)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
     }

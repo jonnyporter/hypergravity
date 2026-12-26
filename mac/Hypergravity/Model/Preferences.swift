@@ -43,6 +43,7 @@ final class Preferences {
     var hidesReachHint: Bool { didSet { store(hidesReachHint, "HidesReachHint") } }
     var hasQuickQuestion: Bool { didSet { store(hasQuickQuestion, "QuickQuestion") } }
     var quickQuestionKey: KeyChoice { didSet { storeKey() } }
+    var listOrder: ListOrder { didSet { defaults.set(listOrder.rawValue, forKey: "ListOrder") } }
 
     /// The choices of the last new session, for the next one.
     private(set) var lastFolder: String? { didSet { defaults.set(lastFolder, forKey: "LastFolder") } }
@@ -72,6 +73,7 @@ final class Preferences {
         hasQuickQuestion = flag("QuickQuestion", false)
         quickQuestionKey = defaults.data(forKey: "QuickQuestionKey")
             .flatMap { try? JSONDecoder().decode(KeyChoice.self, from: $0) } ?? .original
+        listOrder = defaults.string(forKey: "ListOrder").flatMap(ListOrder.init) ?? .state
         lastFolder = defaults.string(forKey: "LastFolder")
         recentFolders = defaults.stringArray(forKey: "RecentFolders") ?? []
         // Auto is never carried over by itself.
@@ -88,6 +90,57 @@ final class Preferences {
 
     private func storeKey() {
         defaults.set(try? JSONEncoder().encode(quickQuestionKey), forKey: "QuickQuestionKey")
+    }
+}
+
+/// Preset snooze options for putting a session aside.
+enum LaterPreset: String, Equatable, Sendable {
+    case oneHour
+    case today
+    case tomorrow
+    case nextMonday
+    case untilNeedsYou
+
+    static func options(for now: Date = Date(), calendar: Calendar = .current) -> [LaterPreset] {
+        let dayOption: LaterPreset = calendar.component(.hour, from: now) < 17 ? .today : .tomorrow
+        return [.oneHour, dayOption, .nextMonday, .untilNeedsYou]
+    }
+
+    var title: String {
+        switch self {
+        case .oneHour: return Copy.List.laterOneHour
+        case .today: return Copy.List.laterToday
+        case .tomorrow: return Copy.List.laterTomorrow
+        case .nextMonday: return Copy.List.laterMonday
+        case .untilNeedsYou: return Copy.List.laterUntilNeedsYou
+        }
+    }
+
+    /// Returns the `later` value expected by `PATCH /api/sessions/{id}`.
+    func value(from now: Date = Date(), calendar: Calendar = .current) -> String {
+        switch self {
+        case .oneHour:
+            return TimestampFormatter.iso(now.addingTimeInterval(3600))
+        case .today:
+            let target = calendar.date(bySettingHour: 18, minute: 0, second: 0, of: now) ?? now.addingTimeInterval(3600)
+            return TimestampFormatter.iso(target)
+        case .tomorrow:
+            let start = calendar.startOfDay(for: now)
+            let nextDay = calendar.date(byAdding: .day, value: 1, to: start) ?? now.addingTimeInterval(86_400)
+            let target = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: nextDay) ?? nextDay
+            return TimestampFormatter.iso(target)
+        case .nextMonday:
+            let start = calendar.startOfDay(for: now)
+            let weekday = calendar.component(.weekday, from: start)
+            // Always advance strictly past today, even when today is Monday (weekday 2).
+            let daysUntilMonday = ((9 - weekday) % 7)
+            let offset = daysUntilMonday == 0 ? 7 : daysUntilMonday
+            let monday = calendar.date(byAdding: .day, value: offset, to: start) ?? now.addingTimeInterval(86_400 * 7)
+            let target = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: monday) ?? monday
+            return TimestampFormatter.iso(target)
+        case .untilNeedsYou:
+            return "needs_you"
+        }
     }
 }
 

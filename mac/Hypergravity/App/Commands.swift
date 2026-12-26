@@ -13,13 +13,23 @@ extension Desk {
         guard current?.ask == nil else { return false }
         switch command {
         // While something is looked for, Return belongs to what was found.
-        case .send, .steerNow, .stop, .approve, .reject where current?.finding != nil: return false
+        case .send, .steerNow, .stop, .approve, .reject where current?.finding != nil || current?.isSearching == true: return false
         case .findFile, .findWords: return session != nil && app.files != nil
         case .goToLine, .save: return command.action.map { NSApplication.shared.target(forAction: $0) != nil } ?? false
-        case .newSession, .openFolder, .search, .thisMac, .pair, .keyboard: return true
+        case .newSession, .openFolder, .search, .listOrder, .thisMac, .pair, .keyboard: return true
         case .nextWaiting: return !app.groups.waiting.isEmpty
+        case .previousSession, .nextSession:
+            guard let first = app.groups.all.first else { return false }
+            return app.groups.all.count > 1 || current?.sessionID != first.id
         case .sidebar: return current?.isSingle == false
         case .ownWindow: return session != nil && current?.isSingle == false
+        case .pin: return session != nil && app.supportsOrganization
+        case .later:
+            guard let session, app.supportsOrganization else { return false }
+            return !session.isArchived
+        case .archive:
+            guard let session, app.supportsOrganization else { return false }
+            return session.isArchived || ListRowActions.canArchive(session)
         case .rename, .delete, .showInFinder, .openTerminal, .changes, .files, .env: return session != nil
         case .checks: return standing?.work?.checks != nil
         case .plan: return session != nil
@@ -37,6 +47,9 @@ extension Desk {
         func toggle(_ isOn: Bool) -> String { (isOn ? "Hide " : "Show ") + command.title }
         switch command {
         case .sidebar: return toggle(current?.showsSidebar == true)
+        case .listOrder: return app.preferences.listOrder == .state ? Copy.List.byProject : Copy.List.byState
+        case .pin: return session?.pinned == true ? Copy.List.unpin : Copy.List.pin
+        case .archive: return session?.isArchived == true ? Copy.List.unarchive : Copy.List.archive
         case .changes: return toggle(isOpen(.changes))
         case .checks: return toggle(isOpen(.checks))
         case .plan: return toggle(isOpen(.plan))
@@ -57,15 +70,21 @@ extension Desk {
         case .ownWindow: if let session { openAlone(session.id) }
         case .search: (current ?? openMain()).isSearching.toggle()
         case .nextWaiting: if let next = app.groups.nextWaiting(after: current?.sessionID) { show(next.id) }
+        case .previousSession: if let target = adjacentSession(offset: -1) { show(target.id) }
+        case .nextSession: if let target = adjacentSession(offset: 1) { show(target.id) }
         case .thisMac: showMac()
         case .pair: openPairing()
         case .keyboard: openSettings(.keyboard)
         case .sidebar: current?.showsSidebar.toggle()
+        case .listOrder: app.toggleListOrder()
         case .changes: current?.toggle(.changes)
         case .checks: current?.toggle(.checks)
         case .plan: current?.toggle(.plan)
         case .files: current?.toggle(.files)
         case .env: current?.toggle(.env)
+        case .pin: if let session { app.setPinned(session.id, !session.pinned) }
+        case .later: if let session { presentLaterMenu(for: session) }
+        case .archive: if let session { app.setArchived(session.id, !session.isArchived) }
         case .rename: if let session { current?.ask = .rename(session.id) }
         case .delete: if let session { current?.ask = .delete(session.id) }
         case .showInFinder: if let session { Outside.showInFinder(session.workspacePath) }
@@ -101,6 +120,54 @@ extension Desk {
     func show(number: Int) {
         let all = app.groups.all
         if all.indices.contains(number - 1) { show(all[number - 1].id) }
+    }
+
+    private func adjacentSession(offset: Int) -> SessionSummary? {
+        let all = app.groups.all
+        guard !all.isEmpty else { return nil }
+        guard let id = current?.sessionID, let index = all.firstIndex(where: { $0.id == id }) else {
+            return offset >= 0 ? all.first : all.last
+        }
+        return all[(index + offset + all.count) % all.count]
+    }
+
+    private func presentLaterMenu(for session: SessionSummary) {
+        let menu = NSMenu(title: Copy.List.later)
+        let handler = LaterMenuHandler()
+        if session.isLater {
+            menu.addItem(handler.item(Copy.List.bringBack) { [weak self] in
+                self?.app.setLater(session.id, "off")
+            })
+            menu.addItem(.separator())
+        }
+        for preset in LaterPreset.options() {
+            menu.addItem(handler.item(preset.title) { [weak self] in
+                self?.app.setLater(session.id, preset.value())
+            })
+        }
+        #if !HG_TESTING
+        withExtendedLifetime(handler) {
+            menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        }
+        #else
+        _ = (menu, handler)
+        #endif
+    }
+}
+
+@MainActor
+private final class LaterMenuHandler: NSObject {
+    private var actions: [ObjectIdentifier: () -> Void] = [:]
+
+    func item(_ title: String, action: @escaping () -> Void) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: #selector(run(_:)), keyEquivalent: "")
+        item.target = self
+        actions[ObjectIdentifier(item)] = action
+        return item
+    }
+
+    @objc private func run(_ sender: NSMenuItem) {
+        actions[ObjectIdentifier(sender)]?()
     }
 }
 

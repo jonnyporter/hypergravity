@@ -4,15 +4,28 @@ import AppKit
 @MainActor
 final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     private let desk: Desk
+    private let firstResponder: () -> NSResponder?
     private let goMenu = NSMenu(title: "Go")
     private var fixedGoItems = 0
 
-    init(desk: Desk) {
+    static let undoSelector = Selector(("undo:"))
+
+    init(desk: Desk, firstResponder: @escaping () -> NSResponder? = { NSApplication.shared.keyWindow?.firstResponder }) {
         self.desk = desk
+        self.firstResponder = firstResponder
         super.init()
     }
 
     func install(in application: NSApplication) {
+        let built = buildMenu()
+        application.mainMenu = built.bar
+        application.servicesMenu = built.services
+        application.windowsMenu = built.windows
+        application.helpMenu = built.help
+    }
+
+    /// Builds the full menu tree without installing it on `NSApplication`, so tests can check shortcuts.
+    func buildMenu() -> (bar: NSMenu, services: NSMenu, windows: NSMenu, help: NSMenu) {
         let bar = NSMenu()
         let services = NSMenu(title: "Services")
         let windows = NSMenu(title: "Window")
@@ -42,7 +55,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             NSMenuItem(title: "Close window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"),
         ])
         add(to: bar, "Edit", [
-            NSMenuItem(title: "Undo", action: Selector(("undo:")), keyEquivalent: "z"),
+            item("Undo", #selector(performUndo(_:)), "z"),
             NSMenuItem(title: "Redo", action: Selector(("redo:")), keyEquivalent: "Z"),
             .separator(),
             NSMenuItem(title: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x"),
@@ -59,17 +72,24 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             .separator(),
             command(.approve), command(.reject),
             .separator(),
+            command(.pin), command(.later), command(.archive),
+            .separator(),
             command(.rename), command(.delete),
         ])
         add(to: bar, "View", [
-            command(.sidebar),
+            command(.sidebar), command(.listOrder),
             .separator(),
             command(.changes), command(.checks), command(.files), command(.env), command(.plan),
             .separator(),
             fullScreen,
         ])
+        goMenu.removeAllItems()
         let goItems = [
-            command(.search), command(.nextWaiting), .separator(), command(.findFile), command(.goToLine), .separator(), command(.thisMac),
+            command(.search), command(.nextWaiting), command(.previousSession), command(.nextSession),
+            .separator(),
+            command(.findFile), command(.goToLine),
+            .separator(),
+            command(.thisMac),
         ]
         for item in goItems { goMenu.addItem(item) }
         fixedGoItems = goMenu.items.count
@@ -88,10 +108,31 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         help.addItem(command(.keyboard))
         bar.addItem(submenu(help))
 
-        application.mainMenu = bar
-        application.servicesMenu = services
-        application.windowsMenu = windows
-        application.helpMenu = help
+        return (bar, services, windows, help)
+    }
+
+    /// Formats a menu item's key equivalent using the same symbols as `AppCommand.text`.
+    static func shortcutText(for item: NSMenuItem) -> String? {
+        let key = item.keyEquivalent
+        guard !key.isEmpty else { return nil }
+        var flags = item.keyEquivalentModifierMask.intersection([.control, .option, .shift, .command])
+        // AppKit encodes Shift via uppercase letters (for example, Redo uses "Z" with .command).
+        if key.unicodeScalars.count == 1, let scalar = key.unicodeScalars.first,
+           CharacterSet.uppercaseLetters.contains(scalar) {
+            flags.insert(.shift)
+        }
+        var text = ""
+        if flags.contains(.control) { text += "⌃" }
+        if flags.contains(.option) { text += "⌥" }
+        if flags.contains(.shift) { text += "⇧" }
+        if flags.contains(.command) { text += "⌘" }
+        switch key {
+        case "\r", "\n": return text + "Return"
+        case "\u{8}", "\u{7F}": return text + "Delete"
+        case "\u{F700}": return text + "↑"
+        case "\u{F701}": return text + "↓"
+        default: return text + key.uppercased()
+        }
     }
 
     // MARK: - Items
@@ -163,6 +204,46 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         if let command = Self.command(of: item) { desk.perform(command) }
     }
 
+    @objc private func performUndo(_ item: NSMenuItem) {
+        if let target = undoTarget() {
+            NSApplication.shared.sendAction(Self.undoSelector, to: target, from: item)
+        } else {
+            desk.undo(item)
+        }
+    }
+
+    private func undoTarget() -> NSResponder? {
+        var candidate = firstResponder()
+        while let responder = candidate {
+            if responder.responds(to: Self.undoSelector) {
+                return Self.responderCanUndo(responder) ? responder : nil
+            }
+            candidate = responder.nextResponder
+        }
+        return nil
+    }
+
+    static func responderCanUndo(_ responder: NSResponder) -> Bool {
+        if let textView = responder as? NSTextView, !textView.isEditable {
+            return false
+        }
+        guard responder.undoManager?.canUndo == true else { return false }
+        let probe = NSMenuItem(title: "Undo", action: undoSelector, keyEquivalent: "z")
+        if let validator = responder as? NSMenuItemValidation {
+            return validator.validateMenuItem(probe)
+        }
+        if let validator = responder as? NSUserInterfaceValidations {
+            return validator.validateUserInterfaceItem(probe)
+        }
+        return true
+    }
+
+    private func canPerformUndo() -> Bool {
+        if undoTarget() != nil { return true }
+        let probe = NSMenuItem(title: "Undo", action: #selector(Desk.undo(_:)), keyEquivalent: "z")
+        return desk.validateMenuItem(probe)
+    }
+
     @objc private func open(_ item: NSMenuItem) { desk.show(number: item.tag) }
 
     private static func command(of item: NSMenuItem) -> AppCommand? {
@@ -170,6 +251,9 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(performUndo(_:)) {
+            return canPerformUndo()
+        }
         guard let command = Self.command(of: item) else { return true }
         item.title = desk.title(command)
         return desk.can(command)
@@ -195,6 +279,8 @@ extension AppCommand {
         switch shortcut.key {
         case .return: return self == .send ? "" : "\r"
         case .delete: return "\u{8}"
+        case .upArrow: return "\u{F700}"
+        case .downArrow: return "\u{F701}"
         default: return String(shortcut.key.character)
         }
     }

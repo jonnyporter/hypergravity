@@ -51,8 +51,8 @@ struct MainWindow: View {
         .macLook()
         .opensFiles(window.door)
         .environment(window)
-        // A session that was deleted, here or on the phone.
-        .onChange(of: app.sessions.map(\.id)) { _, ids in
+        // A session that was deleted, here or on the phone. Cached archived sessions stay open across refreshes.
+        .onChange(of: app.openableSessionIDs) { _, ids in
             if let id = window.sessionID, app.hasSessions, !ids.contains(id), !window.isStarting { window.startNew() }
         }
     }
