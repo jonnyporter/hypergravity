@@ -21,8 +21,8 @@ class SignInRequest(BaseModel):
     on: Where
 
 
-def _checked_agent_id(id: str) -> str:
-    if not is_valid_agent_id(id):
+async def _checked_agent_id(id: str, catalog: AgentCatalog) -> str:
+    if not is_valid_agent_id(id) or not await catalog.knows(id):
         raise HTTPException(status_code=422, detail="Invalid agent ID.")
     return id
 
@@ -47,7 +47,7 @@ def register_agent_routes(app: FastAPI, require_auth: Callable[..., Any]) -> Non
         """Starts the maker's own way to sign in, and answers once there is a page or a code."""
         catalog: AgentCatalog = request.app.state.agent.agents
         try:
-            return await catalog.sign_in(_checked_agent_id(id), body.on)
+            return await catalog.sign_in(await _checked_agent_id(id, catalog), body.on)
         except AgentProblem as exc:
             return JSONResponse(status_code=409, content={"detail": str(exc)})
 
@@ -56,6 +56,6 @@ def register_agent_routes(app: FastAPI, require_auth: Callable[..., Any]) -> Non
         """Also takes away what is said about one that did not work out."""
         catalog: AgentCatalog = request.app.state.agent.agents
         try:
-            return await catalog.stop_signing_in(_checked_agent_id(id))
+            return await catalog.stop_signing_in(await _checked_agent_id(id, catalog))
         except AgentProblem as exc:
             return JSONResponse(status_code=409, content={"detail": str(exc)})

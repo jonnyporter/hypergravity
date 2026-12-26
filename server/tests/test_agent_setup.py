@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 from test_agents import EVERYONE, Desk, desk, put_stand_in  # noqa: F401
 
 from hypergravity_server import words
-from hypergravity_server.agents import catalog, checks, programs, setup
+from hypergravity_server.agents import AgentInfo, catalog, checks, programs, setup
 from hypergravity_server.agents.claude_code import ClaudeCode
 from hypergravity_server.agents.programs import Place
 from hypergravity_server.config import ServerConfig
@@ -407,6 +407,44 @@ def test_needs_the_key(mac: Mac) -> None:
         assert mac.helper.request(method, f"/api/agents{path}", json={"on": "mac"}).status_code == 401
     assert mac.sign_in("somebody").status_code == 422
     assert mac.sign_in("codex", "moon").status_code == 422
+
+
+def test_unknown_and_added_agent_sign_in(mac: Mac) -> None:
+    for method in ("POST", "DELETE"):
+        answer = mac.ask(method, "/somebody/sign-in", json={"on": "mac"} if method == "POST" else None)
+        assert (answer.status_code, answer.json()) == (422, {"detail": "Invalid agent ID."})
+
+    added_id = "custom:mine"
+    info = AgentInfo(
+        id=added_id,
+        name="My Agent",
+        state="signed_out",
+        kind="acp",
+        detail=words.sign_in_with_program("My Agent"),
+    )
+    mac.helper.app.state.agent.agents._known[added_id] = catalog._Known(info)  # type: ignore[union-attr]
+    refused = mac.sign_in(added_id)
+    assert (refused.status_code, refused.json()["detail"]) == (409, info.detail)
+    stopped = mac.ask("DELETE", f"/{added_id}/sign-in")
+    assert stopped.status_code == 200 and stopped.json()["id"] == added_id
+
+
+def test_optional_builtin_is_discovered_for_sign_in(mac: Mac) -> None:
+    missing = mac.sign_in("opencode")
+    assert (missing.status_code, missing.json()) == (422, {"detail": "Invalid agent ID."})
+    missing_stop = mac.ask("DELETE", "/opencode/sign-in")
+    assert (missing_stop.status_code, missing_stop.json()) == (422, {"detail": "Invalid agent ID."})
+
+    put_stand_in(mac.folder / "opencode")
+    (mac.folder / "signed-out-opencode").write_text("")
+    refused = mac.sign_in("opencode")
+    assert refused.status_code == 409
+    assert "OpenCode isn’t signed in." in refused.json()["detail"]
+
+    put_stand_in(mac.folder / "kiro-cli")
+    (mac.folder / "signed-out-kiro-cli").write_text("")
+    stopped = mac.ask("DELETE", "/kiro/sign-in")
+    assert stopped.status_code == 200 and stopped.json()["id"] == "kiro"
 
 
 @pytest.mark.parametrize("id", EVERYONE)

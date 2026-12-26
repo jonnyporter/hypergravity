@@ -98,7 +98,7 @@ MISTAKES = [
     Mutation("await", STEPS, "await self._agent.stop(", "self._agent.stop("),
     Mutation("loop", RELAY, "i < openClients.length", "i <= openClients.length"),
     Mutation("loop", "meter.rs", "0..readings.len()", "0..=readings.len()"),
-    Mutation("float", "shared/Design/Words.swift", "value < 0.95", "value == 0.95"),
+    Mutation("float", "shared/Design/Words.swift", "value < 99.95", "value == 99.95"),
     Mutation("float", "meter.rs", "total.abs() < 0.001", "total.abs() == 0.0"),
     Mutation("where lost", "sessions.sql", "messages WHERE session_id = ?", "messages"),
     Mutation("where lost", "sessions.sql", "NULL WHERE id = ?", "NULL"),

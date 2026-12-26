@@ -124,6 +124,21 @@ class AgentCatalog:
                     )
                 )
 
+    async def _ensure_known(self, id: str) -> _Known | None:
+        """Discovers an installed optional built-in agent when it is not known yet."""
+        known = self._known.get(id)
+        if known is None and id in ADAPTERS:
+            await self._discover()
+            known = self._known.get(id)
+            if known is None and self._refresh_search_path():
+                await self._discover()
+                known = self._known.get(id)
+        return known
+
+    async def knows(self, id: str) -> bool:
+        """Whether an agent with this id is known, discovering installed built-ins on demand."""
+        return await self._ensure_known(id) is not None
+
     def infos(self) -> list[AgentInfo]:
         """What is known now. Checks again in the background when that is old."""
         for id, known in self._known.items():
@@ -246,13 +261,7 @@ class AgentCatalog:
 
     async def _checked(self, id: str, *, even_ready: bool = False) -> _Known:
         """What is true at this moment, for something that is to be done with it."""
-        known = self._known.get(id)
-        if known is None and id in ADAPTERS:
-            await self._discover()
-            known = self._known.get(id)
-            if known is None and self._refresh_search_path():
-                await self._discover()
-                known = self._known.get(id)
+        known = await self._ensure_known(id)
         if known is None:
             if spec := ADAPTERS.get(id):
                 raise AgentProblem(words.not_on_this_mac(spec.name))
