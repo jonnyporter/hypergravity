@@ -19,6 +19,7 @@ from urllib.parse import urlencode
 import aiosqlite
 import httpx
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from hypergravity_server import git_work, work_keeper, words
@@ -34,7 +35,7 @@ from hypergravity_server.db import Database
 from hypergravity_server.lmstudio import LMStudioClient
 from hypergravity_server.main import create_app
 from hypergravity_server.models import ApprovalRequest, LastRun, UserQuestion
-from hypergravity_server.night_api import ApiNightRunner
+from hypergravity_server.night_api import ApiNightRunner, register_night_routes
 from hypergravity_server.night_power import PowerProbe
 from hypergravity_server.night_runner import NightRunner
 from hypergravity_server.night_store import NightStore
@@ -202,6 +203,11 @@ def test_scopes_and_separate_rule_suggestion_guards(
     }
     assert found_scopes == expected_scopes
 
+    # Night alone exposes no offers. The full app serves them separately through Rules.
+    night_only = FastAPI()
+    register_night_routes(night_only, lambda: None, lambda: None)
+    route_paths = {getattr(route, "path", "") for route in night_only.routes}
+    assert not any(path.startswith("/api/rules/suggestions") for path in route_paths)
     assert {
         method: route_scopes(route)
         for route in app.routes if getattr(route, "path", "") == "/api/rules/suggestions"
