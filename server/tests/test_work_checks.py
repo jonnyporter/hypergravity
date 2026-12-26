@@ -146,7 +146,9 @@ async def test_only_what_a_person_wants_runs_by_itself(office: Office) -> None:
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="only macOS has this sandbox")
-async def test_checks_stop_if_the_key_cannot_be_protected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_checks_stop_if_the_key_cannot_be_protected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
     key = tmp_path / "key.json"
     key.write_text("secret")
     monkeypatch.setenv("HYPERGRAVITY_CONFIG", str(key))
@@ -155,11 +157,12 @@ async def test_checks_stop_if_the_key_cannot_be_protected(tmp_path: Path, monkey
     engine.ask = AsyncMock(return_value={"check": "one", "name": "Test", "state": "passed"})
     checker = WorkChecker(Mock(), engine, Mock(), Mock())
     session = SessionSummary(id="s", title="Test", workspace_path=str(tmp_path), model_id="m", created_at="", updated_at="")
-    check = ChosenCheck(id="one", name="Test", command="true")
+    check = ChosenCheck(id="one", name="echo private-text", command="echo private-text")
     checking = Checking([check])
     await checker._one(session, checking, check)
     engine.ask.assert_not_awaited()
     assert checking.ended[check.id].state == "blocked"
+    assert "private-text" not in caplog.text
 
 
 async def test_a_check_has_the_rules_of_the_session(office: Office, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811

@@ -279,7 +279,8 @@ class WorkChecker:
                 command=check.command, folder=check.folder, sandbox=command_profile(session.sandbox_policy),
             )  # fmt: skip
         except (EngineProblem, WorkspaceSecurityError) as exc:
-            logger.warning("%s did not run: %s", check.name, exc)
+            # The name can be the whole command. The engine may repeat it too.
+            logger.warning("A project check could not start (%s)", type(exc).__name__)
             checking.waiting.discard(check.id)
             answer = {"check": check.id, "name": check.name, "state": "blocked"}
         checking.ended[check.id] = CheckResult(**answer)
