@@ -57,8 +57,9 @@ class MlxEngine(Engine):
         self._packages = Path(os.path.realpath(packages))
         self._template = ""
         # What all conversations may take together: the memory that was counted for one of full
-        # length, and a part of what is free besides.
-        self._room = fit.file_bytes(found, context_length) + min(4 * GIB, max(0, spare // 2))
+        # length, and a little of what is free besides. One that has to go is back from the disk
+        # in less than a second.
+        self._room = fit.file_bytes(found, context_length) + min(GIB, max(0, spare // 2))
         # The conversations it holds and their sizes. The one used last is at the end.
         self._held: dict[str, int] = {}
         # Those of them that nobody needs any more.
