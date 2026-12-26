@@ -162,7 +162,7 @@ class Room:
                     self.parked_reason = "room_auth_mismatch"
                 logger.warning("The relay refused this Mac (HTTP %s)", exc.response.status_code)
             except (OSError, TimeoutError, websockets.exceptions.WebSocketException) as exc:
-                logger.warning("No connection to the relay: %s", exc)
+                logger.warning("No connection to the relay: %s", type(exc).__name__)
             if time.monotonic() - began > LONGEST_PAUSE:
                 pause = FIRST_PAUSE  # It worked for a while, so this is a new problem.
             if self.parked_reason is None:

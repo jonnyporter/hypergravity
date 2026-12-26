@@ -17,7 +17,7 @@ from urllib.parse import unquote
 from starlette.types import ASGIApp, Message, Scope
 
 from .devices import Devices, Guest, NotKnown
-from .noise import MAX_PACKET, TAG, Channel, NoiseError
+from .noise import MAX_PACKET, TAG, Channel
 
 logger = logging.getLogger("hypergravity.channel")
 
@@ -85,8 +85,9 @@ class _Stream:
             await self.phone.app(scope, self.receive, self.send)
         except PhoneLeft:
             pass
-        except Exception:
-            logger.exception("A request of a phone failed")
+        except Exception as exc:
+            # Exceptions can quote the request, including a value from a file.
+            logger.error("A request of a phone failed: %s", type(exc).__name__)
         finally:
             # An answer that broke off must never look like a whole one.
             self.close(BROKEN)
@@ -317,10 +318,8 @@ class Phone:
         try:
             self._take(packet)
         except Exception as exc:
-            # What a stranger sends is not worth a line. From a phone of this Mac it is, and where it
-            # happened as well, unless the packet was only cut or changed on its way.
             level = logging.WARNING if self.is_known else logging.DEBUG
-            logger.log(level, "Ended a line: %s", exc, exc_info=not isinstance(exc, NoiseError))
+            logger.log(level, "Ended a line: %s", type(exc).__name__)
             self.end()
 
     def _take(self, packet: bytes) -> None:

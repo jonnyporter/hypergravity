@@ -18,7 +18,7 @@ from .. import words
 from ..clients import is_this_mac
 from .finding import Finder
 from .keys import Keys
-from .pages import Files, Place
+from .pages import MOST_WATCHED, Files, Place
 from .spots import Refused
 
 FILES_SOCKET = "/ws/files"
@@ -124,12 +124,20 @@ OwnPlace = Annotated[Place, Depends(_own_place)]
 async def hear(websocket: WebSocket, page: str, payload: Any) -> None:
     """What a page says over its socket: everything that it shows now."""
     wanted: list[tuple[Place, str, str | None]] = []
-    for one in payload.get("watch", []) if isinstance(payload, dict) else []:
+    watch = payload.get("watch") if isinstance(payload, dict) else None
+    if not isinstance(watch, list):
+        return
+    for one in watch[:MOST_WATCHED]:
+        if not isinstance(one, dict):
+            continue
         path, version = one.get("path"), one.get("version")
+        session, project = one.get("session"), one.get("project")
         if not isinstance(path, str) or not isinstance(version, str | None):
             continue
+        if not all(name is None or isinstance(name, str) and "\0" not in name for name in (session, project)):
+            continue
         try:
-            wanted.append((await place_for(websocket, one.get("session"), one.get("project")), path, version))
+            wanted.append((await place_for(websocket, session, project), path, version))
         except Refused:
             continue
     await websocket.app.state.files.watch(page, wanted)

@@ -148,7 +148,8 @@ async def test_shutdown_with_two_sockets_and_a_directory_refresh(tmp_path: Path,
             session = made.json()["id"]
             chat = await phone.websocket(f"/ws/sessions/{session}")
             watch = await phone.websocket("/ws/files")
-            await watch.send_json({"watch": [{"session": session, "path": "note.txt", "version": "old"}]})
+            valid = {"session": session, "path": "note.txt", "version": "old"}
+            await watch.send_json({"watch": [None, {**valid, "session": []}, valid]})
             assert (await watch.receive_json())["path"] == "note.txt"
             path = f"/api/files/names?session={session}"
             assert (await phone.get(path)).status == 200
@@ -544,6 +545,17 @@ async def test_half_an_upload_never_looks_whole() -> None:
                 stream.close()
             await _until(lambda: seen)
             assert seen.pop() is None
+
+
+async def test_a_request_error_does_not_repeat_the_input(caplog: pytest.LogCaptureFixture) -> None:
+    async def app(scope: Any, receive: Any, send: Any) -> None:
+        raise ValueError(await _body(receive))
+
+    async with serving(app) as mac:
+        phone = await mac.phone()
+        with pytest.raises(Left):
+            await phone.request("POST", "/", body=b"private-input")
+    assert "ValueError" in caplog.text and "private-input" not in caplog.text
 
 
 @pytest.mark.parametrize("how", ["raises", "returns", "is not there"])
