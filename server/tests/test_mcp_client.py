@@ -1133,3 +1133,16 @@ async def test_oauth_early_callback_returns_503_and_open_url_failure_cleans_up(
         release_client.set()
         release_open.set()
         await manager.close()
+
+
+async def test_call_timeout_includes_blocked_write(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = StdioMcpClient("unused")
+
+    async def blocked(message: dict[str, Any]) -> None:
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(client, "_send", blocked)
+    async with asyncio.timeout(1):
+        with pytest.raises(McpTimeoutError):
+            await client._request("tools/call", {}, timeout=0.01)
+    assert not client._waiting and client._inflight == 0

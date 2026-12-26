@@ -123,3 +123,37 @@ def _without_the_models_of_this_mac(monkeypatch: pytest.MonkeyPatch, tmp_path_fa
 def _without_the_agents_of_this_mac(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Somebody works with them. No test finds or starts one, or opens a page in the browser."""
     monkeypatch.setenv("HYPERGRAVITY_AGENTS_IN", str(tmp_path / "programs"))
+
+@pytest.fixture(autouse=True)
+def _check_lock_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail at the wait that closes a cycle, while both stacks are still available."""
+    acquire, release = asyncio.Lock.acquire, asyncio.Lock.release
+    owners: dict[asyncio.Lock, asyncio.Task[object]] = {}
+    waiting: dict[asyncio.Task[object], asyncio.Lock] = {}
+
+    async def checked(lock: asyncio.Lock) -> bool:
+        task = asyncio.current_task()
+        if task is None:
+            return await acquire(lock)
+        owner = owners.get(lock)
+        while owner is not None:
+            if owner is task:
+                raise AssertionError(f"Lock cycle involving {task.get_name()} on {lock}")
+            other = waiting.get(owner)
+            if other is None:
+                break
+            owner = owners.get(other)
+        waiting[task] = lock
+        try:
+            result = await acquire(lock)
+            owners[lock] = task
+            return result
+        finally:
+            waiting.pop(task, None)
+
+    def released(lock: asyncio.Lock) -> None:
+        owners.pop(lock, None)
+        release(lock)
+
+    monkeypatch.setattr(asyncio.Lock, "acquire", checked)
+    monkeypatch.setattr(asyncio.Lock, "release", released)

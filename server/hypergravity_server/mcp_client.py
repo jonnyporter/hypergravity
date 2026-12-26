@@ -768,7 +768,8 @@ class StdioMcpClient:
             self.protocol_version = str(result.get("protocolVersion") or MCP_PROTOCOL_VERSION)
             info = result.get("serverInfo")
             self.server_info = dict(info) if isinstance(info, Mapping) else {}
-            await self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+            async with asyncio.timeout(INIT_LIST_TIMEOUT_SECONDS):
+                await self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
         except BaseException as exc:
             await self._shutdown_locked(mark_stopped=isinstance(exc, asyncio.CancelledError))
             if not isinstance(exc, asyncio.CancelledError):
@@ -902,9 +903,10 @@ class StdioMcpClient:
         self._waiting[req_id] = future
         self._inflight += 1
         try:
-            await self._send({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})
             try:
-                reply = await asyncio.wait_for(future, timeout)
+                async with asyncio.timeout(timeout):
+                    await self._send({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})
+                    reply = await future
             except TimeoutError as exc:
                 raise McpTimeoutError("Server didn’t respond in time.") from exc  # words: draft
             if "error" in reply:
