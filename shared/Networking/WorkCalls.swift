@@ -24,23 +24,31 @@ struct CheckList: Decodable, Equatable, Sendable {
     var checks: [Check] = []
     /// The chosen ones run after every run that changed something.
     var byItself = false
+    /// Maximum automatic fix rounds for this project (0 to 3).
+    var rounds = 3
+    var guardFindings: [GuardFinding] = []
 
     var chosen: [Check] { checks.filter(\.isChosen) }
 
     enum CodingKeys: String, CodingKey {
-        case checks
+        case checks, rounds
         case byItself = "by_itself"
+        case guardFindings = "guard_findings"
     }
 
-    init(checks: [Check] = [], byItself: Bool = false) {
+    init(checks: [Check] = [], byItself: Bool = false, rounds: Int = 3, guardFindings: [GuardFinding] = []) {
         self.checks = checks
         self.byItself = byItself
+        self.rounds = min(max(rounds, 0), 3)
+        self.guardFindings = guardFindings
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         checks = c.kindly(all: .checks)
         byItself = c.kindly(.byItself) ?? false
+        rounds = min(max(c.kindly(.rounds) ?? 3, 0), 3)
+        guardFindings = c.kindly(all: .guardFindings)
     }
 }
 
@@ -415,7 +423,7 @@ struct WorkPiece: Decodable, Equatable, Identifiable, Sendable {
 
 // MARK: - Asking
 
-extension APIClient {
+extension APIClient: AgreedHelper, ChecksHelper {
     /// Does one of the steps the session offers right now. When it offers something else in the
     /// meantime nothing happens, and `APIError.refused` brings what it offers instead.
     ///
@@ -499,6 +507,123 @@ extension APIClient {
         try await send(
             method: "GET", path: "/api/project/piece",
             queryItems: [URLQueryItem(name: "path", value: path), URLQueryItem(name: "id", value: id)], timeout: 90
+        )
+    }
+
+    /// Reads session changes with optional whitespace folding.
+    func fetchSessionChanges(sessionID: String, ignoreSpace: Bool) async throws -> WorkspaceChangesResponse {
+        let query = ignoreSpace ? [URLQueryItem(name: "ignore_space", value: "true")] : []
+        return try await send(method: "GET", path: "/api/sessions/\(sessionID)/changes", queryItems: query, timeout: 20)
+    }
+
+    /// Saves the project's automatic fix round cap (clamped to 0...3).
+    func setCheckRounds(_ rounds: Int, project path: String) async throws {
+        struct Body: Encodable { let rounds: Int }
+        struct Answer: Decodable {}
+        let _: Answer = try await send(
+            method: "PATCH", path: "/api/project", queryItems: [URLQueryItem(name: "path", value: path)],
+            body: Body(rounds: min(max(rounds, 0), 3)), timeout: 20
+        )
+    }
+
+    func fetchAgreed(sessionID: String) async throws -> Agreed {
+        try await send(method: "GET", path: "/api/sessions/\(sessionID)/agreed", timeout: 20)
+    }
+
+    func updateAgreed(sessionID: String, _ update: AgreedUpdate) async throws -> Agreed {
+        try await send(method: "PATCH", path: "/api/sessions/\(sessionID)/agreed", body: update, timeout: 20)
+    }
+
+    func createLineComment(sessionID: String, _ comment: LineCommentDraft) async throws -> LineComment {
+        try await send(method: "POST", path: "/api/sessions/\(sessionID)/comments", body: comment, timeout: 20)
+    }
+
+    /// Rejects empty, traversal, and slash-containing IDs so `URLComponents.path` encodes once.
+    static func commentPath(sessionID: String, commentID: String) throws -> String {
+        guard !commentID.isEmpty, commentID != ".", commentID != "..", !commentID.contains("/") else {
+            throw APIError.invalidURL("comments/\(commentID)")
+        }
+        return "/api/sessions/\(sessionID)/comments/\(commentID)"
+    }
+
+    func updateLineComment(sessionID: String, commentID: String, body: String) async throws -> LineComment {
+        struct Body: Encodable { let body: String }
+        let path = try Self.commentPath(sessionID: sessionID, commentID: commentID)
+        return try await send(method: "PATCH", path: path, body: Body(body: body), timeout: 20)
+    }
+
+    func deleteLineComment(sessionID: String, commentID: String) async throws {
+        struct Answer: Decodable {}
+        let path = try Self.commentPath(sessionID: sessionID, commentID: commentID)
+        let _: Answer = try await send(method: "DELETE", path: path, timeout: 20)
+    }
+
+    /// Starts a read-only second-agent review. Leaving `agentID` nil lets the helper respect local-model consent.
+    func startReview(sessionID: String, agentID: String? = nil) async throws -> ChangeReview {
+        struct Body: Encodable {
+            let agentID: String?
+            enum CodingKeys: String, CodingKey { case agentID = "agent_id" }
+        }
+        return try await send(
+            method: "POST", path: "/api/sessions/\(sessionID)/review", body: Body(agentID: agentID), timeout: 30
+        )
+    }
+
+    func cancelReview(sessionID: String) async throws -> ChangeReview {
+        try await send(method: "DELETE", path: "/api/sessions/\(sessionID)/review", timeout: 20)
+    }
+
+    func undoPart(sessionID: String, _ target: PartActionTarget) async throws -> PartUndoResponse {
+        guard let expectedHash = target.contentHash, !expectedHash.isEmpty else {
+            throw APIError.serverError(statusCode: 409, message: Copy.Changes.partChanged)
+        }
+        struct Body: Encodable {
+            let path: String
+            let partID: String
+            let expectedHash: String
+            enum CodingKeys: String, CodingKey {
+                case path
+                case partID = "part_id"
+                case expectedHash = "expected_hash"
+            }
+        }
+        return try await send(
+            method: "POST", path: "/api/sessions/\(sessionID)/parts/undo",
+            body: Body(path: target.path, partID: target.partID, expectedHash: expectedHash), timeout: 40
+        )
+    }
+
+    func setPartIncluded(sessionID: String, _ target: PartActionTarget, included: Bool) async throws -> PartIncludeResponse {
+        struct Body: Encodable {
+            let path: String
+            let partID: String
+            let included: Bool
+            enum CodingKeys: String, CodingKey {
+                case path
+                case partID = "part_id"
+                case included
+            }
+        }
+        return try await send(
+            method: "PATCH", path: "/api/sessions/\(sessionID)/parts/include",
+            body: Body(path: target.path, partID: target.partID, included: included), timeout: 20
+        )
+    }
+
+    func setFileFine(sessionID: String, path: String, contentHash: String, fine: Bool) async throws -> FineMarkResponse {
+        struct Body: Encodable {
+            let path: String
+            let contentHash: String
+            let fine: Bool
+            enum CodingKeys: String, CodingKey {
+                case path
+                case contentHash = "content_hash"
+                case fine
+            }
+        }
+        return try await send(
+            method: "PUT", path: "/api/sessions/\(sessionID)/fine",
+            body: Body(path: path, contentHash: contentHash, fine: fine), timeout: 20
         )
     }
 }

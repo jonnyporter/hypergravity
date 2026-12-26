@@ -17,6 +17,8 @@ struct Work: Codable, Equatable, Hashable, Sendable {
         case lost, limit, clash, failed, stopped
         case notLanded = "not_landed"
         case checksFailed = "checks_failed"
+        case testsBent = "tests_bent"
+        case roundsExhausted = "rounds_exhausted"
         case requestOpen = "request_open"
         case unchecked, checked, committed, changed, answered
         case noChecks = "no_checks"
@@ -191,11 +193,19 @@ struct Work: Codable, Equatable, Hashable, Sendable {
         var firstFailure: String?
         /// "copy" for a clean copy of the files, "folder" for the folder itself.
         var place: String?
+        var guardBlocked = 0
+        var guardWarned = 0
+        var fixRound = 0
+        var fixRounds = 3
 
         enum CodingKeys: String, CodingKey {
             case state, name, passed, failed, seconds, at
             case firstFailure = "first_failure"
             case place = "where"
+            case guardBlocked = "guard_blocked"
+            case guardWarned = "guard_warned"
+            case fixRound = "fix_round"
+            case fixRounds = "fix_rounds"
         }
     }
 
@@ -369,6 +379,10 @@ extension Work.Checks {
         at = c.kindly(.at)
         firstFailure = c.kindly(.firstFailure)
         place = c.kindly(.place)
+        guardBlocked = c.kindly(.guardBlocked) ?? 0
+        guardWarned = c.kindly(.guardWarned) ?? 0
+        fixRound = c.kindly(.fixRound) ?? 0
+        fixRounds = c.kindly(.fixRounds) ?? 3
     }
 }
 

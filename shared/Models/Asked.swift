@@ -5,19 +5,39 @@ struct Asked: Codable, Equatable, Sendable {
     /// The step behind the button, by its name in `Work.Step`.
     let step: String
     var branch: String?
+    /// Round numbers for automatic fix retries.
+    var round: Int?
+    var ofRounds: Int?
+    var auto = false
 
     enum CodingKeys: String, CodingKey {
         case step = "do"
         case branch
+        case round
+        case ofRounds = "of_rounds"
+        case auto
     }
 
     var line: String {
         switch step {
-        case "fix_checks": return Copy.Asked.fixChecks
+        case "fix_checks":
+            if let round, let ofRounds, round > 0, ofRounds > 0 {
+                return Copy.Asked.fixChecksAuto(round: round, of: ofRounds)
+            }
+            return Copy.Asked.fixChecks
         case "fix_clash": return Copy.Asked.fixClash(branch ?? "main")
         case "go_on": return Copy.Asked.goOn
         default: return Copy.Asked.something
         }
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        step = try c.decode(String.self, forKey: .step)
+        branch = c.kindly(.branch)
+        round = c.kindly(.round)
+        ofRounds = c.kindly(.ofRounds)
+        auto = c.kindly(.auto) ?? false
     }
 
     /// Finds those of a helper that does not mark them yet.
@@ -36,9 +56,12 @@ struct Asked: Codable, Equatable, Sendable {
         }
     }
 
-    init(step: String, branch: String? = nil) {
+    init(step: String, branch: String? = nil, round: Int? = nil, ofRounds: Int? = nil, auto: Bool = false) {
         self.step = step
         self.branch = branch
+        self.round = round
+        self.ofRounds = ofRounds
+        self.auto = auto
     }
 }
 

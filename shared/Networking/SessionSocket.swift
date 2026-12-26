@@ -79,6 +79,8 @@ final class SessionSocket: ObservableObject {
     @Published private(set) var lastRun: LastRun?
     /// Where the session stands and what comes next. `nil` from a helper that does not say.
     @Published private(set) var work: Work?
+    /// Latest second-agent review pushed over the socket.
+    @Published private(set) var review: ChangeReview?
     /// It has just stopped working, and what comes next is not said yet.
     @Published private(set) var isSettling = false
     /// What running checks print. Apart, so that only who shows it draws again.
@@ -139,6 +141,7 @@ final class SessionSocket: ObservableObject {
     var onRunInterruptedOrFailed: (() -> Void)?
     var onSessionUpdated: ((SessionSummary) -> Void)?
     var onWorkUpdated: ((Work) -> Void)?
+    var onReviewUpdated: ((ChangeReview) -> Void)?
     var onAutoApproveEnabled: (() -> Void)?
     var onPendingApprovalsChanged: ((Bool) -> Void)?
     var onPendingQuestionsChanged: ((Bool) -> Void)?
@@ -362,6 +365,7 @@ final class SessionSocket: ObservableObject {
         onRunInterruptedOrFailed = nil
         onSessionUpdated = nil
         onWorkUpdated = nil
+        onReviewUpdated = nil
         onAutoApproveEnabled = nil
         onPendingApprovalsChanged = nil
         onPendingQuestionsChanged = nil
@@ -1777,6 +1781,10 @@ final class SessionSocket: ObservableObject {
 
         case let .workUpdated(new):
             take(new)
+
+        case let .reviewUpdated(new):
+            if review != new { review = new }
+            onReviewUpdated?(new)
 
         case let .checkOutput(check, text):
             checkOutput.add(text, to: check)

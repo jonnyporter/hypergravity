@@ -158,6 +158,8 @@ enum Copy {
         static let checksPassed = "checks passed"
         static func failed(_ count: Int) -> String { "\(CountWords.number(count)) failed" }
         static let checksFailed = "checks failed"
+        // words: draft
+        static func guardBlocked(_ count: Int) -> String { "\(CountWords.number(count)) blocked" }
         /// Nobody else changed the same lines, neither in the main branch nor in other work.
         static let noClash = "no clash"
         static let looksForClashes = "checking clashes"
@@ -229,6 +231,8 @@ enum Copy {
         static func allPassed(_ count: Int) -> String { "All \(CountWords.number(count)) passed" }
         static func failed(_ name: String) -> String { "\(name) failed" }
         static func someFailed(_ failed: Int, of count: Int) -> String { "\(failed) of \(count) checks failed" }
+        // words: draft
+        static func blocked(_ count: Int) -> String { "\(CountWords.number(count, "check", "checks")) blocked" }
 
         /// Where: one or two sentences below the title. Longest each: 220.
         /// When: nothing was found. Says what checks are and that the project's files name none.
@@ -578,6 +582,39 @@ enum Copy {
             let count = CountWords.number(files, "new file", "new files")
             return "\(count)\(places.first.map { " in \($0)" } ?? "") \(files == 1 ? "is" : "are") excluded from this list and from commits."
         }
+
+        // words: draft
+        static let checking = "Checking changes and tests"
+        // words: draft
+        static let hideSpaces = "Hide spaces"
+        // words: draft
+        static let showSpaces = "Show spaces"
+        // words: draft
+        static let find = "Find"
+        // words: draft
+        static let noMatches = "No matches"
+        // words: draft
+        static let comment = "Comment"
+        // words: draft
+        static func commentCount(_ count: Int) -> String { CountWords.number(count, "line comment", "line comments") }
+        // words: draft
+        static let takeBack = "Take back part"
+        // words: draft
+        static func takeBackAsk(_ file: String) -> String { "Take back this part of \(file)?" }
+        // words: draft
+        static let takeBackNote = "Removes these uncommitted lines. A copy is saved first so you can undo."
+        // words: draft
+        static let partChanged = "This part changed on disk. Reload changes before taking it back."
+        // words: draft
+        static let undoPart = "Undo"
+        // words: draft
+        static let include = "Include"
+        // words: draft
+        static let leaveOut = "Leave out"
+        // words: draft
+        static let fine = "Fine"
+        // words: draft
+        static let unmark = "Clear fine"
     }
 
     // MARK: - Commit and pull request
@@ -612,6 +649,10 @@ enum Copy {
         /// When: the button was "Fix them". The agent got the names of the failed checks and what
         /// they printed.
         static let fixChecks = "Asked agent to fix failed checks"
+        // words: draft
+        static func fixChecksAuto(round: Int, of total: Int) -> String {
+            "Asked agent to fix failed checks, round \(CountWords.number(round)) of \(CountWords.number(total))"
+        }
         /// When: the button was "Sort it out". The agent got both versions of the lines. `branch` is
         /// usually "main".
         static func fixClash(_ branch: String) -> String { "Asked agent to resolve the clash with \(branch)" }
@@ -2075,5 +2116,83 @@ enum Copy {
         // words: draft
         /// Where: PairView ready-to-work row note when nothing is ready. Longest: 60.
         static let pairNotReadyNote = "Sign in or get a model on your Mac."
+    }
+
+    // MARK: - Agreed goal and review
+
+    enum Agreed {
+        // words: draft
+        static let label = "Agreed"
+        // words: draft
+        static let empty = "No agreed goal yet"
+        // words: draft
+        static let edit = "Edit"
+        // words: draft
+        static let goal = "Goal"
+        // words: draft
+        static let decisions = "Decisions"
+        // words: draft
+        static let boundaries = "Boundaries"
+        // words: draft
+        static let failed = "Tried and failed"
+        // words: draft
+        static let checks = "Checks"
+        // words: draft
+        static let save = "Save"
+        // words: draft
+        static let cancel = "Cancel"
+        // words: draft
+        static let saving = "Saving"
+    }
+
+    enum Review {
+        // words: draft
+        static func readFirst(first: Int, total: Int) -> String {
+            "\(CountWords.number(first)) of \(CountWords.number(total)) lines to read first"
+        }
+        // words: draft
+        static let packages = "New packages"
+        // words: draft
+        static let database = "Database change"
+        // words: draft
+        static let auth = "Sign-in change"
+        // words: draft
+        static let money = "Money change"
+        // words: draft
+        static let key = "Key or secret change"
+        // words: draft
+        static let command = "Command run"
+        // words: draft
+        static let network = "New network address"
+        // words: draft
+        static let build = "Build setting"
+        // words: draft
+        static let agent = "Agent instruction"
+        // words: draft
+        static let deleted = "File removed"
+        // words: draft
+        static let interface = "Public interface"
+        // words: draft
+        static let untested = "Untested branch"
+        // words: draft
+        static let moved = "Moved code folded"
+        // words: draft
+        static func reviewWith(_ agent: String) -> String { "Review with \(agent)" }
+        // words: draft
+        static let reviewLocal = "Review locally"
+        // words: draft
+        static let reviewing = "Reviewing changes against goal"
+        // words: draft
+        static let stale = "Out of date after edits"
+        // words: draft
+        static let reviewAgain = "Review again"
+        // words: draft
+        static let stop = "Stop"
+        // words: draft
+        static let noAgent = "No ready agent on this Mac to review these changes."
+        // words: draft
+        static let rounds = "Automatic fix rounds"
+        // words: draft
+        static let roundsNote = "Sends failed checks back to the agent up to this many times."
     }
 }

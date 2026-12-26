@@ -1180,24 +1180,53 @@ struct WorkspaceChangesResponse: Codable, Equatable, Sendable {
     let isGitRepo: Bool
     let branch: String?
     let files: [ChangedFileItem]
+    var tree: String?
+    var guardFindings: [GuardFinding]
+    var readFirst: ReadFirst?
+    var review: ChangeReview?
+    var comments: [LineComment]
 
     enum CodingKeys: String, CodingKey {
         case isGitRepo = "is_git_repo"
         case branch
         case files
+        case tree
+        case guardFindings = "guard_findings"
+        case readFirst = "read_first"
+        case review
+        case comments
     }
 
-    init(isGitRepo: Bool = false, branch: String? = nil, files: [ChangedFileItem] = []) {
+    init(
+        isGitRepo: Bool = false,
+        branch: String? = nil,
+        files: [ChangedFileItem] = [],
+        tree: String? = nil,
+        guardFindings: [GuardFinding] = [],
+        readFirst: ReadFirst? = nil,
+        review: ChangeReview? = nil,
+        comments: [LineComment] = []
+    ) {
         self.isGitRepo = isGitRepo
         self.branch = branch
         self.files = files
+        self.tree = tree
+        self.guardFindings = guardFindings
+        self.readFirst = readFirst
+        self.review = review
+        self.comments = comments
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        isGitRepo = try c.decodeIfPresent(Bool.self, forKey: .isGitRepo) ?? false
-        branch = try c.decodeIfPresent(String.self, forKey: .branch)
-        files = try c.decodeIfPresent([ChangedFileItem].self, forKey: .files) ?? []
+        isGitRepo = c.kindly(.isGitRepo) ?? false
+        branch = c.kindly(.branch)
+        files = c.kindly(all: .files)
+        tree = c.kindly(.tree)
+        guardFindings = c.kindly(all: .guardFindings)
+        readFirst = c.kindly(.readFirst)
+        review = c.kindly(.review)
+        comments = c.kindly(all: .comments)
     }
 }
 
@@ -1208,25 +1237,46 @@ struct ChangedFileItem: Codable, Identifiable, Equatable, Sendable {
     let diff: String
     /// Whether this session changed it. `nil` from a helper that does not say.
     var isOwn: Bool?
+    var contentHash: String?
+    /// `nil` from a helper that does not track fine marks.
+    var isFine: Bool?
+    /// Canonical server hunks; empty from an older helper.
+    var parts: [FilePart]
 
     enum CodingKeys: String, CodingKey {
-        case path, status, diff
+        case path, status, diff, parts
         case isOwn = "is_own"
+        case contentHash = "content_hash"
+        case isFine = "is_fine"
     }
 
-    init(path: String, status: String, diff: String = "", isOwn: Bool? = nil) {
+    init(
+        path: String,
+        status: String,
+        diff: String = "",
+        isOwn: Bool? = nil,
+        contentHash: String? = nil,
+        isFine: Bool? = nil,
+        parts: [FilePart] = []
+    ) {
         self.path = path
         self.status = status
         self.diff = diff
         self.isOwn = isOwn
+        self.contentHash = contentHash
+        self.isFine = isFine
+        self.parts = parts
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         path = try c.decode(String.self, forKey: .path)
-        status = try c.decodeIfPresent(String.self, forKey: .status) ?? "M"
-        diff = try c.decodeIfPresent(String.self, forKey: .diff) ?? ""
-        isOwn = try? c.decodeIfPresent(Bool.self, forKey: .isOwn)
+        status = c.kindly(.status) ?? "M"
+        diff = c.kindly(.diff) ?? ""
+        isOwn = c.kindly(.isOwn)
+        contentHash = c.kindly(.contentHash)
+        isFine = c.kindly(.isFine)
+        parts = c.kindly(all: .parts)
     }
 
     var fileName: String {
@@ -1594,6 +1644,8 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
     var asked: Asked? = nil
     /// Files changed by hand before this message and sent along to the agent.
     var byHand: [String] = []
+    /// Line comments attached when this message was sent.
+    var comments: [LineComment] = []
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -1601,6 +1653,7 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
         case role
         case asked
         case byHand = "by_hand"
+        case comments
         case content
         case reasoningContent = "reasoning_content"
         case imageDataURLs = "image_data_urls"
@@ -1619,7 +1672,8 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
         toolCalls: [ToolCallItem] = [],
         createdAt: String = ISO8601DateFormatter().string(from: Date()),
         thinkingSeconds: Double? = nil,
-        byHand: [String] = []
+        byHand: [String] = [],
+        comments: [LineComment] = []
     ) {
         self.id = id
         self.sessionID = sessionID
@@ -1631,6 +1685,7 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
         self.createdAt = createdAt
         self.thinkingSeconds = thinkingSeconds
         self.byHand = byHand
+        self.comments = comments
     }
 
     init(from decoder: Decoder) throws {
@@ -1647,6 +1702,7 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
         thinkingSeconds = try c.decodeIfPresent(Double.self, forKey: .thinkingSeconds)
         asked = try? c.decodeIfPresent(Asked.self, forKey: .asked)
         byHand = (c.kindly(all: .byHand) as [String]).filter { !$0.isEmpty }
+        comments = c.kindly(all: .comments)
     }
 }
 
@@ -1885,6 +1941,7 @@ enum ServerEvent: Decodable, Sendable {
     case toolCallUpdated(messageID: String, toolCall: ToolCallItem)
     case turnCompleted(message: ChatMessage, outcome: String?)
     case workUpdated(Work)
+    case reviewUpdated(ChangeReview)
     case checkOutput(check: String, text: String)
     case downloadUpdated(ModelDownload)
     case error(message: String)
@@ -1913,7 +1970,7 @@ enum ServerEvent: Decodable, Sendable {
         case questionID = "question_id"
         case outcome
         case lastRun = "last_run"
-        case work, check, text, download
+        case work, check, text, download, review
     }
 
     init(from decoder: Decoder) throws {
@@ -2000,6 +2057,8 @@ enum ServerEvent: Decodable, Sendable {
             self = .turnCompleted(message: msg, outcome: outcome)
         case "work_updated":
             self = .workUpdated(try c.decode(Work.self, forKey: .work))
+        case "review_updated":
+            self = .reviewUpdated(try c.decode(ChangeReview.self, forKey: .review))
         case "check_output":
             let check = try c.decodeIfPresent(String.self, forKey: .check) ?? ""
             self = .checkOutput(check: check, text: try c.decodeIfPresent(String.self, forKey: .text) ?? "")

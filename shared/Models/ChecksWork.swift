@@ -1,5 +1,16 @@
 import Foundation
 
+/// Talks to the checks endpoints. `ChecksWork` depends only on this protocol so tests can supply
+/// a fake helper.
+protocol ChecksHelper: AnyObject, Sendable {
+    func fetchChecks(sessionID: String) async throws -> CheckList
+    func runChecks(sessionID: String, only check: String?) async throws -> Work?
+    func stopChecks(sessionID: String) async throws -> Work?
+    func chooseChecks(sessionID: String, _ checks: [ChosenCheck]) async throws -> Work?
+    func setChecksByItself(_ isOn: Bool, project path: String) async throws
+    func setCheckRounds(_ rounds: Int, project path: String) async throws
+}
+
 /// The checks of one session, for the page that shows them.
 @MainActor
 final class ChecksWork: ObservableObject {
@@ -12,17 +23,25 @@ final class ChecksWork: ObservableObject {
     @Published var own = ""
 
     let socket: SessionSocket
-    private let client: APIClient
+    private let client: any ChecksHelper
+    private var roundsClock: UInt64 = 0
+    private var confirmedRounds: Int?
+    private var confirmedRoundsClock: UInt64 = 0
 
-    init(socket: SessionSocket, client: APIClient) {
+    init(socket: SessionSocket, client: any ChecksHelper) {
         self.socket = socket
         self.client = client
     }
 
     func look() async {
+        let started = roundsClock
         do {
             let new = try await client.fetchChecks(sessionID: socket.sessionID)
             if new != list { list = new }
+            if started == roundsClock {
+                confirmedRounds = new.rounds
+                confirmedRoundsClock = started
+            }
             problem = nil
         } catch {
             if !error.isCancellation { problem = error.localizedDescription }
@@ -64,8 +83,28 @@ final class ChecksWork: ObservableObject {
         }
     }
 
+    func setRounds(_ rounds: Int, project: String) async {
+        let clamped = min(max(rounds, 0), 3)
+        if confirmedRounds == nil { confirmedRounds = list?.rounds }
+        roundsClock &+= 1
+        let started = roundsClock
+        list?.rounds = clamped
+        do {
+            try await client.setCheckRounds(clamped, project: project)
+            if started >= confirmedRoundsClock {
+                confirmedRoundsClock = started
+                confirmedRounds = clamped
+            }
+            if started == roundsClock { problem = nil }
+        } catch {
+            guard started == roundsClock else { return }
+            if let confirmedRounds { list?.rounds = confirmedRounds }
+            if !error.isCancellation { problem = error.localizedDescription }
+        }
+    }
+
     @discardableResult
-    private func send(_ work: (APIClient, String) async throws -> Work?) async -> Bool {
+    private func send(_ work: (any ChecksHelper, String) async throws -> Work?) async -> Bool {
         guard !isSending else { return false }
         isSending = true
         defer { isSending = false }
@@ -92,17 +131,22 @@ struct ChecksWords: Equatable, Sendable {
         case choose
         case notRun, old, waiting, running, stopped, failed, passed
 
+        // ChecksView switches exhaustively on Stage and is outside this piece, so blocked aliases
+        // failed until ChecksView handles a distinct case.
+        static let blocked: Stage = .failed
+
         var isUnderWay: Bool { self == .waiting || self == .running }
     }
 
     let stage: Stage
+    var isBlocked = false
     let title: String
     var note: String?
     /// The first failure of all, with the name of its check.
     var firstFailure: (check: String, text: String)?
 
     static func == (a: ChecksWords, b: ChecksWords) -> Bool {
-        a.stage == b.stage && a.title == b.title && a.note == b.note
+        a.stage == b.stage && a.isBlocked == b.isBlocked && a.title == b.title && a.note == b.note
             && a.firstFailure?.check == b.firstFailure?.check && a.firstFailure?.text == b.firstFailure?.text
     }
 
@@ -114,22 +158,35 @@ struct ChecksWords: Equatable, Sendable {
             (stage, title) = (.looking, Copy.Checks.looking)
             return
         }
+        let chosen = list.chosen
+        let results = chosen.compactMap(\.result)
+        let current = chosen.first { $0.result?.state == .running }
+        let isWaiting = work?.state == .waiting || (work == nil && current == nil && results.contains { $0.state == .waiting })
+        let isRunning = work?.state == .running || current != nil
+        let isOld = work?.state == .old || results.contains(where: \.isOld)
+        let clearFindings = list.guardFindings.filter(\.clear)
+        let blockedCount = max(clearFindings.count, work?.guardBlocked ?? 0)
+        // Cached guard findings from an older tree must not hide stale results.
+        if !isWaiting, !isRunning, !(isOld && (work?.guardBlocked ?? 0) == 0), blockedCount > 0 {
+            stage = .blocked
+            isBlocked = true
+            title = Copy.Checks.blocked(blockedCount)
+            note = clearFindings.first.flatMap { $0.fact.isEmpty ? nil : $0.fact }
+            return
+        }
         guard !list.checks.isEmpty else {
             (stage, title, note) = (.nothing, Copy.Checks.nothing, Copy.Checks.nothingNote(project))
             return
         }
-        let chosen = list.chosen
         guard !chosen.isEmpty else {
             (stage, title, note) = (.choose, Copy.Checks.choose, Copy.Checks.chooseNote(project))
             return
         }
-        let results = chosen.compactMap(\.result)
-        let current = chosen.first { $0.result?.state == .running }
-        if work?.state == .waiting || (work == nil && current == nil && results.contains { $0.state == .waiting }) {
+        if isWaiting {
             (stage, title, note) = (.waiting, Copy.Checks.waiting, Copy.Checks.waitingNote)
             return
         }
-        if work?.state == .running || current != nil {
+        if isRunning {
             (stage, title) = (.running, (current?.name ?? work?.name).map(Copy.Checks.running) ?? Copy.Checks.runningSome)
             note = Self.place(current?.result?.place ?? work?.place, isOver: false)
             return
@@ -140,7 +197,7 @@ struct ChecksWords: Equatable, Sendable {
         }
         let sum = Self.sum(chosen)
         let last = results.compactMap(\.at).max().map { TimestampFormatter.short($0) }
-        if work?.state == .old || results.contains(where: \.isOld) {
+        if isOld {
             (stage, title, note) = (.old, Copy.Checks.old, Copy.Checks.oldNote(sum, last))
             return
         }

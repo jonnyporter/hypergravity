@@ -12,7 +12,7 @@ extension Work {
     var opens: WorkPlace? {
         switch reason {
         case .landing, .lost, .notLanded: return .main
-        case .checking, .checksFailed: return .checks
+        case .checking, .checksFailed, .testsBent, .roundsExhausted: return .checks
         case .clash: return .clash
         default: return nil
         }
@@ -75,6 +75,9 @@ struct WorkFact: Equatable, Identifiable, Sendable {
     private static func checks(_ checks: Work.Checks) -> WorkFact {
         func fact(_ text: String, _ tone: Tone = .quiet) -> WorkFact {
             WorkFact(id: "checks", words: .text(text), tone: tone, opens: .checks)
+        }
+        if checks.guardBlocked > 0, ![.waiting, .running, .looking, .old].contains(checks.state) {
+            return fact(Copy.Fact.guardBlocked(checks.guardBlocked), .bad)
         }
         switch checks.state {
         case .none: return fact(Copy.Fact.noChecks)
