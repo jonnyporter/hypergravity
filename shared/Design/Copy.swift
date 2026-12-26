@@ -3574,6 +3574,121 @@ enum Copy {
         }
     }
 
+    // MARK: - Standalone iPhone conversations
+
+    enum PhoneLocal {
+        // words: draft
+        /// Where: outlined link on PairScreen and OfflineHome. Longest: 24.
+        static let entry = "Talk on this iPhone"
+        // words: draft
+        /// Where: screen heading for standalone conversations on iPhone. Longest: 20.
+        static let screenTitle = "On this iPhone"
+        // words: draft
+        /// Where: empty state when no standalone conversations exist yet. Longest: 48.
+        static let empty = "No conversations on this iPhone yet."
+        // words: draft
+        /// Where: backend picker row and transcript label. Longest: 32.
+        static let appleModelName = "Apple’s model on this iPhone"
+        // words: draft
+        /// Where: compact backend chip label. Longest: 16.
+        static let appleModelShortName = "Apple’s model"
+        // words: draft
+        /// Where: honest scope note at top of standalone conversation. Longest: 96.
+        static let appleModelLimitNote = "Best for short questions and titles. Not suited for code edits, large files, or current news."
+        // words: draft
+        /// Where: shown when Apple Intelligence is unavailable for any reason. Longest: 96.
+        static let appleModelUnavailable = "Apple’s model isn’t available on this iPhone. Add an address with your own key instead."
+        // words: draft
+        static let appleModelNotEligible = "This iPhone doesn’t support Apple’s model. Add an address with your own key instead."
+        // words: draft
+        static let appleModelDisabled = "Turn on Apple Intelligence in Settings to use Apple’s model on this iPhone."
+        // words: draft
+        static let appleModelPreparing = "Apple’s model is still getting ready on this iPhone. Try again shortly."
+        // words: draft
+        static let appleModelEmptyReply = "Apple’s model returned no answer. Try rephrasing your question."
+        // words: draft
+        static let appleModelFailed = "Apple’s model couldn’t answer right now. Your conversation stayed safe."
+        // words: draft
+        /// Where: note in the keyed address form on iPhone. Longest: 96.
+        static let keyedAddressFormNote = "API keys stay in this iPhone’s Keychain and are never sent to your Mac or the relay."
+        // words: draft
+        static let keySaved = "Key saved"
+        // words: draft
+        static let keyMissing = "Key missing"
+        // words: draft
+        /// Where: URL validation error in the keyed address form. Longest: 70.
+        static let addressURLError = "Enter an https address without a key or query in the URL."
+        // words: draft
+        static let endpointKeyMissingError = "No API key is saved for this address. Add a key and try again."
+        // words: draft
+        static let endpointEmptyKeyError = "Enter an API key before saving."
+        // words: draft
+        static func endpointKeychainError(_ status: Int32) -> String {
+            "Couldn’t access this iPhone’s Keychain (\(status)). Your conversations stayed safe."
+        }
+        // words: draft
+        static let endpointEmptyReply = "This address returned no answer. Try again."
+        // words: draft
+        static let endpointBadResponse = "This address returned a reply Hypergravity doesn’t recognize."
+        // words: draft
+        static let endpointNetworkError = "Couldn’t reach this address. Check your connection and try again."
+        // words: draft
+        static let endpointRedirectBlocked = "This address tried to redirect, so the key wasn’t forwarded."
+        // words: draft
+        static func endpointHTTPStatus(_ code: Int) -> String {
+            switch code {
+            case 401, 403:
+                return "The saved key was rejected. Update the key and try again."
+            case 404:
+                return "This address didn’t match an API route. Check the path and try again."
+            case 429:
+                return "This address asked to slow down. Wait a moment and try again."
+            default:
+                return "This address returned error \(code). Try again later."
+            }
+        }
+        // words: draft
+        static let endpointUnavailable = "Add a valid https address and save its key before sending."
+        // words: draft
+        /// Where: reconnect banner and button to copy standalone conversations to Mac. Longest: 60.
+        static let copyToMacButton = "Copy to Mac"
+        // words: draft
+        static func copyToMacBanner(_ count: Int) -> String {
+            count == 1
+                ? "1 iPhone conversation ready to copy to your Mac."
+                : "\(CountWords.number(count)) iPhone conversations ready to copy to your Mac."
+        }
+        // words: draft
+        static func copying(_ count: Int) -> String {
+            count == 1 ? "Copying 1 conversation" : "Copying \(CountWords.number(count)) conversations"
+        }
+        // words: draft
+        /// Where: switch in iPhone keyed addresses settings, off by default. Longest: 40.
+        static let autoCopySwitch = "Copy automatically when Mac connects"
+        // words: draft
+        /// Where: shown when POST /api/sessions/import-phone returns 404. Longest: 80.
+        static let olderMacCopyError = "Update Hypergravity on your Mac to copy iPhone conversations there."
+        // words: draft
+        static let waitingForUpdatedMac = "Waiting for updated Mac"
+        // words: draft
+        static let deletedOnMac = "Deleted on your Mac"
+        // words: draft
+        static let syncedStatus = "Copied to Mac"
+        // words: draft
+        static let pendingSyncStatus = "Ready to copy"
+        // words: draft
+        static let localOnlyStatus = "On this iPhone"
+        // words: draft
+        static let copyFailedNote = "Couldn’t copy to your Mac. Conversations stayed on this iPhone."
+        // words: draft
+        static func dailyUsage(_ count: Int) -> String {
+            count == 1 ? "1 message today" : "\(CountWords.number(count)) messages today"
+        }
+        // words: draft
+        /// Where: note shown on sessions imported from iPhone. Longest: 70.
+        static let importNote = "Copied from your iPhone. Choose an agent to continue here."
+    }
+
     // MARK: - Decisions queue
 
     enum Decisions {
