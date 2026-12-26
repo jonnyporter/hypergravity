@@ -252,7 +252,11 @@ struct ClashDetail: Decodable, Equatable, Sendable {
 }
 
 /// One piece of work on its way into main, in full.
-struct WorkPiece: Decodable, Equatable, Sendable {
+struct WorkPiece: Decodable, Equatable, Identifiable, Sendable {
+    enum State: String, Decodable, Equatable, Sendable {
+        case nothing, open, arrived, lost, unclear
+    }
+
     struct Commit: Decodable, Equatable, Identifiable, Sendable {
         let id: String
         var title: String
@@ -326,27 +330,86 @@ struct WorkPiece: Decodable, Equatable, Sendable {
         }
     }
 
+    var id: String = ""
+    var state: State = .nothing
+    var branch: String?
+    var folder: String?
     var commits: [Commit] = []
     var lost: [Lost] = []
     /// The merge that brought it into main.
     var landedBy: Commit?
+    /// Files that clash with the target branch. `nil` when nobody could check.
+    var clash: [String]?
+    var files: Int?
+    var added: Int?
+    var removed: Int?
+    var openFiles: Int?
+    var behind: Int?
+    var isComplete = true
 
     enum CodingKeys: String, CodingKey {
-        case commits, lost
+        case id, state, branch, folder, commits, lost, clash, files, added, removed, behind
         case landedBy = "landed_by"
+        case openFiles = "open_files"
+        case isComplete = "is_complete"
     }
 
-    init(commits: [Commit] = [], lost: [Lost] = [], landedBy: Commit? = nil) {
+    init(
+        id: String = "",
+        state: State = .nothing,
+        branch: String? = nil,
+        folder: String? = nil,
+        commits: [Commit] = [],
+        lost: [Lost] = [],
+        landedBy: Commit? = nil,
+        clash: [String]? = nil,
+        files: Int? = nil,
+        added: Int? = nil,
+        removed: Int? = nil,
+        openFiles: Int? = nil,
+        behind: Int? = nil,
+        isComplete: Bool = true
+    ) {
+        self.id = id
+        self.state = state
+        self.branch = branch
+        self.folder = folder
         self.commits = commits
         self.lost = lost
         self.landedBy = landedBy
+        self.clash = clash
+        self.files = files
+        self.added = added
+        self.removed = removed
+        self.openFiles = openFiles
+        self.behind = behind
+        self.isComplete = isComplete
     }
 
     init(from decoder: Decoder) throws {
+        struct KindlyString: Decodable {
+            let value: String?
+            init(from decoder: Decoder) throws { value = try? String(from: decoder) }
+        }
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.kindly(.id) ?? ""
+        state = c.kindly(.state) ?? .nothing
+        branch = c.kindly(.branch)
+        folder = c.kindly(.folder)
         commits = c.kindly(all: .commits)
         lost = c.kindly(all: .lost)
         landedBy = c.kindly(.landedBy)
+        // Preserve nil (unchecked) distinct from [] (checked, no clash), and treat an all-malformed
+        // non-empty array as nil rather than "checked, no clash".
+        let rawClash: [KindlyString]? = c.kindly(.clash)
+        let clashStrings = rawClash?.compactMap(\.value)
+        clash = (rawClash?.isEmpty == false && clashStrings?.isEmpty == true) ? nil : clashStrings
+        files = c.kindly(.files)
+        added = c.kindly(.added)
+        removed = c.kindly(.removed)
+        openFiles = c.kindly(.openFiles)
+        behind = c.kindly(.behind)
+        isComplete = c.kindly(.isComplete) ?? true
     }
 }
 

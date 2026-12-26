@@ -1619,4 +1619,123 @@ enum Copy {
         /// Where: button beside the LM Studio address field in model settings. Longest: 10.
         static let save = "Save"
     }
+
+    // MARK: - The project page
+
+    enum Project {
+        // words: draft
+        /// Where: sidebar section heading on Mac and entry row on iPhone. Longest: 20.
+        static let name = "Projects"
+        // words: draft
+        /// Where: session menu item on Mac. Longest: 20.
+        static let openProject = "Open project"
+        // words: draft
+        /// Where: bar button to start a session in this project. Longest: 20.
+        static let newSession = "New session"
+
+        // words: draft
+        /// Where: filled main button when two or more sessions are ready to merge. Longest: 18.
+        static func mergeReady(_ count: Int) -> String { "Merge \(CountWords.number(count)) ready" }
+        // words: draft
+        /// Where: disabled main button while queued merges run. Longest: 18.
+        static let merging = "Merging"
+
+        // words: draft
+        /// Where: filled main button in a folder without Git. Longest: 16.
+        static let startGit = "Start Git"
+        // words: draft
+        /// Where: disabled main button while Git starts in the folder. Longest: 16.
+        static let startingGit = "Starting Git"
+        // words: draft
+        /// Where: inline confirmation title before running git init. Longest: 120.
+        static func startGitTitle(_ name: String) -> String { "Start Git in \(name)?" }
+        // words: draft
+        /// Where: inline confirmation explanation before running git init. Longest: 120.
+        static let startGitNote = "Creates an empty Git repository here. No files are changed or committed."
+
+        // words: draft
+        /// Where: section headings on the project page. Longest each: 20.
+        static let toCleanUp = "To clean up"
+        // words: draft
+        static let running = "Running"
+        // words: draft
+        static let checkpoints = "Checkpoints"
+        // words: draft
+        static let preferences = "Preferences"
+
+        // words: draft
+        /// Where: placeholder in the filter field when a project has many graph items. Longest: 40.
+        static let filterPlaceholder = "Filter items"
+        // words: draft
+        /// Where: footer below landed items when older merges were capped. Longest: 40.
+        static func moreInMain(_ count: Int, _ branch: String) -> String { "and \(CountWords.number(count)) older in \(branch)" }
+        // words: draft
+        /// Where: clash note below a piece row in the project picture. Longest: 80.
+        static func clashesWith(_ title: String, _ files: String) -> String { "Clashes with \(title): \(files)" }
+
+        // words: draft
+        /// Where: quiet action on a landed session copy row. Longest each: 16.
+        static let removeCopy = "Remove copy"
+        // words: draft
+        static let removing = "Removing"
+        // words: draft
+        /// Where: quiet action on a running port or root web page on Mac. Longest: 16.
+        static let openInBrowser = "Open"
+        // words: draft
+        /// Where: second-press stop action on a program that did not exit. Longest each: 16.
+        static let forceStop = "Force stop"
+        // words: draft
+        static let stopping = "Stopping"
+        // words: draft
+        /// Where: action in piece detail when linked to a session. Longest: 16.
+        static let openSession = "Open session"
+
+        // words: draft
+        /// Where: checkpoint section action and inline label field. Longest each: 24.
+        static let saveCheckpoint = "Save checkpoint"
+        // words: draft
+        static let saving = "Saving"
+        // words: draft
+        static let checkpointLabel = "Optional name"
+        // words: draft
+        /// Where: empty state in the checkpoints section. Longest: 90.
+        static let noCheckpoints = "No checkpoints saved yet. Save one before a risky change."
+
+        // words: draft
+        /// Where: title and fallback button label in the checkpoint restore sheet. Longest each: 20.
+        static let restoreTitle = "Restore files?"
+        // words: draft
+        static let restoreButton = "Restore files"
+        // words: draft
+        /// Where: restore button showing how many files are selected. Longest: 22.
+        static func restoreSelected(_ count: Int) -> String {
+            count == 1 ? "Restore 1 file" : "Restore \(CountWords.number(count)) files"
+        }
+        // words: draft
+        /// Where: note shown when HEAD moved since the checkpoint was saved. Longest: 90.
+        static let branchMovedNote = "Commits stay as they are. Only the selected files change."
+        // words: draft
+        /// Where: note shown after a checkpoint restore completes. Longest: 90.
+        static let restoredNote = "Files restored. A safety checkpoint was saved first."
+        // words: draft
+        /// Where: note shown when restore moved new files into quarantine. Longest: 100.
+        static func movedAside(_ count: Int, _ folder: String) -> String {
+            count == 1 ? "Moved 1 new file to \(folder)." : "Moved \(CountWords.number(count)) new files to \(folder)."
+        }
+
+        // words: draft
+        /// Where: landing-mode choices in preferences. Longest each: 24.
+        static func landsByMerge(_ branch: String) -> String { "Merge into \(branch)" }
+        // words: draft
+        static let landsByPR = "Open pull request"
+        // words: draft
+        /// Where: always-allowed commands list and remove action. Longest each: 20.
+        static let alwaysAllowed = "Always allowed"
+        // words: draft
+        static let removeAllowed = "Remove"
+
+        // words: draft
+        /// Where: iPhone fallback when the Mac helper predates project routes. Longest: 80.
+        static let updateMac = "Update Hypergravity on your Mac to view projects."
+    }
 }
