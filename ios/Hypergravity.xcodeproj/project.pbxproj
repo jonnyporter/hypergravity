@@ -23,6 +23,7 @@
 		1924E5A03B2D742417604FA1 /* Newsreader-Italic.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 3BF92B71A2C5D4A747F9F669 /* Newsreader-Italic.ttf */; };
 		1C238E23C99D923B05261A09 /* TipJarManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC7075BE81BC2505100046D5 /* TipJarManager.swift */; };
 		1CC89A7F383E0E5ACD57CBEE /* HypergravityApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48C36E2B8E985E3EF8576802 /* HypergravityApp.swift */; };
+		1DA467B3331BBC656906A4E0 /* default-keybindings.json in Resources */ = {isa = PBXBuildFile; fileRef = 41EF2709B1108537EB6F992A /* default-keybindings.json */; };
 		1E7B5132C9B8F567435938E2 /* HypergravityWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = B418B808AD37FC028189858C /* HypergravityWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		1F92B9186213C8BA342F7D0F /* WorkerPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1894DB0616A90682B14A375E /* WorkerPicker.swift */; };
 		1FBCB53454156C856F566FBD /* Overview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5ABC5B47685A8BAC9CB5CC6E /* Overview.swift */; };
@@ -190,6 +191,7 @@
 		D1420393CDD8EB10D6976493 /* ChatScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34024C0433A2D4E8E3317683 /* ChatScreen.swift */; };
 		D1574F19A1B7CE0244A9D58E /* Composer.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB6F2B78F68B5D86A97A58E8 /* Composer.swift */; };
 		D1691FCC17D6588EA3FC2F66 /* ColorsScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98930AA047D69969B981FD0A /* ColorsScreen.swift */; };
+		D3996FE45F0352D60DE40554 /* Keybindings.swift in Sources */ = {isa = PBXBuildFile; fileRef = EED1351A4FC2C37740D3FF55 /* Keybindings.swift */; };
 		D3E3AC38DCB1D2509D0E0123 /* NewSessionDraft.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C374ED6AD64EE3EE121DC26 /* NewSessionDraft.swift */; };
 		D5B1754C844B280661315CE8 /* SessionGroups.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3442A920218C616C579FE5E9 /* SessionGroups.swift */; };
 		DBADAB8865D99880D3414260 /* CodeColors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 058F6B3A1A522D6E6A826878 /* CodeColors.swift */; };
@@ -297,6 +299,7 @@
 		3C8CCE753A93DE5242630274 /* HomeScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeScreen.swift; sourceTree = "<group>"; };
 		403F3003BF7FB1A2F1D28164 /* ChatModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatModel.swift; sourceTree = "<group>"; };
 		41E7FABBF2653D04B3755F2F /* ByHand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ByHand.swift; sourceTree = "<group>"; };
+		41EF2709B1108537EB6F992A /* default-keybindings.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "default-keybindings.json"; sourceTree = "<group>"; };
 		42C95023202F4895FFFC4224 /* PhoneLocalViewState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneLocalViewState.swift; sourceTree = "<group>"; };
 		4464A8FBCB0639B7747DC9AE /* WorkPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkPage.swift; sourceTree = "<group>"; };
 		48C36E2B8E985E3EF8576802 /* HypergravityApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HypergravityApp.swift; sourceTree = "<group>"; };
@@ -435,6 +438,7 @@
 		E7F34444B72CA251DD1C823E /* FoundWords.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoundWords.swift; sourceTree = "<group>"; };
 		E994FB2A87BB971369D7A92E /* Buttons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Buttons.swift; sourceTree = "<group>"; };
 		EB6F2B78F68B5D86A97A58E8 /* Composer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Composer.swift; sourceTree = "<group>"; };
+		EED1351A4FC2C37740D3FF55 /* Keybindings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Keybindings.swift; sourceTree = "<group>"; };
 		EF750491342D6DD80DE42142 /* WorkCalls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkCalls.swift; sourceTree = "<group>"; };
 		EF7C47CFE6EB0B5202CD8AB8 /* PhoneEndpointKeychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneEndpointKeychain.swift; sourceTree = "<group>"; };
 		EFB4305C69B9297916582F3E /* PushKeyStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushKeyStore.swift; sourceTree = "<group>"; };
@@ -589,6 +593,14 @@
 			path = Notifications;
 			sourceTree = "<group>";
 		};
+		9DC3780F7DB31BED4141E5EA /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				41EF2709B1108537EB6F992A /* default-keybindings.json */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
 		AD981DA99F0F2D93654AC234 = {
 			isa = PBXGroup;
 			children = (
@@ -692,6 +704,7 @@
 				E222FEA52C9C0188D868C595 /* DocumentWork.swift */,
 				B7A945C6ED7EF50FF5307834 /* FirstStart.swift */,
 				68A7178C77BD9950C0EE0701 /* GitWork.swift */,
+				EED1351A4FC2C37740D3FF55 /* Keybindings.swift */,
 				181F879497BC37E9F4004C23 /* LineOrigin.swift */,
 				72AA93296F94E362E6F0E622 /* ListFreeze.swift */,
 				904346023C41BB9C213F7D31 /* MainWork.swift */,
@@ -771,6 +784,7 @@
 				9364798BF051DD354E353765 /* Notifications */,
 				E4F88D50FFDFFCE04128F4F0 /* PhoneLocal */,
 				7D6996574A6B98277FAE8E4A /* Project */,
+				9DC3780F7DB31BED4141E5EA /* Resources */,
 				03EEBB1379C7839497F4D600 /* Shaders */,
 				6E0C2FAE33B0F9A76EC1FC28 /* Speaking */,
 				DFBDCCEC4DF2C4BE57011CA4 /* Transcript */,
@@ -943,6 +957,7 @@
 				3EA7EB74E434C9485A10A223 /* LICENSES.txt in Resources */,
 				1924E5A03B2D742417604FA1 /* Newsreader-Italic.ttf in Resources */,
 				BEDE232470B9490C1B6F3A86 /* Newsreader-Regular.ttf in Resources */,
+				1DA467B3331BBC656906A4E0 /* default-keybindings.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1071,6 +1086,7 @@
 				00DD0E1AE1E79BE00BA12F5D /* IntentPolicy.swift in Sources */,
 				B37BFC5A535DBDA0C3448EA8 /* KeyFinder.swift in Sources */,
 				6F8D5B4E51E7E3F10EC64517 /* KeyNotice.swift in Sources */,
+				D3996FE45F0352D60DE40554 /* Keybindings.swift in Sources */,
 				817EE8B7B28DDE0F44EAB5A9 /* LineChange.swift in Sources */,
 				5E21D9EA86A993D412891084 /* LineOrigin.swift in Sources */,
 				C14BADD0B129BAAAD104DE09 /* LineStarts.swift in Sources */,

@@ -3112,3 +3112,85 @@ IMPORT_FILE_MISSING: Sentence = "The original file was removed. You can start wi
 # Tried to start a scan or clear the index while another scan is still running.
 # words: draft
 IMPORT_SCAN_RUNNING: Sentence = "A scan is already running. Wait for it to finish."
+
+
+# ------------------------------------------------------------- keybindings
+
+# Couldn't read or parse keybindings.json on disk; defaults remain active.
+# words: draft
+KEYBINDINGS_LOAD_FAILED: Sentence = "Couldn’t load keybindings.json. Previous shortcuts stay active."
+
+# Keybindings schema version or structure is invalid.
+# words: draft
+KEYBINDINGS_BAD_SCHEMA: Sentence = "Couldn’t read these shortcuts. Check the file format and try again."
+
+
+# A keybinding names a command not in default-keybindings.json.
+# words: draft
+def key_unknown_command(command: str) -> Sentence:
+    return f"Unknown command: {command}."
+
+
+# A command appears more than once in keybindings.json.
+# words: draft
+def key_duplicate_command(command: str) -> Sentence:
+    return f"Shortcut for {command} is listed more than once."
+
+
+# A keybinding uses an unsupported or empty key name.
+# words: draft
+def key_invalid(key: str) -> Sentence:
+    return f"Unrecognized key: {key}." if key else "Choose a key for this shortcut."
+
+
+# A keybinding uses an unsupported modifier name.
+# words: draft
+def key_invalid_modifier(modifier: str) -> Sentence:
+    return f"Unrecognized modifier: {modifier}."
+
+
+# A keybinding uses an unsupported context name.
+# words: draft
+def key_invalid_context(context: str) -> Sentence:
+    return f"Unrecognized context: {context}."
+
+
+# A keybinding uses a shortcut reserved by macOS.
+# words: draft
+def key_reserved(keys: str) -> Sentence:
+    return f"{keys} belongs to macOS and can’t be changed."
+
+
+# A keybinding tries to use Escape, which closes panels and recorders.
+# words: draft
+def key_escape(keys: str) -> Sentence:
+    return f"{keys} is reserved for closing panels and can’t be changed."
+
+
+# A keybinding uses a fixed menu shortcut from Hypergravity.
+# words: draft
+def key_fixed_menu(keys: str) -> Sentence:
+    return f"{keys} is used by Hypergravity menus and can’t be changed."
+
+
+# A keybinding uses a text editing shortcut in a view where typing needs it.
+# words: draft
+def key_editing(keys: str) -> Sentence:
+    return f"{keys} is used for editing text in this view."
+
+
+# A printing key or shift-only key needs Command, Option, or Control.
+# words: draft
+KEY_MODIFIER_REQUIRED: Sentence = "Add Command, Option, or Control so this doesn’t block typing."
+
+
+# A bare Return, Delete, or arrow key was assigned in an unsupported context.
+# words: draft
+def key_context_restricted(keys: str, allowed: str) -> Sentence:
+    return f"{keys} can only be used without modifiers {allowed}."
+
+
+# Two commands share the same shortcut in overlapping contexts.
+# words: draft
+def key_clash(command: str, context: str) -> Sentence:
+    return f"Already used by {command} ({context})."

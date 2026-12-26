@@ -83,6 +83,7 @@ from .lmstudio import LMStudioClient
 from .localmodels.routes import register_model_routes
 from .localmodels.service import models_for
 from .local_api import register_local_routes, register_overview_routes, require_this_mac
+from .keys_api import register_keys_routes
 from .model_memory import ModelMemory
 from .models import (
     NEW_SESSION_TITLE,
@@ -912,6 +913,7 @@ def create_app(
     register_docs_routes(app, require_auth)
     register_model_routes(app, require_auth, require_this_mac)
     register_tools_routes(app, require_auth, require_this_mac)
+    register_keys_routes(app, require_auth, require_this_mac)
     register_first_start_routes(app, require_auth)
     register_glance_routes(app, require_auth)
     register_import_routes(

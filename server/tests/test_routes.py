@@ -37,6 +37,8 @@ _ROUTES = {
     "DELETE /api/pairing": _HERE,
     "POST /api/pairing/rotate": _HERE,
     "GET /api/devices": _HERE,
+    "GET /api/keys": 200,
+    "PUT /api/keys": _HERE,
     "GET /api/devices/me": 200,
     "PUT /api/devices/me/push": 422,
     "DELETE /api/devices/me/push": 200,
