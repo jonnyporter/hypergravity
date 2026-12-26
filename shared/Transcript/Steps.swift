@@ -11,6 +11,42 @@ struct Thought: Identifiable, Equatable, Sendable {
     var startedAt: Date?
 }
 
+/// One sub-agent spawned by a step, with the ordered tool calls it made.
+struct TranscriptSubAgent: Identifiable, Equatable, Sendable {
+    let id: String
+    let title: String
+    let helper: ToolCallItem
+    var tools: [ToolCallItem] = []
+    /// Nesting level inside the parent step's sub-agent block (0 at the first level under the row).
+    var depth: Int = 0
+    var stoppedWithParent: Bool = false
+    /// False for the step's own root helper, whose details are rendered by StepDetails.
+    var showsHelperDetails: Bool = false
+
+    static func toolExpansionKey(agentID: String, toolID: String) -> String {
+        "\(agentID)::\(toolID)"
+    }
+
+    var isRunning: Bool {
+        helper.status == .running || tools.contains { $0.status == .running }
+    }
+
+    var statusKind: StatusMark.Kind {
+        if isRunning { return .working }
+        if helper.status == .pendingApproval || helper.status == .waitingAnswer
+            || tools.contains(where: { $0.status == .pendingApproval || $0.status == .waitingAnswer }) {
+            return .waiting
+        }
+        if helper.status == .error || tools.contains(where: { $0.status == .error }) {
+            return .failed
+        }
+        if helper.status == .rejected || stoppedWithParent {
+            return .unfinished
+        }
+        return .arrived
+    }
+}
+
 /// One line in the list of what it did: a tool, several looks in a row, or a thought.
 struct TranscriptStep: Identifiable, Equatable, Sendable {
     let id: String
@@ -18,16 +54,32 @@ struct TranscriptStep: Identifiable, Equatable, Sendable {
     var thoughts: [Thought] = []
     /// Short remarks between two tools, kept with the step they led to.
     var remarks: [String] = []
+    /// Sub-agents and their ordered tool calls folded under this step.
+    var subAgents: [TranscriptSubAgent] = []
     /// When the work under way began.
     var startedAt: Date?
 
     var isRunning: Bool {
         tools.contains { $0.status == .running }
+            || subAgents.contains(where: \.isRunning)
             || (tools.isEmpty && thoughts.contains(where: \.isRunning))
     }
 
-    var hasDetails: Bool {
+    var hasOwnDetails: Bool {
         !remarks.isEmpty || !thoughts.isEmpty || tools.contains(where: StepWords.hasDetails)
+    }
+
+    var hasDetails: Bool {
+        hasOwnDetails || !subAgents.isEmpty
+    }
+
+    var subAgentCount: Int { subAgents.count }
+
+    var subAgentStepCount: Int { subAgents.reduce(0) { $0 + $1.tools.count } }
+
+    var subAgentsSummary: String? {
+        guard !subAgents.isEmpty else { return nil }
+        return Copy.Agents.subAgentsSummary(agents: subAgentCount, steps: subAgentStepCount)
     }
 }
 
@@ -412,6 +464,20 @@ enum StepWords {
         ].contains(name)
     }
 
+    static func isStopped(_ tool: ToolCallItem) -> Bool {
+        Ending(tool) == .stopped
+    }
+
+    static func statusKind(_ tool: ToolCallItem) -> StatusMark.Kind {
+        switch tool.status {
+        case .running: return .working
+        case .pendingApproval, .waitingAnswer: return .waiting
+        case .completed: return .arrived
+        case .rejected: return .unfinished
+        case .error: return .failed
+        }
+    }
+
     static func hasDetails(_ tool: ToolCallItem) -> Bool {
         if tool.name == "run_command" { return true }
         return !(tool.diffPreview ?? "").isEmpty || !(tool.output ?? "").isEmpty
@@ -442,6 +508,7 @@ struct StepList: View {
     var visibleCount = 7
 
     @State private var openIDs: Set<String> = []
+    @State private var openSubAgentIDs: Set<String> = []
     @State private var showsAll = false
     @ScaledMetric(relativeTo: .subheadline) private var markWidth: CGFloat = 14
     @ScaledMetric(relativeTo: .subheadline) private var rowHeight: CGFloat = 34
@@ -464,13 +531,20 @@ struct StepList: View {
                     step: step,
                     seconds: seconds[step.id],
                     isOpen: openIDs.contains(step.id),
+                    isSubAgentsOpen: openSubAgentIDs.contains(step.id),
                     markWidth: markWidth,
-                    minHeight: rowHeight
-                ) {
-                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
-                        if openIDs.remove(step.id) == nil { openIDs.insert(step.id) }
+                    minHeight: rowHeight,
+                    onToggle: {
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
+                            if openIDs.remove(step.id) == nil { openIDs.insert(step.id) }
+                        }
+                    },
+                    onToggleSubAgents: {
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
+                            if openSubAgentIDs.remove(step.id) == nil { openSubAgentIDs.insert(step.id) }
+                        }
                     }
-                }
+                )
             }
         }
         .background(alignment: .topLeading) {
@@ -502,9 +576,11 @@ struct StepRow: View {
     let step: TranscriptStep
     var seconds: Double?
     let isOpen: Bool
+    var isSubAgentsOpen = false
     var markWidth: CGFloat = 14
     var minHeight: CGFloat = 34
     let onToggle: () -> Void
+    var onToggleSubAgents: (() -> Void)? = nil
 
     @Environment(\.isMacInReach) private var isMacInReach
 
@@ -516,6 +592,26 @@ struct StepRow: View {
         #else
         nil
         #endif
+    }
+
+    private var toggleSubAgents: () -> Void {
+        onToggleSubAgents ?? onToggle
+    }
+
+    private var opensSubAgentsFromRow: Bool {
+        !step.hasOwnDetails && !step.subAgents.isEmpty
+    }
+
+    private var rowToggle: () -> Void {
+        opensSubAgentsFromRow ? toggleSubAgents : onToggle
+    }
+
+    private var rowHint: String {
+        guard step.hasDetails else { return "" }
+        if opensSubAgentsFromRow {
+            return isSubAgentsOpen ? "Hides other agent steps" : "Shows other agent steps" // words: draft
+        }
+        return isOpen ? "Hides details" : "Shows details"
     }
 
     var body: some View {
@@ -530,14 +626,16 @@ struct StepRow: View {
                 .padding(.vertical, 4)
                 .frame(minHeight: minHeight)
                 .background {
-                    Button(action: onToggle) { Color.clear }
+                    Button(action: rowToggle) { Color.clear }
                         .buttonStyle(.row)
                         .disabled(!step.hasDetails)
-                        .accessibilityLabel(isOpen ? "Hide details" : "Show details")
+                        .accessibilityLabel(opensSubAgentsFromRow
+                            ? (isSubAgentsOpen ? "Hide other agent steps" : "Show other agent steps") // words: draft
+                            : (isOpen ? "Hide details" : "Show details"))
                 }
                 .accessibilityElement(children: .contain)
             } else {
-                Button(action: onToggle) {
+                Button(action: rowToggle) {
                     HStack(spacing: 12) {
                         mark
                         StepSentence(text: text)
@@ -549,7 +647,7 @@ struct StepRow: View {
                 .buttonStyle(.row)
                 .disabled(!step.hasDetails)
                 .accessibilityElement(children: .combine)
-                .accessibilityHint(step.hasDetails ? (isOpen ? "Hides details" : "Shows details") : "")
+                .accessibilityHint(rowHint)
             }
 
             if !isOpen, let thought = step.thoughts.last {
@@ -562,12 +660,24 @@ struct StepRow: View {
                 .accessibilityHint("Shows full thought")
             }
 
-            if isOpen {
+            if isOpen, step.hasOwnDetails {
                 StepDetails(step: step)
                     .padding(.leading, markWidth + 12)
                     .padding(.top, 4)
                     .padding(.bottom, 12)
                     .transition(.opacity)
+            }
+
+            if let summary = step.subAgentsSummary {
+                SubAgentsBlock(
+                    subAgents: step.subAgents,
+                    summary: summary,
+                    isOpen: isSubAgentsOpen,
+                    minHeight: minHeight,
+                    onToggle: toggleSubAgents
+                )
+                .padding(.leading, markWidth + 12)
+                .padding(.bottom, 4)
             }
         }
     }
@@ -768,6 +878,201 @@ private struct ToolDetails: View {
             } else if let output = StepWords.readableOutput(tool) {
                 OutputBox(text: output, isRunning: tool.status == .running, isBad: tool.status == .error && tool.name != "run_command")
             }
+        }
+    }
+}
+
+private struct SubAgentsBlock: View {
+    let subAgents: [TranscriptSubAgent]
+    let summary: String
+    let isOpen: Bool
+    let minHeight: CGFloat
+    let onToggle: () -> Void
+
+    @State private var closedAgentIDs: Set<String> = []
+    @State private var openToolIDs: Set<String> = []
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: onToggle) {
+                Text(summary)
+                    .type(.small)
+                    .foregroundStyle(HG.muted)
+                    .multilineTextAlignment(.leading)
+                    .padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .leading)
+            }
+            .buttonStyle(.row)
+            .accessibilityHint(isOpen ? "Hides other agent steps" : "Shows other agent steps") // words: draft
+
+            if isOpen {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(subAgents.enumerated()), id: \.element.id) { index, agent in
+                        if index > 0 {
+                            Rule()
+                        }
+                        SubAgentSection(
+                            agent: agent,
+                            isOpen: !closedAgentIDs.contains(agent.id),
+                            minHeight: minHeight,
+                            openToolIDs: $openToolIDs
+                        ) {
+                            withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
+                                if closedAgentIDs.remove(agent.id) == nil { closedAgentIDs.insert(agent.id) }
+                            }
+                        }
+                    }
+                }
+                .transition(.opacity)
+            }
+        }
+        .padding(.leading, 12)
+        .background(alignment: .leading) {
+            HG.rule
+                .frame(width: 1)
+                .padding(.vertical, 6)
+                .accessibilityHidden(true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct SubAgentSection: View {
+    let agent: TranscriptSubAgent
+    let isOpen: Bool
+    let minHeight: CGFloat
+    @Binding var openToolIDs: Set<String>
+    let onToggle: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var indent: CGFloat {
+        // Cap visual nesting so narrow screens keep room for tool text.
+        CGFloat(min(agent.depth, 4)) * 16
+    }
+
+    var body: some View {
+        let hasHelperDetails = agent.showsHelperDetails && StepWords.hasDetails(agent.helper)
+        let canExpand = !agent.tools.isEmpty || hasHelperDetails
+        let hint: String = {
+            guard canExpand else { return "" }
+            if agent.tools.isEmpty {
+                return isOpen ? "Hides details" : "Shows details"
+            }
+            return isOpen ? "Hides steps" : "Shows steps" // words: draft
+        }()
+        // StatusMark hides .arrived and .unfinished from VoiceOver, so announce them here only.
+        let statusValue = agent.statusKind == .arrived || agent.statusKind == .unfinished
+            ? agent.statusKind.spoken
+            : ""
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: onToggle) {
+                HStack(spacing: 10) {
+                    SubAgentMark(kind: agent.statusKind)
+                    Text(agent.title)
+                        .type(.smallStrong)
+                        .foregroundStyle(HG.ink)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.vertical, 4)
+                .frame(minHeight: minHeight)
+            }
+            .buttonStyle(.row)
+            .disabled(!canExpand)
+            .accessibilityElement(children: .combine)
+            .accessibilityValue(statusValue)
+            .accessibilityHint(hint)
+
+            if agent.stoppedWithParent {
+                Text(Copy.Agents.subAgentStopped)
+                    .type(.label)
+                    .foregroundStyle(HG.muted)
+                    .padding(.leading, 22)
+                    .padding(.bottom, 4)
+            }
+
+            if isOpen, canExpand {
+                VStack(alignment: .leading, spacing: 0) {
+                    if hasHelperDetails {
+                        ToolDetails(tool: agent.helper, showsTitle: false)
+                            .padding(.top, 2)
+                            .padding(.bottom, agent.tools.isEmpty ? 6 : 8)
+                    }
+                    ForEach(agent.tools) { tool in
+                        let toolKey = TranscriptSubAgent.toolExpansionKey(agentID: agent.id, toolID: tool.id)
+                        SubAgentToolRow(
+                            tool: tool,
+                            isOpen: openToolIDs.contains(toolKey),
+                            minHeight: minHeight
+                        ) {
+                            withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
+                                if openToolIDs.remove(toolKey) == nil { openToolIDs.insert(toolKey) }
+                            }
+                        }
+                    }
+                }
+                .padding(.leading, 12)
+                .background(alignment: .leading) {
+                    HG.rule
+                        .frame(width: 1)
+                        .padding(.vertical, 6)
+                        .accessibilityHidden(true)
+                }
+                .padding(.leading, 5)
+                .padding(.bottom, 4)
+                .transition(.opacity)
+            }
+        }
+        .padding(.leading, indent)
+    }
+}
+
+private struct SubAgentToolRow: View {
+    let tool: ToolCallItem
+    let isOpen: Bool
+    let minHeight: CGFloat
+    let onToggle: () -> Void
+
+    var body: some View {
+        let hasDetails = StepWords.hasDetails(tool)
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: onToggle) {
+                HStack(spacing: 10) {
+                    SubAgentMark(kind: StepWords.statusKind(tool))
+                    StepSentence(text: StepWords.describe(tool))
+                }
+                .padding(.vertical, 4)
+                .frame(minHeight: minHeight)
+            }
+            .buttonStyle(.row)
+            .disabled(!hasDetails)
+            .accessibilityElement(children: .combine)
+            .accessibilityHint(hasDetails ? (isOpen ? "Hides details" : "Shows details") : "")
+
+            if isOpen, hasDetails {
+                ToolDetails(tool: tool, showsTitle: false)
+                    .padding(.leading, 22)
+                    .padding(.top, 2)
+                    .padding(.bottom, 10)
+                    .transition(.opacity)
+            }
+        }
+    }
+}
+
+private struct SubAgentMark: View {
+    let kind: StatusMark.Kind
+
+    @Environment(\.isMacInReach) private var isMacInReach
+
+    var body: some View {
+        if kind == .working, !isMacInReach {
+            StepDot(width: 12)
+        } else {
+            StatusMark(kind: kind, size: 12)
         }
     }
 }
