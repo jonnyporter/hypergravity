@@ -338,6 +338,24 @@ def test_proof_unclear_and_lost_lines_and_hide_remove_copy() -> None:
     assert w_lost.next is not None and w_lost.next.do == "show_lost"
 
 
+def test_group_merge_stays_in_verification_while_a_fresh_check_is_running() -> None:
+    repos = [_repo(name, facts=_facts("arrived")) for name in ("api", "app")]
+    record = WorkRecord(is_copy=True, repos=repos)
+    landing = MultiLandingState(phase="landed", landing_id="both", applied_repos=["api", "app"])
+    looking = Now(multi_landing=landing, is_looking=True)
+    work = work_of(_session(), record, looking)
+    assert work.main and work.main.state == "looking"
+    assert work.state == "working" and work.why == "landing"
+    assert work.landing and work.landing.step == "prove" and work.landing.landing_id == "both"
+    assert work.next is None
+
+    verified = work_of(_session(), record, Now(multi_landing=landing))
+    assert verified.landing is None and verified.main and verified.main.state == "in_main"
+    record.repos[1].facts = _facts("lost", missing=1)
+    lost = work_of(_session(), record, looking)
+    assert lost.landing is None and lost.why == "lost"
+
+
 def test_looking_after_merge_vs_initial_scan() -> None:
     merged_api = _repo("api", facts=_facts("arrived", is_complete=True))
     looking_app = _repo("app", facts=_facts("arrived", is_complete=False))

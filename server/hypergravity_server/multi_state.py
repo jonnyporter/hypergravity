@@ -21,6 +21,7 @@ from .models import (
     WorkChanges,
     WorkChecks,
     WorkClash,
+    WorkLanding,
     WorkMain,
     WorkRepo,
     WorkRequest,
@@ -1326,7 +1327,11 @@ def _own_multi_work(
         for repo in git_repos
     )
     if all_merged_looking:
-        return Work(state="done", why="in_main", line=words.merged_and_looks(branch), **given)
+        line = words.merged_and_looks(branch)
+        landing = now.multi_landing
+        if landing and landing.phase == "landed" and any(repo_now_map[r.id].is_looking for r in git_repos):
+            return _landing(WorkLanding(step="prove", line=line, landing_id=landing.landing_id), now, given)
+        return Work(state="done", why="in_main", line=line, **given)
 
     if agg_main.state == "unclear" and weakest_main_repo is not None:
         return Work(
