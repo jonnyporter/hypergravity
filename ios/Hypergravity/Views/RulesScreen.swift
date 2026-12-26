@@ -597,17 +597,11 @@ struct NewRuleScreen: View {
                 let isOffline = offlineIssue != nil
                 VStack(spacing: 0) {
                     if let issue = offlineIssue {
-                        ScreenHead(title: title, isQuiet: true)
                         offlineBanner(issue) {
                             if self.editorModel == nil {
                                 await configureModel(forceReload: true)
                             }
                         }
-                    }
-                    if editingID == nil {
-                        projectRow(for: editorModel)
-                            .opacity(isOffline ? 0.6 : 1)
-                            .disabled(isOffline)
                     }
                     RuleEditorView(
                         model: editorModel,
@@ -619,7 +613,8 @@ struct NewRuleScreen: View {
                             } else {
                                 navigator.replaceTop(with: .ruleDetail(saved.rule.id))
                             }
-                        }
+                        },
+                        belowHead: editingID == nil ? AnyView(projectRow(for: editorModel)) : nil
                     )
                     .id(modelKey)
                     .opacity(isOffline ? 0.6 : 1)

@@ -5,6 +5,8 @@ struct RuleEditorView: View {
     @Bindable var model: RuleEditorModel
     var onBack: () -> Void
     var onSaved: (RuleMutationResponse) -> Void
+    /// What stands under the head, such as the phone's choice of project.
+    var belowHead: AnyView?
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var commandsText = ""
@@ -24,6 +26,7 @@ struct RuleEditorView: View {
         VStack(spacing: 0) {
             header
             Rule()
+            if let belowHead { belowHead }
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     sentenceBlock
@@ -80,6 +83,15 @@ struct RuleEditorView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
+            #if os(iOS)
+            Button(action: onBack) {
+                Chevron(direction: .back, width: 8, lineWidth: 1.8)
+                    .foregroundStyle(HG.ink)
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.row)
+            .accessibilityLabel(Copy.Rules.back)
+            #else
             Button(action: onBack) {
                 HStack(spacing: 6) {
                     Chevron(direction: .back)
@@ -87,6 +99,7 @@ struct RuleEditorView: View {
                 }
             }
             .buttonStyle(.quiet(HG.muted, .row, alignment: .leading))
+            #endif
             Text(model.isEditing ? Copy.Rules.editRule : Copy.Rules.newRule)
                 .type(.bar)
                 .foregroundStyle(HG.ink)
@@ -94,8 +107,15 @@ struct RuleEditorView: View {
                 .truncationMode(.middle)
             Spacer()
         }
+        #if os(iOS)
+        .padding(.leading, 12)
+        .padding(.trailing, Space.side)
+        .frame(minHeight: 44)
+        .padding(.top, 3)
+        #else
         .padding(.horizontal, Space.side)
         .padding(.vertical, 10)
+        #endif
     }
 
     private var sentenceBlock: some View {

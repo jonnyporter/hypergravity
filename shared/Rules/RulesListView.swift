@@ -440,7 +440,7 @@ struct RulesListView: View {
                         }
                     }
                 )) {
-                    Text(rule.name).hidden()
+                    EmptyView()
                 }
                 .labelsHidden()
                 .toggleStyle(SwitchStyle())

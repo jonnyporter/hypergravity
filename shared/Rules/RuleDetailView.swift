@@ -111,7 +111,7 @@ struct RuleDetailView: View {
                     get: { detail.enabled && detail.pausedReasonKind == nil },
                     set: { isOn in Task { await model.setEnabled(isOn) } }
                 )) {
-                    Text(detail.spec?.name ?? detail.id).hidden()
+                    EmptyView()
                 }
                 .labelsHidden()
                 .toggleStyle(SwitchStyle())
