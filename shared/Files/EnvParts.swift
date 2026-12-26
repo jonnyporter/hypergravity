@@ -234,7 +234,8 @@ private struct EnvColumns<Name: View, Value: View, Signs: View>: View {
         } else {
             VStack(alignment: .leading, spacing: 0) {
                 name
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                // By the middle: a hidden value is an empty field, which has no baseline to stand on.
+                HStack(alignment: .center, spacing: 8) {
                     value.frame(maxWidth: .infinity, alignment: .leading)
                     HStack(spacing: 0) { signs }
                 }

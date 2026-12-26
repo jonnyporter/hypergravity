@@ -143,7 +143,8 @@ final class FileWork: Identifiable {
                     key = FileKey(place: key.place, path: path)
                     return await openNow()
                 }
-                phase = .failed(error.localizedDescription)
+                let isOlderMac = (error as? APIError)?.isMissingRoute == true
+                phase = .failed(isOlderMac ? Copy.Docs.updateMacForFiles : error.localizedDescription)
             } else if (error as? APIError)?.statusCode == 404 {
                 question = .gone
                 keep()
