@@ -92,6 +92,17 @@ enum ChatCommand: String, CaseIterable, Identifiable {
     }
 }
 
+/// Read the insertion point without keeping a keyboard or its view alive.
+@MainActor private final class PromptEditor {
+    weak var input: (UIView & UITextInput)?
+
+    func atStart(empty: Bool) -> Bool? {
+        guard let input, input.isFirstResponder else { return empty ? true : nil }
+        guard input.markedTextRange == nil, let range = input.selectedTextRange, range.isEmpty else { return nil }
+        return input.offset(from: input.beginningOfDocument, to: range.start) == 0
+    }
+}
+
 /// The field at the bottom of a session, with everything that belongs to a message.
 struct ComposerBar: View {
     @ObservedObject var chat: ChatModel
@@ -519,6 +530,8 @@ struct ComposerBar: View {
         .padding(.bottom, 12)
     }
 
+    @State private var editor = PromptEditor()
+
     private var field: some View {
         TextField(
             "", text: $chat.draft,
@@ -530,6 +543,19 @@ struct ComposerBar: View {
         .tint(HG.accent)
         .lineLimit(1...(typeSize.isAccessibilitySize || isTight ? 2 : 7))
         .focused(isTyping)
+        .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidBeginEditingNotification)) {
+            editor.input = $0.object as? UITextView
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification)) {
+            editor.input = $0.object as? UITextField
+        }
+        .onKeyPress(keys: [.upArrow, .downArrow]) { press in
+            guard isTyping.wrappedValue,
+                  press.modifiers.intersection([.shift, .control, .command, .option]).isEmpty,
+                  let start = editor.atStart(empty: chat.draft.isEmpty),
+                  chat.recall(older: press.key == .upArrow, atStart: start) else { return .ignored }
+            return .handled
+        }
         .textFieldStyle(.plain)
         .accessibilityLabel(Copy.Screen.labelMessage)
     }

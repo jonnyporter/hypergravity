@@ -570,8 +570,13 @@ def _one_message() -> str:
 
 def talk(first: argparse.Namespace, screen: Screen) -> int:
     """A conversation: one message after the other in the same session."""
-    with contextlib.suppress(ImportError):
-        import readline  # noqa: F401  (arrow keys and earlier lines)
+    try:
+        import readline
+    except ImportError:
+        readline = None
+    else:
+        readline.set_auto_history(False)
+        readline.clear_history()
 
     screen.say(screen.dim(i18n.t("hyg.__main__.talk", "Type a message. /help for commands, /new for a new session, Ctrl-D to exit.")))
     session: str | None = None
@@ -622,6 +627,8 @@ def talk(first: argparse.Namespace, screen: Screen) -> int:
         elif name == "new":
             quotes.clear()
             session = None
+            if readline:
+                readline.clear_history()
             screen.say(screen.dim(i18n.t("hyg.__main__.talk.1", "The next message starts a new session.")))
         elif parsers and name in parsers and name not in (*_STARTS, "go"):
             from . import mcp
@@ -649,6 +656,8 @@ def talk(first: argparse.Namespace, screen: Screen) -> int:
         else:
             first.text = "\n\n".join([*quotes, words])
             if _start(first, turn, screen) == c.DONE:
+                if readline:
+                    readline.add_history(first.text)
                 quotes.clear()
 
 

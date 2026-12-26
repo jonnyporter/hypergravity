@@ -180,11 +180,20 @@ final class ChatModel: ObservableObject, Hashable {
         }
     }
 
+    private var history = PromptHistory()
+
+    func recall(older: Bool, atStart: Bool) -> Bool {
+        guard let prompt = history.move(older: older, atStart: atStart, draft: draft, messages: socket.messages)
+        else { return false }
+        draft = prompt
+        return true
+    }
+
     private let draftEpoch = MessageDrafts.shared.generation
 
     private func keepDraft() {
         guard draftEpoch == MessageDrafts.shared.generation else { return }
-        MessageDrafts.shared.put(session.id, draft, pictures)
+        MessageDrafts.shared.put(session.id, history.original ?? draft, pictures)
     }
 
     // MARK: - Opening and closing
@@ -1120,7 +1129,7 @@ final class ChatModel: ObservableObject, Hashable {
             guard arrived else { return }
             appState.requestNotificationPermissionIfNeededForFirstMessage()
             if draft == words && linkSource == source {
-                draft = ""
+                draft = history.afterSend()
                 linkSource = nil
             }
             if pictures == sentPictures { pictures = [] }

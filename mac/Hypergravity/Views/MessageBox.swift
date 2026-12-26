@@ -12,6 +12,7 @@ struct MessageBox<Choices: View, Actions: View>: View {
     var folder: String?
     /// Only some models can look at pictures.
     var seesPictures = true
+    var recall: ((Bool, Bool) -> Bool)? = nil
     var focusRequest = 0
     /// Nil until the caller connects structured message attachments (d6-4b / d6-2c).
     var attachments: Binding<[MessageAttachment]>? = nil
@@ -73,6 +74,7 @@ struct MessageBox<Choices: View, Actions: View>: View {
                 text: $text,
                 height: $height,
                 label: prompt,
+                recall: recall,
                 focusRequest: focusRequest,
                 onSend: {
                     guard !isImportedPhoneSession else { return }

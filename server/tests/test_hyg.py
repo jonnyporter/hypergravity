@@ -535,6 +535,34 @@ def test_quote_in_the_next_message(home: Home) -> None:
     assert there.ends() == 0
 
 
+def test_prompt_history(home: Home) -> None:
+    there = home.terminal(home.folder("history"))
+    there.sees("Ctrl-D to exit.")
+    there.type("first\n")
+    there.sees("Done")
+    there.type("second\n")
+    there.sees("Done")
+    there.sees("> ")
+    there.type("/unquote\n")
+    there.sees("> ")
+    there.type("unsent\x01\x1b[A\x1b[B\n")
+    there.sees("Done")
+    there.type("\x1b[A\x1b[A\n")
+    there.sees("Done")
+    path = f"/api/sessions/{home.last()['id']}"
+    assert [m["content"] for m in home.api("GET", path)["messages"] if m["role"] == "user"] == [
+        "first", "second", "unsent", "second"
+    ]
+    there.type("/new\n")
+    there.sees("starts a new session")
+    there.type("\x1b[Aclean\n")
+    there.sees("Done")
+    path = f"/api/sessions/{home.last()['id']}"
+    assert home.api("GET", path)["messages"][0]["content"] == "clean"
+    there.type("\x04")
+    assert there.ends() == 0
+
+
 def test_a_conversation(home: Home) -> None:
     there = home.terminal(home.folder("talk"))
     there.sees("Ctrl-D to exit.")

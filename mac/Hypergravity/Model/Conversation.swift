@@ -98,11 +98,20 @@ final class Conversation: Identifiable {
         }
     }
 
+    private var history = PromptHistory()
+
+    func recall(older: Bool, atStart: Bool) -> Bool {
+        guard let prompt = history.move(older: older, atStart: atStart, draft: draft, messages: socket.messages)
+        else { return false }
+        draft = prompt
+        return true
+    }
+
     private let draftEpoch = MessageDrafts.shared.generation
 
     private func keepDraft() {
         guard draftEpoch == MessageDrafts.shared.generation else { return }
-        MessageDrafts.shared.put(id, draft, pictures)
+        MessageDrafts.shared.put(id, history.original ?? draft, pictures)
     }
 
     var hasDraft: Bool {
@@ -143,7 +152,7 @@ final class Conversation: Identifiable {
             pins = Array((sentPins + pins).prefix(PreviewPin.maxPerMessage))
             return
         }
-        if draft == text { draft = "" }
+        if draft == text { draft = history.afterSend() }
         if pictures == images { pictures = [] }
         if voice.state.attachedClip == audio { voice.removeClip() }
         lastRemovedComment = nil

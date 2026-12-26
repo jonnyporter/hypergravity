@@ -8,7 +8,7 @@ struct MessageField: NSViewRepresentable {
     @Binding var height: CGFloat
     var maxHeight: CGFloat = 220
     let label: String
-    /// Puts the cursor here whenever it changes.
+    var recall: ((Bool, Bool) -> Bool)? = nil
     var focusRequest = 0
     let onSend: () -> Void
     let onPictures: ([Data]) -> Void
@@ -34,6 +34,9 @@ struct MessageField: NSViewRepresentable {
         view.textContainer?.widthTracksTextView = true
         view.isVerticallyResizable = true
         view.autoresizingMask = [.width]
+        view.recall = { [weak coordinator = context.coordinator] older, atStart in
+            coordinator?.parent.recall?(older, atStart) ?? false
+        }
         view.onSend = { [weak coordinator = context.coordinator] in coordinator?.parent.onSend() }
         view.onPictures = { [weak coordinator = context.coordinator] in coordinator?.parent.onPictures($0) }
         view.onFiles = { [weak coordinator = context.coordinator] in coordinator?.parent.onFiles($0) }
@@ -100,6 +103,7 @@ struct MessageField: NSViewRepresentable {
 }
 
 private final class MessageTextView: NSTextView {
+    var recall: ((Bool, Bool) -> Bool)?
     var onSend: () -> Void = {}
     var onPictures: ([Data]) -> Void = { _ in }
     var onFiles: ([URL]) -> Void = { _ in }
@@ -109,6 +113,11 @@ private final class MessageTextView: NSTextView {
     override func updateDragTypeRegistration() { unregisterDraggedTypes() }
 
     override func keyDown(with event: NSEvent) {
+        if (event.keyCode == 126 || event.keyCode == 125), !hasMarkedText(),
+           event.modifierFlags.isDisjoint(with: [.shift, .option, .control, .command]),
+           selectedRange().length == 0, recall?(event.keyCode == 126, selectedRange().location == 0) == true {
+            return
+        }
         let isReturn = event.keyCode == 36 || event.keyCode == 76
         // While an input method composes, Return belongs to it.
         guard isReturn, !hasMarkedText() else { return super.keyDown(with: event) }

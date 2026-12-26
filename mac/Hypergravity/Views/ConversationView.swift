@@ -776,6 +776,7 @@ struct ConversationView: View {
             pictures: $conversation.pictures,
             folder: session.workspacePath,
             seesPictures: session.worker.seesPictures(models: app.models),
+            recall: conversation.recall,
             focusRequest: window.focusRequest,
             pins: $conversation.pins,
             voice: voice,
