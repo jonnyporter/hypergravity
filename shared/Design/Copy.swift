@@ -4838,6 +4838,228 @@ enum Copy {
         // words: draft
         static let previewNotShown = "Preview not shown."
     }
+
+    // MARK: - Moving in: imports, keyboard, and trackers
+
+    enum MovingIn {
+        // words: draft
+        /// Where: quiet entry link and import sheet heading. Longest: 32.
+        static let importLink = "Continue from another tool"
+        // words: draft
+        static let importHeading = "Continue from another tool"
+        // words: draft
+        /// Where: search box prompt on the import sheet. Longest: 36.
+        static let importSearchPlaceholder = "Search conversations"
+        // words: draft
+        static func importSearchPlaceholder(_ count: Int) -> String {
+            "Search \(CountWords.number(count, "conversation", "conversations"))"
+        }
+        // words: draft
+        /// Where: source filter option showing all external tools. Longest: 16.
+        static let importAllSources = "All sources"
+        // words: draft
+        /// Where: source display names in rows and filter menus. Longest: 16.
+        static let importSourceClaude = "Claude Code"
+        // words: draft
+        static let importSourceCodex = "Codex"
+        // words: draft
+        static let importSourcePi = "Pi"
+        // words: draft
+        static let importSourceT3Code = "T3 Code"
+        // words: draft
+        static let importSourceOther = "Other"
+        // words: draft
+        /// Where: privacy note under the import search bar. Longest: 140.
+        static let importNote = "External passwords, keys, and settings aren’t opened. Project .env values are read only in memory to hide matching secrets."
+        // words: draft
+        static let importNotePhone = "Scanned on your Mac. External passwords, keys, and settings aren’t opened."
+        // words: draft
+        /// Where: empty and search-miss lines on the import sheet. Longest: 80.
+        static let importEmpty = "Nothing scanned yet. Hypergravity only looks in other tools when you ask."
+        // words: draft
+        static let importNoMatch = "No matching conversations."
+        // words: draft
+        /// Where: scan and clear controls on Mac. Longest: 20.
+        static let importScan = "Scan this Mac"
+        // words: draft
+        static let importScanAgain = "Scan again"
+        // words: draft
+        static let importScanning = "Scanning Claude Code, Codex, Pi, and T3 Code"
+        // words: draft
+        static let importCancel = "Cancel"
+        // words: draft
+        static let importShowMore = "Show more"
+        // words: draft
+        /// Where: resume-mode labels in import rows. Longest: 40.
+        static let importNativeResume = "Native resume"
+        // words: draft
+        static let importSummaryResume = "Starts with summary and file link"
+        // words: draft
+        static let importAlreadyImported = "Already in Hypergravity"
+        // words: draft
+        static let importSummaryOnly = "Summary only"
+        // words: draft
+        /// Where: group and row counts. Longest: 20.
+        static func importItemCount(_ count: Int) -> String { CountWords.number(count, "item", "items") }
+        // words: draft
+        static func importMessageCount(_ count: Int) -> String { CountWords.number(count, "msg", "msgs") }
+        // words: draft
+        /// Where: footer summary for the selected conversation. Longest: 120.
+        static func importSelected(title: String, messages: Int, source: String) -> String {
+            "Selected: \(title) (\(importMessageCount(messages)), \(source))"
+        }
+        // words: draft
+        /// Where: footer resume explanation lines. Longest: 120.
+        static func importFooterNative(folder: String, command: String) -> String {
+            "Opens in \(folder) using \(command)."
+        }
+        // words: draft
+        static let importFooterCopy = "Opens a copy with a redacted summary and file link."
+        // words: draft
+        static let importFooterSummary = "Starts a new session with a redacted summary and link to the original file."
+        // words: draft
+        static let importFooterCodexNote = "Earlier turns stay in Codex until your next reply."
+        // words: draft
+        /// Where: footer action buttons. Longest: 24.
+        static let importContinue = "Continue session"
+        // words: draft
+        static let importOpenSession = "Open session"
+        // words: draft
+        static let importStartWithSummary = "Start with summary"
+        // words: draft
+        static let importClearIndex = "Clear index"
+        // words: draft
+        /// Where: confirmation before clearing the cached import index. Longest: 120.
+        static let importClearTitle = "Clear imported conversation list?"
+        // words: draft
+        static let importClearNote = "Removes cached entries from Hypergravity only. Original tool files and existing sessions stay unchanged."
+        // words: draft
+        /// Where: source and availability error lines. Longest: 110.
+        static let importT3CodeError = "Couldn’t read T3 Code’s local store on this Mac. Other tools were still scanned."
+        // words: draft
+        static func importSourceError(_ source: String) -> String {
+            "Couldn’t read \(source) on this Mac. Other tools were still scanned."
+        }
+        // words: draft
+        static let importFileMissing = "The original conversation file is no longer on this Mac. Start with the cached summary instead."
+        // words: draft
+        static let importUpdateMac = "Update Hypergravity on your Mac to import past conversations."
+        // words: draft
+        static let macOnly = "Do this on your Mac."
+        // words: draft
+        static let tryAgain = "Try again"
+        // words: draft
+        static let dismiss = "Dismiss"
+
+        // words: draft
+        /// Where: Keyboard settings heading and controls. Longest: 24.
+        static let keyboardTitle = "Keyboard"
+        // words: draft
+        static let keyboardFilter = "Filter commands"
+        // words: draft
+        static let keyboardResetAll = "Reset all shortcuts"
+        // words: draft
+        static let keyboardExport = "Export"
+        // words: draft
+        static let keyboardImport = "Import"
+        // words: draft
+        static let keyboardChange = "Change"
+        // words: draft
+        static let keyboardReset = "Reset"
+        // words: draft
+        static let keyboardReplace = "Replace"
+        // words: draft
+        static let keyboardFileLabel = "~/.hypergravity/keybindings.json"
+        // words: draft
+        /// Where: confirmation before resetting all key bindings. Longest: 100.
+        static let keyboardResetTitle = "Reset all shortcuts to defaults?"
+        // words: draft
+        static let keyboardResetNote = "Clears custom bindings in keybindings.json. You can export a copy first."
+        // words: draft
+        /// Where: shortcut scope labels. Longest: 20.
+        static let keyboardScopeEverywhere = "Everywhere"
+        // words: draft
+        static let keyboardScopeComposer = "In message box"
+        // words: draft
+        static let keyboardScopeChanges = "In Changes"
+        // words: draft
+        static let keyboardScopeFiles = "In Files"
+        // words: draft
+        static let keyboardScopeChecks = "In Checks"
+        // words: draft
+        static let keyboardScopeList = "In session list"
+        // words: draft
+        /// Where: shortcut validation and file error lines. Longest: 90.
+        static func keyboardReservedError(_ keys: String) -> String {
+            "\(keys) belongs to macOS and can’t be changed."
+        }
+        // words: draft
+        static func keyboardEditingError(_ keys: String) -> String {
+            "\(keys) is used for editing text in this view."
+        }
+        // words: draft
+        static func keyboardClashError(command: String, scope: String) -> String {
+            "Already used by \(command) (\(scope))."
+        }
+        // words: draft
+        static let keyboardModifierError = "Add Command, Option, or Control so this doesn’t block typing."
+        // words: draft
+        static let keyboardLoadError = "Couldn’t load keybindings.json. Previous shortcuts stay active."
+        // words: draft
+        static let keyboardUpdateMac = "Update Hypergravity on your Mac to manage shortcuts."
+
+        // words: draft
+        /// Where: Trackers settings heading, empty state, and actions. Longest: 32.
+        static let trackersTitle = "Trackers"
+        // words: draft
+        static let trackersEmpty = "No trackers connected."
+        // words: draft
+        static let trackersChecking = "Checking sign-in status"
+        // words: draft
+        static let trackersLinkPR = "Link pull request to issue"
+        // words: draft
+        static let trackersSignIn = "Sign in"
+        // words: draft
+        static let trackersSignOut = "Sign out"
+        // words: draft
+        static let trackersCopyCommand = "Copy command"
+        // words: draft
+        static let trackersSaveKey = "Save key"
+        // words: draft
+        static let trackersRemoveKey = "Remove key"
+        // words: draft
+        /// Where: tracker capability lines. Longest: 64.
+        static let trackersCapIssuesAndPRs = "Issues and pull requests"
+        // words: draft
+        static let trackersCapIssuesOnly = "Issues only, pull requests use your Git host"
+        // words: draft
+        static let trackersCapPRsOnly = "Pull requests only"
+        // words: draft
+        static let trackersBitbucketNoIssues = "Issues aren’t enabled on this Bitbucket repository."
+        // words: draft
+        /// Where: tracker authentication note and states. Longest: 120.
+        static let trackersAuthNote = "Signs in with the maker’s tool, OAuth, or a scoped key saved in Keychain. Hypergravity never sees your password."
+        // words: draft
+        static let trackersKeySaved = "Key saved in Keychain"
+        // words: draft
+        static let trackersKeyMissing = "Not signed in"
+        // words: draft
+        static let trackersSignedIn = "Signed in"
+        // words: draft
+        static func trackersSignedInAs(_ account: String) -> String { "Signed in as \(account)" }
+        // words: draft
+        static let trackersWaitingSignIn = "Waiting for sign-in"
+        // words: draft
+        static let trackersError = "Sign-in problem"
+        // words: draft
+        static let trackersUnavailable = "Unavailable"
+        // words: draft
+        static let trackersUpdateMac = "Update Hypergravity on your Mac to manage trackers."
+        // words: draft
+        static let trackersOriginChangeWarning = "Changing this address removes the saved key and sign-in."
+        // words: draft
+        static let trackersIssuesUnavailable = "Issues aren’t available for this project."
+    }
 }
 
 // MARK: - Agent management and external MCP
