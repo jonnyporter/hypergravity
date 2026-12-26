@@ -3,6 +3,26 @@ import Testing
 @testable import Shared
 
 struct WorkTests {
+    @Test func speakOnlyNewQuestionsAndCheckResults() throws {
+        let writing = try Made.work("working", "writing", "Writing")
+        let checking = try Made.work("working", "checking", "Checking")
+        var question = try Made.work("needs_you", "question", "Which folder?")
+        question.eventID = "one"
+        #expect(question.announcement(after: nil) == nil)
+        #expect(question.announcement(after: writing) == question.line)
+        var edited = question
+        edited.line += " More"
+        #expect(edited.announcement(after: question) == nil)
+        edited.eventID = "two"
+        #expect(edited.announcement(after: question) == edited.line)
+        #expect(writing.announcement(after: writing) == nil)
+        for result in ["checked", "checks_failed", "tests_bent", "rounds_exhausted"] {
+            let finished = try Made.work("ready", result, result)
+            #expect(finished.announcement(after: checking) == result)
+            #expect(finished.announcement(after: finished) == nil)
+        }
+    }
+
     // MARK: Reading what the Mac sends
 
     @Test(arguments: Made.works.keys.sorted())

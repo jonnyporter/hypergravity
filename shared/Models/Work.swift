@@ -65,6 +65,21 @@ struct Work: Codable, Equatable, Hashable, Sendable {
 
     var reason: Reason? { Reason(rawValue: why) }
 
+    /// The open conversation does not get notification banners. Speak only a new decision or result.
+    func announcement(after previous: Work?) -> String? {
+        guard let previous, !line.isEmpty else { return nil }
+        switch reason {
+        case .question:
+            if previous.reason != .question { return line }
+            guard let eventID, let prior = previous.eventID else { return nil }
+            return eventID != prior ? line : nil
+        case .checked, .checksFailed, .testsBent, .roundsExhausted:
+            return previous.reason == .checking || previous.checks?.state == .running ? line : nil
+        default:
+            return nil
+        }
+    }
+
     /// It tells what the worker does right now. The live connection knows that earlier.
     var isAboutTheRun: Bool { reason == .writing || reason == .approval || reason == .question || reason == .secret }
 

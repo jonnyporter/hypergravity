@@ -4,6 +4,7 @@ import Network
 import Observation
 #if os(iOS)
 import UIKit
+import Accessibility
 import UserNotifications
 import WidgetKit
 #endif
@@ -3062,6 +3063,13 @@ final class AppState: ObservableObject {
             .filter { !deleting.contains($0.id) }
             .map { pendingOrgChanges[$0.id]?.applied(to: $0) ?? $0 }
         if sessions != shown {
+            #if os(iOS)
+            if hasLoadedSessions, UIAccessibility.isVoiceOverRunning, UIApplication.shared.applicationState == .active,
+               let id = activeSessionID, let work = shown.first(where: { $0.id == id })?.work,
+               let line = work.announcement(after: sessions.first(where: { $0.id == id })?.work) {
+                AccessibilityNotification.Announcement(line).post()
+            }
+            #endif
             sessions = shown
         }
     }

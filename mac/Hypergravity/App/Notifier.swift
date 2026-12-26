@@ -1,4 +1,5 @@
 import AppKit
+import Accessibility
 import UserNotifications
 
 /// Thin macOS wrapper over `MacNotificationState` for banners, actions, dismissal, and Dock badge.
@@ -58,6 +59,12 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         isAfterLoss: Bool
     ) {
         let wasSeeded = state.isSeeded
+        if wasSeeded, !isAfterLoss, isAppActive, NSWorkspace.shared.isVoiceOverEnabled,
+           let id = desk.current?.sessionID,
+           let work = sessions.first(where: { $0.id == id })?.work,
+           let line = work.announcement(after: lastSessions.first(where: { $0.id == id })?.work) {
+            AccessibilityNotification.Announcement(line).post()
+        }
         lastSessions = sessions
         lastApprovals = approvals
         lastQuestions = questions
