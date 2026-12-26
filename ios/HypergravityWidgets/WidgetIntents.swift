@@ -167,7 +167,7 @@ struct AgentWidgetSlotEntity: AppEntity {
     let title: String
 
     var displayRepresentation: DisplayRepresentation {
-        DisplayRepresentation(title: LocalizedStringResource(stringLiteral: title))
+        DisplayRepresentation(title: "\(title)")
     }
 }
 

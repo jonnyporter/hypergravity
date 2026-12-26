@@ -154,11 +154,6 @@ enum GlanceCopy {
         "Allowed `\(cmd)` in \(title)" // words: draft
     }
 
-    static let siriStatus = "Ask Hypergravity how things stand" // words: draft
-    static let siriStart = "Start a session in Hypergravity" // words: draft
-    static let siriAnswer = "Answer Hypergravity" // words: draft
-    static let siriOpen = "Open a session in Hypergravity" // words: draft
-
     private static let english = Locale(identifier: "en_US")
 
     private static func number(_ count: Int) -> String {

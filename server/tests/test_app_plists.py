@@ -23,3 +23,16 @@ def test_every_key_of_an_app_stands_in_its_project(app):
             keys = set(plistlib.load(file)) - OWN
         missing = sorted(key for key in keys if not re.search(rf'^\s+{key}:', project, re.M))
         assert not missing, f'{app}/{path} has keys that {app}/project.yml does not write: {missing}'
+
+
+def test_siri_gets_its_texts_as_literals():
+    """Xcode reads the commands for Siri out of the source, and stops the build at a text that it has to compute."""
+    computed = [
+        f'{path.relative_to(ROOT)}:{number}'
+        for folder in ('ios', 'mac', 'shared')
+        for path in sorted((ROOT / folder).rglob('*.swift'))
+        if '.build' not in path.parts
+        for number, line in enumerate(path.read_text().splitlines(), 1)
+        if re.search(r'LocalizedStringResource\(stringLiteral: (?!")', line)
+    ]
+    assert not computed

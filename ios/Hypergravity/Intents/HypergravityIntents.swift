@@ -1164,7 +1164,7 @@ struct HypergravityAppShortcuts: AppShortcutsProvider {
                 "Ask \(.applicationName) how things stand",
                 "Check \(.applicationName) status",
             ],
-            shortTitle: LocalizedStringResource(stringLiteral: GlanceCopy.siriStatus),
+            shortTitle: "Ask Hypergravity how things stand", // words: draft
             systemImageName: "circle.dotted"
         )
         AppShortcut(
@@ -1172,7 +1172,7 @@ struct HypergravityAppShortcuts: AppShortcutsProvider {
             phrases: [
                 "Start a session in \(.applicationName)",
             ],
-            shortTitle: LocalizedStringResource(stringLiteral: GlanceCopy.siriStart),
+            shortTitle: "Start a session in Hypergravity", // words: draft
             systemImageName: "plus.circle"
         )
         AppShortcut(
@@ -1180,7 +1180,7 @@ struct HypergravityAppShortcuts: AppShortcutsProvider {
             phrases: [
                 "Answer \(.applicationName)",
             ],
-            shortTitle: LocalizedStringResource(stringLiteral: GlanceCopy.siriAnswer),
+            shortTitle: "Answer Hypergravity", // words: draft
             systemImageName: "checkmark.circle"
         )
         AppShortcut(
@@ -1188,7 +1188,7 @@ struct HypergravityAppShortcuts: AppShortcutsProvider {
             phrases: [
                 "Open a session in \(.applicationName)",
             ],
-            shortTitle: LocalizedStringResource(stringLiteral: GlanceCopy.siriOpen),
+            shortTitle: "Open a session in Hypergravity", // words: draft
             systemImageName: "arrow.up.forward.app"
         )
     }
