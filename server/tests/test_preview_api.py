@@ -1310,3 +1310,40 @@ async def test_stream_stops_when_session_is_deleted(
             assert sims.screenshot_calls == calls_after_close
         finally:
             await look_phone.leave()
+
+
+async def test_preview_prefers_running_project_action(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = (tmp_path / "web").resolve()
+    project.mkdir()
+    async with _helper(tmp_path, monkeypatch) as (app, mac, _, _token):
+        sid = await _create_session(mac, project)
+        program = _program(str(project), 5173, sid)
+        program.ports = [3000, 5173]
+        app.state.work.projects = FakeProjects([program])
+        endpoint = f"/api/sessions/{sid}/preview"
+
+        async def launch(url: str, *, auto: bool = True, owner: str = sid) -> dict:
+            script = {"name": "Web", "command": "vite", "previewUrl": url, "autoOpenPreview": auto}
+            (project / "t3.json").write_text(json.dumps({"scripts": [script]}))
+            await app.state.db.save_running_action(
+                id="running", project=str(project), session_id=owner, folder=str(project),
+                action_id="web", name="Web", command="vite", preview_url=url,
+                pid=program.pid, started_at=program.started_at,
+            )
+            response = await mac.get(endpoint)
+            assert response.status_code == 200
+            return response.json()
+
+        url = "http://localhost:5173/dashboard"
+        preview = await launch(url)
+        assert preview["url"] == url
+        assert preview["port"] == 5173
+        assert preview["project_ports"] == [3000, 5173]
+        fallback = "http://127.0.0.1:3000"
+        assert (await launch(url, auto=False))["url"] == fallback
+        assert (await launch(url, owner="another"))["url"] == fallback
+        assert (await launch("http://localhost:9187/other"))["url"] == fallback
+        assert (await launch("https://example.org:5173/"))["url"] == fallback
+        await launch(url)
+        program.started_at = "2026-12-26T00:03:00Z"
+        assert (await mac.get(endpoint)).json()["url"] == fallback

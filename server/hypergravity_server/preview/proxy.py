@@ -21,7 +21,7 @@ from websockets.typing import Subprotocol
 from ..config import is_local_lm_studio_url
 
 if TYPE_CHECKING:
-    from ..work_projects import WorkProjects
+    from ..work_projects import Program, WorkProjects
 
 MAX_PROXY_BYTES = 8 * 1024 * 1024
 PROXY_TIMEOUT_SECONDS = 30.0
@@ -117,10 +117,26 @@ async def project_ports(
     """Running ports owned by `session_id` or its unowned `project`, excluding `blocked`."""
     if not session_id and not include_all_sessions:
         raise ProxyRefused(403, PORT_REFUSED)
+    return ports_for_programs(
+        await projects.running([project]), project, session_id=session_id,
+        include_all_sessions=include_all_sessions, blocked=blocked,
+    )
+
+
+def ports_for_programs(
+    programs: Iterable[Program],
+    project: str,
+    *,
+    session_id: str | None,
+    include_all_sessions: bool = False,
+    blocked: Collection[int] = (),
+) -> list[int]:
+    if not session_id and not include_all_sessions:
+        raise ProxyRefused(403, PORT_REFUSED)
     denied = {p for p in blocked if _is_valid_port(p)}
     resolved = os.path.realpath(project)
     found: set[int] = set()
-    for program in await projects.running([project]):
+    for program in programs:
         if os.path.realpath(program.project) != resolved:
             continue
         if not include_all_sessions and program.session not in (None, session_id):

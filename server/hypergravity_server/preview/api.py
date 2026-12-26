@@ -23,7 +23,9 @@ from .. import words
 from ..clients import ROUTE_LOCAL_NETWORK, ROUTE_RELAY, ROUTE_TAILSCALE, is_this_mac, route_of
 from ..git_api import Session
 from ..models import ProofSummary
+from ..project_config import load_actions
 from ..rights import allow, token_matches
+from ..work_projects import UNVERIFIED_STARTED_PREFIX, Program, matches_launch
 from .browser_tools import (
     BrowserCommandHub,
     browser_commands,
@@ -46,6 +48,7 @@ from .proxy import (
     PORT_REFUSED,
     ProxyRefused,
     blocked_ports,
+    ports_for_programs,
     project_ports,
     proxy_http,
     proxy_websocket,
@@ -573,6 +576,37 @@ async def _capture_simulator_jpeg(sim_service: SimulatorService, udid: str) -> b
     return out if out.startswith(b"\xff\xd8\xff") else None
 
 
+async def _action_preview(
+    request: Request, project: str, session_id: str, programs: list[Program], ports: list[int]
+) -> str | None:
+    if not ports:
+        return None
+    rows = await request.app.state.db.list_running_actions(project)
+    if not rows:
+        return None
+    config = await asyncio.to_thread(load_actions, project)
+    actions = {item.id: item for item in config.actions if item.auto_open_preview}
+    live = {program.pid: program for program in programs}
+    for row in reversed(rows):
+        action = actions.get(row.action_id)
+        if not action or row.session_id not in (None, session_id):
+            continue
+        # Never navigate to a new URL from an edited project file.
+        if not row.preview_url or row.preview_url != action.preview_url or row.command != action.command:
+            continue
+        program = live.get(row.pid)
+        if not program or program.session not in (None, session_id) or program.project != project:
+            continue
+        if row.started_at.startswith(UNVERIFIED_STARTED_PREFIX):
+            if not matches_launch(program, row.folder, row.started_at):
+                continue
+        elif program.started_at != row.started_at:
+            continue
+        if is_project_origin(row.preview_url, set(ports).intersection(program.ports)):
+            return row.preview_url
+    return None
+
+
 def register_preview_routes(
     app: FastAPI,
     require_auth: Callable[..., Any],
@@ -616,13 +650,15 @@ def register_preview_routes(
         keeper = request.app.state.work
         project = keeper.project_of(session)
         try:
-            ports = await project_ports(
-                keeper.projects,
+            programs = await keeper.projects.running([project])
+            ports = ports_for_programs(
+                programs,
                 project,
                 session_id=session.id,
                 blocked=_blocked_ports(request),
             )
         except ProxyRefused:
+            programs = []
             ports = []
         keeper.live(session.id).project_ports = list(ports)
         record = keeper.record_of(session.id)
@@ -630,6 +666,8 @@ def register_preview_routes(
         port: int | None = ports[0] if ports else None
         url: str | None = f"http://127.0.0.1:{port}" if port is not None else None
         saved_url = record.preview_url if record is not None else None
+        if not saved_url:
+            saved_url = await _action_preview(request, project, session.id, programs, ports)
         if saved_url:
             saved_origin = origin_of_url(saved_url)
             if saved_origin and is_origin_allowed(
