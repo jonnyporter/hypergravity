@@ -33,6 +33,7 @@ for _folder in (str(SERVER), str(HERE)):
         sys.path.insert(0, _folder)
 
 from ahead_tasks import TASKS, TASKS_BY_NAME, PlantError, Task, plant_all, select_tasks  # noqa: E402
+from hypergravity_server.config import new_key  # noqa: E402
 from hypergravity_server import project_text  # noqa: E402
 from hypergravity_server.localmodels.find import THERE, known_places, read_json  # noqa: E402
 from hypergravity_server.localmodels.service import installed  # noqa: E402
@@ -271,6 +272,8 @@ def start_helper(
     cfg = {
         **existing_cfg,
         "token": token,
+        # Without it the helper takes the file for one of an earlier version and changes the token.
+        "mac_key": str(existing_cfg.get("mac_key") or new_key()),
         "port": port,
         "default_workspace": str(work_dir),
         "lm_studio_url": lm_url,
