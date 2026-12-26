@@ -113,6 +113,8 @@ class Piece:
     # The lines it wrote, and those of others that it threw away without knowing them.
     marks: set[str] = field(default_factory=set)
     forgot: set[str] = field(default_factory=set)
+    # The files that main had changed as well when it took main in. What both made the same is the work of both.
+    shared: set[str] = field(default_factory=set)
     # What it threw away of others when it took main in, whether it knew them or not.
     dropped: set[Unit] = field(default_factory=set)
     has_merged: bool = False
@@ -334,6 +336,8 @@ class Story:
 
     async def take_main_in(self, piece: Piece) -> None:
         disputed = self.disputed(piece)
+        old, mine, theirs = shown(piece.base), shown(piece.files), shown(self.main)
+        piece.shared |= {path for path in old.keys() | mine.keys() if old.get(path) not in (mine.get(path), theirs.get(path))}
         try:
             await git_merge.take_in(str(piece.folder), "main")
             new, forgot = self.joined(piece, lambda: "both")
@@ -519,7 +523,8 @@ class Story:
         # Its own files, and none of those that it only took in from others.
         old, new = shown(piece.base), shown(piece.files)
         own = {path for path in old.keys() | new.keys() if old.get(path) != new.get(path)}
-        if (files := {file["path"] for file in facts["files"]} | {file["old_path"] for file in facts["files"] if file.get("old_path")}) != own:
+        files = {file["path"] for file in facts["files"]} | {file["old_path"] for file in facts["files"] if file.get("old_path")}
+        if not own <= files <= own | piece.shared:
             self.wrong(f"{piece.folder.name} changed {sorted(own)}, and it says {sorted(files)}")
         gone = {mark for mark in piece.marks if self.fate.get(mark) in ("forgotten", "taken back")}
         # Also what has no line of its own: a blank one, a mode, a name, something deleted that is still there.

@@ -96,7 +96,8 @@ class Kind:
     work: Callable[[Path], None]
     # What somebody does with it later who has seen it.
     later: Callable[[Path], None]
-    # Only blank lines and brackets. A revert of them alone is not worth a word.
+    # Only blank lines and brackets. A revert of them alone is not worth a word, and without a merge that names the work
+    # nobody can say whose they were.
     is_silent: bool = False
 
 
@@ -312,9 +313,10 @@ async def test_every_kind_of_change(way: str, tmp_path: Path) -> None:
                 state, lost = await _tell(tmp_path.resolve() / str(number), kind, how, engine)
             except GitProblem as exc:
                 state, lost = f"Git says {exc}", []
-            if state != expected:
+            wanted = "arrived" if kind.is_silent and way.startswith("squashed, ") else expected
+            if state != wanted:
                 wrong.append(f"{name}: {state} {lost}")
-            elif expected == "lost" and kind.path not in lost and not (kind.is_silent and "taken back" in way):
+            elif wanted == "lost" and kind.path not in lost and not (kind.is_silent and "taken back" in way):
                 wrong.append(f"{name}: lost, and {kind.path} is not among {lost}")
 
     try:
