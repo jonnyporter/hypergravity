@@ -136,3 +136,14 @@ def test_full_mixture_piece_matches_the_library(length: int) -> None:
     mx.eval(expected)
     actual = window._mixture_attention(q, k, v, scale=0.0625, mask="causal", sinks=None)
     assert mx.array_equal(actual, expected)
+
+
+@pytest.mark.parametrize("rows, length", [(17, 4096), (64, 8192), (256, 4517), (512, 6144), (513, 6144)])
+def test_short_mixture_read_keeps_both_groups_together(rows: int, length: int) -> None:
+    mx.random.seed(rows)
+    q = mx.random.normal((1, rows, 16, 256)).astype(mx.bfloat16).transpose(0, 2, 1, 3)
+    k, v = (mx.random.normal((1, 2, length, 256)).astype(mx.bfloat16) for _ in range(2))
+    expected = window._usual(q, k, v, scale=0.0625, mask="causal")
+    mx.eval(expected)
+    actual = window._mixture_attention(q, k, v, scale=0.0625, mask="causal")
+    assert mx.array_equal(actual, expected)
