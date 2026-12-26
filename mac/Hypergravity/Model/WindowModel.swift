@@ -123,13 +123,20 @@ final class WindowModel {
 
     private(set) var place: Place = .start {
         didSet {
-            if oldValue != place { terminal = MacTerminal() }
+            if oldValue != place {
+                terminal = MacTerminal()
+                linkedEnvPath = nil
+            }
         }
     }
     private(set) var terminal = MacTerminal()
     var macPage: MacPage = .overview
     /// The panel that was asked for.
-    var side: Side?
+    var linkedEnvPath: String?
+    var preparedSource: String?
+    var side: Side? {
+        didSet { if side != .env { linkedEnvPath = nil } }
+    }
     var projectSide: ProjectSide?
     var gitForm: GitForm = .commit
     /// The approval that is open in the side panel.
@@ -166,6 +173,7 @@ final class WindowModel {
     @ObservationIgnored lazy var startVoice = VoiceControlsModel()
     var new = NewSession() {
         didSet {
+            if new.text.isEmpty { preparedSource = nil }
             if new.mode != .auto {
                 autoConfirmedForStart = false
             } else if case .auto(nil) = ask, oldValue.mode != .auto || oldValue == new {

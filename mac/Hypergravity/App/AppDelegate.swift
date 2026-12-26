@@ -1,4 +1,5 @@
 import AppKit
+import CoreSpotlight
 import CoreText
 import SwiftUI
 
@@ -64,13 +65,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ application: NSApplication) -> Bool { false }
     func applicationSupportsSecureRestorableState(_ application: NSApplication) -> Bool { true }
 
-    /// Opens a `hypergravity://project?path=` link, or starts a session in a dropped folder.
+    private var opening: Task<Void, Never>?
+
     func application(_ application: NSApplication, open urls: [URL]) {
-        if let projectPath = urls.lazy.compactMap(ProjectURL.path(from:)).first {
-            desk.showProject(projectPath)
+        guard let url = urls.first else { return }
+        opening?.cancel()
+        if url.isFileURL {
+            if let folder = urls.first(where: DroppedFiles.isFolder) { desk.startNew(folder: folder.path) }
             return
         }
-        if let folder = urls.first(where: DroppedFiles.isFolder) { desk.startNew(folder: folder.path) }
+        guard let link = GlanceDeepLink.parse(url) else { return desk.linkProblem(GlanceCopy.linkInvalid) }
+        opening = Task { await desk.follow(link) }
+    }
+
+    func application(
+        _ application: NSApplication, continue activity: NSUserActivity,
+        restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void
+    ) -> Bool {
+        guard activity.activityType == CSSearchableItemActionType,
+              let id = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String,
+              case let .session(parsed, nil, nil) = GlanceDeepLink.parse("hypergravity://session/" + id),
+              parsed == id else { return false }
+        opening?.cancel()
+        opening = Task { await desk.follow(.session(id: id)) }
+        return true
     }
 
     func applicationDockMenu(_ application: NSApplication) -> NSMenu? {

@@ -24,6 +24,16 @@ struct StartView: View {
 
         VStack(spacing: 0) {
             TopBar(hasRule: false) { Spacer() }
+            if let source = window.preparedSource {
+                HStack {
+                    Text(source).foregroundStyle(HG.muted)
+                    Button(GlanceCopy.linkClear) {
+                        window.cancelQueuedStart()
+                        window.new.text = ""
+                        window.preparedSource = nil
+                    }.buttonStyle(.macQuiet(HG.accentText))
+                }.padding(.horizontal, 24)
+            }
             if let notice {
                 GeometryReader { proxy in
                     let size = min(620, max(160, min(proxy.size.height, proxy.size.width)))

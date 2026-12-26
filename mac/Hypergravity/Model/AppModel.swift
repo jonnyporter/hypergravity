@@ -613,6 +613,7 @@ final class AppModel {
         let shown = (confirmed + unarchiving)
             .filter { !deleting.contains($0.id) }
             .map { changes[$0.id]?.applied(to: $0) ?? $0 }
+        if sessions != shown || !hasSessions { MacSpotlightIndex.update(shown) }
         if sessions != shown { sessions = shown }
         syncPreviewStores()
         keepPlaces(shown)

@@ -9,7 +9,7 @@ struct EnvSide: View {
 
     var body: some View {
         if let files = app.files {
-            EnvPage(env: files.env(.session(session.id)), files: files) { path, line in window.openFile(path, FileTarget(line: line), isAsText: true) }
+            EnvPage(env: files.env(.session(session.id)), files: files, only: window.linkedEnvPath) { path, line in window.openFile(path, FileTarget(line: line), isAsText: true) }
         }
     }
 }

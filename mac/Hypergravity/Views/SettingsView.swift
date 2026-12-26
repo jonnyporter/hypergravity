@@ -108,6 +108,7 @@ private struct GeneralPage: View {
             .onChange(of: preferences.keepsAwake) { _, _ in app.updateKeepAwake() }
 
             NotificationsSection()
+            GlanceSettings()
 
             MacLabel("Quick question").padding(.top, 24).padding(.bottom, 6)
             SwitchRow(
