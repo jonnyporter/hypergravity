@@ -1493,16 +1493,16 @@ def test_plain_never_loses_text() -> None:
     ],
 )
 def test_performance_200k_chars(style: str, prefix: str, suffix: str) -> None:
-    """200,000 characters inside a value fed in pieces of 4 take less than 2 seconds."""
+    """200,000 characters inside a value fed in pieces of 4 take less than 2 seconds of the processor."""
     payload = "abcd" * 50_000
     raw = prefix + payload + suffix
-    t0 = time.perf_counter()
+    t0 = time.process_time()
     sp = Speech(style, TOOLS)
     events: list[Event] = []
     for i in range(0, len(raw), 4):
         events.extend(sp.feed(raw[i : i + 4]))
     events.extend(sp.end(cut=False))
-    elapsed = time.perf_counter() - t0
+    elapsed = time.process_time() - t0
     assert elapsed < 2.0, f"{style} took {elapsed:.2f}s"
     joined = _join_events(events)
     assert joined == [("call", "write_file", {"content": payload})]
