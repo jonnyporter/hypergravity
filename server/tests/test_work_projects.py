@@ -84,7 +84,7 @@ async def test_everything_in_a_project(office: Office) -> None:  # noqa: F811
     git(office.repo, "stash", "-q")
     by_hand = await changed(office, "By hand", None)
     # Seen from the copy it is the same project.
-    picture = await looked(office, path=limits.workspace_path)
+    picture = await looked(office, path=limits.workspace_path, has=lambda picture: len(picture.pieces) > 3)
     assert (picture.path, picture.name, picture.target, picture.has_git) == (str(office.repo), "project", "main", True)
     assert picture.headline == words.on_their_way(3, 0, "main") and picture.looked_at
     pieces = {piece.title: piece for piece in picture.pieces}
