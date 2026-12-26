@@ -24,6 +24,11 @@ targets:
         excludes:
           - "**/*.storekit"
       - path: ../shared
+    dependencies:
+      - target: HypergravityNotify
+        embed: true
+      - target: HypergravityWidgets
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: net.oovra.hypergravity
@@ -34,6 +39,15 @@ targets:
         SWIFT_EMIT_LOC_STRINGS: YES
         CODE_SIGN_STYLE: Automatic
         SWIFT_VERSION: "5.9"
+    entitlements:
+      path: Hypergravity/Hypergravity.entitlements
+      properties:
+        aps-environment: development
+        com.apple.security.application-groups:
+          - group.net.oovra.hypergravity
+        keychain-access-groups:
+          - "$(AppIdentifierPrefix)net.oovra.hypergravity"
+          - "$(AppIdentifierPrefix)net.oovra.hypergravity.shared"
     info:
       path: Hypergravity/Info.plist
       properties:
@@ -42,6 +56,9 @@ targets:
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen: {}
         UIUserInterfaceStyle: Dark
+        NSSupportsLiveActivities: true
+        UIBackgroundModes:
+          - remote-notification
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         UISupportedInterfaceOrientations:
@@ -49,7 +66,7 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         NSCameraUsageDescription: "The camera scans the code your Mac shows to pair this phone."
-        NSFaceIDUsageDescription: "Face ID makes sure that only you see the values in .env."
+        NSFaceIDUsageDescription: "Face ID confirms approvals with something at stake and protects hidden values in .env."
         NSLocalNetworkUsageDescription: "Hypergravity talks to your Mac over your Wi-Fi."
         NSBonjourServices:
           - "_hypergravity._tcp"
@@ -58,6 +75,86 @@ targets:
             CFBundleURLSchemes:
               - hypergravity
               - museremote
+  HypergravityNotify:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: HypergravityNotify
+        excludes:
+          - "**/*.entitlements"
+          - "Info.plist"
+      - path: ../shared/Networking/Noise.swift
+      - path: ../shared/Networking/PhoneKeys.swift
+      - path: ../shared/Networking/PushKeyStore.swift
+      - path: ../shared/Notifications/PushBox.swift
+      - path: ../shared/Notifications/PushModels.swift
+      - path: ../shared/Notifications/LiveState.swift
+      - path: ../shared/Notifications/NotificationPolicy.swift
+      - path: ../shared/Notifications/NotificationDecrypter.swift
+      - path: ../shared/Design/NotificationCopy.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: net.oovra.hypergravity.notify
+        PRODUCT_NAME: HypergravityNotify
+        CODE_SIGN_STYLE: Automatic
+        SWIFT_VERSION: "5.9"
+        SKIP_INSTALL: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+        APPLICATION_EXTENSION_API_ONLY: YES
+    entitlements:
+      path: HypergravityNotify/HypergravityNotify.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.net.oovra.hypergravity
+        keychain-access-groups:
+          - "$(AppIdentifierPrefix)net.oovra.hypergravity.shared"
+    info:
+      path: HypergravityNotify/Info.plist
+      properties:
+        CFBundleDisplayName: "Hypergravity"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).NotificationService"
+  HypergravityWidgets:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: HypergravityWidgets
+        optional: true
+        excludes:
+          - "**/*.entitlements"
+          - "Info.plist"
+      - path: ../shared/Notifications/LiveState.swift
+      - path: ../shared/Design/NotificationCopy.swift
+      - path: ../shared/Design/Colors.swift
+      - path: ../shared/Design/Typography.swift
+      - path: ../shared/Fonts
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: net.oovra.hypergravity.widgets
+        PRODUCT_NAME: HypergravityWidgets
+        CODE_SIGN_STYLE: Automatic
+        SWIFT_VERSION: "5.9"
+        SKIP_INSTALL: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+        APPLICATION_EXTENSION_API_ONLY: YES
+    entitlements:
+      path: HypergravityWidgets/HypergravityWidgets.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.net.oovra.hypergravity
+    info:
+      path: HypergravityWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: "Hypergravity"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
 schemes:
   Hypergravity:
     build:
