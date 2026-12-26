@@ -14,6 +14,7 @@ import mlx.core as mx
 from . import muse
 from .drafts import Costs
 from .helper import Helper
+from .long import Long
 from .networks import open_networks
 from .neural import NoNeural
 from .pictures import Eyes
@@ -28,10 +29,12 @@ if TYPE_CHECKING:
 
 # How many tokens go through the model at once while it reads.
 AT_ONCE = 2048
+# Conversations longer than this keep full-attention layers in 8-bit parts.
+_LONG = 131072
 
 
 class Machine:
-    def __init__(self, folder: Path, progress: Callable[[float], None]) -> None:
+    def __init__(self, folder: Path, progress: Callable[[float], None], length: int = 0) -> None:
         self.network = _load(folder, progress)
         self.words = getattr(self.network, "language_model", self.network)
         holder = next(part for part in (self.words, self.words.get("model"), self.words.get("backbone")) if part and "layers" in part)
@@ -39,6 +42,7 @@ class Machine:
         self._quick = muse.QuickMuse(holder) if muse.fits(holder) else None
         if self._quick:
             self.words.model = self._quick
+        self._length = length
         self.helper: Helper | None = None
         self.eyes: Eyes | None = None
         # These count rows and columns of pictures too, and want to be told the positions.
@@ -49,7 +53,13 @@ class Machine:
         self.watch.wanted = self.helper.wanted
 
     def fresh(self) -> State:
-        return State(self.words.make_cache, self.helper.caches if self.helper else None)
+        return State(self._caches, self.helper.caches if self.helper else None)
+
+    def _caches(self) -> list[Any]:
+        caches = self.words.make_cache()
+        if self._quick and self._length > _LONG:
+            return [cache if layer.is_sliding else Long() for layer, cache in zip(self._quick.layers, caches, strict=True)]
+        return caches
 
     def read(self, state: State, tokens: Sequence[int], told: Callable[[int], None]) -> mx.array | None:
         """Reads all of these, and gives back what the model thinks comes after the last one.

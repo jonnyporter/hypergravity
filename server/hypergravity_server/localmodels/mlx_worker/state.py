@@ -93,7 +93,9 @@ class State:
     def arrays(self) -> list[mx.array]:
         """What has to be computed before the next step, so that no long chain of work builds up."""
         held = [
-            cache.cache if isinstance(cache, ArraysCache) else (cache.keys, cache.values)
+            cache.arrays() if hasattr(cache, "arrays")
+            else cache.cache if isinstance(cache, ArraysCache)
+            else (cache.keys, cache.values)
             for cache in self._all()
         ]
         return [a for part in held for a in part if a is not None]
@@ -210,6 +212,8 @@ class State:
                 cache.offset = mark.length
             elif isinstance(cache, Window):
                 cache.clear(mark.length)
+            elif hasattr(mine, "branch"):
+                mine.branch(at, cache)
             elif mine.keys is not None:
                 cache.state = tuple(_copy(a[..., :at, :]) for a in (mine.keys, mine.values))
         other.length, other.spots = mark.length, list(self.spots)
@@ -224,7 +228,9 @@ class State:
         end = marks[-1].length
         named: dict[str, mx.array] = {}
         for index, cache in enumerate(self._all()):
-            if _keeps_all(cache) and cache.keys is not None:
+            if hasattr(cache, "save"):
+                named |= cache.save(f"all.{index}", end)
+            elif _keeps_all(cache) and cache.keys is not None:
                 named |= {f"all.{index}.{n}": a[..., :end, :] for n, a in enumerate((cache.keys, cache.values))}
         for number, mark in enumerate(marks):
             for index, part in enumerate(mark.parts):
@@ -243,9 +249,15 @@ class State:
                 part = [named.get(f"{number}.{index}.{n}") for n in range(slots)]
                 if isinstance(cache, ArraysCache) or part[0] is not None:
                     mark.parts[index] = tuple(part)
-            if (whole := named.get(f"all.{index}.0")) is not None:
+            if hasattr(cache, "load"):
+                cache.load(named, f"all.{index}")
+            elif f"all.{index}.p.0.k" in named:
+                raise ValueError("packed cache cannot be loaded into a plain cache")
+            elif (whole := named.get(f"all.{index}.0")) is not None:
                 cache.state = (whole, named[f"all.{index}.1"])
-        mx.eval(list(named.values()))
+        if marks and any(_keeps_all(cache) and cache.offset < marks[-1].length for cache in _leaves(self.caches)):
+            raise ValueError("saved cache is shorter than its last mark")
+        mx.eval(list(named.values()), self.arrays())
         self.spots = [Spot(*spot) for spot in json.loads(notes["spots"])]
         self.return_to(marks[-1])
         return notes, marks
