@@ -49,6 +49,7 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         NSCameraUsageDescription: "The camera scans the code your Mac shows to pair this phone."
+        NSFaceIDUsageDescription: "Face ID makes sure that only you see the values in .env."
         NSLocalNetworkUsageDescription: "Hypergravity talks to your Mac over your Wi-Fi."
         NSBonjourServices:
           - "_hypergravity._tcp"

@@ -14,7 +14,7 @@ final class WindowModel {
     }
 
     enum Side: String, CaseIterable, Sendable {
-        case changes, checks, files, plan
+        case changes, checks, files, env, plan
         /// These two have a tab only while they are open. Something else leads there.
         case clash, main
 
@@ -33,7 +33,7 @@ final class WindowModel {
             case .checks: return .checks
             case .clash: return .clash
             case .main: return .main
-            case .files, .plan: return nil
+            case .files, .env, .plan: return nil
             }
         }
 
@@ -43,6 +43,7 @@ final class WindowModel {
             case .changes: return "Changes"
             case .checks: return Copy.Checks.name
             case .files: return "Files"
+            case .env: return Copy.Env.title
             case .plan: return "Plan"
             case .clash: return Copy.Clash.name
             case .main: return Copy.Main.name(branch ?? "main")
@@ -53,7 +54,7 @@ final class WindowModel {
         static func tabs(open: Side, hasPlan: Bool, hasChecks: Bool) -> [Side] {
             allCases.filter { side in
                 switch side {
-                case .changes, .files: return true
+                case .changes, .files, .env: return true
                 case .checks: return hasChecks || open == side
                 case .plan: return hasPlan || open == side
                 case .clash, .main: return open == side
@@ -93,8 +94,10 @@ final class WindowModel {
     @ObservationIgnored private var waiting: ApprovalRequest?
     /// The approval that can be answered from here, and since when.
     @ObservationIgnored private var seen: (id: String, since: ContinuousClock.Instant)?
-    /// The file to show first in Changes.
+    /// The file that is open in Files. Changes shows it first.
     var file: String?
+    /// Where to go in it, until the page has gone there.
+    var target: FileTarget?
 
     var showsSidebar = true
     var isSearching = false
@@ -107,10 +110,15 @@ final class WindowModel {
 
     /// A window for one session has no list.
     let isSingle: Bool
+    /// Where the names of files lead.
+    let door = FileDoor()
 
     init(session: String? = nil) {
         isSingle = session != nil
         if let session { place = .session(session) }
+        door.open = { [weak self] spot, isAlone in
+            self?.openFile(spot.path, FileTarget(line: spot.line, word: spot.word), isAlone: isAlone)
+        }
     }
 
     var sessionID: String? {
@@ -126,6 +134,8 @@ final class WindowModel {
             closedApproval = nil
             boxInSight = nil
             file = nil
+            target = nil
+            finding = nil
             gitForm = .commit
             // These are about something that the other session may not have.
             if side == .clash || side == .main { side = nil }
@@ -162,6 +172,39 @@ final class WindowModel {
         openApproval = nil
         self.side = side
         lookAgain()
+    }
+
+    // MARK: - Files
+
+    /// Looks for keys in the message that is being written.
+    let keys = KeyWatch()
+
+    /// What is looked for over the window: a file by its name, or words in all files.
+    enum Finding: Sendable { case files, words }
+    var finding: Finding?
+    /// Kept, so that one can go on with the next place that was found.
+    var words = WordSearch()
+    /// The open file has keys, and they are shown.
+    var isAsText = false
+    /// As wide as the lines of the open file need, until somebody chooses a width.
+    var wantedWidth: CGFloat?
+    private(set) var hasChosenWidth = false
+
+    func chooseWidth() {
+        hasChosenWidth = true
+        wantedWidth = nil
+    }
+
+    /// A file by its name, from somewhere in the window.
+    ///
+    /// - Parameter isAsText: a file with keys as it is, and not only its names.
+    func openFile(_ path: String, _ target: FileTarget? = nil, isAlone: Bool = false, isAsText: Bool = false) {
+        finding = nil
+        if isAlone, let sessionID { return Desk.shared.openFile(FileKey(place: .session(sessionID), path: path), target) }
+        file = path
+        self.isAsText = isAsText
+        self.target = target ?? FileTarget()
+        open(.files)
     }
 
     // MARK: - Approvals

@@ -136,7 +136,7 @@ struct ClashWords: Equatable, Sendable {
 
     // MARK: - Which lines differ
 
-    private static func read(_ raw: ClashDetail.Place, id: Int) -> Place {
+    static func read(_ raw: ClashDetail.Place, id: Int) -> Place {
         let ourEdges = edges(raw.ours, raw.base)
         let theirEdges = edges(raw.theirs, raw.base)
         let ourStart = raw.ourStart.map { $0 + raw.before.count }

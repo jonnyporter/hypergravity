@@ -262,6 +262,8 @@ private struct InlineMarkdownText: View {
             for range in codeRanges {
                 result[range].font = TypeStyle.mono.font
                 result[range].backgroundColor = .white.opacity(0.07)
+                // The name of a file leads to it.
+                if result[range].link == nil, let spot = FileSpot(String(result[range].characters)) { result[range].link = spot.url }
             }
             parsed = result
         } else {

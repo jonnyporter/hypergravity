@@ -31,7 +31,7 @@ final class Desk: NSObject {
     }
 
     enum Kind: Hashable {
-        case main, session(String), welcome, pair, settings, about
+        case main, session(String), file(FileKey), welcome, pair, settings, about
     }
 
     private init(app: AppModel) {
@@ -81,6 +81,28 @@ final class Desk: NSObject {
         open(Shown(kind: .session(id), window: window, model: model))
         // It would be there twice otherwise.
         if let main = find(.main)?.model, main.sessionID == id { main.startNew() }
+    }
+
+    /// A file in a window of its own. It is the same text as in the panel, not a second one.
+    func openFile(_ key: FileKey, _ target: FileTarget? = nil) {
+        guard let files = app.files else { return }
+        let work = files.work(key)
+        if let target { work.target = target }
+        if let shown = find(.file(key)) { return front(shown) }
+        let folder = switch key.place {
+        case .session(let id): app.session(id)?.workspacePath ?? ""
+        case .project(let folder): folder
+        }
+        let window = makeWindow(
+            FileWindow(work: work, files: files, folder: folder), title: work.key.name,
+            size: NSSize(width: 860, height: 720), least: NSSize(width: 420, height: 260), saved: nil
+        )
+        let others = windows.filter { if case .file = $0.kind { return true } else { return false } }.count
+        if let below = current.flatMap({ model in windows.first { $0.model === model } })?.window {
+            let step = CGFloat(others + 1) * 28
+            window.setFrameTopLeftPoint(NSPoint(x: below.frame.minX + step, y: below.frame.maxY - step))
+        }
+        open(Shown(kind: .file(key), window: window, model: nil))
     }
 
     func startNew(folder: String? = nil) { openMain().startNew(folder: folder) }

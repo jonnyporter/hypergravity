@@ -27,9 +27,8 @@ struct CodeBlock: View {
             .padding(.horizontal, 14)
             Rule()
             ScrollView(.horizontal) {
-                Text(code)
+                Text(CodeText.colored(code, .named(language)))
                     .type(.monoSmall)
-                    .foregroundStyle(HG.ink)
                     .textSelection(.enabled)
                     .padding(14)
             }
@@ -86,9 +85,10 @@ struct OutputBox: View {
                 Rule()
             }
             ScrollView(.horizontal) {
-                Text(shown)
+                Text(FileSpot.linked(shown))
                     .type(.monoSmall)
                     .foregroundStyle(isBad ? HG.bad : HG.ink)
+                    .tint(isBad ? HG.bad : HG.ink)
                     .textSelection(.enabled)
                     .fixedSize()
                     .padding(.horizontal, 14)

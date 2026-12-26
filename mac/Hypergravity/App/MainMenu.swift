@@ -35,6 +35,8 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         add(to: bar, "File", [
             command(.newSession), command(.openFolder), command(.ownWindow),
             .separator(),
+            command(.save),
+            .separator(),
             command(.showInFinder), command(.openTerminal),
             .separator(),
             NSMenuItem(title: "Close window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"),
@@ -48,6 +50,8 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v"),
             NSMenuItem(title: "Select all", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"),
             .separator(),
+            submenu(find),
+            .separator(),
             command(.copyDiff),
         ])
         add(to: bar, "Session", [
@@ -60,11 +64,14 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         add(to: bar, "View", [
             command(.sidebar),
             .separator(),
-            command(.changes), command(.checks), command(.files), command(.plan),
+            command(.changes), command(.checks), command(.files), command(.env), command(.plan),
             .separator(),
             fullScreen,
         ])
-        for item in [command(.search), command(.nextWaiting), .separator(), command(.thisMac)] { goMenu.addItem(item) }
+        let goItems = [
+            command(.search), command(.nextWaiting), .separator(), command(.findFile), command(.goToLine), .separator(), command(.thisMac),
+        ]
+        for item in goItems { goMenu.addItem(item) }
         fixedGoItems = goMenu.items.count
         goMenu.delegate = self
         bar.addItem(submenu(goMenu))
@@ -88,6 +95,25 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     }
 
     // MARK: - Items
+
+    /// The first ones go to the text in which the cursor stands, which has a bar for them.
+    private var find: NSMenu {
+        let menu = NSMenu(title: "Find")
+        let items: [(String, NSTextFinder.Action, String, NSEvent.ModifierFlags)] = [
+            ("Find…", .showFindInterface, "f", .command), ("Find and replace…", .showReplaceInterface, "f", [.command, .option]),
+            ("Find next", .nextMatch, "g", .command), ("Find previous", .previousMatch, "g", [.command, .shift]),
+            ("Use selection for Find", .setSearchString, "e", .command),
+        ]
+        for (title, action, key, flags) in items {
+            let item = NSMenuItem(title: title, action: #selector(NSResponder.performTextFinderAction(_:)), keyEquivalent: key)
+            item.keyEquivalentModifierMask = flags
+            item.tag = action.rawValue
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        menu.addItem(command(.findWords))
+        return menu
+    }
 
     private var hideOthers: NSMenuItem {
         let item = NSMenuItem(title: "Hide others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")

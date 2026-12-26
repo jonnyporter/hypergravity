@@ -295,6 +295,14 @@ enum StepWords {
         return StepText(words: words.prefix(1).uppercased() + words.dropFirst(), rest: rest)
     }
 
+    /// The file that a step is about, and the first line that it changed or read.
+    static func spot(_ step: TranscriptStep) -> FileSpot? {
+        guard step.tools.count == 1, let tool = step.tools.first, ["edit_file", "write_file", "read_file", "git_diff"].contains(tool.name),
+              let path = tool.parsedArguments["path"] as? String, !path.isEmpty else { return nil }
+        let line = tool.diffPreview.map(FileDiff.cached)?.firstLine ?? tool.parsedArguments["start_line"] as? Int
+        return FileSpot(path: path, line: line)
+    }
+
     /// Tools that only look. Several in a row share one line.
     static func isLook(_ name: String) -> Bool {
         ["read_file", "list_dir", "find_files", "search_files", "git_status", "git_diff", "update_plan", "update_focus", "web_search", "web_fetch"].contains(name)
@@ -396,28 +404,49 @@ struct StepRow: View {
 
     @Environment(\.isMacInReach) private var isMacInReach
 
+    /// With a pointer one can see and hit the name of the file apart from its row. A finger finds
+    /// it above the changed lines.
+    private var spot: FileSpot? {
+        #if os(macOS)
+        StepWords.spot(step)
+        #else
+        nil
+        #endif
+    }
+
     var body: some View {
         let text = StepWords.describe(step, seconds: seconds)
         VStack(alignment: .leading, spacing: 0) {
-            Button(action: onToggle) {
+            if let spot, text.code != nil {
                 HStack(spacing: 12) {
-                    if step.isRunning, isMacInReach {
-                        TurningArc(size: markWidth, lineWidth: markWidth / 7.8)
-                            .background { Circle().fill(HG.background) }
-                            .accessibilityHidden(true)
-                    } else {
-                        StepDot(width: markWidth)
-                    }
-                    StepSentence(text: text)
-                    StepTrailing(trailing: text.trailing, startedAt: step.isRunning ? step.startedAt : nil)
+                    mark.allowsHitTesting(false)
+                    StepWithFile(text: text, spot: spot)
+                    StepTrailing(trailing: text.trailing, startedAt: step.isRunning ? step.startedAt : nil).allowsHitTesting(false)
                 }
                 .padding(.vertical, 4)
                 .frame(minHeight: minHeight)
+                .background {
+                    Button(action: onToggle) { Color.clear }
+                        .buttonStyle(.row)
+                        .disabled(!step.hasDetails)
+                        .accessibilityLabel(isOpen ? "Hide details" : "Show details")
+                }
+                .accessibilityElement(children: .contain)
+            } else {
+                Button(action: onToggle) {
+                    HStack(spacing: 12) {
+                        mark
+                        StepSentence(text: text)
+                        StepTrailing(trailing: text.trailing, startedAt: step.isRunning ? step.startedAt : nil)
+                    }
+                    .padding(.vertical, 4)
+                    .frame(minHeight: minHeight)
+                }
+                .buttonStyle(.row)
+                .disabled(!step.hasDetails)
+                .accessibilityElement(children: .combine)
+                .accessibilityHint(step.hasDetails ? (isOpen ? "Hides details" : "Shows details") : "")
             }
-            .buttonStyle(.row)
-            .disabled(!step.hasDetails)
-            .accessibilityElement(children: .combine)
-            .accessibilityHint(step.hasDetails ? (isOpen ? "Hides details" : "Shows details") : "")
 
             if !isOpen, let thought = step.thoughts.last {
                 Button(action: onToggle) {
@@ -437,6 +466,35 @@ struct StepRow: View {
                     .transition(.opacity)
             }
         }
+    }
+
+    @ViewBuilder
+    private var mark: some View {
+        if step.isRunning, isMacInReach {
+            TurningArc(size: markWidth, lineWidth: markWidth / 7.8)
+                .background { Circle().fill(HG.background) }
+                .accessibilityHidden(true)
+        } else {
+            StepDot(width: markWidth)
+        }
+    }
+}
+
+/// A sentence in which the name of the file is a way to that file.
+private struct StepWithFile: View {
+    let text: StepText
+    let spot: FileSpot
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
+            Text(verbatim: text.words + " ").allowsHitTesting(false).fixedSize()
+            FileLink(spot: spot) { Text.code(text.code ?? "").truncationMode(.middle) }
+            if !text.rest.isEmpty { Text(text.rest).allowsHitTesting(false).fixedSize() }
+            Spacer(minLength: 0)
+        }
+        .type(.small)
+        .foregroundStyle(HG.ink)
+        .lineLimit(1)
     }
 }
 

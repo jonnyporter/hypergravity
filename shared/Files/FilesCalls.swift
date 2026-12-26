@@ -1,0 +1,181 @@
+import Foundation
+
+/// The real helper. What it answers stands in docs/plan/files-contract.md.
+final class FilesCalls: FilesService, EnvService {
+    private let api: APIClient
+    private let socket: FilesSocket
+
+    init(_ api: APIClient) {
+        self.api = api
+        socket = FilesSocket(api)
+    }
+
+    /// The network may be back, or the app is in front again.
+    func wake() { Task { [socket] in await socket.wake() } }
+
+    // MARK: One file
+
+    func open(_ file: FileKey, asText: Bool) async throws -> OpenedFile {
+        let path = [URLQueryItem(name: "path", value: file.path)] + (asText ? [URLQueryItem(name: "as_text", value: "true")] : [])
+        return try await api.send(method: "GET", path: "/api/files/open", queryItems: [file.place.query] + path)
+    }
+
+    private struct Save: Encodable {
+        let path, text, version: String
+        let base: String?
+        enum CodingKeys: String, CodingKey { case path, text, base, version = "based_on" }
+    }
+
+    func save(_ file: FileKey, _ text: String, basedOn version: String, base: String?) async throws -> SaveAnswer {
+        try await api.send(method: "PUT", path: "/api/files/save", queryItems: [file.place.query], body: Save(path: file.path, text: text, version: version, base: base))
+    }
+
+    private struct Where: Decodable { let path: String }
+    private struct Taken: Decodable { let undo: String }
+
+    private struct New: Encodable {
+        let path, text: String
+        let isFolder: Bool
+        enum CodingKeys: String, CodingKey { case path, text, isFolder = "is_folder" }
+    }
+
+    func make(_ file: FileKey, text: String, isFolder: Bool) async throws -> String {
+        let made: Where = try await api.send(
+            method: "POST", path: "/api/files/new", queryItems: [file.place.query], body: New(path: file.path, text: text, isFolder: isFolder)
+        )
+        return made.path
+    }
+
+    func rename(_ file: FileKey, to path: String) async throws -> String {
+        let new: Where = try await api.send(method: "POST", path: "/api/files/rename", queryItems: [file.place.query], body: ["path": file.path, "to": path])
+        return new.path
+    }
+
+    func undo(_ id: String, in place: FilePlace) async throws -> String {
+        let back: Where = try await api.send(method: "POST", path: "/api/files/undo", queryItems: [place.query], body: ["undo": id])
+        return back.path
+    }
+
+    func delete(_ file: FileKey) async throws -> String {
+        let taken: Taken = try await api.send(method: "POST", path: "/api/files/delete", queryItems: [file.place.query], body: ["path": file.path])
+        return taken.undo
+    }
+
+    // MARK: Lines that somebody took out
+
+    private struct AllDropped: Decodable { let dropped: [DroppedLines] }
+    private struct Anything: Decodable { init(from decoder: Decoder) {} }
+
+    private static func path(_ lines: DroppedLines) -> String {
+        "/api/files/dropped/" + (lines.id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? lines.id)
+    }
+
+    func dropped(in place: FilePlace) async throws -> [DroppedLines] {
+        let all: AllDropped = try await api.send(method: "GET", path: "/api/files/dropped", queryItems: [place.query])
+        return all.dropped
+    }
+
+    func putBack(_ lines: DroppedLines, _ file: FileKey) async throws -> PutBackAnswer {
+        try await api.send(method: "POST", path: Self.path(lines) + "/back", queryItems: [file.place.query])
+    }
+
+    func letGo(_ lines: DroppedLines, _ file: FileKey) async throws {
+        let _: Anything = try await api.send(method: "DELETE", path: Self.path(lines), queryItems: [file.place.query])
+    }
+
+    // MARK: Finding
+
+    private struct FoundNames: Decodable { let files: [FoundFile], more: Bool }
+    private struct Words: Decodable { let places: [FoundLine], more: Bool }
+    private struct Entries: Decodable { let entries: [FolderFile] }
+
+    func names(_ query: String, in place: FilePlace, limit: Int) async throws -> Found<FoundFile> {
+        let found: FoundNames = try await api.send(
+            method: "GET", path: "/api/files/names",
+            queryItems: [place.query, URLQueryItem(name: "query", value: query), URLQueryItem(name: "limit", value: String(limit))]
+        )
+        return Found(items: found.files, hasMore: found.more)
+    }
+
+    func words(_ search: WordSearch, in place: FilePlace, limit: Int) async throws -> Found<FoundLine> {
+        let choices = [("case", search.matchesCase), ("regex", search.isPattern), ("whole", search.isWhole)].filter(\.1).map { URLQueryItem(name: $0.0, value: "true") }
+        let found: Words = try await api.send(
+            method: "GET", path: "/api/files/words",
+            queryItems: [place.query, URLQueryItem(name: "query", value: search.words), URLQueryItem(name: "limit", value: String(limit))] + choices
+        )
+        return Found(items: found.places, hasMore: found.more)
+    }
+
+    func folder(_ file: FileKey) async throws -> [FolderFile] {
+        let path = file.path.isEmpty ? [] : [URLQueryItem(name: "path", value: file.path)]
+        let found: Entries = try await api.send(method: "GET", path: "/api/files/folder", queryItems: [file.place.query] + path)
+        return found.entries
+    }
+
+    // MARK: Names with values
+
+    func env(in place: FilePlace) async throws -> EnvPlace { try await api.send(method: "GET", path: "/api/env", queryItems: [place.query]) }
+
+    private struct Value: Decodable { let value: String }
+
+    func value(of name: String, in file: FileKey) async throws -> String {
+        let value: Value = try await api.send(method: "POST", path: "/api/env/show", queryItems: [file.place.query], body: ["path": file.path, "name": name])
+        return value.value
+    }
+
+    private struct Change: Encodable {
+        let path: String
+        let set: [String: String]
+        let remove: [String]
+        let take: [String: String]
+        let everywhere: [String]
+        let onlyNew: Bool
+        enum CodingKeys: String, CodingKey { case path, set, remove, take, everywhere, onlyNew = "only_new" }
+    }
+
+    func change(_ file: FileKey, _ change: EnvChange) async throws -> EnvAnswer {
+        try await api.send(
+            method: "POST", path: "/api/env/save", queryItems: [file.place.query],
+            body: Change(path: file.path, set: change.set, remove: change.remove, take: change.take, everywhere: change.everywhere, onlyNew: change.isOnlyNew)
+        )
+    }
+
+    private struct Pasted: Encodable { let path, text: String, replaces: [String] }
+
+    func paste(_ text: String, into file: FileKey, replacing: [String]) async throws -> EnvAnswer {
+        try await api.send(method: "POST", path: "/api/env/paste", queryItems: [file.place.query], body: Pasted(path: file.path, text: text, replaces: replacing))
+    }
+
+    func makeEnv(in place: FilePlace) async throws {
+        let _: Anything = try await api.send(method: "POST", path: "/api/env/make", queryItems: [place.query])
+    }
+
+    func keptEnv(in place: FilePlace) async throws -> [KeptEnv] { try await api.send(method: "GET", path: "/api/env/kept", queryItems: [place.query]) }
+
+    private struct Names: Encodable {
+        let names: [String]?
+        enum CodingKeys: CodingKey { case names }
+        // `null` means all of them, so it has to be said.
+        func encode(to encoder: Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encode(names, forKey: .names)
+        }
+    }
+
+    func putBackEnv(_ id: String, _ names: [String]?, in place: FilePlace) async throws {
+        let part = id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? id
+        let _: Anything = try await api.send(method: "POST", path: "/api/env/kept/\(part)/back", queryItems: [place.query], body: Names(names: names))
+    }
+
+    private struct Given: Encodable { let value: String?, refused: Bool? }
+
+    func answer(_ secret: SecretRequest, _ value: String?) async throws {
+        let part = secret.id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? secret.id
+        let _: Anything = try await api.send(method: "POST", path: "/api/secrets/\(part)", body: Given(value: value, refused: value == nil ? true : nil))
+    }
+
+    // MARK: While files are open
+
+    func watch(_ files: [FileKey: String]) async { await socket.watch(files) }
+    func news() async -> AsyncStream<FilesNews> { await socket.news() }
+}

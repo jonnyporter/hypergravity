@@ -17,7 +17,7 @@ struct MainWindow: View {
                 width: proxy.size.width,
                 showsSidebar: window.showsSidebar && !window.isSingle,
                 hasSide: window.hasSide,
-                wanted: sideWidth
+                wanted: max(sideWidth, window.wantedWidth ?? 0)
             )
             HStack(spacing: 0) {
                 if space.sidebar > 0 {
@@ -28,10 +28,10 @@ struct MainWindow: View {
                     middle.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 if window.hasSide, let id = window.sessionID, let session = app.session(id), let conversation = app.conversation(id) {
-                    SidePanel(conversation: conversation, socket: conversation.socket, steps: conversation.steps, session: session, covers: space.sideCovers, width: space.side, widest: space.widestSide) { sideWidth = $0 }
+                    SidePanel(conversation: conversation, socket: conversation.socket, steps: conversation.steps, session: session, covers: space.sideCovers, width: space.side, widest: space.widestSide) { choose($0) }
                         .frame(width: space.side)
                         .overlay(alignment: .leading) {
-                            if !space.sideCovers { SideHandle(width: $sideWidth, current: space.side) }
+                            if !space.sideCovers { SideHandle(width: Binding(get: { sideWidth }, set: choose), current: space.side) }
                         }
                 }
             }
@@ -41,16 +41,26 @@ struct MainWindow: View {
         .frame(minWidth: window.isSingle ? 480 : 720, minHeight: 480)
         .overlay {
             if window.isSearching { SearchPanel() }
+            if let finding = window.finding, let id = window.sessionID, let files = app.files {
+                FinderPanel(kind: finding, place: .session(id), service: files.service).id(finding)
+            }
         }
         .sheet(item: $window.ask) { AskView(ask: $0) }
         .onDrop(of: [.fileURL], isTargeted: nil) { drop($0) }
         .windowLife()
         .macLook()
+        .opensFiles(window.door)
         .environment(window)
         // A session that was deleted, here or on the phone.
         .onChange(of: app.sessions.map(\.id)) { _, ids in
             if let id = window.sessionID, app.hasSessions, !ids.contains(id), !window.isStarting { window.startNew() }
         }
+    }
+
+    /// What somebody chooses holds from then on, also for files with longer lines.
+    private func choose(_ width: Double) {
+        sideWidth = width
+        window.chooseWidth()
     }
 
     @ViewBuilder

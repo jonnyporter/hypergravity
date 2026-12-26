@@ -165,6 +165,11 @@ final class Driver {
         case "close": window(rest)?.close()
         case "popover": popover(rest)
         case "key": return key(rest) ? "taken" : "not taken"
+        case "letters": return letters(rest)
+        case "find":
+            desk.current?.finding = rest == "words" ? .words : rest == "files" ? .files : nil
+        case "find-words": desk.current?.words.words = rest
+        case "file-alone": if let id = desk.current?.sessionID { desk.openFile(FileKey(place: .session(id), path: rest)) }
         case "click":
             // A click at this place, from the top left, given to the window itself.
             guard words.count == 3, let window = window(words[0]), let view = window.contentView?.superview,
@@ -227,6 +232,7 @@ final class Driver {
         case "welcome": return desk.windows.first { $0.kind == .welcome }?.window
         case "settings": return desk.windows.first { $0.kind == .settings }?.window
         case "alone": return desk.windows.first { if case .session = $0.kind { return true } else { return false } }?.window
+        case "file": return desk.windows.first { if case .file = $0.kind { return true } else { return false } }?.window
         case "quick": return NSApplication.shared.windows.first { $0.isVisible && $0 is FloatingPanel && $0 !== extra["menubar"] }
         case "sheet": return NSApplication.shared.windows.first { $0.sheetParent != nil }
         default: return extra[name]
@@ -280,6 +286,21 @@ final class Driver {
         made.flags = flags
         guard let event = NSEvent(cgEvent: made) else { return false }
         return NSApplication.shared.mainMenu?.performKeyEquivalent(with: event) ?? false
+    }
+
+    /// Types into whatever has the cursor, one key after the other, as the system would.
+    private func letters(_ text: String) -> String {
+        guard let window = desk.windows.last(where: { $0.window.firstResponder is NSTextView })?.window else { return "no cursor" }
+        for letter in text.replacingOccurrences(of: "\\n", with: "\r") {
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                guard let event = NSEvent.keyEvent(
+                    with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, characters: String(letter), charactersIgnoringModifiers: String(letter), isARepeat: false, keyCode: letter == "\r" ? 36 : 0
+                ) else { return "no event" }
+                window.sendEvent(event)
+            }
+        }
+        return "typed into \(type(of: window.firstResponder!))"
     }
 
     // MARK: - Pictures

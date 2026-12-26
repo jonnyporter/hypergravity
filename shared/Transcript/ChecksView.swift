@@ -105,7 +105,11 @@ struct ChecksView: View {
                     ForEach(Array(result.failures.prefix(8).enumerated()), id: \.offset) { _, name in
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
                             StatusMark(kind: .failed, size: 10).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 0.5 }
-                            Text(verbatim: name).type(Sized.mono).foregroundStyle(HG.ink).textSelection(.enabled)
+                            if let spot = FileSpot(name) {
+                                FileLink(spot: spot) { Text(verbatim: name).type(Sized.mono).foregroundStyle(HG.ink) }
+                            } else {
+                                Text(verbatim: name).type(Sized.mono).foregroundStyle(HG.ink).textSelection(.enabled)
+                            }
                         }
                     }
                     if result.failures.count > 8 {

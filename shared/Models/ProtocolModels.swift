@@ -1966,6 +1966,8 @@ enum ServerEvent: Decodable, Sendable {
     case approvalCancelled(approvalID: String, toolCallID: String?)
     case questionRequired(messageID: String, question: UserQuestion)
     case questionCancelled(questionID: String, toolCallID: String?)
+    case secretRequired(SecretRequest)
+    case secretCancelled(id: String)
     case toolCallUpdated(messageID: String, toolCall: ToolCallItem)
     case turnCompleted(message: ChatMessage, outcome: String?)
     case workUpdated(Work)
@@ -2067,6 +2069,12 @@ enum ServerEvent: Decodable, Sendable {
             let questionID = try c.decode(String.self, forKey: .questionID)
             let toolCallID = try c.decodeIfPresent(String.self, forKey: .toolCallID)
             self = .questionCancelled(questionID: questionID, toolCallID: toolCallID)
+        case "secret_required":
+            struct Box: Decodable { let secret: SecretRequest }
+            self = .secretRequired(try Box(from: decoder).secret)
+        case "secret_cancelled":
+            struct Box: Decodable { let id: String }
+            self = .secretCancelled(id: try Box(from: decoder).id)
         case "tool_call_updated":
             let messageID = try c.decode(String.self, forKey: .messageID)
             let toolCall = try c.decode(ToolCallItem.self, forKey: .toolCall)

@@ -40,6 +40,8 @@ struct ComposerBar: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     @State private var picksPictures = false
+    /// Looks for keys in the message that is being written.
+    @State private var keys = KeyWatch()
     @State private var picked: [PhotosPickerItem] = []
     @State private var adding: Task<Void, Never>?
 
@@ -97,6 +99,10 @@ struct ComposerBar: View {
             if hasFooter {
                 Text("Steer now interrupts the agent.").type(.label).foregroundStyle(HG.dim).padding(.top, 8)
             }
+        }
+        .looksForKeys(in: chat.draft, keys)
+        .task(id: chat.socket.agentState.isActive) {
+            PhoneFiles.of(chat.client).runChanged(in: .session(chat.session.id), isWorking: chat.socket.agentState.isActive)
         }
         .keepsKeyboard()
         .padding(.horizontal, Space.side)
@@ -165,6 +171,12 @@ struct ComposerBar: View {
             NoticeLine(text: notice.text, isProblem: notice.isProblem) { chat.socket.putAwayNotice() }
                 .padding(.bottom, 8)
         }
+        let files = PhoneFiles.of(chat.client), env = files.env(.session(chat.session.id))
+        RunNotices(files: files, place: .session(chat.session.id)) { navigator.open(.chatFile(chat, path: $0)) }
+        if let secret = chat.socket.secret {
+            SecretCard(secret: secret, env: env) { chat.socket.secret = nil }.id(secret.id).padding(.bottom, 10)
+        }
+        KeyNotice(text: $chat.draft, keys: keys, env: env) { send(nil) }
     }
 
     private var connectionText: String {
@@ -342,7 +354,8 @@ struct ComposerBar: View {
 
     private func send(_ steer: SteerMode?) {
         if isCommand, run(chat.draft) { return }
-        guard chat.canSend else { return }
+        // A key belongs into a file and not into a conversation, so a message with one waits.
+        guard chat.canSend, keys.maySend(chat.draft) else { return }
         isTyping.wrappedValue = false
         chat.send(steer)
     }

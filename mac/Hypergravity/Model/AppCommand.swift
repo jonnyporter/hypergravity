@@ -6,8 +6,9 @@ enum AppCommand: String, CaseIterable, Identifiable {
     case newSession, openFolder, ownWindow
     case send, steerNow, stop, approve, reject
     case rename, delete, copyDiff, showInFinder, openTerminal
+    case findFile, findWords, goToLine, save
     case search, nextWaiting, thisMac
-    case sidebar, changes, checks, files, plan
+    case sidebar, changes, checks, files, env, plan
     case pair, keyboard
 
     var id: String { rawValue }
@@ -15,6 +16,7 @@ enum AppCommand: String, CaseIterable, Identifiable {
     enum Group: String, CaseIterable, Identifiable {
         case sessions = "Sessions"
         case message = "Message"
+        case files = "Files"
         case window = "Window"
         case more = "This Mac"
 
@@ -24,7 +26,8 @@ enum AppCommand: String, CaseIterable, Identifiable {
             switch self {
             case .sessions: return [.newSession, .openFolder, .ownWindow, .search, .nextWaiting, .rename, .delete]
             case .message: return [.send, .steerNow, .stop, .approve, .reject]
-            case .window: return [.sidebar, .changes, .checks, .files, .plan, .copyDiff]
+            case .files: return [.findFile, .findWords, .goToLine, .save]
+            case .window: return [.sidebar, .changes, .checks, .files, .env, .plan, .copyDiff]
             case .more: return [.showInFinder, .openTerminal, .thisMac, .pair, .keyboard]
             }
         }
@@ -45,6 +48,10 @@ enum AppCommand: String, CaseIterable, Identifiable {
         case .copyDiff: return "Copy all changes"
         case .showInFinder: return "Show folder in Finder"
         case .openTerminal: return "Open Terminal in folder"
+        case .findFile: return Copy.Files.goToFile + "…"
+        case .findWords: return Copy.Files.findWords + "…"
+        case .goToLine: return Copy.Files.goToLine + "…"
+        case .save: return Copy.Files.save
         case .search: return "Go to session…"
         case .nextWaiting: return "Next waiting session"
         case .thisMac: return "Models and memory"
@@ -53,6 +60,7 @@ enum AppCommand: String, CaseIterable, Identifiable {
         case .checks: return Copy.Checks.name
         case .plan: return "Plan"
         case .files: return "Files"
+        case .env: return Copy.Env.title
         case .pair: return "Pair a phone…"
         case .keyboard: return "Keyboard shortcuts"
         }
@@ -74,6 +82,10 @@ enum AppCommand: String, CaseIterable, Identifiable {
         case .copyDiff: return "Copy all changes"
         case .showInFinder: return "Show folder in Finder"
         case .openTerminal: return "Open Terminal in folder"
+        case .findFile: return Copy.Files.goToFile
+        case .findWords: return Copy.Files.findWords
+        case .goToLine: return Copy.Files.goToLine
+        case .save: return Copy.Files.saveNow
         case .search: return "Search and open a session"
         case .nextWaiting: return "Next session waiting for you"
         case .thisMac: return "Models and memory"
@@ -82,6 +94,7 @@ enum AppCommand: String, CaseIterable, Identifiable {
         case .checks: return Copy.Checks.key
         case .plan: return "Show or hide plan"
         case .files: return "Show or hide files"
+        case .env: return Copy.Env.command
         case .pair: return "Pair a phone"
         case .keyboard: return "This page"
         }
@@ -100,7 +113,11 @@ enum AppCommand: String, CaseIterable, Identifiable {
         case .rename: return .init("r")
         case .delete: return .init(.delete)
         case .copyDiff: return .init("c", modifiers: [.command, .shift])
-        case .showInFinder: return .init("f", modifiers: [.command, .shift])
+        case .showInFinder: return .init("r", modifiers: [.command, .option])
+        case .findFile: return .init("p")
+        case .findWords: return .init("f", modifiers: [.command, .shift])
+        case .goToLine: return .init("l")
+        case .save: return .init("s")
         case .openTerminal: return .init("t", modifiers: [.command, .shift])
         case .search: return .init("k")
         case .nextWaiting: return .init("j")
@@ -109,6 +126,7 @@ enum AppCommand: String, CaseIterable, Identifiable {
         case .changes: return .init("1", modifiers: [.command, .option])
         case .plan: return .init("2", modifiers: [.command, .option])
         case .files: return .init("3", modifiers: [.command, .option])
+        case .env: return .init("5", modifiers: [.command, .option])
         case .checks: return .init("4", modifiers: [.command, .option])
         case .pair: return .init("p", modifiers: [.command, .shift])
         case .keyboard: return .init("/")

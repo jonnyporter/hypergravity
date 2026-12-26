@@ -12,11 +12,15 @@ extension Desk {
     func can(_ command: AppCommand) -> Bool {
         guard current?.ask == nil else { return false }
         switch command {
+        // While something is looked for, Return belongs to what was found.
+        case .send, .steerNow, .stop, .approve, .reject where current?.finding != nil: return false
+        case .findFile, .findWords: return session != nil && app.files != nil
+        case .goToLine, .save: return command.action.map { NSApplication.shared.target(forAction: $0) != nil } ?? false
         case .newSession, .openFolder, .search, .thisMac, .pair, .keyboard: return true
         case .nextWaiting: return !app.groups.waiting.isEmpty
         case .sidebar: return current?.isSingle == false
         case .ownWindow: return session != nil && current?.isSingle == false
-        case .rename, .delete, .showInFinder, .openTerminal, .changes, .files: return session != nil
+        case .rename, .delete, .showInFinder, .openTerminal, .changes, .files, .env: return session != nil
         case .checks: return standing?.work?.checks != nil
         case .plan: return session != nil
         case .copyDiff: return conversation?.changes?.files.isEmpty == false
@@ -37,6 +41,7 @@ extension Desk {
         case .checks: return toggle(isOpen(.checks))
         case .plan: return toggle(isOpen(.plan))
         case .files: return toggle(isOpen(.files))
+        case .env: return toggle(isOpen(.env))
         default: return command.title
         }
     }
@@ -60,10 +65,14 @@ extension Desk {
         case .checks: current?.toggle(.checks)
         case .plan: current?.toggle(.plan)
         case .files: current?.toggle(.files)
+        case .env: current?.toggle(.env)
         case .rename: if let session { current?.ask = .rename(session.id) }
         case .delete: if let session { current?.ask = .delete(session.id) }
         case .showInFinder: if let session { Outside.showInFinder(session.workspacePath) }
         case .openTerminal: if let session { Outside.openTerminal(in: session.workspacePath) }
+        case .findFile: find(.files)
+        case .findWords: find(.words)
+        case .goToLine, .save: if let action = command.action { NSApplication.shared.sendAction(action, to: nil, from: nil) }
         case .copyDiff:
             if let files = conversation?.changes?.files { Clipboard.copy(files.map(\.diff).joined(separator: "\n")) }
         case .stop:
@@ -73,6 +82,12 @@ extension Desk {
         case .approve: answer(.approve)
         case .reject: answer(.reject)
         }
+    }
+
+    private func find(_ what: WindowModel.Finding) {
+        guard let current else { return }
+        current.isSearching = false
+        current.finding = current.finding == what ? nil : what
     }
 
     /// Something that is not on screen yet is shown first and answered by the next press.
@@ -86,6 +101,17 @@ extension Desk {
     func show(number: Int) {
         let all = app.groups.all
         if all.indices.contains(number - 1) { show(all[number - 1].id) }
+    }
+}
+
+private extension AppCommand {
+    /// These belong to the text in which the cursor stands, in whatever window that is.
+    var action: Selector? {
+        switch self {
+        case .save: return #selector(CodeTextView.saveDocument(_:))
+        case .goToLine: return #selector(CodeTextView.goToLine(_:))
+        default: return nil
+        }
     }
 }
 
@@ -122,13 +148,14 @@ extension WindowModel {
     /// Sends what is in this window's message box, or starts the session it describes.
     func send(now: Bool, _ app: AppModel) {
         switch place {
-        case .start: start(app)
+        // A key belongs into a file and not into a conversation, so a message with one waits.
+        case .start: if keys.maySend(new.text) { start(app) }
         case .mac: break
         case let .session(id):
             guard let session = app.session(id), let conversation = app.conversation(id), conversation.hasDraft else { return }
             if SlashCommand.run(conversation.draft, session: session, window: self, app: app) {
                 conversation.draft = ""
-            } else {
+            } else if keys.maySend(conversation.draft) {
                 Task { await conversation.send(now: now) }
             }
         }

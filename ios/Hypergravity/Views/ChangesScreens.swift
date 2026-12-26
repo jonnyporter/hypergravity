@@ -224,7 +224,7 @@ private struct OpenFile: View {
         VStack(alignment: .leading, spacing: 0) {
             if let place {
                 let isCut = !showsAll && place.lines.count > limit + 4
-                DiffLines(places: [place], limit: isCut ? limit : nil)
+                DiffLines(places: [place], limit: isCut ? limit : nil, language: .of(path: file.path))
                     .id("\(index) \(showsAll)")
                     .padding(.top, 2)
                     .padding(.bottom, isCut ? 0 : 14)
@@ -267,80 +267,5 @@ private struct OpenFile: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-/// A whole file as it is on the Mac now.
-struct FileScreen: View {
-    @ObservedObject var chat: ChatModel
-    let path: String
-
-    @EnvironmentObject private var appState: AppState
-    @State private var file: WorkspaceFileContent?
-    @State private var problem: String?
-
-    var body: some View {
-        VStack(spacing: 0) {
-            ScreenHead(title: PathWords.name(path)) {
-                if let file { Text(CountWords.lines(file.lineCount)) }
-            }
-            if let file {
-                GeometryReader { proxy in
-                    ScrollView([.horizontal, .vertical]) {
-                        LazyVStack(alignment: .leading, spacing: 0) {
-                            ForEach(FileBlock.blocks(file.content)) { block in
-                                Text(verbatim: block.text)
-                                    .type(.monoSmall)
-                                    .lineSpacing(4)
-                                    .foregroundStyle(HG.ink)
-                                    .fixedSize()
-                                    .textSelection(.enabled)
-                                    .padding(.bottom, 4)
-                            }
-                        }
-                        .padding(.horizontal, Space.side)
-                        .padding(.vertical, 14)
-                        .frame(minWidth: proxy.size.width, minHeight: proxy.size.height, alignment: .topLeading)
-                    }
-                }
-                .background(HG.code.ignoresSafeArea())
-            } else if let problem {
-                VStack(spacing: 16) {
-                    ProblemText(problem)
-                    Button("Try again") { Task { await load() } }.buttonStyle(.pill(.outlined, height: 48))
-                }
-                .padding(Space.side)
-            } else {
-                HStack(spacing: 12) {
-                    StatusMark(kind: .working)
-                    Text("Loading file").type(.small).foregroundStyle(HG.muted)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-        .screen()
-        .task { await load() }
-    }
-
-    private func load() async {
-        problem = nil
-        do {
-            file = try await chat.client.fetchSessionFile(sessionID: chat.session.id, relativePath: path)
-        } catch {
-            problem = appState.message(for: error)
-        }
-    }
-
-    /// A long file in pieces, so only what is on screen is laid out.
-    private struct FileBlock: Identifiable {
-        let id: Int
-        let text: String
-
-        static func blocks(_ content: String) -> [FileBlock] {
-            let lines = content.replacingOccurrences(of: "\t", with: "    ").components(separatedBy: "\n")
-            return stride(from: 0, to: lines.count, by: 80).map { start in
-                FileBlock(id: start, text: lines[start..<min(start + 80, lines.count)].joined(separator: "\n"))
-            }
-        }
     }
 }

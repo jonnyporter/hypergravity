@@ -118,6 +118,12 @@ struct ChatScreen: View {
     /// What is not committed in the folder, where the Mac says nothing about the work itself.
     @ViewBuilder
     private var changes: some View {
+        if !chat.isBlank {
+            Button { navigator.open(.chatFiles(chat)) } label: { FilesSign().frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }
+                .buttonStyle(.row)
+                .foregroundStyle(HG.muted)
+                .accessibilityLabel(Copy.Files.title)
+        }
         if let changes = chat.changes, changes.added + changes.removed > 0 {
             Button { navigator.open(.chatChanges(chat)) } label: {
                 ChangeCounts(added: changes.added, removed: changes.removed)

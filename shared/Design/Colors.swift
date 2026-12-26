@@ -252,6 +252,20 @@ struct Palette: Equatable, Sendable {
     let added: Line
     let removed: Line
 
+    /// The colours of code. Quiet, because it is read for hours, and none so near another that it
+    /// could be taken for it.
+    struct Code: Equatable, Sendable {
+        let keyword: RGB
+        let string: RGB
+        let number: RGB
+        let key: RGB
+        let comment: RGB
+
+        var all: [RGB] { [keyword, string, number, key, comment] }
+    }
+
+    let codeParts: Code
+
     /// The black hole's temperature.
     let kelvin: Double
 
@@ -329,11 +343,30 @@ struct Palette: Equatable, Sendable {
             removed = line(from: settings.ownRemoved)
         }
 
+        // Code also stands on lines that were added or removed.
+        let fields = [code, added.back, removed.back], ink = self.ink
+        var used = [ink, dim]
+        func own(_ candidates: [UInt32]) -> RGB {
+            let colors = candidates.map { RGB($0).readable(on: fields) }
+            func room(_ color: RGB) -> Double { used.map { $0.distance(to: color) }.min() ?? 1 }
+            let color = colors.first { room($0) >= Self.apartInCode } ?? colors.max { room($0) < room($1) } ?? ink
+            used.append(color)
+            return color
+        }
+        codeParts = Code(
+            keyword: own([accentText.mixed(with: ink, 0.2).hex, 0xa9acf7, 0x8fb8f0]),
+            string: own([0xdcb98a, 0xa5c99a, 0xd8a7a0]),
+            number: own([0x86c9bd, 0xd3a4d6, 0xb9c97e]),
+            key: own([0x93bfe6, 0xe0a9b8, 0xbfc58a]),
+            comment: dim.readable(on: fields)
+        )
+
         // Even steps to the eye are even steps in the logarithm of the temperature.
         kelvin = Self.warmest * pow(Self.bluest / Self.warmest, settings.holeBlueness)
     }
 
     static let apart = 0.1
+    static let apartInCode = 0.055
     static let warmest = 5600.0
     static let bluest = 26000.0
 }

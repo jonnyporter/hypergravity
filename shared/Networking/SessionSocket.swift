@@ -35,6 +35,8 @@ final class SessionSocket: ObservableObject {
     @Published var messages: [ChatMessage] = []
     @Published var pendingApprovals: [ApprovalRequest] = []
     @Published var pendingQuestions: [UserQuestion] = []
+    /// A value that an agent waits for.
+    @Published var secret: SecretRequest?
     @Published var queuedSteers: [QueuedSteer] = []
     @Published var planSteps: [PlanStep] = []
     @Published var currentFocus: String?
@@ -1746,6 +1748,13 @@ final class SessionSocket: ObservableObject {
             }
             onPendingQuestionsChanged?(true)
             streamRevision += 1
+
+        case let .secretRequired(new):
+            secret = new
+            streamRevision += 1
+
+        case let .secretCancelled(id):
+            if secret?.id == id { secret = nil }
 
         case let .questionCancelled(questionID, toolCallID):
             flushPendingDeltas()

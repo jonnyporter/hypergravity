@@ -46,6 +46,8 @@ final class AppModel {
     @ObservationIgnored var visibleWindows = 0 { didSet { if visibleWindows > oldValue { refresh() } } }
 
     @ObservationIgnored private(set) var client: APIClient?
+    /// The files that people have open, in all windows.
+    private(set) var files: OpenFiles?
     @ObservationIgnored private var connected: HelperSupervisor.Running?
     @ObservationIgnored private var conversations: [String: Conversation] = [:]
     @ObservationIgnored private var holders: [String: Int] = [:]
@@ -150,6 +152,7 @@ final class AppModel {
         } else {
             client = APIClient(config: config)
         }
+        if files == nil, let client { files = .onMac(client) }
         connected = running
         isOldHelper = false
         overviewAt = nil
