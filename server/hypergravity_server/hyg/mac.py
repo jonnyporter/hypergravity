@@ -19,6 +19,8 @@ from ..lifecycle import lock_path_for
 APP_ID = "net.oovra.hypergravity.mac"
 # Set by the script inside the app, so that `hyg` starts the app it belongs to.
 APP_VARIABLE = "HYPERGRAVITY_APP"
+# Overrides `/usr/bin/open` in tests so nothing launches a real window.
+OPEN_VARIABLE = "HYPERGRAVITY_OPEN"
 _START_SECONDS = 25.0
 
 
@@ -147,10 +149,14 @@ class Mac:
 Live = ClientConnection
 
 
-def open_app(*folders: str, in_background: bool = False) -> None:
+def open_app(*paths: str, in_background: bool = False) -> None:
     app = os.environ.get(APP_VARIABLE)
     which = ["-a", app] if app else ["-b", APP_ID]
-    argv = ["/usr/bin/open", *(["-g"] if in_background else []), *which, *folders]
-    done = subprocess.run(argv, capture_output=True, text=True, check=False)
+    opener = os.environ.get(OPEN_VARIABLE) or "/usr/bin/open"
+    argv = [opener, *(["-g"] if in_background else []), *which, *paths]
+    try:
+        done = subprocess.run(argv, capture_output=True, text=True, check=False)
+    except OSError as exc:
+        raise HygProblem("Hypergravity isn’t installed on this Mac.") from exc
     if done.returncode != 0:
         raise HygProblem("Hypergravity isn’t installed on this Mac.")

@@ -9,11 +9,14 @@ import difflib
 import re
 import shlex
 import sys
+from collections.abc import Callable, Sequence
+from typing import cast
 
 from .. import __version__
 from .. import words as texts
 from . import commands as c
-from . import work
+from . import files, work
+from . import words as hyg_words
 from .mac import HygProblem, Mac
 from .screen import Keyboard, Screen
 
@@ -57,6 +60,8 @@ Changes
 
 {finished}
 
+{files}
+
 This Mac
   hyg status           model, memory, relay, and running sessions
   hyg agents           list available agents, sign-in NAME to sign in
@@ -73,7 +78,7 @@ This Mac
 Session commands use the last session here, or one named by title or ID from
 hyg ls. Press Ctrl-C to stop a run, or twice to exit. If your message starts
 like a command, run: hyg run "stop the timer when the page closes".
-""".replace("{finished}", texts.HELP_WITH_FINISHED_WORK).replace("{load_context}", _LOAD_CONTEXT_HELP)
+""".replace("{finished}", texts.HELP_WITH_FINISHED_WORK).replace("{load_context}", _LOAD_CONTEXT_HELP).replace("{files}", hyg_words.HELP_WITH_FILES)
 
 
 # These take a message.
@@ -129,10 +134,13 @@ def _session_choices(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--json", action="store_true")
 
 
-def _parsers() -> dict[str, tuple[argparse.ArgumentParser, c.Command]]:
-    made: dict[str, tuple[argparse.ArgumentParser, c.Command]] = {}
+Action = c.Command | Callable[[argparse.Namespace], int]
 
-    def add(name: str, command: c.Command, *, on_session: bool = False) -> argparse.ArgumentParser:
+
+def _parsers() -> dict[str, tuple[argparse.ArgumentParser, Action]]:
+    made: dict[str, tuple[argparse.ArgumentParser, Action]] = {}
+
+    def add(name: str, command: Action, *, on_session: bool = False) -> argparse.ArgumentParser:
         parser = _Parser(prog=f"hyg {name}", add_help=False, allow_abbrev=False)
         parser.add_argument("-C", "--folder")
         if on_session:
@@ -204,10 +212,31 @@ def _parsers() -> dict[str, tuple[argparse.ArgumentParser, c.Command]]:
     add("trash", c.trash).add_argument("name", nargs="+")
     add("pair", c.pair)
     add("open", c.open_here).add_argument("where", nargs="*")
+
+    class _EnvParser(_Parser):
+        def error(self, message: str) -> None:  # type: ignore[override]
+            raise HygProblem(hyg_words.ENV_USAGE)
+
+        def parse_intermixed_args(
+            self,
+            args: Sequence[str] | None = None,
+            namespace: argparse.Namespace | None = None,
+        ) -> argparse.Namespace:
+            files.check_env_argv(list(args or ()))
+            parsed = super().parse_intermixed_args(args, namespace)
+            files.check_env_argv(list(parsed.what), parsed=True)
+            return parsed
+
+    env_parser = _EnvParser(prog="hyg env", add_help=False, allow_abbrev=False)
+    env_parser.add_argument("-C", "--folder")
+    env_parser.add_argument("what", nargs="*")
+    made["env"] = (env_parser, files.env)
+    edit = add("edit", files.edit)
+    edit.add_argument("files", nargs="+", metavar="FILE")
     return made
 
 
-def read(argv: list[str]) -> tuple[str, argparse.Namespace, c.Command]:
+def read(argv: list[str]) -> tuple[str, argparse.Namespace, Action]:
     """The command, what was chosen, and what does it."""
     parsers = _parsers()
     if argv:
@@ -243,9 +272,11 @@ async def _do(args: argparse.Namespace, command: c.Command, screen: Screen) -> i
             keyboard.close()
 
 
-def _start(args: argparse.Namespace, command: c.Command, screen: Screen) -> int:
+def _start(args: argparse.Namespace, command: Action, screen: Screen) -> int:
     try:
-        return asyncio.run(_do(args, command, screen))
+        if command is files.edit:
+            return files.edit(args)
+        return asyncio.run(_do(args, cast(c.Command, command), screen))
     except HygProblem as exc:
         screen.say(screen.bad("hyg: ") + str(exc))
         return c.FAILED

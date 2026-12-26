@@ -296,3 +296,205 @@ def took(session: dict[str, Any]) -> str:
     run = session.get("last_run") or {}
     start, end = moment(run.get("started_at")), moment(run.get("ended_at"))
     return span((end - start).total_seconds()) if start and end and end > start else ""
+
+
+# ----------------------------------------------------------------------- files
+
+# The part of `hyg help` about editing files and managing `.env`. 80 characters in a line at most.
+# words: draft
+HELP_WITH_FILES = """\
+Files
+  hyg edit FILE        open a file in Hypergravity
+  hyg env              list .env names and what is missing
+  hyg env set NAME     set a value without showing it, or pipe it in
+  hyg env rm NAME      remove a name from .env"""
+
+# Someone passed a value on the command line to `hyg env set` or `hyg env NAME=VALUE`.
+# words: draft
+ENV_VALUE_ON_COMMAND_LINE = (
+    "Don’t pass values on the command line, because your shell history keeps them. "
+    "Run hyg env set NAME instead, or pipe the value in."
+)
+
+# `hyg env` was called with unknown arguments.
+# words: draft
+ENV_USAGE = "Use hyg env, hyg env set NAME, or hyg env rm NAME."
+
+# `hyg env set` was called without a name.
+# words: draft
+ENV_SET_USAGE = "Name the key to set: hyg env set NAME."
+
+# `hyg env rm` was called without a name, or with too many arguments.
+# words: draft
+ENV_RM_USAGE = "Name one key to remove: hyg env rm NAME."
+
+# `hyg env` was called with `-C` or `--folder` without a folder path after it.
+# words: draft
+ENV_FOLDER_USAGE = "Name a folder after -C or --folder."
+
+# Status line while `hyg env` waits for the project code scan to finish.
+# words: draft
+ENV_LOOKING = "Scanning project for .env names"
+
+# `hyg env` when a project has no `.env` files and no missing names.
+# words: draft
+ENV_NONE = "No .env files or missing names in this project."
+
+# Shown under a `.env` file that has no names yet.
+# words: draft
+ENV_FILE_EMPTY = "No names"
+
+# Shown in place of a hidden value in `hyg env`.
+# words: draft
+ENV_HIDDEN = "••••••••"
+
+# Shown for a name whose value is empty in `hyg env`.
+# words: draft
+ENV_EMPTY = "empty"
+
+# Shown beside a `.env` file that is tracked by Git.
+# words: draft
+ENV_IN_GIT = "tracked by Git"
+
+# Shown beside a `.env` file that cannot be changed.
+# words: draft
+ENV_READ_ONLY = "read-only"
+
+# Shown beside a name that changes how programs start, such as PATH or NODE_OPTIONS.
+# words: draft
+ENV_RISKY = "changes how programs start"
+
+# Shown beside a secret whose name exposes it to browsers, such as VITE_SECRET.
+# words: draft
+ENV_PUBLIC = "exposed to browsers"
+
+# Shown beside a name that appears more than once in the same `.env` file.
+# words: draft
+ENV_TWICE = "set more than once"
+
+# Shown beside a value that contains invisible characters.
+# words: draft
+ENV_UNSEEN = "contains invisible characters"
+
+
+# Shown beside a name whose value differs in the project or in copies.
+# words: draft
+def env_differs(where: list[str]) -> str:
+    if where == ["project"]:
+        return "differs in the project"
+    return f"differs in {count(len(where), 'copy', 'copies')}"
+
+
+# Shown under a `.env` file that has lines that could not be parsed.
+# words: draft
+def env_odd_lines(lines: list[int]) -> str:
+    if len(lines) == 1:
+        return f"Unreadable line: {lines[0]}"
+    shown = ", ".join(map(str, lines[:5]))
+    return f"Unreadable lines: {shown}{' …' if len(lines) > 5 else ''}"
+
+
+# Heading above missing names in `hyg env`.
+# words: draft
+ENV_MISSING = "Missing"
+
+
+# Shown beside a missing name that the code reads without a default.
+# words: draft
+def env_missing_in_code(path: str, line: int) -> str:
+    return f"read by {path}:{line}" if line else f"read by {path}"
+
+
+# Shown beside a missing name that comes from an example file.
+# words: draft
+def env_missing_in_example(path: str) -> str:
+    return f"in {path}"
+
+
+# Shown beside a missing name that exists in the project when viewing a copy.
+# words: draft
+ENV_MISSING_IN_PROJECT = "in the project"
+
+# Shown beside a missing name that exists in another session's copy.
+# words: draft
+ENV_MISSING_IN_COPY = "in another copy"
+
+
+# Shown beside a missing name when its target file is not `.env`.
+# words: draft
+def env_for_file(path: str) -> str:
+    return f"for {path}"
+
+
+# Prompt shown by `hyg env set NAME` before reading a value without echoing it.
+# words: draft
+def env_prompt(name: str) -> str:
+    return f"Value for {name} (hidden): "
+
+
+# `hyg env set NAME` when standard input is neither a terminal nor a pipe or file.
+# words: draft
+ENV_NEEDS_TERMINAL = "Run hyg env set NAME in a terminal, or pipe the value in."
+
+# `hyg env set NAME` when no value was typed or piped in.
+# words: draft
+ENV_NOTHING_ENTERED = "No value entered. Nothing was changed."
+
+# `hyg env set NAME` when the value exceeds 64 KB.
+# words: draft
+ENV_VALUE_TOO_LARGE = "Value is too large. Nothing was changed."
+
+# `hyg env set NAME` when the input is not valid UTF-8 text.
+# words: draft
+ENV_VALUE_NOT_TEXT = "Value isn’t valid text. Nothing was changed."
+
+
+# Shown after `hyg env set NAME` writes a value.
+# words: draft
+def env_saved(name: str, path: str, also_in: int) -> str:
+    if also_in:
+        return f"Saved {name} in {path}, and in {count(also_in, 'copy', 'copies')}."
+    return f"Saved {name} in {path}."
+
+
+# Shown after `hyg env rm NAME` removes a name.
+# words: draft
+def env_removed(name: str, path: str, also_in: int) -> str:
+    if also_in:
+        return f"Removed {name} from {path}, and from {count(also_in, 'copy', 'copies')}."
+    return f"Removed {name} from {path}."
+
+
+# Shown when `hyg env rm NAME` cannot find the name in any `.env` file of the project.
+# words: draft
+def env_not_found(name: str) -> str:
+    return f"{name} isn’t set in this project. Nothing was changed."
+
+
+# Shown when `hyg edit FILE` cannot find the file.
+# words: draft
+def edit_not_found(path: str) -> str:
+    return f"File not found: {path}."
+
+
+# Shown when `hyg edit FILE` is given a folder instead of a file.
+# words: draft
+def edit_is_folder(path: str) -> str:
+    return f"{path} is a folder. Open it with hyg open {path}."
+
+
+# Shown when `hyg edit FILE` is given something that is neither a file nor a folder.
+# words: draft
+def edit_not_file(path: str) -> str:
+    return f"{path} can’t be opened as a file."
+
+
+# Shown when `hyg edit -C FOLDER` names a folder that does not exist.
+# words: draft
+def edit_folder_not_found(path: str) -> str:
+    return f"Folder not found: {path}."
+
+
+# Shown when `hyg edit` is given an empty file path.
+# words: draft
+EDIT_EMPTY_PATH = "Name a file to open: hyg edit FILE."
