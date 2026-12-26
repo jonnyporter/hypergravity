@@ -9,7 +9,22 @@ from pydantic import AfterValidator, BaseModel, Field, model_serializer
 
 from .efforts import ReasoningEffort
 
-AgentID = Literal["local", "claude", "codex", "antigravity"]
+AGENT_ID_PATTERN = r"^[a-z0-9][a-z0-9_:-]{0,63}$"
+_AGENT_ID_RE = re.compile(r"[a-z0-9][a-z0-9_:-]{0,63}", re.ASCII)
+
+
+def is_valid_agent_id(value: str) -> bool:
+    """Whether `value` matches the catalog agent ID format."""
+    return bool(_AGENT_ID_RE.fullmatch(value))
+
+
+def _check_agent_id(value: str) -> str:
+    if not is_valid_agent_id(value):
+        raise ValueError("Invalid agent ID.")
+    return value
+
+
+AgentID = Annotated[str, Field(pattern=AGENT_ID_PATTERN), AfterValidator(_check_agent_id)]
 AgentMode = Literal["ask", "plan", "agent", "auto"]
 SandboxPolicy = Literal["workspace", "read_only", "unrestricted"]
 PlanStepStatus = Literal["pending", "in_progress", "done", "failed", "skipped"]

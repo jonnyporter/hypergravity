@@ -654,8 +654,25 @@ def agy() -> None:
             {"name": "Claude and GPT models", "buckets": others},
         ]
         return print(json.dumps({"status": "SUCCESS", "command": {"name": "usage", "data": {"groups": groups}}}))
-    session = "agy-1"
-    gone = told("gone").split()
+    gone = f"{told('gone')} {told('gone-agy')}".split()
+    _run_acp("agy-1", gone, allow_auth=True, fail_config_file="agy-config-fail")
+
+
+_ACP_ARGS = {
+    "opencode": ("acp",),
+    "kiro-cli": ("acp",),
+    "copilot": ("--acp", "--stdio"),
+    "grok": ("acp",),
+}
+
+
+def _run_acp(
+    session: str,
+    gone: list[str],
+    *,
+    allow_auth: bool = False,
+    fail_config_file: str | None = None,
+) -> None:
     ours: dict[str, Any] | None = None
     current_model = "neon"
     current_thought: str | None = "high"
@@ -696,14 +713,26 @@ def agy() -> None:
             line.tell("session/update", sessionId=session, update={"sessionUpdate": kind_of_update, **what})
 
         if method == "initialize":
+            if "bad-init" in gone:
+                return "not-an-object"
             caps = {} if "mcp" in gone else {"agentCapabilities": {"mcpCapabilities": {"http": True}}}
+            if "bool-protocol" in gone:
+                return {"protocolVersion": True, **caps}
             return {"protocolVersion": 2 if "acp-1" in gone else 1, **caps}
         if method == "authenticate":
+            if not allow_auth:
+                return {"code": -32601, "message": "Method not found"}
             note(page="https://accounts.google.com")
             return {} if signs_in() else {"code": -32603, "message": "access_denied"}
         if SIGNED_OUT.exists():
             return {"code": -32000, "message": "Authentication required"}
         if method in ("session/new", "session/resume"):
+            if method == "session/new" and "bad-session" in gone:
+                return "not-an-object"
+            if method == "session/new" and "session/new" in gone:
+                return {"code": -32601, "message": "Method not found"}
+            if method == "session/new" and "session-id" in gone:
+                return {}
             if params.get("sessionId") == "forgotten":
                 return {"code": -32002, "message": "Session not found"}
             servers = params.get("mcpServers") or []
@@ -727,7 +756,7 @@ def agy() -> None:
             choices = {} if "models" in gone else {"configOptions": options(current_model, current_thought)}
             return {"sessionId": session, "modes": {"availableModes": modes}, **choices}
         if method == "session/set_config_option":
-            fail_mode = told("agy-config-fail")
+            fail_mode = told(fail_config_file) if fail_config_file else ""
             config_id = params.get("configId")
             value = str(params.get("value") or "")
             if config_id == "model":
@@ -826,5 +855,19 @@ def agy() -> None:
     Line({"jsonrpc": "2.0"}, handle).run()
 
 
+def acp_agent(expected_args: tuple[str, ...]) -> None:
+    gone = f"{told('gone')} {told(f'gone-{NAME}')}".split()
+    if sys.argv[1:] == ["--version"]:
+        if "bad-version" in gone:
+            sys.exit("error: broken binary")
+        return print(told(f"version-{NAME}", "9.9.9"))
+    if sys.argv[1:] != list(expected_args):
+        sys.exit(f"error: unexpected arguments {sys.argv[1:]}")
+    _run_acp(f"{NAME}-1", gone)
+
+
 note(started=sys.argv[1:], env_items=dict(os.environ))
-{"claude": claude, "codex": codex, "agy": agy, "open": browser}[NAME]()
+if NAME in _ACP_ARGS:
+    acp_agent(_ACP_ARGS[NAME])
+else:
+    {"claude": claude, "codex": codex, "agy": agy, "open": browser}[NAME]()

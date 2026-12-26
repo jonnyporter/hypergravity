@@ -33,6 +33,7 @@ from pydantic import BaseModel
 
 from .. import words
 from .acp import start_acp
+from .adapters import ADAPTERS
 from .codex import start_codex
 from .process import AgentProblem, RpcError, RpcPeer, run
 from .programs import opener
@@ -72,21 +73,12 @@ APP_PAGES = {
     "Gemini": "https://gemini.google/mac/",
 }
 INSTALL = {
-    "claude": Install(
-        page="https://code.claude.com/docs/en/setup",
-        command="curl -fsSL https://claude.ai/install.sh | bash",
-    ),
-    "codex": Install(
-        page=APP_PAGES["ChatGPT"],
-        command="curl -fsSL https://chatgpt.com/codex/install.sh | sh",
-    ),
-    "antigravity": Install(
-        page="https://antigravity.google/docs/getting-started?tab=cli",
-        command="curl -fsSL https://antigravity.google/cli/install.sh | bash",
-    ),
+    spec.id: Install(page=spec.install_page, command=spec.install_command)
+    for spec in ADAPTERS.values()
+    if spec.install_page and spec.install_command
 }
 # What the person types after the name of the program.
-SIGN_IN = {"claude": ("auth", "login"), "codex": ("login",), "antigravity": ("login",)}
+SIGN_IN = {spec.id: spec.sign_in for spec in ADAPTERS.values() if spec.sign_in}
 
 _COLOURS = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 # An address, or something as long as a key.

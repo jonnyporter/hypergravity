@@ -25,6 +25,7 @@ from .. import words
 from ..efforts import is_effort, ordered
 from ..lifecycle import CommandRegistry
 from .acp import NEEDS_SIGN_IN, option_values, options_map, start_acp
+from .adapters import ADAPTERS
 from .codex import start_codex, usage_of
 from .process import AgentProblem, RpcError, run
 from .programs import Place, typed
@@ -42,25 +43,19 @@ from .setup import (
     nothing,
 )
 
-AGENT_NAMES = {"claude": "Claude Code", "codex": "Codex", "antigravity": "Antigravity"}
+AGENT_NAMES = {spec.id: spec.name for spec in ADAPTERS.values()}
 
 AgentState = Literal["checking", "ready", "missing", "signed_out", "too_old", "problem"]
+AgentKind = Literal["builtin", "account", "acp", "api"]
+EndpointProtocol = Literal["openai", "anthropic"]
 _Version = tuple[int, ...]
 
-# Older ones lack something that is used here. T3 Code goes through all releases of the three, and
-# these are the first ones that work there (its model-manifest.json, December 2026).
-_OLDEST: dict[str, _Version] = {
-    "claude": (2, 1, 111),
-    "codex": (0, 156, 0),
-    "antigravity": (1, 5, 1),
-}
+# Older ones lack something that is used here. T3 Code goes through all releases of the first
+# three, and these are the first ones that work there (its model-manifest.json, December 2026).
+_OLDEST: dict[str, _Version] = {spec.id: spec.oldest for spec in ADAPTERS.values()}
 # The ones Hypergravity was tried with. When something is missing in a newer one, the maker has
 # taken it away. Otherwise it came later.
-_TRIED: dict[str, _Version] = {
-    "claude": (2, 1, 352),
-    "codex": (0, 180, 0),
-    "antigravity": (1, 6, 4),
-}
+_TRIED: dict[str, _Version] = {spec.id: spec.tried for spec in ADAPTERS.values()}
 # Before that, Codex would take the word "update" for a task.
 _CODEX_UPDATES_ITSELF: _Version = (0, 130, 0)
 _ANTIGRAVITY_TELLS_LIMITS: _Version = (1, 5, 22)
@@ -178,6 +173,14 @@ class AgentInfo(BaseModel):
     usage: list[AgentUsage] = Field(default_factory=list)
     # What does not fit although it works, a sentence each.
     notes: list[str] = Field(default_factory=list)
+    kind: AgentKind = "builtin"
+    parent_id: str | None = None
+    label: str | None = None
+    protocol: EndpointProtocol | None = None
+    base_url: str | None = None
+    has_key: bool = False
+    update_command: str | None = None
+    supports_helpers: bool = False
 
 
 class _Lacks(Exception):
@@ -206,7 +209,14 @@ def _no_longer_has(info: AgentInfo, part: str) -> str:
 
 async def check(id: str, place: Place, env: dict[str, str]) -> AgentInfo:
     """What there is to say about one copy of a program. Its limits can come later."""
-    info = AgentInfo(id=id, name=AGENT_NAMES[id], found_in=place.app)
+    spec = ADAPTERS[id]
+    info = AgentInfo(
+        id=id,
+        name=AGENT_NAMES[id],
+        found_in=place.app,
+        update_command=spec.update_command,
+        supports_helpers=spec.supports_helpers,
+    )
     try:
         async with asyncio.timeout(45):
             code, said, problem = await run([place.program, "--version"], env)
@@ -241,7 +251,15 @@ async def check(id: str, place: Place, env: dict[str, str]) -> AgentInfo:
 
 def missing(id: str, old_app: str | None) -> AgentInfo:
     """There is no copy that could be started, at most an app that is too old to have one."""
-    info = AgentInfo(id=id, name=AGENT_NAMES[id], state="missing", install=INSTALL[id])
+    spec = ADAPTERS[id]
+    info = AgentInfo(
+        id=id,
+        name=AGENT_NAMES[id],
+        state="missing",
+        install=INSTALL.get(id),
+        update_command=spec.update_command,
+        supports_helpers=spec.supports_helpers,
+    )
     info.detail = words.not_on_this_mac(info.name)
     if old_app:
         _too_old(info, Place("", old_app))
@@ -255,24 +273,34 @@ def _too_old(info: AgentInfo, place: Place) -> None:
         info.detail = words.too_old_app(place.app)
         info.install = Install(page=APP_PAGES[place.app], command=INSTALL[info.id].command)
     else:
-        updates_itself = info.id != "codex" or _numbers(info) >= _CODEX_UPDATES_ITSELF
-        info.command = typed(place, "update") if updates_itself else INSTALL["codex"].command
+        spec = ADAPTERS.get(info.id)
+        if spec and spec.update_command:
+            info.command = spec.update_command
+        else:
+            updates_itself = info.id != "codex" or _numbers(info) >= _CODEX_UPDATES_ITSELF
+            info.command = typed(place, "update") if updates_itself else INSTALL["codex"].command
         info.detail = words.too_old(info.name, info.version or "", info.command)
 
 
 def _signed_out(info: AgentInfo, place: Place) -> None:
     info.state = "signed_out"
-    info.command = typed(place, *SIGN_IN[info.id])
+    sign_in_args = SIGN_IN.get(info.id)
+    info.command = typed(place, *sign_in_args) if sign_in_args else None
     if info.id not in WAYS:
-        info.detail = words.sign_in_yourself(info.name, info.command)
+        if info.command:
+            info.detail = words.sign_in_yourself(info.name, info.command)
+        else:
+            info.detail = words.sign_in_with_program(info.name)
         return
     info.sign_in_on = list(WAYS[info.id].places)
     if place.app in _ONE_SIGN_IN:
         info.detail = words.not_signed_in_app(info.name, place.app)
-    elif "phone" in info.sign_in_on:
+    elif "phone" in info.sign_in_on and info.command:
         info.detail = words.not_signed_in(info.name, info.command)
-    else:
+    elif info.command:
         info.detail = words.not_signed_in_mac_only(info.name, info.command)
+    else:
+        info.detail = words.sign_in_with_program(info.name)
 
 
 def _always_a_model(info: AgentInfo) -> None:
@@ -589,87 +617,108 @@ def _acp_thought_levels(options: dict[str, dict[str, Any]]) -> tuple[list[str], 
     return levels, default
 
 
-async def _check_antigravity(info: AgentInfo, place: Place, env: dict[str, str]) -> None:
-    home = str(Path.home())
-    peer = await start_acp([place.program, "acp"], info.name, env, home, nothing, nothing)
-    try:
-        if peer.about.get("protocolVersion") != 1:
-            raise _Lacks("ACP version 1")
-        # It tells its models only to a session. This one stays empty.
-        opened = await peer.ask("session/new", {"cwd": home, "mcpServers": []})
-        if not isinstance(opened, dict) or not opened.get("sessionId"):
-            raise _Lacks("session/new")
-        info.state = "ready"
-        session_id = str(opened["sessionId"])
+async def _check_acp(
+    info: AgentInfo, place: Place, env: dict[str, str], argv: list[str]
+) -> None:
+    # Probe inside an empty temp directory so agents never touch the home folder.
+    with tempfile.TemporaryDirectory(prefix="hypergravity-acp-") as folder:
+        peer = await start_acp(argv, info.name, env, folder, nothing, nothing)
         try:
-            raw_options = opened["configOptions"]
-            if not isinstance(raw_options, list):
-                raise TypeError("configOptions")
-            options = options_map(raw_options)
-            model_option = options["model"]
-            raw_models = option_values(model_option)
-            if not raw_models:
-                raise ValueError("models")
-            default_model = str(model_option.get("currentValue") or "default")
-            info.default_model = default_model
-        except (AttributeError, LookupError, TypeError, ValueError):
-            info.models = []
-        else:
-            per_model: dict[str, tuple[list[str], str | None]] = {}
-            if default_model in raw_models:
-                per_model[default_model] = _acp_thought_levels(options)
-            others = [model_id for model_id in raw_models if model_id != default_model]
-            if others:
-                try:
-                    async with asyncio.timeout(_ANTIGRAVITY_LEVELS_TIMEOUT):
-                        for model_id in others:
-                            try:
-                                answer = await peer.ask(
-                                    "session/set_config_option",
-                                    {
-                                        "sessionId": session_id,
-                                        "configId": "model",
-                                        "value": model_id,
-                                    },
-                                    limit=None,
-                                )
-                                if isinstance(answer, dict) and isinstance(
-                                    answer.get("configOptions"), list
-                                ):
-                                    next_options = options_map(answer["configOptions"])
-                                    model_opt = next_options.get("model")
-                                    if model_opt is None or str(
-                                        model_opt.get("currentValue") or ""
-                                    ) == model_id:
-                                        per_model[model_id] = _acp_thought_levels(next_options)
-                            except (RpcError, AttributeError, LookupError, TypeError, ValueError):
-                                continue
-                except (TimeoutError, AgentProblem):
-                    pass
-            info.models = [
-                AgentModel(
-                    id=model_id,
-                    name=name,
-                    efforts=list(per_model.get(model_id, ([], None))[0]),
-                    default_effort=per_model.get(model_id, ([], None))[1],
-                )
-                for model_id, name in raw_models.items()
-            ]
-        _always_a_model(info)
-    except RpcError as exc:
-        if exc.code == NEEDS_SIGN_IN:
-            return _signed_out(info, place)
-        if exc.code in _UNKNOWN:
-            raise _Lacks("session/new") from exc
-        raise
-    finally:
-        await peer.close()
+            protocol = peer.about.get("protocolVersion")
+            if type(protocol) is not int:
+                raise TypeError("protocolVersion")
+            if protocol != 1:
+                raise _Lacks("ACP version 1")
+            # It tells its models only to a session. This one stays empty.
+            opened = await peer.ask("session/new", {"cwd": folder, "mcpServers": []})
+            if not isinstance(opened, dict):
+                raise TypeError("session/new")
+            if not opened.get("sessionId"):
+                raise _Lacks("session/new")
+            info.state = "ready"
+            session_id = str(opened["sessionId"])
+            try:
+                raw_options = opened["configOptions"]
+                if not isinstance(raw_options, list):
+                    raise TypeError("configOptions")
+                options = options_map(raw_options)
+                model_option = options["model"]
+                raw_models = option_values(model_option)
+                if not raw_models:
+                    raise ValueError("models")
+                default_model = str(model_option.get("currentValue") or "default")
+                info.default_model = default_model
+            except (AttributeError, LookupError, TypeError, ValueError):
+                info.models = []
+            else:
+                per_model: dict[str, tuple[list[str], str | None]] = {}
+                if default_model in raw_models:
+                    per_model[default_model] = _acp_thought_levels(options)
+                others = [model_id for model_id in raw_models if model_id != default_model]
+                if others:
+                    try:
+                        async with asyncio.timeout(_ANTIGRAVITY_LEVELS_TIMEOUT):
+                            for model_id in others:
+                                try:
+                                    answer = await peer.ask(
+                                        "session/set_config_option",
+                                        {
+                                            "sessionId": session_id,
+                                            "configId": "model",
+                                            "value": model_id,
+                                        },
+                                        limit=None,
+                                    )
+                                    if isinstance(answer, dict) and isinstance(
+                                        answer.get("configOptions"), list
+                                    ):
+                                        next_options = options_map(answer["configOptions"])
+                                        model_opt = next_options.get("model")
+                                        if model_opt is None or str(
+                                            model_opt.get("currentValue") or ""
+                                        ) == model_id:
+                                            per_model[model_id] = _acp_thought_levels(next_options)
+                                except (RpcError, AttributeError, LookupError, TypeError, ValueError):
+                                    continue
+                    except (TimeoutError, AgentProblem):
+                        pass
+                info.models = [
+                    AgentModel(
+                        id=model_id,
+                        name=name,
+                        efforts=list(per_model.get(model_id, ([], None))[0]),
+                        default_effort=per_model.get(model_id, ([], None))[1],
+                    )
+                    for model_id, name in raw_models.items()
+                ]
+            _always_a_model(info)
+        except RpcError as exc:
+            if exc.code == NEEDS_SIGN_IN:
+                return _signed_out(info, place)
+            if exc.code in _UNKNOWN:
+                raise _Lacks("session/new") from exc
+            raise
+        finally:
+            await peer.close()
+
+
+def _acp_check(
+    acp_args: tuple[str, ...],
+) -> Callable[[AgentInfo, Place, dict[str, str]], Awaitable[None]]:
+    async def run_check(info: AgentInfo, place: Place, env: dict[str, str]) -> None:
+        await _check_acp(info, place, env, [place.program, *acp_args])
+
+    return run_check
 
 
 _CHECKS: dict[str, Callable[[AgentInfo, Place, dict[str, str]], Awaitable[None]]] = {
     "claude": _check_claude,
     "codex": _check_codex,
-    "antigravity": _check_antigravity,
+    **{
+        spec.id: _acp_check(spec.acp_args)
+        for spec in ADAPTERS.values()
+        if spec.driver_kind == "acp"
+    },
 }
 
 

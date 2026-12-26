@@ -957,6 +957,17 @@ def sign_in_first(name: str) -> Sentence:
     return f"{name} isn’t signed in. Sign in, then try again."
 
 
+# Someone asked for an agent that is not in the catalog anymore, or never was.
+# words: draft
+AGENT_NOT_AVAILABLE: Sentence = "This agent isn’t available."
+
+
+# Signed out, with neither a button nor a known Terminal command for this agent.
+# words: draft
+def sign_in_with_program(name: str) -> Sentence:
+    return f"{name} isn’t signed in. Sign in using {name} itself, then check again."
+
+
 # --------------------------------------------------------------- signing in
 
 # These stand in the same place while a person signs in to an agent. `maker` is OpenAI or Google.

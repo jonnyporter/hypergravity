@@ -3,21 +3,28 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any, Literal
+from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, HTTPException, Path, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from .agents import AgentCatalog, AgentInfo, AgentProblem
 from .agents.setup import Where
+from .models import AGENT_ID_PATTERN, is_valid_agent_id
 
-AgentId = Literal["claude", "codex", "antigravity"]
+AgentId = Annotated[str, Path(pattern=AGENT_ID_PATTERN)]
 
 
 class SignInRequest(BaseModel):
     # Where the person is: at this Mac, or with another device in the hand.
     on: Where
+
+
+def _checked_agent_id(id: str) -> str:
+    if not is_valid_agent_id(id):
+        raise HTTPException(status_code=422, detail="Invalid agent ID.")
+    return id
 
 
 def register_agent_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
@@ -40,12 +47,15 @@ def register_agent_routes(app: FastAPI, require_auth: Callable[..., Any]) -> Non
         """Starts the maker's own way to sign in, and answers once there is a page or a code."""
         catalog: AgentCatalog = request.app.state.agent.agents
         try:
-            return await catalog.sign_in(id, body.on)
+            return await catalog.sign_in(_checked_agent_id(id), body.on)
         except AgentProblem as exc:
             return JSONResponse(status_code=409, content={"detail": str(exc)})
 
-    @app.delete("/api/agents/{id}/sign-in", dependencies=guards)
-    async def stop_signing_in(id: AgentId, request: Request) -> AgentInfo:
+    @app.delete("/api/agents/{id}/sign-in", dependencies=guards, response_model=AgentInfo)
+    async def stop_signing_in(id: AgentId, request: Request) -> Any:
         """Also takes away what is said about one that did not work out."""
         catalog: AgentCatalog = request.app.state.agent.agents
-        return await catalog.stop_signing_in(id)
+        try:
+            return await catalog.stop_signing_in(_checked_agent_id(id))
+        except AgentProblem as exc:
+            return JSONResponse(status_code=409, content={"detail": str(exc)})

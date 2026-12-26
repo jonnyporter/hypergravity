@@ -1,0 +1,115 @@
+"""Registry of built-in coding agents and how Hypergravity finds and checks them."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal
+
+DriverKind = Literal["claude", "codex", "acp"]
+AccountEnvKind = Literal["claude", "codex", "xdg"]
+Version = tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class AdapterSpec:
+    """Static details for one built-in agent."""
+
+    id: str
+    name: str
+    program: str
+    driver_kind: DriverKind
+    acp_args: tuple[str, ...] = ()
+    # Core agents appear even when not installed; others appear once discovered.
+    always_shown: bool = False
+    oldest: Version = (0, 0, 0)
+    tried: Version = (0, 0, 0)
+    install_page: str | None = None
+    install_command: str | None = None
+    sign_in: tuple[str, ...] = ()
+    update_command: str | None = None
+    account_env: AccountEnvKind | None = None
+    supports_helpers: bool = False
+
+
+# Exact CLI flags, update commands, and env isolation for opencode, kiro, copilot,
+# and grok still need checking against the real CLIs (see docs/plan/workers.md section 8).
+ADAPTERS: dict[str, AdapterSpec] = {
+    "claude": AdapterSpec(
+        id="claude",
+        name="Claude Code",
+        program="claude",
+        driver_kind="claude",
+        always_shown=True,
+        oldest=(2, 1, 111),
+        tried=(2, 1, 352),
+        install_page="https://code.claude.com/docs/en/setup",
+        install_command="curl -fsSL https://claude.ai/install.sh | bash",
+        sign_in=("auth", "login"),
+        account_env="claude",
+        supports_helpers=True,
+    ),
+    "codex": AdapterSpec(
+        id="codex",
+        name="Codex",
+        program="codex",
+        driver_kind="codex",
+        always_shown=True,
+        oldest=(0, 156, 0),
+        tried=(0, 180, 0),
+        install_page="https://chatgpt.com/download",
+        install_command="curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+        sign_in=("login",),
+        account_env="codex",
+        supports_helpers=True,
+    ),
+    "antigravity": AdapterSpec(
+        id="antigravity",
+        name="Antigravity",
+        program="agy",
+        driver_kind="acp",
+        acp_args=("acp",),
+        always_shown=True,
+        oldest=(1, 5, 1),
+        tried=(1, 6, 4),
+        install_page="https://antigravity.google/docs/getting-started?tab=cli",
+        install_command="curl -fsSL https://antigravity.google/cli/install.sh | bash",
+        sign_in=("login",),
+    ),
+    "opencode": AdapterSpec(
+        id="opencode",
+        name="OpenCode",
+        program="opencode",
+        driver_kind="acp",
+        acp_args=("acp",),
+        sign_in=("auth", "login"),
+        update_command="opencode upgrade",
+        account_env="xdg",
+    ),
+    "kiro": AdapterSpec(
+        id="kiro",
+        name="Kiro",
+        program="kiro-cli",
+        driver_kind="acp",
+        acp_args=("acp",),
+        sign_in=("login",),
+        update_command="kiro-cli update",
+        account_env="xdg",
+    ),
+    "copilot": AdapterSpec(
+        id="copilot",
+        name="GitHub Copilot",
+        program="copilot",
+        driver_kind="acp",
+        acp_args=("--acp", "--stdio"),
+        sign_in=("login",),
+        update_command="npm update -g @github/copilot",
+        account_env="xdg",
+    ),
+    "grok": AdapterSpec(
+        id="grok",
+        name="Grok Build",
+        program="grok",
+        driver_kind="acp",
+        acp_args=("acp",),
+    ),
+}

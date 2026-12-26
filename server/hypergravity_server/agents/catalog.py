@@ -15,6 +15,7 @@ from typing import Any, Protocol
 
 from .. import words
 from .acp import AcpAgent
+from .adapters import ADAPTERS
 from .checks import AGENT_NAMES, AgentInfo, AgentUsage, antigravity_limits, check, missing
 from .claude_code import ClaudeCode
 from .codex import Codex
@@ -24,6 +25,7 @@ from .programs import (
     find_old_app,
     find_places,
     forget_search_path,
+    has_agents_override,
     marks_of,
     search_path,
     surroundings,
@@ -32,7 +34,7 @@ from .setup import SignIns, Where
 from .turn import AgentTurn, Ending
 
 LOCAL_AGENT = "local"
-_PROGRAMS = {"claude": "claude", "codex": "codex", "antigravity": "agy"}
+_PROGRAMS = {spec.id: spec.program for spec in ADAPTERS.values()}
 
 _FRESH_SECONDS = 600.0
 # The same while somebody looks at the list of agents. Who is not signed in may be doing that right
@@ -40,6 +42,8 @@ _FRESH_SECONDS = 600.0
 _FRESH_IN_VIEW = {"signed_out": 3.0, "problem": 20.0}
 # A check that takes long is made less often.
 _PAUSE_TIMES = 5
+# Avoid re-running the login shell on repeated requests for an absent agent.
+_MISS_REFRESH_SECONDS = 30.0
 
 
 class Driver(Protocol):
@@ -73,12 +77,52 @@ class _Known:
 class AgentCatalog:
     def __init__(self) -> None:
         self._known = {
-            id: _Known(AgentInfo(id=id, name=name)) for id, name in AGENT_NAMES.items()
+            spec.id: _Known(
+                AgentInfo(
+                    id=spec.id,
+                    name=spec.name,
+                    update_command=spec.update_command,
+                    supports_helpers=spec.supports_helpers,
+                )
+            )
+            for spec in ADAPTERS.values()
+            if spec.always_shown
         }
         self._tasks: set[asyncio.Task[None]] = set()
         self._sign_ins = SignIns(done=self.recheck)
+        self._path_refreshed_at: float | None = None
+
+    def _refresh_search_path(self) -> bool:
+        if has_agents_override():
+            return False
+        now = time.monotonic()
+        if (
+            self._path_refreshed_at is not None
+            and now - self._path_refreshed_at < _MISS_REFRESH_SECONDS
+        ):
+            return False
+        self._path_refreshed_at = now
+        forget_search_path()
+        return True
 
     # What there is
+
+    async def _discover(self, path: str | None = None) -> None:
+        """Adds allowlisted optional built-in agents found on the search path."""
+        if path is None:
+            path = await search_path()
+        for spec in ADAPTERS.values():
+            if spec.always_shown or spec.id in self._known:
+                continue
+            if find_places(spec.program, path):
+                self._known[spec.id] = _Known(
+                    AgentInfo(
+                        id=spec.id,
+                        name=spec.name,
+                        update_command=spec.update_command,
+                        supports_helpers=spec.supports_helpers,
+                    )
+                )
 
     def infos(self) -> list[AgentInfo]:
         """What is known now. Checks again in the background when that is old."""
@@ -91,7 +135,11 @@ class AgentCatalog:
         """The same for a person. What was installed, updated or removed since is noticed at once.
         `in_view` says that they have the list of agents open."""
         if again:
+            self._path_refreshed_at = time.monotonic()
             forget_search_path()
+        path = await search_path()
+        await self._discover(path)
+        if again:
             for id, known in self._known.items():
                 # Pressed twice, the first check goes on. Otherwise it would never come to an end.
                 if not known.is_checked_now:
@@ -100,7 +148,7 @@ class AgentCatalog:
         for id, known in self._known.items():
             if known.is_checked_now:
                 continue
-            if await self._has_changed(id):
+            if await self._has_changed(id, path):
                 self.recheck(id)
             elif in_view and (fresh := _FRESH_IN_VIEW.get(known.info.state)):
                 if known.is_older_than(max(fresh, known.took * _PAUSE_TIMES)):
@@ -109,6 +157,7 @@ class AgentCatalog:
 
     async def settled(self) -> list[AgentInfo]:
         """The same, once everything is checked."""
+        await self._discover()
         self.infos()
         while self._tasks:
             await asyncio.wait(self._tasks)
@@ -117,12 +166,20 @@ class AgentCatalog:
     def recheck(self, id: str) -> None:
         """Something has happened to it, so what is known no longer counts. Only one that was ready
         is taken for ready until something else is found."""
-        known = self._known[id]
+        known = self._known.get(id)
+        if known is None:
+            return
         if known.check is not None:
             known.check.cancel()
             known.check = None
         if known.info.state != "ready":
-            known.info = AgentInfo(id=id, name=known.info.name, usage=known.info.usage)
+            known.info = AgentInfo(
+                id=id,
+                name=known.info.name,
+                usage=known.info.usage,
+                update_command=known.info.update_command,
+                supports_helpers=known.info.supports_helpers,
+            )
         self._begin(id)
 
     async def close(self) -> None:
@@ -135,8 +192,14 @@ class AgentCatalog:
         info = self._known[id].info
         return info.model_copy(update={"sign_in": self._sign_ins.of(id)})
 
-    async def _has_changed(self, id: str) -> bool:
-        return marks_of(_PROGRAMS[id], await search_path()) != self._known[id].marks
+    async def _has_changed(self, id: str, path: str | None = None) -> bool:
+        program = _PROGRAMS.get(id)
+        known = self._known.get(id)
+        if program is None or known is None:
+            return False
+        if path is None:
+            path = await search_path()
+        return marks_of(program, path) != known.marks
 
     def _start(self, work: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
         task = asyncio.create_task(work)
@@ -145,12 +208,16 @@ class AgentCatalog:
         return task
 
     def _begin(self, id: str) -> None:
-        if not (known := self._known[id]).is_checked_now:
+        known = self._known.get(id)
+        if known is not None and not known.is_checked_now:
             known.check = self._start(self._check(id))
 
     async def _check(self, id: str) -> None:
         """The first copy that can be used is taken, also when nobody is signed in to it yet."""
-        known, name = self._known[id], _PROGRAMS[id]
+        known = self._known.get(id)
+        name = _PROGRAMS.get(id)
+        if known is None or name is None:
+            return
         path = await search_path()
         began = time.monotonic()
         env, marks = surroundings(path), marks_of(name, path)
@@ -162,6 +229,8 @@ class AgentCatalog:
                 info, place = found, other
             if is_usable:
                 break
+        if self._known.get(id) is not known:
+            return
         if info.state != "signed_out":  # Whoever signs in next may be somebody else.
             info.usage = info.usage or known.info.usage
         known.info, known.place, known.marks = info, place, marks
@@ -177,13 +246,26 @@ class AgentCatalog:
 
     async def _checked(self, id: str, *, even_ready: bool = False) -> _Known:
         """What is true at this moment, for something that is to be done with it."""
-        known = self._known[id]
+        known = self._known.get(id)
+        if known is None and id in ADAPTERS:
+            await self._discover()
+            known = self._known.get(id)
+            if known is None and self._refresh_search_path():
+                await self._discover()
+                known = self._known.get(id)
+        if known is None:
+            if spec := ADAPTERS.get(id):
+                raise AgentProblem(words.not_on_this_mac(spec.name))
+            raise AgentProblem(words.AGENT_NOT_AVAILABLE)
         if known.info.state == "missing":
-            forget_search_path()
+            self._refresh_search_path()
         if even_ready or known.info.state != "ready" or await self._has_changed(id):
             self._begin(id)
             while known.check is not None and not known.check.done():
                 await asyncio.wait({known.check})
+        known = self._known.get(id)
+        if known is None:
+            raise AgentProblem(words.AGENT_NOT_AVAILABLE)
         return known
 
     # Signing in
@@ -202,10 +284,16 @@ class AgentCatalog:
             raise AgentProblem(words.only_on_the_mac(info.name))
         env = surroundings(await search_path())
         await self._sign_ins.start(id, known.place.program, env, on)
+        if id not in self._known:
+            raise AgentProblem(words.AGENT_NOT_AVAILABLE)
         return self._info(id)
 
     async def stop_signing_in(self, id: str) -> AgentInfo:
+        if id not in self._known:
+            raise AgentProblem(words.AGENT_NOT_AVAILABLE)
         await self._sign_ins.stop(id)
+        if id not in self._known:
+            raise AgentProblem(words.AGENT_NOT_AVAILABLE)
         return self._info(id)
 
     # Working
@@ -240,10 +328,12 @@ class AgentCatalog:
         def efforts_of(model_id: str) -> list[str] | None:
             return self.efforts_of(id, model_id)
 
-        if id == "claude":
+        spec = ADAPTERS.get(id)
+        if spec is not None and spec.driver_kind == "claude":
             return ClaudeCode(program, env, turn, ref, note, efforts_of)
-        if id == "codex":
+        if spec is not None and spec.driver_kind == "codex":
             return Codex(program, env, turn, ref, note, efforts_of)
+        acp_args = spec.acp_args if spec is not None else ("acp",)
         return AcpAgent(
-            [program, "acp"], name, words.sign_in_first(name), env, turn, ref, efforts_of
+            [program, *acp_args], name, words.sign_in_first(name), env, turn, ref, efforts_of
         )

@@ -117,6 +117,11 @@ async def search_path() -> str:
     return ":".join(seen)
 
 
+def has_agents_override() -> bool:
+    """Whether agent discovery is pinned to `HYPERGRAVITY_AGENTS_IN`."""
+    return _ONLY_IN in os.environ
+
+
 def forget_search_path() -> None:
     """Ask the shell again next time, for a program that was installed meanwhile."""
     global _login_path
@@ -124,7 +129,11 @@ def forget_search_path() -> None:
 
 
 def find_program(name: str, path: str) -> str | None:
+    if not name or "/" in name or name in (".", ".."):
+        return None
     for folder in path.split(":"):
+        if not folder:
+            continue
         candidate = Path(folder) / name
         if candidate.is_file() and os.access(candidate, os.X_OK):
             return str(candidate)
@@ -142,10 +151,11 @@ class Place:
 
 def _in_apps(table: dict[str, tuple[tuple[str, str], ...]], name: str) -> list[Place]:
     only = os.environ.get(_ONLY_IN)
+    folders = [f for f in only.split(":") if f] if only is not None else list(_APP_FOLDERS)
     return [
         Place(str(program), app)
         for app, inside in table.get(name, ())
-        for folder in ([only] if only else _APP_FOLDERS)
+        for folder in folders
         if (program := Path(folder).expanduser() / f"{app}.app" / inside).is_file()
         and os.access(program, os.X_OK)
     ]
@@ -156,7 +166,11 @@ def find_places(name: str, path: str) -> list[Place]:
     in_apps = {Path(place.program).resolve(): place for place in _in_apps(_IN_APPS, name)}
     never = {Path(place.program).resolve() for place in _in_apps(_FORMERLY_IN_APPS, name)}
     places: dict[Path, Place] = {}
-    for folder in os.environ.get(_ONLY_IN, path).split(":"):
+    only = os.environ.get(_ONLY_IN)
+    search = only if only is not None else path
+    for folder in search.split(":"):
+        if not folder:
+            continue
         if program := find_program(name, folder):
             # An app can also have put itself on the search path, with a link.
             real = Path(program).resolve()
@@ -187,7 +201,8 @@ def marks_of(name: str, path: str) -> tuple[tuple[str, int, int], ...]:
 
 def opener() -> str | None:
     """The program that opens a page in the browser of this Mac."""
-    return find_program("open", os.environ.get(_ONLY_IN, "/usr/bin"))
+    only = os.environ.get(_ONLY_IN)
+    return find_program("open", only if only is not None else "/usr/bin")
 
 
 def typed(place: Place, *arguments: str) -> str:
