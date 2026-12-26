@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import re
+from collections.abc import Callable
 from typing import Any
 
 from .. import __version__
+from ..efforts import nearest
 from ..files.rules import FOR_AGENTS
 from ..models import PlanStep, SessionSummary
 from ..tools import _make_unified_diff
@@ -52,6 +54,7 @@ class AcpAgent:
         env: dict[str, str],
         turn: AgentTurn,
         ref: str | None,
+        efforts_of: Callable[[str], list[str] | None] | None = None,
     ) -> None:
         self._argv = argv
         self._name = name
@@ -59,6 +62,7 @@ class AcpAgent:
         self._env = env
         self._turn = turn
         self.ref = ref
+        self._efforts_of = efforts_of
         self._session_id = ref
         self._bridge = PermissionBridge(
             ask_for_key=lambda name, why: self._turn.ask_for_key(name, why, who=self._name)
@@ -67,6 +71,9 @@ class AcpAgent:
         self._is_open = False
         self._needs_rules = not ref
         self._modes: set[str] = set()
+        self._options: dict[str, dict[str, Any]] = {}
+        self._has_options = False
+        self._default_model: str | None = None
         self._set: dict[str, str] = {}
         self._steps: dict[str, dict[str, Any]] = {}
         self._speaks = False
@@ -88,6 +95,9 @@ class AcpAgent:
             peer, self._peer = self._peer, None
             self._is_open = False
             self._set = {}
+            self._options = {}
+            self._has_options = False
+            self._default_model = None
             await peer.close()
 
     def _takes_http_mcp(self) -> bool:
@@ -144,9 +154,11 @@ class AcpAgent:
                 self._session_id = str(opened["sessionId"])
             modes = (opened or {}).get("modes") or {}
             self._modes = {str(m.get("id")) for m in modes.get("availableModes") or []}
-            self._options = {
-                str(o.get("id")): o for o in (opened or {}).get("configOptions") or []
-            }
+            raw_options = (opened or {}).get("configOptions")
+            self._has_options = isinstance(raw_options, list)
+            self._options = options_map(raw_options) if self._has_options else {}
+            current_model = (self._options.get("model") or {}).get("currentValue")
+            self._default_model = str(current_model) if current_model else None
             self._is_open = True
         await self._settle_choices(session)
 
@@ -192,17 +204,65 @@ class AcpAgent:
         if mode in self._modes and self._set.get("mode") != mode:
             await self._ask("session/set_mode", {"sessionId": self._session_id, "modeId": mode})
             self._set["mode"] = mode
-        wanted = {"model": session.model_id, "thought_level": session.reasoning_effort}
-        for id, value in wanted.items():
-            if value in ("", "default") or self._set.get(id) == value:
-                continue
-            if value not in option_values(self._options.get(id) or {}):
-                continue
-            await self._ask(
+
+        model_values = option_values(self._options.get("model") or {})
+        wanted_model = session.model_id
+        if wanted_model in ("", "default"):
+            target_model = self._default_model if "model" in self._set else None
+        else:
+            target_model = wanted_model
+        if (
+            target_model
+            and self._set.get("model") != target_model
+            and target_model in model_values
+        ):
+            answer = await self._ask(
                 "session/set_config_option",
-                {"sessionId": self._session_id, "configId": id, "value": value},
+                {"sessionId": self._session_id, "configId": "model", "value": target_model},
             )
-            self._set[id] = value
+            self._set["model"] = target_model
+            self._set.pop("thought_level", None)
+            if isinstance(answer, dict) and isinstance(answer.get("configOptions"), list):
+                self._options = options_map(answer["configOptions"])
+                self._has_options = True
+            else:
+                # Old thought levels belonged to the previous model.
+                self._options.pop("thought_level", None)
+                self._has_options = False
+
+        active_model = self._set.get("model") or self._default_model or session.model_id
+        thought_values = option_values(self._options.get("thought_level") or {})
+        if self._has_options:
+            effort = nearest(session.reasoning_effort, list(thought_values))
+        else:
+            known = self._efforts_of(active_model) if self._efforts_of is not None else None
+            effort = session.reasoning_effort if known is None else nearest(session.reasoning_effort, known)
+        if (
+            effort
+            and (not self._has_options or effort in thought_values)
+            and self._set.get("thought_level") != effort
+        ):
+            params = {
+                "sessionId": self._session_id,
+                "configId": "thought_level",
+                "value": effort,
+            }
+            if self._has_options:
+                answer = await self._ask("session/set_config_option", params)
+            else:
+                assert self._peer is not None
+                try:
+                    answer = await self._peer.ask("session/set_config_option", params)
+                except RpcError as exc:
+                    if exc.code == _UNKNOWN_SESSION:
+                        raise SessionGone from exc
+                    if exc.code == NEEDS_SIGN_IN:
+                        raise AgentProblem(self._sign_in) from exc
+                    return
+            self._set["thought_level"] = effort
+            if isinstance(answer, dict) and isinstance(answer.get("configOptions"), list):
+                self._options = options_map(answer["configOptions"])
+                self._has_options = True
 
     # What it says and does
 
@@ -353,6 +413,15 @@ def _with_others(path: str, others: list[str]) -> dict[str, Any]:
     """One step can change several files. All of them count when it is about what it may do."""
     rest = list(dict.fromkeys(p for p in others if p != path))
     return {"path": path, "others": rest} if rest else {"path": path}
+
+
+def options_map(config_options: list[Any]) -> dict[str, dict[str, Any]]:
+    """Indexes ACP configOptions by their id."""
+    return {
+        str(option["id"]): option
+        for option in config_options
+        if isinstance(option, dict) and "id" in option
+    }
 
 
 def option_values(option: dict[str, Any]) -> dict[str, str]:

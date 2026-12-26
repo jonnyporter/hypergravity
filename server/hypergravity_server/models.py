@@ -7,7 +7,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, BaseModel, Field, model_serializer
 
-ReasoningEffort = Literal["low", "medium", "high", "xhigh"]
+from .efforts import ReasoningEffort
+
 AgentID = Literal["local", "claude", "codex", "antigravity"]
 AgentMode = Literal["ask", "plan", "agent", "auto"]
 SandboxPolicy = Literal["workspace", "read_only", "unrestricted"]
@@ -79,6 +80,7 @@ class ModelInfo(BaseModel):
     engine: str | None = None
     uses_tools: bool = True
     thinks: bool = False
+    efforts: list[str] = Field(default_factory=list)
     context_max: int | None = None
     context_auto: int | None = None
     context_possible: int | None = None

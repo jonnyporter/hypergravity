@@ -5,9 +5,11 @@ from __future__ import annotations
 import asyncio
 import re
 import shlex
+from collections.abc import Callable
 from typing import Any
 
 from .. import __version__
+from ..efforts import nearest
 from ..files.rules import FOR_AGENTS
 from ..models import PlanStep, SessionSummary
 from ..tools import _make_unified_diff
@@ -51,12 +53,14 @@ class Codex:
         turn: AgentTurn,
         ref: str | None,
         note_usage: Any = None,
+        efforts_of: Callable[[str], list[str] | None] | None = None,
     ) -> None:
         self._program = program
         self._env = env
         self._turn = turn
         self.ref = ref
         self._note_usage = note_usage or (lambda _: None)
+        self._efforts_of = efforts_of
         self._bridge = PermissionBridge(ask_for_key=self._turn.ask_for_key)
         self._peer: RpcPeer | None = None
         self._is_open = False
@@ -97,6 +101,12 @@ class Codex:
         # It asks before every change and every command that is not known to be harmless.
         return "untrusted", "workspaceWrite"
 
+    def _effort(self, session: SessionSummary) -> str | None:
+        known = self._efforts_of(session.model_id) if self._efforts_of is not None else None
+        if known is None:
+            return session.reasoning_effort
+        return nearest(session.reasoning_effort, known)
+
     async def prompt(self, text: str, images: list[str]) -> Ending:
         if self._peer is None:
             await self.open()
@@ -130,19 +140,18 @@ class Codex:
         self._ended.clear()
         await self._turn.status("thinking", "Thinking")
         try:
-            started = await self._ask(
-                "turn/start",
-                {
-                    "threadId": self.ref,
-                    "input": given,
-                    "cwd": self._turn.folder,
-                    "model": model,
-                    "effort": session.reasoning_effort,
-                    "approvalPolicy": asks,
-                    "sandboxPolicy": policy,
-                    "summary": "detailed",
-                },
-            )
+            turn_params: dict[str, Any] = {
+                "threadId": self.ref,
+                "input": given,
+                "cwd": self._turn.folder,
+                "model": model,
+                "approvalPolicy": asks,
+                "sandboxPolicy": policy,
+                "summary": "detailed",
+            }
+            if effort := self._effort(session):
+                turn_params["effort"] = effort
+            started = await self._ask("turn/start", turn_params)
             self._turn_id = str(started["turn"]["id"])
             if early := self._ended.get(self._turn_id):
                 self._complete(early)

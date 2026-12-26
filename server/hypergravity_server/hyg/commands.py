@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, NoReturn
 
 from .. import words as texts
+from ..efforts import is_effort
 from .follow import DONE, FAILED, Follower, mark_of
 from .mac import HygProblem, Mac, NeedsYes, open_app
 from .screen import Keyboard, Screen
@@ -300,11 +301,80 @@ def with_piped(words: str, piped: str) -> str:
     return f"{words}\n\n{fence}\n{piped}\n{fence}".strip()
 
 
+async def _default_local_model(
+    mac: Mac, listed: dict[str, Any], models: list[dict[str, Any]]
+) -> dict[str, Any] | None:
+    """Matches `LocalModels.default_model` when no local model is loaded."""
+    default_id = listed.get("default_model")
+    if not default_id:
+        with contextlib.suppress(HygProblem):
+            default_id = (await mac.get("/api/settings")).get("default_model")
+    if default_id and (found := next((m for m in models if m["id"] == default_id), None)):
+        return found
+    ready = [m for m in models if m.get("state") == "ready" and m.get("fit") == "yes"]
+    able = [m for m in ready if m.get("uses_tools")] or ready
+    return max(able, key=lambda m: m.get("size_bytes") or 0) if able else None
+
+
+async def check_effort(mac: Mac, agent_id: str, model_id: str | None, effort: str) -> None:
+    """Refuses a level that the chosen model does not have."""
+    shown = plain(effort, strict=True)
+    if agent_id == "local":
+        listed = await mac.get("/api/models")
+        models = listed["models"]
+        if model_id:
+            chosen = next((m for m in models if m["id"] == model_id), None)
+        else:
+            chosen = next((m for m in models if m.get("loaded")), None)
+            if chosen is None:
+                chosen = await _default_local_model(mac, listed, models)
+        if chosen is not None:
+            available = list(chosen.get("efforts") or [])
+            # A thinking model with an empty list has not had its levels populated yet.
+            if available or (chosen.get("engine") != "lmstudio" and not chosen.get("thinks")):
+                _require_effort(
+                    str(chosen.get("display_name") or chosen["id"]), available, effort, shown
+                )
+                return
+    else:
+        agents = await all_agents(mac)
+        agent = next((a for a in agents if a["id"] == agent_id), None)
+        if agent and agent["state"] == "ready" and texts.TELLS_NO_MODELS not in (agent.get("notes") or []):
+            models = agent.get("models") or []
+            wanted = model_id or agent.get("default_model") or "default"
+            chosen = next((m for m in models if m["id"] == wanted), None)
+            if chosen is None and wanted == "default":
+                chosen = next((m for m in models if m["id"] == agent.get("default_model")), None)
+            if chosen is not None:
+                label = (
+                    chosen.get("stands_for") or agent["name"]
+                    if chosen["id"] == "default"
+                    else chosen.get("name") or chosen["id"]
+                )
+                _require_effort(str(label), list(chosen.get("efforts") or []), effort, shown)
+                return
+    if not is_effort(effort):
+        # words: draft
+        raise HygProblem(f"Invalid effort “{shown}”.")
+
+
+def _require_effort(model_name: str, available: list[str], effort: str, shown: str) -> None:
+    if effort in available:
+        return
+    if not available:
+        # words: draft
+        raise HygProblem(f"{model_name} doesn’t have thinking levels.")
+    # words: draft
+    raise HygProblem(f"{model_name} doesn’t support “{shown}” effort. Available: {', '.join(available)}.")
+
+
 async def begin(desk: Desk) -> dict[str, Any]:
     """A new session in this folder, with what was chosen on the command line."""
     args, mac = desk.args, desk.mac
     sessions = await desk.sessions()
     agent, model = await choose_worker(mac, AGENTS.get(args.agent or ""), args.model, sessions)
+    if args.effort is not None:
+        await check_effort(mac, agent, model, args.effort)
     body = {
         "workspace_path": str(desk.folder),
         "agent_id": agent,
@@ -314,7 +384,7 @@ async def begin(desk: Desk) -> dict[str, Any]:
     }
     if model:
         body["model_id"] = model
-    if args.effort:
+    if args.effort is not None:
         body["reasoning_effort"] = args.effort
     session = await mac.post("/api/sessions", body, limit=120)
     if not args.json:
@@ -380,7 +450,15 @@ async def go(desk: Desk) -> int:
             changes["model_id"] = model
     if args.mode:
         changes["agent_mode"] = args.mode
-    if args.effort:
+    if args.effort is not None:
+        target_agent = changes.get("agent_id", session["agent_id"])
+        switched_agent = target_agent != session["agent_id"]
+        target_model = (
+            changes.get("model_id")
+            if "model_id" in changes
+            else (None if switched_agent else session["model_id"])
+        )
+        await check_effort(desk.mac, target_agent, target_model, args.effort)
         changes["reasoning_effort"] = args.effort
     if args.edits:
         changes["auto_approve"] = True

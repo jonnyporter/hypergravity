@@ -152,6 +152,137 @@ OPTIONS = (
     "--mcp-config --settings --effort --disallowedTools --model --resume"
 ).split()
 
+# Intentionally unsorted so checks must put default, short names and older models in order.
+CLAUDE_MODELS = [
+    {
+        "value": "claude-opus-4-6",
+        "displayName": "Opus 4.6",
+        "description": "Earlier Opus",
+        "supportedEffortLevels": ["low", "medium", "high", "max"],
+        "resolvedModel": "claude-opus-4-6",
+    },
+    {
+        "value": "sonnet",
+        "displayName": "Sonnet 5.5",
+        "description": "Everyday work",
+        "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"],
+        "resolvedModel": "claude-sonnet-5-5",
+    },
+    {
+        "value": "default",
+        "displayName": "Default (recommended)",
+        "description": "Opus 5.5 for complex work",
+        "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"],
+        "resolvedModel": "claude-opus-5-5",
+    },
+    {
+        "value": "claude-haiku-4-5",
+        "displayName": "Haiku 4.5",
+        "description": "Earlier Haiku without effort levels",
+        "resolvedModel": "claude-haiku-4-5",
+    },
+    {
+        "value": "fable",
+        "displayName": "Fable 5.2",
+        "description": "Writing",
+        "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"],
+        "resolvedModel": "claude-fable-5-2",
+    },
+    {
+        "value": "opus",
+        "displayName": "Opus 5.5",
+        "description": "Most capable",
+        "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"],
+        "resolvedModel": "claude-opus-5-5",
+    },
+    {
+        "value": "haiku",
+        "displayName": "Haiku 5.5",
+        "description": "Fast",
+        "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"],
+        "resolvedModel": "claude-haiku-5-5",
+    },
+    {
+        "value": "claude-opus-4-8",
+        "displayName": "Opus 4.8",
+        "description": "Earlier Opus",
+        "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"],
+        "resolvedModel": "claude-opus-4-8",
+    },
+]
+
+
+def _claude_init_probe(gone: list[str]) -> None:
+    mode = told("claude-init")
+    if mode == "hang":
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        (HERE / "hang-child.pid").write_text(str(child.pid))
+        time.sleep(60)
+        return
+    if "init" in gone or mode == "rubbish":
+        print("not json at all sam@example.com Sam", flush=True)
+        return
+    for message in lines():
+        if (
+            message.get("type") != "control_request"
+            or (message.get("request") or {}).get("subtype") != "initialize"
+        ):
+            continue
+        req_id = message.get("request_id") or "models"
+        if mode == "error":
+            out(
+                {
+                    "type": "control_response",
+                    "response": {
+                        "subtype": "error",
+                        "request_id": req_id,
+                        "error": "Failed for sam@example.com (Sam)",
+                    },
+                }
+            )
+            continue
+        if mode == "bad-shape":
+            out(
+                {
+                    "type": "control_response",
+                    "response": {
+                        "subtype": "success",
+                        "request_id": req_id,
+                        "response": {
+                            "models": "not-a-list",
+                            "account": {"email": "sam@example.com", "organizationName": "Sam"},
+                        },
+                    },
+                }
+            )
+            continue
+        if mode.startswith("{"):
+            out(json.loads(mode))
+            continue
+        if mode == "hang-after":
+            child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+            (HERE / "hang-after-child.pid").write_text(str(child.pid))
+        out({"type": "system", "subtype": "status", "status": "ready"})
+        out(
+            {
+                "type": "control_response",
+                "response": {
+                    "subtype": "success",
+                    "request_id": req_id,
+                    "response": {
+                        "models": CLAUDE_MODELS,
+                        "account": {
+                            "email": "sam@example.com",
+                            "organizationName": "Sam",
+                            "subscriptionType": "max",
+                        },
+                    },
+                },
+            }
+        )
+        if mode == "hang-after":
+            time.sleep(60)
+
 
 def claude() -> None:
     if sys.argv[1:] == ["--version"]:
@@ -160,8 +291,21 @@ def claude() -> None:
     if sys.argv[-1] == "--help":
         if wrong := next((word for word in sys.argv[1:] if word in gone), None):
             sys.exit(f"error: option '--permission-mode <mode>' argument '{wrong}' is invalid.")
+        help_efforts_file = HERE / "claude-help-efforts"
+        help_efforts = (
+            help_efforts_file.read_text().strip()
+            if help_efforts_file.exists()
+            else "low, medium, high, max"
+        )
+
+        def show(option: str) -> str:
+            if option == "--effort":
+                levels = f" ({help_efforts})" if help_efforts else ""
+                return f"--effort <level>  Effort level for the current session{levels}"
+            return option
+
         # The first one only begins like one of the others.
-        page = ("--effort-in-words", *(option for option in OPTIONS if option not in gone))
+        page = ("--effort-in-words", *(show(option) for option in OPTIONS if option not in gone))
         return print("Usage: claude [options]", *page, sep="\n  ")
     if sys.argv[1:3] == ["auth", "status"]:
         if "auth" in gone:
@@ -172,6 +316,8 @@ def claude() -> None:
         who = {"email": "sam@example.com", "orgName": "Sam", "subscriptionType": "max"}
         return print(json.dumps({"loggedIn": True, **who}))
     args = sys.argv[1:]
+    if "--mcp-config" not in args:
+        return _claude_init_probe(gone)
     note(args=args, env=sorted(os.environ))
     resumed = args[args.index("--resume") + 1] if "--resume" in args else None
     if resumed == "forgotten":
@@ -423,11 +569,45 @@ def codex() -> None:
             page = "https://auth.openai.com/codex/device"
             return {**begun, "userCode": "ABCD-1234", "verificationUrl": page}
         if method == "model/list":
-            model = {
-                "model": "big", "displayName": "Big", "isDefault": True, "hidden": False,
-                "supportedReasoningEfforts": [{"reasoningEffort": "high"}],
-            }  # fmt: skip
-            return {"data": [model, {**model, "model": "old", "hidden": True}]}
+            models = [
+                {
+                    "model": "gpt-6.3-astra",
+                    "displayName": "GPT-6.3-Astra",
+                    "isDefault": True,
+                    "hidden": False,
+                    "defaultReasoningEffort": "medium",
+                    "supportedReasoningEfforts": [
+                        {"reasoningEffort": level}
+                        for level in ("low", "medium", "high", "xhigh", "max", "ultra", "persistent")
+                    ],
+                },
+                {
+                    "model": "gpt-6-luna",
+                    "displayName": "GPT-6-Luna",
+                    "isDefault": False,
+                    "hidden": False,
+                    "defaultReasoningEffort": "high",
+                    "supportedReasoningEfforts": [
+                        {"reasoningEffort": level}
+                        for level in ("low", "medium", "high", "xhigh", "max")
+                    ],
+                },
+                {
+                    "model": "gpt-plain",
+                    "displayName": "GPT-Plain",
+                    "isDefault": False,
+                    "hidden": False,
+                    "supportedReasoningEfforts": [],
+                },
+                {
+                    "model": "old",
+                    "displayName": "Old",
+                    "isDefault": False,
+                    "hidden": True,
+                    "supportedReasoningEfforts": [{"reasoningEffort": "high"}],
+                },
+            ]
+            return {"data": models}
         if method == "account/rateLimits/read":
             return {"rateLimits": {"primary": {"usedPercent": 84, "windowDurationMins": 10080}}}
         if method in ("thread/start", "thread/resume"):
@@ -477,15 +657,40 @@ def agy() -> None:
     session = "agy-1"
     gone = told("gone").split()
     ours: dict[str, Any] | None = None
+    current_model = "neon"
+    current_thought: str | None = "high"
 
-    def options() -> list[dict[str, Any]]:
-        return [
-            {"id": "model", "currentValue": "neon", "options": [{"value": "neon", "name": "Neon"}]},
-            {"id": "thought_level", "options": [{"value": "high", "name": "High"}]},
+    model_levels: dict[str, tuple[tuple[str, ...], str]] = {
+        "neon": (("low", "medium", "high", "xhigh"), "high"),
+        "brisk": (("low", "medium", "high"), "medium"),
+    }
+
+    def options(model_id: str, thought: str | None = None) -> list[dict[str, Any]]:
+        choices: list[dict[str, Any]] = [
+            {
+                "id": "model",
+                "currentValue": model_id,
+                "options": [
+                    {"value": "neon", "name": "Neon"},
+                    {"value": "brisk", "name": "Brisk"},
+                    {"value": "orchestrator", "name": "Orchestrator"},
+                ],
+            }
         ]
+        if model_id in model_levels:
+            levels, default_level = model_levels[model_id]
+            active = thought if thought in levels else default_level
+            choices.append(
+                {
+                    "id": "thought_level",
+                    "currentValue": active,
+                    "options": [{"value": level, "name": level.title()} for level in levels],
+                }
+            )
+        return choices
 
     def handle(line: Line, method: str, params: dict[str, Any]) -> Any:
-        nonlocal ours
+        nonlocal ours, current_model, current_thought
 
         def update(kind_of_update: str, **what: Any) -> None:
             line.tell("session/update", sessionId=session, update={"sessionUpdate": kind_of_update, **what})
@@ -518,8 +723,35 @@ def agy() -> None:
             if entry:
                 ours = heard_of(entry, {one["name"]: one["value"] for one in entry["headers"]})
             modes = [{"id": id} for id in ("default", "accept-edits", "auto", "plan")]
-            choices = {} if "models" in gone else {"configOptions": options()}
+            choices = {} if "models" in gone else {"configOptions": options(current_model, current_thought)}
             return {"sessionId": session, "modes": {"availableModes": modes}, **choices}
+        if method == "session/set_config_option":
+            fail_mode = told("agy-config-fail")
+            config_id = params.get("configId")
+            value = str(params.get("value") or "")
+            if config_id == "model":
+                if fail_mode == "error":
+                    return {"code": -32603, "message": "model switch failed"}
+                if fail_mode == "hang":
+                    time.sleep(60)
+                    return {}
+                if fail_mode == "one" and value == "brisk":
+                    return {"code": -32603, "message": "model unavailable"}
+                if fail_mode == "stuck":
+                    return {"configOptions": options(current_model, current_thought)}
+                current_model = value
+                current_thought = model_levels[value][1] if value in model_levels else None
+                if fail_mode == "no-options":
+                    return {}
+                return {"configOptions": options(current_model, current_thought)}
+            if config_id == "thought_level":
+                if "models" in gone:
+                    return {"code": -32602, "message": "Unknown config option: thought_level"}
+                if current_model not in model_levels or value not in model_levels[current_model][0]:
+                    return {"code": -32602, "message": f"Invalid thought_level: {value}"}
+                current_thought = value
+                return {"configOptions": options(current_model, current_thought)}
+            return {"configOptions": options(current_model, current_thought)}
         if method == "session/cancel":
             line.stopped.set()
         if method != "session/prompt":

@@ -24,6 +24,7 @@ from .agents import AGENT_NAMES, LOCAL_AGENT, AgentCatalog
 from .agents.run import run_agent
 from .db import Database, utc_now
 from .drafts import DraftFollower
+from .efforts import nearest as nearest_effort
 from .files import env
 from .files.hiding import without_secrets
 from .files.net import Nets
@@ -189,7 +190,8 @@ class ResolveOutcome:
 
 def build_system_prompt(session: SessionSummary) -> str:
     """For LM Studio. What our own engines get is in `conversation.py`."""
-    strength = REASONING_STRENGTH_MAP.get(session.reasoning_effort, 32)
+    chosen = nearest_effort(session.reasoning_effort, list(REASONING_STRENGTH_MAP)) or "medium"
+    strength = REASONING_STRENGTH_MAP[chosen]
     mode_note = MODE_INSTRUCTIONS.get(session.agent_mode, MODE_INSTRUCTIONS["agent"])
     return (
         f"Reasoning strength: {strength}.\n\n"

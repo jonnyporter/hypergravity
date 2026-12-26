@@ -9,11 +9,12 @@ import os
 import re
 import tempfile
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
 from ..config import get_config_path
+from ..efforts import nearest
 from ..files.rules import claude_config_folder, for_claude_code
 from ..models import PlanStep, SessionSummary
 from ..tools import _make_unified_diff
@@ -40,12 +41,14 @@ class ClaudeCode:
         turn: AgentTurn,
         ref: str | None,
         note_usage: Any = None,
+        efforts_of: Callable[[str], list[str] | None] | None = None,
     ) -> None:
         self._program = program
         self._env = env
         self._turn = turn
         self.ref = ref
         self._note_usage = note_usage or (lambda _: None)
+        self._efforts_of = efforts_of
         self._bridge = PermissionBridge(
             self._decide, ask_for_key=lambda name, why: self._turn.ask_for_key(name, why)
         )
@@ -73,6 +76,12 @@ class ClaudeCode:
         if self._config is not None:
             Path(self._config).unlink(missing_ok=True)
             self._config = None
+
+    def _effort(self, session: SessionSummary) -> str | None:
+        known = self._efforts_of(session.model_id) if self._efforts_of is not None else None
+        if known is None:
+            return session.reasoning_effort
+        return nearest(session.reasoning_effort, known)
 
     def _arguments(self, session: SessionSummary, found: Iterable[str] = ()) -> list[str]:
         mode, policy = session.agent_mode, session.sandbox_policy
@@ -104,8 +113,9 @@ class ClaudeCode:
             "--permission-prompt-tool", f"mcp__{SERVER_NAME}__{TOOL_NAME}",
             "--mcp-config", self._config or "",
             "--settings", json.dumps(settings),
-            "--effort", session.reasoning_effort,
         ]  # fmt: skip
+        if effort := self._effort(session):
+            words += ["--effort", effort]
         disallowed: list[str] = []
         if mode == "ask":
             # Commands too: the person's own settings may let some through without a question.

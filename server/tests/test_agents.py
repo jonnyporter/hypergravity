@@ -147,9 +147,10 @@ async def test_finds_the_agents_and_their_models(desk: Desk) -> None:
     claude, codex, antigravity = await desk.runner.agents.settled()
     assert [i.state for i in (claude, codex, antigravity)] == ["ready"] * 3
     assert claude.models[0].id == "default"
-    assert [m.id for m in codex.models] == ["big"] and codex.default_model == "big"
+    assert [m.id for m in codex.models] == ["gpt-6.3-astra", "gpt-6-luna", "gpt-plain"]
+    assert codex.default_model == "gpt-6.3-astra"
     assert (codex.usage[0].name, codex.usage[0].used) == ("Week", 0.84)
-    assert [m.name for m in antigravity.models] == ["Neon"]
+    assert [m.name for m in antigravity.models] == ["Neon", "Brisk", "Orchestrator"]
 
 
 async def test_says_when_a_program_is_missing(desk: Desk, tmp_path: Path) -> None:

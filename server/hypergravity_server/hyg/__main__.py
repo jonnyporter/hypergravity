@@ -39,7 +39,7 @@ Session options
       --mode MODE      ask, plan, agent (asks first), or auto (never asks)
       --copy           work in a separate copy on a new Git branch
       --edits          edit files without asking, still ask before commands
-      --effort LEVEL   how long to think: low, medium, high, xhigh
+      --effort LEVEL   how long to think: low, medium, high, or another level of the model
   -C, --folder PATH    run in another folder
   -d, --detach         start in the background and return immediately
       --thoughts       show thinking
@@ -128,7 +128,7 @@ def _session_choices(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--mode", choices=list(c.MODES))
     parser.add_argument("--copy", action="store_true")
     parser.add_argument("--edits", action="store_true")
-    parser.add_argument("--effort", choices=["low", "medium", "high", "xhigh"])
+    parser.add_argument("--effort")
     parser.add_argument("-d", "--detach", action="store_true")
     parser.add_argument("--thoughts", action="store_true")
     parser.add_argument("--json", action="store_true")

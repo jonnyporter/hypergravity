@@ -210,6 +210,20 @@ class AgentCatalog:
 
     # Working
 
+    def efforts_of(self, id: str, model_id: str) -> list[str] | None:
+        """Levels of a model of this agent, or `None` when they are not known yet."""
+        known = self._known.get(id)
+        if known is None or known.info.state != "ready":
+            return None
+        info = known.info
+        if words.TELLS_NO_MODELS in info.notes:
+            return None
+        wanted = model_id if model_id not in ("", "default") else "default"
+        model = next((m for m in info.models if m.id == wanted), None)
+        if model is None and wanted == "default":
+            model = next((m for m in info.models if m.id == info.default_model), None)
+        return list(model.efforts) if model is not None else None
+
     async def driver(self, id: str, turn: AgentTurn, ref: str | None) -> Driver:
         known = await self._checked(id)
         name = known.info.name
@@ -223,8 +237,13 @@ class AgentCatalog:
             if usage:
                 known.info.usage = [AgentUsage(**u) for u in usage]
 
+        def efforts_of(model_id: str) -> list[str] | None:
+            return self.efforts_of(id, model_id)
+
         if id == "claude":
-            return ClaudeCode(program, env, turn, ref, note)
+            return ClaudeCode(program, env, turn, ref, note, efforts_of)
         if id == "codex":
-            return Codex(program, env, turn, ref, note)
-        return AcpAgent([program, "acp"], name, words.sign_in_first(name), env, turn, ref)
+            return Codex(program, env, turn, ref, note, efforts_of)
+        return AcpAgent(
+            [program, "acp"], name, words.sign_in_first(name), env, turn, ref, efforts_of
+        )

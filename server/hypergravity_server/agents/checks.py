@@ -8,8 +8,12 @@ in or out, and of an account nothing but the name of the plan is taken.
 from __future__ import annotations
 
 import asyncio
+from contextlib import suppress
 import json
+import os
 import re
+import signal
+import tempfile
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 from pathlib import Path
@@ -18,7 +22,9 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from .. import words
-from .acp import NEEDS_SIGN_IN, option_values, start_acp
+from ..efforts import is_effort, ordered
+from ..lifecycle import CommandRegistry
+from .acp import NEEDS_SIGN_IN, option_values, options_map, start_acp
 from .codex import start_codex, usage_of
 from .process import AgentProblem, RpcError, run
 from .programs import Place, typed
@@ -76,6 +82,8 @@ CLAUDE_OPTIONS = (
     "--resume",
 )
 _ITS_DEFAULT = "Its default"
+_CLAUDE_ORDER = ("default", "opus", "sonnet", "haiku", "fable")
+_CLAUDE_RANK = {name: index for index, name in enumerate(_CLAUDE_ORDER)}
 _CLAUDE_MODELS = {
     "default": _ITS_DEFAULT,
     "opus": "Opus",
@@ -83,6 +91,19 @@ _CLAUDE_MODELS = {
     "haiku": "Haiku",
     "fable": "Fable",
 }
+_CLAUDE_MODELS_TIMEOUT = 10.0
+_ANTIGRAVITY_LEVELS_TIMEOUT = 5.0
+_CLAUDE_INIT_REQUEST = (
+    json.dumps(
+        {
+            "type": "control_request",
+            "request_id": "models",
+            "request": {"subtype": "initialize"},
+        },
+        separators=(",", ":"),
+    ).encode("utf-8")
+    + b"\n"
+)
 # The plans by the names that people know. Nothing else is shown, because it could say more.
 _CLAUDE_PLANS = {
     "free": "Free",
@@ -121,6 +142,9 @@ class AgentModel(BaseModel):
     id: str
     name: str
     efforts: list[str] = Field(default_factory=list)
+    default_effort: str | None = None
+    is_older: bool = False
+    stands_for: str | None = None
 
 
 class AgentUsage(BaseModel):
@@ -259,6 +283,201 @@ def _always_a_model(info: AgentInfo) -> None:
         info.notes.append(words.TELLS_NO_MODELS)
 
 
+def _signal_group(pid: int, sig: signal.Signals) -> None:
+    try:
+        os.killpg(pid, sig)
+    except (ProcessLookupError, PermissionError, OSError):
+        pass
+
+
+async def _end_claude_probe(process: asyncio.subprocess.Process, *, gently: bool) -> None:
+    """Ends the probe process and everything it started."""
+    try:
+        if process.stdin is not None and not process.stdin.is_closing():
+            with suppress(OSError):
+                process.stdin.close()
+        if gently and process.returncode is None:
+            with suppress(TimeoutError):
+                await asyncio.wait_for(process.wait(), 0.3)
+            if process.returncode is None:
+                _signal_group(process.pid, signal.SIGTERM)
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(process.wait(), 0.3)
+        if process.returncode is None:
+            _signal_group(process.pid, signal.SIGKILL)
+            await process.wait()
+        else:
+            # Anything it started may still run.
+            _signal_group(process.pid, signal.SIGTERM)
+    except BaseException:
+        _signal_group(process.pid, signal.SIGKILL)
+        if process.returncode is None:
+            wait = asyncio.ensure_future(process.wait())
+            with suppress(BaseException):
+                await asyncio.shield(wait)
+        raise
+
+
+def _finish_registered(task: asyncio.Task[None], pid: int) -> None:
+    if not task.cancelled():
+        with suppress(BaseException):
+            task.result()
+    CommandRegistry.shared().finished(pid)
+
+
+def _parse_claude_models(raw_models: list[Any]) -> list[AgentModel]:
+    entries: list[tuple[str, str, list[str], str | None, bool]] = []
+    seen: set[str] = set()
+    for raw in raw_models:
+        if not isinstance(raw, dict):
+            continue
+        value = raw.get("value")
+        if not isinstance(value, str) or not (model_id := value.strip()):
+            continue
+        if model_id in seen:
+            continue
+        seen.add(model_id)
+        display = raw.get("displayName")
+        name = display.strip() if isinstance(display, str) and display.strip() else model_id
+        raw_levels = raw.get("supportedEffortLevels")
+        levels = (
+            ordered(level for level in raw_levels if isinstance(level, str) and is_effort(level))
+            if isinstance(raw_levels, list)
+            else []
+        )
+        resolved = raw.get("resolvedModel")
+        resolved_id = resolved.strip() if isinstance(resolved, str) and resolved.strip() else None
+        entries.append((model_id, name, levels, resolved_id, model_id.startswith("claude-")))
+
+    if not entries:
+        return []
+
+    # Map resolvedModel to displayName for non-default entries, preferring short names over older ones.
+    by_resolved: dict[str, str] = {}
+    for model_id, name, _, resolved_id, is_older in entries:
+        if model_id != "default" and not is_older and resolved_id:
+            by_resolved.setdefault(resolved_id, name)
+    for model_id, name, _, resolved_id, _ in entries:
+        if model_id != "default" and resolved_id:
+            by_resolved.setdefault(resolved_id, name)
+        if model_id != "default":
+            by_resolved.setdefault(model_id, name)
+
+    models: list[AgentModel] = []
+    for model_id, name, levels, resolved_id, is_older in entries:
+        if model_id == "default":
+            models.append(
+                AgentModel(
+                    id=model_id,
+                    name=_ITS_DEFAULT,
+                    efforts=levels,
+                    stands_for=by_resolved.get(resolved_id) if resolved_id else None,
+                )
+            )
+        else:
+            models.append(
+                AgentModel(
+                    id=model_id,
+                    name=name,
+                    efforts=levels,
+                    is_older=is_older,
+                )
+            )
+
+    def sort_key(model: AgentModel) -> tuple[int, int]:
+        if model.is_older:
+            return (2, 0)
+        if model.id in _CLAUDE_RANK:
+            return (0, _CLAUDE_RANK[model.id])
+        return (1, 0)
+
+    return sorted(models, key=sort_key)
+
+
+async def _claude_models(program: str, env: dict[str, str]) -> list[AgentModel]:
+    """Asks Claude Code for its models via its control channel. Never keeps or logs anything else."""
+    argv = [
+        program,
+        "-p",
+        "--input-format", "stream-json",
+        "--output-format", "stream-json",
+        "--verbose",
+        "--setting-sources", "",
+    ]
+    with tempfile.TemporaryDirectory(prefix="hypergravity-claude-") as folder:
+        process: asyncio.subprocess.Process | None = None
+        register: asyncio.Task[None] | None = None
+        raw_models: list[Any] | None = None
+        got_reply = False
+        try:
+            async with asyncio.timeout(_CLAUDE_MODELS_TIMEOUT):
+                process = await asyncio.create_subprocess_exec(
+                    *argv,
+                    cwd=folder,
+                    env=env,
+                    stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.DEVNULL,
+                    limit=64 * 1024 * 1024,
+                    start_new_session=True,
+                )
+                # So that the next helper can end it if this one crashes.
+                register = asyncio.create_task(
+                    asyncio.to_thread(CommandRegistry.shared().started, process.pid)
+                )
+                await asyncio.shield(register)
+                assert process.stdin is not None and process.stdout is not None
+                try:
+                    process.stdin.write(_CLAUDE_INIT_REQUEST)
+                    await process.stdin.drain()
+                except (BrokenPipeError, ConnectionResetError):
+                    return []
+                while line := await process.stdout.readline():
+                    try:
+                        message = json.loads(line)
+                    except ValueError:
+                        continue
+                    if not isinstance(message, dict) or message.get("type") != "control_response":
+                        continue
+                    response = message.get("response")
+                    if not isinstance(response, dict) or response.get("request_id") != "models":
+                        continue
+                    got_reply = True
+                    if response.get("subtype") == "success":
+                        inner = response.get("response")
+                        if isinstance(inner, dict) and isinstance(inner.get("models"), list):
+                            raw_models = inner["models"]
+                    break
+        except (TimeoutError, OSError, ValueError):
+            return []
+        finally:
+            if process is not None:
+                try:
+                    await _end_claude_probe(process, gently=got_reply)
+                finally:
+                    if register is not None:
+                        if register.done():
+                            _finish_registered(register, process.pid)
+                        else:
+                            register.add_done_callback(
+                                lambda done, pid=process.pid: _finish_registered(done, pid)
+                            )
+        return _parse_claude_models(raw_models or [])
+
+
+def _claude_help_efforts(page: str) -> list[str]:
+    """Reads the levels inside brackets behind `--effort <level>` in `claude --help`."""
+    match = re.search(r"--effort\s+<[^>]+>(.*?)(?=\n\s*(?:--|-[a-zA-Z]\b)|\n\s*\n|\Z)", page, re.S)
+    if not match:
+        return []
+    for bracketed in re.findall(r"[(\[]([^)\]]+)[)\]]", match.group(1)):
+        body = re.sub(r"^\s*choices\s*:\s*", "", bracketed, flags=re.I)
+        parts = [part.strip().strip("\"'") for part in re.split(r"[,|/]", body)]
+        if len(parts) >= 2 and all(is_effort(part) for part in parts):
+            return ordered(parts)
+    return []
+
+
 async def _check_claude(info: AgentInfo, place: Place, env: dict[str, str]) -> None:
     modes = [word for mode in CLAUDE_MODES for word in ("--permission-mode", mode)]
     code, page, problem = await run([place.program, *modes, "--help"], env)
@@ -268,8 +487,8 @@ async def _check_claude(info: AgentInfo, place: Place, env: dict[str, str]) -> N
         # One that is not named there may still work, so this holds nobody up.
         named = set(re.findall(r"--[\w-]+", page))
         info.notes = [_no_longer_has(info, part) for part in CLAUDE_OPTIONS if part not in named]
-    code, said, _ = await run([place.program, "auth", "status"], env)
-    is_signed_in = code == 0
+    status_code, said, _ = await run([place.program, "auth", "status"], env)
+    is_signed_in = status_code == 0
     try:
         status = json.loads(said)
         is_signed_in = bool(status.get("loggedIn", is_signed_in))
@@ -278,12 +497,17 @@ async def _check_claude(info: AgentInfo, place: Place, env: dict[str, str]) -> N
         # The number it ends with says the same. But without the question every answer is a no.
         if not is_signed_in:
             raise _Lacks("auth status") from exc
-    efforts = ["low", "medium", "high", "xhigh"]
-    info.models = [
-        AgentModel(id=id, name=name, efforts=efforts) for id, name in _CLAUDE_MODELS.items()
-    ]
     if not is_signed_in:
         return _signed_out(info, place)
+    models = await _claude_models(place.program, env)
+    if not models:
+        help_efforts = _claude_help_efforts(page) if not code else []
+        models = [
+            AgentModel(id=id, name=name, efforts=list(help_efforts))
+            for id, name in _CLAUDE_MODELS.items()
+        ]
+    info.models = models
+    info.default_model = "default" if any(m.id == "default" for m in models) else models[0].id
     info.state = "ready"
 
 
@@ -312,12 +536,26 @@ async def _check_codex(info: AgentInfo, place: Place, env: dict[str, str]) -> No
             for model in (await ask("model/list", "data"))["data"]:
                 if model.get("hidden"):
                     continue
-                efforts = model.get("supportedReasoningEfforts") or []
+                raw_efforts = model.get("supportedReasoningEfforts") or []
+                levels = ordered(
+                    level
+                    for effort in raw_efforts
+                    if isinstance(effort, dict)
+                    and isinstance(level := effort.get("reasoningEffort"), str)
+                    and is_effort(level)
+                )
+                raw_default = model.get("defaultReasoningEffort")
+                default_effort = (
+                    raw_default
+                    if isinstance(raw_default, str) and raw_default in levels
+                    else None
+                )
                 info.models.append(
                     AgentModel(
                         id=model["model"],
                         name=model["displayName"],
-                        efforts=[str(effort.get("reasoningEffort")) for effort in efforts],
+                        efforts=levels,
+                        default_effort=default_effort,
                     )
                 )
                 if model.get("isDefault"):
@@ -338,6 +576,19 @@ async def _check_codex(info: AgentInfo, place: Place, env: dict[str, str]) -> No
         await peer.close()
 
 
+def _acp_thought_levels(options: dict[str, dict[str, Any]]) -> tuple[list[str], str | None]:
+    thought = options.get("thought_level")
+    if not isinstance(thought, dict):
+        return [], None
+    try:
+        levels = ordered(level for level in option_values(thought) if is_effort(level))
+    except (AttributeError, LookupError, TypeError, ValueError):
+        return [], None
+    current = thought.get("currentValue")
+    default = current if isinstance(current, str) and current in levels else None
+    return levels, default
+
+
 async def _check_antigravity(info: AgentInfo, place: Place, env: dict[str, str]) -> None:
     home = str(Path.home())
     peer = await start_acp([place.program, "acp"], info.name, env, home, nothing, nothing)
@@ -349,16 +600,61 @@ async def _check_antigravity(info: AgentInfo, place: Place, env: dict[str, str])
         if not isinstance(opened, dict) or not opened.get("sessionId"):
             raise _Lacks("session/new")
         info.state = "ready"
+        session_id = str(opened["sessionId"])
         try:
-            options = {str(option["id"]): option for option in opened["configOptions"]}
-            efforts = list(option_values(options.get("thought_level") or {}))
-            info.models = [
-                AgentModel(id=id, name=name, efforts=efforts)
-                for id, name in option_values(options["model"]).items()
-            ]
-            info.default_model = str(options["model"].get("currentValue") or "default")
+            raw_options = opened["configOptions"]
+            if not isinstance(raw_options, list):
+                raise TypeError("configOptions")
+            options = options_map(raw_options)
+            model_option = options["model"]
+            raw_models = option_values(model_option)
+            if not raw_models:
+                raise ValueError("models")
+            default_model = str(model_option.get("currentValue") or "default")
+            info.default_model = default_model
         except (AttributeError, LookupError, TypeError, ValueError):
             info.models = []
+        else:
+            per_model: dict[str, tuple[list[str], str | None]] = {}
+            if default_model in raw_models:
+                per_model[default_model] = _acp_thought_levels(options)
+            others = [model_id for model_id in raw_models if model_id != default_model]
+            if others:
+                try:
+                    async with asyncio.timeout(_ANTIGRAVITY_LEVELS_TIMEOUT):
+                        for model_id in others:
+                            try:
+                                answer = await peer.ask(
+                                    "session/set_config_option",
+                                    {
+                                        "sessionId": session_id,
+                                        "configId": "model",
+                                        "value": model_id,
+                                    },
+                                    limit=None,
+                                )
+                                if isinstance(answer, dict) and isinstance(
+                                    answer.get("configOptions"), list
+                                ):
+                                    next_options = options_map(answer["configOptions"])
+                                    model_opt = next_options.get("model")
+                                    if model_opt is None or str(
+                                        model_opt.get("currentValue") or ""
+                                    ) == model_id:
+                                        per_model[model_id] = _acp_thought_levels(next_options)
+                            except (RpcError, AttributeError, LookupError, TypeError, ValueError):
+                                continue
+                except (TimeoutError, AgentProblem):
+                    pass
+            info.models = [
+                AgentModel(
+                    id=model_id,
+                    name=name,
+                    efforts=list(per_model.get(model_id, ([], None))[0]),
+                    default_effort=per_model.get(model_id, ([], None))[1],
+                )
+                for model_id, name in raw_models.items()
+            ]
         _always_a_model(info)
     except RpcError as exc:
         if exc.code == NEEDS_SIGN_IN:
