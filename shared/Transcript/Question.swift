@@ -67,6 +67,8 @@ struct QuestionForm: View {
     @ObservedObject var draft: AnswerDraft
     /// Raised to lead to the field, from a button that stands somewhere else.
     var focusRequest = 0
+    /// Only what there is to choose or type, where the question itself already stands above.
+    var isCompact = false
 
     @FocusState private var isTyping: Bool
     #if os(macOS)
@@ -79,23 +81,25 @@ struct QuestionForm: View {
     var body: some View {
         let options = question.choices
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 12) {
-                StatusMark(kind: .waiting, size: 18)
-                Text("Waiting for your answer")
-                    .type(.small)
-                    .foregroundStyle(HG.muted)
+            if !isCompact {
+                HStack(spacing: 12) {
+                    StatusMark(kind: .waiting, size: 18)
+                    Text("Waiting for your answer")
+                        .type(.small)
+                        .foregroundStyle(HG.muted)
+                }
+                Text(question.question)
+                    .type(question.question.count > 140 ? .heading : .headline)
+                    .foregroundStyle(HG.ink)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 16)
+                    .padding(.bottom, 22)
+                    .accessibilityAddTraits(.isHeader)
             }
-            Text(question.question)
-                .type(question.question.count > 140 ? .heading : .headline)
-                .foregroundStyle(HG.ink)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 16)
-                .padding(.bottom, 22)
-                .accessibilityAddTraits(.isHeader)
 
             ForEach(Array(options.enumerated()), id: \.offset) { index, option in
-                ChoiceRow(title: option, isOn: draft.choice == index && draft.words.isEmpty, minHeight: 60) {
+                ChoiceRow(title: option, isOn: draft.choice == index && draft.words.isEmpty, minHeight: isCompact ? 36 : 60) {
                     draft.choice = index
                     draft.words = ""
                     isTyping = false
@@ -106,8 +110,8 @@ struct QuestionForm: View {
                 Text(options.isEmpty ? "Your answer" : "Or type an answer")
                     .type(.label)
                     .foregroundStyle(HG.dim)
-                    .padding(.top, 18)
-                    .padding(.bottom, 8)
+                    .padding(.top, isCompact ? 6 : 18)
+                    .padding(.bottom, isCompact ? 4 : 8)
                     .accessibilityHidden(true)
                 TextField("", text: $draft.words, axis: .vertical)
                     .type(.body)
@@ -116,7 +120,7 @@ struct QuestionForm: View {
                     .focused($isTyping)
                     .textFieldStyle(.plain)
                     .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
+                    .padding(.vertical, isCompact ? 8 : 12)
                     .overlay {
                         RoundedRectangle(cornerRadius: 14)
                             .strokeBorder(isTyping ? HG.accent : HG.dim, lineWidth: 1)

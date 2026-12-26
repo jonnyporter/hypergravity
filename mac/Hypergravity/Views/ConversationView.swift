@@ -474,10 +474,22 @@ struct ConversationView: View {
                             ApprovalBox(approval: approval, folder: session.workspacePath, isInSight: inSight(approval.id)) { window.look(at: approval) }
                         }
                     }
+                    // It is answered above the message box. Here it is only noted.
                     if let question = now.question {
-                        QuestionForm(question: question, draft: conversation.answer, focusRequest: window.answerRequest)
-                            .disabled(now.sending != nil)
-                            .padding(.top, 8)
+                        if now.row != nil {
+                            HStack(spacing: 10) {
+                                StatusMark(kind: .waiting, size: 12)
+                                Text("Waiting for your answer")
+                                    .type(.macNote)
+                                    .foregroundStyle(HG.muted)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityElement(children: .combine)
+                        } else {
+                            QuestionForm(question: question, draft: conversation.answer, focusRequest: window.answerRequest)
+                                .disabled(now.sending != nil)
+                                .padding(.top, 8)
+                        }
                     }
                     ForEach(Array(socket.queuedSteers.enumerated()), id: \.element.id) { index, steer in
                         QueuedMessage(
@@ -962,21 +974,24 @@ private struct AgreedStrip: View {
     @State private var draft: AgreedDraft?
 
     var body: some View {
-        if !agreedWork.isUnsupported, let agreed = agreedWork.agreed {
-            VStack(alignment: .leading, spacing: 0) {
-                collapsedBar(agreed)
-                if isExpanded, draft != nil {
-                    editor(agreed)
+        VStack(spacing: 0) {
+            // Nothing agreed, nothing shown: the key and the menu open it to write one down.
+            if !agreedWork.isUnsupported, let agreed = agreedWork.agreed, isExpanded || !agreed.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    collapsedBar(agreed)
+                    if isExpanded, draft != nil {
+                        editor(agreed)
+                    }
                 }
+                .frame(maxWidth: ConversationView.column)
+                .padding(.horizontal, 24)
+                .frame(maxWidth: .infinity)
+                .overlay(alignment: .bottom) { Rule() }
             }
-            .frame(maxWidth: ConversationView.column)
-            .padding(.horizontal, 24)
-            .frame(maxWidth: .infinity)
-            .overlay(alignment: .bottom) { Rule() }
-            .onChange(of: toggleRequest) { _, _ in
-                guard isExpanded || isInReach else { return }
-                toggle(agreed)
-            }
+        }
+        .onChange(of: toggleRequest) { _, _ in
+            guard !agreedWork.isUnsupported, let agreed = agreedWork.agreed, isExpanded || isInReach else { return }
+            toggle(agreed)
         }
     }
 
@@ -1268,18 +1283,14 @@ private struct NextStep: View {
     var body: some View {
         if let rawRow = now.row {
             let row = FoldedPlanEntries.filteredRow(rawRow, workersSupported: app.workersSupported)
+            VStack(alignment: .leading, spacing: 8) {
             WorkRowView(
                 row: row,
                 running: steps.running ?? now.sending,
                 isInReach: now.isInReach,
                 subject: now.approval?.id ?? now.question?.id,
                 isReady: isReady,
-                quickAnswers: QuickQuestionAnswers.options(from: now.question, work: now.work),
-                onQuickAnswer: now.question.map { question in
-                    { option in
-                        Task { _ = await conversation.socket.answerQuestion(questionID: question.id, answer: option) }
-                    }
-                },
+                showsWholeSentence: now.question != nil,
                 onOpen: more.map { more in { more() } }
             ) { choice in
                 switch choice {
@@ -1302,6 +1313,8 @@ private struct NextStep: View {
                     if let approval = now.approval { onLook(approval) }
                 }
             }
+            if let question = now.question { answerForm(question) }
+            }
             .onChange(of: now.work?.repos) { _, _ in
                 multiRepoModel?.syncWork(now.work)
             }
@@ -1310,6 +1323,18 @@ private struct NextStep: View {
                     multiRepoSheetView(sheet, model: model)
                 }
             }
+        }
+    }
+
+    /// The one place a question is answered. Many options scroll.
+    @ViewBuilder
+    private func answerForm(_ question: UserQuestion) -> some View {
+        let form = QuestionForm(question: question, draft: answer, focusRequest: window.answerRequest, isCompact: true)
+            .disabled(now.sending != nil)
+        if question.choices.count > 5 {
+            ScrollView { form }.frame(height: 240)
+        } else {
+            form
         }
     }
 

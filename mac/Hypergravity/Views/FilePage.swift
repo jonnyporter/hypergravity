@@ -246,6 +246,7 @@ struct FileActions: View {
 
 /// Three dots that open a menu.
 struct MoreMenu<Content: View>: View {
+    var label = Copy.Files.more
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -256,8 +257,8 @@ struct MoreMenu<Content: View>: View {
         .buttonStyle(.macQuiet())
         .menuIndicator(.hidden)
         .fixedSize()
-        .accessibilityLabel(Copy.Files.more)
-        .help(Copy.Files.more)
+        .accessibilityLabel(label)
+        .help(label)
     }
 
     private static var dots: NSImage {

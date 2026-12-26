@@ -48,6 +48,12 @@ final class VTGrid {
     private var height: Int
     private var frame = VTFrame()
 
+    /// The ground is the app's own, whichever one is chosen.
+    func setPaper(_ hex: UInt32) {
+        var paper = GhosttyColorRgb(r: UInt8((hex >> 16) & 0xff), g: UInt8((hex >> 8) & 0xff), b: UInt8(hex & 0xff))
+        ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND, &paper)
+    }
+
     init?(_ cols: Int, _ lines: Int) {
         width = cols
         height = lines

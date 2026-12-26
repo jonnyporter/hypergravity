@@ -62,11 +62,6 @@ struct Sidebar: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     scrollProbe
-                    if app.supportsProjects, !app.projects.isEmpty {
-                        projects
-                            .padding(.top, 4)
-                            .padding(.bottom, 18)
-                    }
                     if let summary = app.rulesSummary {
                         Button { window.showRules() } label: {
                             HStack {
@@ -87,6 +82,11 @@ struct Sidebar: View {
                         .padding(.horizontal, 20)
                     }
                     lists(displayed)
+                    // By project, the projects without a session still have their place.
+                    if app.preferences.listOrder == .project, app.supportsProjects, !quietProjects.isEmpty {
+                        projects
+                            .padding(.top, 18)
+                    }
                     if showsFooterDisclosures {
                         footerDisclosures
                             .padding(.top, displayed.isEmpty ? 0 : 18)
@@ -198,8 +198,20 @@ struct Sidebar: View {
 
     // MARK: - Projects
 
+    /// Projects that have no heading above, because no session of theirs is listed.
+    private var quietProjects: [ProjectRow] {
+        let listed = Set((freeze.hasDisplayed ? freeze.groups : app.groups.groups).compactMap(projectPath))
+        return app.projects.filter { !listed.contains(WindowModel.normalizedProjectPath($0.path)) }
+    }
+
+    private func projectPath(of group: SessionGroups.Group) -> String? {
+        guard case let .project(path) = group.kind else { return nil }
+        return WindowModel.normalizedProjectPath(path)
+    }
+
     private var projects: some View {
-        let shown = visibleProjects
+        let all = quietProjects
+        let shown = showsAllProjects || all.count <= Self.fewProjects ? all : Array(all.prefix(Self.fewProjects))
         return VStack(alignment: .leading, spacing: 0) {
             MacLabel(Copy.Project.name).padding(.horizontal, 20).padding(.bottom, 4)
             ForEach(shown) { project in
@@ -211,25 +223,14 @@ struct Sidebar: View {
                 }
                 .padding(.horizontal, 10)
             }
-            if showsAllProjects ? app.projects.count > Self.fewProjects : shown.count < app.projects.count {
-                Button(showsAllProjects ? Copy.List.fewer : Copy.List.all(app.projects.count)) {
+            if all.count > Self.fewProjects {
+                Button(showsAllProjects ? Copy.List.fewer : Copy.List.all(all.count)) {
                     showsAllProjects.toggle()
                 }
                 .buttonStyle(.macQuiet())
                 .padding(.leading, 20)
             }
         }
-    }
-
-    private var visibleProjects: [ProjectRow] {
-        guard !showsAllProjects, app.projects.count > Self.fewProjects else { return app.projects }
-        let top = Array(app.projects.prefix(Self.fewProjects))
-        guard let openPath = window.projectPath,
-              !top.contains(where: { WindowModel.normalizedProjectPath($0.path) == openPath }),
-              let open = app.projects.first(where: { WindowModel.normalizedProjectPath($0.path) == openPath }) else {
-            return top
-        }
-        return top + [open]
     }
 
     private var orderToggle: some View {
@@ -430,22 +431,32 @@ struct Sidebar: View {
     @ViewBuilder
     private func groupHeading(_ group: SessionGroups.Group, isProject: Bool, isCollapsed: Bool) -> some View {
         if isProject {
-            Button {
-                freeze.touch()
-                if isCollapsed {
-                    collapsedProjects.remove(group.id)
-                } else {
-                    collapsedProjects.insert(group.id)
-                }
-            } label: {
-                HStack(alignment: .center, spacing: 6) {
+            HStack(alignment: .center, spacing: 6) {
+                Button {
+                    freeze.touch()
+                    if isCollapsed {
+                        collapsedProjects.remove(group.id)
+                    } else {
+                        collapsedProjects.insert(group.id)
+                    }
+                } label: {
                     Chevron(direction: isCollapsed ? .forward : .down, width: 5, lineWidth: 1.3)
                         .foregroundStyle(HG.dim)
+                        .frame(width: 14, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.row)
+                .accessibilityLabel(group.title)
+                .accessibilityHint(isCollapsed ? "Shows sessions" : "Hides sessions") // words: draft
+                Button {
+                    if app.supportsProjects, let path = projectPath(of: group) { window.showProject(path) }
+                } label: {
                     MacLabel(group.title, trailing: CountWords.number(group.count))
                 }
+                .buttonStyle(.row)
+                .disabled(!app.supportsProjects)
+                .help(Copy.Project.openProject)
             }
-            .buttonStyle(.row)
-            .accessibilityHint(isCollapsed ? "Shows sessions" : "Hides sessions") // words: draft
         } else {
             MacLabel(group.title)
         }
@@ -994,20 +1005,28 @@ struct HoleOfThisMac: View {
 /// This Mac, its model and its memory in a few short lines.
 struct MacLines: View {
     @Environment(AppModel.self) private var app
+    /// The names of the other computers, when there are any.
+    @State private var others = ""
 
     var body: some View {
         let words = MacSentence.sidebar(app)
         VStack(alignment: .leading, spacing: 2) {
-            Text(Copy.Places.title).type(.macBar).foregroundStyle(HG.ink).lineLimit(1)
+            Text(Copy.Places.thisMac).type(.macBar).foregroundStyle(HG.ink).lineLimit(1)
             Group {
                 Text(words.title).lineLimit(2)
                 if !words.short.isEmpty { Text(words.short) }
+                if !others.isEmpty { Text(others).lineLimit(1).truncationMode(.tail) }
             }
             .type(.macNote)
             .foregroundStyle(HG.muted)
             .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .task(id: app.isConnected) {
+            guard app.isConnected, let client = app.client else { return }
+            let places = (try? await client.fetchPlaces()) ?? []
+            others = places.filter { !$0.isLocal }.map(\.name).joined(separator: ", ")
+        }
     }
 }
 
@@ -1080,11 +1099,17 @@ struct SessionRow: View {
                         StatusMark(kind: session.mark, size: 13)
                             .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1.5 }
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(session.title)
-                                .type(.macRow)
-                                .foregroundStyle(HG.ink)
-                                .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text(session.title)
+                                    .type(.macRow)
+                                    .foregroundStyle(HG.ink)
+                                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                // Room for the time, which lies over this line.
+                                SessionTime(session: session, color: quiet)
+                                    .hidden()
+                                    .accessibilityHidden(true)
+                            }
                             SessionReason(
                                 line: line,
                                 code: .macMonoSmall,
@@ -1121,7 +1146,8 @@ struct SessionRow: View {
                 .accessibilityLabel(spokenTitle)
                 .accessibilityValue(spokenValue)
                 .accessibilityAddTraits(isOpen ? [.isButton, .isSelected] : .isButton)
-
+            }
+            .overlay(alignment: .topTrailing) {
                 if trailingStop && (isOver || isStopping) {
                     Button(isStopping ? Copy.List.stopping : Copy.Row.stop) {
                         stopSession()
@@ -1134,6 +1160,7 @@ struct SessionRow: View {
                     SessionTime(session: session, color: quiet)
                         .allowsHitTesting(false)
                 }
+
             }
 
             if showsActions && !trailingStop && Self.hasControls(actions, problem: rowProblem) {
@@ -1873,6 +1900,9 @@ struct SessionMenu: View {
 
     var body: some View {
         Button("Open in separate window") { Desk.shared.openAlone(session.id) }
+        if window.sessionID == session.id {
+            Button(Copy.Agreed.label) { window.toggleAgreed() }
+        }
         if app.supportsProjects {
             Button(Copy.Project.openProject) {
                 let path = session.effectiveProjectPath

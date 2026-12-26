@@ -1678,20 +1678,23 @@ struct MultiRepoChangesView<Fallback: View>: View {
                     Button(Copy.Multi.openPullRequests) { activeSheet = .pullRequests }
                         .disabled(!app.isConnected || model.isBusy)
                 }
-                Button(model.ignoreSpace ? Copy.Changes.showSpaces : Copy.Changes.hideSpaces) {
-                    Task { await model.toggleIgnoreSpace(sessionTitle: session.title) }
-                }
-                .disabled(!app.isConnected || model.isLoading)
-                if summary.changedCount > 0 {
-                    Button(Copy.Multi.askAboutChanges) { ask() }
-                }
-                Button(Copy.Multi.restore) { window.ask = .restore(session.id, before: nil) }
-                if summary.changedCount > 0, widest >= ChangesPage.splitWidth {
-                    let shows = isSplit && width >= ChangesPage.splitWidth
-                    Button(shows ? Copy.Multi.singleColumn : Copy.Multi.sideBySide) {
-                        isSplit = !shows
-                        if !shows, width < ChangesPage.splitWidth { onWidth(ChangesPage.splitWidth) }
+                MoreMenu(label: Copy.Places.moreActions) {
+                    Button(model.ignoreSpace ? Copy.Changes.showSpaces : Copy.Changes.hideSpaces) {
+                        Task { await model.toggleIgnoreSpace(sessionTitle: session.title) }
                     }
+                    .disabled(!app.isConnected || model.isLoading)
+                    if summary.changedCount > 0 {
+                        Button(Copy.Multi.askAboutChanges) { ask() }
+                        if widest >= ChangesPage.splitWidth {
+                            let shows = isSplit && width >= ChangesPage.splitWidth
+                            Button(shows ? Copy.Multi.singleColumn : Copy.Multi.sideBySide) {
+                                isSplit = !shows
+                                if !shows, width < ChangesPage.splitWidth { onWidth(ChangesPage.splitWidth) }
+                            }
+                        }
+                    }
+                    Divider()
+                    Button(Copy.Multi.restore) { window.ask = .restore(session.id, before: nil) }
                 }
             }
             .buttonStyle(.macQuiet())

@@ -31,9 +31,14 @@ struct PlacesView: View {
         VStack(alignment: .leading, spacing: 14) {
             if supported {
                 HStack {
-                    MacLabel(Copy.Places.computersHeading)
+                    if places.allSatisfy(\.isLocal) {
+                        Text(Copy.Places.emptyComputers).type(.macNote).foregroundStyle(HG.muted)
+                    } else {
+                        MacLabel(Copy.Places.computersHeading)
+                    }
                     Spacer()
-                    Button(Copy.Places.addPlace) { adding.toggle() }
+                    Button(Copy.Places.addPlace) { adding.toggle() }.plainButton(HG.accentText)
+                    if devices.isEmpty { pairButton }
                 }
                 if adding {
                     Text(Copy.Places.sshTrustNote).type(.macNote)
@@ -62,8 +67,8 @@ struct PlacesView: View {
                         }.disabled(invitation.isEmpty)
                     }
                 }
-                if places.allSatisfy(\.isLocal) { Text(Copy.Places.emptyComputers).type(.macNote) }
-                let picker = PlacePickerModel(places: places, device: .mac, query: query, isExpanded: expanded)
+                // This Mac is what the page is about, so only the others are listed.
+                let picker = PlacePickerModel(places: places.filter { !$0.isLocal }, device: .mac, query: query, isExpanded: expanded)
                 if picker.showsSearch { TextField(Copy.Places.placeSearch, text: $query) }
                 let fold = picker.fold
                 LazyVStack(alignment: .leading, spacing: 12) {
@@ -74,10 +79,12 @@ struct PlacesView: View {
                 }
                 if let title = fold.toggleTitle { Button(title) { expanded.toggle() } }
             }
-            HStack {
-                MacLabel(Copy.Places.pairedDevicesHeading)
-                Spacer()
-                Button(Copy.Places.pairDevice) { Desk.shared.openPairing() }
+            if !devices.isEmpty || !supported {
+                HStack {
+                    if !devices.isEmpty { MacLabel(Copy.Places.pairedDevicesHeading) }
+                    Spacer()
+                    pairButton
+                }
             }
             ForEach(devices) { device in
                 HStack {
@@ -112,6 +119,7 @@ struct PlacesView: View {
             if let problem { ProblemLine(text: problem) { self.problem = nil } }
         }
         .type(.macRow)
+        .buttonStyle(.macQuiet(HG.muted, .macNote, height: 22))
         .disabled(busy || !app.isConnected)
         .task(id: app.isConnected) {
             while !Task.isCancelled, app.isConnected {
@@ -137,6 +145,10 @@ struct PlacesView: View {
             case .forget: EmptyView()
             }
         }
+    }
+
+    private var pairButton: some View {
+        Button(Copy.Places.pairDevice) { Desk.shared.openPairing() }.plainButton(HG.accentText)
     }
 
     private func computer(_ place: PlaceInfo) -> some View {

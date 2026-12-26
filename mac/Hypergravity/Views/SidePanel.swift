@@ -683,63 +683,56 @@ struct ChangesPage: View {
             }
 
             let showsSpaceToggle = ChangesPatch.showsSpaceToggle(in: changes, ignoreSpace: conversation.ignoreSpace)
-            if showsSpaceToggle || (changes.isGitRepo && count > 0) {
-                let actionLayout = typeSize.isAccessibilitySize
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-                    : AnyLayout(Flow(spacing: 16, lineSpacing: 4))
-                actionLayout {
-                    if changes.isGitRepo, count > 0, supportsStep3, !conversation.isReviewUnsupported, !isReviewing, let recipient {
+            if changes.isGitRepo || showsSpaceToggle || count > 0 {
+                let canReview = changes.isGitRepo && count > 0 && supportsStep3
+                    && !conversation.isReviewUnsupported && !isReviewing
+                // Two are used all the time. The others are one click further.
+                HStack(spacing: 16) {
+                    if canReview, let recipient {
                         Button(recipient.label) { Task { await conversation.startReview(agentID: recipient.agentID) } }
                             .plainButton(HG.muted)
                             .disabled(!app.isConnected || conversation.isReviewActionInFlight)
-                    }
-                    if showsSpaceToggle {
-                        Button(conversation.ignoreSpace ? Copy.Changes.showSpaces : Copy.Changes.hideSpaces) {
-                            Task { await conversation.toggleIgnoreSpace() }
-                        }
-                        .plainButton(HG.muted)
-                        .disabled(!app.isConnected || conversation.isLoadingChanges)
                     }
                     if changes.isGitRepo, count > 0 {
                         Button(Copy.Changes.find) { openFind() }
                             .plainButton(HG.muted)
                     }
+                    MoreMenu(label: Copy.Places.moreActions) {
+                        if count > 0 { readSummaryButton(changes) }
+                        if changes.isGitRepo {
+                            if count > 0 {
+                                Button(Copy.Multi.askAboutChanges) { ask() }
+                                Button("Copy changes") { Clipboard.copy(changes.files.map(\.diff).joined(separator: "\n")) }
+                            }
+                        }
+                        if showsSpaceToggle {
+                            Button(conversation.ignoreSpace ? Copy.Changes.showSpaces : Copy.Changes.hideSpaces) {
+                                Task { await conversation.toggleIgnoreSpace() }
+                            }
+                            .disabled(!app.isConnected || conversation.isLoadingChanges)
+                        }
+                        if changes.isGitRepo, count > 0, widest >= Self.splitWidth {
+                            let shows = isSplit && width >= Self.splitWidth
+                            Button(shows ? "Single column" : "Side by side") {
+                                isSplit = !shows
+                                if !shows, width < Self.splitWidth { onWidth(Self.splitWidth) }
+                            }
+                        }
+                        if changes.isGitRepo {
+                            Divider()
+                            Button("Restore") { window.ask = .restore(session.id, before: nil) }
+                                .help("Restore files to how they were before a message")
+                        }
+                    }
                 }
                 .padding(.top, 2)
 
-                if changes.isGitRepo, count > 0, supportsStep3, !conversation.isReviewUnsupported, !isReviewing, recipient == nil {
+                if canReview, recipient == nil {
                     Text(Copy.Review.noAgent)
                         .type(Sized.note)
                         .foregroundStyle(HG.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-            }
-
-            if changes.isGitRepo {
-                let secondaryLayout = typeSize.isAccessibilitySize
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-                    : AnyLayout(Flow(spacing: 16, lineSpacing: 4))
-                secondaryLayout {
-                    if count > 0 {
-                        readSummaryButton(changes)
-                        Button("Ask about changes") { ask() }
-                        Button("Copy changes") { Clipboard.copy(changes.files.map(\.diff).joined(separator: "\n")) }
-                    }
-                    Button("Restore") { window.ask = .restore(session.id, before: nil) }
-                        .help("Restore files to how they were before a message")
-                    if count > 0, widest >= Self.splitWidth {
-                        let shows = isSplit && width >= Self.splitWidth
-                        Button(shows ? "Single column" : "Side by side") {
-                            isSplit = !shows
-                            if !shows, width < Self.splitWidth { onWidth(Self.splitWidth) }
-                        }
-                    }
-                }
-                .buttonStyle(.macQuiet())
-                .padding(.top, 2)
-            } else if count > 0 {
-                readSummaryButton(changes)
-                    .padding(.top, 2)
             }
             if let speechError {
                 ProblemLine(text: speechError) { self.speechError = nil }
@@ -750,13 +743,9 @@ struct ChangesPage: View {
 
     private func readSummaryButton(_ changes: WorkspaceChangesResponse) -> some View {
         let target = MacSpeechPlayback.Target.changes(sessionID: session.id)
-        let isReading = MacSpeechPlayback.shared.isReading(target)
-        let isPreparing = MacSpeechPlayback.shared.activeTarget == target && MacSpeechPlayback.shared.isPreparing
-        return ReadAloudButton(
-            title: Copy.Speaking.readSummary,
-            isReading: isReading,
-            isPreparing: isPreparing
-        ) {
+        let isActive = MacSpeechPlayback.shared.isReading(target)
+            || (MacSpeechPlayback.shared.activeTarget == target && MacSpeechPlayback.shared.isPreparing)
+        return Button(isActive ? Copy.Speaking.stopReading : Copy.Speaking.readSummary) {
             speechError = nil
             let started = MacSpeechPlayback.shared.toggleChanges(
                 files: VoiceControlsModel.fileChanges(from: changes),
@@ -1384,20 +1373,27 @@ struct ChangedFile: View {
                     .overlay(alignment: .top) { Rule() }
                     .overlay(alignment: .bottom) { Rule() }
                 }
-                let actionLayout = typeSize.isAccessibilitySize
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-                    : AnyLayout(Flow(spacing: 16, lineSpacing: 4))
-                actionLayout { actions(diff) }
-                    .buttonStyle(.macQuiet())
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 6)
+                HStack(spacing: 16) {
+                    mainActions
+                    MoreMenu { moreActions(diff) }
+                }
+                .buttonStyle(.macQuiet())
+                .padding(.horizontal, 20)
+                .padding(.vertical, 6)
+                .contextMenu { actions(diff) }
             }
         }
     }
 
+    /// Everything that can be done with the file, for the right click.
     @ViewBuilder
     private func actions(_ diff: FileDiff) -> some View {
-        let path = (folder as NSString).appendingPathComponent(file.path)
+        mainActions
+        moreActions(diff)
+    }
+
+    @ViewBuilder
+    private var mainActions: some View {
         if canMarkFine {
             let isFine = file.isFine == true
             Button(isFine ? Copy.Changes.unmark : Copy.Changes.fine) { onFine(!isFine) }
@@ -1405,6 +1401,13 @@ struct ChangedFile: View {
         }
         if !isDeleted {
             Button("Open", action: onWhole)
+        }
+    }
+
+    @ViewBuilder
+    private func moreActions(_ diff: FileDiff) -> some View {
+        let path = (folder as NSString).appendingPathComponent(file.path)
+        if !isDeleted {
             if !whyLineUnsupported, isInReach, let line = preferredWhyLine(diff) {
                 Button(Copy.WhyLine.menuItem) { onWhyLine(file.path, line) }
             }

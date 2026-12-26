@@ -37,6 +37,7 @@ private struct Layout: Equatable, Sendable {
     var bounds: CGSize
     var font: CGFloat
     var scale: CGFloat
+    var paper: UInt32 = 0x0a0a0e
     var cell: CGSize {
         CGSize(width: ceil(font * 0.6 * scale) / scale, height: ceil(font * 1.4))
     }
@@ -57,9 +58,13 @@ private final class VTWorker: @unchecked Sendable {
         let start = consumed - offset
         let valid = start >= tail.count && start <= data.count &&
             data.dropFirst(max(0, start - tail.count)).prefix(tail.count).elementsEqual(tail)
-        if grid == nil || !valid { grid = VTGrid(next.columns, next.rows) }
+        if grid == nil || !valid {
+            grid = VTGrid(next.columns, next.rows)
+            grid?.setPaper(next.paper)
+        }
         if layout != next {
             grid?.resize(next.columns, next.rows)
+            grid?.setPaper(next.paper)
             canvas = VTCanvas(size: next.font, scale: next.scale)
             layout = next
         }
@@ -90,7 +95,9 @@ final class VTDisplay: ObservableObject {
     var editable: Bool { config?.isEditable == true }
 
     func update(_ value: TerminalRendererConfig, size: CGSize, scale: CGFloat) {
-        let next = Layout(bounds: size, font: font, scale: scale)
+        let back = ColorStore.shared.palette.background
+        let paper = [back.red, back.green, back.blue].reduce(UInt32(0)) { $0 << 8 | UInt32(($1 * 255).rounded()) }
+        let next = Layout(bounds: size, font: font, scale: scale, paper: paper)
         let needsSize = layout?.columns != next.columns || layout?.rows != next.rows || !editable
         config = value
         layout = next
@@ -291,6 +298,8 @@ private struct VTPanel: View {
             .onChange(of: display.font) { _, _ in refresh(proxy.size) }
             .onChange(of: scale) { _, _ in refresh(proxy.size) }
         }
+        .padding(.horizontal, 12)
+        .background(HG.background)
         .task(id: reduced) {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .milliseconds(550)) } catch { return }

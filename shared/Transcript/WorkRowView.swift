@@ -48,6 +48,8 @@ struct WorkRowView: View {
     /// Up to three short options shown as outlined quick-answer buttons when a question waits.
     var quickAnswers: [String] = []
     var onQuickAnswer: ((String) -> Void)?
+    /// A question is read in full where it is answered.
+    var showsWholeSentence = false
     /// Set where a tap on the sentence shows more.
     var onOpen: (() -> Void)?
     let onChoose: (WorkRow.Choice) -> Void
@@ -182,7 +184,7 @@ struct WorkRowView: View {
                     Text.marked(short ?? row.line, code: Sized.mono)
                         .type(Sized.strong)
                         .foregroundStyle(row.mark == .done || row.mark == .arrived ? HG.muted : HG.ink)
-                        .lineLimit(typeSize.isAccessibilitySize ? nil : mostLines)
+                        .lineLimit(typeSize.isAccessibilitySize || showsWholeSentence ? nil : mostLines)
                         .truncationMode(.tail)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: mostLines > 1 || typeSize.isAccessibilitySize)

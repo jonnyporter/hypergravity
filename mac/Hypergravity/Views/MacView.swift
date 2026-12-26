@@ -128,7 +128,7 @@ private struct MacOverview: View {
         let helperNotice = HelperNotice(app.supervisor.state)
         VStack(spacing: 0) {
             TopBar(hasRule: false) {
-                Text(Copy.Places.title).type(.macBar).foregroundStyle(HG.ink)
+                Text(Copy.Places.thisMac).type(.macBar).foregroundStyle(HG.ink)
                 Spacer()
                 if app.supportsWeek {
                     Button(Copy.Week.title) { window.showRules(tab: .week) }.buttonStyle(.macQuiet())

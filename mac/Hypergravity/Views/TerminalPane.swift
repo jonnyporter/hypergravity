@@ -14,6 +14,8 @@ final class MacTerminal {
     var busy = false
     var selection: String?
     private var requestedTab: String?
+    /// The room the terminal has, so that a new shell starts at the size it is shown in.
+    @ObservationIgnored var room = CGSize.zero
     private var socket: TerminalSocket?
     private var writer: AsyncStream<TerminalClientFrame>.Continuation?
     private(set) var loadKey = false
@@ -42,6 +44,13 @@ final class MacTerminal {
         return true
     }
 
+    private func request(_ session: String) -> TerminalCreateRequest {
+        guard room.width > 0, room.height > 0 else { return .init(sessionID: session) }
+        // As the view counts them: the font's cell, the sides left free, the tabs above.
+        return .init(sessionID: session, cols: min(512, max(20, Int((room.width - 24) / 8))),
+                     rows: min(256, max(4, Int((room.height - 46) / 19))))
+    }
+
     func load(_ api: TerminalHelper, session: String) async {
         drawer.problem = nil
         let target = requestedTab
@@ -64,7 +73,7 @@ final class MacTerminal {
                 }
                 select(target)
             } else if list.terminals.isEmpty {
-                drawer.tabs.add(try await api.createTerminal(.init(sessionID: session)))
+                drawer.tabs.add(try await api.createTerminal(request(session)))
             }
         } catch { if !Task.isCancelled { drawer.problem = error.localizedDescription } }
     }
@@ -74,7 +83,7 @@ final class MacTerminal {
         drawer.isOpening = true
         defer { drawer.isOpening = false }
         do {
-            let tab = try await api.createTerminal(.init(sessionID: session))
+            let tab = try await api.createTerminal(request(session))
             detach()
             drawer.tabs.add(tab)
         } catch { drawer.problem = error.localizedDescription }
@@ -242,6 +251,7 @@ struct TerminalPane: View {
                 onResize: { terminal.send(.resize(cols: $0, rows: $1), tab: tab) },
                 onSelectionChange: { if tab == terminal.drawer.tabs.selectedID { terminal.selection = $0 } }
             )
+            .onGeometryChange(for: CGSize.self, of: \.size) { terminal.room = $0 }
             #if canImport(GhosttyVt)
             .environment(\.terminalOpenFile) { path, line in window.openFile(path, FileTarget(line: line)) }
             #endif

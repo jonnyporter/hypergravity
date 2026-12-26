@@ -138,13 +138,19 @@ private struct EnvSection: View {
         return min(max(CGFloat(longest) * 7.9 + 4, 110), (width - Sized.side * 2) * 0.5)
     }
 
+    /// Nothing is in it yet, so there is nothing that could be called saved.
+    private var isBlank: Bool {
+        file.problem == nil && file.names.isEmpty && missing.isEmpty && file.oddLines.isEmpty
+            && env.saving == .saved && !env.isEdited && env.before == nil
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 14) {
                 if hasTitle {
                     Text(verbatim: file.path).type(Sized.mono).foregroundStyle(HG.ink).lineLimit(1).truncationMode(.head).accessibilityAddTraits(.isHeader)
                 }
-                SavingWord(saving: env.saving, alsoIn: env.alsoIn, isEdited: env.isEdited)
+                if !isBlank { SavingWord(saving: env.saving, alsoIn: env.alsoIn, isEdited: env.isEdited) }
                 if let before = env.before, before.file == file.path {
                     Button(Copy.Files.undo) { env.undo() }.plainButton().accessibilityLabel(Copy.Env.undo(before.name))
                 }
@@ -156,6 +162,14 @@ private struct EnvSection: View {
             .frame(minHeight: Sized.rowHeight + 10)
             if let problem = file.problem { warning(problem) }
             if let words = file.aboutGit { warning(words) }
+            if isBlank {
+                Text(Copy.Env.whatItIs)
+                    .type(Sized.note)
+                    .foregroundStyle(HG.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, Sized.side)
+                    .padding(.bottom, 8)
+            }
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(file.rows) { EnvRow(env: env, row: $0, nameWidth: nameWidth) }
                 // A name that was filled in comes to the end of the file, which is right above. So

@@ -266,8 +266,10 @@ struct TerminalDrawer: View {
                 .padding(.horizontal, Sized.side)
             }
         }
+        // A row of tabs that scrolls sideways would otherwise take half the height.
         content
             .frame(minHeight: headerMinHeight)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private var headerMinHeight: CGFloat {
