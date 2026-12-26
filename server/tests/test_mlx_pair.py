@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Iterator
+from concurrent.futures import Future, wait
 from pathlib import Path
 from typing import Any
 
@@ -156,11 +157,20 @@ def _simulate_layers(
     return best, sum(chosen == best for chosen in recent) / len(recent)
 
 
+@pytest.fixture(scope="module", autouse=True)
+def on_the_graphics_chip() -> Iterator[None]:
+    """Other tests compute with the processor and leave it at that."""
+    if not mx.metal.is_available():
+        pytest.skip("there is no graphics chip")
+    before = mx.default_device()
+    mx.set_default_device(mx.gpu)
+    yield
+    mx.set_default_device(before)
+
+
 @pytest.fixture(scope="module")
 def neural_lib(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
     """Builds libneural.dylib into a temporary folder and puts it first on sys.path."""
-    if mx.default_device() != mx.gpu:
-        pytest.skip("graphics chip is not the default device")
     if shutil.which("xcrun") is None:
         pytest.skip("xcrun is not available")
     source = Path(__file__).resolve().parents[2] / "mac" / "engines" / "neural" / "neural.m"
@@ -197,8 +207,6 @@ def small_folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
     As in the file people use, the scales of its packed weights are float16 and its norms bfloat16.
     """
-    if mx.default_device() != mx.gpu:
-        pytest.skip("graphics chip is not the default device")
     from mlx.utils import tree_flatten, tree_unflatten
     from mlx_vlm.models.muse_glimmer import Model, ModelConfig
 
@@ -236,6 +244,7 @@ def small(small_folder: Path, neural_lib: Path) -> Iterator[machines.Machine]:
     del neural_lib
     machine = machines.Machine(small_folder, lambda share: None)
     assert machine._quick is not None and machine._quick.pair is not None
+    wait(machine._quick.pair._programs.values())
     try:
         yield machine
     finally:
@@ -445,6 +454,27 @@ def test_stopping_in_the_middle_keeps_the_state(small: machines.Machine, place: 
     assert _error(again.astype(mx.float32), expected.astype(mx.float32)) < 0.02
 
 
+def test_nobody_waits_for_programs_that_are_not_ready(small: machines.Machine, monkeypatch: pytest.MonkeyPatch) -> None:
+    """macOS can take long to build them. Until then the graphics chip reads alone, and then both do."""
+    quick = small._quick
+    assert quick is not None and quick.pair is not None
+    both, tokens, used = quick.pair, _words(2048), []
+    ready, coming = both._programs, {high: Future[neural.Ready]() for high in (pair.HIGH, pair.LOW)}
+    usual = both.read
+    monkeypatch.setattr(both, "read", lambda *given: used.append(given[0].shape[1]) or usual(*given))
+    monkeypatch.setattr(both, "_programs", coming)
+    small.read(small.fresh(), tokens, lambda done: None)
+    assert used == []
+    # The one for short pieces is ready first.
+    coming[pair.LOW].set_result(ready[pair.LOW].result())
+    small.read(small.fresh(), tokens, lambda done: None)
+    small.read(small.fresh(), tokens[:600], lambda done: None)
+    assert used == [600]
+    coming[pair.HIGH].set_result(ready[pair.HIGH].result())
+    small.read(small.fresh(), tokens, lambda done: None)
+    assert used == [600, 2048]
+
+
 def test_numbers_too_large_fall_back_to_graphics_chip(small: machines.Machine) -> None:
     """Values that overflow 16-bit neural math fall back to the exact usual result and turn off the second chip."""
     quick = small._quick
@@ -466,6 +496,7 @@ def test_numbers_too_large_fall_back_to_graphics_chip(small: machines.Machine) -
         mx.eval(expected)
 
         temp_pair = pair.Pair(quick.layers)
+        wait(temp_pair._programs.values())
         quick.pair = temp_pair
         state = small.fresh()
         small.read(state, tokens[:200], lambda done: None)
@@ -541,6 +572,7 @@ def test_missing_library_falls_back_to_graphics_chip(
         sys.path[:] = [str(tmp_path)]
         neural._library.cache_clear()
         missing_pair = pair.Pair(quick.layers)
+        wait(missing_pair._programs.values())
         quick.pair = missing_pair
         state = machine.fresh()
         got = machine.read(state, tokens, lambda done: None)

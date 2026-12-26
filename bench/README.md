@@ -20,6 +20,10 @@ cd server
 - LM Studio has to be installed. The bench loads the model there under a name of its own, with the settings that are set there, and unloads it at the end. It changes no setting.
 - It ends with 75 when somebody else uses LM Studio, or when less than 60 % of the memory is free.
 
+## Proving that guesses change nothing
+
+Run our engine twice with the same `--run NAME` (at most 12 letters or digits), once with guesses and once with `--option alone`, so both runs get the same prompts. Each file records `"run"` (also when it was random, so a run can be repeated) and a short fingerprint of what the model wrote for every test. Then run `.venv/bin/python -B ../bench/run.py --same A.json B.json`: it prints for each test whether both wrote the same, and ends with 1 if one differs or is missing.
+
 ## What it measures
 
 | Test | What happens |
@@ -42,3 +46,17 @@ Every conversation begins with a line of its own, so nothing can be known from a
 - **Other work.** Close what uses the processor or the graphics chip. `gpu.busy` tells how much of the time the graphics chip was working.
 - **Three turns.** The texts differ from turn to turn. The table takes the median.
 - **First words.** For models that think, the first word is the first one of the thoughts.
+
+## Does a faster way change the answers?
+
+`right.py` checks whether reading with both chips (`mlx_worker/pair.py`) or guessing ahead with a helper model changes how often the model is right or makes things up. It reads whole modules of Python's standard library up to about `--tokens` tokens once per reading mode, then asks questions built with `ast` from that exact text (defaults, module constants, unique method classes, parameter lists, first raised exceptions, plus one in four asking for something not in the text) at temperature 0 with short thinking.
+
+```sh
+PYTHONPATH=<folder with mlx>/lib/python3.13/site-packages \
+    server/.venv/bin/python -B bench/right.py "<folder of the model>" \
+    --helper "<folder of the helper model>" --ways alone,both,guesses \
+    --tokens 30000 --questions 120 --seed 1 --out right.json
+```
+
+- `alone` reads with the graphics chip alone and writes without guesses. `both` reads with both chips. `guesses` reads with both chips (when available) and writes with the helper. Any way this model or Mac cannot run is left out and reported.
+- It prints one summary line per way (`right`, `wrong`, `made up`, `gave up`, `no answer`, and share right), then for each pair of ways the questions only one got right with McNemar's exact two-sided chance, followed by every question whose answer differs. `--out` writes the same along with all questions as JSON.

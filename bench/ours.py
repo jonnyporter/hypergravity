@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from hypergravity_server.conversation import beginnings, estimate
-from hypergravity_server.localmodels import find
+from hypergravity_server.localmodels import find, fit
 from hypergravity_server.localmodels.mlx import MlxEngine
 from hypergravity_server.localmodels.process import Helper
 from hypergravity_server.localmodels.service import WORTH_SECONDS_FOR_ALL
@@ -52,6 +52,12 @@ class Ours:
         pid = self.engine.child.pid if self.engine and self.engine.child else None
         return [pid] if pid else []
 
+    def keeps(self) -> dict[str, float]:
+        """What the conversations take that it holds, and what they may take."""
+        if self.engine is None:
+            return {}
+        return {"kept_gb": round(sum(self.engine._held.values()) / mac.GB, 2), "room_gb": round(self.engine._room / mac.GB, 2)}
+
     def give_way(self) -> None:
         """`model.sh` ends us when the person loads a model."""
 
@@ -65,8 +71,10 @@ class Ours:
             return
 
         helper = Helper(str(self._helper), "dflash2", 0) if self._helper else None
+        counted = fit.together(self._found, find.describe_folder(self._helper)) if self._helper else self._found
+        spare = fit.room_now().free - fit.needed(counted, self.context)
         self.engine = MlxEngine(
-            self._packages, self._found, self.context, base=Path(tempfile.gettempdir()) / "hg", spare=6 * 2**30, helper=helper,
+            self._packages, self._found, self.context, base=Path(tempfile.gettempdir()) / "hg", spare=spare, helper=helper,
         )
         self.engine.guesses = "alone" not in self.options
         try:

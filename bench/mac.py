@@ -75,7 +75,7 @@ class MemoryWatch:
 
     def __init__(self, pids: Callable[[], list[int]]) -> None:
         self._pids, self._end = pids, threading.Event()
-        self.now = self.most = 0
+        self.now = self.most = self._lately = 0
         self._swapped = swapped_out_gb()
         self._thread = threading.Thread(target=self._watch, daemon=True)
         self._thread.start()
@@ -86,7 +86,12 @@ class MemoryWatch:
     def _watch(self) -> None:
         while not self._end.wait(0.5):
             self.now = self.base()
-            self.most = max(self.most, self.now)
+            self.most, self._lately = max(self.most, self.now), max(self._lately, self.now)
+
+    def lately(self) -> int:
+        """The most since this was asked the last time."""
+        most, self._lately = self._lately, 0
+        return most
 
     def finish(self) -> dict[str, float]:
         self._end.set()

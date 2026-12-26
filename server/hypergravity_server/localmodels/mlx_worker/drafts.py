@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Iterator, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 # The most guesses in one step. More rows than 32 cost the graphics chip too much.
 MOST = 31
@@ -220,13 +220,6 @@ class Plan:
     count: int = 0
     # How good each guess looked, for those whose luck is learned.
     signs: tuple[float, ...] = ()
-    # How many tokens the helper should guess behind this step already, before anybody knows how it
-    # went. None where it is not likely to be asked again.
-    ahead: int = 0
-
-    def of(self, count: int) -> Plan:
-        """The same with no more than so many tokens."""
-        return replace(self, tokens=self.tokens[:count], count=min(self.count, count), signs=self.signs[:count])
 
 
 NOTHING = Plan()
@@ -259,7 +252,7 @@ class Guesser:
             signs = (1.0,) * min(self._helper_most, room)
             count, speed = self._most_worth("helper", signs)
             if speed > best_speed:
-                best, best_speed = Plan("helper", (), count, signs[:count], count), speed
+                best, best_speed = Plan("helper", (), count, signs[:count]), speed
             elif self._resting():
                 self._rest -= 1
             else:

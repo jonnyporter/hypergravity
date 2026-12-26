@@ -13,6 +13,7 @@ import mlx.core as mx
 import mlx.nn as nn
 
 from . import pair
+from .long import Long
 from .window import Window, causal
 
 # Threads that share one token.
@@ -142,7 +143,7 @@ class QuickMuse:
         model, watch, end = self._model, self.layers[0].watch, len(self.layers) - 1
         hidden = inputs_embeds if inputs_embeds is not None else model.embed_norm(model.embed_tokens(inputs))
         only = self.last_only and end not in watch.wanted
-        if only and self.pair and pair.LEAST <= hidden.shape[1] <= pair.MOST:
+        if only and self.pair and self.pair.takes(hidden.shape[1]):
             return model.norm(self._read_with_both(hidden, cache, watch))
         x = self.layers[0].input_layernorm(hidden)
         for number, (layer, kept) in enumerate(zip(self.layers, cache, strict=True)):
@@ -178,12 +179,19 @@ class QuickMuse:
         window = self._model.sliding_window if layer.is_sliding else 0
         keys = heads(how.k_proj(x), how.n_kv_heads, eps=eps, turns=turns, position=position)
         values = how.v_proj(x).reshape(1, tokens, how.n_kv_heads, -1).transpose(0, 2, 1, 3)
-        keys, values = kept.update_and_fetch(keys, values)
-        if last:
-            x, position, tokens = x[:, -1:], position + tokens - 1, 1
-            keys, values = (a[..., -window:, :] for a in (keys, values))
-        queries = heads(how.q_proj(x), how.n_heads, eps=eps, turns=turns, position=position, scale=how.qk_scale_factor)
-        found = causal(queries, keys, values, scale=how.scale, window=window)
+        if isinstance(kept, Long):
+            kept.add(keys, values)
+            if last:
+                x, position, tokens = x[:, -1:], position + tokens - 1, 1
+            queries = heads(how.q_proj(x), how.n_heads, eps=eps, turns=turns, position=position, scale=how.qk_scale_factor)
+            found = kept.find(queries, how.scale, last)
+        else:
+            keys, values = kept.update_and_fetch(keys, values)
+            if last:
+                x, position, tokens = x[:, -1:], position + tokens - 1, 1
+                keys, values = (a[..., -window:, :] for a in (keys, values))
+            queries = heads(how.q_proj(x), how.n_heads, eps=eps, turns=turns, position=position, scale=how.qk_scale_factor)
+            found = causal(queries, keys, values, scale=how.scale, window=window)
         gate = how.gate_proj(x).reshape(1, tokens, how.n_heads, -1)
         return how.o_proj(_gated(found.transpose(0, 2, 1, 3), gate).reshape(1, tokens, -1))
 
