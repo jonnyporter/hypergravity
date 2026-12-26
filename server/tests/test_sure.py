@@ -141,6 +141,7 @@ def test_session_change_code_replay_and_old_client(client: TestClient, tmp_path:
     assert changed.status_code == 409
     fresh = changed.json()["sure"]
     assert fresh["warning"] and "Now edited" in fresh["title"]
+    assert fresh["warning_code"] == "changed"
     assert client.delete(path, headers=yes(first)).status_code == 409
     assert client.delete(path + "?undo=true", headers=yes(fresh)).status_code == 409
     assert client.get(path).is_success

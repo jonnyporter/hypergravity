@@ -29,6 +29,7 @@ class View:
     kind: str
     subject: str = ""
     step: bool = False
+    group_merge: bool = False
     branch: str = ""
     facts: list[str] = field(default_factory=list)
     tasks: list[dict[str, Any]] = field(default_factory=list)
@@ -235,10 +236,10 @@ async def _session(request: Request, view: View, sid: str, proposal: dict[str, A
                     sending = await git_work.current_branch(repo.folder) or ""
             view.facts.append(name)
             await _tree(repo.folder, view, repo.target or "", sending=sending)
-        if view.kind == "merge":
+        if view.kind == "merge" and not view.group_merge:
             view.undo, view.reversible = words.sure_undo_merge(view.branch or "main"), True
     else:
-        if (view.kind == "merge" and view.undo == words.SURE_REVERT and facts and facts.target
+        if (view.kind == "merge" and not view.group_merge and facts and facts.target
                 and facts.target_tip and not facts.is_on_target and not facts.is_in_main
                 and await keeper.lander.clean_target(session.workspace_path, facts.target)):
             view.undo, view.reversible = words.sure_undo_merge(facts.target), True
@@ -259,6 +260,7 @@ async def look(
     if kind == "merge":
         view.undo = words.SURE_REVERT
     if kind == "merge_all" or "group_id" in path:
+        view.group_merge = True
         view.undo = words.SURE_REVERT_MANY
     if kind == "restore" and ("session_id" in path or "/checkpoints/" in route):
         view.undo = words.SURE_RESTORE

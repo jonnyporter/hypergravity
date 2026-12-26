@@ -710,7 +710,7 @@ async def test_build_week_report_all_five_sections_and_drill_down(tmp_path: Path
     assert report.is_empty is False
     assert report.in_main.sessions == 4  # s_codex_landed, s_codex_fix, s_claude, s_deleted
     assert report.in_main.lines_verified == 410
-    assert report.in_main.line == "4 sessions reached main, 410 lines verified"
+    assert report.in_main.line == words.week_in_main(4, 410, "main")
     assert set(report.in_main.session_ids) == {
         s_codex_landed.id,
         s_codex_fix.id,
@@ -740,7 +740,7 @@ async def test_build_week_report_all_five_sections_and_drill_down(tmp_path: Path
     assert rework_by_id["codex"].undone == 1
     assert (
         rework_by_id["codex"].line
-        == "Codex: 2 in main, 1 needed fix, 1 undone"
+        == words.week_rework_agent("Codex", 2, 1, 1)
     )
     assert rework_by_id["claude"].in_main == 2
 

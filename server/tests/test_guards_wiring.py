@@ -691,13 +691,21 @@ async def test_local_file_emptied_pre_write_and_shell_redir_restore(tmp_path: Pa
         await _shutdown(runner, keeper)
 
     # 2. Shell redirection detected post-step with snapshot restore.
-    runner2, keeper2, session2, _, _ = await _make_local_env(
+    runner2, keeper2, session2, listener2, _ = await _make_local_env(
         tmp_path,
         [_tool_turn("run_command", {"command": ": > router.ts"}), _text_turn("never")],
         workspace=folder,
     )
     try:
         await runner2.handle_user_message(session2.id, "redir")
+        # The original is not in Git. Approve the command before testing the post-step guard.
+        asked = await _wait_until(
+            lambda: next((e for e in listener2.events if e["type"] == "approval_required"), None),
+            "approval",
+        )
+        assert asked["approval"]["serious"]
+        assert router.read_text(encoding="utf-8") == LARGE_LINES
+        assert (await runner2.resolve_approval(asked["approval"]["id"], "approve")).ok
         ended2 = await _wait_done(runner2, session2.id)
         work2 = _work_of(runner2, keeper2, ended2)
         assert router.read_text(encoding="utf-8") == ""
@@ -1330,3 +1338,15 @@ async def test_trip_guard_emits_secret_and_steer_cancelled_and_clears_pins(tmp_p
         assert rt.guard_cancelled_steers == []
     finally:
         await _shutdown(runner, keeper)
+
+
+def test_redirection_distinguishes_saved_and_unsaved_work(tmp_path: Path) -> None:
+    from hypergravity_server.stakes.serious import serious
+
+    file = tmp_path / "router.ts"
+    file.write_text(LARGE_LINES)
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "router.ts"], cwd=tmp_path, check=True)
+    assert not serious(": > router.ts", str(tmp_path))
+    file.write_text(LARGE_LINES + "unsaved\n")
+    assert serious(": > router.ts", str(tmp_path))

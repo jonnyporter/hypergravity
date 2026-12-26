@@ -825,9 +825,9 @@ async def _restore_checkpoint(desk: Desk, checkpoint_id: str) -> int:
         nonlocal preview
         if warning is not None:
             preview = await get_preview()
-        if warning == words.SURE_CHANGED or (not warning and changed):
+        if not warning and (warning is not None or changed):
             screen.say(hyg_words.PROJECT_PREVIEW_CHANGED, "asked")
-        elif warning:
+        if warning:
             screen.say(screen.bad(warning), "asked")
         rest = render_preview(preview)
         while True:

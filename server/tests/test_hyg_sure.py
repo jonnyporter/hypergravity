@@ -99,6 +99,7 @@ async def test_restore_shows_what_will_move_aside_after_a_refused_write(tmp_path
         assert sent == ["first"]
         warning = texts.SURE_EXPIRED if yes else texts.SURE_CHANGED
         second = dict(review, code="second", facts=["b.txt" if yes else "new.txt"], warning=warning)
+        second["warning_code"] = "expired" if yes else "changed"
         return httpx.Response(409, json={"sure": second})
 
     flags = ["--yes"] if yes else []
@@ -172,3 +173,27 @@ async def test_serious_agent_action_is_a_single_decision(key: str, decision: str
         )
     assert err.getvalue().index("git push") < err.getvalue().index("[y/N]")
     assert sent == [{"decision": decision}]
+
+
+async def test_restore_accepts_the_second_yes_on_a_stable_preview(tmp_path: Path) -> None:
+    sent: list[str] = []
+    trees = iter(["one", "one", "two", "two"])
+    keys = Keys("yy")
+
+    def reply(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/api/sure":
+            return httpx.Response(200, json=preview("first"))
+        if req.url.path.endswith("/preview"):
+            return httpx.Response(200, json={"tree": next(trees), "changes": [{"path": "a.txt", "kind": "changed"}]})
+        assert req.url.path.endswith("/restore")
+        sent.append(req.headers[CODE])
+        if len(sent) == 1:
+            return httpx.Response(409, json={"sure": preview("second")})
+        return httpx.Response(200, json={"files": ["a.txt"]})
+
+    _, args, action = read(["project", "restore", "one", "-C", str(tmp_path)])
+    client = httpx.AsyncClient(transport=httpx.MockTransport(reply), base_url="http://test")
+    async with Mac("http://test", "test", client=client) as mac:
+        assert await action(Desk(mac, Screen(io.StringIO(), io.StringIO()), keys, args)) == 0
+    assert sent == ["first", "second"]
+    assert not keys.answers

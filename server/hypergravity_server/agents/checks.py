@@ -65,6 +65,7 @@ _ANTIGRAVITY_TELLS_LIMITS: _Version = (1, 5, 22)
 # help does not name that one.
 CLAUDE_MODES = ("default", "plan")
 CLAUDE_OPTIONS = (
+    "--append-system-prompt",
     "--input-format",
     "--output-format",
     "--include-partial-messages",

@@ -742,7 +742,9 @@ async def test_patch_device_rights_and_allow_terminal_is_atomic(
             failed = await mac.patch(
                 f"/api/devices/{keys.id}", json={"rights": "all", "allow_terminal": True}
             )
-            assert failed.status_code == 500
+            assert failed.status_code == 507
+            assert failed.headers["cache-control"] == "no-store"
+            assert app.state.db.disk_warning
             assert app.state.devices.rights_of(keys.id) == "look"
             assert app.state.devices.allows_terminal(keys.id) is False
             assert changed == []

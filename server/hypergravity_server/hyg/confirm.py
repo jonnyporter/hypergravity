@@ -101,7 +101,9 @@ class Review:
             raise NotConfirmed(words.SURE_TERMINAL)
         try:
             if prompt:
-                accepted = await prompt(warning if changed else None)
+                # An empty warning asks the checkpoint picker to show its own changed-files notice.
+                notice = "" if view.get("warning_code") == "changed" else warning
+                accepted = await prompt(notice if changed else None)
             else:
                 yes, no = words.SURE_YES, words.SURE_NO
                 screen.say(f"{_text(view.get('action'))} [y/N]  y {yes}  n {no}", "asked")

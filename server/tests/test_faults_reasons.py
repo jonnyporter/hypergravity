@@ -514,7 +514,7 @@ async def test_to_trash_timeout_names_trash_operation(
     monkeypatch.setattr(os, "access", lambda *_: has_trash)
 
     async def timed_out(*_: Any, **__: Any) -> tuple[int, str, str]:
-        raise GitProblem(f"{raw_name} timed out after 2 min.")
+        raise GitProblem(f"{raw_name} timed out after 2 min.") from TimeoutError()
 
     monkeypatch.setattr(git_work, "_run", timed_out)
     with pytest.raises(GitProblem, match=r"^Moving to Trash timed out after 2 min\.$"):

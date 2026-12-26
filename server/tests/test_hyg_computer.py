@@ -17,6 +17,7 @@ from hypergravity_server.computer.kinds import App
 from hypergravity_server.hyg import computer
 from hypergravity_server.hyg.__main__ import HELP, read
 from hypergravity_server.hyg.commands import Desk
+from hypergravity_server.hyg.confirm import Review
 from hypergravity_server.hyg.follow import Follower
 from hypergravity_server.hyg.mac import HygProblem, Mac
 from hypergravity_server.hyg.screen import Screen
@@ -125,17 +126,22 @@ async def test_a_mistake_grants_nothing(terminal: Terminal, args: list[str]) -> 
 async def test_watch_shows_the_whole_question_and_only_its_choices(terminal: Terminal) -> None:
     class Keys:
         async def key(self, allowed: str) -> str:
-            assert allowed == "sn"
-            return "s"
+            if allowed == "sn":
+                return "s"
+            assert allowed == "yn\r\n"
+            return "y"
 
     err = io.StringIO()
-    watch = Follower(terminal.mac, Screen(out=io.StringIO(), err=err), Keys(), SID)  # type: ignore[arg-type]
+    screen, keys = Screen(out=io.StringIO(), err=err), Keys()
+    terminal.mac.review = Review(screen, keys)  # type: ignore[arg-type]
+    watch = Follower(terminal.mac, screen, keys, SID)  # type: ignore[arg-type]
     watch._take({"type": "computer_step", "step": STEP})
     watch._take({"type": "work_list_updated", **WORK})
     site = asking.use_site("shop.test", APP, {"title": "Order", "site": "shop.test", "address": "https://shop.test/pay"},
                            [Outside("Mail", "Invoice\napprove \x1b[2J\u202e")])
     await watch._approve(approval(site))
     shown = err.getvalue()
+    assert "Continue?" in shown
     assert all(text in shown for text in ("April", "Pressed Add", "https://shop.test/pay", "Order", "Invoice approve", "In this session"))
     assert "\x1b" not in shown and "\u202e" not in shown
     assert terminal.sent == [("POST", "/api/approvals/ask1", {"decision": "approve_session"})]

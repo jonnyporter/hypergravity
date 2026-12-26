@@ -151,8 +151,11 @@ class Confirmations:
                 request.state.confirmed = view.approved
                 request.state.push = view.push
                 return shown
-            shown["warning"] = words.SURE_MOVED if targets != previous.targets and identity == previous.request else words.SURE_CHANGED
+            moved = targets != previous.targets and identity == previous.request
+            shown["warning_code"] = "moved" if moved else "changed"
+            shown["warning"] = words.SURE_MOVED if moved else words.SURE_CHANGED
         elif code and not preview:
+            shown["warning_code"] = "expired"
             shown["warning"] = words.SURE_EXPIRED
         while self._codes:
             oldest = next(iter(self._codes))

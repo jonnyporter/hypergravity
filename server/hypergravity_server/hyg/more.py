@@ -428,7 +428,7 @@ async def perform(desk: Desk) -> int:
     params: dict[str, Any] = {}
     if route.method == "GET":
         params = data
-    elif route.name == "session delete":
+    elif route.method == "DELETE" and route.path == "/api/sessions/{session_id}":
         params["undo"] = True
     if route.name.split()[0] in ("files", "environment"):
         if args.session:
@@ -446,7 +446,7 @@ async def perform(desk: Desk) -> int:
         target = words.plain(path.split("/")[3], strict=True)
         if not await desk.confirm(words.more_confirm(route.name, target)):
             return FAILED
-    if route.name == "files save":
+    if route.path == "/api/files/save":
         if not sys.stdin or sys.stdin.isatty() or not hasattr(sys.stdin, "buffer"):
             raise HygProblem(words.MORE_INPUT)
         try:
@@ -457,7 +457,7 @@ async def perform(desk: Desk) -> int:
             raise HygProblem(words.MORE_INPUT)
     key_change = route.name == "endpoints edit" and (data.get("clear_key") or data.get("replace_key"))
     local = route.name in _LOCAL and not data.get("clear") and not key_change
-    if local or (route.name == "web set" and not data.keys() & {"enabled", "allowed_domains", "blocked_domains"}):
+    if local or (route.method == "PATCH" and route.path == "/api/tools/web" and not data.keys() & {"enabled", "allowed_domains", "blocked_domains"}):
         target = next((str(data[k]) for k in ("name", "label", "path", "provider") if k in data), "")
         if not await desk.confirm(words.more_confirm(route.name, words.one_line(target or path, 160))):
             return FAILED
