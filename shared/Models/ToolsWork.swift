@@ -314,6 +314,11 @@ struct ToolServer: Codable, Equatable, Identifiable, Sendable {
     var scope: ToolScope
     var projects: [String]
     var timeoutSeconds: Int
+    var listedToolCount: Int?
+    var toolLimitNotice: String {
+        guard let listedToolCount, listedToolCount > 64 else { return Copy.Tools.tooManyToolsCapped }
+        return Copy.Tools.loadedLimit(listedToolCount)
+    }
     var toolCount: Int
     var tooManyTools: Bool
     var schemaChangedCount: Int
@@ -331,6 +336,7 @@ struct ToolServer: Codable, Equatable, Identifiable, Sendable {
         case signInOn = "sign_in_on"
         case signIn = "sign_in"
         case timeoutSeconds = "timeout_seconds"
+        case listedToolCount = "listed_tool_count"
         case toolCount = "tool_count"
         case tooManyTools = "too_many_tools"
         case schemaChangedCount = "schema_changed_count"
@@ -434,6 +440,7 @@ struct ToolServer: Codable, Equatable, Identifiable, Sendable {
             timeoutSeconds = 30
         }
         tools = c.kindly(all: .tools)
+        listedToolCount = c.kindly(.listedToolCount)
         toolCount = c.kindly(.toolCount) ?? tools.count
         tooManyTools = c.kindly(.tooManyTools) ?? false
         schemaChangedCount = c.kindly(.schemaChangedCount) ?? tools.filter(\.schemaChanged).count

@@ -3701,6 +3701,9 @@ enum Copy {
         // words: draft
         static var webSaving: String { tr("Tools.webSaving", "Web settings are still saving. Try again in a moment.") }
         // words: draft
+        static func loadedLimit(_ count: Int) -> String {
+            tr("Tools.loadedLimit", "This server lists {1} tools. Only the first 64 are loaded here.", CountWords.number(count)) // words: draft
+        }
         static var tooManyToolsCapped: String { tr("Tools.tooManyToolsCapped", "This server lists more than 64 tools. Only the first 64 are loaded here.") }
     }
 

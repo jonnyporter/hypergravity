@@ -16839,6 +16839,17 @@
         }
       }
     },
+    "Tools.loadedLimit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This server lists {1} tools. Only the first 64 are loaded here."
+          }
+        }
+      }
+    },
     "Tools.tooManyToolsCapped": {
       "extractionState": "manual",
       "localizations": {

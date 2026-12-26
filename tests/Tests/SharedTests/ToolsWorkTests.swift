@@ -3,6 +3,16 @@ import Testing
 @testable import Shared
 
 struct ToolsWorkTests {
+    @Test func limitUsesAdvertisedCountAndHandlesOlderHelpers() throws {
+        var detail: [String: Any] = ["id": "s", "tool_count": 64, "too_many_tools": true]
+        let older = try Made.decode(ToolServer.self, detail)
+        #expect(older.toolLimitNotice == Copy.Tools.tooManyToolsCapped)
+        detail["listed_tool_count"] = 83
+        let current = try Made.decode(ToolServer.self, detail)
+        #expect(current.toolCount == 64)
+        #expect(current.toolLimitNotice == "This server lists 83 tools. Only the first 64 are loaded here.")
+    }
+
     // MARK: - Decoding GET /api/tools and details
 
     @Test func decodesSnapshotFromContractExampleAndRoundTrips() throws {

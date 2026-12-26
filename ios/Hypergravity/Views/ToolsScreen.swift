@@ -674,7 +674,7 @@ struct ToolServerDetailScreen: View {
                     NoteBox(text: Copy.Tools.finishOnMac).padding(.top, 14)
                 }
                 if server.tooManyTools {
-                    NoteBox(text: Copy.Tools.tooManyTools(server.toolCount)).padding(.top, 14)
+                    NoteBox(text: server.toolLimitNotice).padding(.top, 14)
                 }
                 if let coverage = server.agentSupport?.coverageLine {
                     Text(coverage)
