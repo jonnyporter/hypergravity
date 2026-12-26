@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Shared project page body used inside the Mac project window and the iPhone project screen.
-struct ProjectPageView<Sections: View>: View {
+struct ProjectPageView<Sections: View, Extras: View>: View {
     @ObservedObject var work: ProjectWork
     let sessions: [SessionSummary]
     var isHelperUnavailable = false
@@ -12,6 +12,7 @@ struct ProjectPageView<Sections: View>: View {
     var onBack: (() -> Void)?
     var onRetry: (() -> Void)?
     @ViewBuilder var projectSections: () -> Sections
+    @ViewBuilder var projectExtras: () -> Extras
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var filterText = ""
@@ -226,6 +227,8 @@ struct ProjectPageView<Sections: View>: View {
                     .padding(.horizontal, Sized.side)
                     .padding(.top, 28)
             }
+
+            projectExtras()
 
             if picture.hasGit {
                 checksSection(picture)

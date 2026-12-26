@@ -108,70 +108,49 @@ struct ProjectView: View {
     }
 
     private func projectBody(work: ProjectWork, extras: ProjectExtrasWork?, notice: HelperNotice?) -> some View {
-        GeometryReader { proxy in
-            let showsExtras = work.capabilities.projects
-                && !work.isFolderMissing
-                && extras?.hasVisibleContent == true
-            let maxExtrasHeight = extras?.isAddFormOpen == true
-                ? max(220, (proxy.size.height * 0.58).rounded(.down))
-                : max(160, (proxy.size.height * 0.42).rounded(.down))
-            VStack(spacing: 0) {
-                ProjectPageView(
-                    work: work,
-                    sessions: app.sessions,
-                    isHelperUnavailable: notice != nil,
-                    onOpenPiece: { pieceID in
-                        window.projectSide = .piece(pieceID)
-                    },
-                    onOpenCheckpoint: { checkpoint in
-                        window.projectSide = .checkpoint(checkpoint)
-                    },
-                    onOpenURL: { url in
-                        Outside.open(url)
-                    },
-                    onBack: {
-                        window.startNew()
-                    },
-                    onRetry: {
-                        Task { await work.load() }
-                    }
-                ) {
-                    ProjectMergeView(
-                        path: path, client: app.client, projectPicture: work.picture,
-                        isQuiet: notice != nil || work.isMerging || work.mainButton(sessions: app.sessions) != nil,
-                        isReadOnly: notice != nil, isLooking: work.picture?.isLooking == true,
-                        onOpenSession: { id in
-                            window.show(id)
-                            if window.sessionID == id { window.openRequestTab() }
-                        },
-                        onRemoveCopy: { id in Task { await work.removeCopy(sessionID: id) } },
-                        onOpenURL: { Outside.open($0) }
-                    )
-                    .id(app.connectionGeneration)
+        ScrollViewReader { scrollProxy in
+            ProjectPageView(
+                work: work,
+                sessions: app.sessions,
+                isHelperUnavailable: notice != nil,
+                onOpenPiece: { pieceID in
+                    window.projectSide = .piece(pieceID)
+                },
+                onOpenCheckpoint: { checkpoint in
+                    window.projectSide = .checkpoint(checkpoint)
+                },
+                onOpenURL: { url in
+                    Outside.open(url)
+                },
+                onBack: {
+                    window.startNew()
+                },
+                onRetry: {
+                    Task { await work.load() }
                 }
-                .id(ObjectIdentifier(work))
-                // Disable mutating actions and mute the page's filled button while NoticeView is active.
-                .disabled(notice != nil)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                if showsExtras, let extras {
-                    Rule()
-                    ScrollViewReader { scrollProxy in
-                        ScrollView {
-                            ProjectExtrasView(extras: extras, isReadOnly: notice != nil)
-                        }
-                        .scrollBounceBehavior(.basedOnSize)
-                        .onChange(of: extras.isAddFormOpen) { _, isOpen in
-                            if isOpen {
-                                scrollProxy.scrollTo("add-action-form", anchor: .top)
-                            }
-                        }
-                    }
-                    .frame(maxHeight: maxExtrasHeight)
-                    .disabled(notice != nil)
+            ) {
+                ProjectMergeView(
+                    path: path, client: app.client, projectPicture: work.picture,
+                    isQuiet: notice != nil || work.isMerging || work.mainButton(sessions: app.sessions) != nil,
+                    isReadOnly: notice != nil, isLooking: work.picture?.isLooking == true,
+                    onOpenSession: { id in
+                        window.show(id)
+                        if window.sessionID == id { window.openRequestTab() }
+                    },
+                    onRemoveCopy: { id in Task { await work.removeCopy(sessionID: id) } },
+                    onOpenURL: { Outside.open($0) }
+                )
+                .id(app.connectionGeneration)
+            } projectExtras: {
+                if work.capabilities.projects, !work.isFolderMissing, let extras, extras.hasVisibleContent {
+                    ProjectExtrasView(extras: extras, isReadOnly: notice != nil)
                 }
             }
-            .frame(width: proxy.size.width, height: proxy.size.height)
+            .id(ObjectIdentifier(work))
+            .disabled(notice != nil)
+            .onChange(of: extras?.isAddFormOpen) { _, isOpen in
+                if isOpen == true { scrollProxy.scrollTo("add-action-form", anchor: .top) }
+            }
         }
     }
 
@@ -341,7 +320,7 @@ struct ProjectSidePanel: View {
     }
 }
 
-/// Mac container for shared `Actions` and `Disk space` sections below `ProjectPageView`.
+/// Mac container for shared `Actions` and `Disk space` sections inside `ProjectPageView`.
 private struct ProjectExtrasView: View {
     @Bindable var extras: ProjectExtrasWork
     let isReadOnly: Bool

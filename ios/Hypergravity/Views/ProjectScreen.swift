@@ -360,6 +360,8 @@ private struct ProjectScreenBody: View {
                     )
                     .id(ObjectIdentifier(work))
                 }
+            } projectExtras: {
+                EmptyView()
             }
             .disabled(offlineIssue != nil)
             .pullForNews { await retryProject() }
