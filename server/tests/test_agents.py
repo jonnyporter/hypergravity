@@ -6,12 +6,17 @@ import asyncio
 import json
 import os
 import shutil
+import stat
+import subprocess
 import sys
+import tempfile
+import time
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
 
 from hypergravity_server import git_work
 from hypergravity_server.agent import (
@@ -22,13 +27,17 @@ from hypergravity_server.agent import (
 )
 from hypergravity_server.agents import catalog, programs
 from hypergravity_server.agents.bridge import PermissionBridge
+from hypergravity_server.agents.claude_code import ClaudeCode
 from hypergravity_server.agents.codex import plain_command
+from hypergravity_server.agents.leftovers import remove_leftovers
 from hypergravity_server.agents.process import AgentProcess
 from hypergravity_server.agents.turn import AgentTurn
 from hypergravity_server.agents.programs import surroundings
 from hypergravity_server.agents.run import catching_up
+from hypergravity_server.config import ServerConfig
 from hypergravity_server.db import Database, utc_now
 from hypergravity_server.lmstudio import LMStudioClient
+from hypergravity_server.main import create_app
 from hypergravity_server.models import ChatMessage, SessionSummary
 
 EVERYONE = ["claude", "codex", "antigravity"]
@@ -461,3 +470,130 @@ async def test_looking_again_shows_that_it_looks(desk: Desk) -> None:
     by_id = {info.id: info for info in await agents.look(again=True)}
     assert by_id["codex"].state == "checking" and by_id["claude"].state == "ready"
     assert {info.state for info in await agents.settled()} == {"ready"}
+
+
+def _ended_pid() -> int:
+    process = subprocess.Popen([sys.executable, "-c", ""])
+    process.wait()
+    return process.pid
+
+
+def test_removes_leftover_bridge_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    dead = _ended_pid()
+    ended = tmp_path / f"hypergravity-{dead}-dead1234.json"
+    ended.write_text("{}")
+    mine = tmp_path / f"hypergravity-{os.getpid()}-mine1234.json"
+    mine.write_text("{}")
+    parent = tmp_path / f"hypergravity-{os.getppid()}-live1234.json"
+    parent.write_text("{}")
+    old = tmp_path / "hypergravity-old12345.json"
+    old.write_text("{}")
+    past = time.time() - 25 * 60 * 60
+    os.utime(old, (past, past))
+    young = tmp_path / "hypergravity-young123.json"
+    young.write_text("{}")
+    target = tmp_path / "kept.json"
+    target.write_text("{}")
+    link = tmp_path / f"hypergravity-{dead}-link1234.json"
+    os.symlink(target, link)
+    folder = tmp_path / f"hypergravity-{dead}-dir12345.json"
+    folder.mkdir()
+    inside = folder / f"hypergravity-{dead}-deep1234.json"
+    inside.write_text("{}")
+    other = tmp_path / "other.json"
+    other.write_text("{}")
+    not_pid = tmp_path / "hypergravity-notapid-abc12345.json"
+    not_pid.write_text("{}")
+
+    assert remove_leftovers(tmp_path) == 2
+    assert not ended.exists() and not old.exists()
+    assert mine.exists() and parent.exists() and young.exists()
+    assert link.is_symlink() and target.exists()
+    assert folder.is_dir() and inside.exists()
+    assert other.exists() and not_pid.exists()
+
+    foreign = tmp_path / f"hypergravity-{dead}-foreign1.json"
+    foreign.write_text("{}")
+    other_uid = os.getuid() + 1
+    monkeypatch.setattr(os, "getuid", lambda: other_uid)
+    assert remove_leftovers(tmp_path) == 0
+    assert foreign.exists()
+
+
+def test_unremovable_leftover_does_not_stop_the_others(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dead = _ended_pid()
+    first = tmp_path / f"hypergravity-{dead}-first123.json"
+    second = tmp_path / f"hypergravity-{dead}-second12.json"
+    first.write_text("{}")
+    second.write_text("{}")
+
+    real_unlink = os.unlink
+    stuck: list[Path] = []
+
+    def fail_first(path: str | os.PathLike[str], *args: Any, **kwargs: Any) -> None:
+        if not stuck:
+            stuck.append(Path(path))
+            raise PermissionError("cannot remove")
+        real_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "unlink", fail_first)
+    assert remove_leftovers(tmp_path) == 1
+    assert len(stuck) == 1 and stuck[0].exists()
+    remaining = second if stuck[0] == first else first
+    assert not remaining.exists()
+
+
+async def test_claude_open_writes_pid_config_and_close_removes_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    claude = ClaudeCode("claude", {}, None, None)  # type: ignore[arg-type]
+    await claude.open()
+    try:
+        assert claude._config is not None
+        config = Path(claude._config)
+        assert config.parent == tmp_path
+        assert config.name.startswith(f"hypergravity-{os.getpid()}-")
+        assert config.name.endswith(".json")
+        assert stat.S_IMODE(config.stat().st_mode) == 0o600
+        assert remove_leftovers(tmp_path) == 0
+        assert config.exists()
+    finally:
+        await claude.close()
+    assert not config.exists()
+
+
+def test_helper_start_removes_leftovers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    temp = tmp_path / "tmp"
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    dead = _ended_pid()
+    stale = temp / f"hypergravity-{dead}-stale123.json"
+    stale.write_text("{}")
+    live = temp / f"hypergravity-{os.getpid()}-live1234.json"
+    live.write_text("{}")
+
+    config = ServerConfig(token="key", default_workspace=str(tmp_path))
+    app = create_app(
+        config=config,
+        db=Database(tmp_path / "test.db"),
+        enable_mdns=False,
+        enable_wormhole=False,
+    )
+    with TestClient(app):
+        assert not stale.exists()
+        assert live.exists()
+
+
+def test_missing_temp_folder_does_not_fail_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert remove_leftovers(tmp_path / "missing") == 0
+
+    def no_tempdir() -> str:
+        raise FileNotFoundError("No usable temporary directory found")
+
+    monkeypatch.setattr(tempfile, "gettempdir", no_tempdir)
+    assert remove_leftovers() == 0

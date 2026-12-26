@@ -29,6 +29,7 @@ from pydantic import ValidationError
 from . import __version__, words
 from .agent import AgentRunner, ApprovalManager, QuestionManager, SessionBroadcaster
 from .agents import LOCAL_AGENT
+from .agents.leftovers import remove_leftovers
 from .agents_api import register_agent_routes
 from .clients import RELAY_HOST, ClientTracker
 from .config import (
@@ -343,6 +344,7 @@ def create_app(
         )
         # Reconcile stale pending approvals/questions from any prior crashed process (H03).
         await agent.reconcile_startup()
+        remove_leftovers()
         projects = Projects(database)
         await projects.start()
         work = WorkKeeper(agent, Engine(), projects)

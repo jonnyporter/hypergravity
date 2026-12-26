@@ -55,7 +55,7 @@ class ClaudeCode:
     async def open(self) -> None:
         await self._bridge.start()
         # Only its owner can read it, because the address in it is the key.
-        fd, self._config = tempfile.mkstemp(prefix="hypergravity-", suffix=".json")
+        fd, self._config = tempfile.mkstemp(prefix=f"hypergravity-{os.getpid()}-", suffix=".json")
         with os.fdopen(fd, "w") as file:
             json.dump(self._bridge.config, file)
 
@@ -66,6 +66,7 @@ class ClaudeCode:
             self._process = None
         if self._config is not None:
             Path(self._config).unlink(missing_ok=True)
+            self._config = None
 
     def _arguments(self, session: SessionSummary) -> list[str]:
         mode, policy = session.agent_mode, session.sandbox_policy
