@@ -1738,4 +1738,13 @@ def week_items_more(shown: int, total: int, next_offset: int) -> str:
     return _i.t("hyg.week_items_more", "Showing {shown} of {total}. Next page: --offset {next_offset}", shown=_i.number(shown, ","), total=_i.number(total, ","), next_offset=_i.number(next_offset, ","))  # words: draft
 
 
+MORE_HELP = _i.Word("hyg.MORE_HELP", "More commands, see hyg help COMMAND\n  glance, pending, session, dictionary, workers, terminals, models\n  files, environment, folders, devices, guests, hosts, connections\n  servers, skills")  # words: draft
+MORE_FLAGS = _i.Word("hyg.MORE_FLAGS", "Use -C DIR for the project. Use --json for scripts.")  # words: draft
+MORE_DONE = _i.Word("hyg.MORE_DONE", "Done.")  # words: draft
+RAW_OUTPUT = _i.Word("hyg.RAW_OUTPUT", "Redirect file bytes to a file without --json. For details use hyg doc info.")  # words: draft
+RAW_FAILED = _i.Word("hyg.RAW_FAILED", "Couldn\u2019t copy all the bytes. Check the file with hyg doc info and retry.")  # words: draft
 __getattr__ = _i.constants(globals())
+
+
+def more_usage(group: str) -> str:
+    return _i.t("hyg.more_usage", "Check the arguments with hyg help {group}.", group=group)  # words: draft

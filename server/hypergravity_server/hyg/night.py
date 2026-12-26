@@ -687,8 +687,7 @@ async def _start(desk: Desk) -> int:
 
 
 async def _pause_or_stop(desk: Desk, *, stop: bool) -> int:
-    endpoint = "/api/night/stop" if stop else "/api/night/pause"
-    raw = await _request(desk.mac.post(endpoint, {}))
+    raw = await _request(desk.mac.post("/api/night/stop", {}) if stop else desk.mac.post("/api/night/pause", {}))
     payload = raw if isinstance(raw, dict) else {}
     if desk.args.json:
         _json(desk, payload)

@@ -127,6 +127,8 @@ def swift() -> Calls:
 def _path(expr: ast.expr, variables: dict[str, str]) -> str:
     if isinstance(expr, ast.Constant):
         return str(expr.value)
+    if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Add):
+        return _path(expr.left, variables) + _path(expr.right, variables)
     if isinstance(expr, ast.Name):
         return variables.get(expr.id, "{}")
     if isinstance(expr, ast.IfExp):
@@ -144,6 +146,10 @@ def hyg() -> Calls:
     for file in sorted((ROOT / "server/hypergravity_server/hyg").glob("*.py")):
         tree = ast.parse(file.read_text())
         calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)]
+        for call in calls:
+            if file.name == "more.py" and ast.unparse(call.func) == "Route":
+                method, path = (ast.literal_eval(a) for a in call.args[:2])
+                result[key(method, path)].append(f"{file.name}:{call.lineno}")
         ends = [_path(c.args[-1], {}) for c in calls if ast.unparse(c.func) == "_until"]
         for fn in (n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef | ast.FunctionDef)):
             variables = {}
@@ -165,8 +171,8 @@ def hyg() -> Calls:
                 elif re.search(r"\b_?mac\.(get|post|put|patch|delete|call)$", name):
                     method, expr = name.split(".")[-1].upper(), node.args[0]
                     if method == "CALL":
-                        if ast.unparse(expr) == "target.method":
-                            continue  # Checked at _Target construction.
+                        if ast.unparse(expr) == "target.method" or (file.name == "more.py" and ast.unparse(expr) == "route.method"):
+                            continue  # Checked at _Target or Route construction.
                         method, expr = ast.literal_eval(expr), node.args[1]
                     if fn.name == "_reply":
                         continue

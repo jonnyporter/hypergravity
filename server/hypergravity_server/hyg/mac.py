@@ -8,7 +8,7 @@ import os
 import subprocess
 import time
 from collections.abc import Callable
-from typing import Any, Self
+from typing import Any, BinaryIO, Self
 from urllib.parse import quote
 
 import httpx
@@ -152,6 +152,18 @@ class Mac:
         if isinstance(body, dict) and isinstance(body.get("code"), str):
             error.code = body["code"]
         raise error
+
+    async def download(self, path: str, params: dict[str, Any], output: BinaryIO) -> None:
+        from . import words
+
+        try:
+            async with self._http.stream("GET", path, params=params, timeout=60) as response:
+                response.raise_for_status()
+                async for chunk in response.aiter_bytes():
+                    output.write(chunk)
+                output.flush()
+        except (httpx.HTTPError, OSError) as exc:
+            raise HygProblem(words.RAW_FAILED) from exc
 
     async def get(self, path: str, **more: Any) -> Any:
         return await self.call("GET", path, **more)

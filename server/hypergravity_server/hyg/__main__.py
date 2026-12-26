@@ -150,7 +150,7 @@ like a command, run: hyg run "stop the timer when the page closes".
         rules=hyg_words.HELP_WITH_RULES, night=hyg_words.HELP_WITH_NIGHT, list_extra=hyg_words.HELP_LIST_EXTRA,
         decisions_help=hyg_words.HELP_DECISIONS, link_help=hyg_words.HELP_LINK, moving_in=hyg_words.HELP_WITH_MOVING_IN,
         terminal=hyg_words.HELP_WITH_TERMINAL, workers_help=hyg_words.HELP_WITH_WORKERS, go_extra=hyg_words.HELP_WORKERS_GO,
-    )
+    ) + "\n" + hyg_words.MORE_HELP + "\n"
 
 
 HELP = _help()
@@ -405,6 +405,10 @@ def _parsers(*, basic: bool = False) -> dict[str, tuple[argparse.ArgumentParser,
 
 def read(argv: list[str]) -> tuple[str, argparse.Namespace, Action]:
     """The command, what was chosen, and what does it."""
+    if argv and argv[0] not in (*_STARTS, "go", "ls") and not argv[0].startswith("-"):
+        from .more import perform, read_action
+        if chosen := read_action(argv):
+            return chosen.route.name, chosen, perform
     if argv and argv[0] in ("-P", "--place"):
         if len(argv) < 2:
             raise HygProblem(i18n.t("hyg.__main__.read", "Name a computer after --place."))  # words: draft
@@ -590,7 +594,11 @@ def main(argv: list[str] | None = None) -> int:
 def _main(argv: list[str]) -> int:
     screen = Screen()
     if argv and argv[0] in ("help", "-h", "--help"):
-        print(_help(), end="")
+        from .more import help_for
+        if len(argv) > 1 and (details := help_for(argv[1:])):
+            print(details)
+        else:
+            print(_help(), end="")
         return c.DONE
     if argv and argv[0] in ("version", "--version", "-V"):
         print(f"hyg {__version__}")
