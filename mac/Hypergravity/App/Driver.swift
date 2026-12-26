@@ -117,7 +117,7 @@ final class Driver {
         case "mode": desk.current?.new.mode = AgentMode(rawValue: rest) ?? .agent
         case "session-mode":
             if let id = desk.current?.sessionID, let mode = AgentMode(rawValue: rest) { await desk.app.update(id, SessionChanges(mode: mode)) }
-        case "file": desk.current?.file = rest
+        case "file": desk.current?.file = rest.isEmpty ? nil : rest
         case "page":
             switch words.first {
             case "getmodel": desk.current?.showMac(.getModel)

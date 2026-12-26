@@ -1567,39 +1567,19 @@ private struct KeyboardPage: View {
             .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(HG.dim, lineWidth: 1) }
             .accessibilityLabel(Copy.MovingIn.filterCommands)
 
-        return Group {
-            if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 10) {
-                    field
-                    actionButtons
+        // Resetting, exporting and importing are rare: one menu beside the field.
+        return HStack(spacing: 8) {
+            field
+            MoreMenu(label: Copy.Places.moreActions) {
+                Button(Copy.MovingIn.exportShortcuts) { exportKeymap() }
+                Button(Copy.MovingIn.importShortcuts) { importKeymap() }
+                Divider()
+                Button(Copy.MovingIn.resetAllShortcuts) {
+                    stopListening()
+                    showsResetConfirm = true
                 }
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .center, spacing: 12) {
-                        field
-                        actionButtons
-                    }
-                    VStack(alignment: .leading, spacing: 10) {
-                        field
-                        actionButtons
-                    }
-                }
+                .disabled(keymap.overrides.isEmpty)
             }
-        }
-    }
-
-    private var actionButtons: some View {
-        FlowRow(spacing: 10, lineSpacing: 6) {
-            Button(Copy.MovingIn.resetAllShortcuts) {
-                stopListening()
-                showsResetConfirm = true
-            }
-            .buttonStyle(.macQuiet(HG.muted, .macRow))
-            .disabled(keymap.overrides.isEmpty)
-            Button(Copy.MovingIn.exportShortcuts) { exportKeymap() }
-                .buttonStyle(.macPill(isFilled: false, height: 28))
-            Button(Copy.MovingIn.importShortcuts) { importKeymap() }
-                .buttonStyle(.macPill(isFilled: false, height: 28))
         }
     }
 
@@ -1662,13 +1642,13 @@ private struct KeyboardPage: View {
         return VStack(alignment: .leading, spacing: 8) {
             if typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 4) {
-                    MacRowText(title: command.title, note: command.explanation, isStrong: isCustom, noteLines: nil)
+                    MacRowText(title: command.title, note: note(for: command), isStrong: isCustom, noteLines: nil)
                     rowBindingDetails(keyLabel: keyLabel, context: binding.when, isCustom: isCustom, isUnbound: binding.isUnbound)
                     rowButtons(command: command, isCustom: isCustom, isEditing: isEditing)
                 }
             } else {
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    MacRowText(title: command.title, note: command.explanation, isStrong: isCustom, noteLines: 2)
+                    MacRowText(title: command.title, note: note(for: command), isStrong: isCustom, noteLines: 2)
                     rowBindingDetails(keyLabel: keyLabel, context: binding.when, isCustom: isCustom, isUnbound: binding.isUnbound)
                     rowButtons(command: command, isCustom: isCustom, isEditing: isEditing)
                 }
@@ -1683,16 +1663,24 @@ private struct KeyboardPage: View {
         .overlay(alignment: .top) { Rule() }
     }
 
+    /// Nothing where the explanation only says the name again.
+    private func note(for command: AppCommand) -> String? {
+        command.title.hasPrefix(command.explanation) ? nil : command.explanation
+    }
+
     private func rowBindingDetails(keyLabel: String, context: KeyContext, isCustom: Bool, isUnbound: Bool) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(verbatim: keyLabel)
                 .type(.macMonoSmall)
                 .foregroundStyle(isUnbound ? HG.dim : (isCustom ? HG.ink : HG.muted))
                 .fixedSize()
-            Text(context.displayName)
-                .type(.macNote)
-                .foregroundStyle(HG.dim)
-                .fixedSize()
+            // Everywhere is what a key is unless it says otherwise.
+            if context != .everywhere {
+                Text(context.displayName)
+                    .type(.macNote)
+                    .foregroundStyle(HG.dim)
+                    .fixedSize()
+            }
         }
     }
 
