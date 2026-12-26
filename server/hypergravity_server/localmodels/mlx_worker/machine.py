@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 import mlx.core as mx
 
-from . import muse
+from . import experts, mixture, muse
 from .drafts import Costs
 from .helper import Helper
 from .long import Long
@@ -43,6 +43,9 @@ class Machine:
         if self._quick:
             self.words.model = self._quick
         self._length = length
+        # The same for a few tokens at once, and for the experts when a long text is read.
+        self._few = mixture.QuickMixture(self.words) if mixture.fits(self.words) else None
+        experts.teach(holder["layers"])
         self.helper: Helper | None = None
         self.eyes: Eyes | None = None
         # These count rows and columns of pictures too, and want to be told the positions.
@@ -56,7 +59,7 @@ class Machine:
         return State(self._caches, self.helper.caches if self.helper else None)
 
     def _caches(self) -> list[Any]:
-        caches = self.words.make_cache()
+        caches = (self._few or self.words).make_cache()
         if self._quick and self._length > _LONG:
             return [cache if layer.is_sliding else Long() for layer, cache in zip(self._quick.layers, caches, strict=True)]
         return caches
@@ -157,6 +160,8 @@ class Machine:
         return Writer(self, state, first, how)
 
     def _pass(self, state: State, tokens: mx.array, last_only: bool = False, **given: Any) -> mx.array:
+        if self._few and tokens.shape[1] <= mixture.MOST and not given:
+            return self._few(tokens[0], state.caches, state.position, last_only=last_only)[None]
         if self._counts_rows:
             given["position_ids"] = state.positions(tokens.shape[1])
         if last_only and hasattr(self.words, "_logits_from_norm"):

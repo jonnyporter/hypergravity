@@ -20,6 +20,10 @@ cd server
 - LM Studio has to be installed. The bench loads the model there under a name of its own, with the settings that are set there, and unloads it at the end. It changes no setting.
 - It ends with 75 when somebody else uses LM Studio, or when less than 60 % of the memory is free.
 
+## Proving that guesses change nothing
+
+Run our engine twice with the same `--run NAME` (at most 12 letters or digits), once with guesses and once with `--option alone`, so both runs get the same prompts. Each file records `"run"` (also when it was random, so a run can be repeated) and a short fingerprint of what the model wrote for every test. Then run `.venv/bin/python -B ../bench/run.py --same A.json B.json`: it prints for each test whether both wrote the same, and ends with 1 if one differs or is missing.
+
 ## What it measures
 
 | Test | What happens |

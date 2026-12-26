@@ -17,6 +17,7 @@ import mlx.core as mx
 import numpy as np
 from mlx_vlm.models.cache import ArraysCache, AttentionSinkKVCache, CacheList, KVCache, RotatingKVCache
 
+from .mixture import Kept, Summary
 from .window import BACK, SinkWindow, Window
 
 
@@ -94,6 +95,7 @@ class State:
         """What has to be computed before the next step, so that no long chain of work builds up."""
         held = [
             cache.arrays() if hasattr(cache, "arrays")
+            else cache.held() if isinstance(cache, Kept | Summary)
             else cache.cache if isinstance(cache, ArraysCache)
             else (cache.keys, cache.values)
             for cache in self._all()
@@ -152,6 +154,11 @@ class State:
             found[:, after] = place[after] + moved
         return mx.array(found[:, None].astype(np.int32))
 
+    @property
+    def position(self) -> int:
+        """Where the next token stands in time."""
+        return self.length + sum(max(rows, columns) - rows * columns for _, rows, columns in self.spots)
+
     def try_rows(self, count: int) -> None:
         """The next tokens are guesses. Some of them may be taken back when they are read."""
         self._tries = [
@@ -172,7 +179,8 @@ class State:
     def place(self) -> Mark:
         """The place now, for coming back to it very soon. Costs nothing."""
         return Mark(self.length, [
-            tuple(cache.cache) if isinstance(cache, ArraysCache) else None for cache in self._all()
+            cache.parts() if isinstance(cache, Summary) else tuple(cache.cache) if isinstance(cache, ArraysCache) else None
+            for cache in self._all()
         ])
 
     def mark(self) -> Mark:
@@ -192,7 +200,9 @@ class State:
 
     def return_to(self, mark: Mark) -> None:
         for cache, part in zip(self._all(), mark.parts, strict=True):
-            if isinstance(cache, ArraysCache):
+            if isinstance(cache, Summary):
+                cache.back_to(part)
+            elif isinstance(cache, ArraysCache):
                 cache.cache = list(part)
             elif part is not None:
                 cache.state = part
