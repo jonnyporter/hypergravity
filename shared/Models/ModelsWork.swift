@@ -48,6 +48,8 @@ final class ModelsWork {
 
     private(set) var suggested: [ModelOffer] = []
     private(set) var suggestedLine: String?
+    private(set) var hasLoadedSuggested = false
+    private(set) var isLoadingSuggested = false
     private(set) var onOffer: [ModelOffer] = []
     private(set) var onOfferLine: String?
     private(set) var query = ""
@@ -71,6 +73,12 @@ final class ModelsWork {
     var problem: String?
     /// One-line errors per row.
     private(set) var rowProblems: [String: String] = [:]
+    /// One-line errors per offer repo when starting a download fails.
+    private(set) var offerProblems: [String: String] = [:]
+    /// Offer keys currently starting a download, so "Get" cannot be triggered twice.
+    private(set) var startingOffers: Set<String> = []
+    /// Downloads that finished and are waiting for the next model list refresh to deliver their model.
+    private(set) var pendingArrivals: Set<String> = []
 
     /// Called when the person activates `.openAccessSetting` on a `no_access` row.
     @ObservationIgnored var onOpenAccessSetting: (() -> Void)?
@@ -87,7 +95,7 @@ final class ModelsWork {
     }
 
     private var rawModels: [ModelInfo] = []
-    private var cancelledDownloadIDs: Set<String> = []
+    private(set) var cancelledDownloadIDs: Set<String> = []
     private var listClock: UInt64 = 0
     private var nowClock: UInt64 = 0
     private var liveLoading: LoadingModel?
@@ -99,16 +107,16 @@ final class ModelsWork {
     @ObservationIgnored private let pollInterval: Duration
     @ObservationIgnored private let lookInterval: Duration
 
-    @ObservationIgnored private var hasLoadedSuggested = false
-    @ObservationIgnored private var hasLoadedDownloads = false
     @ObservationIgnored private var completedDownloadIDs: Set<String> = []
     @ObservationIgnored private var activeLoad: ActiveLoad?
     @ObservationIgnored private var cancelledLoads: Set<UUID> = []
     @ObservationIgnored private var activeCancelLoad: ActiveCancelLoad?
-    @ObservationIgnored private var busyOffers: Set<String> = []
     @ObservationIgnored private var busyPlaces: Set<String> = []
     @ObservationIgnored private var isChangingSettings = false
+    @ObservationIgnored private var lastSuggestedFailed = false
+    @ObservationIgnored private var lastSearchFailed = false
 
+    @ObservationIgnored private var hasLoadedDownloads = false
     @ObservationIgnored private var watchers = 0
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var pollGeneration: UInt64 = 0
@@ -116,6 +124,8 @@ final class ModelsWork {
     @ObservationIgnored private var lookingGeneration: UInt64 = 0
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private var searchGeneration: UInt64 = 0
+    @ObservationIgnored private var suggestedTask: Task<Void, Never>?
+    @ObservationIgnored private var suggestedGeneration: UInt64 = 0
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var needsAnotherRefresh = false
     @ObservationIgnored private var modelsGeneration: UInt64 = 0
@@ -137,6 +147,7 @@ final class ModelsWork {
         pollTask?.cancel()
         lookingTask?.cancel()
         searchTask?.cancel()
+        suggestedTask?.cancel()
         refreshTask?.cancel()
     }
 
@@ -181,9 +192,54 @@ final class ModelsWork {
 
     func problem(for rowID: String) -> String? { rowProblems[rowID] }
     func problem(for model: ModelInfo) -> String? { rowProblems[model.id] }
+    func problem(forOffer repo: String, variant: String? = nil) -> String? {
+        offerProblems[Self.offerKey(repo: repo, variant: variant)]
+    }
 
     func dismissProblem() { problem = nil }
     func dismissProblem(for rowID: String) { rowProblems[rowID] = nil }
+    func dismissOfferProblem(for repo: String, variant: String? = nil) {
+        offerProblems[Self.offerKey(repo: repo, variant: variant)] = nil
+    }
+
+    nonisolated static func offerKey(repo: String, variant: String?) -> String {
+        "\(repo)::\(variant ?? "")"
+    }
+
+    /// True when the helper returned an empty list with a connectivity or site-trouble notice
+    /// rather than a valid zero-result answer such as "No models found" or "too large".
+    nonisolated static func isRetryableOfferLine(_ line: String?) -> Bool {
+        guard let raw = line?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return false
+        }
+        let normalized = raw.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
+        if normalized.hasPrefix("no models found")
+            || normalized.hasPrefix("all models for")
+            || normalized.hasPrefix("not enough memory") {
+            return false
+        }
+        return normalized.contains("can't reach")
+            || normalized.contains("internet connection")
+            || normalized.contains("offline")
+            || normalized.contains("isn't responding")
+            || normalized.contains("not responding")
+            || normalized.contains("try again")
+            || normalized.contains("timed out")
+    }
+
+    /// True when Get a model has no offers because of an error or a connectivity or site-trouble
+    /// notice, so coming back to it should try again by itself.
+    var needsOffersRetry: Bool {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            guard !isLoadingSuggested else { return false }
+            return lastSuggestedFailed
+                || !hasLoadedSuggested
+                || (onOffer.isEmpty && Self.isRetryableOfferLine(onOfferLine))
+        }
+        guard !isSearching else { return false }
+        return lastSearchFailed || (onOffer.isEmpty && Self.isRetryableOfferLine(onOfferLine))
+    }
 
     func download(id: String) -> ModelDownload? {
         downloads.first { $0.id == id }
@@ -722,10 +778,11 @@ final class ModelsWork {
     private func refreshModels(again: Bool) async -> Bool {
         modelsGeneration &+= 1
         let generation = modelsGeneration
+        let arrivalsBefore = pendingArrivals
         do {
             let response = try await helper.fetchModelList(again: again)
             guard modelsGeneration == generation else { return true }
-            applyModelList(response)
+            applyModelList(response, resolvedArrivals: arrivalsBefore)
             return true
         } catch {
             guard !error.isCancellation else { return false }
@@ -736,7 +793,7 @@ final class ModelsWork {
         }
     }
 
-    private func applyModelList(_ response: ModelsResponse) {
+    private func applyModelList(_ response: ModelsResponse, resolvedArrivals: Set<String> = []) {
         rawModels = response.models
         places = response.places
         engines = response.engines
@@ -760,6 +817,14 @@ final class ModelsWork {
             response.models.compactMap(downloadID(for:)) + response.models.compactMap { $0.helper?.downloadID }
         )
         cancelledDownloadIDs = cancelledDownloadIDs.intersection(listedDownloadIDs)
+        if !pendingArrivals.isEmpty {
+            let listedModelIDs = Set(response.models.map(\.id))
+            pendingArrivals.subtract(resolvedArrivals)
+            pendingArrivals = pendingArrivals.filter { id in
+                guard let arrived = download(id: id)?.modelID else { return refreshTask != nil }
+                return !listedModelIDs.contains(arrived) && refreshTask != nil
+            }
+        }
         updateLooking()
         updatePolling()
     }
@@ -851,25 +916,95 @@ final class ModelsWork {
     // MARK: - Search and suggestions
 
     func loadSuggested() async {
-        do {
-            let response = try await helper.fetchSuggestedModels()
-            suggested = response.models
-            suggestedLine = response.line
-            hasLoadedSuggested = true
-            if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        let task = startSuggestedLoad()
+        await task.value
+    }
+
+    @discardableResult
+    private func startSuggestedLoad() -> Task<Void, Never> {
+        suggestedGeneration &+= 1
+        let generation = suggestedGeneration
+        suggestedTask?.cancel()
+        isLoadingSuggested = true
+        let task = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.suggestedGeneration == generation {
+                    self.isLoadingSuggested = false
+                    self.suggestedTask = nil
+                }
+            }
+            do {
+                let response = try await self.helper.fetchSuggestedModels()
+                guard !Task.isCancelled, self.suggestedGeneration == generation else { return }
+                self.suggested = response.models
+                self.suggestedLine = response.line
+                self.hasLoadedSuggested = true
+                self.lastSuggestedFailed = false
+                if self.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    self.onOffer = response.models
+                    self.onOfferLine = response.line
+                }
+            } catch {
+                guard !error.isCancellation, self.suggestedGeneration == generation else { return }
+                if Self.isUnsupportedRoute(error), !self.supportsLocalModels { return }
+                let message = Self.errorLine(error)
+                if self.suggested.isEmpty {
+                    self.suggestedLine = message
+                    self.lastSuggestedFailed = true
+                    if self.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        self.onOffer = []
+                        self.onOfferLine = message
+                    }
+                }
+            }
+        }
+        suggestedTask = task
+        return task
+    }
+
+    /// Opens or returns to Get a model: refreshes suggestions when empty, or retries a failed or
+    /// offline search without dropping results that already loaded.
+    func openOffers() {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            searchGeneration &+= 1
+            searchTask?.cancel()
+            searchTask = nil
+            isSearching = false
+            if hasLoadedSuggested
+                && !lastSuggestedFailed
+                && !(suggested.isEmpty && Self.isRetryableOfferLine(suggestedLine)) {
                 onOffer = suggested
                 onOfferLine = suggestedLine
+            } else if onOffer.isEmpty && (lastSuggestedFailed || Self.isRetryableOfferLine(onOfferLine)) {
+                onOfferLine = nil
             }
-        } catch {
-            guard !error.isCancellation else { return }
-            if Self.isUnsupportedRoute(error), !supportsLocalModels { return }
-            problem = Self.errorLine(error)
+            startSuggestedLoad()
+        } else {
+            retryOffersIfNeeded()
         }
+    }
+
+    /// Retries suggestions or the active search when the page had no results due to being offline
+    /// or an error, such as when the person comes back to the page.
+    func retryOffersIfNeeded() {
+        guard needsOffersRetry else { return }
+        performSearch(query, immediate: true)
     }
 
     /// Searches huggingface.co after a 0.4 second pause. Empty search shows `suggested`.
     /// Late answers from an earlier search are forgotten.
     func search(_ text: String) {
+        performSearch(text, immediate: false)
+    }
+
+    /// Runs the current search immediately without waiting for the typing pause.
+    func searchNow() {
+        performSearch(query, immediate: true)
+    }
+
+    private func performSearch(_ text: String, immediate: Bool) {
         query = text
         searchGeneration &+= 1
         let generation = searchGeneration
@@ -878,40 +1013,27 @@ final class ModelsWork {
 
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
-            if hasLoadedSuggested {
+            isSearching = false
+            lastSearchFailed = false
+            if hasLoadedSuggested
+                && !lastSuggestedFailed
+                && !(suggested.isEmpty && Self.isRetryableOfferLine(suggestedLine)) {
                 onOffer = suggested
                 onOfferLine = suggestedLine
-                isSearching = false
                 return
             }
-            isSearching = true
-            searchTask = Task { [weak self] in
-                guard let self else { return }
-                defer {
-                    if self.searchGeneration == generation {
-                        self.isSearching = false
-                        self.searchTask = nil
-                    }
-                }
-                do {
-                    let response = try await self.helper.fetchSuggestedModels()
-                    self.suggested = response.models
-                    self.suggestedLine = response.line
-                    self.hasLoadedSuggested = true
-                    guard !Task.isCancelled, self.searchGeneration == generation else { return }
-                    self.onOffer = response.models
-                    self.onOfferLine = response.line
-                } catch {
-                    guard !error.isCancellation, self.searchGeneration == generation else { return }
-                    self.problem = Self.errorLine(error)
-                }
+            if onOffer.isEmpty && (lastSuggestedFailed || Self.isRetryableOfferLine(onOfferLine)) {
+                onOfferLine = nil
             }
+            startSuggestedLoad()
             return
         }
 
         isSearching = true
         searchTask = Task { [weak self, searchDelay] in
-            try? await Task.sleep(for: searchDelay)
+            if !immediate {
+                try? await Task.sleep(for: searchDelay)
+            }
             guard let self, !Task.isCancelled, self.searchGeneration == generation else { return }
             defer {
                 if self.searchGeneration == generation {
@@ -924,9 +1046,12 @@ final class ModelsWork {
                 guard !Task.isCancelled, self.searchGeneration == generation else { return }
                 self.onOffer = response.models
                 self.onOfferLine = response.line
+                self.lastSearchFailed = false
             } catch {
                 guard !error.isCancellation, self.searchGeneration == generation else { return }
-                self.problem = Self.errorLine(error)
+                self.onOffer = []
+                self.onOfferLine = Self.errorLine(error)
+                self.lastSearchFailed = true
             }
         }
     }
@@ -934,17 +1059,17 @@ final class ModelsWork {
     /// Starts fetching a model from search or suggestions.
     @discardableResult
     func download(repo: String, variant: String? = nil) async -> ModelDownload? {
-        let key = "\(repo)::\(variant ?? "")"
-        guard busyOffers.insert(key).inserted else { return nil }
-        defer { busyOffers.remove(key) }
-        problem = nil
+        let key = Self.offerKey(repo: repo, variant: variant)
+        guard startingOffers.insert(key).inserted else { return nil }
+        defer { startingOffers.remove(key) }
+        offerProblems[key] = nil
         do {
             let started = try await helper.startDownload(repo: repo, variant: variant)
             applyDownloadUpdate(started, refreshOnFinish: true)
             return started
         } catch {
             guard !error.isCancellation else { return nil }
-            problem = Self.errorLine(error)
+            offerProblems[key] = Self.errorLine(error)
             return nil
         }
     }
@@ -975,6 +1100,7 @@ final class ModelsWork {
         case .cancelled:
             downloads.removeAll { $0.id == download.id }
             completedDownloadIDs.remove(download.id)
+            pendingArrivals.remove(download.id)
             cancelledDownloadIDs.insert(download.id)
             updatePolling()
             if refreshOnFinish { scheduleRefresh() }
@@ -983,12 +1109,16 @@ final class ModelsWork {
             upsertDownload(download)
             let newlyDone = !completedDownloadIDs.contains(download.id) && previous?.state != .done
             completedDownloadIDs.insert(download.id)
+            if refreshOnFinish, newlyDone {
+                pendingArrivals.insert(download.id)
+            }
             updatePolling()
             if refreshOnFinish, newlyDone { scheduleRefresh() }
 
         case .waiting, .running, .paused, .offline, .checking, .failed:
             cancelledDownloadIDs.remove(download.id)
             completedDownloadIDs.remove(download.id)
+            pendingArrivals.remove(download.id)
             upsertDownload(download)
             updatePolling()
         }
@@ -1042,11 +1172,13 @@ final class ModelsWork {
                 if dl.state == .done {
                     if previousUnfinished.contains(dl.id) || (!wasFirstLoad && !completedDownloadIDs.contains(dl.id)) {
                         shouldRefreshModels = true
+                        pendingArrivals.insert(dl.id)
                     }
                     completedDownloadIDs.insert(dl.id)
                 } else if !dl.state.isFinished {
                     completedDownloadIDs.remove(dl.id)
                     cancelledDownloadIDs.remove(dl.id)
+                    pendingArrivals.remove(dl.id)
                 }
             }
             if !wasFirstLoad, !previousUnfinished.subtracting(freshIDs).isEmpty {
@@ -1120,7 +1252,7 @@ final class ModelsWork {
         }
     }
 
-    /// Waits until in-flight background refreshes and searches finish.
+    /// Waits until in-flight background refreshes, searches, and suggestion loads finish.
     func settled() async {
         while let task = refreshTask {
             await task.value
@@ -1129,6 +1261,10 @@ final class ModelsWork {
         while let task = searchTask {
             await task.value
             if task == searchTask { break }
+        }
+        while let task = suggestedTask {
+            await task.value
+            if task == suggestedTask { break }
         }
     }
 

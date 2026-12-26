@@ -1395,5 +1395,76 @@ enum Copy {
                 ? "1 file left out because it isn’t a chat model."
                 : "\(CountWords.files(count)) left out because they aren’t chat models."
         }
+
+        // MARK: Get a model
+
+        // words: draft
+        /// Where: quiet prompt in the search field at the top of the get-a-model page. Longest: 40.
+        static let searchHubPrompt = "Search models or paste a link"
+        // words: draft
+        /// Where: VoiceOver label for the search field on the get-a-model page. Longest: 34.
+        static let searchHubLabel = "Search models on huggingface.co"
+        // words: draft
+        /// Where: quiet word inside the search field to clear it. Longest: 8.
+        static let clear = "Clear"
+        // words: draft
+        /// Where: heading above the helper's suggestions when the search field is empty. Longest: 28.
+        static let suggestedHeading = "Suggested for this Mac"
+        // words: draft
+        /// Where: heading above search results on the get-a-model page. Longest: 16.
+        static let searchResultsHeading = "Results"
+        // words: draft
+        /// Where: heading and status line while huggingface.co is being searched. Longest: 16.
+        static let searching = "Searching"
+        // words: draft
+        /// Where: button at the right of an offer row to download the model. Longest: 8.
+        static let get = "Get"
+        // words: draft
+        /// Where: button in place of Get when a model requires an account on huggingface.co. Longest: 14.
+        static let openPage = "Open page"
+        // words: draft
+        /// Where: quiet link in an offer's expanded details. Longest: 26.
+        static let showOnHuggingFace = "Show on huggingface.co"
+        // words: draft
+        /// Where: status line on a row in Get a model once its download finishes and it can be loaded. Longest: 12.
+        static let ready = "Ready"
+        // words: draft
+        /// Where: status line when a downloaded model fits only if other apps close. Longest: 42.
+        static let readyTight = "Ready, fits if you close other apps"
+        // words: draft
+        /// Where: fallback line on a gated offer if the helper sent no `gated_line`. Longest: 90.
+        static let gatedLine = "You need an account and must accept this model’s terms on huggingface.co."
+        // words: draft
+        /// Where: fit description for a model or variant that fits comfortably in memory. Longest: 24.
+        static let fitYes = "Fits in memory"
+        // words: draft
+        /// Where: fit description when other apps must give memory back. Longest: 36.
+        static let fitTight = "Fits if you close other apps"
+        // words: draft
+        /// Where: fit description when a variant does not fit on this Mac. Longest: 40.
+        static let fitTooLarge = "Too large for your Mac’s memory"
+        // words: draft
+        /// Where: download speed appended to a running download line, such as "50 MB a second".
+        static func speed(_ rate: String) -> String { "\(rate) a second" }
+        // words: draft
+        /// Where: fact labels inside an offer's expanded details on the get-a-model page. Longest each: 24.
+        static let publisher = "Publisher"
+        // words: draft
+        static let format = "Format"
+        // words: draft
+        static let memory = "Memory"
+        // words: draft
+        static let variants = "Variants"
+        // words: draft
+        /// Where: fallback license line if the helper sent `licence` without `licence_line`.
+        static func license(_ name: String) -> String { "Model license, \(name)" }
+        // words: draft
+        /// Where: fallback helper line if the helper sent `helper_bytes` without `helper_line`.
+        static func helperAlong(_ size: String) -> String { "Includes a \(size) helper model for faster replies" }
+        // words: draft
+        /// Where: VoiceOver hints on an offer row that expands and collapses details in place. Longest each: 30.
+        static let showsDetails = "Shows model details"
+        // words: draft
+        static let hidesDetails = "Hides model details"
     }
 }

@@ -14,7 +14,7 @@ struct MacView: View {
                 ModelPage(modelID: id)
                     .id(id)
             case .getModel:
-                GetModelPlaceholder()
+                GetModelView()
             }
         }
         .background {
@@ -192,6 +192,10 @@ private struct MacOverview: View {
         }
     }
 
+    private var canGetModel: Bool {
+        !(work?.hasLoaded == true && work?.supportsLocalModels == false)
+    }
+
     // MARK: - Models
 
     @ViewBuilder
@@ -199,30 +203,44 @@ private struct MacOverview: View {
         let list = rows
         let found = filtered
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline) {
-                MacLabel(Copy.Models.listHeading(on: .mac))
-                if list.count > 6 {
-                    TextField("", text: $search, prompt: Text(Copy.Models.search).foregroundStyle(HG.dim))
-                        .textFieldStyle(.plain)
-                        .type(.macRow)
-                        .foregroundStyle(HG.ink)
-                        .multilineTextAlignment(.trailing)
-                        .frame(width: 160)
-                        .accessibilityLabel(Copy.Models.searchLabel)
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 4) {
+                    MacLabel(Copy.Models.listHeading(on: .mac))
+                    if !list.isEmpty, canGetModel {
+                        getModelLink
+                    }
                 }
+                .padding(.bottom, 8)
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    MacLabel(Copy.Models.listHeading(on: .mac))
+                    if !list.isEmpty, canGetModel {
+                        getModelLink
+                    }
+                }
+                .padding(.bottom, 8)
             }
-            .padding(.bottom, 8)
+
+            if list.count > 6 {
+                TextField("", text: $search, prompt: Text(Copy.Models.search).foregroundStyle(HG.dim))
+                    .textFieldStyle(.plain)
+                    .type(.macRow)
+                    .foregroundStyle(HG.ink)
+                    .padding(.vertical, 8)
+                    .overlay(alignment: .top) { Rule() }
+                    .accessibilityLabel(Copy.Models.searchLabel)
+            }
 
             if list.isEmpty {
                 emptyModels
             } else {
                 ForEach(found) { model in
-                    let offer = rowOffer(for: model)
+                    let offers = rowOffers(for: model)
                     ModelListRow(
                         model: model,
                         download: work?.download(for: model),
-                        offer: offer,
-                        isOfferDisabled: offer.map { !canRun($0) } ?? false,
+                        offers: offers,
+                        disabledOffers: Set(offers.filter { !canRun($0) }),
                         problem: work?.problem(for: model),
                         onOpen: { window.macPage = .model(model.id) },
                         onOffer: { run($0) },
@@ -246,6 +264,12 @@ private struct MacOverview: View {
         }
     }
 
+    private var getModelLink: some View {
+        Button(Copy.Models.getAModel) { window.macPage = .getModel }
+            .buttonStyle(.macQuiet(HG.accentText))
+            .fixedSize()
+    }
+
     @ViewBuilder
     private var emptyModels: some View {
         let isWaitingForFirstScan = work?.isLooking == true
@@ -262,8 +286,10 @@ private struct MacOverview: View {
                     .type(.macRow)
                     .foregroundStyle(HG.muted)
                     .fixedSize(horizontal: false, vertical: true)
-                Button(Copy.Models.getAModel) { window.macPage = .getModel }
-                    .buttonStyle(.macPill())
+                if canGetModel {
+                    Button(Copy.Models.getAModel) { window.macPage = .getModel }
+                        .buttonStyle(.macPill())
+                }
             }
             .padding(.vertical, 16)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -312,11 +338,11 @@ private struct MacOverview: View {
         return app.loading == nil
     }
 
-    private func rowOffer(for model: ModelInfo) -> ModelsWork.Offer? {
-        if let work { return work.offers(for: model).first }
-        if model.loaded { return .unload(modelID: model.id) }
-        if model.fitsInMemory { return .load(modelID: model.id, contextLength: 0) }
-        return nil
+    private func rowOffers(for model: ModelInfo) -> [ModelsWork.Offer] {
+        if let work { return work.offers(for: model) }
+        if model.loaded { return [.unload(modelID: model.id)] }
+        if model.fitsInMemory { return [.load(modelID: model.id, contextLength: 0)] }
+        return []
     }
 
     private func run(_ offer: ModelsWork.Offer) {
@@ -338,35 +364,5 @@ private struct MacOverview: View {
         default:
             break
         }
-    }
-}
-
-/// Placeholder until the get-a-model piece replaces it.
-private struct GetModelPlaceholder: View {
-    @Environment(WindowModel.self) private var window
-
-    var body: some View {
-        VStack(spacing: 0) {
-            TopBar(hasRule: false) {
-                BackBarButton(title: Copy.Models.back) { window.macPage = .overview }
-                Spacer()
-            }
-            Spacer()
-            VStack(spacing: 8) {
-                Text(Copy.Models.getAModel)
-                    .type(.macTitle)
-                    .foregroundStyle(HG.ink)
-                    .accessibilityAddTraits(.isHeader)
-                Text(Copy.Models.getModelNote)
-                    .type(.macBody)
-                    .foregroundStyle(HG.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .multilineTextAlignment(.center)
-            .padding(40)
-            Spacer()
-            Spacer()
-        }
-        .frame(maxWidth: .infinity)
     }
 }

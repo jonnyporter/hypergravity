@@ -96,6 +96,40 @@ enum ModelRowWords {
         return MemoryWords.gigabytes(Double(bytes) / gibibyte)
     }
 
+    /// Plain download speed in decimal bytes per second, without slashes.
+    static func speedText(bytesPerSecond: Int64?) -> String? {
+        guard let bytesPerSecond, bytesPerSecond > 0 else { return nil }
+        let value = Double(bytesPerSecond)
+        if value >= 999_500_000 {
+            return Copy.Models.speed(MemoryWords.gigabytes(value / 1_000_000_000))
+        }
+        if value >= 999_500 {
+            let mb = value / 1_000_000
+            let amount = mb < 9.95 ? MemoryWords.number(mb) : CountWords.number(Int(mb.rounded()))
+            return Copy.Models.speed("\(amount) MB")
+        }
+        if value >= 1_000 {
+            let kb = max(1, Int((value / 1_000).rounded()))
+            return Copy.Models.speed("\(CountWords.number(kb)) KB")
+        }
+        return Copy.Models.speed("\(CountWords.number(Int(bytesPerSecond))) B")
+    }
+
+    /// Joins `base`, running speed, and remaining time without duplicating parts already in `base`.
+    static func downloadStatusLine(base: String, download: ModelDownload?) -> String {
+        var parts: [String] = []
+        if !base.isEmpty { parts.append(base) }
+        if let download, download.state == .running,
+           let speed = speedText(bytesPerSecond: download.bytesPerSecond),
+           !base.contains(speed) {
+            parts.append(speed)
+        }
+        if let left = download?.leftLine, !left.isEmpty, !base.contains(left) {
+            parts.append(left)
+        }
+        return parts.joined(separator: ", ")
+    }
+
     /// The state in words as the helper sent it, with a plain fallback for older helpers.
     static func stateLine(for model: ModelInfo, download: ModelDownload? = nil) -> String {
         let base: String
@@ -114,9 +148,8 @@ enum ModelRowWords {
             case .unsupported: base = Copy.Models.unsupported
             }
         }
-        if model.state == .downloading,
-           let left = download?.leftLine, !left.isEmpty, !base.contains(left) {
-            return "\(base), \(left)"
+        if model.state == .downloading {
+            return downloadStatusLine(base: base, download: download)
         }
         return base
     }
@@ -127,12 +160,11 @@ enum ModelRowWords {
         return parts.filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
-    /// Helper model state line, with remaining time while its download runs.
+    /// Helper model state line, with speed and remaining time while its download runs.
     static func helperLine(for helper: ModelHelper, download: ModelDownload? = nil) -> String {
         let base = helper.line.isEmpty ? (download?.line ?? "") : helper.line
-        if helper.state == .downloading,
-           let left = download?.leftLine, !left.isEmpty, !base.contains(left) {
-            return base.isEmpty ? left : "\(base), \(left)"
+        if helper.state == .downloading {
+            return downloadStatusLine(base: base, download: download)
         }
         return base
     }
@@ -564,6 +596,779 @@ enum ModelPlacesSummary {
     }
 }
 
+// MARK: - Get a model decisions (view-independent, shared by Mac and iPhone)
+
+/// Heading and status text for the Get a model page across suggestions, search, and offline states.
+struct GetModelPageState: Equatable, Sendable {
+    let isQueryEmpty: Bool
+    let heading: String
+    /// Shown in place of the list when there are no offers to show.
+    let statusLine: String?
+    /// Shown above the list if the helper sent a notice alongside offers.
+    let bannerLine: String?
+
+    static func make(
+        query: String,
+        offers: [ModelOffer],
+        offerLine: String?,
+        isSearching: Bool,
+        isLoadingSuggested: Bool,
+        hasLoadedSuggested: Bool
+    ) -> GetModelPageState {
+        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isQueryEmpty = trimmedQuery.isEmpty
+        let trimmedLine = offerLine?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanLine = trimmedLine.flatMap { $0.isEmpty ? nil : $0 }
+
+        let heading: String
+        if isQueryEmpty {
+            heading = Copy.Models.suggestedHeading
+        } else if isSearching && !offers.isEmpty {
+            heading = Copy.Models.searching
+        } else {
+            heading = Copy.Models.searchResultsHeading
+        }
+
+        if !offers.isEmpty {
+            return GetModelPageState(
+                isQueryEmpty: isQueryEmpty,
+                heading: heading,
+                statusLine: nil,
+                bannerLine: cleanLine
+            )
+        }
+
+        let statusLine: String?
+        if isQueryEmpty && isLoadingSuggested && (!hasLoadedSuggested || cleanLine == nil) {
+            statusLine = Copy.Models.looking
+        } else if isSearching {
+            statusLine = Copy.Models.searching
+        } else if let cleanLine {
+            statusLine = cleanLine
+        } else if !isQueryEmpty {
+            statusLine = Copy.Models.noMatch
+        } else {
+            statusLine = nil
+        }
+
+        return GetModelPageState(
+            isQueryEmpty: isQueryEmpty,
+            heading: heading,
+            statusLine: statusLine,
+            bannerLine: nil
+        )
+    }
+}
+
+/// One key-value fact in an offer's expanded details.
+struct OfferFact: Equatable, Identifiable, Sendable {
+    enum Kind: String, Equatable, Hashable, Sendable {
+        case publisher
+        case format
+        case memory
+        case longestConversation
+    }
+
+    let kind: Kind
+    let title: String
+    let value: String
+    var isMono = false
+
+    var id: Kind { kind }
+}
+
+/// One selectable variant row in an offer's expanded details.
+struct OfferVariantChoice: Equatable, Identifiable, Sendable {
+    let id: String
+    let title: String
+    let note: String?
+    let sizeText: String
+    let fit: ModelFit
+    let isSelected: Bool
+}
+
+/// Everything shown in place below an expanded offer row.
+struct OfferDetails: Equatable, Sendable {
+    let facts: [OfferFact]
+    let licenceLine: String?
+    let helperLine: String?
+    let variants: [OfferVariantChoice]
+    let pageURL: URL?
+}
+
+/// Primary button on an offer row when it is not yet downloading or on this Mac.
+enum OfferAction: Equatable, Sendable {
+    case get(repo: String, variant: String?)
+    case openPage(URL)
+
+    var title: String {
+        switch self {
+        case .get: return Copy.Models.get
+        case .openPage: return Copy.Models.openPage
+        }
+    }
+}
+
+/// Resolved presentation of one offer row on Get a model, either a remote offer or the live
+/// download/model row once fetched or already present on this Mac.
+enum GetModelRow: Equatable, Sendable {
+    struct OfferPresentation: Equatable, Sendable {
+        let displayName: String
+        let subtitle: String
+        let sizeText: String
+        let action: OfferAction?
+        let isFilled: Bool
+        let isDisabled: Bool
+        let activeRepo: String
+        let activeVariant: String?
+        let details: OfferDetails
+    }
+
+    struct ModelPresentation: Equatable, Sendable {
+        let model: ModelInfo
+        let download: ModelDownload?
+        let subtitleOverride: String?
+        let offers: [ModelsWork.Offer]
+        let canOpenPage: Bool
+    }
+
+    case offer(OfferPresentation)
+    case model(ModelPresentation)
+
+    static func make(
+        offer: ModelOffer,
+        selectedVariantID: String? = nil,
+        isFirstSuggestion: Bool = false,
+        rows: [ModelInfo] = [],
+        downloads: [ModelDownload] = [],
+        cancelledDownloadIDs: Set<String> = [],
+        pendingArrivals: Set<String> = [],
+        hasLoadedModels: Bool = false,
+        startingOffers: Set<String> = []
+    ) -> GetModelRow {
+        let defaultVariant = Self.defaultVariant(for: offer)
+        let activeVariant = Self.resolvedVariant(
+            for: offer,
+            defaultVariant: defaultVariant,
+            selectedVariantID: selectedVariantID,
+            rows: rows,
+            downloads: downloads,
+            cancelledDownloadIDs: cancelledDownloadIDs,
+            pendingArrivals: pendingArrivals,
+            hasLoadedModels: hasLoadedModels
+        )
+        let isDefault = activeVariant.repo == defaultVariant.repo
+            && activeVariant.variant == defaultVariant.variant
+
+        // 1. Live active download for the chosen variant (or offer download_id on default variant).
+        if let activeDownload = Self.matchingActiveDownload(
+            for: offer,
+            variant: activeVariant,
+            isDefault: isDefault,
+            downloads: downloads,
+            cancelledDownloadIDs: cancelledDownloadIDs
+        ) {
+            let liveRow = rows.first {
+                $0.downloadID == activeDownload.id || $0.id == "download:\(activeDownload.id)"
+            }
+            let row = liveRow ?? Self.syntheticDownloadRow(for: offer, download: activeDownload, variant: activeVariant)
+            return .model(ModelPresentation(
+                model: row,
+                download: activeDownload,
+                subtitleOverride: nil,
+                offers: Self.downloadOffers(for: activeDownload, rowID: row.id),
+                canOpenPage: liveRow != nil
+            ))
+        }
+
+        // Check a downloading placeholder already in `rows` before `/api/models/downloads` arrives.
+        if let placeholder = Self.matchingDownloadingRow(
+            for: offer,
+            variant: activeVariant,
+            isDefault: isDefault,
+            rows: rows,
+            downloads: downloads,
+            cancelledDownloadIDs: cancelledDownloadIDs
+        ), let dlID = Self.downloadID(for: placeholder) {
+            let primary: ModelsWork.Offer = Self.lineSuggestsResume(placeholder.line)
+                ? .resumeDownload(id: dlID, rowID: placeholder.id)
+                : .pauseDownload(id: dlID, rowID: placeholder.id)
+            return .model(ModelPresentation(
+                model: placeholder,
+                download: nil,
+                subtitleOverride: nil,
+                offers: [primary, .cancelDownload(id: dlID, rowID: placeholder.id)],
+                canOpenPage: true
+            ))
+        }
+
+        // 2. Finished download or model already present on this Mac.
+        let doneDownload = Self.matchingDoneDownload(
+            for: offer,
+            variant: activeVariant,
+            downloads: downloads
+        )
+        let candidateModelID: String? = {
+            if let arrived = doneDownload?.modelID, !arrived.isEmpty { return arrived }
+            if isDefault, offer.have == .yes, let existing = offer.modelID, !existing.isEmpty {
+                return existing
+            }
+            return nil
+        }()
+
+        if let modelID = candidateModelID, let existingRow = rows.first(where: { $0.id == modelID }) {
+            let subtitleOverride: String?
+            if existingRow.state == .ready {
+                subtitleOverride = existingRow.fit == .tight ? Copy.Models.readyTight : Copy.Models.ready
+            } else {
+                subtitleOverride = nil
+            }
+            let offers = Self.offers(for: existingRow, downloads: downloads)
+            return .model(ModelPresentation(
+                model: existingRow,
+                download: existingRow.downloadID.flatMap { id in downloads.first { $0.id == id } },
+                subtitleOverride: subtitleOverride,
+                offers: offers,
+                canOpenPage: true
+            ))
+        }
+
+        // Brief arrival window right after a download finishes, before the model list refresh lands.
+        if let doneDownload, pendingArrivals.contains(doneDownload.id) || !hasLoadedModels {
+            let sizeBytes = doneDownload.totalBytes > 0 ? doneDownload.totalBytes : activeVariant.sizeBytes
+            if let arrivedID = doneDownload.modelID, !arrivedID.isEmpty {
+                let synthetic = ModelInfo(
+                    id: arrivedID,
+                    displayName: offer.displayName,
+                    sizeBytes: sizeBytes,
+                    state: .ready,
+                    line: Copy.Models.ready
+                )
+                return .model(ModelPresentation(
+                    model: synthetic,
+                    download: nil,
+                    subtitleOverride: Copy.Models.ready,
+                    offers: [.load(modelID: arrivedID)],
+                    canOpenPage: false
+                ))
+            }
+            let synthetic = ModelInfo(
+                id: "download:\(doneDownload.id)",
+                displayName: offer.displayName,
+                sizeBytes: sizeBytes,
+                state: .ready,
+                line: doneDownload.line.isEmpty ? Copy.Models.ready : doneDownload.line
+            )
+            return .model(ModelPresentation(
+                model: synthetic,
+                download: nil,
+                subtitleOverride: doneDownload.line.isEmpty ? Copy.Models.ready : doneDownload.line,
+                offers: [],
+                canOpenPage: false
+            ))
+        }
+
+        // Before `rows` has loaded once, honor `offer.have == .yes` from the helper.
+        if !hasLoadedModels, isDefault, offer.have == .yes,
+           let existingID = offer.modelID, !existingID.isEmpty {
+            let synthetic = ModelInfo(
+                id: existingID,
+                displayName: offer.displayName,
+                sizeBytes: activeVariant.sizeBytes,
+                state: .ready,
+                line: Copy.Models.ready
+            )
+            return .model(ModelPresentation(
+                model: synthetic,
+                download: nil,
+                subtitleOverride: Copy.Models.ready,
+                offers: [.load(modelID: existingID)],
+                canOpenPage: false
+            ))
+        }
+
+        // 3. Remote offer not yet downloaded.
+        let effectiveRoomLine = Self.effectiveRoomLine(for: offer, variant: activeVariant, isDefault: isDefault)
+        let pageURL = Self.pageURL(for: offer, variant: activeVariant)
+        let targetVariant = activeVariant.variant.isEmpty ? nil : activeVariant.variant
+        let isStarting = startingOffers.contains(ModelsWork.offerKey(repo: activeVariant.repo, variant: targetVariant))
+
+        let action: OfferAction?
+        let isFilled: Bool
+        if effectiveRoomLine != nil {
+            action = nil
+            isFilled = false
+        } else if offer.gated {
+            action = pageURL.map { .openPage($0) }
+            isFilled = false
+        } else {
+            action = .get(repo: activeVariant.repo, variant: targetVariant)
+            isFilled = isFirstSuggestion && activeVariant.fit != .no
+        }
+
+        let subtitle = Self.offerSubtitle(
+            offer: offer,
+            variant: activeVariant,
+            roomLine: effectiveRoomLine
+        )
+        let details = Self.offerDetails(
+            offer: offer,
+            variant: activeVariant,
+            isDefault: isDefault,
+            pageURL: pageURL
+        )
+
+        return .offer(OfferPresentation(
+            displayName: offer.displayName,
+            subtitle: subtitle,
+            sizeText: ModelRowWords.sizeText(bytes: activeVariant.sizeBytes),
+            action: action,
+            isFilled: isFilled,
+            isDisabled: isStarting,
+            activeRepo: activeVariant.repo,
+            activeVariant: targetVariant,
+            details: details
+        ))
+    }
+
+    // MARK: - Variant selection and formatting helpers
+
+    static func defaultVariant(for offer: ModelOffer) -> ModelOffer.Variant {
+        if let exact = offer.variants.first(where: { $0.repo == offer.repo && $0.variant == offer.variant }) {
+            return exact
+        }
+        if !offer.variant.isEmpty, let byName = offer.variants.first(where: { $0.variant == offer.variant }) {
+            return byName
+        }
+        if let byRepo = offer.variants.first(where: { $0.repo == offer.repo }) {
+            return byRepo
+        }
+        return ModelOffer.Variant(
+            repo: offer.repo,
+            variant: offer.variant,
+            quantFormat: offer.quantFormat,
+            sizeBytes: offer.sizeBytes,
+            fit: offer.fit
+        )
+    }
+
+    static func formatText(engine: String?, quantFormat: String) -> String {
+        let engineLabel: String
+        switch engine?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "mlx": engineLabel = "MLX"
+        case "llama": engineLabel = "GGUF"
+        default: engineLabel = ""
+        }
+        let quant = quantFormat.trimmingCharacters(in: .whitespacesAndNewlines)
+        return [engineLabel, quant].filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+
+    static func fitText(_ fit: ModelFit) -> String {
+        switch fit {
+        case .yes: return Copy.Models.fitYes
+        case .tight: return Copy.Models.fitTight
+        case .no: return Copy.Models.fitTooLarge
+        }
+    }
+
+    static func publisher(for offer: ModelOffer, variant: ModelOffer.Variant) -> String {
+        let fromRepo = variant.repo.split(separator: "/").first.map(String.init) ?? ""
+        if !fromRepo.isEmpty { return fromRepo }
+        return offer.publisher.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func pageURL(for offer: ModelOffer, variant: ModelOffer.Variant) -> URL? {
+        if variant.repo != offer.repo {
+            return validatedWebURL("https://huggingface.co/\(variant.repo)")
+        }
+        if let page = offer.page, let url = validatedWebURL(page) {
+            return url
+        }
+        return validatedWebURL("https://huggingface.co/\(offer.repo)")
+    }
+
+    private static func validatedWebURL(_ raw: String) -> URL? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "https" || scheme == "http",
+              let host = url.host, !host.isEmpty else { return nil }
+        return url
+    }
+
+    private static func resolvedVariant(
+        for offer: ModelOffer,
+        defaultVariant: ModelOffer.Variant,
+        selectedVariantID: String?,
+        rows: [ModelInfo],
+        downloads: [ModelDownload],
+        cancelledDownloadIDs: Set<String>,
+        pendingArrivals: Set<String>,
+        hasLoadedModels: Bool
+    ) -> ModelOffer.Variant {
+        if let selectedVariantID,
+           let chosen = offer.variants.first(where: { $0.id == selectedVariantID }) {
+            return chosen
+        }
+        // When returning to Get a model without an explicit variant choice, pick up any variant of
+        // this offer that is actively downloading so progress stays visible on the row.
+        if matchingActiveDownload(
+            for: offer,
+            variant: defaultVariant,
+            isDefault: true,
+            downloads: downloads,
+            cancelledDownloadIDs: cancelledDownloadIDs
+        ) != nil {
+            return defaultVariant
+        }
+        if let downloadingVariant = offer.variants.first(where: { candidate in
+            matchingActiveDownload(
+                for: offer,
+                variant: candidate,
+                isDefault: false,
+                downloads: downloads,
+                cancelledDownloadIDs: cancelledDownloadIDs
+            ) != nil
+        }) {
+            return downloadingVariant
+        }
+        // Keep the default variant if it is already installed or arriving; otherwise keep a
+        // completed non-default download visible as Ready instead of reverting to Get.
+        if hasPresentVariant(
+            for: offer,
+            variant: defaultVariant,
+            isDefault: true,
+            rows: rows,
+            downloads: downloads,
+            pendingArrivals: pendingArrivals,
+            hasLoadedModels: hasLoadedModels
+        ) {
+            return defaultVariant
+        }
+        if let completedVariant = offer.variants
+            .compactMap({ candidate -> (variant: ModelOffer.Variant, index: Int)? in
+                guard let done = matchingDoneDownload(for: offer, variant: candidate, downloads: downloads),
+                      isCompletedDownloadPresent(
+                          done,
+                          rows: rows,
+                          pendingArrivals: pendingArrivals,
+                          hasLoadedModels: hasLoadedModels
+                      ),
+                      let index = downloads.lastIndex(where: { $0.id == done.id }) else {
+                    return nil
+                }
+                return (candidate, index)
+            })
+            .max(by: { $0.index < $1.index })?
+            .variant {
+            return completedVariant
+        }
+        return defaultVariant
+    }
+
+    private static func hasPresentVariant(
+        for offer: ModelOffer,
+        variant: ModelOffer.Variant,
+        isDefault: Bool,
+        rows: [ModelInfo],
+        downloads: [ModelDownload],
+        pendingArrivals: Set<String>,
+        hasLoadedModels: Bool
+    ) -> Bool {
+        if isDefault, offer.have == .yes, let existingID = offer.modelID, !existingID.isEmpty {
+            if !hasLoadedModels || rows.contains(where: { $0.id == existingID }) {
+                return true
+            }
+        }
+        if let done = matchingDoneDownload(for: offer, variant: variant, downloads: downloads),
+           isCompletedDownloadPresent(done, rows: rows, pendingArrivals: pendingArrivals, hasLoadedModels: hasLoadedModels) {
+            return true
+        }
+        return false
+    }
+
+    private static func isCompletedDownloadPresent(
+        _ download: ModelDownload,
+        rows: [ModelInfo],
+        pendingArrivals: Set<String>,
+        hasLoadedModels: Bool
+    ) -> Bool {
+        if let arrived = download.modelID, !arrived.isEmpty, rows.contains(where: { $0.id == arrived }) {
+            return true
+        }
+        return pendingArrivals.contains(download.id) || !hasLoadedModels
+    }
+
+    private static func effectiveRoomLine(
+        for offer: ModelOffer,
+        variant: ModelOffer.Variant,
+        isDefault: Bool
+    ) -> String? {
+        guard let raw = offer.roomLine?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else { return nil }
+        // Only suppress the helper's room warning when the user explicitly picks a smaller variant.
+        return isDefault || variant.sizeBytes >= offer.sizeBytes ? raw : nil
+    }
+
+    private static func offerSubtitle(
+        offer: ModelOffer,
+        variant: ModelOffer.Variant,
+        roomLine: String?
+    ) -> String {
+        if let roomLine { return roomLine }
+        if offer.gated {
+            let gated = offer.gatedLine?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return (gated?.isEmpty == false ? gated! : Copy.Models.gatedLine)
+        }
+        if variant.fit == .no {
+            return Copy.Models.fitTooLarge
+        }
+        if let note = offer.note?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty {
+            return variant.fit == .tight ? Copy.Models.fitTight : note
+        }
+        let fitWord: String? = variant.fit == .tight ? Copy.Models.fitTight : nil
+        let pub = publisher(for: offer, variant: variant)
+        return [fitWord, pub.isEmpty ? nil : pub].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    private static func offerDetails(
+        offer: ModelOffer,
+        variant: ModelOffer.Variant,
+        isDefault: Bool,
+        pageURL: URL?
+    ) -> OfferDetails {
+        var facts: [OfferFact] = []
+
+        let pub = publisher(for: offer, variant: variant)
+        if !pub.isEmpty {
+            facts.append(OfferFact(kind: .publisher, title: Copy.Models.publisher, value: pub))
+        }
+
+        let format = formatText(engine: offer.engine, quantFormat: variant.quantFormat)
+        if !format.isEmpty {
+            facts.append(OfferFact(kind: .format, title: Copy.Models.format, value: format))
+        }
+
+        facts.append(OfferFact(kind: .memory, title: Copy.Models.memory, value: fitText(variant.fit)))
+
+        if isDefault, let contextAuto = offer.contextAuto, contextAuto > 0 {
+            facts.append(OfferFact(
+                kind: .longestConversation,
+                title: Copy.Models.longestConversation,
+                value: ContextScale.label(contextAuto),
+                isMono: true
+            ))
+        }
+
+        let licenceLine: String? = {
+            if let line = offer.licenceLine?.trimmingCharacters(in: .whitespacesAndNewlines), !line.isEmpty {
+                return line
+            }
+            if let raw = offer.licence?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+                return Copy.Models.license(raw)
+            }
+            return nil
+        }()
+
+        let helperLine: String? = {
+            // The helper computes helper-model eligibility only for the default variant.
+            guard isDefault else { return nil }
+            if let line = offer.helperLine?.trimmingCharacters(in: .whitespacesAndNewlines), !line.isEmpty {
+                return line
+            }
+            if let bytes = offer.helperBytes, bytes > 0 {
+                let size = ModelRowWords.sizeText(bytes: bytes)
+                if !size.isEmpty { return Copy.Models.helperAlong(size) }
+            }
+            return nil
+        }()
+
+        let variantChoices = Self.variantChoices(for: offer, selected: variant)
+        return OfferDetails(
+            facts: facts,
+            licenceLine: licenceLine,
+            helperLine: helperLine,
+            variants: variantChoices,
+            pageURL: pageURL
+        )
+    }
+
+    private static func variantChoices(
+        for offer: ModelOffer,
+        selected: ModelOffer.Variant
+    ) -> [OfferVariantChoice] {
+        guard offer.variants.count > 1 else { return [] }
+        var quantCounts: [String: Int] = [:]
+        var variantCounts: [String: Int] = [:]
+        for item in offer.variants {
+            let quant = item.quantFormat.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if !quant.isEmpty { quantCounts[quant, default: 0] += 1 }
+            let name = item.variant.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if !name.isEmpty { variantCounts[name, default: 0] += 1 }
+        }
+        return offer.variants.map { item in
+            let quant = item.quantFormat.trimmingCharacters(in: .whitespacesAndNewlines)
+            let name = item.variant.trimmingCharacters(in: .whitespacesAndNewlines)
+            let repoName = item.repo.split(separator: "/").last.map(String.init) ?? item.repo
+            let title: String
+            if !quant.isEmpty, quantCounts[quant.lowercased()] == 1 {
+                title = quant
+            } else if !name.isEmpty, variantCounts[name.lowercased()] == 1 {
+                title = name
+            } else if !quant.isEmpty {
+                title = "\(repoName), \(quant)"
+            } else {
+                title = repoName
+            }
+            let note: String?
+            switch item.fit {
+            case .yes: note = nil
+            case .tight: note = Copy.Models.fitTight
+            case .no: note = Copy.Models.fitTooLarge
+            }
+            return OfferVariantChoice(
+                id: item.id,
+                title: title,
+                note: note,
+                sizeText: ModelRowWords.sizeText(bytes: item.sizeBytes),
+                fit: item.fit,
+                isSelected: item.id == selected.id
+            )
+        }
+    }
+
+    private static func matchesDownload(_ dl: ModelDownload, variant: ModelOffer.Variant) -> Bool {
+        guard dl.helperOf == nil, dl.repo == variant.repo else { return false }
+        if variant.variant.isEmpty || dl.variant.isEmpty { return true }
+        return dl.variant == variant.variant
+    }
+
+    private static func matchingActiveDownload(
+        for offer: ModelOffer,
+        variant: ModelOffer.Variant,
+        isDefault: Bool,
+        downloads: [ModelDownload],
+        cancelledDownloadIDs: Set<String>
+    ) -> ModelDownload? {
+        if let matched = downloads.first(where: { dl in
+            !dl.state.isFinished && !cancelledDownloadIDs.contains(dl.id) && matchesDownload(dl, variant: variant)
+        }) {
+            return matched
+        }
+        if isDefault, let id = offer.downloadID, !id.isEmpty, !cancelledDownloadIDs.contains(id) {
+            return downloads.first { $0.id == id && !$0.state.isFinished && $0.helperOf == nil }
+        }
+        return nil
+    }
+
+    private static func matchingDoneDownload(
+        for offer: ModelOffer,
+        variant: ModelOffer.Variant,
+        downloads: [ModelDownload]
+    ) -> ModelDownload? {
+        downloads.last { dl in
+            dl.state == .done && matchesDownload(dl, variant: variant)
+        }
+    }
+
+    private static func matchingDownloadingRow(
+        for offer: ModelOffer,
+        variant: ModelOffer.Variant,
+        isDefault: Bool,
+        rows: [ModelInfo],
+        downloads: [ModelDownload],
+        cancelledDownloadIDs: Set<String>
+    ) -> ModelInfo? {
+        let knownDownloadIDs = Set(downloads.map(\.id))
+        if isDefault, let id = offer.downloadID, !id.isEmpty,
+           !cancelledDownloadIDs.contains(id), !knownDownloadIDs.contains(id) {
+            if let match = rows.first(where: {
+                $0.state == .downloading && (downloadID(for: $0) == id)
+            }) {
+                return match
+            }
+        }
+        return rows.first { row in
+            guard row.state == .downloading, row.repo == variant.repo else { return false }
+            if let id = downloadID(for: row),
+               cancelledDownloadIDs.contains(id) || knownDownloadIDs.contains(id) {
+                return false
+            }
+            return offer.variants.count <= 1 || isDefault
+        }
+    }
+
+    private static func syntheticDownloadRow(
+        for offer: ModelOffer,
+        download: ModelDownload,
+        variant: ModelOffer.Variant
+    ) -> ModelInfo {
+        ModelInfo(
+            id: "download:\(download.id)",
+            displayName: download.displayName.isEmpty ? offer.displayName : download.displayName,
+            sizeBytes: download.totalBytes > 0 ? download.totalBytes : variant.sizeBytes,
+            state: .downloading,
+            line: download.line,
+            progress: download.progress,
+            folder: download.folder,
+            publisher: publisher(for: offer, variant: variant),
+            repo: download.repo,
+            downloadID: download.id
+        )
+    }
+
+    private static func downloadOffers(for dl: ModelDownload, rowID: String) -> [ModelsWork.Offer] {
+        guard !dl.state.isFinished else { return [] }
+        let primary: ModelsWork.Offer = dl.state.canResume
+            ? .resumeDownload(id: dl.id, rowID: rowID)
+            : .pauseDownload(id: dl.id, rowID: rowID)
+        return [primary, .cancelDownload(id: dl.id, rowID: rowID)]
+    }
+
+    private static func offers(for model: ModelInfo, downloads: [ModelDownload]) -> [ModelsWork.Offer] {
+        switch model.state {
+        case .loaded:
+            return [.unload(modelID: model.id)]
+        case .loading:
+            return [.cancelLoad(modelID: model.id)]
+        case .ready:
+            return [.load(modelID: model.id)]
+        case .downloading:
+            guard let id = downloadID(for: model) else { return [] }
+            if let dl = downloads.first(where: { $0.id == id }) {
+                return downloadOffers(for: dl, rowID: model.id)
+            }
+            let primary: ModelsWork.Offer = lineSuggestsResume(model.line)
+                ? .resumeDownload(id: id, rowID: model.id)
+                : .pauseDownload(id: id, rowID: model.id)
+            return [primary, .cancelDownload(id: id, rowID: model.id)]
+        case .incomplete:
+            guard let repo = model.repo, !repo.isEmpty else { return [] }
+            return [.downloadRest(modelID: model.id, repo: repo)]
+        case .noAccess:
+            return [.openAccessSetting(modelID: model.id)]
+        case .tooLarge, .driveMissing, .unsupported:
+            return []
+        }
+    }
+
+    private static func downloadID(for model: ModelInfo) -> String? {
+        if let id = model.downloadID, !id.isEmpty { return id }
+        if model.id.hasPrefix("download:") {
+            let suffix = String(model.id.dropFirst("download:".count))
+            return suffix.isEmpty ? nil : suffix
+        }
+        return nil
+    }
+
+    private static func lineSuggestsResume(_ line: String?) -> Bool {
+        guard let line else { return false }
+        return line.localizedCaseInsensitiveContains("paused")
+            || line.localizedCaseInsensitiveContains("failed")
+    }
+}
+
 // MARK: - Shared views (Mac and iPhone)
 
 /// A thin accent line along the bottom edge of a row while loading or downloading.
@@ -605,13 +1410,14 @@ struct ModelNowText: View {
     }
 }
 
-/// One model row for both Mac and iPhone: name, `line` + `notes`, main offer before the size,
+/// One model row for both Mac and iPhone: name, `line` + `notes`, size, offers at the right,
 /// and a thin accent progress line at the bottom edge while loading or downloading.
 struct ModelListRow: View {
     let model: ModelInfo
     var download: ModelDownload?
-    var offer: ModelsWork.Offer?
-    var isOfferDisabled = false
+    var offers: [ModelsWork.Offer] = []
+    var disabledOffers: Set<ModelsWork.Offer> = []
+    var subtitleOverride: String?
     var problem: String?
     var hasRule = true
     let onOpen: () -> Void
@@ -621,42 +1427,50 @@ struct ModelListRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     #if os(macOS)
-    private static let minRowHeight: CGFloat = 54
-    @ScaledMetric(relativeTo: .footnote) private var sizeWidth: CGFloat = 58
+    static let minRowHeight: CGFloat = 54
+    static let sizeColumnWidth: CGFloat = 58
+    static let actionColumnWidth: CGFloat = 128
     #else
-    private static let minRowHeight: CGFloat = 62
-    @ScaledMetric(relativeTo: .footnote) private var sizeWidth: CGFloat = 66
+    static let minRowHeight: CGFloat = 62
+    static let sizeColumnWidth: CGFloat = 66
+    static let actionColumnWidth: CGFloat = 132
     #endif
+    @ScaledMetric(relativeTo: .footnote) private var sizeWidth: CGFloat = ModelListRow.sizeColumnWidth
+    @ScaledMetric(relativeTo: .footnote) private var actionWidth: CGFloat = ModelListRow.actionColumnWidth
 
     var body: some View {
-        let subtitle = ModelRowWords.subtitle(for: model, download: download)
+        let subtitle = subtitleOverride ?? ModelRowWords.subtitle(for: model, download: download)
         let progress = ModelRowWords.progress(for: model, download: download)
 
         VStack(alignment: .leading, spacing: 0) {
             if typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 6) {
-                    openButton(subtitle: subtitle)
-                    HStack(alignment: .firstTextBaseline, spacing: 14) {
-                        if let offer { offerButton(offer) }
-                        if !model.sizeText.isEmpty {
-                            Text(model.sizeText)
-                                .type(Sized.mono)
-                                .foregroundStyle(HG.dim)
-                                .accessibilityHidden(true)
+                    openButton(subtitle: subtitle, includesSize: false)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .firstTextBaseline, spacing: 14) {
+                            accessibilityFooterItems
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            accessibilityFooterItems
                         }
                     }
                     .padding(.bottom, 8)
                 }
             } else {
                 HStack(spacing: 14) {
-                    openButton(subtitle: subtitle)
-                    if let offer { offerButton(offer) }
-                    Text(model.sizeText)
-                        .type(Sized.mono)
-                        .foregroundStyle(HG.dim)
-                        .frame(width: sizeWidth, alignment: .trailing)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .accessibilityHidden(true)
+                    openButton(subtitle: subtitle, includesSize: true)
+                    Group {
+                        if offers.isEmpty {
+                            Color.clear.frame(width: 0, height: 1).accessibilityHidden(true)
+                        } else {
+                            HStack(spacing: 14) {
+                                ForEach(offers, id: \.self) { offer in
+                                    offerButton(offer)
+                                }
+                            }
+                        }
+                    }
+                    .frame(minWidth: actionWidth, alignment: .trailing)
                 }
             }
             if let problem, !problem.isEmpty {
@@ -681,23 +1495,48 @@ struct ModelListRow: View {
         .accessibilityElement(children: .contain)
     }
 
-    private func openButton(subtitle: String) -> some View {
+    @ViewBuilder
+    private var accessibilityFooterItems: some View {
+        if !model.sizeText.isEmpty {
+            Text(model.sizeText)
+                .type(Sized.mono)
+                .foregroundStyle(HG.dim)
+                .accessibilityHidden(true)
+        }
+        ForEach(offers, id: \.self) { offer in
+            offerButton(offer)
+        }
+    }
+
+    private func openButton(subtitle: String, includesSize: Bool) -> some View {
         Button(action: onOpen) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(model.displayName)
-                    .type(model.state == .loaded ? Sized.strong : Sized.row)
-                    .foregroundStyle(HG.ink)
-                if !subtitle.isEmpty {
-                    Text(subtitle)
-                        .type(Sized.note)
-                        .foregroundStyle(HG.muted)
+            HStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(model.displayName)
+                        .type(model.state == .loaded ? Sized.strong : Sized.row)
+                        .foregroundStyle(HG.ink)
+                    if !subtitle.isEmpty {
+                        Text(subtitle)
+                            .type(Sized.note)
+                            .foregroundStyle(HG.muted)
+                    }
+                }
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 8)
+                .frame(minHeight: Self.minRowHeight)
+
+                if includesSize {
+                    Text(model.sizeText)
+                        .type(Sized.mono)
+                        .foregroundStyle(HG.dim)
+                        .frame(width: sizeWidth, alignment: .trailing)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .accessibilityHidden(true)
                 }
             }
-            .multilineTextAlignment(.leading)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 8)
-            .frame(minHeight: Self.minRowHeight)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.row)
         .accessibilityElement(children: .combine)
@@ -708,7 +1547,7 @@ struct ModelListRow: View {
         let title = ModelRowWords.offerTitle(offer)
         return Button(title) { onOffer(offer) }
             .plainButton(HG.accentText)
-            .disabled(isOfferDisabled)
+            .disabled(disabledOffers.contains(offer))
             .fixedSize()
             .accessibilityLabel("\(title) \(model.displayName)")
     }

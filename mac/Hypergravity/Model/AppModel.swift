@@ -870,6 +870,22 @@ final class AppModel {
         }
     }
 
+    func openGetModel() {
+        modelsWork?.openOffers()
+    }
+
+    func retryModelOffersIfNeeded() {
+        modelsWork?.retryOffersIfNeeded()
+    }
+
+    @discardableResult
+    func downloadModel(repo: String, variant: String?) async -> ModelDownload? {
+        guard let work = modelsWork else { return nil }
+        let started = await work.download(repo: repo, variant: variant)
+        syncModelsFromWork()
+        return started
+    }
+
     func syncModelsFromWork() {
         guard let work = modelsWork, work.hasLoaded else { return }
         let rows = work.rows
