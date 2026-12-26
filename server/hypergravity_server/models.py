@@ -510,6 +510,7 @@ class SolvedPlace(BaseModel):
 
 
 class WorkMain(BaseModel):
+    solutions: list[str] = Field(default_factory=list)
     solved: list[SolvedPlace] = Field(default_factory=list)
     taken_back: list[SolvedPlace] = Field(default_factory=list)
     state: Literal["open", "in_main", "lost", "unclear", "looking"]

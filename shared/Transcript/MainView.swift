@@ -23,6 +23,9 @@ struct MainView: View {
         WorkPage {
             VStack(alignment: .leading, spacing: 0) {
                 WorkHead(title: words.title, note: words.notes.joined(separator: " "), since: words.since)
+                ForEach(work.main?.solutions ?? [], id: \.self) { note in
+                    Text(note).type(.small).textSelection(.enabled).padding(.horizontal, Sized.side)
+                }
                 if !words.steps.isEmpty { steps(words) }
                 if !words.facts.isEmpty { facts(words.facts) }
                 if work.main?.state == .lost { lost }

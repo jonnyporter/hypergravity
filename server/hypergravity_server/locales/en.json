@@ -1771,6 +1771,8 @@
   "in_main_and_changed.4": "{value} of {lines} lines in {branch}, {changed} changed later",
   "in_places": "{number} places",
   "in_two_places": "{one} and {two}",
+  "joined_clash": "Solved a clash in {path}, lines {lines}. See git show {sha}.",
+  "joined_clash.undone": "Check failed. Undid the clash fix in {path}, lines {lines}. See git show {sha}.",
   "kept_moving": "the target branch kept changing",
   "kept_moving.2": "{branch} kept changing",
   "key_clash": "Already used by {command} ({context}).",

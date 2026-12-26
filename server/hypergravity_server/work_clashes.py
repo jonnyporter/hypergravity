@@ -13,11 +13,12 @@ import os
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
 
-from . import git_merge, git_work, words
+from . import git_merge, git_solve, git_work, words
 from .engine import Engine, EngineProblem
 from .files.hiding import without_secrets
 from .git_run import GitProblem
@@ -119,6 +120,12 @@ class WorkClashes:
                 known.at, known.took = time.monotonic(), time.monotonic() - began
             for clash in answer["clashes"]:
                 has_lines = clash["kind"] == "lines"
+                if has_lines and all(map(git_solve.knows, clash["files"])):
+                    a, b = clash["a"], clash["b"]
+                    files = await git_merge.solves(a, Path(a), Path(b), clash["files"])
+                    if files and files.keys() == set(clash["files"]):
+                        found[frozenset((a, b))] = [], sorted(set(clash["same_files"]) | files.keys())
+                        continue
                 found[frozenset((clash["a"], clash["b"]))] = (
                     clash["files"] if has_lines else [],
                     clash["same_files"] if has_lines else clash["files"],
@@ -174,6 +181,16 @@ class WorkClashes:
             answer = await self._engine.ask("clash", path=root, other=with_what)
         except EngineProblem as exc:
             raise GitProblem(str(exc)) from exc
+
+        if (root and record.is_copy and len(record.repos) < 2 and not answer["whole_files"]
+                and all(git_solve.knows(place["path"]) for place in answer["places"]) and answer["places"]
+                and not await git_merge.is_merging(root)):
+            paths = {place["path"] for place in answer["places"]}
+            side = Path(with_what) if other else record.facts.target_tip if record.facts else None
+            if paths and side and not any(s.path in paths for s in record.taken_back):
+                files = await git_merge.solves(root, Path(root), side, paths)
+                if files.keys() == paths:
+                    return ClashPlaces(places=[], whole_files=[])
 
         def is_theirs(path: str) -> bool:
             return all(one is None or one.is_copy or path in one.touched for one in (record, other))

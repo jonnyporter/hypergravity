@@ -54,6 +54,8 @@ def proof_of(screen: Screen, work: dict[str, Any], *, with_line: bool = True) ->
     else:
         command = None
     after = texts.with_command(step["title"], command) if step and command else ""
+    for note in (work.get("main") or {}).get("solutions", []):
+        after = " ".join(filter(None, (after, plain(note))))
     if not with_line:
         return screen.dim(after)
     line = plain(work["line"])

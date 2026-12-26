@@ -7,6 +7,15 @@ struct MainTests {
         Dictionary(uniqueKeysWithValues: words.steps.map { ($0.step, $0.mark) })
     }
 
+    @Test func mainKeepsTheClashLocations() throws {
+        let note = "test_a.py, 8-11, 12-15"
+        let work = try Made.work("needs_you", "clash", "", [
+            "main": ["state": "open", "solutions": [note]]
+        ])
+        #expect(work.main?.solutions == [note])
+        #expect(Made.work("checked_behind").main?.solutions == [])
+    }
+
     @Test func everyStepSaysHowFarItIs() {
         let words = MainWords(Made.work("landing"))
         #expect(words.title == Copy.Main.landing("main"))

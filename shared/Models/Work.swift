@@ -309,6 +309,7 @@ struct Work: Codable, Equatable, Hashable, Sendable {
         var at: String?
         /// What to ask the project for to see it in full.
         var piece: String?
+        var solutions: [String] = []
     }
 
     /// A pull request that belongs to it.
@@ -552,7 +553,7 @@ extension Work.Clash.Other {
 }
 
 extension Work.Main {
-    enum CodingKeys: CodingKey { case state, branch, ahead, behind, lines, missing, changed, at, piece }
+    enum CodingKeys: CodingKey { case state, branch, ahead, behind, lines, missing, changed, at, piece, solutions }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -565,6 +566,7 @@ extension Work.Main {
         changed = c.kindly(.changed) ?? 0
         at = c.kindly(.at)
         piece = c.kindly(.piece)
+        solutions = c.kindly(all: .solutions)
     }
 }
 

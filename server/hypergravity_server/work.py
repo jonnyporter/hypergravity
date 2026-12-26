@@ -885,6 +885,10 @@ def _facts(record: WorkRecord, now: Now) -> dict[str, Any]:
         ),
         "main": WorkMain(
             solved=record.solved, taken_back=record.taken_back,
+            solutions=[
+                words.joined_clash(s.path, s.first_line, s.ours, s.theirs, s.commit[:10], undone)
+                for places, undone in ((record.solved, False), (record.taken_back, True)) for s in places
+            ],
             state="looking" if now.is_looking or not facts.landed.is_complete else states.get(facts.landed.state, facts.landed.state),
             branch=facts.target, ahead=facts.ahead, behind=facts.behind, lines=facts.landed.lines,
             missing=facts.landed.missing, changed=facts.landed.changed, at=facts.landed.at, piece=_piece(record, facts),

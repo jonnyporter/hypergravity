@@ -4406,4 +4406,13 @@ def disk_full(free: int | None) -> str:
 DISK_PAUSED = _i.Word("DISK_PAUSED", "Stopped because your Mac ran out of space")  # words: draft
 
 
+def joined_clash(path: str, start: int, ours: int, theirs: int, sha: str, undone: bool) -> str:
+    lines = f"{start}-{start + ours - 1}, {start + ours}-{start + ours + theirs - 1}"
+    if undone:
+        return _i.t("joined_clash.undone", "Check failed. Undid the clash fix in {path}, lines {lines}. See git show {sha}.",  # words: draft
+                    path=path, lines=lines, sha=sha)
+    return _i.t("joined_clash", "Solved a clash in {path}, lines {lines}. See git show {sha}.",  # words: draft
+                path=path, lines=lines, sha=sha)
+
+
 __getattr__ = _i.constants(globals())

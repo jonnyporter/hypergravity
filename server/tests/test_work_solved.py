@@ -8,6 +8,8 @@ import pytest
 from office import Office, desk, git, make_repo, needs_engine, office, own_surroundings  # noqa: F401
 
 from hypergravity_server import git_merge
+from hypergravity_server.hyg.follow import proof_of
+from hypergravity_server.hyg.screen import Screen
 from hypergravity_server.models import SessionSummary, SolvedPlace, Work
 from hypergravity_server.work import WorkRecord
 from hypergravity_server.work_checks import WrittenCheck
@@ -64,8 +66,15 @@ async def test_land(office: Office, passed: bool) -> None:
     assert work.main, work
     places = work.main.solved if passed else work.main.taken_back
     assert [(p.path, p.first_line, p.ours, p.theirs) for p in places] == [("test_a.py", 8, 4, 4)], work
+    assert len(work.main.solutions) == 1
+    assert "test_a.py, lines 8-11, 12-15" in work.main.solutions[0]
+    assert "git show " + places[0].commit[:10] in work.main.solutions[0]
+    assert ("Undid" in work.main.solutions[0]) == (not passed)
+    assert work.main.solutions[0] in proof_of(Screen(), work.model_dump())
     if passed:
         assert work.why == "in_main"
+        picture = await office.keeper.projects.picture(str(office.repo), wait=20)
+        assert any(piece.session == session.id and piece.solved == places for piece in picture.pieces)
         assert (office.repo / "test_a.py").read_text() == FILE + added("pears") + added("apples")
     else:
         assert work.why == "clash" and not work.main.solved
@@ -141,3 +150,14 @@ async def test_recover_journal(office: Office) -> None:
     await office.keeper.look(sid)
     assert git(folder, "rev-parse", "HEAD") == before
     assert (await office.work(session)).main.taken_back == recovered.solved
+
+
+@needs_engine
+async def test_independent_copies(office: Office) -> None:
+    commit(office.repo, test_a_py=FILE)
+    one, other = await worker(office, "apples"), await worker(office, "pears")
+    await office.keeper.look(one.id)
+    await office.keeper.look(other.id)
+    work = await office.until(one, lambda work: work.clash and work.clash.others)
+    assert work.clash and [(o.kind, o.files) for o in work.clash.others] == [("same_file", ["test_a.py"])]
+    assert (await office.keeper.clashes.places(one, other.id)).places == []

@@ -28,6 +28,7 @@ from .engine import Engine, EngineGone, EngineProblem
 from .files.hiding import has_secret
 from .files.net import combine_values, get_global_values
 from .git_run import GitProblem, ask, do, run
+from .models import SolvedPlace
 from .git_work import _HOST_CLI, _host_of, _plain_remote, _remote_of, current_branch, project_of, takes_pull_requests
 from .project_config import read_t3_config
 from .outcomes import load_project_values
@@ -117,6 +118,9 @@ class PieceClash(BaseModel):
 
 class Piece(BaseModel):
     """One piece of work on its way into main."""
+
+    solved: list[SolvedPlace] = Field(default_factory=list)
+    taken_back: list[SolvedPlace] = Field(default_factory=list)
 
     id: str
     kind: Literal["branch", "folder", "stash", "saved", "dropped", "direct"]
@@ -773,6 +777,7 @@ class WorkProjects:
                     **known, title=title, note=_note(entry, answer["target"]),
                     lies_around=lies_around, session=session, main_clash=main_clash,
                     auto_trash_at=trash_deadline,
+                    solved=record.solved if record else [], taken_back=record.taken_back if record else [],
                 )
             )
         for piece, entry in zip(pieces, answer["pieces"], strict=True):
