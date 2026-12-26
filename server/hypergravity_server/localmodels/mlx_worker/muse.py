@@ -10,9 +10,10 @@ from __future__ import annotations
 from typing import Any
 
 import mlx.core as mx
+import mlx.nn as nn
 
 from . import pair
-from .window import causal
+from .window import Window, causal
 
 # Threads that share one token.
 _THREADS = 512
@@ -160,6 +161,9 @@ class QuickMuse:
         return add_and_norm(hidden, layer.mlp(x), layer.post_feedforward_layernorm, following)
 
     def _read_with_both(self, hidden: mx.array, cache: list[Any], watch: Any) -> mx.array:
+        for kept in cache:
+            if isinstance(kept, Window):
+                kept.make_room(hidden.shape[1])
         pieces = self.pair.read(hidden, cache, lambda *given: self._attend(*given, last=False), add_and_norm, watch)
         # Of the first piece the last layer only keeps what others may look for.
         self._attend(self.layers[-1], pieces[0][1], cache[-1], last=True)
@@ -189,6 +193,10 @@ def fits(model: Any) -> bool:
     from mlx_vlm.models.rope_utils import EagerRoPE
 
     if type(model).__module__ != "mlx_vlm.models.muse_glimmer.language" or mx.default_device() != mx.gpu:
+        return False
+    # All products have to give numbers of one kind. Where a file mixes them, the library goes on in 32 bits.
+    products = [part for layer in model.layers for part in layer.modules() if isinstance(part, nn.Linear | nn.QuantizedLinear)]
+    if len({getattr(part, "scales", part.weight).dtype for part in (model.embed_tokens, *products)}) != 1:
         return False
     return model.sliding_attention_idx is not None and all(
         not layer.self_attn.use_rope or isinstance(layer.self_attn.rope, EagerRoPE) and layer.self_attn.rope.scale == 1

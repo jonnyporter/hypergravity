@@ -58,6 +58,8 @@ def _library() -> Any:
 class _Held:
     """Something the library has made. It goes when nobody has it any more."""
 
+    at: int | None = None
+
     def __init__(self, made: int | None, why: c.Array[c.c_char] | None = None) -> None:
         self.at = made
         if not made:
