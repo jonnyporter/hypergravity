@@ -178,7 +178,8 @@ def test_the_delta_rule_says_the_same(words: Any, exact: Any, pieces: list[int])
         true = y.astype(mx.float32) + true_layer(true_norm(y.astype(mx.float32))[None], cache=true_kept)[0]
         theirs = y + how(norm(y)[None], cache=their_kept)[0]
         token = mixture.prepare(y, norm)
-        found = mixture.summed(how, our_kept, token, norm.eps)
+        found, total = mixture.summed(how, our_kept.places(x.dtype), our_kept.now(tokens=rows), token, norm.eps)
+        our_kept.wrote(rows, total)
         ours = mixture.leave(found, how.out_proj, y, layer.post_attention_layernorm)
         assert off(ours.now, true) <= off(theirs, true) * 1.1
     # What is kept, in the library's form.
@@ -205,7 +206,10 @@ def test_looking_back_finds_the_same(words: Any, exact: Any, pieces: list[int], 
         mask = "causal" if rows > 1 else None
         true = y.astype(mx.float32) + true_layer(true_norm(y.astype(mx.float32))[None], cache=kept_by[0], mask=mask)[0]
         theirs = y + how(norm(y)[None], cache=kept_by[1], mask=mask)[0]
-        found = mixture.looked_up(how, kept_by[2], mixture.prepare(y, norm), at, norm.eps)
+        kept_by[2].make_room(rows, 2, 32, x.dtype)
+        now = mx.array([at, at, 0, 0, 0, 0, 0, 0], mx.int32)
+        found, written_down = mixture.looked_up(how, kept_by[2].places(x.dtype), now, mixture.prepare(y, norm), norm.eps)
+        kept_by[2].wrote(rows, written_down)
         ours = mixture.leave(found, how.o_proj, y, layer.post_attention_layernorm)
         assert off(ours.now, true) <= off(theirs, true) * 1.1
         at += rows

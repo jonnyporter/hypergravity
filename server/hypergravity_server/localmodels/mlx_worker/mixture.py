@@ -45,6 +45,11 @@ ROOM = 1024
 # its own. After those a group takes four parts.
 PART, SMALL = 128, 32
 
+# What changes with every step stands in one row of numbers, so that the steps themselves stay the same.
+_NOW = r"""
+    const int offset = now[0], position = now[1], place = now[2], behind = now[3], sure = now[4];
+"""
+
 _COMMON = r"""
 #define UNROLL _Pragma("clang loop unroll(full)")
 
@@ -238,7 +243,7 @@ _SUMMED = r"""
     device float* own_pace = (device float*)pace;
 
     threadgroup float by[MOST];
-    for (int n = group; n < tokens; n += GROUPS) {
+    for (int n = group; n < TOKENS; n += GROUPS) {
         const float one = to_size(parts + size_t(n) * PARTS, PARTS, SIZE, eps, lane);
         if (lane == 0) by[n] = one;
     }
@@ -249,7 +254,7 @@ _SUMMED = r"""
     const size_t from = (size_t(head) * VALUE + first) * KEY + lane * MINE;
     UNROLL for (int e = 0; e < EACH_ROW; ++e) UNROLL for (int i = 0; i < MINE; ++i) sum[e][i] = before[from + e * KEY + i];
 
-    for (int token = -behind; token < tokens; ++token) {
+    for (int token = -behind; token < TOKENS; ++token) {
         const size_t row = size_t((place + token) & (RING - 1));
         float key[MINE], query[MINE], size = 0.0f, other = 0.0f;
         UNROLL for (int i = 0; i < MINE; ++i) {
@@ -310,7 +315,7 @@ _SUMMED = r"""
         if (token + 1 == sure) UNROLL for (int e = 0; e < EACH_ROW; ++e) UNROLL for (int i = 0; i < MINE; ++i) after[from + e * KEY + i] = sum[e][i];
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    for (int n = group; n < tokens; n += GROUPS) {
+    for (int n = group; n < TOKENS; n += GROUPS) {
         float answer[VALUE / 32], size = 0.0f;
         UNROLL for (int i = 0; i < VALUE / 32; ++i) {
             answer[i] = found[n * VALUE + lane * (VALUE / 32) + i];
@@ -335,8 +340,8 @@ _HEADS = r"""
     const float by = to_size(parts + size_t(n) * PARTS, PARTS, SIZE, eps, lane);
     const device float* from = kept ? keys + size_t(n * KEPT + head) * HEAD : queries + size_t(n * HEADS + head) * 2 * HEAD;
     const device T* norm = kept ? key_norm : query_norm;
-    const size_t place = size_t(head) * kept_keys_shape[2] + offset + n;
-    device T* to = kept ? (device T*)kept_keys + place * HEAD : out + size_t(n * HEADS + head) * HEAD;
+    const size_t spot = size_t(head) * kept_keys_shape[2] + offset + n;
+    device T* to = kept ? (device T*)kept_keys + spot * HEAD : out + size_t(n * HEADS + head) * HEAD;
     float size = 0.0f;
     for (int i = lane; i < HEAD; i += 32) { const float one = from[i] * by; size = fma(one, one, size); }
     size = by * precise::rsqrt(simd_sum(size) / float(HEAD) + eps);
@@ -350,7 +355,7 @@ _HEADS = r"""
     }
     for (int i = TURNED + lane; i < HEAD; i += 32) to[i] = T(from[i] * size * float(norm[i]));
     if (kept) {
-        for (int i = lane; i < HEAD; i += 32) ((device T*)kept_values)[place * HEAD + i] = T(values[size_t(n * KEPT + head) * HEAD + i] * by);
+        for (int i = lane; i < HEAD; i += 32) ((device T*)kept_values)[spot * HEAD + i] = T(values[size_t(n * KEPT + head) * HEAD + i] * by);
     } else {
         for (int i = lane; i < HEAD; i += 32) doors[size_t(n * HEADS + head) * HEAD + i] = door(from[HEAD + i] * by);
     }
@@ -364,8 +369,8 @@ _LOOKED = r"""
     constexpr int GROUPS = 8, SPAN = PART / GROUPS / 8, TILES = HEAD / 8, WIDTH = TILES < GROUPS ? 1 : TILES / GROUPS;
     const int lane = int(thread_index_in_simdgroup), group = int(simdgroup_index_in_threadgroup);
     const int head = int(threadgroup_position_in_grid.y), block = int(threadgroup_position_in_grid.z);
-    const int few = int(threadgroup_position_in_grid.x) * TOKENS;
-    // The first ones are small, so that a short text keeps all cores busy.
+    const int few = int(threadgroup_position_in_grid.x) * TOKENS, length = offset + ALL;
+    // The first ones are small, so that a short text keeps all cores busy. Those behind the text find nothing.
     const int begin = (block < SMALL ? block : SMALL + (block - SMALL) * 4) * PART, end = min(length, begin + (block < SMALL ? 1 : 4) * PART);
     const device T* own_keys = keys + size_t(head) * keys_shape[2] * HEAD;
     const device T* own_values = values + size_t(head) * keys_shape[2] * HEAD;
@@ -391,13 +396,13 @@ _LOOKED = r"""
                 simdgroup_matrix<T, 8, 8> word, asked;
                 simdgroup_load(word, own_keys + size_t(here) * HEAD + tile * 8, HEAD, ulong2(0, 0), true);
                 UNROLL for (int n = 0; n < TOKENS; ++n) {
-                    simdgroup_load(asked, queries + size_t(min(few + n, tokens - 1) * HEADS + head * 8) * HEAD + tile * 8, HEAD);
+                    simdgroup_load(asked, queries + size_t(min(few + n, ALL - 1) * HEADS + head * 8) * HEAD + tile * 8, HEAD);
                     simdgroup_multiply_accumulate(found[n], asked, word, found[n]);
                 }
             }
             // A token does not see those after it.
             UNROLL for (int n = 0; n < TOKENS; ++n) UNROLL for (int e = 0; e < 2; ++e)
-                score[n][s][e] = here + column + e <= length - tokens + few + n ? found[n].thread_elements()[e] * by : -INFINITY;
+                score[n][s][e] = here + column + e <= offset + few + n ? found[n].thread_elements()[e] * by : -INFINITY;
         }
         UNROLL for (int n = 0; n < TOKENS; ++n) {
             float high = -1e30f, sum = 0.0f;
@@ -575,9 +580,9 @@ class Summary(ArraysCache):
     def __init__(self, layer: Any) -> None:
         self._layer = layer
         self._plain: list[mx.array | None] = [None, None]
-        self._quick: tuple[mx.array, mx.array] | None = None
-        # The sum, the next place in the ring, and how many tokens before it are not in the sum yet.
-        self._sum: mx.array | None = None
+        # The sum, the ring, and how fast each token in it was learnt.
+        self._quick: tuple[mx.array, mx.array, mx.array] | None = None
+        # The next place in the ring, and how many tokens before it are not in the sum yet.
         self._place = self._behind = 0
         self._guessed = False
 
@@ -586,71 +591,65 @@ class Summary(ArraysCache):
     @property
     def cache(self) -> list[mx.array | None]:
         if self._quick is not None:
-            if self._behind:
-                summed(self._layer, self, None)
+            total, ring, pace = self._quick
             # The step that wrote the sum wrote into the ring too, and MLX does not know that.
-            mx.eval(self._sum)
-            ring = self._quick[0]
+            mx.eval(total)
+            if self._behind:
+                _, total = summed(self._layer, (total, ring, pace), self.now(), None)
             rows = mx.array([(self._place - 3 + i) % RING for i in range(3)])
-            self._plain = [ring[rows][None], self._sum[None] if self._sum is not None else None]
+            self._plain = [ring[rows][None], total[None]]
             mx.eval(self._plain)
-            self._quick = self._sum = None
+            self._quick = None
         return self._plain
 
     @cache.setter
     def cache(self, parts: Sequence[mx.array | None]) -> None:
-        self._plain, self._quick, self._sum, self._behind = list(parts), None, None, 0
+        self._plain, self._quick, self._behind = list(parts), None, 0
 
     # --- The quick form ---
 
-    def quick(self, kind: Any) -> tuple[mx.array, mx.array, mx.array]:
-        """The ring, how fast each of its tokens was learnt, and the sum."""
+    def places(self, kind: Any) -> tuple[mx.array, mx.array, mx.array]:
         if self._quick is None:
             how = self._layer
             tokens, total = self._plain
             ring = mx.zeros((RING, how.conv_dim), kind)
             if tokens is not None:
                 ring[:3] = tokens[0].astype(kind)
-            self._quick = ring, mx.zeros((RING, how.num_v_heads, 2))
-            self._sum = mx.zeros((how.num_v_heads, how.head_v_dim, how.head_k_dim)) if total is None else total[0]
+            total = mx.zeros((how.num_v_heads, how.head_v_dim, how.head_k_dim)) if total is None else total[0]
+            self._quick = total, ring, mx.zeros((RING, how.num_v_heads, 2))
+            # Nobody else may still count on what stands in the ring.
+            mx.eval(self._quick)
             self._place, self._behind, self._plain = 3, 0, [None, None]
-        assert self._sum is not None
-        return *self._quick, self._sum
+        return self._quick
 
-    def went_on(self, total: mx.array, tokens: int) -> None:
-        self._sum = total
+    def now(self, offset: int = 0, position: int = 0, tokens: int = 0) -> mx.array:
+        return mx.array([offset, position, self._place % RING, self._behind, 1 if self._guessed else tokens, 0, 0, 0], mx.int32)
+
+    def at(self) -> tuple[int, int, bool]:
+        return self._place % RING, self._behind, self._guessed
+
+    def wrote(self, tokens: int, total: mx.array) -> None:
+        assert self._quick is not None
+        self._quick = total, *self._quick[1:]
         self._place += tokens
-        self._behind = max(0, tokens - 1) if self._guessed else 0
-
-    @property
-    def place(self) -> int:
-        return self._place
-
-    @property
-    def behind(self) -> int:
-        return self._behind
-
-    @property
-    def sure(self) -> int | None:
-        """Of the next tokens only so many can't be taken back."""
-        return 1 if self._guessed else None
+        self._behind = tokens - 1 if self._guessed else 0
 
     def parts(self) -> tuple[Any, ...]:
         """Everything it holds now, as it is. For coming back very soon."""
-        return tuple(self._plain) if self._quick is None else (self._quick, self._sum, self._place, self._behind)
+        return tuple(self._plain) if self._quick is None else (self._quick, self._place, self._behind)
 
     def back_to(self, parts: tuple[Any, ...]) -> None:
         if len(parts) == 2:
             self.cache = parts
         else:
-            self._quick, self._sum, self._place, self._behind = parts
+            self._quick, self._place, self._behind = parts
 
     def held(self) -> list[mx.array]:
-        return [a for a in (self._plain if self._quick is None else (self._sum,)) if a is not None]
+        return [a for a in (self._quick[:1] if self._quick else self._plain) if a is not None]
 
     @property
     def nbytes(self) -> int:
-        return sum(a.nbytes for a in (*self.held(), *(self._quick or ())))
+        return sum(a.nbytes for a in self._quick or self._plain if a is not None)
 
     # --- Guesses ---
 
@@ -669,11 +668,10 @@ class Summary(ArraysCache):
         self._behind = accepted[0] - 1
 
 
-def summed(how: Any, kept: Summary, token: Token | None, eps: float = 1e-6) -> mx.array | None:
-    """What the text so far says to these tokens. Without any it only brings the sum up to date."""
-    kind = how.conv1d.weight.dtype if token is None else token.next.dtype
-    ring, pace, total = kept.quick(kind)
-    tokens = 0 if token is None else token.next.shape[0]
+def summed(how: Any, kept: Sequence[mx.array], now: mx.array, token: Token | None, eps: float = 1e-6) -> tuple[mx.array, mx.array]:
+    """What the text so far says to these tokens, and the new sum. Without a token only the sum is brought up to date."""
+    total, ring, pace = kept
+    kind, tokens = ring.dtype, 0 if token is None else token.next.shape[0]
     nothing = mx.zeros((8,))
     if token is None:
         fresh = gate = forget = learn = parts = nothing
@@ -682,24 +680,18 @@ def summed(how: Any, kept: Summary, token: Token | None, eps: float = 1e-6) -> m
         fresh, gate, forget, learn = (product(token.next, layer) for layer in (how.in_proj_qkv, how.in_proj_z, how.in_proj_a, how.in_proj_b))
     keys, values, key, value, size = how.num_k_heads, how.num_v_heads, how.head_k_dim, how.head_v_dim, how.hidden_size
     each = min(8, value // 4)
-    sure = tokens if kept.sure is None or not tokens else kept.sure
-    out, total = _kernel(
-        "summed", "before ring pace fresh gate forget learn parts conv decay bias norm place behind tokens sure eps", "out after", _SUMMED,
-        head=_SUMMED_HEAD,
+    out, after = _kernel(
+        "summed", "before ring pace fresh gate forget learn parts conv decay bias norm now eps", "out after", _NOW, _SUMMED, head=_SUMMED_HEAD,
     )(
-        inputs=[
-            total, ring, pace, fresh, gate, forget, learn, parts, how.conv1d.weight, how.A_log, how.dt_bias, how.norm.weight,
-            kept.place % RING, kept.behind, tokens, sure, eps,
-        ],
+        inputs=[total, ring, pace, fresh, gate, forget, learn, parts, how.conv1d.weight, how.A_log, how.dt_bias, how.norm.weight, now, eps],
         template=[
             ("T", kind), ("SIZE", size), ("PARTS", size // EACH), ("KEYS", keys), ("KEY", key), ("VALUES", values), ("VALUE", value),
-            ("EACH_ROW", each), ("RING", RING), ("MOST", MOST),
+            ("EACH_ROW", each), ("RING", RING), ("MOST", MOST), ("TOKENS", tokens),
         ],
         grid=(values * (value // each) * 32, 1, 1), threadgroup=(value // each * 32, 1, 1),
         output_shapes=[(max(tokens, 1), values * value), total.shape], output_dtypes=[kind, mx.float32],
     )
-    kept.went_on(total, tokens)
-    return out if tokens else None
+    return out, after
 
 
 class Kept(KVCache):
@@ -765,31 +757,34 @@ class Kept(KVCache):
         mx.eval(both)
         self._both, self._own = list(both), True
 
-    def places(self) -> tuple[mx.array, mx.array, mx.array]:
+    @property
+    def room(self) -> int:
+        return 0 if self._both[0] is None else self._both[0].shape[2]
+
+    def places(self, kind: Any) -> tuple[mx.array, mx.array, mx.array]:
         """Where to write, and what the step before this one gave."""
         keys, values = self._both
         assert self._own and keys is not None and values is not None
-        return keys, values, self._last if self._last is not None else mx.zeros((8,), keys.dtype)
+        return keys, values, self._last if self._last is not None else mx.zeros((8,), kind)
 
     def wrote(self, tokens: int, last: mx.array) -> None:
         self.offset += tokens
         self._last = last
 
 
-def looked_up(how: Any, kept: Kept, token: Token, position: int, eps: float) -> mx.array:
-    """What each token finds in the text before it."""
+def looked_up(how: Any, kept: Sequence[mx.array], now: mx.array, token: Token, eps: float) -> tuple[mx.array, mx.array]:
+    """What each token finds in the text before it, and something that is there when it has been written down."""
     x = token.next
     tokens, wide = x.shape
     heads, shared, size = how.num_attention_heads, how.num_key_value_heads, how.head_dim
-    kept.make_room(tokens, shared, size, x.dtype)
-    kept_keys, kept_values, last = kept.places()
+    kept_keys, kept_values, last = kept
     asked, keys, values = (product(x, layer) for layer in (how.q_proj, how.k_proj, how.v_proj))
     turns = how.rotary_emb.inv_freq
     queries, doors = _kernel(
-        "heads", "queries keys values parts query_norm key_norm turns kept_keys kept_values offset position eps last", "out doors", _HEADS,
+        "heads", "queries keys values parts query_norm key_norm turns kept_keys kept_values now eps last", "out doors", _NOW, _HEADS,
     )(
         inputs=[
-            asked, keys, values, token.parts, how.q_norm.weight, how.k_norm.weight, turns, kept_keys, kept_values, kept.offset, position, eps, last,
+            asked, keys, values, token.parts, how.q_norm.weight, how.k_norm.weight, turns, kept_keys, kept_values, now, eps, last,
         ],
         template=[
             ("T", x.dtype), ("SIZE", wide), ("PARTS", wide // EACH), ("HEADS", heads), ("KEPT", shared), ("HEAD", size),
@@ -798,23 +793,25 @@ def looked_up(how: Any, kept: Kept, token: Token, position: int, eps: float) -> 
         grid=(32, heads + shared, tokens), threadgroup=(32, 1, 1),
         output_shapes=[(tokens, heads, size), (tokens, heads, size)], output_dtypes=[x.dtype, mx.float32],
     )
-    kept.wrote(tokens, queries)
-    parts = -(-kept.offset // PART)
+    parts = kept_keys.shape[2] // PART
     blocks = min(parts, SMALL) + -(-max(0, parts - SMALL) // 4)
     groups = -(-tokens // 4)
     each = -(-tokens // groups)
     rows = groups * each * 8
-    found = _kernel("looked", "queries keys values length tokens scale", "out tops totals", _LOOKED)(
-        inputs=[queries, kept_keys, kept_values, kept.offset, tokens, how.scale],
-        template=[("T", x.dtype), ("HEADS", heads), ("HEAD", size), ("TOKENS", each), ("PART", PART), ("SMALL", SMALL)],
+    found = _kernel("looked", "queries keys values now scale", "out tops totals", _NOW, _LOOKED)(
+        inputs=[queries, kept_keys, kept_values, now, how.scale],
+        template=[
+            ("T", x.dtype), ("HEADS", heads), ("HEAD", size), ("ALL", tokens), ("TOKENS", each), ("PART", PART), ("SMALL", SMALL),
+        ],
         grid=(groups * 256, shared, blocks), threadgroup=(256, 1, 1),
         output_shapes=[(shared, blocks, rows, size), (shared, blocks, rows), (shared, blocks, rows)], output_dtypes=[mx.float32] * 3,
     )
-    return _kernel("together", "found tops totals doors", "out", _TOGETHER)(
+    out = _kernel("together", "found tops totals doors", "out", _TOGETHER)(
         inputs=[*found, doors], template=[("T", x.dtype), ("HEADS", heads), ("HEAD", size)],
         grid=(size, tokens * 8, shared), threadgroup=(size, 1, 1),
         output_shapes=[(tokens, heads * size)], output_dtypes=[x.dtype],
     )[0]
+    return out, queries
 
 
 class QuickMixture:
@@ -822,23 +819,51 @@ class QuickMixture:
 
     def __init__(self, words: Any) -> None:
         self._words, self._layers = words, words.model.layers
+        # For every number of tokens and every size of room there is a plan of all the kernels, which
+        # MLX goes through again without any Python. Making one takes as long as a few steps.
+        self._plan = lru_cache(32)(lambda *_: mx.compile(self._pass))
 
     def __call__(self, tokens: mx.array, caches: list[Any], position: int, *, last_only: bool = False) -> mx.array:
         """`position` is where the first of them stands. That is less than how many there were before it
         when there were pictures among them."""
+        kind = self._words.lm_head.scales.dtype
+        sums = [cache for cache in caches if isinstance(cache, Summary)]
+        looks = [cache for cache in caches if isinstance(cache, Kept)]
+        if len({cache.at() for cache in sums}) > 1:
+            # Somebody has asked only some of them for the library's form, and those begin anew.
+            for cache in sums:
+                cache.cache = cache.cache
+        for layer, cache in zip(self._layers, caches, strict=True):
+            if isinstance(cache, Kept):
+                cache.make_room(tokens.size, layer.self_attn.num_key_value_heads, layer.self_attn.head_dim, kind)
+        kept = [cache.places(kind) for cache in caches]
+        now = sums[0].now(looks[0].offset, position, tokens.size)
+        watch = self._layers[0].watch
+        step = self._plan(tokens.size, last_only, looks[0].room, watch.wanted)
+        out, seen, new = step(tokens, now, kept, int(last_only))
+        for cache, one in zip(caches, new, strict=True):
+            cache.wrote(tokens.size, one)
+        watch.seen |= seen
+        return out
+
+    def _pass(self, tokens: mx.array, now: mx.array, kept: list[Any], last_only: int) -> tuple[mx.array, dict[int, mx.array], list[mx.array]]:
         model, layers = self._words.model, self._layers
-        token = prepare(model.embed_tokens(tokens), layers[0].input_layernorm)
-        for number, (layer, kept) in enumerate(zip(layers, caches, strict=True)):
+        token, seen, new = prepare(model.embed_tokens(tokens), layers[0].input_layernorm), {}, []
+        for number, (layer, own) in enumerate(zip(layers, kept, strict=True)):
             eps = layer.input_layernorm.eps
             if layer.is_linear:
-                found, last = summed(layer.linear_attn, kept, token, eps), layer.linear_attn.out_proj
+                how = layer.linear_attn
+                (found, one), last = summed(how, own, now, token, eps), how.out_proj
             else:
-                found, last = looked_up(layer.self_attn, kept, token, position, eps), layer.self_attn.o_proj
+                how = layer.self_attn
+                (found, one), last = looked_up(how, own, now, token, eps), how.o_proj
+            new.append(one)
             token = leave(found, last, token.now, layer.post_attention_layernorm)
             token = ask(token, layer.mlp, eps, layers[number + 1].input_layernorm if number + 1 < len(layers) else model.norm)
-            layer.watch.passed(number, token.now[None])
+            if number in layer.watch.wanted:
+                seen[number] = token.now[None]
         x = token.now[-1:] if last_only else token.now
-        return product(model.norm(x), self._words.lm_head, x.dtype)
+        return product(model.norm(x), self._words.lm_head, x.dtype), seen, new
 
     def make_cache(self) -> list[Any]:
         return [Summary(layer.linear_attn) if layer.is_linear else Kept() for layer in self._layers]
