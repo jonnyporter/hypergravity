@@ -89,6 +89,14 @@ final class Driver {
             // The test app never comes to the front, so what happens there has to be pretended.
             Self.pretendsInFront = rest == "on"
             NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+        case "mac":
+            switch words.first {
+            case "get": desk.current?.showMac(.getModel)
+            case "tools": desk.current?.showMac(.tools)
+            case "model": desk.current?.showMac(.model(words.count > 1 ? words[1] : desk.app.models.first?.id ?? ""))
+            default: desk.current?.showMac()
+            }
+        case "import": desk.current?.isImporting = rest != "off"
         case "alone": if let id = desk.current?.sessionID { desk.openAlone(id) }
         case "do":
             guard let command = AppCommand(rawValue: rest) else { return "unknown command" }

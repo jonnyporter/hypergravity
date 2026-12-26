@@ -25,7 +25,8 @@ struct DecisionCards: View {
                     if let index = model.queue.indexLabel { Text(index) }
                 }.foregroundStyle(HG.muted)
                 Text(item.title).type(.headline)
-                Text.marked(item.line)
+                // Commands in the line are set as code, not between signs.
+                Text.marked(item.line, code: Sized.mono)
                 if !item.proof.text.isEmpty && item.proof.text != item.line {
                     Text(verbatim: item.proof.text).type(.monoSmall).textSelection(.enabled)
                 }
@@ -119,17 +120,12 @@ struct DecisionCards: View {
                 }.disabled(model.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         } else {
-            if item.requiresReview || item.actions.isEmpty {
-                choice(Copy.Decisions.review, filled: true) { model.choose("review", on: item) }
-            }
-            ForEach(item.actions.indices, id: \.self) { i in
-                let action = item.actions[i]
-                if item.canDecide || ["refuse", "deny", "stop"].contains(action.name) {
-                    choice(action.title, filled: item.canDecide && i == 0 && !action.isQuiet) {
-                        model.choose(action.name, on: item)
-                    }
-                }
-            }
+            #if os(macOS)
+            // What can be done stands in one row, as above the message box.
+            HStack(spacing: 10) { decisions(item) }
+            #else
+            decisions(item)
+            #endif
         }
         ViewThatFits {
             HStack(spacing: 16) { navigation(item) }
@@ -138,6 +134,20 @@ struct DecisionCards: View {
         HStack(spacing: 16) {
             Button(model.reading ? Copy.Speaking.stopReading : Copy.Speaking.readAloud) { model.read() }
             Button(model.listening ? Copy.Speaking.listeningForAnswer : Copy.Decisions.voiceAnswer) { model.voice() }
+        }
+    }
+
+    @ViewBuilder private func decisions(_ item: DecisionItem) -> some View {
+        if item.requiresReview || item.actions.isEmpty {
+            choice(Copy.Decisions.review, filled: true) { model.choose("review", on: item) }
+        }
+        ForEach(item.actions.indices, id: \.self) { i in
+            let action = item.actions[i]
+            if item.canDecide || ["refuse", "deny", "stop"].contains(action.name) {
+                choice(action.title, filled: item.canDecide && i == 0 && !action.isQuiet) {
+                    model.choose(action.name, on: item)
+                }
+            }
         }
     }
 

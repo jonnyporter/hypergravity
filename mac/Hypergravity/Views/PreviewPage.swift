@@ -157,8 +157,11 @@ private struct PreviewPageContent<Proof: View>: View {
         Rule()
         modeBar
         Rule()
-        toolRow
-        Rule()
+        // Sizes, zoom and pointing need a page; without one the page says how to get one.
+        if controller.currentURL != nil || controller.isRecording || controller.mode != PreviewController.Mode.allCases.first {
+            toolRow
+            Rule()
+        }
         if controller.isFindOpen {
             findBar
             Rule()
@@ -373,13 +376,15 @@ private struct PreviewPageContent<Proof: View>: View {
                 .accessibilityLabel(Copy.Preview.modeLabel)
             }
             if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
-            Button(Copy.Preview.find) { openFind() }
-                .buttonStyle(.macQuiet(controller.isFindOpen ? HG.ink : HG.muted, .macNote, height: 24))
-            Toggle(Copy.Preview.autoReload, isOn: $controller.autoReload)
-                .toggleStyle(MacSwitchStyle())
-                .type(.macNote)
-                .foregroundStyle(HG.muted)
-                .fixedSize()
+            MoreMenu(label: Copy.Places.moreActions) {
+                Button(Copy.Preview.find) { openFind() }
+                Toggle(Copy.Preview.autoReload, isOn: $controller.autoReload)
+                Divider()
+                Button(controller.isRecording ? Copy.Preview.stopRecording : Copy.Preview.record) {
+                    Task { await controller.toggleRecording() }
+                }
+                Button(Copy.Preview.signIn) { controller.openSignInSheet() }
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 6)
@@ -415,10 +420,13 @@ private struct PreviewPageContent<Proof: View>: View {
             .help(Copy.Preview.pinHint)
             .accessibilityAddTraits(controller.isPointing ? .isSelected : [])
 
-            Button(controller.isRecording ? Copy.Preview.stopRecording : Copy.Preview.record) {
-                Task { await controller.toggleRecording() }
+            // While it records, the way to stop is in sight.
+            if controller.isRecording {
+                Button(Copy.Preview.stopRecording) {
+                    Task { await controller.toggleRecording() }
+                }
+                .buttonStyle(.macQuiet(HG.bad, .macNote, height: 24))
             }
-            .buttonStyle(.macQuiet(controller.isRecording ? HG.bad : HG.muted, .macNote, height: 24))
 
             if controller.isRecording, let startedAt = controller.recordingStartedAt {
                 HStack(spacing: 6) {
@@ -426,11 +434,6 @@ private struct PreviewPageContent<Proof: View>: View {
                     RunningClock(since: startedAt, color: HG.bad)
                 }
             }
-
-            Button(Copy.Preview.signIn) {
-                controller.openSignInSheet()
-            }
-            .buttonStyle(.macQuiet(controller.hasActiveSignIn ? HG.ink : HG.muted, .macNote, height: 24))
 
             if !controller.isProofUnsupported || controller.showsProof {
                 Button(Copy.Preview.proof) {
