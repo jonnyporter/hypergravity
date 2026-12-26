@@ -968,3 +968,37 @@ async def test_undo_removes_only_the_unchanged_file_that_restore_created(repo: P
     else:
         assert not file.exists()
     assert (repo / "saved").read_text() == "private\n"
+
+
+async def test_undo_only_reverses_the_restore_and_a_retry_changes_nothing(repo: Path) -> None:
+    assert await git_work.take_snapshot(str(repo), "s", "one")
+    (repo / "note").write_text("only in undo")
+    await git_work.go_back(str(repo), "s", "one")
+    (repo / "a.txt").write_text("from another session")
+    (repo / "new").write_text("mine")
+    (repo / "src" / "b.txt").unlink()
+
+    preview = await git_work.look_back(str(repo), "s", "undo")
+    assert [f.path for f in preview.files] == ["note"]
+    assert (await git_work.go_back(str(repo), "s", "undo")).files == preview.files
+    assert not (await git_work.go_back(str(repo), "s", "undo")).files
+    assert (repo / "note").read_text() == "only in undo"
+    assert (repo / "new").read_text() == "mine"
+    assert (repo / "a.txt").read_text() == "from another session"
+    assert not (repo / "src" / "b.txt").exists()
+
+
+async def test_a_failed_checkout_does_not_spend_undo(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert await git_work.take_snapshot(str(repo), "s", "one")
+    (repo / "a.txt").write_text("only in undo")
+    await git_work.go_back(str(repo), "s", "one")
+
+    async def disk_full(folder: str, found: git_work.Restore, then: str) -> None:
+        raise GitProblem("disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(git_work, "_apply_restore", disk_full)
+        with pytest.raises(GitProblem, match="disk full"):
+            await git_work.go_back(str(repo), "s", "undo")
+    await git_work.go_back(str(repo), "s", "undo")
+    assert (repo / "a.txt").read_text() == "only in undo"

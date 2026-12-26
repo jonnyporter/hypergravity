@@ -1732,3 +1732,45 @@ async def test_remove_multi_copy_checks_every_index_before_removing_the_first_fo
     assert await git_multi.remove_multi_copy(made.copy_root, records, has_landed=True) is None
     assert Path(made.folders["api"]).is_dir()
     assert (web / "README.md").read_text() == "local edits\n"
+
+
+async def test_retry_of_partial_undo_keeps_the_note_already_recovered(tmp_path: Path) -> None:
+    api, app = (_make_repo(tmp_path / name) for name in ("api", "app"))
+    repos = [
+        _repo_record(ProjectRepo(id=p.name, name=p.name, rel_path=p.name, path=str(p), kind="git"), p)
+        for p in (api, app)
+    ]
+    await git_multi.take_multi_snapshot(repos, "s", "start")
+    for p in (api, app):
+        (p / "note").write_text(p.name)
+    await git_multi.go_back_multi(repos, "s", "start")
+    assert not any((p / "note").exists() for p in (api, app))
+
+    (app / ".gitignore").write_text("note\n")
+    (app / "note").write_text("local")
+    blocked = await git_multi.go_back_multi(repos, "s", "undo")
+    assert [r.name for r in blocked.repos if r.error] == ["app"]
+    assert (api / "note").read_text() == "api" and (app / "note").read_text() == "local"
+
+    (app / "note").rename(tmp_path / "local")
+    retry = await git_multi.go_back_multi(repos, "s", "undo")
+    assert [f.path for f in retry.files] == ["app/note"]
+    assert (api / "note").read_text() == "api" and (app / "note").read_text() == "app"
+    assert (app / ".gitignore").read_text() == "note\n"
+    again = await git_multi.go_back_multi(repos, "s", "undo")
+    assert not again.files and all(r.error is None for r in again.repos)
+
+
+async def test_undo_leaves_a_repository_that_restore_never_changed_alone(tmp_path: Path) -> None:
+    api, app = (_make_repo(tmp_path / name) for name in ("api", "app"))
+    repos = [
+        _repo_record(ProjectRepo(id=p.name, name=p.name, rel_path=p.name, path=str(p), kind="git"), p)
+        for p in (api, app)
+    ]
+    await git_multi.take_multi_snapshot(repos, "s", "start")
+    (api / "note").write_text("keep")
+    await git_multi.go_back_multi(repos, "s", "start")
+    (app / "README.md").write_text("edited later")
+    await git_multi.go_back_multi(repos, "s", "undo")
+    assert (api / "note").read_text() == "keep"
+    assert (app / "README.md").read_text() == "edited later"

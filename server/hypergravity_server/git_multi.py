@@ -1059,10 +1059,12 @@ async def go_back_multi(
     # Write every undo ref before restoring any files so partial failures can always be undone.
     if any(found.files for _, found, _, _ in prepared):
         for repo, found, _, now in prepared:
+            if name == "undo" and not found.files:
+                continue
             folder = _repo_folder(repo)
             try:
                 async with git_work._going_back(folder):
-                    await git_work._save_undo(folder, session_id, found, now)
+                    await git_work._save_undo(folder, session_id, name, found, now, grouped=True)
             except (GitProblem, OSError) as exc:
                 raise GitProblem(f"Couldn’t save undo state for {_repo_name(repo)}: {exc}") from exc
 
