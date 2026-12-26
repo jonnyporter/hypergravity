@@ -67,6 +67,7 @@ async def test_waiting_for_a_confirmed_merge(office: Office, edit: str | None) -
     elif edit:
         put(folder_of(session), 5, "Later work")
     before = git(office.repo, "rev-parse", "HEAD")
+    tree = git(office.repo, "rev-parse", "HEAD^{tree}")
     await office.keeper.lander.start(session, "My work", confirmed=confirmed)
     work = await ends(office, session)
     if edit:
@@ -74,6 +75,9 @@ async def test_waiting_for_a_confirmed_merge(office: Office, edit: str | None) -
         assert work.why != "in_main"
     else:
         assert work.why == "in_main" and "Rate limits" in (office.repo / "a.txt").read_text()
+        git(office.repo, "revert", "--no-edit", "-m", "1", "HEAD")
+        assert git(office.repo, "rev-parse", "HEAD^{tree}") == tree
+        assert git(office.repo, "status", "--porcelain") == ""
 
 
 async def test_into_main_and_out_of_its_copy(office: Office) -> None:

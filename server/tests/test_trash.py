@@ -124,8 +124,12 @@ async def test_a_person_is_asked_first(tmp_path: Path, monkeypatch: pytest.Monke
     assert asked.value.apps == ["LM Studio"] and not gone
     with pytest.raises(Asks, match="Move Two to the Trash"):
         await here.trash(two, confirmed=False)
+    before = file.read_bytes()
     await here.trash(one, confirmed=True)
     assert gone == [file.parent] and library.get("one") is None and library.get("two")
+    (tmp_path / file.parent.name).rename(file.parent)
+    await look()
+    assert library.get("one") and file.read_bytes() == before
     monkeypatch.setattr(getting, "move_to_trash", lambda path: False)
     with pytest.raises(OSError, match=words.TRASH_FAILED):
         await here.trash(two, confirmed=True)

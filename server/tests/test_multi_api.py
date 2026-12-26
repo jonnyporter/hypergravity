@@ -42,7 +42,13 @@ def test_choose_commit_land_and_undo(client: TestClient, tmp_path: Path) -> None
     stale = {k: {**v, "tree": "0" * 40} for k, v in tips.items()}
     assert client.post(url + "/land", json={"expected_tips": stale}).status_code == 409
     assert all(git(root / name, "rev-parse", "HEAD") == before[name] for name in names)
-    accepted = client.post(url + "/land", json={"expected_tips": tips})
+    proposed = {"method": "POST", "path": url + "/land", "body": {"expected_tips": tips}}
+    response = client.post("/api/sure", json=proposed)
+    assert response.status_code == 200, response.text
+    preview = response.json()
+    assert preview["reversible"] and preview["tasks"][0]["multi"]
+    headers = {"X-Hypergravity-Sure": "1", "X-Hypergravity-Code": preview["code"]}
+    accepted = client.post(url + "/land", json={"expected_tips": tips}, headers=headers)
     assert accepted.status_code == 200, accepted.text
     end = time.monotonic() + 35
     while (work := client.get(url).json()["session"]["work"])["landing"] and time.monotonic() < end:
@@ -50,8 +56,13 @@ def test_choose_commit_land_and_undo(client: TestClient, tmp_path: Path) -> None
     assert work["main"]["state"] == "in_main", work
     merged = {ids[name]: git(root / name, "rev-parse", "HEAD") for name in names}
     assert all(merged[ids[name]] != before[name] for name in names)
-    undo = client.post(url + "/undo-merge", json={"landing_id": work["landing_id"], "expected_tips": merged})
+    body = {"landing_id": work["landing_id"], "expected_tips": merged}
+    proposed = {"method": "POST", "path": url + "/undo-merge", "body": body}
+    approved = client.post("/api/sure", json=proposed).json()
+    headers = {"X-Hypergravity-Sure": "1", "X-Hypergravity-Code": approved["code"]}
+    undo = client.post(url + "/undo-merge", json=body, headers=headers)
     assert undo.status_code == 200, undo.text
+    assert all(git(root / name, "status", "--porcelain") == "" for name in names)
     assert all(git(root / name, "rev-parse", "HEAD") == before[name] for name in names)
 
 

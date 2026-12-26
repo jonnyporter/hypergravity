@@ -30,6 +30,9 @@ class View:
     step: bool = False
     branch: str = ""
     facts: list[str] = field(default_factory=list)
+    tasks: list[dict[str, Any]] = field(default_factory=list)
+    afterwards: str | None = None
+    destinations: list[str] = field(default_factory=list)
     checks: dict[str, Any] | None = None
     warning: str | None = None
     undo: str = field(default_factory=lambda: words.SURE_NO_UNDO)
@@ -49,6 +52,7 @@ class View:
         if self.kind in {"merge", "merge_all"} and self.branch:
             title = words.sure_merge(_short(self.branch))
         return dict(required=True, title=title, action=verb, facts=list(dict.fromkeys(filter(None, self.facts))),
+                    tasks=self.tasks, afterwards=self.afterwards,
                     checks=self.checks, warning=self.warning, undo=self.undo, reversible=self.reversible,
                     destructive=self.kind in LOSS and not self.reversible)
 
@@ -94,7 +98,9 @@ async def _tree(root: str, view: View, target: str = "") -> None:
     view.targets.append((root, target, destination))
     changes = [line[3:] for line in lines.split("\0")[1:] if line]
     versions = await asyncio.to_thread(lambda: [_version(Path(root) / path) for path in changes])
-    view.seen.append((branch, tip, lines, versions, _version(Path(root) / ".git/config")))
+    common = await git_run.ask(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    config = _version(Path(common) / "config") if common else None
+    view.seen.append((branch, tip, lines, versions, config))
     if changes and branch == target:
         view.warning = view.warning or words.SURE_DIRTY
     if view.kind in OUTSIDE and not view.push:
@@ -106,7 +112,7 @@ async def _tree(root: str, view: View, target: str = "") -> None:
             pushed = tip if send == branch else await git_work.tip_of(root, f"refs/heads/{send}")
             view.push = {"branch": send, "expected_tip": pushed or "", "expected_remote": url}
         if url:
-            view.facts.append(_short(url.split("?")[0]))
+            view.destinations.append(_short(url.split("?")[0]))
     if not view.branch:
         view.branch = target if view.kind in {"merge", "merge_all", "undo_merge"} else branch or ""
 
@@ -128,6 +134,8 @@ async def _session(request: Request, view: View, sid: str) -> None:
     title = _short(keeper._scrub_text(sid, session.title))
     view.subject = view.subject or title
     view.facts.extend([title, _short(Path(project).name)])
+    item = dict(id=sid, title=title, project=_short(Path(project).name))
+    view.tasks.append(item)
     if view.kind not in GIT:
         if view.kind == "delete_session" and session.is_in_copy:
             view.facts.append(words.SURE_AFTER_COPY)
@@ -161,7 +169,9 @@ async def _session(request: Request, view: View, sid: str) -> None:
         if facts.behind:
             view.warning = view.warning or words.SURE_MOVED
     if changes := work.changes:
-        view.facts.append(words.sure_changes(changes.files, changes.added, changes.removed))
+        summary = words.sure_changes(changes.files, changes.added, changes.removed)
+        item.update(files=changes.files, added=changes.added, removed=changes.removed, summary=summary)
+        view.facts.append(summary)
     if view.kind in {"merge", "merge_all", "pull", "pulls", "push", "commit_push", "merge_pr", "squash"}:
         checks = work.checks
         status = checks.state if checks else "none"
@@ -171,6 +181,7 @@ async def _session(request: Request, view: View, sid: str) -> None:
         if status != "passed":
             view.warning = view.warning or text
     if multi:
+        item["multi"] = True
         for repo in record.repos:
             if repo.folder and not repo.read_only and repo.kind != "plain":
                 view.facts.append(_short(repo.rel_path))
@@ -183,6 +194,7 @@ async def _session(request: Request, view: View, sid: str) -> None:
             view.approved[sid] = (None, None, None, None)
         if session.copy_of and os.path.realpath(project) != os.path.realpath(session.workspace_path):
             await _tree(project, view, view.branch)
+    item["branch"] = _short(view.branch)
 
 
 async def look(
@@ -191,6 +203,24 @@ async def look(
     state = request.app.state
     view = View(kind, undo=words.SURE_UNDO.get(kind, words.SURE_NO_UNDO),
                 reversible=kind in {"file", "model", "apps", "allow_app", "rights"})
+    if kind == "merge":
+        view.undo = words.SURE_REVERT
+    if kind == "merge_all" or "group_id" in path:
+        view.undo = words.SURE_REVERT_MANY
+    if kind == "restore" and ("session_id" in path or "/checkpoints/" in route):
+        view.undo = words.SURE_RESTORE
+    if kind == "close_pr":
+        view.undo = words.SURE_REOPEN
+    if kind in {"pull", "pulls", "reopen_pr"}:
+        view.undo = words.SURE_CLOSE
+    if kind == "folder":
+        view.undo = words.SURE_READD
+    if kind == "copy":
+        view.undo = words.SURE_COPY_FILES
+    if kind in {"disconnect", "device", "unpair"}:
+        view.undo = words.SURE_RECONNECT
+    if kind in {"allow_app", "site", "always", "hook"}:
+        view.undo = words.SURE_SESSION_ACCESS
     view.step = route.endswith("/do")
     sid = path.get("session_id")
     if gid := path.get("group_id"):
@@ -375,9 +405,13 @@ async def look(
     if view.branch and kind not in {"merge", "merge_all"}:
         view.facts.append(_short(view.branch))
     if kind in GIT | OUTSIDE:
-        view.facts.append(words.SURE_ELSEWHERE if kind in OUTSIDE else words.SURE_ON_MAC)
+        view.afterwards = words.SURE_ON_MAC
+        if kind in OUTSIDE:
+            view.afterwards = ", ".join(dict.fromkeys(view.destinations)) or words.SURE_ELSEWHERE
+        view.facts.append(view.afterwards)
     if kind == "copy":
-        view.facts.append(words.SURE_AFTER_COPY)
+        view.afterwards = words.SURE_AFTER_COPY
+        view.facts.append(view.afterwards)
     specific = path.get("what") or (body.get("model_id") if kind == "model" else None)
     if not view.subject:
         view.subject = _short(body.get("name") or body.get("pid"))

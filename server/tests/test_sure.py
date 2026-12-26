@@ -52,6 +52,9 @@ def test_session_change_code_replay_and_old_client(client: TestClient, tmp_path:
     assert client.get(path).is_success
     undoable = see(client, "DELETE", path + "?undo=true")
     assert undoable["reversible"] and not undoable["destructive"]
+    assert client.delete(path + "?undo=true", headers=yes(undoable)).is_success
+    restored = client.post(path + "/undo-delete").json()
+    assert restored["title"] == "Now edited"
     assert client.delete(path, headers=yes(see(client, "DELETE", path))).is_success
     assert client.delete(session(client, tmp_path)).is_success
 
@@ -67,6 +70,8 @@ def test_switch_target_and_body_are_bound(client: TestClient, tmp_path: Path) ->
     assert client.patch(here, json=on, headers=approve).is_success
     assert client.get(here).json()["is_on"] is True
     assert client.patch(here, json=on, headers=approve).status_code == 409
+    assert client.patch(here, json={"is_on": False}, headers=CURRENT).is_success
+    assert client.get(here).json()["is_on"] is False
 
 
 def test_edits_to_file_or_folder_call_for_another_look(client: TestClient, tmp_path: Path) -> None:
@@ -83,6 +88,12 @@ def test_edits_to_file_or_folder_call_for_another_look(client: TestClient, tmp_p
     key.write_text("PASSWORD=changed")
     assert client.post(path, json=body, headers=yes(first)).status_code == 409
     assert key.exists()
+    fresh = see(client, "POST", path, body)
+    assert fresh["reversible"]
+    deleted = client.post(path, json=body, headers=yes(fresh)).json()
+    assert not folder.exists()
+    assert client.post(path.replace("/delete?", "/undo?"), json={"undo": deleted["undo"]}, headers=CURRENT).is_success
+    assert key.read_text() == "PASSWORD=changed"
 
 
 def test_branch_and_uncommitted_edits_are_checked(client: TestClient, tmp_path: Path) -> None:
@@ -90,6 +101,9 @@ def test_branch_and_uncommitted_edits_are_checked(client: TestClient, tmp_path: 
     path = session(client, repo)
     first = see(client, "POST", path + "/land", {"message": "Initial"})
     assert "main" in first["title"] and first["checks"]
+    assert not first["reversible"] and first["undo"] == words.SURE_REVERT
+    assert first["afterwards"] == words.SURE_ON_MAC
+    assert first["tasks"][0]["project"] == "project"
     git(repo, "commit", "--allow-empty", "-qm", "Move main")
     changed = client.post(path + "/land", json={"message": "Initial"}, headers=yes(first))
     assert changed.status_code == 409

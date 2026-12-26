@@ -4490,6 +4490,16 @@ SURE_ACTIONS = {
     "accept_rule": _i.Word("sure.actions.accept_rule", "Create rule"),  # words: draft
 }
 
+SURE_REVERT = _i.Word("SURE_REVERT", "You can revert the merge with Git.")  # words: draft
+SURE_REVERT_MANY = _i.Word("SURE_REVERT_MANY", "You can revert the merges with Git.")  # words: draft
+SURE_RESTORE = _i.Word("SURE_RESTORE", "Use Undo restore to bring the files back.")  # words: draft
+SURE_REOPEN = _i.Word("SURE_REOPEN", "You can reopen the pull request.")  # words: draft
+SURE_CLOSE = _i.Word("SURE_CLOSE", "You can close the pull request. Others may have seen it.")  # words: draft
+SURE_SESSION_ACCESS = _i.Word("SURE_SESSION_ACCESS", "You can remove the permission. Earlier actions will remain.")  # words: draft
+SURE_COPY_FILES = _i.Word("SURE_COPY_FILES", "The session stays. Files kept only in the copy go to the Trash.")  # words: draft
+SURE_RECONNECT = _i.Word("SURE_RECONNECT", "You can connect again.")  # words: draft
+SURE_READD = _i.Word("SURE_READD", "You can add the folder again. Its files stay on disk.")  # words: draft
+
 SURE_UNDO = {
     "file": _i.Word("sure.undo.file", "Use Undo or move it back from the Trash."),  # words: draft
     "model": _i.Word("sure.undo.model", "You can move it back from the Trash."),  # words: draft
@@ -4515,7 +4525,7 @@ SURE_CLASH = _i.Word("SURE_CLASH", "Other work changed the same files.")  # word
 SURE_MOVED = _i.Word("SURE_MOVED", "The target branch moved. Review the new details.")  # words: draft
 SURE_LOST = _i.Word("SURE_LOST", "Some lines would be lost.")  # words: draft
 SURE_AFTER_COPY = _i.Word("SURE_AFTER_COPY", "Removes the copy and its branch if the branch is merged")  # words: draft
-SURE_ON_MAC = _i.Word("SURE_ON_MAC", "Stays on this Mac")  # words: draft
+SURE_ON_MAC = _i.Word("SURE_ON_MAC", "Stays on this Mac. Nothing is pushed.")  # words: draft
 SURE_ELSEWHERE = _i.Word("SURE_ELSEWHERE", "Sends work outside this Mac")  # words: draft
 SURE_CHECKS = {
     "none": _i.Word("sure.checks.none", "No checks ran"),  # words: draft
@@ -4534,7 +4544,7 @@ def sure_merge(branch: str) -> str:
 
 
 def sure_undo_merge(branch: str) -> str:
-    return _i.t("sure.undo", "You can undo this until {branch} changes again.", branch=branch)  # words: draft
+    return _i.t("sure.undo", "Use Undo merge before {branch} changes or is pushed. Its folder must be clean.", branch=branch)  # words: draft
 
 
 def sure_question(action: str, target: str) -> str:
