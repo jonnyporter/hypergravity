@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 import subprocess
 import sys
 import unicodedata
@@ -47,6 +48,13 @@ def _make_repo(folder: Path, *, branch: str = "main", remote: str | None = None)
     if remote is not None:
         _git(folder, "remote", "add", "origin", remote)
     return folder.resolve()
+
+
+def _many_repos(wrapper: Path) -> list[Path]:
+    # Independent Git directories with the same initial history. Finish all
+    # copies before the first repository receives any test secrets.
+    first = _make_repo(wrapper / "r00")
+    return [first, *(shutil.copytree(first, wrapper / f"r{i:02d}") for i in range(1, 45))]
 
 
 def _make_bare_repo(folder: Path, *, branch: str = "main") -> Path:
@@ -227,8 +235,7 @@ async def test_nets_removes_40_folder_cap_and_learns_mid_run(tmp_path: Path) -> 
     wrapper.mkdir()
     folders: list[str] = []
     expected_secrets: list[str] = []
-    for idx in range(45):
-        repo = _make_repo(wrapper / f"r{idx:02d}")
+    for idx, repo in enumerate(_many_repos(wrapper)):
         sub = repo / "config" / f"s{idx:02d}"
         sub.mkdir(parents=True)
         secret = f"SecretForRepo{idx:02d}XYZ"
@@ -1495,10 +1502,7 @@ async def test_run_command_streaming_uses_prepared_watch_without_per_chunk_resca
 ) -> None:
     wrapper = tmp_path / "stream-watch"
     wrapper.mkdir()
-    folders: list[str] = []
-    for idx in range(45):
-        repo = _make_repo(wrapper / f"r{idx:02d}")
-        folders.append(str(repo))
+    folders = [str(repo) for repo in _many_repos(wrapper)]
 
     session = SessionSummary(
         id="sess-stream-1",
@@ -1614,8 +1618,7 @@ async def test_refresh_comment_nets_scales_timeout_and_scans_all_plus_read_only(
     wrapper.mkdir()
     repos = []
     expected_secrets: list[str] = []
-    for idx in range(45):
-        repo = _make_repo(wrapper / f"r{idx:02d}")
+    for idx, repo in enumerate(_many_repos(wrapper)):
         sub = repo / "config" / f"s{idx:02d}"
         sub.mkdir(parents=True)
         secret = f"FreshSecretRepo{idx:02d}XYZ"
