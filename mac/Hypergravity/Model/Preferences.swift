@@ -6,8 +6,7 @@ import Observation
 @Observable
 final class Preferences {
     var keepsAwake: Bool { didSet { store(keepsAwake, "KeepAwake") } }
-    var tellsWaiting: Bool { didSet { store(tellsWaiting, "NotifyWaiting") } }
-    var tellsDone: Bool { didSet { store(tellsDone, "NotifyDone") } }
+    var notifications: NotificationChoice { didSet { defaults.set(notifications.rawValue, forKey: "Notifications") } }
     var showsMenuBarItem: Bool { didSet { store(showsMenuBarItem, "MenuBarItem") } }
     /// The welcome was read to its end.
     var isWelcomed: Bool { didSet { store(isWelcomed, "Welcomed") } }
@@ -30,8 +29,15 @@ final class Preferences {
         self.defaults = defaults
         func flag(_ key: String, _ fallback: Bool) -> Bool { defaults.object(forKey: key) as? Bool ?? fallback }
         keepsAwake = flag("KeepAwake", true)
-        tellsWaiting = flag("NotifyWaiting", true)
-        tellsDone = flag("NotifyDone", true)
+        if let raw = defaults.string(forKey: "Notifications"), let choice = NotificationChoice(rawValue: raw) {
+            notifications = choice
+        } else if defaults.object(forKey: "NotifyWaiting") != nil || defaults.object(forKey: "NotifyDone") != nil {
+            let waiting = flag("NotifyWaiting", true)
+            let done = flag("NotifyDone", true)
+            notifications = waiting ? (done ? .alsoReady : .needsYou) : .off
+        } else {
+            notifications = .needsYou
+        }
         showsMenuBarItem = flag("MenuBarItem", true)
         isWelcomed = flag("Welcomed", false)
         hasShownNewCode = flag("ShownNewCode", false)

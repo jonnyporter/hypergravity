@@ -1,20 +1,16 @@
 import AppKit
 import UserNotifications
 
-/// Tells when a session waits or is done, unless it is in front of the person anyway.
+/// Thin macOS wrapper over `MacNotificationState` for banners, actions, dismissal, and Dock badge.
 @MainActor
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     private let desk: Desk
-    /// What was told, so it can be taken back once it is answered somewhere else.
-    private var told: [String: ApprovalRequest] = [:]
-
-    private enum Category {
-        static let command = "command", look = "look", plain = "plain"
-    }
-
-    private enum Action {
-        static let approve = "approve", reject = "reject", look = "look"
-    }
+    private var state = MacNotificationState()
+    private var lastSessions: [SessionSummary] = []
+    private var lastApprovals: [ApprovalRequest] = []
+    private var lastQuestions: [UserQuestion] = []
+    private var lastActiveEventIDs: Set<String> = []
+    private var activeObserver: NSObjectProtocol?
 
     init(desk: Desk) {
         self.desk = desk
@@ -25,100 +21,235 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         #if !HG_TESTING
         let center = UNUserNotificationCenter.current()
         center.delegate = self
-        let approve = UNNotificationAction(identifier: Action.approve, title: "Allow")
-        let reject = UNNotificationAction(identifier: Action.reject, title: "Deny", options: .destructive)
-        let look = UNNotificationAction(identifier: Action.look, title: "Review", options: .foreground)
-        center.setNotificationCategories([
-            UNNotificationCategory(identifier: Category.command, actions: [approve, reject], intentIdentifiers: []),
-            UNNotificationCategory(identifier: Category.look, actions: [look, reject], intentIdentifiers: []),
-            UNNotificationCategory(identifier: Category.plain, actions: [], intentIdentifiers: []),
-        ])
-        #endif
-        desk.app.onNews = { [weak self] in self?.tell($0) }
-        desk.app.onAnswered = { [weak self] in self?.takeBack($0) }
-    }
-
-    private func tell(_ news: [SessionNews]) {
-        let preferences = desk.app.preferences
-        for item in news {
-            switch item {
-            case let .approval(session, approval) where preferences.tellsWaiting && !isSeen(session):
-                told[approval.id] = approval
-                send(
-                    approval.id, session, SessionWords.sentence(approval),
-                    approval.fitsInNotification ? Category.command : Category.look, hasSound: true
-                )
-            case let .question(session, question) where preferences.tellsWaiting && !isSeen(session):
-                send(question.id, session, question.question, Category.plain, hasSound: true)
-            case let .done(session) where preferences.tellsDone && !isSeen(session):
-                send("done-\(session.id)", session, Self.words(session), Category.plain, hasSound: false)
-            case let .cutOff(session) where preferences.tellsWaiting && !isSeen(session):
-                send("done-\(session.id)", session, "Interrupted before finishing.", Category.plain, hasSound: true)
-            default: break
+        center.setNotificationCategories(Self.categories())
+        refreshPermission()
+        activeObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.refreshPermission()
+                self?.reconcileDelivered()
             }
         }
+        #endif
+        desk.app.onNotificationSnapshot = { [weak self] sessions, approvals, questions, isAfterLoss in
+            self?.handleSnapshot(sessions: sessions, approvals: approvals, questions: questions, isAfterLoss: isAfterLoss)
+        }
+        desk.app.onNotificationsChanged = { [weak self] in
+            self?.reapplyPreferences()
+        }
+        desk.app.onRefreshNotificationPermission = { [weak self] in
+            self?.refreshPermission()
+        }
+        updateBadge(MacNotificationState.badgeLabel(for: desk.app.sessions, choice: desk.app.preferences.notifications))
     }
 
-    /// It stops for more than one reason, and only one of them is being done.
-    private static func words(_ session: SessionSummary) -> String {
-        guard case let .ended(ending) = RunState(session: session), ending.offersToGoOn else { return "Done." }
-        return [ending.title, ending.detail].compactMap { $0 }.joined(separator: ". ") + "."
+    func stop() {
+        if let activeObserver { NotificationCenter.default.removeObserver(activeObserver) }
+        activeObserver = nil
     }
 
-    private func isSeen(_ session: SessionSummary) -> Bool {
-        NSApplication.shared.isActive && desk.current?.sessionID == session.id
+    private func handleSnapshot(
+        sessions: [SessionSummary],
+        approvals: [ApprovalRequest],
+        questions: [UserQuestion],
+        isAfterLoss: Bool
+    ) {
+        let wasSeeded = state.isSeeded
+        lastSessions = sessions
+        lastApprovals = approvals
+        lastQuestions = questions
+        let update = state.process(
+            MacNotificationState.Snapshot(
+                sessions: sessions,
+                approvals: approvals,
+                questions: questions,
+                isAfterLoss: isAfterLoss,
+                choice: desk.app.preferences.notifications,
+                isAppActive: isAppActive,
+                activeSessionID: desk.current?.sessionID
+            )
+        )
+        lastActiveEventIDs = update.alertableEventIDs
+        updateBadge(update.badgeLabel)
+        if !update.toDismiss.isEmpty { takeBack(update.toDismiss) }
+        for item in update.toPost { send(item) }
+        if !wasSeeded { reconcileDelivered() }
     }
 
-    private func send(_ id: String, _ session: SessionSummary, _ text: String, _ category: String, hasSound: Bool) {
+    private func reapplyPreferences() {
+        let sessions = lastSessions.isEmpty ? desk.app.sessions : lastSessions
+        updateBadge(MacNotificationState.badgeLabel(for: sessions, choice: desk.app.preferences.notifications))
+        if desk.app.hasSessions {
+            handleSnapshot(sessions: lastSessions, approvals: lastApprovals, questions: lastQuestions, isAfterLoss: false)
+            reconcileDelivered()
+        }
+    }
+
+    private var isAppActive: Bool {
         #if HG_TESTING
-        Driver.note("notification [\(category)] \(session.title): \(text)")
+        Driver.pretendsInFront ?? false
         #else
-        let content = UNMutableNotificationContent()
-        content.title = session.title
-        content.body = text
-        content.categoryIdentifier = category
-        content.threadIdentifier = session.id
-        content.userInfo = ["session": session.id]
-        if hasSound { content.sound = .default }
+        NSApplication.shared.isActive
+        #endif
+    }
+
+    private func refreshPermission() {
+        #if HG_TESTING
+        desk.app.setNotificationPermission(.unknown)
+        #else
         let center = UNUserNotificationCenter.current()
-        Task {
-            // Asked the first time there is something to say, when it is clear what for.
-            guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else { return }
-            try? await center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
+        Task { [weak self] in
+            let settings = await center.notificationSettings()
+            let permission: NotificationPermission
+            switch settings.authorizationStatus {
+            case .notDetermined: permission = .notDetermined
+            case .denied: permission = .denied
+            case .authorized, .provisional, .ephemeral: permission = .authorized
+            @unknown default: permission = .unknown
+            }
+            self?.desk.app.setNotificationPermission(permission)
         }
         #endif
     }
 
-    private func takeBack(_ ids: Set<String>) {
-        for id in ids { told[id] = nil }
+    private func updateBadge(_ label: String?) {
         #if !HG_TESTING
-        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: Array(ids))
+        if NSApplication.shared.dockTile.badgeLabel != label {
+            NSApplication.shared.dockTile.badgeLabel = label
+        }
+        #else
+        _ = label
         #endif
     }
+
+    private func send(_ item: MacNotificationState.Told) {
+        let decision = item.decision
+        #if HG_TESTING
+        Driver.note("notification [\(decision.category.rawValue)] \(decision.title): \(decision.body)")
+        #else
+        let content = UNMutableNotificationContent()
+        content.title = decision.title
+        if let subtitle = decision.subtitle, !subtitle.isEmpty { content.subtitle = subtitle }
+        content.body = decision.body
+        content.categoryIdentifier = decision.category.rawValue
+        if let thread = decision.threadIdentifier { content.threadIdentifier = thread }
+        var userInfo: [String: String] = [
+            "event_id": decision.eventID,
+            "session": item.sessionID,
+        ]
+        if let asksID = decision.asksID { userInfo["asks_id"] = asksID }
+        content.userInfo = userInfo
+        if decision.hasSound { content.sound = .default }
+        let center = UNUserNotificationCenter.current()
+        Task { [weak self] in
+            // Ask only when the first alert is due and the choice is not Off.
+            guard (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) == true else {
+                self?.refreshPermission()
+                return
+            }
+            self?.refreshPermission()
+            guard let self,
+                  self.state.isActive(item.eventID),
+                  NotificationPolicy.shouldAlert(state: item.state, choice: self.desk.app.preferences.notifications) else {
+                return
+            }
+            try? await center.add(UNNotificationRequest(identifier: decision.eventID, content: content, trigger: nil))
+        }
+        #endif
+    }
+
+    private func takeBack(_ ids: [String]) {
+        guard !ids.isEmpty else { return }
+        #if !HG_TESTING
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ids)
+        #endif
+    }
+
+    private func reconcileDelivered() {
+        #if !HG_TESTING
+        guard state.isSeeded else { return }
+        let center = UNUserNotificationCenter.current()
+        Task { [weak self] in
+            let delivered = await center.deliveredNotifications().map { notification in
+                (
+                    identifier: notification.request.identifier,
+                    eventID: notification.request.content.userInfo["event_id"] as? String
+                )
+            }
+            guard let self, self.state.isSeeded else { return }
+            let stale = MacNotificationState.staleDeliveredIdentifiers(
+                delivered: delivered,
+                activeEventIDs: self.lastActiveEventIDs
+            )
+            if !stale.isEmpty {
+                center.removeDeliveredNotifications(withIdentifiers: stale)
+            }
+        }
+        #endif
+    }
+
+    #if !HG_TESTING
+    private static func categories() -> Set<UNNotificationCategory> {
+        Set(MacNotificationState.categories.map { spec in
+            let actions = spec.actions.map { action in
+                var options: UNNotificationActionOptions = []
+                if action.requiresForeground { options.insert(.foreground) }
+                if action.requiresAuthentication { options.insert(.authenticationRequired) }
+                if action.isDestructive { options.insert(.destructive) }
+                return UNNotificationAction(identifier: action.id.rawValue, title: action.title, options: options)
+            }
+            return UNNotificationCategory(identifier: spec.identifier, actions: actions, intentIdentifiers: [])
+        })
+    }
+    #endif
 
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification
-    ) async -> UNNotificationPresentationOptions { [.banner, .list, .sound] }
-
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        let id = response.notification.request.identifier
-        let action = response.actionIdentifier
-        let session = response.notification.request.content.userInfo["session"] as? String
-        await act(action, id, session)
+    ) async -> UNNotificationPresentationOptions {
+        notification.request.content.sound != nil ? [.banner, .list, .sound] : [.banner, .list]
     }
 
-    private func act(_ action: String, _ id: String, _ session: String?) async {
-        switch action {
-        case Action.approve, Action.reject:
-            // Only what was shown in this very notification is answered.
-            guard let approval = told[id] else { return }
-            if action == Action.approve, !approval.fitsInNotification { return }
-            await desk.app.decide(approval, action == Action.approve ? .approve : .reject)
-        case UNNotificationDismissActionIdentifier: break
-        default:
-            guard let session else { return }
-            desk.show(session)
-            if let approval = told[id] { desk.current?.look(at: approval) }
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let identifier = response.notification.request.identifier
+        let rawAction = response.actionIdentifier
+        let userInfo = response.notification.request.content.userInfo
+        let eventID = (userInfo["event_id"] as? String) ?? identifier
+        let session = userInfo["session"] as? String
+        await act(rawAction: rawAction, eventID: eventID, sessionID: session)
+    }
+
+    private func act(rawAction: String, eventID: String, sessionID: String?) async {
+        guard rawAction != UNNotificationDismissActionIdentifier else { return }
+        let actionID: NotificationActionID?
+        if rawAction == UNNotificationDefaultActionIdentifier {
+            actionID = nil
+        } else if let known = NotificationActionID(rawValue: rawAction) {
+            actionID = known
+        } else {
+            return
+        }
+        switch state.handleAction(eventID: eventID, actionID: actionID, userInfoSessionID: sessionID) {
+        case let .decide(approval, decision):
+            switch await desk.app.decideFromNotification(approval, decision) {
+            case .sent, .conflict:
+                takeBack([eventID])
+            case .failed:
+                break
+            }
+        case let .open(id, approval):
+            if desk.app.hasSessions, desk.app.session(id) == nil {
+                desk.openMain()
+                takeBack([eventID])
+                return
+            }
+            if !state.isActive(eventID) { takeBack([eventID]) }
+            desk.show(id)
+            if let approval { desk.current?.look(at: approval) }
+        case .ignore:
+            if !state.isActive(eventID) { takeBack([eventID]) }
         }
     }
 }

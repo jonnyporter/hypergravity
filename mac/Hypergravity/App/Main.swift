@@ -25,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var menu = MainMenu(desk: desk)
     private lazy var statusItem = StatusItem(desk: desk)
     private lazy var notifier = Notifier(desk: desk)
+    private lazy var presence = Presence(desk: desk)
     private lazy var quick = QuickQuestion(app: desk.app)
     private var isQuitting = false
 
@@ -35,6 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ note: Notification) {
         notifier.start()
+        presence.start()
         desk.app.start()
         statusItem.follow()
         desk.onLeftAlone = { [weak self] in self?.statusItem.introduce() }
@@ -105,6 +107,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Clipboard.takeBack()
         statusItem.close()
         Task {
+            notifier.stop()
+            await presence.stop()
             await desk.app.stop()
             application.reply(toApplicationShouldTerminate: true)
         }

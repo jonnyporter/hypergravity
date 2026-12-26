@@ -43,11 +43,27 @@ struct PairedPhone: Decodable, Equatable, Identifiable, Sendable {
     let connected: Bool
     /// "lan", "tailscale" or "relay" while it is connected.
     let route: String?
+    /// Whether this phone has push notifications registered.
+    let hasPush: Bool
 
     enum CodingKeys: String, CodingKey {
         case id, name, model, app, connected, route
         case pairedAt = "paired_at"
         case lastSeen = "last_seen"
+        case hasPush = "has_push"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        model = try c.decode(String.self, forKey: .model)
+        app = try c.decode(String.self, forKey: .app)
+        pairedAt = try c.decode(String.self, forKey: .pairedAt)
+        lastSeen = try c.decode(String.self, forKey: .lastSeen)
+        connected = try c.decode(Bool.self, forKey: .connected)
+        route = try c.decodeIfPresent(String.self, forKey: .route)
+        hasPush = c.kindly(.hasPush) ?? false
     }
 
     var place: String {

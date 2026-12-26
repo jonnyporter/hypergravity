@@ -42,6 +42,34 @@ struct PendingWork: Decodable, Equatable, Sendable {
     let questions: [UserQuestion]
 }
 
+struct PresenceUpdate: Encodable, Equatable, Sendable {
+    let active: Bool
+    let sessionID: String?
+    let idleSeconds: Double?
+
+    enum CodingKeys: String, CodingKey {
+        case active
+        case sessionID = "session_id"
+        case idleSeconds = "idle_seconds"
+    }
+
+    init(active: Bool, sessionID: String? = nil, idleSeconds: Double? = nil) {
+        self.active = active
+        self.sessionID = sessionID
+        self.idleSeconds = idleSeconds.map { max(0, $0) }
+    }
+}
+
+struct PresenceResponse: Decodable, Equatable, Sendable {
+    let ok: Bool
+    let ttlSeconds: Int
+
+    enum CodingKeys: String, CodingKey {
+        case ok
+        case ttlSeconds = "ttl_seconds"
+    }
+}
+
 struct ModelLoading: Decodable, Equatable, Sendable {
     let modelID: String
     let progress: Double
@@ -62,6 +90,10 @@ private struct Answer<Value: Decodable>: Decodable { let status: Value }
 extension APIClient {
     func fetchPending() async throws -> PendingWork {
         try await send(method: "GET", path: "/api/pending", timeout: 10)
+    }
+
+    func reportPresence(_ update: PresenceUpdate, timeout: TimeInterval = 10) async throws -> PresenceResponse {
+        try await send(method: "POST", path: "/api/presence", body: update, timeout: timeout)
     }
 
     func fetchHelperSettings() async throws -> HelperSettings {

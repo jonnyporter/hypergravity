@@ -151,9 +151,7 @@ private struct GeneralPage: View {
             )
             .onChange(of: preferences.keepsAwake) { _, _ in app.updateKeepAwake() }
 
-            MacLabel("Notifications").padding(.top, 24).padding(.bottom, 6)
-            SwitchRow(title: "When a session is waiting for you", isOn: $preferences.tellsWaiting)
-            SwitchRow(title: "When a session is done", isOn: $preferences.tellsDone)
+            NotificationsSection()
 
             MacLabel("Quick question").padding(.top, 24).padding(.bottom, 6)
             SwitchRow(
@@ -187,6 +185,61 @@ private struct GeneralPage: View {
                 .frame(minHeight: 50)
                 .overlay(alignment: .top) { Rule() }
             }
+        }
+    }
+}
+
+/// Single 3-stop notification choice for this Mac.
+private struct NotificationsSection: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        @Bindable var preferences = app.preferences
+        MacLabel(NotificationCopy.title).padding(.top, 24).padding(.bottom, 6)
+        VStack(alignment: .leading, spacing: 10) {
+            SegmentRow(
+                label: NotificationCopy.title,
+                options: NotificationChoice.allCases,
+                selection: $preferences.notifications,
+                minHeight: 30
+            ) { NotificationPolicy.title(for: $0) }
+            .onChange(of: preferences.notifications) { _, _ in app.notificationsPreferenceChanged() }
+
+            Text(NotificationPolicy.note(for: preferences.notifications))
+                .type(.macNote)
+                .foregroundStyle(HG.muted)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if app.notificationPermission == .denied {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text(NotificationCopy.osOff)
+                            .type(.macNote)
+                            .foregroundStyle(HG.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        Button(NotificationCopy.openSettings) { Outside.openNotificationsSettings() }
+                            .buttonStyle(.macQuiet(HG.accentText, .macRow))
+                            .fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(NotificationCopy.osOff)
+                            .type(.macNote)
+                            .foregroundStyle(HG.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button(NotificationCopy.openSettings) { Outside.openNotificationsSettings() }
+                            .buttonStyle(.macQuiet(HG.accentText, .macRow))
+                            .fixedSize()
+                    }
+                }
+                .padding(.top, 2)
+            }
+        }
+        .padding(.top, 10)
+        .overlay(alignment: .top) { Rule() }
+        .onAppear { app.refreshNotificationPermission() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            app.refreshNotificationPermission()
         }
     }
 }

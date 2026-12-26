@@ -38,4 +38,13 @@ enum Outside {
         }
         #endif
     }
+
+    /// Opens Notifications in System Settings when macOS blocks alerts from this app.
+    static func openNotificationsSettings() {
+        #if !HG_TESTING
+        if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
+            NSWorkspace.shared.open(url)
+        }
+        #endif
+    }
 }

@@ -49,6 +49,7 @@ final class AppModel {
     /// It is one from before the Mac app, so some things have to be done in Terminal.
     private(set) var isOldHelper = false
     private(set) var isStartingLMStudio = false
+    private(set) var notificationPermission: NotificationPermission = .unknown
 
     @ObservationIgnored private var knownLosses = 0
 
@@ -57,10 +58,12 @@ final class AppModel {
     /// Something to know about it that is no problem.
     var news: String?
 
-    /// Set by the app. Called for everything worth a notification.
-    @ObservationIgnored var onNews: ([SessionNews]) -> Void = { _ in }
-    /// Called with what no longer waits for an answer.
-    @ObservationIgnored var onAnswered: (Set<String>) -> Void = { _ in }
+    /// Called with the live snapshot for Mac notifications and the Dock badge.
+    @ObservationIgnored var onNotificationSnapshot: ([SessionSummary], [ApprovalRequest], [UserQuestion], Bool) -> Void = { _, _, _, _ in }
+    /// Called when the local notification choice changes.
+    @ObservationIgnored var onNotificationsChanged: () -> Void = {}
+    /// Called when Settings needs the latest macOS notification permission status.
+    @ObservationIgnored var onRefreshNotificationPermission: () -> Void = {}
     /// Called again and again while a phone from before version 3 is near and waits for a new code.
     @ObservationIgnored var onOldPhone: () -> Void = {}
 
@@ -81,7 +84,7 @@ final class AppModel {
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var pause: Task<Void, Never>?
     @ObservationIgnored private var overviewAt: ContinuousClock.Instant?
-    @ObservationIgnored private var knownPending: Set<String>?
+    @ObservationIgnored private var rawApprovals: [ApprovalRequest] = []
     @ObservationIgnored private var deciding: Set<String> = []
 
     /// The sessions as the helper last told them.
@@ -230,25 +233,16 @@ final class AppModel {
     }
 
     private func take(_ new: [SessionSummary], _ pending: PendingWork) {
-        // What was there when the app started is not news.
-        if let knownPending {
-            let news = SessionNews.between(
-                old: confirmed, new: new, known: knownPending,
-                approvals: pending.approvals, questions: pending.questions,
-                isAfterLoss: supervisor.losses != knownLosses
-            )
-            if !news.isEmpty { onNews(news) }
-        }
-        let waiting = Set(pending.approvals.map(\.id) + pending.questions.map(\.id))
-        if let answered = knownPending?.subtracting(waiting), !answered.isEmpty { onAnswered(answered) }
-        knownPending = waiting
+        let isAfterLoss = supervisor.losses != knownLosses
         knownLosses = supervisor.losses
+        rawApprovals = pending.approvals
         let open = pending.approvals.filter { !deciding.contains($0.id) }
         if approvals != open { approvals = open }
         if questions != pending.questions { questions = pending.questions }
         confirmed = new
         showSessions()
         if !hasSessions { hasSessions = true }
+        onNotificationSnapshot(new, rawApprovals, pending.questions, isAfterLoss)
         updateKeepAwake()
     }
 
@@ -280,6 +274,7 @@ final class AppModel {
         confirmed[index].work = work
         savedCount += 1
         showSessions()
+        if hasSessions { onNotificationSnapshot(confirmed, rawApprovals, questions, false) }
     }
 
     /// Its copy was taken away or made anew, so it stands in another folder. Everything else comes
@@ -296,6 +291,18 @@ final class AppModel {
     func updateKeepAwake() {
         // One that waits for you does nothing meanwhile, so the Mac may sleep.
         keepAwake.update(preferences.keepsAwake && sessions.contains { $0.isActive && !$0.isWaiting })
+    }
+
+    func setNotificationPermission(_ permission: NotificationPermission) {
+        if notificationPermission != permission { notificationPermission = permission }
+    }
+
+    func refreshNotificationPermission() {
+        onRefreshNotificationPermission()
+    }
+
+    func notificationsPreferenceChanged() {
+        onNotificationsChanged()
     }
 
     /// Models, memory and phones change slowly and cost LM Studio a question each time.
@@ -715,6 +722,7 @@ final class AppModel {
         news = answer?.note
         deleting.remove(id)
         showSessions()
+        if hasSessions { onNotificationSnapshot(confirmed, rawApprovals, questions, false) }
     }
 
     /// - Parameter number: the choice that is part of it now.
@@ -748,9 +756,43 @@ final class AppModel {
                 return false
             }
         }
+        rawApprovals.removeAll { $0.id == approval.id }
         approvals.removeAll { $0.id == approval.id }
+        if hasSessions { onNotificationSnapshot(confirmed, rawApprovals, questions, false) }
         refresh()
         return true
+    }
+
+    enum ApprovalOutcome: Equatable, Sendable {
+        case sent, conflict, failed
+    }
+
+    /// Submits a notification banner decision without writing 409 conflict messages to UI errors.
+    func decideFromNotification(_ approval: ApprovalRequest, _ decision: ApprovalDecision) async -> ApprovalOutcome {
+        guard deciding.insert(approval.id).inserted else { return .failed }
+        defer { deciding.remove(approval.id) }
+        guard let client else { return .failed }
+        do {
+            _ = try await client.submitApproval(approvalID: approval.id, decision: decision)
+            removeResolvedApproval(approval.id, in: approval.sessionID)
+            refresh()
+            return .sent
+        } catch let error as APIError where error.statusCode == 409 {
+            removeResolvedApproval(approval.id, in: approval.sessionID)
+            refresh()
+            return .conflict
+        } catch {
+            say(error)
+            refresh()
+            return .failed
+        }
+    }
+
+    private func removeResolvedApproval(_ approvalID: String, in sessionID: String) {
+        rawApprovals.removeAll { $0.id == approvalID }
+        approvals.removeAll { $0.id == approvalID }
+        conversations[sessionID]?.socket.pendingApprovals.removeAll { $0.id == approvalID }
+        if hasSessions { onNotificationSnapshot(confirmed, rawApprovals, questions, false) }
     }
 
     // MARK: - Models
