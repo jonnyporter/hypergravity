@@ -12,6 +12,10 @@ struct MessageBox<Choices: View, Actions: View>: View {
     /// Only some models can look at pictures.
     var seesPictures = true
     var focusRequest = 0
+    /// Nil until the caller connects structured message attachments (d6-4b / d6-2c).
+    var attachments: Binding<[MessageAttachment]>? = nil
+    /// Optional injected controller; defaults to an owned instance when `attachments` is set.
+    var windowCapture: WindowCapture? = nil
     let onSend: () -> Void
     @ViewBuilder let choices: Choices
     @ViewBuilder let actions: Actions
@@ -19,18 +23,30 @@ struct MessageBox<Choices: View, Actions: View>: View {
     @State private var height: CGFloat = 20
     @State private var isTarget = false
     @State private var problem: String?
+    @State private var ownedCapture = WindowCapture()
+    @State private var draftGeneration = 0
+    @State private var chipIDs = AttachmentChipIDs()
 
     static var mostPictures: Int { 6 }
+
+    private var activeCapture: WindowCapture { windowCapture ?? ownedCapture }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if !pictures.isEmpty { pictureRow.padding(.bottom, 12) }
+            if let attachments, !attachments.wrappedValue.isEmpty {
+                attachmentRow(attachments).padding(.bottom, 12)
+            }
             MessageField(
                 text: $text,
                 height: $height,
                 label: prompt,
                 focusRequest: focusRequest,
-                onSend: onSend,
+                onSend: {
+                    draftGeneration &+= 1
+                    activeCapture.cancel()
+                    onSend()
+                },
                 onPictures: { add($0) },
                 onFiles: { add(files: $0) }
             )
@@ -44,13 +60,28 @@ struct MessageBox<Choices: View, Actions: View>: View {
                         .accessibilityHidden(true)
                 }
             }
+            if attachments != nil, activeCapture.isArmed {
+                HStack(spacing: 12) {
+                    Text(Copy.Docs.captureHint)
+                        .type(.macNote)
+                        .foregroundStyle(HG.muted)
+                    Spacer(minLength: 0)
+                    Button(Copy.Docs.cancel) { activeCapture.cancel() }
+                        .buttonStyle(.macQuiet())
+                }
+                .padding(.top, 8)
+            }
             if let note {
                 Text(note).type(.macNote).foregroundStyle(HG.muted).padding(.top, 8)
             }
             HStack(spacing: 18) {
                 choices
                 Spacer(minLength: 0)
-                HStack(spacing: 10) { actions }.fixedSize()
+                HStack(spacing: 10) {
+                    if let attachments { captureButton(attachments) }
+                    actions
+                }
+                .fixedSize()
             }
             .padding(.top, 12)
         }
@@ -62,12 +93,139 @@ struct MessageBox<Choices: View, Actions: View>: View {
             if isTarget { RoundedRectangle(cornerRadius: Space.cardRadius).strokeBorder(HG.accent, lineWidth: 1.5) }
         }
         .onDrop(of: [.fileURL, .image], isTargeted: $isTarget) { drop($0) }
-        .onChange(of: pictures) { _, _ in problem = nil }
+        .onChange(of: pictures) { old, new in
+            if !old.isEmpty, new.isEmpty {
+                draftGeneration &+= 1
+                activeCapture.cancel()
+            }
+            problem = nil
+            activeCapture.clearProblem()
+        }
+        .onChange(of: text) { old, new in
+            if !old.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, new.isEmpty {
+                draftGeneration &+= 1
+                activeCapture.cancel()
+            }
+        }
+        .onChange(of: attachments?.wrappedValue.count ?? 0) { old, new in
+            if old > 0, new == 0 {
+                draftGeneration &+= 1
+                activeCapture.cancel()
+            }
+            chipIDs.sync(count: new)
+        }
+        .onAppear {
+            chipIDs.sync(count: attachments?.wrappedValue.count ?? 0)
+            bindCaptureCallback()
+        }
+        .onChange(of: ObjectIdentifier(activeCapture)) { _, _ in bindCaptureCallback() }
+        .onDisappear { activeCapture.disarm() }
+        .sheet(
+            isPresented: Binding(
+                get: { attachments != nil && activeCapture.showsPermissionSheet },
+                set: { if !$0 { activeCapture.dismissPermissionSheet() } }
+            )
+        ) {
+            WindowCaptureSheet(
+                onAllow: { activeCapture.allowPermissions() },
+                onCancel: { activeCapture.dismissPermissionSheet() }
+            )
+        }
     }
 
     private var note: String? {
         if let problem { return problem }
+        if attachments != nil, let captureProblem = activeCapture.problem { return captureProblem }
         return !pictures.isEmpty && !seesPictures ? "This model doesn’t support images. Choose another model." : nil
+    }
+
+    private func captureButton(_ attachments: Binding<[MessageAttachment]>) -> some View {
+        Button(activeCapture.isArmed ? Copy.Docs.cancel : Copy.Docs.captureWindow) {
+            if activeCapture.isArmed {
+                activeCapture.cancel()
+            } else {
+                problem = nil
+                activeCapture.trigger(
+                    pictureCount: pictures.count,
+                    attachmentCount: attachments.wrappedValue.count
+                )
+            }
+        }
+        .buttonStyle(.macQuiet())
+    }
+
+    private func attachmentRow(_ attachments: Binding<[MessageAttachment]>) -> some View {
+        let items = chipIDs.items(for: attachments.wrappedValue)
+        return VStack(alignment: .leading, spacing: 6) {
+            ForEach(items, id: \.id) { item in
+                WindowCaptureChip(attachment: item.attachment, index: item.index) {
+                    guard let currentIndex = chipIDs.index(of: item.id),
+                          attachments.wrappedValue.indices.contains(currentIndex) else {
+                        return
+                    }
+                    chipIDs.remove(at: currentIndex)
+                    attachments.wrappedValue.remove(at: currentIndex)
+                }
+            }
+        }
+    }
+
+    private func bindCaptureCallback() {
+        guard let attachments else {
+            activeCapture.onCaptured = nil
+            return
+        }
+        activeCapture.onCaptured = { result in
+            attachCaptured(result, to: attachments)
+        }
+    }
+
+    private func attachCaptured(_ result: WindowCaptureResult, to attachments: Binding<[MessageAttachment]>) {
+        if let limitProblem = WindowCapturePolicy.canAttach(
+            pictureCount: pictures.count,
+            attachmentCount: attachments.wrappedValue.count,
+            mostPictures: Self.mostPictures
+        ) {
+            problem = limitProblem
+            return
+        }
+        let startGeneration = draftGeneration
+        let startedText = text
+        let startedPictures = pictures
+        let startedAttachments = attachments.wrappedValue
+        Task {
+            guard let encoded = await ImageEncodingHelper.encodeJPEGDataURLOffMain(from: result.imageData) else {
+                guard startGeneration == draftGeneration else { return }
+                problem = "Couldn’t read this image."
+                return
+            }
+            guard WindowCapturePolicy.shouldApplyCapture(
+                startGeneration: startGeneration,
+                currentGeneration: draftGeneration,
+                startedText: startedText,
+                currentText: text,
+                startedPictures: startedPictures,
+                currentPictures: pictures,
+                startedAttachments: startedAttachments,
+                currentAttachments: attachments.wrappedValue
+            ) else {
+                return
+            }
+            guard attachments.wrappedValue.count < MessageAttachment.maxCount else {
+                problem = Copy.Docs.captureLimitReached
+                return
+            }
+            if !pictures.contains(encoded) {
+                guard pictures.count < Self.mostPictures else {
+                    problem = "A message can include at most \(Self.mostPictures) images."
+                    return
+                }
+                pictures.append(encoded)
+            }
+            chipIDs.sync(count: attachments.wrappedValue.count)
+            chipIDs.append()
+            attachments.wrappedValue.append(result.attachment)
+        }
     }
 
     private var pictureRow: some View {

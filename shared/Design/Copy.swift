@@ -3683,6 +3683,22 @@ enum Copy {
         // words: draft
         static let captureBlockedApp = "This app can’t be captured for your privacy."
         // words: draft
+        static let captureSecureField = "This window has a password field, so it can’t be captured."
+        // words: draft
+        static let capturePermissionNeeded = "Allow Screen Recording in System Settings, then try again."
+        // words: draft
+        static let captureAccessibilityNeeded = "Allow Accessibility in System Settings, then try again."
+        // words: draft
+        static let captureUnverified = "Couldn’t check this window for password fields, so it wasn’t captured."
+        // words: draft
+        static let captureFailed = "Couldn’t capture that window."
+        // words: draft
+        static let captureLimitReached = "A message can include at most 4 window captures."
+        // words: draft
+        static let captureTextUnavailable = "No readable text found."
+        // words: draft
+        static let captureShortcutHint = "⌘⇧-click when armed, Esc cancels"
+        // words: draft
         static func windowChip(app: String, size: String) -> String { "Window: \(app), text \(size)" }
         // words: draft
         static let updateMacForPreviews = "Update Hypergravity on your Mac for previews."

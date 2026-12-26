@@ -156,6 +156,21 @@ enum AppCommand: String, CaseIterable, Identifiable {
 
     var keys: String { Self.text(shortcut) }
 
+    /// Actions armed without a fixed global shortcut (per `docs/plan/terminal.md` section 4).
+    struct UnboundAction: Equatable, Identifiable, Sendable {
+        let id: String
+        let title: String
+        let explanation: String
+        let keys: String
+    }
+
+    static let windowCapture = UnboundAction(
+        id: "windowCapture",
+        title: Copy.Docs.captureWindow,
+        explanation: Copy.Docs.captureWindow,
+        keys: Copy.Docs.captureShortcutHint
+    )
+
     static func text(_ shortcut: KeyboardShortcut) -> String {
         var text = ""
         if shortcut.modifiers.contains(.control) { text += "⌃" }
