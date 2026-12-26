@@ -298,6 +298,7 @@ final class ModelsWork {
     @ObservationIgnored private let searchDelay: Duration
     @ObservationIgnored private let pollInterval: Duration
     @ObservationIgnored private let lookInterval: Duration
+    let device: AgentInfo.Device
 
     @ObservationIgnored private var completedDownloadIDs: Set<String> = []
     @ObservationIgnored private var activeLoad: ActiveLoad?
@@ -331,12 +332,14 @@ final class ModelsWork {
         _ helper: any ModelsHelper,
         searchDelay: Duration = ModelsWork.searchDelay,
         pollInterval: Duration = ModelsWork.pollInterval,
-        lookInterval: Duration = ModelsWork.lookInterval
+        lookInterval: Duration = ModelsWork.lookInterval,
+        device: AgentInfo.Device = .this
     ) {
         self.helper = helper
         self.searchDelay = searchDelay
         self.pollInterval = pollInterval
         self.lookInterval = lookInterval
+        self.device = device
     }
 
     deinit {
@@ -668,7 +671,9 @@ final class ModelsWork {
     // MARK: - Offers
 
     /// What a row offers in its current state, matching the "States" table of the contract.
-    func offers(for model: ModelInfo) -> [Offer] {
+    /// On `.phone`, macOS-only settings offers such as `.openAccessSetting` are omitted.
+    func offers(for model: ModelInfo, device: AgentInfo.Device? = nil) -> [Offer] {
+        let target = device ?? self.device
         switch model.state {
         case .loaded:
             return [.unload(modelID: model.id)]
@@ -683,7 +688,7 @@ final class ModelsWork {
             guard let repo = model.repo, !repo.isEmpty else { return [] }
             return [.downloadRest(modelID: model.id, repo: repo)]
         case .noAccess:
-            return [.openAccessSetting(modelID: model.id)]
+            return target == .mac ? [.openAccessSetting(modelID: model.id)] : []
         case .tooLarge, .driveMissing, .unsupported:
             return []
         }
@@ -749,6 +754,7 @@ final class ModelsWork {
     func runOffer(_ offer: Offer) async -> Outcome {
         switch offer {
         case let .openAccessSetting(modelID):
+            guard device == .mac else { return .failed }
             rowProblems[modelID] = nil
             onOpenAccessSetting?()
             return .succeeded

@@ -1884,4 +1884,196 @@ enum Copy {
         // words: draft
         static let anotherRestoreRunning = "Another restore is in progress. Wait for it to finish and try again."
     }
+
+    // MARK: - First start
+
+    enum FirstStart {
+        // words: draft
+        /// Where: StartView and HomeScreen section 1 heading. Longest: 30.
+        static let whoHeading = "Who should work for you?"
+        // words: draft
+        /// Where: StartView and HomeScreen section 2 heading. Longest: 12.
+        static let whereHeading = "Where?"
+        // words: draft
+        /// Where: StartView and HomeScreen starters heading. Longest: 24.
+        static let startersHeading = "Try starting with"
+        // words: draft
+        /// Where: StartView and HomeScreen empty message box prompt. Longest: 28.
+        static let prompt = "What should be done?"
+        // words: draft
+        /// Where: StartView and HomeScreen folder picker row when choosing manually. Longest: 20.
+        static let chooseFolder = "Choose a folder"
+        // words: draft
+        /// Where: StartView and HomeScreen worker picker when no worker is ready. Longest: 12.
+        static let noAgent = "No agent"
+
+        // words: draft
+        /// Where: empty Mac suggested free-model row subtitle. Longest: 60.
+        static func suggestedModel(size: String, minMinutes: Int, maxMinutes: Int, on device: AgentInfo.Device = .this) -> String {
+            let whereText = device == .mac ? "this Mac" : "your Mac"
+            let range = minMinutes == maxMinutes ? "about \(minMinutes) min" : "about \(minMinutes) to \(maxMinutes) min"
+            return "Free model on \(whereText), \(size), \(range)"
+        }
+        // words: draft
+        /// Where: empty Mac suggested free-model row subtitle when under 1 minute. Longest: 50.
+        static func suggestedModelUnderMinute(size: String, on device: AgentInfo.Device = .this) -> String {
+            "Free model on \(device == .mac ? "this Mac" : "your Mac"), \(size), under 1 min"
+        }
+        // words: draft
+        /// Where: quiet link beside the suggested free model on first start. Longest: 16.
+        static let moreModels = "More models"
+        // words: draft
+        /// Where: fallback line when suggested models return an empty list without a helper line. Longest: 44.
+        static let noSuggestedModels = "No suggested models fit this Mac."
+        // words: draft
+        /// Where: fallback line when suggested models return an empty list on Mac or iPhone. Longest: 44.
+        static func noSuggestedModels(on device: AgentInfo.Device) -> String {
+            "No suggested models fit \(device == .mac ? "this Mac" : "your Mac")."
+        }
+        // words: draft
+        /// Where: fallback line when /api/models/suggested returns 409 without a detail message. Longest: 50.
+        static let localModelsUnavailable = "Models on this Mac aren’t available yet."
+        // words: draft
+        /// Where: fallback line when /api/models/suggested returns 409 without a detail message on Mac or iPhone. Longest: 50.
+        static func localModelsUnavailable(on device: AgentInfo.Device) -> String {
+            "Models on \(device == .mac ? "this Mac" : "your Mac") aren’t available yet."
+        }
+
+        // words: draft
+        /// Where: filled box button while the selected model is downloading. Longest: 20.
+        static let startWhenReady = "Start when ready"
+        // words: draft
+        /// Where: queued start status line above the box while download runs. Longest: 56.
+        static func startsWhenReady(_ model: String) -> String {
+            "Starts once \(model) finishes downloading"
+        }
+        // words: draft
+        /// Where: queued start status line above the box while download is paused or offline. Longest: 56.
+        static func waitingForDownload(_ model: String) -> String {
+            "Waiting for \(model) download to resume"
+        }
+        // words: draft
+        /// Where: error line when a queued start is cleared after a failed or canceled download. Longest: 90.
+        static func notStartedDownloadFailed(_ model: String) -> String {
+            "Session not started because \(model) didn’t finish downloading."
+        }
+
+        // words: draft
+        /// Where: count of uncommitted changes in a suggested folder row or starter. Longest: 30.
+        static func uncommittedChanges(_ count: Int) -> String {
+            CountWords.number(count, "uncommitted change", "uncommitted changes")
+        }
+        // words: draft
+        /// Where: suggested folder row subtitle on Mac, with optional uncommitted count. Longest: 60.
+        static func folderSubtitle(shortPath: String, openFiles: Int?) -> String {
+            guard let openFiles, openFiles > 0 else { return shortPath }
+            return "\(shortPath), \(uncommittedChanges(openFiles))"
+        }
+        // words: draft
+        /// Where: folder row while /api/workspaces/suggested is still scanning. Longest: 24.
+        static let lookingForFolders = "Looking for folders"
+
+        // words: draft
+        /// Where: fallback starter labels and prompts (labels at most 46 characters).
+        static func starterUncommitted(_ count: Int) -> String {
+            "Continue with my \(uncommittedChanges(count))"
+        }
+        // words: draft
+        static func starterUncommittedPrompt(_ count: Int) -> String {
+            "Review my \(uncommittedChanges(count)) in this folder and help finish what is left."
+        }
+        // words: draft
+        static let starterWebColors = "Change the colors on the main page"
+        // words: draft
+        static let starterWebColorsPrompt = "Suggest and apply an updated color palette on the main page."
+        // words: draft
+        static let starterWebPhone = "Make this page work better on a phone"
+        // words: draft
+        static let starterWebPhonePrompt = "Update the layout of this page so it works well on a phone screen."
+        // words: draft
+        static let starterWebOverview = "Explain how this site is put together"
+        // words: draft
+        static let starterWebOverviewPrompt = "Explain how this site is structured and where the main pages live."
+        // words: draft
+        static let starterChecksFail = "Explain why a check fails"
+        // words: draft
+        static let starterChecksFailPrompt = "Run the project checks and explain any failure you find."
+        // words: draft
+        static let starterChecksTests = "Add tests for the newest changes"
+        // words: draft
+        static let starterChecksTestsPrompt = "Add tests covering the newest changes in this project."
+        // words: draft
+        static let starterOverview = "Explain how this project works"
+        // words: draft
+        static let starterOverviewPrompt = "Explain the layout of this project and where the main files live."
+        // words: draft
+        static let starterEmptyWebsite = "Create a small website here"
+        // words: draft
+        static let starterEmptyWebsitePrompt = "Create a simple website with an index page and clean styling in this folder."
+        // words: draft
+        static let starterEmptyScript = "Start a Python script in this folder"
+        // words: draft
+        static let starterEmptyScriptPrompt = "Create a small Python script in this folder and explain how to run it."
+        // words: draft
+        static let starterEmptyProject = "Set up a new project here"
+        // words: draft
+        static let starterEmptyProjectPrompt = "Set up a starter project layout in this folder and tell me what was added."
+        // words: draft
+        static let starterSummarize = "Summarize the files in this folder"
+        // words: draft
+        static let starterSummarizePrompt = "Summarize what the files in this folder are for."
+        // words: draft
+        static let starterOrganize = "Clean up and organize these files"
+        // words: draft
+        static let starterOrganizePrompt = "Suggest a cleaner organization for the files in this folder and apply it."
+
+        // words: draft
+        /// Where: pre-prompt under Choose a folder in StartView. Longest: 80.
+        static let macFoldersHint = "macOS may ask for access so Hypergravity can read and edit files there."
+        // words: draft
+        /// Where: pre-prompt beside Add folder in MacView Model folders. Longest: 90.
+        static let macDrivesHint = "macOS may ask for drive access so Hypergravity can read projects or models there."
+        // words: draft
+        /// Where: pre-prompt in PairView beside the phone row. Longest: 86.
+        static let macLocalNetworkHint = "macOS may ask for local network access so your iPhone can connect on Wi-Fi."
+        // words: draft
+        /// Where: pre-prompt on PairScreen below Scan pairing code. Longest: 50.
+        static let iosCameraHint = "Your camera is only used to scan the code."
+        // words: draft
+        /// Where: pre-prompt on PairScreen and ScanScreen before local network prompt. Longest: 74.
+        static let iosLocalNetworkHint = "iOS may ask for local network access to reach your Mac on Wi-Fi."
+
+        // words: draft
+        /// Where: PairScreen line describing what the Mac needs before scanning. Longest: 80.
+        static let pairMacRequirement = "Open Hypergravity on your Mac and choose Pair a phone to show a code."
+        // words: draft
+        /// Where: This Mac (MacView and MacScreen) agents section heading. Longest: 14.
+        static let agentsHeading = "Agents"
+        // words: draft
+        /// Where: This Mac empty agents note on an older helper. Longest: 64.
+        static let updateMacForAgents = "Update Hypergravity on your Mac to manage agents here."
+
+        // words: draft
+        /// Where: Sidebar This Mac subtitle when no model is loaded and nothing is ready. Longest: 30.
+        static let noAgentOrModel = "No agent or model"
+        // words: draft
+        /// Where: Sidebar This Mac subtitle when one agent is ready. Longest: 30.
+        static func agentReady(_ name: String) -> String { "\(name) ready" }
+        // words: draft
+        /// Where: Sidebar This Mac subtitle and PairView row note for ready agents. Longest: 30.
+        static func agentsReady(_ count: Int) -> String { CountWords.number(count, "agent ready", "agents ready") }
+        // words: draft
+        /// Where: Sidebar This Mac subtitle and PairView row note for ready models. Longest: 30.
+        static func modelsReady(_ count: Int) -> String { CountWords.number(count, "model ready", "models ready") }
+
+        // words: draft
+        /// Where: PairView ready-to-work row title when at least one agent or model is ready. Longest: 60.
+        static let pairReadyTitle = "Ready to work"
+        // words: draft
+        /// Where: PairView ready-to-work row title when nothing is ready. Longest: 60.
+        static let pairNotReadyTitle = "No agent or model ready"
+        // words: draft
+        /// Where: PairView ready-to-work row note when nothing is ready. Longest: 60.
+        static let pairNotReadyNote = "Sign in or get a model on your Mac."
+    }
 }

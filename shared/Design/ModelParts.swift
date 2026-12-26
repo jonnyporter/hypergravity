@@ -749,7 +749,8 @@ enum GetModelRow: Equatable, Sendable {
         cancelledDownloadIDs: Set<String> = [],
         pendingArrivals: Set<String> = [],
         hasLoadedModels: Bool = false,
-        startingOffers: Set<String> = []
+        startingOffers: Set<String> = [],
+        device: AgentInfo.Device = .this
     ) -> GetModelRow {
         let defaultVariant = Self.defaultVariant(for: offer)
         let activeVariant = Self.resolvedVariant(
@@ -828,7 +829,7 @@ enum GetModelRow: Equatable, Sendable {
             } else {
                 subtitleOverride = nil
             }
-            let offers = Self.offers(for: existingRow, downloads: downloads)
+            let offers = Self.offers(for: existingRow, downloads: downloads, device: device)
             return .model(ModelPresentation(
                 model: existingRow,
                 download: existingRow.downloadID.flatMap { id in downloads.first { $0.id == id } },
@@ -1331,7 +1332,11 @@ enum GetModelRow: Equatable, Sendable {
         return [primary, .cancelDownload(id: dl.id, rowID: rowID)]
     }
 
-    private static func offers(for model: ModelInfo, downloads: [ModelDownload]) -> [ModelsWork.Offer] {
+    private static func offers(
+        for model: ModelInfo,
+        downloads: [ModelDownload],
+        device: AgentInfo.Device
+    ) -> [ModelsWork.Offer] {
         switch model.state {
         case .loaded:
             return [.unload(modelID: model.id)]
@@ -1352,7 +1357,7 @@ enum GetModelRow: Equatable, Sendable {
             guard let repo = model.repo, !repo.isEmpty else { return [] }
             return [.downloadRest(modelID: model.id, repo: repo)]
         case .noAccess:
-            return [.openAccessSetting(modelID: model.id)]
+            return device == .mac ? [.openAccessSetting(modelID: model.id)] : []
         case .tooLarge, .driveMissing, .unsupported:
             return []
         }
