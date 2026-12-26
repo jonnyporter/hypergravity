@@ -1504,7 +1504,7 @@ def race_confirm_remove(losing_count: int) -> str:
 
 
 # Labels and messages for `hyg split` and `hyg land --group`.
-SPLIT_USAGE = _i.Word("hyg.SPLIT_USAGE", "Use hyg split [SESSION] or hyg split --start [PLAN].")  # words: draft
+SPLIT_USAGE = _i.Word("hyg.SPLIT_USAGE", "Use hyg split [SESSION] or hyg split --start [ID].")  # words: draft
 SPLIT_BAD_ID = _i.Word("hyg.SPLIT_BAD_ID", "Split plan ID isn’t valid.")  # words: draft
 SPLIT_NO_GROUPS = _i.Word("hyg.SPLIT_NO_GROUPS", "No draft split plans found in this folder.")  # words: draft
 SPLIT_SELECT_GROUP = _i.Word("hyg.SPLIT_SELECT_GROUP", "Multiple split plans match. Specify one by ID.")  # words: draft

@@ -1164,7 +1164,7 @@
   "hyg.SPLIT_SELECT_GROUP": "Multiple split plans match. Specify one by ID.",
   "hyg.SPLIT_START_FLAGS": "Don’t combine --title, --target, or --mode with --start.",
   "hyg.SPLIT_TOUCHES": "touches",
-  "hyg.SPLIT_USAGE": "Use hyg split [SESSION] or hyg split --start [PLAN].",
+  "hyg.SPLIT_USAGE": "Use hyg split [SESSION] or hyg split --start [ID].",
   "hyg.TERMINAL_BAD_FLAG_ID": "Name a terminal ID.",
   "hyg.TERMINAL_BAD_ID": "That terminal ID isn’t valid.",
   "hyg.TERMINAL_BAD_TITLE": "Enter a terminal title of 200 characters or fewer.",
