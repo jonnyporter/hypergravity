@@ -8,14 +8,14 @@ in or out, and of an account nothing but the name of the plan is taken.
 from __future__ import annotations
 
 import asyncio
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 import hashlib
 import json
 import os
 import re
 import signal
 import tempfile
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -29,7 +29,7 @@ from .acp import NEEDS_SIGN_IN, option_values, options_map, start_acp
 from .adapters import ADAPTERS
 from .codex import start_codex, usage_of
 from .process import AgentProblem, RpcError, run
-from .programs import Place, typed
+from .programs import ACCOUNT_ENV_VARS, MAKER_ENV_PREFIXES, Place, env_prefix, typed
 from .setup import (
     APP_PAGES,
     INSTALL,
@@ -89,6 +89,7 @@ _CLAUDE_MODELS = {
 }
 _CLAUDE_MODELS_TIMEOUT = 10.0
 _ANTIGRAVITY_LEVELS_TIMEOUT = 5.0
+_VERSION_OPTIONAL_TIMEOUT = 3.0
 _CLAUDE_INIT_REQUEST = (
     json.dumps(
         {
@@ -217,29 +218,122 @@ def _no_longer_has(info: AgentInfo, part: str) -> str:
     return words.no_longer_has(info.name, info.version or "on your Mac", part)
 
 
-async def check(id: str, place: Place, env: dict[str, str]) -> AgentInfo:
+async def _run_in_dir(
+    argv: list[str], env: dict[str, str], *, cwd: str, limit: float = 20
+) -> tuple[int, str, str]:
+    """Run a short probe command in `cwd` so unrecognized flags cannot touch the helper folder."""
+    process = await asyncio.create_subprocess_exec(
+        *argv,
+        cwd=cwd,
+        env=env,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        start_new_session=True,
+    )
+    try:
+        out, err = await asyncio.wait_for(process.communicate(), limit)
+    except BaseException:
+        _signal_group(process.pid, signal.SIGKILL)
+        await process.wait()
+        raise
+    return process.returncode or 0, *(text.decode("utf-8", "replace").strip() for text in (out, err))
+
+
+async def check(
+    id: str,
+    place: Place,
+    env: dict[str, str],
+    *,
+    parent_id: str | None = None,
+    label: str | None = None,
+    kind: AgentKind = "builtin",
+    name: str | None = None,
+    acp_args: tuple[str, ...] | None = None,
+    account_env: Mapping[str, str] | None = None,
+    version_optional: bool = False,
+) -> AgentInfo:
     """What there is to say about one copy of a program. Its limits can come later."""
-    spec = ADAPTERS[id]
+    spec_id = parent_id or id
+    spec = ADAPTERS.get(spec_id)
+    if account_env is not None or kind == "account":
+        base_env = {
+            key: value
+            for key, value in env.items()
+            if key not in ACCOUNT_ENV_VARS and not key.startswith(MAKER_ENV_PREFIXES)
+        }
+        run_env = {**base_env, **(account_env or {})}
+    else:
+        run_env = env
+    is_acp = (
+        kind == "acp"
+        or acp_args is not None
+        or (spec is not None and spec.driver_kind == "acp")
+    )
     info = AgentInfo(
         id=id,
-        name=AGENT_NAMES[id],
+        name=name or (spec.name if spec is not None else id),
         found_in=place.app,
-        update_command=spec.update_command,
-        supports_helpers=spec.supports_helpers,
+        kind=kind,
+        parent_id=parent_id,
+        label=label,
+        update_command=spec.update_command if spec is not None else None,
+        supports_helpers=spec.supports_helpers if spec is not None else False,
     )
     try:
         async with asyncio.timeout(45):
-            code, said, problem = await run([place.program, "--version"], env)
-            if version := re.search(r"\d+\.\d+\.\d+(-[\w.]+)?", said):
-                info.version = version[0]
-            elif code:
-                raise AgentProblem(words.does_not_start(info.name, _reason(problem or said)))
-            if _is_older(info, _OLDEST[id]):
-                _too_old(info, place)
-            else:
-                await _CHECKS[id](info, place, env)
+            with (
+                tempfile.TemporaryDirectory(prefix="hypergravity-acp-")
+                if is_acp
+                else nullcontext(None)
+            ) as probe_dir:
+                version_limit = _VERSION_OPTIONAL_TIMEOUT if version_optional else 20
+                try:
+                    if probe_dir is not None:
+                        code, said, problem = await _run_in_dir(
+                            [place.program, "--version"],
+                            run_env,
+                            cwd=probe_dir,
+                            limit=version_limit,
+                        )
+                    else:
+                        code, said, problem = await run(
+                            [place.program, "--version"], run_env, limit=version_limit
+                        )
+                except TimeoutError:
+                    if not version_optional:
+                        raise
+                    code, said, problem = 1, "", ""
+                if not (code and version_optional) and (
+                    version := re.search(r"\d+\.\d+\.\d+(-[\w.]+)?", said)
+                ):
+                    info.version = version[0]
+                elif code and not version_optional:
+                    raise AgentProblem(words.does_not_start(info.name, _reason(problem or said)))
+                if spec is not None and _is_older(info, _OLDEST[spec_id]):
+                    _too_old(info, place)
+                elif kind == "acp" or acp_args is not None:
+                    await _check_acp(
+                        info,
+                        place,
+                        run_env,
+                        [place.program, *(acp_args or ())],
+                        account_env=account_env,
+                        folder=probe_dir,
+                    )
+                elif spec is not None and spec.driver_kind == "acp":
+                    await _check_acp(
+                        info,
+                        place,
+                        run_env,
+                        [place.program, *spec.acp_args],
+                        account_env=account_env,
+                        folder=probe_dir,
+                    )
+                else:
+                    await _CHECKS[spec_id](info, place, run_env, account_env)
     except _Lacks as exc:
-        if _is_older(info, _TRIED[id]):
+        if spec is not None and _is_older(info, _TRIED[spec_id]):
             _too_old(info, place)
         else:
             info.state, info.detail = "problem", _no_longer_has(info, str(exc))
@@ -259,51 +353,81 @@ async def check(id: str, place: Place, env: dict[str, str]) -> AgentInfo:
     return info
 
 
-def missing(id: str, old_app: str | None) -> AgentInfo:
+def missing(
+    id: str,
+    old_app: str | None,
+    *,
+    parent_id: str | None = None,
+    label: str | None = None,
+    kind: AgentKind = "builtin",
+    name: str | None = None,
+) -> AgentInfo:
     """There is no copy that could be started, at most an app that is too old to have one."""
-    spec = ADAPTERS[id]
+    spec_id = parent_id or id
+    spec = ADAPTERS.get(spec_id)
     info = AgentInfo(
         id=id,
-        name=AGENT_NAMES[id],
+        name=name or (spec.name if spec is not None else id),
         state="missing",
-        install=INSTALL.get(id),
-        update_command=spec.update_command,
-        supports_helpers=spec.supports_helpers,
+        install=INSTALL.get(spec_id),
+        kind=kind,
+        parent_id=parent_id,
+        label=label,
+        update_command=spec.update_command if spec is not None else None,
+        supports_helpers=spec.supports_helpers if spec is not None else False,
     )
     info.detail = words.not_on_this_mac(info.name)
-    if old_app:
+    if old_app and spec is not None:
         _too_old(info, Place("", old_app))
     return info
 
 
 def _too_old(info: AgentInfo, place: Place) -> None:
+    spec_id = info.parent_id or info.id
     info.state = "too_old"
     if place.app:
         info.found_in = place.app
         info.detail = words.too_old_app(place.app)
-        info.install = Install(page=APP_PAGES[place.app], command=INSTALL[info.id].command)
+        install = INSTALL.get(spec_id)
+        if place.app in APP_PAGES and install is not None:
+            info.install = Install(page=APP_PAGES[place.app], command=install.command)
     else:
-        spec = ADAPTERS.get(info.id)
+        spec = ADAPTERS.get(spec_id)
         if spec and spec.update_command:
             info.command = spec.update_command
         else:
-            updates_itself = info.id != "codex" or _numbers(info) >= _CODEX_UPDATES_ITSELF
-            info.command = typed(place, "update") if updates_itself else INSTALL["codex"].command
+            updates_itself = spec_id != "codex" or _numbers(info) >= _CODEX_UPDATES_ITSELF
+            install = INSTALL.get(spec_id)
+            info.command = (
+                typed(place, "update")
+                if updates_itself or install is None
+                else install.command
+            )
         info.detail = words.too_old(info.name, info.version or "", info.command)
 
 
-def _signed_out(info: AgentInfo, place: Place) -> None:
+def _signed_out(
+    info: AgentInfo, place: Place, env_vars: Mapping[str, str] | None = None
+) -> None:
+    spec_id = info.parent_id or info.id
     info.state = "signed_out"
-    sign_in_args = SIGN_IN.get(info.id)
-    info.command = typed(place, *sign_in_args) if sign_in_args else None
-    if info.id not in WAYS:
+    sign_in_args = SIGN_IN.get(spec_id)
+    if sign_in_args:
+        command = typed(place, *sign_in_args)
+        prefix = env_prefix(env_vars) if env_vars else ""
+        info.command = f"{prefix} {command}" if prefix else command
+    else:
+        info.command = None
+    way = WAYS.get(spec_id)
+    if way is None:
         if info.command:
             info.detail = words.sign_in_yourself(info.name, info.command)
         else:
             info.detail = words.sign_in_with_program(info.name)
         return
-    info.sign_in_on = list(WAYS[info.id].places)
-    if place.app in _ONE_SIGN_IN:
+    info.sign_in_on = list(way.places)
+    # Signing in to the maker app only updates the default account, not an isolated folder.
+    if place.app in _ONE_SIGN_IN and not env_vars:
         info.detail = words.not_signed_in_app(info.name, place.app)
     elif "phone" in info.sign_in_on and info.command:
         info.detail = words.not_signed_in(info.name, info.command)
@@ -516,7 +640,12 @@ def _claude_help_efforts(page: str) -> list[str]:
     return []
 
 
-async def _check_claude(info: AgentInfo, place: Place, env: dict[str, str]) -> None:
+async def _check_claude(
+    info: AgentInfo,
+    place: Place,
+    env: dict[str, str],
+    account_env: Mapping[str, str] | None = None,
+) -> None:
     modes = [word for mode in CLAUDE_MODES for word in ("--permission-mode", mode)]
     code, page, problem = await run([place.program, *modes, "--help"], env)
     if code and "--permission-mode" in problem:
@@ -539,7 +668,7 @@ async def _check_claude(info: AgentInfo, place: Place, env: dict[str, str]) -> N
         if not is_signed_in:
             raise _Lacks("auth status") from exc
     if not is_signed_in:
-        return _signed_out(info, place)
+        return _signed_out(info, place, account_env)
     models = await _claude_models(place.program, env)
     if not models:
         help_efforts = _claude_help_efforts(page) if not code else []
@@ -552,7 +681,12 @@ async def _check_claude(info: AgentInfo, place: Place, env: dict[str, str]) -> N
     info.state = "ready"
 
 
-async def _check_codex(info: AgentInfo, place: Place, env: dict[str, str]) -> None:
+async def _check_codex(
+    info: AgentInfo,
+    place: Place,
+    env: dict[str, str],
+    account_env: Mapping[str, str] | None = None,
+) -> None:
     peer = await start_codex(place.program, env, str(Path.home()), nothing, nothing)
 
     async def ask(method: str, part: str) -> dict[str, Any]:
@@ -570,7 +704,7 @@ async def _check_codex(info: AgentInfo, place: Place, env: dict[str, str]) -> No
         said = await ask("account/read", "requiresOpenaiAuth")
         account = said.get("account") or {}
         if not account and said["requiresOpenaiAuth"]:
-            return _signed_out(info, place)
+            return _signed_out(info, place, account_env)
         info.state = "ready"
         info.plan = _CODEX_PLANS.get(str(account.get("planType")))
         info._account_fingerprint = _fingerprint(
@@ -634,11 +768,21 @@ def _acp_thought_levels(options: dict[str, dict[str, Any]]) -> tuple[list[str], 
 
 
 async def _check_acp(
-    info: AgentInfo, place: Place, env: dict[str, str], argv: list[str]
+    info: AgentInfo,
+    place: Place,
+    env: dict[str, str],
+    argv: list[str],
+    *,
+    account_env: Mapping[str, str] | None = None,
+    folder: str | None = None,
 ) -> None:
     # Probe inside an empty temp directory so agents never touch the home folder.
-    with tempfile.TemporaryDirectory(prefix="hypergravity-acp-") as folder:
-        peer = await start_acp(argv, info.name, env, folder, nothing, nothing)
+    with (
+        nullcontext(folder)
+        if folder is not None
+        else tempfile.TemporaryDirectory(prefix="hypergravity-acp-")
+    ) as probe_dir:
+        peer = await start_acp(argv, info.name, env, probe_dir, nothing, nothing)
         try:
             protocol = peer.about.get("protocolVersion")
             if type(protocol) is not int:
@@ -646,7 +790,7 @@ async def _check_acp(
             if protocol != 1:
                 raise _Lacks("ACP version 1")
             # It tells its models only to a session. This one stays empty.
-            opened = await peer.ask("session/new", {"cwd": folder, "mcpServers": []})
+            opened = await peer.ask("session/new", {"cwd": probe_dir, "mcpServers": []})
             if not isinstance(opened, dict):
                 raise TypeError("session/new")
             if not opened.get("sessionId"):
@@ -710,7 +854,7 @@ async def _check_acp(
             _always_a_model(info)
         except RpcError as exc:
             if exc.code == NEEDS_SIGN_IN:
-                return _signed_out(info, place)
+                return _signed_out(info, place, account_env)
             if exc.code in _UNKNOWN:
                 raise _Lacks("session/new") from exc
             raise
@@ -718,16 +862,24 @@ async def _check_acp(
             await peer.close()
 
 
-def _acp_check(
-    acp_args: tuple[str, ...],
-) -> Callable[[AgentInfo, Place, dict[str, str]], Awaitable[None]]:
-    async def run_check(info: AgentInfo, place: Place, env: dict[str, str]) -> None:
-        await _check_acp(info, place, env, [place.program, *acp_args])
+_CheckFn = Callable[
+    [AgentInfo, Place, dict[str, str], Mapping[str, str] | None], Awaitable[None]
+]
+
+
+def _acp_check(acp_args: tuple[str, ...]) -> _CheckFn:
+    async def run_check(
+        info: AgentInfo,
+        place: Place,
+        env: dict[str, str],
+        account_env: Mapping[str, str] | None = None,
+    ) -> None:
+        await _check_acp(info, place, env, [place.program, *acp_args], account_env=account_env)
 
     return run_check
 
 
-_CHECKS: dict[str, Callable[[AgentInfo, Place, dict[str, str]], Awaitable[None]]] = {
+_CHECKS: dict[str, _CheckFn] = {
     "claude": _check_claude,
     "codex": _check_codex,
     **{

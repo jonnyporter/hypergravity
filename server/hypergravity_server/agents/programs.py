@@ -13,8 +13,29 @@ import os
 import re
 import shlex
 import signal
+import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+
+from ..config import get_config_path
+from .adapters import ADAPTERS
+
+ACCOUNT_ENV_VARS = (
+    "CLAUDE_CONFIG_DIR",
+    "CODEX_HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME",
+)
+MAKER_ENV_PREFIXES = (
+    "ANTHROPIC_",
+    "OPENAI_",
+    "CLAUDE",
+    "CODEX_",
+    "MCP_",
+)
+_SLUG_RE = re.compile(r"[^a-z0-9_-]+")
 
 _USUAL_FOLDERS = (
     "~/.local/bin",
@@ -212,8 +233,87 @@ def typed(place: Place, *arguments: str) -> str:
     return shlex.join([name if is_known else place.program, *arguments])
 
 
-def surroundings(path: str) -> dict[str, str]:
-    """The environment for an agent: ours, without what belongs to us or to another agent."""
+def path_marks(program: str) -> tuple[tuple[str, int, int], ...]:
+    """File identity marks for one explicit executable path."""
+    try:
+        about = os.stat(program)
+    except OSError:
+        return ()
+    return ((program, about.st_ino, about.st_ctime_ns),)
+
+
+def _slug_part(raw: str, fallback: str, max_len: int = 32) -> str:
+    slug = _SLUG_RE.sub("-", raw.lower()).strip("_-")
+    trimmed = slug[:max_len].rstrip("_-")
+    return trimmed or fallback
+
+
+def create_account_dir(kind: str, label: str, *, base_dir: Path | None = None) -> Path:
+    """Create a colon-free mode 0700 sign-in folder for an isolated account."""
+    spec = ADAPTERS.get(kind)
+    if spec is None or spec.account_env is None:
+        raise ValueError(f"Unsupported account kind: {kind}")
+    root = base_dir if base_dir is not None else get_config_path().parent / "accounts"
+    root_abs = Path(os.path.abspath(root))
+    if ":" in str(root_abs) or ":" in str(root_abs.resolve()):
+        raise ValueError("Account directory can’t contain colons.")
+    root_existed = root_abs.exists()
+    root_abs.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # Leave permissions alone on an existing caller-supplied directory.
+    if base_dir is None or not root_existed:
+        os.chmod(root_abs, 0o700)
+    folder_name = f"{_slug_part(kind, 'agent', 16)}-{_slug_part(label, 'account', 24)}-{uuid.uuid4().hex[:8]}"
+    account_dir = Path(os.path.abspath(root_abs / folder_name))
+    if ":" in str(account_dir) or ":" in str(account_dir.resolve()):
+        raise ValueError("Account directory can’t contain colons.")
+    resolved_root = root_abs.resolve()
+    resolved_dir = account_dir.resolve()
+    if resolved_dir.parent != resolved_root:
+        raise ValueError("Invalid account directory path.")
+    account_dir.mkdir(mode=0o700, parents=False, exist_ok=False)
+    os.chmod(account_dir, 0o700)
+    if spec.account_env == "xdg":
+        for sub in ("config", "data", "state"):
+            sub_dir = account_dir / sub
+            sub_dir.mkdir(mode=0o700, exist_ok=True)
+            os.chmod(sub_dir, 0o700)
+    return account_dir
+
+
+def account_env_for(kind: str, env_dir: str | Path) -> dict[str, str]:
+    """Environment variables that isolate one account of a built-in agent."""
+    spec = ADAPTERS.get(kind)
+    mode = spec.account_env if spec is not None else None
+    if mode is None:
+        raise ValueError(f"Unsupported account kind: {kind}")
+    folder = str(env_dir)
+    if not folder or ":" in folder:
+        raise ValueError("Account directory can’t contain colons.")
+    if mode == "claude":
+        return {"CLAUDE_CONFIG_DIR": folder}
+    if mode == "codex":
+        return {"CODEX_HOME": folder}
+    if mode == "xdg":
+        base = Path(folder)
+        return {
+            "XDG_CONFIG_HOME": str(base / "config"),
+            "XDG_DATA_HOME": str(base / "data"),
+            "XDG_STATE_HOME": str(base / "state"),
+        }
+    raise ValueError(f"Unsupported account env mode: {mode}")
+
+
+def env_prefix(env_vars: Mapping[str, str]) -> str:
+    """Shell-quoted environment variable prefix for a Terminal command."""
+    return " ".join(f"{key}={shlex.quote(value)}" for key, value in env_vars.items())
+
+
+def surroundings(path: str, *, isolated: bool = False) -> dict[str, str]:
+    """The environment for an agent: ours, without what belongs to us or to another agent.
+
+    Pass `isolated=True` for separate-account subprocesses so inherited account and maker
+    variables are stripped even outside an agent shell.
+    """
     inside_agent = "CLAUDECODE" in os.environ
     env: dict[str, str] = {}
     for key, value in os.environ.items():
@@ -221,8 +321,10 @@ def surroundings(path: str) -> dict[str, str]:
             continue
         if key in ("CLAUDECODE", "VIRTUAL_ENV", "CLAUDE_EFFORT", "CLAUDE_PID"):
             continue
+        if isolated and (key in ACCOUNT_ENV_VARS or key.startswith(MAKER_ENV_PREFIXES)):
+            continue
         # Set by the agent that started this helper, and meant for itself only.
-        if inside_agent and key.startswith(("ANTHROPIC_", "CLAUDE", "CODEX_", "MCP_")):
+        if inside_agent and key.startswith(MAKER_ENV_PREFIXES):
             continue
         env[key] = value
     env["PATH"] = path

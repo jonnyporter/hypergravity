@@ -1582,6 +1582,14 @@ ENDPOINT_INVALID_PORT: Sentence = "Invalid port in endpoint address."
 # words: draft
 ENDPOINT_NO_RELATIVE_PATH: Sentence = "Endpoint address can’t include relative path segments."
 
+# A custom endpoint has no API key saved in Keychain.
+# words: draft
+ENDPOINT_MISSING_KEY: Sentence = "No API key is saved for this endpoint."
+
+# A custom endpoint was loaded before the HTTP endpoint driver is connected.
+# words: draft
+ENDPOINT_NOT_READY: Sentence = "Custom endpoints aren’t ready to run yet."
+
 
 # ------------------------------------------------------------- notifications
 

@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import time
 from collections.abc import Coroutine
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -18,19 +20,33 @@ from typing import Any, Protocol
 from .. import words
 from ..config import _write_private_file, get_config_path
 from ..pacing import Pacer
+from ..db import AgentAccount, AgentAcp, AgentEndpoint, Database
 from .acp import AcpAgent
 from .adapters import ADAPTERS
-from .checks import AGENT_NAMES, AgentInfo, AgentUsage, antigravity_limits, check, missing
+from .checks import (
+    AGENT_NAMES,
+    AgentInfo,
+    AgentModel,
+    AgentUsage,
+    EndpointProtocol,
+    antigravity_limits,
+    check,
+    missing,
+)
 from .claude_code import ClaudeCode
 from .codex import Codex
+from .endpoint_url import EndpointURLError, validate_endpoint_url
+from .keychain import KeychainError, KeychainStore
 from .process import AgentProblem
 from .programs import (
     Place,
+    account_env_for,
     find_old_app,
     find_places,
     forget_search_path,
     has_agents_override,
     marks_of,
+    path_marks,
     search_path,
     surroundings,
 )
@@ -49,6 +65,7 @@ _FRESH_IN_VIEW = {"signed_out": 3.0, "problem": 20.0}
 _PAUSE_TIMES = 5
 # Avoid re-running the login shell on repeated requests for an absent agent.
 _MISS_REFRESH_SECONDS = 30.0
+_PROBE_CONCURRENCY = 4
 
 
 class Driver(Protocol):
@@ -74,6 +91,9 @@ class _Known:
     saved_plan: str | None = None
     saved_fingerprint: str | None = None
     generation: int = 0
+    account_env: dict[str, str] | None = None
+    program_path: str | None = None
+    acp_args: tuple[str, ...] | None = None
 
     @property
     def is_checked_now(self) -> bool:
@@ -83,8 +103,19 @@ class _Known:
         return self.checked_at is None or time.monotonic() - self.checked_at > seconds
 
 
+def _endpoint_models(endpoint: AgentEndpoint) -> list[AgentModel]:
+    seen: dict[str, None] = {}
+    for raw in (endpoint.default_model, *endpoint.extra_models):
+        model_id = raw.strip()
+        if model_id:
+            seen.setdefault(model_id, None)
+    return [AgentModel(id=model_id, name=model_id) for model_id in seen]
+
+
 class AgentCatalog:
-    def __init__(self, pacer: Pacer | None = None) -> None:
+    def __init__(
+        self, pacer: Pacer | None = None, *, keychain: KeychainStore | None = None
+    ) -> None:
         self.pacer = (
             pacer if pacer is not None else Pacer(get_config_path().parent / "pacing" / "plans.json")
         )
@@ -100,6 +131,8 @@ class AgentCatalog:
         }
         self._tasks: set[asyncio.Task[None]] = set()
         self._sign_ins = SignIns(done=self.recheck)
+        self._probe_limit = asyncio.Semaphore(_PROBE_CONCURRENCY)
+        self._keychain = keychain
         self._path_refreshed_at: float | None = None
 
     def _make_known(self, spec: Any, now: float) -> _Known:
@@ -154,6 +187,189 @@ class AgentCatalog:
         except OSError:
             pass
 
+    def _ensure_keychain(self) -> KeychainStore | None:
+        if self._keychain is None:
+            with suppress(KeychainError):
+                self._keychain = KeychainStore()
+        return self._keychain
+
+    def _has_endpoint_key(self, keychain_ref: str) -> bool:
+        store = self._ensure_keychain()
+        if store is None:
+            return False
+        try:
+            return store.has(keychain_ref)
+        except (KeychainError, ValueError):
+            return False
+
+    def _endpoint_info(self, endpoint: AgentEndpoint, *, has_key: bool | None = None) -> AgentInfo:
+        key_saved = self._has_endpoint_key(endpoint.keychain_ref) if has_key is None else has_key
+        try:
+            safe_url: str | None = validate_endpoint_url(endpoint.base_url)
+        except EndpointURLError:
+            safe_url = None
+        protocol: EndpointProtocol | None = (
+            endpoint.protocol if endpoint.protocol in ("openai", "anthropic") else None
+        )
+        # Keep endpoints out of "ready" until the remote_api driver (w5-5) is connected.
+        return AgentInfo(
+            id=endpoint.id,
+            name=endpoint.name,
+            kind="api",
+            state="problem",
+            detail=words.ENDPOINT_NOT_READY if key_saved else words.ENDPOINT_MISSING_KEY,
+            protocol=protocol,
+            base_url=safe_url,
+            has_key=key_saved,
+            default_model=endpoint.default_model,
+            models=_endpoint_models(endpoint),
+        )
+
+    def _env_for(self, known: _Known, path: str) -> dict[str, str]:
+        if known.info.kind == "account":
+            return {**surroundings(path, isolated=True), **(known.account_env or {})}
+        return surroundings(path)
+
+    def _check_custom_id(self, id: str, kind: str) -> None:
+        if id == LOCAL_AGENT or id in ADAPTERS:
+            raise ValueError(f"Agent ID is reserved: {id}")
+        old = self._known.get(id)
+        if old is not None and old.info.kind != kind:
+            raise ValueError(f"Agent ID already belongs to another kind: {id}")
+
+    def _replace_known(self, id: str, new: _Known) -> None:
+        old = self._known.get(id)
+        self._known[id] = new
+        if old is None:
+            return
+        if old.check is not None:
+            old.check.cancel()
+        if old.info.kind != new.info.kind or old.account_env != new.account_env:
+            self._sign_ins.drop(id)
+            if old.info.kind == "account":
+                self._forget_account_state(id)
+
+    def _forget_account_state(self, id: str) -> None:
+        self.pacer.forget(id)
+        had_account = id in self._accounts
+        self._set_account(id, None, None)
+        if had_account:
+            self._save_accounts()
+
+    async def load(self, db: Database, *, keychain: KeychainStore | None = None) -> None:
+        """Load persisted accounts, custom ACP agents, and custom endpoints from SQLite."""
+        if keychain is not None:
+            self._keychain = keychain
+        for account in await db.list_agent_accounts():
+            try:
+                self.add_account(account, restore_saved=True)
+            except ValueError:
+                continue
+        for acp in await db.list_agent_acp():
+            try:
+                self.add_acp(acp)
+            except ValueError:
+                continue
+        endpoints = await db.list_agent_endpoints()
+        if endpoints:
+            self._ensure_keychain()
+        for endpoint in endpoints:
+            has_key = await asyncio.to_thread(self._has_endpoint_key, endpoint.keychain_ref)
+            try:
+                self.upsert_endpoint(endpoint, has_key=has_key)
+            except ValueError:
+                continue
+
+    def add_account(self, account: AgentAccount, *, restore_saved: bool = False) -> AgentInfo:
+        """Register an isolated account entry for probing and sign-in."""
+        self._check_custom_id(account.id, "account")
+        spec = ADAPTERS.get(account.kind)
+        if spec is None or spec.account_env is None:
+            raise ValueError(f"Unsupported account kind: {account.kind}")
+        env_vars = account_env_for(account.kind, account.env_dir)
+        old = self._known.get(account.id)
+        use_saved = restore_saved and (
+            old is None or (old.info.kind == "account" and old.account_env == env_vars)
+        )
+        saved = self._accounts.get(account.id) if use_saved else None
+        usage = (
+            [AgentUsage(**row) for row in self.pacer.readings(account.id, time.time())]
+            if use_saved
+            else []
+        )
+        info = AgentInfo(
+            id=account.id,
+            name=spec.name,
+            kind="account",
+            parent_id=account.kind,
+            label=account.label,
+            usage=usage,
+            update_command=spec.update_command,
+            supports_helpers=spec.supports_helpers,
+        )
+        self._replace_known(
+            account.id,
+            _Known(
+                info,
+                saved_plan=saved.get("plan") if saved else None,
+                saved_fingerprint=saved.get("fingerprint") if saved else None,
+                account_env=env_vars,
+            ),
+        )
+        return info
+
+    def add_acp(self, acp: AgentAcp) -> AgentInfo:
+        """Register a custom ACP agent entry for probing."""
+        self._check_custom_id(acp.id, "acp")
+        info = AgentInfo(
+            id=acp.id,
+            name=acp.name,
+            kind="acp",
+        )
+        self._replace_known(
+            acp.id,
+            _Known(
+                info,
+                program_path=acp.command,
+                acp_args=tuple(acp.args),
+            ),
+        )
+        return info
+
+    def upsert_endpoint(
+        self, endpoint: AgentEndpoint, *, has_key: bool | None = None
+    ) -> AgentInfo:
+        """Register or update a custom HTTP endpoint entry without probing it."""
+        self._check_custom_id(endpoint.id, "api")
+        info = self._endpoint_info(endpoint, has_key=has_key)
+        self._replace_known(endpoint.id, _Known(info, checked_at=time.monotonic()))
+        return info
+
+    async def _remove_known(self, id: str, kind: str) -> bool:
+        known = self._known.get(id)
+        if known is None or known.info.kind != kind:
+            return False
+        self._known.pop(id, None)
+        if kind == "account":
+            self._forget_account_state(id)
+        sign_in_task = self._sign_ins.task_of(id)
+        self._sign_ins.drop(id)
+        if known.check is not None:
+            known.check.cancel()
+            await asyncio.gather(known.check, return_exceptions=True)
+        if sign_in_task is not None:
+            await self._sign_ins.stop_task(id, sign_in_task)
+        return True
+
+    async def remove_account(self, id: str) -> bool:
+        return await self._remove_known(id, "account")
+
+    async def remove_acp(self, id: str) -> bool:
+        return await self._remove_known(id, "acp")
+
+    async def remove_endpoint(self, id: str) -> bool:
+        return await self._remove_known(id, "api")
+
     def _refresh_search_path(self) -> bool:
         if has_agents_override():
             return False
@@ -197,10 +413,10 @@ class AgentCatalog:
 
     def infos(self) -> list[AgentInfo]:
         """What is known now. Checks again in the background when that is old."""
-        for id, known in self._known.items():
-            if known.is_older_than(_FRESH_SECONDS):
+        for id, known in list(self._known.items()):
+            if known.info.kind != "api" and known.is_older_than(_FRESH_SECONDS):
                 self._begin(id)
-        return [self._info(id) for id in self._known]
+        return [info for id in list(self._known) if (info := self._info(id)) is not None]
 
     async def look(self, *, again: bool = False, in_view: bool = False) -> list[AgentInfo]:
         """The same for a person. What was installed, updated or removed since is noticed at once.
@@ -211,34 +427,34 @@ class AgentCatalog:
         path = await search_path()
         await self._discover(path)
         if again:
-            for id, known in self._known.items():
+            for id, known in list(self._known.items()):
                 # Pressed twice, the first check goes on. Otherwise it would never come to an end.
-                if not known.is_checked_now:
+                if known.info.kind != "api" and not known.is_checked_now:
                     self.recheck(id)
         self.infos()
-        for id, known in self._known.items():
-            if known.is_checked_now:
+        for id, known in list(self._known.items()):
+            if known.info.kind == "api" or known.is_checked_now:
                 continue
             if await self._has_changed(id, path):
                 self.recheck(id)
             elif in_view and (fresh := _FRESH_IN_VIEW.get(known.info.state)):
                 if known.is_older_than(max(fresh, known.took * _PAUSE_TIMES)):
                     self._begin(id)
-        return [self._info(id) for id in self._known]
+        return [info for id in list(self._known) if (info := self._info(id)) is not None]
 
     async def settled(self) -> list[AgentInfo]:
         """The same, once everything is checked."""
         await self._discover()
         self.infos()
-        while self._tasks:
-            await asyncio.wait(self._tasks)
-        return [self._info(id) for id in self._known]
+        while pending := set(self._tasks):
+            await asyncio.wait(pending)
+        return [info for id in list(self._known) if (info := self._info(id)) is not None]
 
     def recheck(self, id: str) -> None:
         """Something has happened to it, so what is known no longer counts. Only one that was ready
         is taken for ready until something else is found."""
         known = self._known.get(id)
-        if known is None:
+        if known is None or known.info.kind == "api":
             return
         if known.check is not None:
             known.check.cancel()
@@ -248,6 +464,12 @@ class AgentCatalog:
                 id=id,
                 name=known.info.name,
                 usage=known.info.usage,
+                kind=known.info.kind,
+                parent_id=known.info.parent_id,
+                label=known.info.label,
+                protocol=known.info.protocol,
+                base_url=known.info.base_url,
+                has_key=known.info.has_key,
                 update_command=known.info.update_command,
                 supports_helpers=known.info.supports_helpers,
             )
@@ -255,21 +477,29 @@ class AgentCatalog:
 
     async def close(self) -> None:
         await self._sign_ins.close()
-        for task in self._tasks:
+        for task in list(self._tasks):
             task.cancel()
-        await asyncio.gather(*self._tasks, return_exceptions=True)
+        await asyncio.gather(*list(self._tasks), return_exceptions=True)
 
-    def _info(self, id: str) -> AgentInfo:
-        info = self._known[id].info
-        return info.model_copy(update={"sign_in": self._sign_ins.of(id)})
+    def _info(self, id: str) -> AgentInfo | None:
+        known = self._known.get(id)
+        if known is None:
+            return None
+        return known.info.model_copy(update={"sign_in": self._sign_ins.of(id)})
 
     async def _has_changed(self, id: str, path: str | None = None) -> bool:
-        program = _PROGRAMS.get(id)
         known = self._known.get(id)
-        if program is None or known is None:
+        if known is None or known.info.kind == "api":
+            return False
+        if known.info.kind == "acp":
+            return path_marks(known.program_path or "") != known.marks
+        program = _PROGRAMS.get(known.info.parent_id or id)
+        if program is None:
             return False
         if path is None:
             path = await search_path()
+        if self._known.get(id) is not known:
+            return True
         return marks_of(program, path) != known.marks
 
     def _start(self, work: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
@@ -280,84 +510,133 @@ class AgentCatalog:
 
     def _begin(self, id: str) -> None:
         known = self._known.get(id)
-        if known is not None and not known.is_checked_now:
+        if known is not None and known.info.kind != "api" and not known.is_checked_now:
             known.check = self._start(self._check(id))
 
     async def _check(self, id: str) -> None:
         """The first copy that can be used is taken, also when nobody is signed in to it yet."""
         known = self._known.get(id)
-        name = _PROGRAMS.get(id)
-        if known is None or name is None:
+        if known is None or known.info.kind == "api":
+            return
+        if known.info.kind == "acp":
+            program_path = known.program_path or ""
+            path = await search_path()
+            async with self._probe_limit:
+                if self._known.get(id) is not known:
+                    return
+                began = time.monotonic()
+                env = self._env_for(known, path)
+                marks = path_marks(program_path)
+                if Path(program_path).is_file() and os.access(program_path, os.X_OK):
+                    place: Place | None = Place(program_path)
+                    info = await check(
+                        id,
+                        place,
+                        env,
+                        kind="acp",
+                        name=known.info.name,
+                        acp_args=known.acp_args,
+                        version_optional=True,
+                    )
+                else:
+                    info, place = missing(id, None, kind="acp", name=known.info.name), None
+                if self._known.get(id) is not known:
+                    return
+                known.info, known.place, known.marks = info, place, marks
+                known.checked_at = time.monotonic()
+                known.took = known.checked_at - began
+            return
+        spec_id = known.info.parent_id or id
+        name = _PROGRAMS.get(spec_id)
+        if name is None:
             return
         path = await search_path()
-        began = time.monotonic()
-        env, marks = surroundings(path), marks_of(name, path)
-        info, place = missing(id, find_old_app(name)), None
-        for number, other in enumerate(find_places(name, path)):
-            found = await check(id, other, env)
-            is_usable = found.state in ("ready", "signed_out")
-            if number == 0 or is_usable:
-                info, place = found, other
-            if is_usable:
-                break
-        if self._known.get(id) is not known:
-            return
-        fresh_usage = list(info.usage)
-        plan_changed = (
-            known.saved_plan is not None
-            and info.plan is not None
-            and info.plan != known.saved_plan
-        )
-        account_changed = (
-            known.saved_fingerprint is not None
-            and info._account_fingerprint is not None
-            and info._account_fingerprint != known.saved_fingerprint
-        )
-        if info.state == "signed_out" or plan_changed or account_changed:  # Whoever signs in next may be somebody else.
-            self.pacer.forget(id)
-            known.generation += 1
-            known.limits_at = None
-            if info.state == "signed_out":
-                known.saved_plan = None
-                known.saved_fingerprint = None
-            else:
-                known.saved_plan = info.plan
-                known.saved_fingerprint = info._account_fingerprint
-            self._set_account(id, known.saved_plan, known.saved_fingerprint)
-            self._save_accounts()
-        else:
-            now_ts = time.time()
-            kept_usage = [u for u in known.info.usage if not u.resets_at or u.resets_at > now_ts]
-            info.usage = info.usage or kept_usage
-            if info.plan is not None or info._account_fingerprint is not None:
-                next_plan = info.plan if info.plan is not None else known.saved_plan
-                next_fp = (
-                    info._account_fingerprint
-                    if info._account_fingerprint is not None
-                    else known.saved_fingerprint
+        async with self._probe_limit:
+            if self._known.get(id) is not known:
+                return
+            began = time.monotonic()
+            env, marks = self._env_for(known, path), marks_of(name, path)
+            info = missing(
+                id,
+                find_old_app(name),
+                parent_id=known.info.parent_id,
+                label=known.info.label,
+                kind=known.info.kind,
+            )
+            place = None
+            for number, other in enumerate(find_places(name, path)):
+                found = await check(
+                    id,
+                    other,
+                    env,
+                    parent_id=known.info.parent_id,
+                    label=known.info.label,
+                    kind=known.info.kind,
+                    account_env=known.account_env,
                 )
-                if (next_plan, next_fp) != (known.saved_plan, known.saved_fingerprint):
-                    known.saved_plan = next_plan
-                    known.saved_fingerprint = next_fp
-                    self._set_account(id, next_plan, next_fp)
-                    self._save_accounts()
-        known.info, known.place, known.marks = info, place, marks
-        known.checked_at = time.monotonic()
-        known.took = known.checked_at - began
-        if info.state == "ready":
-            if fresh_usage:
-                self.pacer.saw(id, [u.model_dump() for u in fresh_usage], time.time())
-            self._sign_ins.drop(id)
-            if id == "antigravity" and place is not None:
-                known.limits_at = time.monotonic()
-                self._start(self._ask_for_limits(info, place, env, known, known.generation))
+                is_usable = found.state in ("ready", "signed_out")
+                if number == 0 or is_usable:
+                    info, place = found, other
+                if is_usable:
+                    break
+            if self._known.get(id) is not known:
+                return
+            fresh_usage = list(info.usage)
+            plan_changed = (
+                known.saved_plan is not None
+                and info.plan is not None
+                and info.plan != known.saved_plan
+            )
+            account_changed = (
+                known.saved_fingerprint is not None
+                and info._account_fingerprint is not None
+                and info._account_fingerprint != known.saved_fingerprint
+            )
+            if info.state == "signed_out" or plan_changed or account_changed:  # Whoever signs in next may be somebody else.
+                self.pacer.forget(id)
+                known.generation += 1
+                known.limits_at = None
+                if info.state == "signed_out":
+                    known.saved_plan = None
+                    known.saved_fingerprint = None
+                else:
+                    known.saved_plan = info.plan
+                    known.saved_fingerprint = info._account_fingerprint
+                self._set_account(id, known.saved_plan, known.saved_fingerprint)
+                self._save_accounts()
+            else:
+                now_ts = time.time()
+                kept_usage = [u for u in known.info.usage if not u.resets_at or u.resets_at > now_ts]
+                info.usage = info.usage or kept_usage
+                if info.plan is not None or info._account_fingerprint is not None:
+                    next_plan = info.plan if info.plan is not None else known.saved_plan
+                    next_fp = (
+                        info._account_fingerprint
+                        if info._account_fingerprint is not None
+                        else known.saved_fingerprint
+                    )
+                    if (next_plan, next_fp) != (known.saved_plan, known.saved_fingerprint):
+                        known.saved_plan = next_plan
+                        known.saved_fingerprint = next_fp
+                        self._set_account(id, next_plan, next_fp)
+                        self._save_accounts()
+            known.info, known.place, known.marks = info, place, marks
+            known.checked_at = time.monotonic()
+            known.took = known.checked_at - began
+            if info.state == "ready":
+                if fresh_usage:
+                    self.pacer.saw(id, [u.model_dump() for u in fresh_usage], time.time())
+                self._sign_ins.drop(id)
+                if spec_id == "antigravity" and place is not None:
+                    known.limits_at = time.monotonic()
+                    self._start(self._ask_for_limits(info, place, env, known, known.generation))
 
     def refresh_limits(self, id: str, *, force: bool = False) -> None:
         """Refreshes limits in the background for agents with a usage command, throttled to 60 s."""
-        if id != "antigravity":
-            return
         known = self._known.get(id)
-        if known is None or known.info.state != "ready" or known.place is None:
+        if known is None or (known.info.parent_id or id) != "antigravity":
+            return
+        if known.info.state != "ready" or known.place is None:
             return
         now = time.monotonic()
         if not force and known.limits_at is not None and now - known.limits_at < _LIMITS_FRESH_SECONDS:
@@ -368,7 +647,7 @@ class AgentCatalog:
     async def _refresh_antigravity_limits(
         self, known: _Known, info: AgentInfo, place: Place, generation: int
     ) -> None:
-        env = surroundings(await search_path())
+        env = self._env_for(known, await search_path())
         await self._ask_for_limits(info, place, env, known, generation)
 
     async def _ask_for_limits(
@@ -400,12 +679,26 @@ class AgentCatalog:
             if spec := ADAPTERS.get(id):
                 raise AgentProblem(words.not_on_this_mac(spec.name))
             raise AgentProblem(words.AGENT_NOT_AVAILABLE)
+        if known.info.kind == "api":
+            return known
         if known.info.state == "missing":
             self._refresh_search_path()
-        if even_ready or known.info.state != "ready" or await self._has_changed(id):
+        changed = False
+        if not even_ready and known.info.state == "ready":
+            changed = await self._has_changed(id)
+        current = self._known.get(id)
+        if current is None:
+            raise AgentProblem(words.AGENT_NOT_AVAILABLE)
+        if current.info.kind == "api":
+            return current
+        if current is not known or even_ready or current.info.state != "ready" or changed:
             self._begin(id)
-            while known.check is not None and not known.check.done():
-                await asyncio.wait({known.check})
+            while (
+                (current := self._known.get(id)) is not None
+                and current.check is not None
+                and not current.check.done()
+            ):
+                await asyncio.wait({current.check})
         known = self._known.get(id)
         if known is None:
             raise AgentProblem(words.AGENT_NOT_AVAILABLE)
@@ -425,19 +718,42 @@ class AgentCatalog:
             raise AgentProblem(info.detail or words.does_not_answer(info.name))
         if on not in info.sign_in_on:
             raise AgentProblem(words.only_on_the_mac(info.name))
-        env = surroundings(await search_path())
-        await self._sign_ins.start(id, known.place.program, env, on)
-        if id not in self._known:
+        path = await search_path()
+        current = self._known.get(id)
+        if current is not known or current.place is None:
             raise AgentProblem(words.AGENT_NOT_AVAILABLE)
-        return self._info(id)
+        env = self._env_for(current, path)
+        started = await self._sign_ins.start(
+            id,
+            current.place.program,
+            env,
+            on,
+            way_id=current.info.parent_id or id,
+            still_current=lambda: self._known.get(id) is current,
+        )
+        if started is None:
+            raise AgentProblem(words.AGENT_NOT_AVAILABLE)
+        latest_known = self._known.get(id)
+        if (
+            latest_known is None
+            or latest_known.info.kind != current.info.kind
+            or latest_known.account_env != current.account_env
+        ):
+            await self._sign_ins.stop_task(id, started)
+            raise AgentProblem(words.AGENT_NOT_AVAILABLE)
+        latest = self._info(id)
+        if latest is None:
+            raise AgentProblem(words.AGENT_NOT_AVAILABLE)
+        return latest
 
     async def stop_signing_in(self, id: str) -> AgentInfo:
-        if id not in self._known:
+        if self._known.get(id) is None:
             raise AgentProblem(words.AGENT_NOT_AVAILABLE)
         await self._sign_ins.stop(id)
-        if id not in self._known:
+        info = self._info(id)
+        if info is None:
             raise AgentProblem(words.AGENT_NOT_AVAILABLE)
-        return self._info(id)
+        return info
 
     # Working
 
@@ -457,39 +773,50 @@ class AgentCatalog:
 
     async def driver(self, id: str, turn: AgentTurn, ref: str | None) -> Driver:
         known = await self._checked(id)
+        if known.info.kind == "api":
+            # Guard until remote_api (w5-5) is connected.
+            raise AgentProblem(known.info.detail or words.ENDPOINT_NOT_READY)
         name = known.info.name
         if known.info.state == "signed_out":
             raise AgentProblem(words.sign_in_first(name))
         if known.info.state != "ready" or known.place is None:
             raise AgentProblem(known.info.detail or words.does_not_answer(name))
-        program, env = known.place.program, surroundings(await search_path())
+        path = await search_path()
+        current = self._known.get(id)
+        if current is not known or current.place is None:
+            raise AgentProblem(words.AGENT_NOT_AVAILABLE)
+        program, env = current.place.program, self._env_for(current, path)
 
-        generation = known.generation
+        generation = current.generation
 
         def note(usage: list[dict[str, Any]]) -> None:
-            if not usage or self._known.get(id) is not known or known.generation != generation:
+            if not usage or self._known.get(id) is not current or current.generation != generation:
                 return
-            known.info.usage = [AgentUsage(**u) for u in usage]
+            current.info.usage = [AgentUsage(**u) for u in usage]
             self.pacer.saw(id, usage, time.time())
 
         def note_limit(until: float | None) -> None:
-            if self._known.get(id) is not known or known.generation != generation:
+            if self._known.get(id) is not current or current.generation != generation:
                 return
             self.pacer.said_no(id, until, time.time())
 
         def efforts_of(model_id: str) -> list[str] | None:
             return self.efforts_of(id, model_id)
 
-        spec = ADAPTERS.get(id)
+        spec = ADAPTERS.get(current.info.parent_id or id)
         if spec is not None and spec.driver_kind == "claude":
             return ClaudeCode(program, env, turn, ref, note, efforts_of, note_limit=note_limit)
         if spec is not None and spec.driver_kind == "codex":
             return Codex(program, env, turn, ref, note, efforts_of, note_limit=note_limit)
-        acp_args = spec.acp_args if spec is not None else ("acp",)
+        acp_args = (
+            current.acp_args
+            if current.acp_args is not None
+            else (spec.acp_args if spec is not None else ("acp",))
+        )
         acp = AcpAgent(
             [program, *acp_args], name, words.sign_in_first(name), env, turn, ref, efforts_of
         )
-        if id == "antigravity":
+        if (current.info.parent_id or id) == "antigravity":
             self.refresh_limits(id)
             orig_close = acp.close
 

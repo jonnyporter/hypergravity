@@ -236,26 +236,51 @@ class SignIns:
     def of(self, id: str) -> SignIn | None:
         return self._now.get(id)
 
-    async def start(self, id: str, program: str, env: dict[str, str], on: Where) -> None:
-        """Begins, and comes back when there is something to show."""
+    def task_of(self, id: str) -> asyncio.Task[None] | None:
+        return self._tasks.get(id)
+
+    async def start(
+        self,
+        id: str,
+        program: str,
+        env: dict[str, str],
+        on: Where,
+        *,
+        way_id: str | None = None,
+        still_current: Callable[[], bool] | None = None,
+    ) -> asyncio.Task[None] | None:
+        """Begins, and comes back when there is something to show. Returns `None` if cancelled by caller check."""
         async with self._lock:
+            if still_current is not None and not still_current():
+                return None
             now = self._now.get(id)
             # Whoever presses again on the Mac has closed the page and gets a new one. The code for
             # the phone stays, because somebody may be typing it.
             goes_on = ("starting",) if on == "mac" else ("starting", "waiting")
             if now is None or now.on != on or now.state not in goes_on:
                 await self._end(id)
-                line = words.asks_the_maker(WAYS[id].maker)
+                if still_current is not None and not still_current():
+                    return None
+                way = WAYS[way_id or id]
+                line = words.asks_the_maker(way.maker)
                 self._now[id] = SignIn(state="starting", on=on, line=line)
                 self._begun[id] = asyncio.Event()
-                self._tasks[id] = asyncio.create_task(self._run(id, program, env, on))
+                self._tasks[id] = asyncio.create_task(self._run(id, way, program, env, on))
             begun = self._begun[id]
+            task = self._tasks.get(id)
         with suppress(TimeoutError):
             await asyncio.wait_for(begun.wait(), _SOON_SECONDS)
+        return task
 
     async def stop(self, id: str) -> None:
         async with self._lock:
             await self._end(id)
+
+    async def stop_task(self, id: str, task: asyncio.Task[None]) -> None:
+        """Stop only the sign-in task started by a caller, never a replacement."""
+        async with self._lock:
+            if self._tasks.get(id) is task:
+                await self._end(id)
 
     def drop(self, id: str) -> None:
         """It is not needed any more. Its program ends in the background."""
@@ -272,12 +297,20 @@ class SignIns:
         if task := self._tasks.pop(id, None):
             await asyncio.gather(task, return_exceptions=True)
 
-    async def _run(self, id: str, program: str, env: dict[str, str], on: Where) -> None:
-        way, begun = WAYS[id], self._begun[id]
+    async def _run(
+        self, id: str, way: Way, program: str, env: dict[str, str], on: Where
+    ) -> None:
+        current_task = asyncio.current_task()
+        begun = self._begun[id]
         # The time only counts once there is something to do. Before that the questions have limits.
         patience = asyncio.timeout(None)
 
+        def is_active() -> bool:
+            return self._tasks.get(id) is current_task and id in self._now
+
         def show(line: str, link: str | None = None, code: str | None = None) -> None:
+            if not is_active():
+                return
             self._now[id] = SignIn(state="waiting", on=on, link=link, code=code, line=line)
             patience.reschedule(asyncio.get_running_loop().time() + LONGEST_SECONDS)
             begun.set()
@@ -292,12 +325,16 @@ class SignIns:
         except (AttributeError, LookupError, OSError, TypeError, ValueError):
             problem = words.not_let_in(way.maker)  # It answered in another way than we know.
         else:
-            self._now.pop(id, None)
-            self._done(id)
+            if is_active():
+                self._now.pop(id, None)
+                self._done(id)
             return
         finally:
             begun.set()
+        if not is_active():
+            return
         self._now[id] = SignIn(state="failed", on=on, line=problem)
         # After a while nobody wants to know that any more.
         await asyncio.sleep(LONGEST_SECONDS)
-        self._now.pop(id, None)
+        if is_active():
+            self._now.pop(id, None)

@@ -7,6 +7,7 @@ import json
 import sqlite3
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -191,6 +192,33 @@ CREATE TABLE IF NOT EXISTS merge_batches (
     state TEXT,
     queue_json TEXT,
     updated_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS agent_accounts (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    label TEXT NOT NULL,
+    env_dir TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS agent_acp (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    command TEXT NOT NULL,
+    args_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS agent_endpoints (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    protocol TEXT NOT NULL,
+    base_url TEXT NOT NULL,
+    default_model TEXT NOT NULL,
+    extra_models_json TEXT NOT NULL DEFAULT '[]',
+    keychain_ref TEXT NOT NULL,
+    created_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS device_push (
@@ -517,6 +545,74 @@ def _row_to_line_comment(row: aiosqlite.Row) -> LineComment:
         side=row["side"],
         excerpt=str(row["excerpt"]),
         body=str(row["body"]),
+        created_at=str(row["created_at"]),
+    )
+
+
+@dataclass
+class AgentAccount:
+    id: str
+    kind: str
+    label: str
+    env_dir: str
+    created_at: str
+
+
+@dataclass
+class AgentAcp:
+    id: str
+    name: str
+    command: str
+    args: list[str]
+    created_at: str
+
+
+@dataclass
+class AgentEndpoint:
+    id: str
+    name: str
+    protocol: str
+    base_url: str
+    default_model: str
+    extra_models: list[str]
+    keychain_ref: str
+    created_at: str
+
+
+def _decode_str_list(raw: str | None) -> list[str]:
+    parsed = json.loads(raw or "[]")
+    return [str(item) for item in parsed] if isinstance(parsed, list) else []
+
+
+def _row_to_agent_account(row: aiosqlite.Row) -> AgentAccount:
+    return AgentAccount(
+        id=str(row["id"]),
+        kind=str(row["kind"]),
+        label=str(row["label"]),
+        env_dir=str(row["env_dir"]),
+        created_at=str(row["created_at"]),
+    )
+
+
+def _row_to_agent_acp(row: aiosqlite.Row) -> AgentAcp:
+    return AgentAcp(
+        id=str(row["id"]),
+        name=str(row["name"]),
+        command=str(row["command"]),
+        args=_decode_str_list(row["args_json"]),
+        created_at=str(row["created_at"]),
+    )
+
+
+def _row_to_agent_endpoint(row: aiosqlite.Row) -> AgentEndpoint:
+    return AgentEndpoint(
+        id=str(row["id"]),
+        name=str(row["name"]),
+        protocol=str(row["protocol"]),
+        base_url=str(row["base_url"]),
+        default_model=str(row["default_model"]),
+        extra_models=_decode_str_list(row["extra_models_json"]),
+        keychain_ref=str(row["keychain_ref"]),
         created_at=str(row["created_at"]),
     )
 
@@ -964,14 +1060,34 @@ class Database:
         self, session_id: str, agent_id: str, ref: str, seen: str | None
     ) -> None:
         async def _op() -> None:
-            async with self._connect() as conn:
+            async with self._connect(isolation_level=None) as conn:
                 await self._configure_conn(conn)
-                await conn.execute(
-                    "UPDATE sessions SET agent_refs_json = "
-                    "json_set(agent_refs_json, '$.' || ?, json(?)) WHERE id = ?",
-                    (agent_id, json.dumps({"ref": ref, "seen": seen}), session_id),
-                )
-                await conn.commit()
+                await conn.execute("BEGIN IMMEDIATE")
+                try:
+                    async with conn.execute(
+                        "SELECT agent_refs_json FROM sessions WHERE id = ?",
+                        (session_id,),
+                    ) as cur:
+                        row = await cur.fetchone()
+                    if row is None:
+                        await conn.execute("ROLLBACK")
+                        return
+                    try:
+                        parsed = json.loads(row[0] or "{}")
+                    except ValueError:
+                        parsed = {}
+                    # Read-modify-write in Python because SQLite rejects ':' and '-' in unquoted JSON paths.
+                    refs = parsed if isinstance(parsed, dict) else {}
+                    refs[agent_id] = {"ref": ref, "seen": seen}
+                    await conn.execute(
+                        "UPDATE sessions SET agent_refs_json = ? WHERE id = ?",
+                        (json.dumps(refs), session_id),
+                    )
+                    await conn.execute("COMMIT")
+                except Exception:
+                    with suppress(sqlite3.OperationalError):
+                        await conn.execute("ROLLBACK")
+                    raise
 
         await self._run_write(_op)
 
@@ -1217,7 +1333,8 @@ class Database:
                     )
                     await conn.execute("COMMIT")
                 except Exception:
-                    await conn.execute("ROLLBACK")
+                    with suppress(sqlite3.OperationalError):
+                        await conn.execute("ROLLBACK")
                     raise
             return row_id
 
@@ -1289,7 +1406,8 @@ class Database:
                         )
                     await conn.execute("COMMIT")
                 except Exception:
-                    await conn.execute("ROLLBACK")
+                    with suppress(sqlite3.OperationalError):
+                        await conn.execute("ROLLBACK")
                     raise
 
         await self._run_write(_op)
@@ -1324,7 +1442,8 @@ class Database:
                         )
                     await conn.execute("COMMIT")
                 except Exception:
-                    await conn.execute("ROLLBACK")
+                    with suppress(sqlite3.OperationalError):
+                        await conn.execute("ROLLBACK")
                     raise
 
         await self._run_write(_op)
@@ -1737,7 +1856,8 @@ class Database:
                         )
                     await conn.execute("COMMIT")
                 except Exception:
-                    await conn.execute("ROLLBACK")
+                    with suppress(sqlite3.OperationalError):
+                        await conn.execute("ROLLBACK")
                     raise
             return msg.model_copy(update={"comments": attached}) if attach_comments else msg
 
@@ -2937,3 +3057,242 @@ class Database:
                             yield candidates, sessions, messages, work_by_id
                     if len(raw_rows) < step:
                         break
+
+    # ------------------------------------------------------------------
+    # Agent accounts, custom ACP agents, and custom endpoints
+    # ------------------------------------------------------------------
+
+    async def create_agent_account(
+        self,
+        id: str,
+        kind: str,
+        label: str,
+        env_dir: str,
+        created_at: str | None = None,
+    ) -> AgentAccount:
+        record = AgentAccount(
+            id=id,
+            kind=kind,
+            label=label,
+            env_dir=env_dir,
+            created_at=created_at or utc_now(),
+        )
+
+        async def _op() -> AgentAccount:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                await conn.execute(
+                    """
+                    INSERT INTO agent_accounts (id, kind, label, env_dir, created_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (record.id, record.kind, record.label, record.env_dir, record.created_at),
+                )
+                await conn.commit()
+            return record
+
+        return await self._run_write(_op)
+
+    async def get_agent_account(self, id: str) -> AgentAccount | None:
+        async with self._connect() as conn:
+            conn.row_factory = aiosqlite.Row
+            await self._configure_conn(conn)
+            async with conn.execute(
+                "SELECT * FROM agent_accounts WHERE id = ?", (id,)
+            ) as cur:
+                row = await cur.fetchone()
+            return _row_to_agent_account(row) if row is not None else None
+
+    async def list_agent_accounts(self) -> list[AgentAccount]:
+        async with self._connect() as conn:
+            conn.row_factory = aiosqlite.Row
+            await self._configure_conn(conn)
+            async with conn.execute(
+                "SELECT * FROM agent_accounts ORDER BY created_at ASC, rowid ASC"
+            ) as cur:
+                return [_row_to_agent_account(row) for row in await cur.fetchall()]
+
+    async def delete_agent_account(self, id: str) -> bool:
+        async def _op() -> bool:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                cur = await conn.execute("DELETE FROM agent_accounts WHERE id = ?", (id,))
+                await conn.commit()
+                return (cur.rowcount or 0) > 0
+
+        return await self._run_write(_op)
+
+    async def create_agent_acp(
+        self,
+        id: str,
+        name: str,
+        command: str,
+        args: list[str],
+        created_at: str | None = None,
+    ) -> AgentAcp:
+        record = AgentAcp(
+            id=id,
+            name=name,
+            command=command,
+            args=list(args),
+            created_at=created_at or utc_now(),
+        )
+
+        async def _op() -> AgentAcp:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                await conn.execute(
+                    """
+                    INSERT INTO agent_acp (id, name, command, args_json, created_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        record.id,
+                        record.name,
+                        record.command,
+                        json.dumps(record.args),
+                        record.created_at,
+                    ),
+                )
+                await conn.commit()
+            return record
+
+        return await self._run_write(_op)
+
+    async def get_agent_acp(self, id: str) -> AgentAcp | None:
+        async with self._connect() as conn:
+            conn.row_factory = aiosqlite.Row
+            await self._configure_conn(conn)
+            async with conn.execute(
+                "SELECT * FROM agent_acp WHERE id = ?", (id,)
+            ) as cur:
+                row = await cur.fetchone()
+            return _row_to_agent_acp(row) if row is not None else None
+
+    async def list_agent_acp(self) -> list[AgentAcp]:
+        async with self._connect() as conn:
+            conn.row_factory = aiosqlite.Row
+            await self._configure_conn(conn)
+            async with conn.execute(
+                "SELECT * FROM agent_acp ORDER BY created_at ASC, rowid ASC"
+            ) as cur:
+                return [_row_to_agent_acp(row) for row in await cur.fetchall()]
+
+    async def delete_agent_acp(self, id: str) -> bool:
+        async def _op() -> bool:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                cur = await conn.execute("DELETE FROM agent_acp WHERE id = ?", (id,))
+                await conn.commit()
+                return (cur.rowcount or 0) > 0
+
+        return await self._run_write(_op)
+
+    async def create_agent_endpoint(
+        self,
+        id: str,
+        name: str,
+        protocol: str,
+        base_url: str,
+        default_model: str,
+        extra_models: list[str],
+        keychain_ref: str,
+        created_at: str | None = None,
+    ) -> AgentEndpoint:
+        record = AgentEndpoint(
+            id=id,
+            name=name,
+            protocol=protocol,
+            base_url=base_url,
+            default_model=default_model,
+            extra_models=list(extra_models),
+            keychain_ref=keychain_ref,
+            created_at=created_at or utc_now(),
+        )
+
+        async def _op() -> AgentEndpoint:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                await conn.execute(
+                    """
+                    INSERT INTO agent_endpoints (
+                        id, name, protocol, base_url, default_model,
+                        extra_models_json, keychain_ref, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        record.id,
+                        record.name,
+                        record.protocol,
+                        record.base_url,
+                        record.default_model,
+                        json.dumps(record.extra_models),
+                        record.keychain_ref,
+                        record.created_at,
+                    ),
+                )
+                await conn.commit()
+            return record
+
+        return await self._run_write(_op)
+
+    async def get_agent_endpoint(self, id: str) -> AgentEndpoint | None:
+        async with self._connect() as conn:
+            conn.row_factory = aiosqlite.Row
+            await self._configure_conn(conn)
+            async with conn.execute(
+                "SELECT * FROM agent_endpoints WHERE id = ?", (id,)
+            ) as cur:
+                row = await cur.fetchone()
+            return _row_to_agent_endpoint(row) if row is not None else None
+
+    async def list_agent_endpoints(self) -> list[AgentEndpoint]:
+        async with self._connect() as conn:
+            conn.row_factory = aiosqlite.Row
+            await self._configure_conn(conn)
+            async with conn.execute(
+                "SELECT * FROM agent_endpoints ORDER BY created_at ASC, rowid ASC"
+            ) as cur:
+                return [_row_to_agent_endpoint(row) for row in await cur.fetchall()]
+
+    async def update_agent_endpoint(
+        self, id: str, **updates: Any
+    ) -> AgentEndpoint | None:
+        allowed = {"name", "protocol", "base_url", "default_model", "keychain_ref"}
+        fields: dict[str, Any] = {}
+        for key, value in updates.items():
+            if value is None:
+                continue
+            if key == "extra_models":
+                fields["extra_models_json"] = json.dumps([str(item) for item in value])
+            elif key in allowed:
+                fields[key] = value
+
+        async def _op() -> AgentEndpoint | None:
+            async with self._connect() as conn:
+                conn.row_factory = aiosqlite.Row
+                await self._configure_conn(conn)
+                if fields:
+                    set_clause = ", ".join(f"{col} = ?" for col in fields)
+                    await conn.execute(
+                        f"UPDATE agent_endpoints SET {set_clause} WHERE id = ?",
+                        [*fields.values(), id],
+                    )
+                    await conn.commit()
+                async with conn.execute(
+                    "SELECT * FROM agent_endpoints WHERE id = ?", (id,)
+                ) as cur:
+                    row = await cur.fetchone()
+                return _row_to_agent_endpoint(row) if row is not None else None
+
+        return await self._run_write(_op)
+
+    async def delete_agent_endpoint(self, id: str) -> bool:
+        async def _op() -> bool:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                cur = await conn.execute("DELETE FROM agent_endpoints WHERE id = ?", (id,))
+                await conn.commit()
+                return (cur.rowcount or 0) > 0
+
+        return await self._run_write(_op)
