@@ -84,6 +84,9 @@ public final class WorktreeWatcher: @unchecked Sendable {
         FSEventStreamStart(stream)
     }
 
+    /// Tells at once what has happened up to now, instead of after the pause. For when another one takes over.
+    public func flush() { FSEventStreamFlushSync(stream) }
+
     deinit {
         FSEventStreamStop(stream)
         FSEventStreamInvalidate(stream)
