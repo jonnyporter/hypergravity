@@ -15,6 +15,9 @@ struct ChatScreen: View {
     @State private var showsReach = false
     @State private var showsTip = false
     @State private var cameFromBackground = false
+    @State private var confirmsResetCare = false
+    @State private var isResettingCare = false
+    @State private var resetCareError: String?
 
     private var isOnTop: Bool { navigator.path.last == .chat(chat) }
 
@@ -28,7 +31,7 @@ struct ChatScreen: View {
             if !isTight, !chat.agreed.isUnsupported, chat.agreed.agreed != nil {
                 AgreedStrip(agreed: chat.agreed, isInReach: chat.isInReach)
             }
-            Conversation(chat: chat)
+            Conversation(chat: chat, onResetCare: { confirmsResetCare = true })
             if !isTight {
                 PendingCommentsStrip(count: chat.pendingComments.count) {
                     chat.openChangesAtFirstComment()
@@ -65,6 +68,47 @@ struct ChatScreen: View {
         // A sheet does not always inherit these, and would crash without them.
         .sheet(isPresented: $showsReach) { ReachSheet(chat: chat).environmentObject(navigator) }
         .sheet(isPresented: $showsTip, onDismiss: tipJar.dismissPrompt) { TipScreen().environmentObject(tipJar) }
+        .onChange(of: chat.work?.outsideRead) { _, sources in
+            if sources?.isEmpty != false { resetCareError = nil }
+        }
+        .confirmationDialog(
+            Copy.Tools.resetCareTitle,
+            isPresented: $confirmsResetCare,
+            titleVisibility: .visible
+        ) {
+            Button(Copy.Tools.resetCare, role: .destructive) {
+                Task { await resetCare() }
+            }
+            Button(Copy.Tools.cancel, role: .cancel) {}
+        } message: {
+            Text(Copy.Tools.resetCareNote)
+        }
+    }
+
+    private func resetCare() async {
+        guard !isResettingCare else { return }
+        isResettingCare = true
+        resetCareError = nil
+        defer { isResettingCare = false }
+        let expectedGeneration = appState.pairingGeneration
+        let client = chat.client
+        do {
+            let updated = try await client.resetCare(sessionID: chat.session.id)
+            guard appState.pairingGeneration == expectedGeneration, appState.apiClient === client else { return }
+            if let updated {
+                chat.socket.take(updated)
+            } else {
+                await chat.socket.refreshNow()
+            }
+        } catch let error as APIError where error.isMissingRoute {
+            guard appState.pairingGeneration == expectedGeneration, appState.apiClient === client else { return }
+            resetCareError = Copy.Tools.updateMac
+        } catch {
+            guard !error.isCancellation,
+                  appState.pairingGeneration == expectedGeneration,
+                  appState.apiClient === client else { return }
+            resetCareError = appState.message(for: error) ?? error.localizedDescription
+        }
     }
 
     private func offerTip() {
@@ -117,6 +161,16 @@ struct ChatScreen: View {
                     .padding(.horizontal, Space.side)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .overlay(alignment: .top) { Rule() }
+            }
+            if !isTight, let work = chat.work, let notice = ToolsText.outsideReadNotice(for: work) {
+                OutsideReadBanner(
+                    notice: notice,
+                    showsExternalNote: !chat.session.worker.isLocal,
+                    isResetting: isResettingCare,
+                    error: resetCareError,
+                    onReset: { confirmsResetCare = true }
+                )
+                .overlay(alignment: .top) { Rule() }
             }
             if let plan = chat.plan, !isTight {
                 PlanStrip(progress: plan).padding(.horizontal, Space.side)
@@ -485,10 +539,63 @@ private struct QuickAnswerStrip: View {
     }
 }
 
+private struct OutsideReadBanner: View {
+    let notice: String
+    let showsExternalNote: Bool
+    let isResetting: Bool
+    let error: String?
+    let onReset: () -> Void
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 4) {
+                    words
+                    resetButton
+                }
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    words.frame(maxWidth: .infinity, alignment: .leading)
+                    resetButton.fixedSize()
+                }
+            }
+            if let error, !error.isEmpty {
+                ProblemText(error)
+            }
+        }
+        .padding(.horizontal, Space.side)
+        .padding(.vertical, 8)
+    }
+
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(notice)
+                .type(.label)
+                .foregroundStyle(HG.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            if showsExternalNote {
+                Text(Copy.Tools.outsideReadExternalNote)
+                    .type(.label)
+                    .foregroundStyle(HG.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var resetButton: some View {
+        Button(Copy.Tools.resetCare, action: onReset)
+            .buttonStyle(.quiet(HG.accentText, .label, alignment: typeSize.isAccessibilitySize ? .leading : .trailing))
+            .disabled(isResetting)
+    }
+}
+
 // MARK: - The conversation
 
 private struct Conversation: View {
     @ObservedObject var chat: ChatModel
+    let onResetCare: () -> Void
 
     @EnvironmentObject private var navigator: Navigator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -587,10 +694,30 @@ private struct Conversation: View {
     @ViewBuilder
     private var ending: some View {
         if let approval = chat.need?.approval {
-            ApprovalBox(
-                approval: approval, folder: chat.session.workspacePath,
-                isInSight: Binding(get: { chat.boxInSight == approval.id }, set: { chat.box(of: approval.id, isInSight: $0) })
-            ) { navigator.open(.chatApproval(chat, approvalID: approval.id)) }
+            VStack(alignment: .leading, spacing: 8) {
+                if let work = chat.work, let firstSource = work.outsideRead.first {
+                    let line = ToolsText.taintedApprovalLine(
+                        source: firstSource,
+                        action: ApprovalText(approval).line.withoutMarks
+                    )
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(line)
+                            .type(.label)
+                            .foregroundStyle(HG.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button(Copy.Tools.resetCare, action: onResetCare)
+                            .buttonStyle(.quiet(HG.accentText, .label, alignment: .leading))
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background { RoundedRectangle(cornerRadius: Space.cardRadius).fill(HG.raised) }
+                }
+                ApprovalBox(
+                    approval: approval, folder: chat.session.workspacePath,
+                    isInSight: Binding(get: { chat.boxInSight == approval.id }, set: { chat.box(of: approval.id, isInSight: $0) })
+                ) { navigator.open(.chatApproval(chat, approvalID: approval.id)) }
+            }
         }
         ForEach(Array(chat.socket.queuedSteers.enumerated()), id: \.element.id) { index, queued in
             QueuedMessage(

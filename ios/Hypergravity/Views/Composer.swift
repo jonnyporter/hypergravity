@@ -24,6 +24,47 @@ enum ChatCommand: String, CaseIterable, Identifiable {
         let found = allCases.filter { $0.word.hasPrefix(word) }
         return found.isEmpty ? allCases : found
     }
+
+    /// A built-in command or an active skill offered in the `/` picker.
+    enum SlashItem: Identifiable, Equatable {
+        case command(ChatCommand)
+        case skill(ToolSkill)
+
+        var id: String {
+            switch self {
+            case let .command(command): return "cmd:\(command.rawValue)"
+            case let .skill(skill): return "skill:\(skill.id)"
+            }
+        }
+
+        var word: String {
+            switch self {
+            case let .command(command): return command.word
+            case let .skill(skill): return "/\(skill.name)"
+            }
+        }
+
+        var note: String {
+            switch self {
+            case let .command(command): return command.note
+            case let .skill(skill):
+                let trimmed = skill.description.trimmingCharacters(in: .whitespacesAndNewlines)
+                return trimmed.isEmpty ? skill.source.label : trimmed
+            }
+        }
+    }
+
+    /// Filters built-in commands and enabled, visible, unshadowed skills while typing the first `/` token.
+    static func matching(_ draft: String, skills: [ToolSkill]) -> [SlashItem] {
+        ToolsSlashMatch.matching(draft, commandWords: allCases.map(\.word), skills: skills).compactMap { entry in
+            switch entry {
+            case let .command(word):
+                return allCases.first(where: { $0.word == word }).map(SlashItem.command)
+            case let .skill(skill):
+                return .skill(skill)
+            }
+        }
+    }
 }
 
 /// The field at the bottom of a session, with everything that belongs to a message.
@@ -44,10 +85,25 @@ struct ComposerBar: View {
     @State private var keys = KeyWatch()
     @State private var picked: [PhotosPickerItem] = []
     @State private var adding: Task<Void, Never>?
+    @State private var slashSkills: [ToolSkill] = []
+    @State private var didLoadSkills = false
+    @State private var isLoadingSkills = false
+    @State private var loadedSkillsProject: String?
+    @State private var skillsSupported = true
+    @State private var skillsRequestGate = ToolsRequestGate()
+
+    private var skillsProject: String { chat.session.copyOf ?? chat.session.workspacePath }
 
     private var isCommand: Bool {
         chat.pictures.isEmpty && chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/")
     }
+
+    private var slashItems: [ChatCommand.SlashItem] {
+        guard isCommand else { return [] }
+        return ChatCommand.matching(chat.draft, skills: slashSkills)
+    }
+
+    private var showsSlashMenu: Bool { !slashItems.isEmpty }
 
     /// Only the list of commands was opened, there is nothing to send yet.
     private var isBareSlash: Bool {
@@ -75,10 +131,10 @@ struct ComposerBar: View {
                 .padding(.bottom, 10)
             }
             VStack(alignment: .leading, spacing: 0) {
-                if isCommand {
+                if showsSlashMenu {
                     ViewThatFits(in: .vertical) {
                         commands
-                        ScrollView { commands }.frame(minHeight: 46)
+                        ScrollView { commands }.frame(minHeight: 46, maxHeight: 260)
                     }
                 }
                 VStack(alignment: .leading, spacing: 0) {
@@ -126,6 +182,65 @@ struct ComposerBar: View {
             guard wants else { return }
             chat.wantsTyping = false
             isTyping.wrappedValue = true
+        }
+        .onChange(of: appState.pairingGeneration) { _, _ in
+            resetSkills()
+        }
+        .onChange(of: skillsProject) { _, _ in
+            resetSkills()
+        }
+        .task(id: "\(isCommand)-\(skillsProject)-\(appState.pairingGeneration)") {
+            if isCommand { await loadSkillsIfNeeded(for: skillsProject) }
+        }
+    }
+
+    private func resetSkills() {
+        skillsRequestGate.invalidate()
+        isLoadingSkills = false
+        didLoadSkills = false
+        loadedSkillsProject = nil
+        skillsSupported = true
+        slashSkills = []
+    }
+
+    private func loadSkillsIfNeeded(for project: String) async {
+        guard (!didLoadSkills || loadedSkillsProject != project),
+              !isLoadingSkills,
+              skillsSupported,
+              let client = appState.apiClient else { return }
+        let expectedGeneration = appState.pairingGeneration
+        let token = skillsRequestGate.begin()
+        isLoadingSkills = true
+        defer {
+            if skillsRequestGate.isCurrent(token) {
+                isLoadingSkills = false
+            }
+        }
+        do {
+            let result = try await client.fetchToolsStatus(project: project)
+            guard !Task.isCancelled,
+                  appState.pairingGeneration == expectedGeneration,
+                  appState.apiClient === client,
+                  skillsProject == project,
+                  skillsRequestGate.isCurrent(token) else { return }
+            if result.isSupported, let snapshot = result.snapshot {
+                slashSkills = ToolsList.sortSkills(snapshot.skills.filter(\.isActive))
+            } else {
+                skillsSupported = false
+                slashSkills = []
+            }
+            loadedSkillsProject = project
+            didLoadSkills = true
+        } catch {
+            guard !Task.isCancelled,
+                  appState.pairingGeneration == expectedGeneration,
+                  appState.apiClient === client,
+                  skillsProject == project,
+                  skillsRequestGate.isCurrent(token) else { return }
+            if (error as? APIError)?.statusCode == 404 {
+                loadedSkillsProject = project
+                didLoadSkills = true
+            }
         }
     }
 
@@ -191,18 +306,21 @@ struct ComposerBar: View {
     // MARK: In the box
 
     private var commands: some View {
-        VStack(spacing: 0) {
-            ForEach(ChatCommand.matching(chat.draft)) { command in
-                Button { run(command.word) } label: {
+        LazyVStack(spacing: 0) {
+            ForEach(slashItems) { item in
+                Button { chooseSlashItem(item) } label: {
                     HStack(spacing: 14) {
-                        Text(command.word)
+                        Text(item.word)
                             .type(.mono)
                             .foregroundStyle(HG.ink)
+                            .lineLimit(1)
                             .frame(minWidth: 66, alignment: .leading)
                             .fixedSize()
-                        Text(command.note)
+                        Text(item.note)
                             .type(.small)
                             .foregroundStyle(HG.muted)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                             .multilineTextAlignment(.leading)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -214,6 +332,16 @@ struct ComposerBar: View {
                 .buttonStyle(.row)
                 .accessibilityElement(children: .combine)
             }
+        }
+    }
+
+    private func chooseSlashItem(_ item: ChatCommand.SlashItem) {
+        switch item {
+        case let .command(command):
+            run(command.word)
+        case let .skill(skill):
+            chat.draft = "/\(skill.name) "
+            isTyping.wrappedValue = true
         }
     }
 

@@ -17,10 +17,14 @@ struct MacScreen: View {
     @State private var isWatchingAgents = false
     @State private var agentsWatchToken = 0
     @State private var presentedAgentFallback: PresentedAgent?
+    @State private var toolsSnapshot: ToolsSnapshot?
+    @State private var isToolsSupported = false
+    @State private var toolsGeneration: UInt64 = 0
+    @State private var showsTools = false
 
     private var mac: String { MacWords.kind(appState.connectionConfig?.macName ?? "") }
     private var work: ModelsWork? { appState.modelsWork }
-    private var isOnTop: Bool { navigator.path.last == .mac }
+    private var isOnTop: Bool { navigator.path.last == .mac && !showsTools }
     private var watchesLive: Bool {
         scenePhase == .active && isOnTop && !(appState.connectionIssue != nil && !appState.isConnected)
     }
@@ -91,6 +95,21 @@ struct MacScreen: View {
         .task(id: agentsTaskID) {
             guard watchesLive else { return }
             await watchAgents()
+        }
+        .task(id: "\(watchesLive)-\(appState.pairingGeneration)") {
+            guard watchesLive else { return }
+            await refreshToolsOnce()
+        }
+        .onChange(of: appState.pairingGeneration) { _, _ in
+            toolsGeneration &+= 1
+            toolsSnapshot = nil
+            isToolsSupported = false
+            showsTools = false
+        }
+        .fullScreenCover(isPresented: $showsTools) {
+            ToolsFlowView()
+                .environmentObject(appState)
+                .environmentObject(navigator)
         }
         .onChange(of: appState.pairingGeneration) { _, _ in
             agentsState = appState.agentsUnsupported ? .unsupported : (appState.agents.isEmpty ? .checking : .loaded)
@@ -169,13 +188,55 @@ struct MacScreen: View {
                 agentsSection
                     .padding(.horizontal, Space.side)
                     .padding(.top, 26)
+                toolsSection
             }
         }
         .pullForNews {
             await appState.refreshModelsAndStatus()
             if appState.isConnected {
                 await refreshAgentsOnce(again: true)
+                await refreshToolsOnce()
             }
+        }
+    }
+
+    @ViewBuilder
+    private var toolsSection: some View {
+        if isToolsSupported, let snapshot = toolsSnapshot {
+            Button {
+                showsTools = true
+            } label: {
+                LinkRowLabel(
+                    title: Copy.Tools.title,
+                    note: snapshot.summaryLine,
+                    minHeight: 62
+                )
+            }
+            .buttonStyle(.row)
+            .overlay(alignment: .bottom) { Rule() }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .padding(.horizontal, Space.side)
+            .padding(.top, 20)
+        }
+    }
+
+    private func refreshToolsOnce() async {
+        guard let client = appState.apiClient else { return }
+        let expectedGeneration = appState.pairingGeneration
+        toolsGeneration &+= 1
+        let requestGeneration = toolsGeneration
+        do {
+            let result = try await client.fetchToolsStatus()
+            guard !Task.isCancelled,
+                  appState.pairingGeneration == expectedGeneration,
+                  appState.apiClient === client,
+                  requestGeneration == toolsGeneration else { return }
+            isToolsSupported = result.isSupported
+            toolsSnapshot = result.snapshot
+        } catch {
+            // Leave the last verified state intact on transient errors; hide until supported.
+            return
         }
     }
 

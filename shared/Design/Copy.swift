@@ -4345,3 +4345,196 @@ enum PickerNavigation {
         return target
     }
 }
+
+// MARK: - Temporary piece 4b decisions (move to shared/Models/ToolsWork.swift when writable)
+
+/// Tracks request ordering so stale polls never overwrite newer mutations or refreshes.
+struct ToolsRequestGate: Equatable, Sendable {
+    private(set) var generation: UInt64 = 0
+
+    mutating func begin() -> UInt64 {
+        generation &+= 1
+        return generation
+    }
+
+    mutating func invalidate() {
+        generation &+= 1
+    }
+
+    func isCurrent(_ token: UInt64) -> Bool {
+        token == generation
+    }
+}
+
+/// Pure matcher for `/` picker items, shared by `Composer.swift` and unit tests.
+enum ToolsSlashMatch {
+    enum Item: Equatable, Sendable {
+        case command(String)
+        case skill(ToolSkill)
+
+        var word: String {
+            switch self {
+            case let .command(word): return word
+            case let .skill(skill): return "/\(skill.name)"
+            }
+        }
+    }
+
+    /// Trims only leading whitespace so a trailing space after choosing a skill closes the picker.
+    static func matching(_ draft: String, commandWords: [String], skills: [ToolSkill]) -> [Item] {
+        let trimmed = draft.drop(while: \.isWhitespace)
+        guard trimmed.hasPrefix("/") else { return [] }
+        guard !trimmed.contains(where: \.isWhitespace) else { return [] }
+        let word = trimmed.lowercased()
+        let commands = commandWords.filter { $0.lowercased().hasPrefix(word) }.map(Item.command)
+        let needle = word.dropFirst()
+        var seenNames: Set<String> = []
+        let activeSkills = ToolsList.sortSkills(skills.filter(\.isActive)).filter { skill in
+            let lowered = skill.name.lowercased()
+            guard seenNames.insert(lowered).inserted else { return false }
+            return needle.isEmpty || lowered.hasPrefix(needle)
+        }.map(Item.skill)
+        return commands + activeSkills
+    }
+}
+
+/// View-free edit diff and validation for `ToolServerDetailScreen`.
+struct ToolServerEdit: Equatable, Sendable {
+    let url: String
+    let scope: ToolScope
+    let projects: [String]
+    let pendingProject: String
+    let timeoutSeconds: Int
+
+    var normalizedProjects: [String] {
+        var result: [String] = []
+        var seen: Set<String> = []
+        for path in projects + [pendingProject] {
+            let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, seen.insert(trimmed).inserted else { continue }
+            result.append(trimmed)
+        }
+        return result
+    }
+
+    func urlChanged(from server: ToolServer) -> Bool {
+        guard server.transport == .http else { return false }
+        let oldURL = (server.url ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return url.trimmingCharacters(in: .whitespacesAndNewlines) != oldURL
+    }
+
+    func scopeChanged(from server: ToolServer) -> Bool {
+        server.scope != .unknown && scope != server.scope
+    }
+
+    func projectsChanged(from server: ToolServer) -> Bool {
+        guard server.scope != .unknown, scope == .project else { return false }
+        return normalizedProjects != server.projects
+    }
+
+    func timeoutChanged(from server: ToolServer) -> Bool {
+        timeoutSeconds != server.timeoutSeconds
+    }
+
+    func hasEdits(from server: ToolServer, capabilities: ToolsCapabilities) -> Bool {
+        guard capabilities.canEdit(server) else { return false }
+        return urlChanged(from: server)
+            || scopeChanged(from: server)
+            || projectsChanged(from: server)
+            || timeoutChanged(from: server)
+    }
+
+    func showsOriginWarning(from server: ToolServer) -> Bool {
+        server.hasSecret && urlChanged(from: server) && ToolsWeb.originChanged(from: server.url, to: url)
+    }
+
+    enum ValidationError: Equatable, Sendable {
+        case invalidURL
+        case missingProject
+
+        var message: String {
+            switch self {
+            case .invalidURL: return "Enter a remote https:// server address." // words: draft
+            case .missingProject: return "Enter a project path." // words: draft
+            }
+        }
+    }
+
+    func validate(from server: ToolServer, on device: AgentInfo.Device) -> ValidationError? {
+        if urlChanged(from: server) {
+            let trimmedURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !ToolsCapabilities.isAllowedServerURL(trimmedURL, on: device) {
+                return .invalidURL
+            }
+        }
+        if (scopeChanged(from: server) || projectsChanged(from: server)),
+           scope == .project,
+           normalizedProjects.isEmpty {
+            return .missingProject
+        }
+        return nil
+    }
+
+    /// Builds a minimal PATCH payload so untouched URLs, scopes, and extra projects are preserved.
+    func makeUpdate(from server: ToolServer) -> ToolServerUpdate {
+        let sendURL = urlChanged(from: server) ? url.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+        let sendScope = scopeChanged(from: server) ? scope : nil
+        let sendProjects: [String]?
+        if scopeChanged(from: server) || projectsChanged(from: server) {
+            sendProjects = scope == .project ? normalizedProjects : []
+        } else {
+            sendProjects = nil
+        }
+        let sendTimeout = timeoutChanged(from: server) ? timeoutSeconds : nil
+        return ToolServerUpdate(
+            url: sendURL,
+            scope: sendScope,
+            projects: sendProjects,
+            timeoutSeconds: sendTimeout
+        )
+    }
+}
+
+/// View-free edit diff and validation for `ToolsWebSheet`.
+struct ToolsWebEdit: Equatable, Sendable {
+    let provider: ToolsWeb.Provider
+    let customURL: String
+    let allowedDomains: [String]
+    let blockedDomains: [String]
+
+    private var cleanCustomURL: String { customURL.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    func customURLChanged(from web: ToolsWeb) -> Bool {
+        guard provider == .custom else { return false }
+        let oldURL = (web.customURL ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleanCustomURL != oldURL
+    }
+
+    func clearsURL(from web: ToolsWeb) -> Bool {
+        let oldURL = (web.customURL ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return customURLChanged(from: web) && cleanCustomURL.isEmpty && !oldURL.isEmpty
+    }
+
+    func showsOriginWarning(from web: ToolsWeb, hasSecret: Bool) -> Bool {
+        hasSecret && customURLChanged(from: web) && ToolsWeb.originChanged(from: web.customURL, to: cleanCustomURL)
+    }
+
+    func isCustomURLValid(from web: ToolsWeb, on device: AgentInfo.Device) -> Bool {
+        !customURLChanged(from: web)
+            || cleanCustomURL.isEmpty
+            || ToolsCapabilities.isAllowedServerURL(cleanCustomURL, on: device)
+    }
+
+    /// Preserves `custom_url` and any saved key when switching to DuckDuckGo or leaving the URL unchanged.
+    func makeUpdate(from web: ToolsWeb) -> ToolsWebUpdate {
+        let changed = customURLChanged(from: web)
+        let clears = clearsURL(from: web)
+        return ToolsWebUpdate(
+            provider: provider,
+            customURL: (changed && !clears) ? cleanCustomURL : nil,
+            clearCustomURL: clears,
+            allowedDomains: allowedDomains,
+            blockedDomains: blockedDomains
+        )
+    }
+}

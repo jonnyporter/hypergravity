@@ -404,4 +404,191 @@ struct ToolsWorkTests {
         #expect(ToolsWeb.originChanged(from: "https://search.example.com/a", to: "http://search.example.com/a"))
         #expect(!ToolsWeb.originChanged(from: nil, to: "https://search.example.com/a"))
     }
+
+    // MARK: - Piece 4b decisions
+
+    @Test func slashMatcherClosesOnWhitespaceAndDedupsActiveSkills() {
+        let commands = ["/model", "/diff", "/mode", "/stop"]
+        let longName = "very-long-skill-name-" + String(repeating: "x", count: 40)
+        let projectSkill = ToolSkill(id: "p1", name: "swift-checks", description: "Runs tests", source: .project, scope: .project)
+        let duplicateGlobal = ToolSkill(id: "g1", name: "SWIFT-CHECKS", description: "Global copy", source: .claude, scope: .global)
+        let disabled = ToolSkill(id: "g2", name: "swift-off", enabled: false, source: .claude)
+        let hidden = ToolSkill(id: "g3", name: "swift-hidden", isHidden: true, source: .codex)
+        let shadowed = ToolSkill(id: "g4", name: "swift-shadow", shadowedBy: "p1", source: .claude)
+        let longSkill = ToolSkill(id: "g5", name: longName, source: .codex)
+        let skills = [shadowed, disabled, duplicateGlobal, hidden, projectSkill, longSkill]
+
+        let root = ToolsSlashMatch.matching("/", commandWords: commands, skills: skills)
+        #expect(root.map(\.word) == ["/model", "/diff", "/mode", "/stop", "/swift-checks", "/\(longName)"])
+
+        let leadingSpace = ToolsSlashMatch.matching("  /sw", commandWords: commands, skills: skills)
+        #expect(leadingSpace.map(\.word) == ["/swift-checks"])
+
+        let veryLong = ToolsSlashMatch.matching("/very-long", commandWords: commands, skills: skills)
+        #expect(veryLong.map(\.word) == ["/\(longName)"])
+
+        for closed in ["/swift-checks ", "/swift-checks\n", "/swift-checks\t", "/mode ", "/mode plan", "/unknown", ""] {
+            #expect(ToolsSlashMatch.matching(closed, commandWords: commands, skills: skills).isEmpty)
+        }
+    }
+
+    @Test func toolServerEditPreservesExtraProjectsAndUnchangedLoopbackURL() throws {
+        let phone = ToolsCapabilities.forDevice(.phone)
+        let multiProject = ToolServer(
+            id: "srv_multi",
+            name: "Multi",
+            transport: .http,
+            url: "http://127.0.0.1:8080/mcp",
+            hasSecret: true,
+            scope: .project,
+            projects: ["/work/a", "/work/b"],
+            timeoutSeconds: 30
+        )
+
+        let timeoutOnly = ToolServerEdit(
+            url: "http://127.0.0.1:8080/mcp",
+            scope: .project,
+            projects: ["/work/a", "/work/b"],
+            pendingProject: "",
+            timeoutSeconds: 45
+        )
+        #expect(timeoutOnly.hasEdits(from: multiProject, capabilities: phone))
+        #expect(timeoutOnly.validate(from: multiProject, on: .phone) == nil)
+        #expect(!timeoutOnly.showsOriginWarning(from: multiProject))
+        let timeoutJSON = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(timeoutOnly.makeUpdate(from: multiProject))) as? [String: Any])
+        #expect(timeoutJSON.count == 1)
+        #expect(timeoutJSON["timeout_seconds"] as? Int == 45)
+        #expect(timeoutJSON["url"] == nil)
+        #expect(timeoutJSON["scope"] == nil)
+        #expect(timeoutJSON["projects"] == nil)
+
+        let addedProject = ToolServerEdit(
+            url: "http://127.0.0.1:8080/mcp",
+            scope: .project,
+            projects: ["/work/a", "/work/b"],
+            pendingProject: "/work/c",
+            timeoutSeconds: 30
+        )
+        #expect(addedProject.validate(from: multiProject, on: .phone) == nil)
+        let projectsJSON = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(addedProject.makeUpdate(from: multiProject))) as? [String: Any])
+        #expect(projectsJSON["projects"] as? [String] == ["/work/a", "/work/b", "/work/c"])
+
+        let duplicateProject = ToolServerEdit(
+            url: "http://127.0.0.1:8080/mcp",
+            scope: .project,
+            projects: ["/work/a", "/work/b"],
+            pendingProject: "/work/a",
+            timeoutSeconds: 30
+        )
+        #expect(!duplicateProject.hasEdits(from: multiProject, capabilities: phone))
+
+        let changedLoopback = ToolServerEdit(
+            url: "http://127.0.0.1:9090/mcp",
+            scope: .project,
+            projects: ["/work/a", "/work/b"],
+            pendingProject: "",
+            timeoutSeconds: 30
+        )
+        #expect(changedLoopback.validate(from: multiProject, on: .phone) == .invalidURL)
+        #expect(changedLoopback.showsOriginWarning(from: multiProject))
+
+        let switchedGlobal = ToolServerEdit(
+            url: "http://127.0.0.1:8080/mcp",
+            scope: .global,
+            projects: ["/work/a", "/work/b"],
+            pendingProject: "",
+            timeoutSeconds: 30
+        )
+        let globalJSON = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(switchedGlobal.makeUpdate(from: multiProject))) as? [String: Any])
+        #expect(globalJSON["scope"] as? String == "global")
+        #expect(globalJSON["projects"] as? [String] == [])
+
+        let missingProjects = ToolServerEdit(
+            url: "http://127.0.0.1:8080/mcp",
+            scope: .project,
+            projects: [],
+            pendingProject: "   ",
+            timeoutSeconds: 30
+        )
+        #expect(missingProjects.validate(from: multiProject, on: .phone) == .missingProject)
+    }
+
+    @Test func toolsWebEditPreservesKeyForDuckDuckGoAndUnchangedLoopbackURL() throws {
+        let remoteCustom = ToolsWeb(
+            enabled: true,
+            provider: .custom,
+            customURL: "https://search.example.com",
+            hasSecret: true,
+            allowedDomains: ["docs.rs"]
+        )
+
+        let toDuckDuckGo = ToolsWebEdit(
+            provider: .duckDuckGo,
+            customURL: "https://search.example.com",
+            allowedDomains: ["docs.rs"],
+            blockedDomains: []
+        )
+        #expect(!toDuckDuckGo.clearsURL(from: remoteCustom))
+        #expect(!toDuckDuckGo.showsOriginWarning(from: remoteCustom, hasSecret: true))
+        let ddgJSON = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(toDuckDuckGo.makeUpdate(from: remoteCustom))) as? [String: Any])
+        #expect(ddgJSON["provider"] as? String == "duckduckgo")
+        #expect(ddgJSON["custom_url"] == nil)
+
+        let clearedCustom = ToolsWebEdit(
+            provider: .custom,
+            customURL: "",
+            allowedDomains: ["docs.rs"],
+            blockedDomains: []
+        )
+        #expect(clearedCustom.clearsURL(from: remoteCustom))
+        #expect(clearedCustom.showsOriginWarning(from: remoteCustom, hasSecret: true))
+        let clearJSON = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(clearedCustom.makeUpdate(from: remoteCustom))) as? [String: Any])
+        #expect(clearJSON["custom_url"] is NSNull)
+
+        let changedOrigin = ToolsWebEdit(
+            provider: .custom,
+            customURL: "https://other.example.com",
+            allowedDomains: ["docs.rs"],
+            blockedDomains: []
+        )
+        #expect(changedOrigin.showsOriginWarning(from: remoteCustom, hasSecret: true))
+
+        let loopbackCustom = ToolsWeb(
+            enabled: true,
+            provider: .custom,
+            customURL: "http://127.0.0.1:8080/search",
+            hasSecret: true
+        )
+        let domainsOnly = ToolsWebEdit(
+            provider: .custom,
+            customURL: "http://127.0.0.1:8080/search",
+            allowedDomains: ["swift.org"],
+            blockedDomains: ["example.com"]
+        )
+        #expect(domainsOnly.isCustomURLValid(from: loopbackCustom, on: .phone))
+        let domainsJSON = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(domainsOnly.makeUpdate(from: loopbackCustom))) as? [String: Any])
+        #expect(domainsJSON["custom_url"] == nil)
+        #expect(domainsJSON["allowed_domains"] as? [String] == ["swift.org"])
+
+        let changedLoopback = ToolsWebEdit(
+            provider: .custom,
+            customURL: "http://127.0.0.1:9090/search",
+            allowedDomains: [],
+            blockedDomains: []
+        )
+        #expect(!changedLoopback.isCustomURLValid(from: loopbackCustom, on: .phone))
+    }
+
+    @Test func toolsRequestGateRejectsStaleTokens() {
+        var gate = ToolsRequestGate()
+        let first = gate.begin()
+        #expect(gate.isCurrent(first))
+
+        let second = gate.begin()
+        #expect(!gate.isCurrent(first))
+        #expect(gate.isCurrent(second))
+
+        gate.invalidate()
+        #expect(!gate.isCurrent(second))
+    }
 }
