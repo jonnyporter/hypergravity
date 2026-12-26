@@ -740,6 +740,8 @@ async def status(desk: Desk) -> int:
         tell("Relay connected." if state["wormhole_connected"] else "Relay isn’t responding.")
     else:
         tell("Relay is off. Your iPhone can reach this Mac on the same network only.")
+    if push_devices := state.get("push_devices") or 0:
+        tell(texts.push_ready(push_devices) if state.get("push_ready") else texts.PUSH_WAITING)
     busy = [s for s in await desk.sessions() if s["is_active"] or s["work"]["state"] == "working"]
     for session in busy:
         tell(sentence(f"{short_id(session)}  {one_line(session['title'], 60)}, {plain(session['work']['line'])}"))

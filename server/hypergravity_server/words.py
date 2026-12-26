@@ -1441,3 +1441,44 @@ ENDPOINT_INVALID_PORT: Sentence = "Invalid port in endpoint address."
 # A custom endpoint address includes dot segments such as `.` or `..`.
 # words: draft
 ENDPOINT_NO_RELATIVE_PATH: Sentence = "Endpoint address can’t include relative path segments."
+
+
+# ------------------------------------------------------------- notifications
+
+
+# A command sends data over the network or publishes a package.
+# words: draft
+def sends_data(host: str | None) -> Line:
+    return f"Sends data to {host}" if host else "Sends data to a remote host"
+
+
+# A command deletes files, when the exact paths are not known ahead of time.
+# words: draft
+DELETES_FILES: Line = "Deletes files"
+
+# A command overwrites files on disk.
+# words: draft
+OVERWRITES_FILES: Line = "Overwrites files"
+
+
+# Coalesced alert when multiple sessions need a decision or hit a problem.
+# words: draft
+def many_need_you(number: int) -> Line:
+    return f"{count(number, 'more session')} {'needs' if number == 1 else 'need'} you"
+
+
+# Coalesced alert when multiple sessions finish ready for review.
+# words: draft
+def many_ready(number: int) -> Line:
+    return f"{count(number, 'session')} ready"
+
+
+# Shown by `hyg status` when push alerts are ready for paired iPhones.
+# words: draft
+def push_ready(phones: int) -> Sentence:
+    return f"Push alerts ready for {count(phones, 'iPhone')}."
+
+
+# Shown by `hyg status` when paired iPhones exist but push alerts cannot send yet.
+# words: draft
+PUSH_WAITING: Sentence = "Push alerts waiting on the relay."

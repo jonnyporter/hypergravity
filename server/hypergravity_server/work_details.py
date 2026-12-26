@@ -8,8 +8,11 @@ import os
 import re
 import shlex
 import time
+import unicodedata
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel
@@ -34,10 +37,18 @@ def line_of(text: str, longest: int = LONGEST) -> str:
     return (cut[:at] if at > longest // 2 else cut).rstrip(" ,;:.") + "…"
 
 
-def question_of(text: str) -> str:
+def question_of(text: str, *, truncate: bool = True) -> str:
     """The question itself, without what is explained around it."""
     lines = [line for line in text.splitlines() if line.strip()] or [text]
-    return line_of(next((line for line in lines if line.rstrip().endswith("?")), lines[0]))
+    picked = next((line for line in lines if line.rstrip().endswith("?")), lines[0])
+    return line_of(picked) if truncate else picked
+
+
+def _first_line(command: str) -> str:
+    line = next((part.strip() for part in plain(command).splitlines() if part.strip()), "")
+    if match := re.match(r"cd [^;|&`$()<>]*&& (.+)", line):
+        return match[1]
+    return line
 
 
 def folder_name(session: SessionSummary) -> str:
@@ -76,24 +87,33 @@ def step_of_plan(steps: list[PlanStep]) -> str | None:
 _IS_TOOL = re.compile(r"[a-z]+(_[a-z]+)+|helper")
 
 
-def doing(state: str, detail: str | None, step: ToolCallItem | None, plan: str | None) -> str:
+def doing(
+    state: str,
+    detail: str | None,
+    step: ToolCallItem | None,
+    plan: str | None,
+    *,
+    scrub: Callable[[str], str] | None = None,
+) -> str:
     """What it does at this moment."""
     told = (detail or "").strip().removesuffix("...")
     first, _, rest = told.partition(" ")
     if state == "running_tool" and step is not None:
-        line = _step(step)
+        line = _step(step, truncate=scrub is None)
     elif first == "Running" and _IS_TOOL.fullmatch(rest):
         # Before anything else is known about the step.
         line = _step(ToolCallItem(id="", name=rest, arguments_json="{}"))
     else:
         line = words.WRITES_ANSWER if told == "Writing" else told
     line = line or words.WORKS
+    if scrub is not None:
+        line = scrub(line)
     if not plan:
         return line_of(line)
     return words.with_step(line_of(line, LONGEST - len(words.with_step("", plan))), plan)
 
 
-def _step(tool: ToolCallItem) -> str:
+def _step(tool: ToolCallItem, *, truncate: bool = True) -> str:
     args = given(tool.arguments_json)
 
     def value(key: str) -> str | None:
@@ -103,7 +123,8 @@ def _step(tool: ToolCallItem) -> str:
     file = Path(value("path") or "").name or None
     match tool.name:
         case "run_command":
-            return words.runs(short_command(value("command") or "") or None)
+            command = value("command") or ""
+            return words.runs((short_command if truncate else _first_line)(command) or None)
         case "write_file":
             return words.writes(file)
         case "edit_file":
@@ -217,26 +238,120 @@ def _time_in(text: str, now: datetime) -> datetime | None:
 _BETWEEN = {"&&", "||", ";", "|", "&", "\n", ";;", "|&"}
 _HARMLESS = {"cat", "date", "echo", "head", "ls", "mkdir", "printf", "pwd", "sleep", "tail", "true", "wc", "which"}
 _MOST_COUNTED = 100_000
+_TURNS_AROUND = frozenset("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
+_SAFE_BIN_DIRS = frozenset({
+    "/bin",
+    "/usr/bin",
+    "/usr/local/bin",
+    "/opt/homebrew/bin",
+})
+_SAFE_NPM_SCRIPTS = frozenset({"test", "lint", "typecheck", "check", "build", "verify", "format:check"})
+_SAFE_NPM_SCRIPT_PREFIXES = ("test:", "lint:", "typecheck:", "check:", "build:")
+_ENV_VALUE_FLAGS = frozenset({"-u", "-C"})
+_SUDO_VALUE_FLAGS = frozenset({"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U"})
+_XARGS_VALUE_FLAGS = frozenset({"-I", "-n", "-P", "-L", "-d", "-s", "-E", "-J", "-a"})
+_CURL_VALUE_FLAGS = frozenset({
+    "-H", "--header", "-X", "--request", "-d", "--data", "--data-raw", "--data-binary", "--data-urlencode",
+    "-u", "--user", "-o", "--output", "-F", "--form", "-T", "--upload-file", "-b", "--cookie", "-c",
+    "-A", "--user-agent", "-e", "--referer", "-m", "--max-time", "--connect-timeout", "-w", "-x", "--proxy",
+})
+_CURL_SHORT_VALUE_CHARS = frozenset("HXduXoFTbcAemwxKErD")
+_WGET_VALUE_FLAGS = frozenset({"-O", "--output-document", "-P", "--directory-prefix", "--header", "--post-data", "--post-file"})
+_WGET_SHORT_VALUE_CHARS = frozenset("OPlUtTQ")
+_SSH_VALUE_FLAGS = frozenset({"-p", "-i", "-l", "-o", "-F", "-J", "-L", "-R", "-D", "-W", "-b", "-c", "-E", "-I", "-m", "-O", "-Q", "-S"})
+
+_PYTEST_LONG = frozenset({
+    "--quiet", "--verbose", "--no-header", "--tb=short", "--tb=long", "--tb=line", "--tb=no", "--tb=auto",
+    "--collect-only", "--lf", "--last-failed", "--ff", "--failed-first", "--exitfirst", "--showlocals",
+    "--strict-markers", "--color=yes", "--color=no", "--color=auto", "--no-cov",
+})
+_RUFF_CHECK_LONG = frozenset({
+    "--quiet", "--verbose", "--diff", "--statistics", "--show-source", "--no-cache",
+    "--output-format=text", "--output-format=concise", "--output-format=full", "--output-format=json",
+})
+_RUFF_FORMAT_LONG = frozenset({"--check", "--diff", "--quiet", "--verbose", "--no-cache"})
+_ESLINT_LONG = frozenset({"--quiet", "--color", "--no-color", "--no-eslintrc", "--no-ignore", "--stats"})
+_TSC_LONG = frozenset({
+    "--noEmit", "--pretty", "--strict", "--listFiles", "--listFilesOnly", "--skipLibCheck", "--noEmitOnError",
+})
+_LS_LONG = frozenset({
+    "--all", "--almost-all", "--human-readable", "--classify", "--reverse", "--recursive",
+    "--color=auto", "--color=always", "--color=never",
+})
+_CAT_LONG = frozenset({"--number", "--number-nonblank", "--squeeze-blank", "--show-ends", "--show-tabs"})
+_RG_LONG = frozenset({
+    "--line-number", "--no-heading", "--with-filename", "--no-filename", "--ignore-case", "--smart-case",
+    "--case-sensitive", "--fixed-strings", "--word-regexp", "--files", "--files-with-matches",
+    "--files-without-match", "--count", "--hidden", "--no-ignore", "--multiline", "--stats", "--only-matching",
+})
+_RG_VALUE_LONG = frozenset({"--glob", "--type", "--type-not", "--max-count", "--context", "--before-context", "--after-context"})
+_GIT_STATUS_LONG = frozenset({
+    "--short", "--branch", "--porcelain", "--long", "--verbose", "--untracked-files",
+    "--untracked-files=all", "--untracked-files=normal", "--untracked-files=no", "--ignored", "--no-ahead-behind",
+})
+_GIT_DIFF_LONG = frozenset({
+    "--stat", "--numstat", "--shortstat", "--summary", "--name-only", "--name-status", "--cached", "--staged",
+    "--no-ext-diff", "--no-textconv", "--color", "--no-color", "--check", "--ignore-all-space", "--ignore-space-change",
+})
+_GIT_LOG_LONG = frozenset({
+    "--oneline", "--stat", "--numstat", "--shortstat", "--name-only", "--name-status", "--graph", "--decorate",
+    "--all", "--no-merges", "--merges", "--first-parent", "--reverse", "--no-ext-diff", "--no-textconv",
+})
+_NPM_LONG = frozenset({"--silent", "--verbose", "--if-present", "--no-color", "--color"})
+_SWIFT_LONG = frozenset({"--parallel", "--no-parallel", "--verbose", "--quiet", "--enable-test-discovery", "--list-tests"})
+_CARGO_LONG = frozenset({
+    "--quiet", "--verbose", "--all-targets", "--all-features", "--no-default-features", "--workspace", "--lib",
+    "--bins", "--tests", "--doc", "--no-run", "--no-fail-fast", "--release", "--locked", "--offline", "--frozen",
+    "--message-format=short", "--message-format=human", "--message-format=json",
+})
+_GO_TEST_FLAGS = frozenset({"-v", "-race", "-short", "-failfast", "-json", "-cover"})
+_GO_TEST_VALUE_FLAGS = frozenset({"-count", "-run", "-skip", "-timeout", "-shuffle"})
+_MAKE_TEST_LONG = frozenset({"--dry-run", "--silent", "--keep-going", "--no-print-directory"})
+_XCODEBUILD_FLAGS = frozenset({"-quiet", "-verbose"})
+_XCODEBUILD_VALUE_FLAGS = frozenset({
+    "-workspace", "-project", "-scheme", "-destination", "-only-testing", "-skip-testing",
+    "-enableCodeCoverage", "-parallel-testing-enabled",
+})
 
 
-def stake_of(approval: ApprovalRequest, folder: str) -> str:
+def _is_plain_single_line(text: str, limit: int = 80) -> bool:
+    if not text or len(text) > limit:
+        return False
+    if any(ch in text for ch in ("\t", "\r", "\n")):
+        return False
+    for ch in text:
+        if ch in _TURNS_AROUND or unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp", "Co", "Cn"):
+            return False
+    return plain(text, strict=True) == text
+
+
+def _command_text(approval: ApprovalRequest) -> str:
+    args = given(approval.arguments_json)
+    return approval.command if approval.command is not None else str(args.get("command") or "")
+
+
+def stake_of(approval: ApprovalRequest, folder: str, *, truncate: bool = True) -> str:
     """What a yes would do, as far as that can be known. It looks at the files, so not in the main loop."""
     args = given(approval.arguments_json)
     path = str(args.get("path") or "")
     match approval.tool_name:
         case "run_command":
-            command = approval.command or str(args.get("command") or "")
-            return line_of(_command_at_stake(command, folder) or words.wants_to_run(short_command(command)))
+            command = _command_text(approval)
+            raw = _command_at_stake(command, folder, truncate=truncate) or words.wants_to_run(
+                (short_command if truncate else _first_line)(command)
+            )
         case "write_file" | "edit_file":
             is_new = approval.tool_name == "write_file" and not lines_changed(approval.diff_preview)[1]
             # Where it is matters as soon as it is not in the session's own folder.
             place = (Path(path).name if _is_inside(path, folder) else short_path(path)) or None
-            return line_of(words.wants_to_write(place) if is_new else words.wants_to_change(place))
+            raw = words.wants_to_write(place) if is_new else words.wants_to_change(place)
         case "web_fetch":
-            return line_of(words.wants_to_open(web_place(str(args.get("url") or "")) or None))
+            raw = words.wants_to_open(web_place(str(args.get("url") or "")) or None)
         case "web_search":
-            return line_of(words.wants_to_search_web(str(args.get("query") or "") or None))
-    return line_of(words.wants_to_use(str(args.get("tool") or approval.tool_name.replace("_", " "))))
+            raw = words.wants_to_search_web(str(args.get("query") or "") or None)
+        case _:
+            raw = words.wants_to_use(str(args.get("tool") or approval.tool_name.replace("_", " ")))
+    return line_of(raw) if truncate else raw
 
 
 def _is_inside(path: str, folder: str) -> bool:
@@ -244,7 +359,550 @@ def _is_inside(path: str, folder: str) -> bool:
     return whole.startswith(os.path.realpath(folder) + "/")
 
 
-def _command_at_stake(command: str, folder: str) -> str | None:
+def _safe_executable(token: str) -> str | None:
+    if "/" not in token:
+        return token
+    if ".." in token.split("/"):
+        return None
+    if os.path.dirname(token) not in _SAFE_BIN_DIRS:
+        return None
+    return os.path.basename(token) or None
+
+
+def _short_cluster_ok(
+    token: str, allowed: frozenset[str], value_chars: frozenset[str] = frozenset()
+) -> tuple[bool, bool]:
+    """Return `(valid, needs_next_arg)` for a single-dash short-flag cluster."""
+    if len(token) < 2:
+        return False, False
+    for pos, ch in enumerate(token[1:], start=1):
+        if ch in value_chars:
+            return True, pos == len(token) - 1
+        if ch not in allowed:
+            return False, False
+    return True, False
+
+
+def _flags_allowed(
+    args: list[str],
+    *,
+    long_flags: frozenset[str] = frozenset(),
+    long_value_flags: frozenset[str] = frozenset(),
+    long_digit_flags: frozenset[str] = frozenset(),
+    short_flags: frozenset[str] = frozenset(),
+    short_value_flags: frozenset[str] = frozenset(),
+    short_digit_flags: frozenset[str] = frozenset(),
+    allow_dash_digits: bool = False,
+) -> bool:
+    idx = 0
+    while idx < len(args):
+        tok = args[idx]
+        if not tok.startswith("-"):
+            idx += 1
+            continue
+        if tok == "-" or tok == "--":
+            return False
+        if tok.startswith("--"):
+            if tok in long_flags:
+                idx += 1
+                continue
+            if tok in long_value_flags:
+                if idx + 1 >= len(args) or args[idx + 1].startswith("-"):
+                    return False
+                idx += 2
+                continue
+            if tok in long_digit_flags:
+                if idx + 1 >= len(args) or not args[idx + 1].isdigit():
+                    return False
+                idx += 2
+                continue
+            name, sep, value = tok.partition("=")
+            if sep and name in long_value_flags and value:
+                idx += 1
+                continue
+            if sep and name in long_digit_flags and value.isdigit():
+                idx += 1
+                continue
+            return False
+        if allow_dash_digits and tok[1:].isdigit():
+            idx += 1
+            continue
+        if len(tok) == 2 and tok[1] in short_digit_flags:
+            if idx + 1 >= len(args) or not args[idx + 1].isdigit():
+                return False
+            idx += 2
+            continue
+        if len(tok) > 2 and tok[1] in short_digit_flags and tok[2:].isdigit():
+            idx += 1
+            continue
+        ok, needs_next = _short_cluster_ok(tok, short_flags, short_value_flags)
+        if not ok:
+            return False
+        if needs_next:
+            if idx + 1 >= len(args) or args[idx + 1].startswith("-"):
+                return False
+            idx += 2
+        else:
+            idx += 1
+    return True
+
+
+def _is_safe_segment(part: list[str]) -> bool:
+    base = _safe_executable(part[0])
+    if base is None:
+        return False
+    args = part[1:]
+    match base:
+        case "pytest":
+            return _flags_allowed(
+                args,
+                long_flags=_PYTEST_LONG,
+                long_digit_flags=frozenset({"--maxfail", "--durations"}),
+                short_flags=frozenset("qvxsl"),
+                short_value_flags=frozenset("km"),
+            )
+        case "ruff":
+            if args[:1] == ["check"]:
+                return _flags_allowed(
+                    args[1:],
+                    long_flags=_RUFF_CHECK_LONG,
+                    long_value_flags=frozenset({"--select", "--ignore"}),
+                    short_flags=frozenset("qvs"),
+                )
+            if args[:1] == ["format"] and "--check" in args[1:]:
+                return _flags_allowed(
+                    args[1:], long_flags=_RUFF_FORMAT_LONG, short_flags=frozenset("qv")
+                )
+            return False
+        case "eslint":
+            return _flags_allowed(
+                args,
+                long_flags=_ESLINT_LONG,
+                long_digit_flags=frozenset({"--max-warnings"}),
+                short_flags=frozenset("q"),
+            )
+        case "tsc":
+            return "--noEmit" in args and _flags_allowed(args, long_flags=_TSC_LONG)
+        case "ls":
+            return _flags_allowed(args, long_flags=_LS_LONG, short_flags=frozenset("laAhFrtSR1d"))
+        case "cat":
+            return _flags_allowed(args, long_flags=_CAT_LONG, short_flags=frozenset("nbsetETv"))
+        case "rg":
+            return _flags_allowed(
+                args,
+                long_flags=_RG_LONG,
+                long_value_flags=_RG_VALUE_LONG,
+                short_flags=frozenset("nHhiSFwlLcuov"),
+                short_value_flags=frozenset("gtTmABC"),
+            )
+        case "git":
+            if args[:1] == ["status"]:
+                return _flags_allowed(args[1:], long_flags=_GIT_STATUS_LONG, short_flags=frozenset("sbv"))
+            if args[:1] == ["diff"]:
+                return _flags_allowed(args[1:], long_flags=_GIT_DIFF_LONG, short_flags=frozenset("wbu"))
+            if args[:1] == ["log"]:
+                return _flags_allowed(
+                    args[1:],
+                    long_flags=_GIT_LOG_LONG,
+                    long_digit_flags=frozenset({"--max-count"}),
+                    short_digit_flags=frozenset("n"),
+                    allow_dash_digits=True,
+                )
+            return False
+        case "npm" | "pnpm" | "yarn":
+            if args[:1] == ["test"]:
+                return _flags_allowed(args[1:], long_flags=_NPM_LONG, short_flags=frozenset("s"))
+            if base == "npm" and args[:1] == ["run"]:
+                script: str | None = None
+                for tok in args[1:]:
+                    if tok.startswith("-"):
+                        if tok in _NPM_LONG:
+                            continue
+                        ok, needs_next = _short_cluster_ok(tok, frozenset("s"))
+                        if not ok or needs_next:
+                            return False
+                        continue
+                    if script is not None:
+                        return False
+                    if tok not in _SAFE_NPM_SCRIPTS and not tok.startswith(_SAFE_NPM_SCRIPT_PREFIXES):
+                        return False
+                    script = tok
+                return script is not None
+            return False
+        case "swift":
+            if args[:1] not in (["test"], ["build"]):
+                return False
+            idx = 1
+            while idx < len(args):
+                tok = args[idx]
+                if tok in _SWIFT_LONG:
+                    idx += 1
+                elif tok in ("--filter", "--skip"):
+                    if idx + 1 >= len(args) or args[idx + 1].startswith("-"):
+                        return False
+                    idx += 2
+                elif tok == "--configuration":
+                    if idx + 1 >= len(args) or args[idx + 1] not in ("debug", "release"):
+                        return False
+                    idx += 2
+                elif tok in ("--configuration=debug", "--configuration=release"):
+                    idx += 1
+                elif tok.startswith(("--filter=", "--skip=")) and tok.split("=", 1)[1]:
+                    idx += 1
+                elif tok.startswith("-"):
+                    ok, needs_next = _short_cluster_ok(tok, frozenset("qv"))
+                    if not ok or needs_next:
+                        return False
+                    idx += 1
+                else:
+                    return False
+            return True
+        case "cargo":
+            return args[:1] in (["test"], ["check"]) and _flags_allowed(
+                args[1:], long_flags=_CARGO_LONG, short_flags=frozenset("qv")
+            )
+        case "go":
+            if args[:1] != ["test"]:
+                return False
+            idx = 1
+            while idx < len(args):
+                tok = args[idx]
+                if not tok.startswith("-"):
+                    idx += 1
+                    continue
+                if tok in _GO_TEST_FLAGS:
+                    idx += 1
+                    continue
+                if tok in _GO_TEST_VALUE_FLAGS:
+                    if idx + 1 >= len(args) or args[idx + 1].startswith("-"):
+                        return False
+                    idx += 2
+                    continue
+                name, sep, value = tok.partition("=")
+                if sep and name in _GO_TEST_VALUE_FLAGS and value:
+                    idx += 1
+                    continue
+                return False
+            return True
+        case "make":
+            if args[:1] != ["test"]:
+                return False
+            for tok in args[1:]:
+                if tok in _MAKE_TEST_LONG:
+                    continue
+                if tok.startswith("-") and not tok.startswith("--"):
+                    ok, needs_next = _short_cluster_ok(tok, frozenset("nsk"))
+                    if ok and not needs_next:
+                        continue
+                return False
+            return True
+        case "xcodebuild":
+            if args[:1] != ["test"] or any("=" in tok for tok in args[1:]):
+                return False
+            idx = 1
+            while idx < len(args):
+                tok = args[idx]
+                if tok in _XCODEBUILD_FLAGS:
+                    idx += 1
+                elif tok in _XCODEBUILD_VALUE_FLAGS:
+                    if idx + 1 >= len(args) or args[idx + 1].startswith("-"):
+                        return False
+                    idx += 2
+                else:
+                    return False
+            return True
+    return False
+
+
+def is_at_stake(approval: ApprovalRequest, folder: str = "") -> bool:
+    """True unless the approval is a short, sandboxed, allowlisted single-line command."""
+    if approval.tool_name != "run_command" or approval.sandboxed is not True:
+        return True
+    command = _command_text(approval)
+    if not _is_plain_single_line(command, 80):
+        return True
+    # Only `&&` is permitted as a separator; reject all other shell operators and escapes.
+    if re.search(r"[$`<>(){}|;\\]", command) or re.search(r"(?<!&)&(?!&)|&&&", command):
+        return True
+    root_real = os.path.realpath(folder) if folder else ""
+    cwd = root_real
+    segments = command.split("&&")
+    has_command = False
+    for raw in segments:
+        chunk = raw.strip()
+        if not chunk:
+            return True
+        try:
+            part = shlex.split(chunk, posix=True)
+        except ValueError:
+            return True
+        if not part or any("&" in token for token in part):
+            return True
+        if part[0] == "cd":
+            if len(part) != 2 or not root_real or part[1].startswith("-"):
+                return True
+            target = os.path.realpath(os.path.join(cwd, os.path.expanduser(part[1])))
+            if target != root_real and not target.startswith(root_real + "/"):
+                return True
+            cwd = target
+            continue
+        if not _is_safe_segment(part):
+            return True
+        has_command = True
+    return not has_command
+
+
+def fits_banner(approval: ApprovalRequest, body: str) -> bool:
+    """True only when a single-line command <= 80 chars appears verbatim in the banner body."""
+    if approval.tool_name != "run_command":
+        return False
+    command = _command_text(approval)
+    if not _is_plain_single_line(command, 80):
+        return False
+    return bool(body) and command in body
+
+
+def _unwrap_wrappers(part: list[str], place: Path) -> tuple[list[str], Path, bool]:
+    """Strip env, command, sudo, and xargs prefixes without mutating the caller's cwd."""
+    from_xargs = False
+    expansions = 0
+    while part:
+        base = os.path.basename(part[0])
+        if base == "env":
+            idx = 1
+            while idx < len(part):
+                tok = part[idx]
+                if tok == "--":
+                    idx += 1
+                    break
+                if tok == "-S" and idx + 1 < len(part):
+                    expansions += 1
+                    if expansions > 8:
+                        return part[idx:], place, from_xargs
+                    try:
+                        nested = shlex.split(part[idx + 1], posix=True)
+                    except ValueError:
+                        return part[idx:], place, from_xargs
+                    part = [*nested, *part[idx + 2 :]]
+                    idx = 0
+                    continue
+                if tok.startswith("-S") and len(tok) > 2:
+                    expansions += 1
+                    if expansions > 8:
+                        return part[idx:], place, from_xargs
+                    try:
+                        nested = shlex.split(tok[2:], posix=True)
+                    except ValueError:
+                        return part[idx:], place, from_xargs
+                    part = [*nested, *part[idx + 1 :]]
+                    idx = 0
+                    continue
+                if tok == "-C" and idx + 1 < len(part):
+                    place = place / os.path.expanduser(part[idx + 1])
+                    idx += 2
+                elif tok in _ENV_VALUE_FLAGS and idx + 1 < len(part):
+                    idx += 2
+                elif tok.startswith("-"):
+                    idx += 1
+                elif "=" in tok and tok.split("=", 1)[0].isidentifier():
+                    idx += 1
+                else:
+                    break
+            part = part[idx:]
+        elif base == "command":
+            idx = 1
+            stops_exec = False
+            while idx < len(part):
+                tok = part[idx]
+                if tok == "--":
+                    idx += 1
+                    break
+                if tok in ("-v", "-V"):
+                    stops_exec = True
+                    break
+                if tok == "-p":
+                    idx += 1
+                else:
+                    break
+            if stops_exec:
+                return [], place, from_xargs
+            part = part[idx:]
+        elif base == "sudo":
+            idx = 1
+            while idx < len(part):
+                tok = part[idx]
+                if tok == "--":
+                    idx += 1
+                    break
+                if tok in _SUDO_VALUE_FLAGS and idx + 1 < len(part):
+                    idx += 2
+                elif tok.startswith("-"):
+                    idx += 1
+                else:
+                    break
+            part = part[idx:]
+        elif base == "xargs":
+            from_xargs = True
+            idx = 1
+            while idx < len(part):
+                tok = part[idx]
+                if tok == "--":
+                    idx += 1
+                    break
+                if tok in _XARGS_VALUE_FLAGS and idx + 1 < len(part):
+                    idx += 2
+                elif tok.startswith("-"):
+                    idx += 1
+                else:
+                    break
+            part = part[idx:]
+        else:
+            break
+    return part, place, from_xargs
+
+
+def _unwrap_git(part: list[str]) -> list[str]:
+    """Return the git subcommand and its arguments after skipping global flags."""
+    idx = 1
+    while idx < len(part):
+        tok = part[idx]
+        if tok == "--":
+            idx += 1
+            break
+        if tok in ("-C", "-c", "--git-dir", "--work-tree") and idx + 1 < len(part):
+            idx += 2
+        elif tok.startswith("-C") and len(tok) > 2:
+            idx += 1
+        elif tok.startswith(("--git-dir=", "--work-tree=", "--exec-path=")):
+            idx += 1
+        elif tok in ("--no-pager", "-P", "--literal-pathspecs", "--no-optional-locks"):
+            idx += 1
+        else:
+            break
+    return part[idx:]
+
+
+def _host_from_url(raw: str) -> str | None:
+    if "://" in raw:
+        return urlparse(raw).hostname
+    candidate = raw.split("/", 1)[0].split(":", 1)[0].strip()
+    return candidate if "." in candidate else None
+
+
+def _takes_next_arg(tok: str, short_value_chars: frozenset[str]) -> bool:
+    for pos, ch in enumerate(tok[1:], start=1):
+        if ch in short_value_chars:
+            return pos == len(tok) - 1
+    return False
+
+
+def _remote_host(base: str, part: list[str]) -> str | None:
+    args = part[1:]
+    if base in ("curl", "wget"):
+        value_flags = _CURL_VALUE_FLAGS if base == "curl" else _WGET_VALUE_FLAGS
+        short_value_chars = _CURL_SHORT_VALUE_CHARS if base == "curl" else _WGET_SHORT_VALUE_CHARS
+        idx = 0
+        while idx < len(args):
+            tok = args[idx]
+            if tok == "--":
+                idx += 1
+                while idx < len(args):
+                    if host := _host_from_url(args[idx]):
+                        return host
+                    idx += 1
+                return None
+            if tok == "--url" and idx + 1 < len(args):
+                return _host_from_url(args[idx + 1])
+            if tok.startswith("--url="):
+                return _host_from_url(tok.split("=", 1)[1])
+            if tok in value_flags:
+                idx += 2
+                continue
+            if tok.startswith("-") and not tok.startswith("--"):
+                idx += 2 if _takes_next_arg(tok, short_value_chars) else 1
+                continue
+            if tok.startswith("-"):
+                idx += 1
+                continue
+            if host := _host_from_url(tok):
+                return host
+            idx += 1
+        return None
+    if base == "ssh":
+        idx = 0
+        while idx < len(args):
+            tok = args[idx]
+            if tok in _SSH_VALUE_FLAGS:
+                idx += 2
+                continue
+            if tok.startswith("-"):
+                idx += 1
+                continue
+            return tok.rsplit("@", 1)[-1]
+        return None
+    if base in ("scp", "rsync"):
+        for tok in args:
+            if tok.startswith("-"):
+                continue
+            if match := re.match(r"^(?:[^/@:\s]+@)?([^/:\s]+):", tok):
+                return match[1]
+        return None
+    if base == "gh":
+        return "github.com"
+    if base in ("npm", "pnpm", "yarn") and args[:1] == ["publish"]:
+        return "npmjs.org"
+    if base == "twine" and args[:1] == ["upload"]:
+        return "pypi.org"
+    return None
+
+
+def _is_git_dry_run(args: list[str]) -> bool:
+    idx = 0
+    while idx < len(args):
+        tok = args[idx]
+        if tok == "--":
+            return False
+        if tok in ("-n", "--dry-run"):
+            return True
+        if tok in ("-e", "--exclude"):
+            idx += 2
+            continue
+        if tok.startswith("--exclude="):
+            idx += 1
+            continue
+        if tok.startswith("-") and not tok.startswith("--"):
+            for ch in tok[1:]:
+                if ch == "e":
+                    break
+                if ch == "n":
+                    return True
+        idx += 1
+    return False
+
+
+def _git_stake(git_args: list[str]) -> str | None:
+    if not git_args:
+        return None
+    sub, rest = git_args[0], git_args[1:]
+    if sub == "reset" and "--hard" in rest:
+        return words.THROWS_AWAY
+    if sub == "clean" and not _is_git_dry_run(rest):
+        return words.THROWS_AWAY
+    if sub == "checkout" and "--" in rest:
+        return words.THROWS_AWAY
+    if sub == "restore" and (
+        "--worktree" in rest or "-W" in rest or ("--staged" not in rest and "-S" not in rest)
+    ):
+        return words.THROWS_AWAY
+    if sub == "push":
+        is_forced = any(
+            word in ("-f", "--force", "--force-with-lease") or word.startswith("+") for word in rest
+        )
+        return words.OVERWRITES_SERVER if is_forced else words.PUSHES
+    return None
+
+
+def _command_at_stake(command: str, folder: str, *, truncate: bool = True) -> str | None:
     """Only for what is simple enough to be sure of it."""
     if re.search(r"[$`<>(){}]", command):
         return None
@@ -263,22 +921,43 @@ def _command_at_stake(command: str, folder: str) -> str | None:
     # What cannot be taken back, and what else it does.
     stakes: list[str] = []
     others: list[str] = []
-    for part in filter(None, parts):
-        if part[0] == "cd" and len(part) == 2:
-            place = place / os.path.expanduser(part[1])
-        elif part[0] == "rm":
+    for raw_part in filter(None, parts):
+        if os.path.basename(raw_part[0]) == "cd" and len(raw_part) == 2:
+            place = place / os.path.expanduser(raw_part[1])
+            continue
+        part, effective_place, from_xargs = _unwrap_wrappers(raw_part, place)
+        if not part:
+            continue
+        base = os.path.basename(part[0])
+        if base in ("rm", "unlink", "shred"):
             wanted = [word for word in part[1:] if not word.startswith("-")]
-            found = [path for word in wanted for path in _matching(word, place)]
-            at = at if deleted else len(stakes)
-            deleted += found
-        elif part[:2] == ["git", "reset"] and "--hard" in part:
-            stakes.append(words.THROWS_AWAY)
-        elif part[:2] == ["git", "push"]:
-            is_forced = any(word in ("-f", "--force", "--force-with-lease") or word.startswith("+") for word in part[2:])
-            stakes.append(words.OVERWRITES_SERVER if is_forced else words.PUSHES)
-        elif part[0] not in _HARMLESS:
+            found = [path for word in wanted for path in _matching(word, effective_place)]
+            if found:
+                at = at if deleted else len(stakes)
+                deleted += found
+            elif from_xargs and not wanted:
+                stakes.append(words.DELETES_FILES)
+        elif base == "find" and "-delete" in part[1:]:
+            stakes.append(words.DELETES_FILES)
+        elif base == "mv":
+            targets = [word for word in part[1:] if not word.startswith("-")]
+            if any(word in ("-f", "--force") for word in part[1:]) or (
+                len(targets) >= 2 and (effective_place / os.path.expanduser(targets[-1])).exists()
+            ):
+                stakes.append(words.OVERWRITES_FILES)
+        elif base == "dd" and any(word.startswith("of=") for word in part[1:]):
+            stakes.append(words.OVERWRITES_FILES)
+        elif base == "git" and (git_stake := _git_stake(_unwrap_git(part))):
+            stakes.append(git_stake)
+        elif base in ("curl", "wget", "ssh", "scp", "rsync", "gh", "twine") or (
+            base in ("npm", "pnpm", "yarn") and part[1:2] == ["publish"]
+        ):
+            stakes.append(words.sends_data(_remote_host(base, part)))
+        elif base not in _HARMLESS:
             # Only what comes after the stake is said by name.
-            others.append(short_command(shlex.join(part)) if stakes or deleted else "")
+            others.append(
+                (short_command if truncate else _first_line)(shlex.join(part)) if stakes or deleted else ""
+            )
     if deleted:
         stakes.insert(at, _deletes(deleted))
     if not stakes:

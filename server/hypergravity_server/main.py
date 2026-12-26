@@ -39,6 +39,9 @@ from .config import (
     GIB,
     ServerConfig,
     async_get_network_urls,
+    decode_key,
+    derive_key,
+    encode_key,
     get_cors_origins,
     get_hostname,
     get_memory_telemetry,
@@ -81,6 +84,7 @@ from .models import (
     SessionSummary,
     UpdateSessionRequest,
 )
+from .notifications import Notifications
 from .pairing import identity, new_pairing_code, pairing_places
 from .projects import Projects
 from .relay import Relay
@@ -294,6 +298,30 @@ class RelayControl:
     def connected(self) -> bool:
         return self._relay is not None and self._relay.connected
 
+    @property
+    def apns_configured(self) -> bool:
+        return self._relay is not None and self._relay.apns_configured
+
+    @property
+    def apns_probed(self) -> bool:
+        return self._relay is not None and self._relay.apns_probed
+
+    @property
+    def host_auth(self) -> str:
+        if self._relay is not None:
+            return self._relay.host_auth
+        host = derive_key(
+            decode_key(self._config.wormhole_host_secret),
+            f"hypergravity-wormhole-host-v1:{self._config.wormhole_room_id}",
+        )
+        return encode_key(host)
+
+    async def probe_health(self) -> bool:
+        return await self._relay.probe_health() if self._relay is not None else False
+
+    async def reconnect(self, timeout: float = 10.0) -> bool:
+        return await self._relay.reconnect(timeout=timeout) if self._relay is not None else False
+
     def start(self) -> None:
         if self._enabled is True:
             self.url = normalize_wormhole_url(self._config.wormhole_url)
@@ -392,7 +420,17 @@ def create_app(
             not in ("1", "true", "yes")
         )
         relay = RelayControl(app, cfg, devices, before, enabled=enable_wormhole)
+        notifications = Notifications(
+            config=cfg,
+            db=database,
+            agent=agent,
+            work=work,
+            devices=devices,
+            relay=relay,
+        )
+        await notifications.start()
         app.state.relay = relay
+        app.state.notifications = notifications
         relay.start()
         door = Door(app, devices, before)
         if network is not None:
@@ -419,6 +457,7 @@ def create_app(
             yield
         finally:
             door.close()
+            await notifications.close()
             await relay.stop()
             await devices.close()
             await losses.close()
@@ -537,6 +576,8 @@ def create_app(
             "tailscale_url": tailscale_url,
             "wormhole_url": relay.url,
             "wormhole_connected": relay.connected,
+            "push_ready": request.app.state.notifications.is_push_ready(),
+            "push_devices": request.app.state.notifications.push_device_count(),
             "lm_studio_online": online,
             "loaded_models": loaded_models,
             "default_workspace": cfg.default_workspace,
@@ -758,6 +799,7 @@ def create_app(
         if session is None or not deleted:
             raise HTTPException(status_code=404, detail="Session not found")
         request.app.state.work.forget(session_id)
+        await request.app.state.notifications.on_session_deleted(session_id)
         agent.nets.forget(session_id)
         await request.app.state.lmstudio.forget(session_id)
         kept: str | None = None

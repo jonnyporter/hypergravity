@@ -328,6 +328,7 @@ GIVEN: dict[str, list[Any]] = {
     "app": ["ChatGPT"], "cause": ["Missing optional dependency. " * 3], "maker": ["OpenAI", "Google"], "minutes": [10],
     "part": ["--include-partial-messages"], "version": ["2.1.352"],
     "typed": ["claude auth login", "/Applications/Gemini.app/Contents/Helpers/agy login"],
+    "host": ["example.com", None], "phones": [1, 2],
 }  # fmt: skip
 
 

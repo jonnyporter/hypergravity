@@ -170,6 +170,30 @@ CREATE TABLE IF NOT EXISTS merge_batches (
     queue_json TEXT,
     updated_at TEXT
 );
+
+CREATE TABLE IF NOT EXISTS device_push (
+    device_id TEXT PRIMARY KEY,
+    apns_token TEXT,
+    live_activity_token TEXT,
+    live_activity_start_token TEXT,
+    environment TEXT NOT NULL DEFAULT 'production',
+    level TEXT NOT NULL DEFAULT 'needs_you',
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS notification_events (
+    event_id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    why TEXT NOT NULL,
+    sent_at TEXT NOT NULL,
+    resolved_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_notification_events_sent_at
+    ON notification_events(sent_at);
+
+CREATE INDEX IF NOT EXISTS idx_notification_events_session
+    ON notification_events(session_id, resolved_at);
 """
 
 _SESSION_MIGRATIONS: list[tuple[str, str]] = [
@@ -1544,3 +1568,253 @@ class Database:
             )
             for row in rows
         ]
+
+    # ------------------------------------------------------------------
+    # Device push tokens and notification event deduplication
+    # ------------------------------------------------------------------
+
+    async def upsert_device_push(
+        self,
+        device_id: str,
+        *,
+        apns_token: str | None,
+        live_activity_token: str | None,
+        live_activity_start_token: str | None,
+        environment: str,
+        level: str,
+    ) -> dict[str, Any]:
+        now = utc_now()
+        row = {
+            "device_id": device_id,
+            "apns_token": apns_token,
+            "live_activity_token": live_activity_token,
+            "live_activity_start_token": live_activity_start_token,
+            "environment": environment,
+            "level": level,
+            "updated_at": now,
+        }
+
+        async def _op() -> None:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                await conn.execute(
+                    """
+                    INSERT INTO device_push (
+                        device_id, apns_token, live_activity_token,
+                        live_activity_start_token, environment, level, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT (device_id) DO UPDATE SET
+                        apns_token = excluded.apns_token,
+                        live_activity_token = excluded.live_activity_token,
+                        live_activity_start_token = excluded.live_activity_start_token,
+                        environment = excluded.environment,
+                        level = excluded.level,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        device_id,
+                        apns_token,
+                        live_activity_token,
+                        live_activity_start_token,
+                        environment,
+                        level,
+                        now,
+                    ),
+                )
+                await conn.commit()
+
+        await self._run_write(_op)
+        return row
+
+    async def get_device_push(self, device_id: str) -> dict[str, Any] | None:
+        async with self._connect() as conn:
+            conn.row_factory = aiosqlite.Row
+            await self._configure_conn(conn)
+            async with conn.execute(
+                "SELECT * FROM device_push WHERE device_id = ?", (device_id,)
+            ) as cur:
+                row = await cur.fetchone()
+            return dict(row) if row is not None else None
+
+    async def list_device_pushes(self) -> list[dict[str, Any]]:
+        async with self._connect() as conn:
+            conn.row_factory = aiosqlite.Row
+            await self._configure_conn(conn)
+            async with conn.execute("SELECT * FROM device_push ORDER BY device_id") as cur:
+                return [dict(row) for row in await cur.fetchall()]
+
+    async def clear_device_push(self, device_id: str) -> None:
+        async def _op() -> None:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                await conn.execute("DELETE FROM device_push WHERE device_id = ?", (device_id,))
+                await conn.commit()
+
+        await self._run_write(_op)
+
+    async def clear_device_push_token(
+        self, device_id: str, field: str, *, expected_token: str | None = None
+    ) -> bool:
+        statements = {
+            "apns_token": (
+                "UPDATE device_push SET apns_token = NULL, updated_at = ? WHERE device_id = ?",
+                "UPDATE device_push SET apns_token = NULL, updated_at = ? WHERE device_id = ? AND apns_token = ?",
+            ),
+            "live_activity_token": (
+                "UPDATE device_push SET live_activity_token = NULL, updated_at = ? WHERE device_id = ?",
+                "UPDATE device_push SET live_activity_token = NULL, updated_at = ? WHERE device_id = ? AND live_activity_token = ?",
+            ),
+            "live_activity_start_token": (
+                "UPDATE device_push SET live_activity_start_token = NULL, updated_at = ? WHERE device_id = ?",
+                "UPDATE device_push SET live_activity_start_token = NULL, updated_at = ? WHERE device_id = ? AND live_activity_start_token = ?",
+            ),
+        }
+        pair = statements.get(field)
+        if pair is None:
+            raise ValueError(f"Unknown push token field: {field}")
+        now = utc_now()
+        if expected_token is None:
+            sql, params = pair[0], (now, device_id)
+        else:
+            sql, params = pair[1], (now, device_id, expected_token)
+
+        async def _op() -> bool:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                cur = await conn.execute(sql, params)
+                await conn.commit()
+                return (cur.rowcount or 0) == 1
+
+        return await self._run_write(_op)
+
+    async def clear_all_device_pushes(self) -> None:
+        async def _op() -> None:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                await conn.execute("DELETE FROM device_push")
+                await conn.commit()
+
+        await self._run_write(_op)
+
+    async def record_notification_event(
+        self, event_id: str, session_id: str, why: str, sent_at: str | None = None
+    ) -> bool:
+        when = sent_at or utc_now()
+
+        async def _op() -> bool:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                cur = await conn.execute(
+                    """
+                    INSERT OR IGNORE INTO notification_events (
+                        event_id, session_id, why, sent_at, resolved_at
+                    ) VALUES (?, ?, ?, ?, NULL)
+                    """,
+                    (event_id, session_id, why, when),
+                )
+                await conn.commit()
+                return cur.rowcount == 1
+
+        return await self._run_write(_op)
+
+    async def delete_notification_event(self, event_id: str) -> None:
+        async def _op() -> None:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                await conn.execute(
+                    "DELETE FROM notification_events WHERE event_id = ?", (event_id,)
+                )
+                await conn.commit()
+
+        await self._run_write(_op)
+
+    async def resolve_notification_events(
+        self, event_ids: list[str], resolved_at: str | None = None
+    ) -> list[str]:
+        if not event_ids:
+            return []
+        when = resolved_at or utc_now()
+        unique = list(dict.fromkeys(event_ids))
+
+        async def _op() -> list[str]:
+            async with self._connect(isolation_level=None) as conn:
+                await self._configure_conn(conn)
+                await conn.execute("BEGIN IMMEDIATE")
+                try:
+                    marks = ", ".join("?" for _ in unique)
+                    async with conn.execute(
+                        f"SELECT event_id FROM notification_events WHERE resolved_at IS NULL AND event_id IN ({marks})",
+                        unique,
+                    ) as cur:
+                        open_ids = [str(row[0]) for row in await cur.fetchall()]
+                    if open_ids:
+                        open_marks = ", ".join("?" for _ in open_ids)
+                        await conn.execute(
+                            f"UPDATE notification_events SET resolved_at = ? WHERE event_id IN ({open_marks})",
+                            [when, *open_ids],
+                        )
+                    await conn.execute("COMMIT")
+                    return open_ids
+                except Exception:
+                    await conn.execute("ROLLBACK")
+                    raise
+
+        return await self._run_write(_op)
+
+    async def resolve_session_notification_events(
+        self,
+        session_id: str,
+        *,
+        keep_event_ids: set[str] | None = None,
+        resolved_at: str | None = None,
+    ) -> list[str]:
+        when = resolved_at or utc_now()
+
+        async def _op() -> list[str]:
+            async with self._connect(isolation_level=None) as conn:
+                await self._configure_conn(conn)
+                await conn.execute("BEGIN IMMEDIATE")
+                try:
+                    async with conn.execute(
+                        "SELECT event_id FROM notification_events WHERE session_id = ? AND resolved_at IS NULL",
+                        (session_id,),
+                    ) as cur:
+                        open_ids = [
+                            str(row[0])
+                            for row in await cur.fetchall()
+                            if not keep_event_ids or str(row[0]) not in keep_event_ids
+                        ]
+                    if open_ids:
+                        marks = ", ".join("?" for _ in open_ids)
+                        await conn.execute(
+                            f"UPDATE notification_events SET resolved_at = ? WHERE event_id IN ({marks})",
+                            [when, *open_ids],
+                        )
+                    await conn.execute("COMMIT")
+                    return open_ids
+                except Exception:
+                    await conn.execute("ROLLBACK")
+                    raise
+
+        return await self._run_write(_op)
+
+    async def list_unresolved_notification_events(self, session_id: str) -> list[str]:
+        async with self._connect() as conn:
+            await self._configure_conn(conn)
+            async with conn.execute(
+                "SELECT event_id FROM notification_events WHERE session_id = ? AND resolved_at IS NULL",
+                (session_id,),
+            ) as cur:
+                return [str(row[0]) for row in await cur.fetchall()]
+
+    async def prune_notification_events(self, before_at: str) -> int:
+        async def _op() -> int:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                cur = await conn.execute(
+                    "DELETE FROM notification_events WHERE sent_at < ?", (before_at,)
+                )
+                await conn.commit()
+                return cur.rowcount or 0
+
+        return await self._run_write(_op)

@@ -10,11 +10,13 @@ import asyncio
 import base64
 import json
 import logging
+import os
 import time
 from collections import deque
 from typing import Any
 from urllib.parse import urlsplit
 
+import httpx
 import websockets
 import websockets.asyncio.client
 from starlette.types import ASGIApp
@@ -30,6 +32,9 @@ PING = '{"type":"wormhole_ping"}'
 PING_SECONDS = 25.0
 SOCKET_PING_SECONDS = 20.0
 FIRST_PAUSE, LONGEST_PAUSE = 1.0, 30.0
+# Delay before probing GET /health so short-lived or superseded sockets do not issue an extra request.
+HEALTH_PROBE_DELAY = 0.2
+HEALTH_PROBE_TIMEOUT = 5.0
 # A packet of the channel in base64, and what the relay writes around it.
 MAX_MESSAGE = 90_000
 MAX_WAITING_BYTES = 1024 * 1024
@@ -50,6 +55,22 @@ def room_address(relay: str, room: str) -> str:
     return f"{'wss' if parts.scheme == 'https' else 'ws'}://{parts.netloc}/v1/wormhole/{room}"
 
 
+def resolve_push_url(relay_url: str | None, room_id: str) -> tuple[str | None, str | None]:
+    """Return `(push_endpoint, health_url)`, honoring `HYPERGRAVITY_PUSH_URL` for tests."""
+    override = os.environ.get("HYPERGRAVITY_PUSH_URL", "").strip()
+    if override:
+        parts = urlsplit(override)
+        base = f"{parts.scheme}://{parts.netloc}" if parts.scheme and parts.netloc else None
+        health = f"{base}/health" if base else None
+        if parts.path in ("", "/"):
+            return f"{override.rstrip('/')}/v1/push/{room_id}", health
+        return override, health
+    if not relay_url:
+        return None, None
+    base = relay_url.rstrip("/")
+    return f"{base}/v1/push/{room_id}", f"{base}/health"
+
+
 class Room:
     """A place at the relay that this Mac holds open, and what comes to it there."""
 
@@ -67,6 +88,9 @@ class Room:
         self._outgoing: deque[str] = deque()
         self._waiting_bytes = 0
         self._news, self._has_room = asyncio.Event(), asyncio.Event()
+        self._wake = asyncio.Event()
+        self._gen_event = asyncio.Event()
+        self._connect_gen = 0
         self._task: asyncio.Task[None] | None = None
         self._socket: Any = None
 
@@ -86,13 +110,59 @@ class Room:
         """Nobody needs this room any more."""
         return False
 
+    @property
+    def host_auth(self) -> str:
+        return self._headers["X-Wormhole-Host-Auth"]
+
     def start(self) -> None:
         self._task = asyncio.get_running_loop().create_task(self._stay(), name="hg-relay")
 
     async def stop(self) -> None:
+        self._wake.set()
         if self._task is not None:
             self._task.cancel()
+            self._gen_event.set()
             await asyncio.gather(self._task, return_exceptions=True)
+
+    async def reconnect(self, timeout: float = 10.0) -> bool:
+        """Reconnect the host socket immediately to rebind room state, waiting until connected."""
+        if self.parked_reason is not None or self.is_over or self._task is None or self._task.done():
+            return False
+        target = self._connect_gen + 1
+        self._wake.set()
+        if self.connected and self._socket is not None:
+            try:
+                await self._socket.close()
+            except Exception:
+                try:
+                    self._socket.transport.abort()
+                except Exception:
+                    pass
+        deadline = time.monotonic() + timeout
+        while self._connect_gen < target:
+            remaining = deadline - time.monotonic()
+            if (
+                remaining <= 0
+                or self.parked_reason is not None
+                or self.is_over
+                or self._task is None
+                or self._task.done()
+            ):
+                return False
+            self._gen_event.clear()
+            if (
+                self._connect_gen >= target
+                or self.parked_reason is not None
+                or self.is_over
+                or self._task is None
+                or self._task.done()
+            ):
+                break
+            try:
+                await asyncio.wait_for(self._gen_event.wait(), timeout=remaining)
+            except TimeoutError:
+                return False
+        return self.connected and self._connect_gen >= target
 
     # ---------------------------------------------------------------- the line
 
@@ -145,33 +215,45 @@ class Room:
 
     async def _stay(self) -> None:
         pause = FIRST_PAUSE
-        while self.parked_reason is None and not self.is_over:
-            began = time.monotonic()
-            try:
-                async with _WithoutRedirects(
-                    self._address,
-                    additional_headers=self._headers,
-                    max_size=MAX_MESSAGE,
-                    ping_interval=SOCKET_PING_SECONDS,
-                    ping_timeout=SOCKET_PING_SECONDS,
-                    close_timeout=1,
-                ) as socket:
-                    await self._serve(socket)
-            except websockets.exceptions.InvalidStatus as exc:
-                if exc.response.status_code == 403:
-                    self.parked_reason = "room_auth_mismatch"
-                logger.warning("The relay refused this Mac (HTTP %s)", exc.response.status_code)
-            except (OSError, TimeoutError, websockets.exceptions.WebSocketException) as exc:
-                logger.warning("No connection to the relay: %s", type(exc).__name__)
-            if time.monotonic() - began > LONGEST_PAUSE:
-                pause = FIRST_PAUSE  # It worked for a while, so this is a new problem.
-            if self.parked_reason is None:
-                await asyncio.sleep(pause)
-                pause = min(pause * 2, LONGEST_PAUSE)
+        try:
+            while self.parked_reason is None and not self.is_over:
+                began = time.monotonic()
+                try:
+                    async with _WithoutRedirects(
+                        self._address,
+                        additional_headers=self._headers,
+                        max_size=MAX_MESSAGE,
+                        ping_interval=SOCKET_PING_SECONDS,
+                        ping_timeout=SOCKET_PING_SECONDS,
+                        close_timeout=1,
+                    ) as socket:
+                        await self._serve(socket)
+                except websockets.exceptions.InvalidStatus as exc:
+                    if exc.response.status_code == 403:
+                        self.parked_reason = "room_auth_mismatch"
+                        self._gen_event.set()
+                    logger.warning("The relay refused this Mac (HTTP %s)", exc.response.status_code)
+                except (OSError, TimeoutError, websockets.exceptions.WebSocketException) as exc:
+                    logger.warning("No connection to the relay: %s", type(exc).__name__)
+                if time.monotonic() - began > LONGEST_PAUSE:
+                    pause = FIRST_PAUSE  # It worked for a while, so this is a new problem.
+                if self.parked_reason is None:
+                    try:
+                        await asyncio.wait_for(self._wake.wait(), timeout=pause)
+                        pause = FIRST_PAUSE
+                    except TimeoutError:
+                        pause = min(pause * 2, LONGEST_PAUSE)
+                    finally:
+                        self._wake.clear()
+        finally:
+            self._gen_event.set()
 
     async def _serve(self, socket: Any) -> None:
         self._socket = socket
         self.connected = True
+        self._connect_gen += 1
+        self._gen_event.set()
+        self.on_socket_connected()
         helpers = [asyncio.create_task(self._write(socket)), asyncio.create_task(self._ping())]
         try:
             async for raw in socket:
@@ -180,6 +262,7 @@ class Room:
             self.connected = False
             self._has_room.set()
             self.all_left()
+            self.on_socket_disconnected()
             for helper in helpers:
                 helper.cancel()
             await asyncio.gather(*helpers, return_exceptions=True)
@@ -187,7 +270,14 @@ class Room:
             self._waiting_bytes = 0
             if socket.close_code == HOST_REPLACED:
                 self.parked_reason = "host_superseded"
+                self._gen_event.set()
                 logger.error("Another helper has taken this Mac's place at the relay")
+
+    def on_socket_connected(self) -> None:
+        pass
+
+    def on_socket_disconnected(self) -> None:
+        pass
 
 
 class _Peer:
@@ -219,8 +309,55 @@ class Relay(Room):
 
     def __init__(self, app: ASGIApp, devices: Devices, config: ServerConfig, url: str) -> None:
         super().__init__(url, config.wormhole_room_id, config.wormhole_host_secret, config.wormhole_client_proof)
-        self._app, self._devices = app, devices
+        self._app, self._devices, self._config = app, devices, config
+        self.url = url.rstrip("/")
         self.phones: dict[str, Phone] = {}
+        self.apns_configured = False
+        self.apns_probed = False
+        self._probe_task: asyncio.Task[None] | None = None
+
+    def on_socket_connected(self) -> None:
+        if self._probe_task is not None and not self._probe_task.done():
+            self._probe_task.cancel()
+        self._probe_task = asyncio.get_running_loop().create_task(self._delayed_probe())
+
+    def on_socket_disconnected(self) -> None:
+        if self._probe_task is not None and not self._probe_task.done():
+            self._probe_task.cancel()
+        self._probe_task = None
+
+    async def stop(self) -> None:
+        if self._probe_task is not None and not self._probe_task.done():
+            self._probe_task.cancel()
+            await asyncio.gather(self._probe_task, return_exceptions=True)
+        self._probe_task = None
+        await super().stop()
+
+    async def _delayed_probe(self) -> None:
+        await asyncio.sleep(HEALTH_PROBE_DELAY)
+        if self.connected:
+            await self.probe_health()
+
+    async def probe_health(self) -> bool:
+        """Query the relay's GET /health and cache whether APNs is configured."""
+        _, health_url = resolve_push_url(self.url, self._config.wormhole_room_id)
+        if not health_url:
+            self.apns_configured = False
+            self.apns_probed = True
+            return False
+        try:
+            async with httpx.AsyncClient(timeout=HEALTH_PROBE_TIMEOUT, follow_redirects=False) as client:
+                response = await client.get(health_url)
+            if response.status_code == 200:
+                data = response.json()
+                self.apns_configured = bool(isinstance(data, dict) and data.get("apns_configured"))
+            else:
+                self.apns_configured = False
+        except (httpx.HTTPError, ValueError, OSError) as exc:
+            logger.debug("Relay health probe failed: %s", type(exc).__name__)
+            self.apns_configured = False
+        self.apns_probed = True
+        return self.apns_configured
 
     def came(self, peer: str, text: str) -> None:
         try:

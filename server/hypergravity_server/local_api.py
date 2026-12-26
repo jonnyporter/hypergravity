@@ -32,6 +32,7 @@ from .config import (
 )
 from .db import Database
 from .lmstudio import LMStudioClient, start_local_server
+from .notifications import PRESENCE_TTL_SECONDS, Notifications, PresenceRequest, PushRegistrationRequest
 
 
 class UpdateSettingsRequest(BaseModel):
@@ -144,6 +145,7 @@ def register_local_routes(
         except (ConfigError, OSError) as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
         request.app.state.devices.end_all()
+        await request.app.state.notifications.clear_all_devices()
         await request.app.state.relay.restart()
         for websocket in list(request.app.state.live_sockets):
             try:
@@ -165,13 +167,46 @@ def register_local_routes(
             "old_phone_here": paired_before and before.is_here,
         }
 
+    @app.put("/api/devices/me/push", dependencies=[Depends(require_auth)])
+    async def register_push(body: PushRegistrationRequest, request: Request) -> dict[str, Any]:
+        if "phone" not in request.scope:
+            raise HTTPException(
+                status_code=403, detail="Only a paired iPhone can register for push alerts."
+            )  # words: draft
+        notifications: Notifications = request.app.state.notifications
+        try:
+            return await notifications.register(request.scope["phone"], body)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.delete("/api/devices/me/push", dependencies=[Depends(require_auth)])
+    async def clear_push(request: Request) -> dict[str, bool]:
+        if "phone" not in request.scope:
+            raise HTTPException(
+                status_code=403, detail="Only a paired iPhone can clear push alerts."
+            )  # words: draft
+        notifications: Notifications = request.app.state.notifications
+        await notifications.clear_device(request.scope["phone"])
+        return {"cleared": True}
+
+    @app.post("/api/presence", dependencies=[Depends(require_auth)])
+    async def report_presence(body: PresenceRequest, request: Request) -> dict[str, Any]:
+        who = str(request.scope.get("phone") or "mac")
+        notifications: Notifications = request.app.state.notifications
+        notifications.report_presence(
+            who, active=body.active, session_id=body.session_id, idle_seconds=body.idle_seconds
+        )
+        return {"ok": True, "ttl_seconds": PRESENCE_TTL_SECONDS}
+
     @app.delete("/api/devices/me", dependencies=[Depends(require_auth)])
     async def leave(request: Request) -> None:
         """A phone that pairs anew, or forgets this Mac, takes itself off the list. Its connections
         end with that, so the end is the answer."""
         if "phone" not in request.scope:
             raise HTTPException(status_code=404, detail="That phone is not paired.")  # words: draft
-        request.app.state.devices.remove(request.scope["phone"])
+        phone_id = request.scope["phone"]
+        request.app.state.devices.remove(phone_id)
+        await request.app.state.notifications.clear_device(phone_id)
 
     @app.delete("/api/devices/{device_id}", dependencies=guards)
     async def remove_device(device_id: str, request: Request) -> dict[str, str]:
@@ -181,6 +216,7 @@ def register_local_routes(
             raise HTTPException(status_code=500, detail=str(exc)) from exc
         if not known:
             raise HTTPException(status_code=404, detail="That phone is not paired.")  # words: draft
+        await request.app.state.notifications.clear_device(device_id)
         return {"status": "removed"}
 
     @app.post("/api/lmstudio/start", dependencies=guards)

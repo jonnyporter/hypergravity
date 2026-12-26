@@ -6,6 +6,8 @@ never waits. The rules are in docs/plan/engine.md, and every text is in words.py
 
 from __future__ import annotations
 
+import hashlib
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal
@@ -260,22 +262,81 @@ _PULL_REQUEST = OtherStep(do="pull_request", title=words.PULL_REQUEST)
 _OPEN_REQUEST = WorkStep(do="open_request", title=words.OPEN_REQUEST)
 
 
-def work_of(session: SessionSummary, record: WorkRecord | None, now: Now) -> Work:
+def work_of(
+    session: SessionSummary,
+    record: WorkRecord | None,
+    now: Now,
+    *,
+    scrub: Callable[[str], str] | None = None,
+) -> Work:
     # Without a record nothing is known about which changes are its own, so none are claimed.
     known = record or WorkRecord()
     if now.unseen and known.facts is not None:
         known = known.model_copy(update={"facts": _with_unseen(known.facts, now.unseen)})
-    work = _case(session, known, now, is_from_before=record is None)
+    work = _case(session, known, now, is_from_before=record is None, scrub=scrub)
     work.order = order_of(work.state, work.why, session.updated_at)
     work.seen = known.seen
     work.by_hand = list(known.by_hand)
-    work.line = line_of(work.line)
+    raw_line = work.line
+    clean_line = scrub(raw_line) if scrub is not None else raw_line
+    if clean_line != raw_line and work.asks is not None and work.asks.fits_banner:
+        work.asks = work.asks.model_copy(update={"fits_banner": False})
+    work.line = line_of(clean_line)
+    work.event_id = _event_id(session, known, work)
     if work.next is not None and work.also:
         work.also = [other for other in work.also if other.do != work.next.do][:2]
     return work
 
 
-def _case(session: SessionSummary, record: WorkRecord, now: Now, *, is_from_before: bool) -> Work:
+def _event_id(session: SessionSummary, record: WorkRecord, work: Work) -> str | None:
+    if work.asks is not None:
+        return f"{work.asks.kind}:{work.asks.id}"
+    if work.state not in ("needs_you", "ready"):
+        return None
+    facts = record.facts
+    run = session.last_run
+    match work.why:
+        case "limit" if record.limit is not None:
+            raw = f"{record.limit.agent}:{record.limit.until or (run.ended_at if run else '')}"
+        case "lost" if facts is not None:
+            raw = f"{facts.target or ''}:{facts.landed.tip or facts.tip or ''}:{facts.landed.missing}"
+        case "not_landed" if facts is not None:
+            raw = f"{facts.target or ''}:{facts.tip or ''}:{record.not_landed or ('pending' if record.landing_pending else '')}"
+        case "clash" if facts is not None:
+            raw = f"{facts.target or ''}:{facts.target_tip or ''}:{','.join(sorted(facts.clash or []))}"
+        case "checks_failed" if facts is not None:
+            at = work.checks.at if work.checks and work.checks.at else ""
+            failed = work.checks.failed if work.checks else 0
+            raw = f"{facts.tree or facts.tip or ''}:{at}:{failed}"
+        case "failed" if run is not None:
+            raw = f"{run.ended_at or run.started_at or ''}:{run.outcome}"
+        case "stopped" if run is not None:
+            raw = f"{run.ended_at or run.started_at or ''}:stopped"
+        case "request_open" if record.request is not None:
+            tip = facts.tip or "" if facts is not None else ""
+            raw = f"{record.request.number}:{record.request.waits_for or ''}:{tip}"
+        case "answered":
+            raw = f"{run.ended_at if run and run.ended_at else session.message_count}"
+        case "checked" if facts is not None:
+            raw = f"{facts.tree or facts.tip or ''}:{work.checks.at if work.checks and work.checks.at else ''}"
+        case "committed" if facts is not None:
+            raw = f"{facts.tip or ''}:{facts.unpushed}"
+        case _:
+            tree = facts.tree or facts.tip or "" if facts is not None else ""
+            files = work.changes.files if work.changes is not None else 0
+            raw = f"{tree}:{files}:{work.line}"
+    key = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
+    return f"work:{session.id}:{work.why}:{key}"
+
+
+def _case(
+    session: SessionSummary,
+    record: WorkRecord,
+    now: Now,
+    *,
+    is_from_before: bool,
+    scrub: Callable[[str], str] | None = None,
+) -> Work:
     if now.asks is not None:
         return _asking(record, now)
     facts = _facts(record, now)
@@ -284,7 +345,7 @@ def _case(session: SessionSummary, record: WorkRecord, now: Now, *, is_from_befo
     if session.is_active:
         plan = step_of_plan(session.plan_steps)
         return Work(
-            state="working", why="writing", line=doing(session.active_state, now.detail, now.step, plan),
+            state="working", why="writing", line=doing(session.active_state, now.detail, now.step, plan, scrub=scrub),
             next=_STOP, **facts,
         )  # fmt: skip
     if now.checking is not None:

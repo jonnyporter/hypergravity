@@ -265,6 +265,8 @@ class OtherStep(BaseModel):
 class WorkAsks(BaseModel):
     kind: Literal["approval", "question", "secret"]
     id: str
+    at_stake: bool = False
+    fits_banner: bool = False
 
 
 class LeftOut(BaseModel):
@@ -373,6 +375,7 @@ class Work(BaseModel):
     landing: WorkLanding | None = None
     # Files that the person has changed by hand since the last message. The next one takes them along.
     by_hand: list[str] = Field(default_factory=list)
+    event_id: str | None = None
 
 
 class SessionSummary(BaseModel):

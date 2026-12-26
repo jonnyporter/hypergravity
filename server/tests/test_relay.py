@@ -151,7 +151,9 @@ async def test_open_files_on_a_phone(tmp_path: Path, through_relay: bool) -> Non
             book.remove(keys.id)
             for stream in (live, watch):
                 with pytest.raises(Left):
-                    await stream.receive_json()
+                    while True:
+                        msg = await asyncio.wait_for(stream.receive_json(), timeout=2.0)
+                        assert stream is live and msg.get("type") == "work_updated"
             await _until(lambda: not app.state.live_sockets)
             assert not files._watched and files._watcher._queue is None
             await phone.leave()

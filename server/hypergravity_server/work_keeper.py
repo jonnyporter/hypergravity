@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 from . import words
 from .agents.catalog import AGENT_NAMES
 from .engine import Engine, EngineProblem
+from .files.hiding import without_secrets
 from .git_merge import with_marks
 from .git_work import current_branch, project_of, takes_pull_requests, tip_of
 from .hyg.words import given
@@ -28,7 +29,7 @@ from .projects import Projects
 from .work import Checking, CheckResult, Facts, Landed, Now, WorkRecord, work_of
 from .work_checks import WorkChecker
 from .work_clashes import WorkClashes
-from .work_details import Limit, limit_of, question_of, stake_of
+from .work_details import Limit, fits_banner, is_at_stake, limit_of, line_of, question_of, stake_of
 from .work_landing import WorkLander
 from .work_projects import WorkProjects
 from .work_requests import WorkRequests
@@ -36,6 +37,7 @@ from .work_requests import WorkRequests
 if TYPE_CHECKING:
     from .agent import AgentRunner
     from .files.pages import Files
+    from .notifications import Notifications
 
 logger = logging.getLogger(__name__)
 
@@ -127,11 +129,15 @@ class WorkKeeper:
         self.requests = WorkRequests(agent, self)
         # Files that a person changes by hand. They come by themselves when they are there.
         self.files: Files | None = None
+        self.notifications: Notifications | None = None
         engine.on_change = self._changed
         agent.keeper = self
         agent.broadcaster.on_event = self.hear
 
     # What the apps get
+
+    def _scrub_text(self, session_id: str, text: str) -> str:
+        return without_secrets(str(self._agent.nets.out_of(session_id, text)))
 
     def work_for(self, session: SessionSummary) -> Work:
         """From what is known already, so it is quick for any number of sessions."""
@@ -151,7 +157,7 @@ class WorkKeeper:
             others=self.clashes.others_of(record) if record is not None else [],
             helpers=self._helpers(session) if record is not None and record.limit is not None else [],
         )  # fmt: skip
-        return work_of(session, record, now)
+        return work_of(session, record, now, scrub=lambda text: self._scrub_text(session.id, text))
 
     def with_work(self, session: SessionSummary) -> SessionSummary:
         """For someone who looks at it now."""
@@ -200,6 +206,8 @@ class WorkKeeper:
             record.seen = True
             await self.save(session_id)
             self.tell(session_id)
+        if self.notifications is not None:
+            await self.notifications.on_session_seen(session_id)
 
     async def look(self, session_id: str) -> Facts | None:
         """Right now, for someone who has just done something with the folder, or is about to. `None`
@@ -224,10 +232,25 @@ class WorkKeeper:
         allowed = self._chosen.of(project).always_allowed
         if command not in allowed:
             await self._chosen.change(project, always_allowed=[*allowed, command])
+        resolved_by_session: dict[str, list[str]] = {}
+        own_resolved = [
+            f"{asks.kind}:{asks.id}"
+            for asks, _, _ in list(self.live(session_id).asking.values())
+            if not self._is_open(asks)
+        ]
+        if own_resolved:
+            resolved_by_session[session_id] = own_resolved
         for approval_id, other_id in await self._db.approvals_for_command(command):
             other = await self._db.get_session(other_id)
             if other is not None and self.project_of(other) == project:
-                await self._agent.resolve_approval(approval_id, "approve", expected_session_id=other_id)
+                outcome = await self._agent.resolve_approval(approval_id, "approve", expected_session_id=other_id)
+                if outcome.ok:
+                    resolved_by_session.setdefault(other_id, []).append(f"approval:{approval_id}")
+                    self.live(other_id).asking.pop(approval_id, None)
+                    self.tell(other_id)
+        if resolved_by_session and self.notifications is not None:
+            for sid, event_ids in resolved_by_session.items():
+                await self.notifications.on_events_resolved(event_ids, session_id=sid)
 
     async def wait_for_limit(self, session_id: str, waits: bool) -> None:
         record = self._records.get(session_id)
@@ -324,6 +347,8 @@ class WorkKeeper:
             self.files.forget(record.folder)
         if record is not None and record.project:
             self.clashes.compare_later(record.project)
+        if self.notifications is not None:
+            self.in_background(self.notifications.on_session_deleted(session_id))
 
     async def before_message(self, session: SessionSummary, *, begins_run: bool) -> None:
         """Before an agent hears a message. Notes how the folder is, so that what it changes can be
@@ -335,6 +360,8 @@ class WorkKeeper:
             record = self._records[session.id]
         if begins_run and self.files is not None:
             await self.files.run_begins(session.id)
+        if begins_run and self.notifications is not None:
+            await self.notifications.on_run_started(session.id)
         async with live.noting:
             if begins_run:
                 live.has_begun = True
@@ -434,32 +461,82 @@ class WorkKeeper:
             case "approval_required":
                 self.in_background(self._note_approval(session_id, ApprovalRequest(**event["approval"])))
             case "question_required":
-                question = event["question"]
-                asks = WorkAsks(kind="question", id=question["id"])
-                self.live(session_id).asking[asks.id] = (asks, question_of(question["question"]), False)
-                self.is_news(session_id)
+                self.in_background(self._note_question(session_id, event["question"]))
             case "secret_required":
                 secret = event["secret"]
                 asks = WorkAsks(kind="secret", id=secret["id"])
-                self.live(session_id).asking[asks.id] = (asks, words.wants_a_key(secret["name"]), False)
+                line = without_secrets(str(self._agent.nets.out_of(session_id, words.wants_a_key(secret["name"]))))
+                self.live(session_id).asking[asks.id] = (asks, line, False)
                 self.is_news(session_id)
             case "approval_cancelled" | "question_cancelled":
-                self.live(session_id).asking.pop(event.get("approval_id") or event.get("question_id") or "", None)
+                removed_id = event.get("approval_id") or event.get("question_id") or ""
+                self.live(session_id).asking.pop(removed_id, None)
+                if removed_id and self.notifications is not None:
+                    kind = "approval" if event.get("type") == "approval_cancelled" else "question"
+                    self.in_background(self.notifications.on_events_resolved([f"{kind}:{removed_id}"], session_id=session_id))
             case "secret_cancelled":
-                self.live(session_id).asking.pop(event.get("id") or "", None)
+                removed_id = event.get("id") or ""
+                self.live(session_id).asking.pop(removed_id, None)
+                if removed_id and self.notifications is not None:
+                    self.in_background(self.notifications.on_events_resolved([f"secret:{removed_id}"], session_id=session_id))
             case "plan_updated" | "message_created":
                 pass
             case _:
                 return
         self.tell(session_id)
 
-    async def _note_approval(self, session_id: str, approval: ApprovalRequest) -> None:
+    async def _ensure_nets(self, session_id: str) -> str:
         live = self.live(session_id)
-        asks = WorkAsks(kind="approval", id=approval.id)
-        line = await asyncio.to_thread(stake_of, approval, live.folder or "/")
-        live.asking[asks.id] = (asks, line, approval.tool_name == "run_command" and bool(approval.command))
+        record = self._records.get(session_id)
+        session = None
+        if not live.folder and (session := await self._db.get_session(session_id)) is not None:
+            live.folder = session.workspace_path
+        if not self._agent.nets.knows(session_id):
+            folders = [path for path in (live.folder, record.project if record else None) if path]
+            if not folders:
+                if session is None:
+                    session = await self._db.get_session(session_id)
+                if session is not None:
+                    folders = [path for path in (session.workspace_path, session.copy_of) if path]
+            if folders:
+                await self._agent.nets.begin(session_id, *folders)
+        return live.folder or "/"
+
+    async def _note_approval(self, session_id: str, approval: ApprovalRequest) -> None:
+        folder = await self._ensure_nets(session_id)
+        line = await asyncio.to_thread(stake_of, approval, folder, truncate=False)
+        line = line_of(self._scrub_text(session_id, line))
+        asks = WorkAsks(
+            kind="approval",
+            id=approval.id,
+            at_stake=is_at_stake(approval, folder),
+            fits_banner=fits_banner(approval, line),
+        )
+        if not self._is_open(asks):
+            return
+        self.live(session_id).asking[asks.id] = (asks, line, approval.tool_name == "run_command" and bool(approval.command))
         self.is_news(session_id)
         self.tell(session_id)
+
+    async def _note_question(self, session_id: str, question: dict[str, Any]) -> None:
+        await self._ensure_nets(session_id)
+        asks = WorkAsks(kind="question", id=question["id"])
+        if not self._is_open(asks):
+            return
+        line = line_of(self._scrub_text(session_id, question_of(question["question"], truncate=False)))
+        self.live(session_id).asking[asks.id] = (asks, line, False)
+        self.is_news(session_id)
+        self.tell(session_id)
+
+    def _drop_closed_asking(self, session_id: str) -> None:
+        live = self.live(session_id)
+        closed: list[str] = []
+        for id, (asks, _, _) in list(live.asking.items()):
+            if not self._is_open(asks):
+                del live.asking[id]
+                closed.append(f"{asks.kind}:{asks.id}")
+        if closed and self.notifications is not None:
+            self.in_background(self.notifications.on_events_resolved(closed, session_id=session_id))
 
     def _note_step(self, session_id: str, told: dict[str, Any]) -> None:
         live = self.live(session_id)
@@ -468,10 +545,9 @@ class WorkKeeper:
             # The time counts from when it really began, which is after a yes.
             began = live.steps[tool.id][1] if tool.id in live.steps else time.time()
             live.steps[tool.id] = (tool, began)
+            self._drop_closed_asking(session_id)
             return
-        for id, (asks, _, _) in list(live.asking.items()):
-            if not self._is_open(asks):
-                del live.asking[id]
+        self._drop_closed_asking(session_id)
         ran = live.steps.pop(tool.id, None)
         if ran is None or tool.status in ("pending_approval", "waiting_answer") or tool.name in _ONLY_LOOKS:
             return
@@ -713,9 +789,12 @@ class WorkKeeper:
             self._comparing.add(folder)
             self.in_background(self._look_if_main_moved(folder, others))
 
+    def _should_track(self) -> bool:
+        return self.notifications is not None and self.notifications.should_track()
+
     def _is_stale(self, session_id: str) -> None:
         self.live(session_id).is_stale = True
-        if self._agent.broadcaster.has_listeners(session_id):
+        if self._agent.broadcaster.has_listeners(session_id) or self._should_track():
             self._look_later(session_id)
 
     async def _look_if_main_moved(self, project: str, session_ids: list[str]) -> None:
@@ -760,9 +839,11 @@ class WorkKeeper:
     # Telling and keeping
 
     def tell(self, session_id: str) -> None:
-        """Sends the new state to the apps that have the session open, if it is a new one."""
+        """Sends the new state to the apps that have the session open, and notifies push devices."""
         live = self.live(session_id)
-        if live.is_telling or not self._agent.broadcaster.has_listeners(session_id):
+        if live.is_telling or (
+            not self._agent.broadcaster.has_listeners(session_id) and not self._should_track()
+        ):
             return
         live.is_telling = True
 
@@ -775,7 +856,10 @@ class WorkKeeper:
             work = self.work_for(self._agent.with_status(session))
             if live.told is None or work.model_copy(update={"order": 0}) != live.told.model_copy(update={"order": 0}):
                 live.told = work
-                await self._agent.broadcaster.broadcast(session_id, {"type": "work_updated", "work": work.model_dump()})
+                if self._agent.broadcaster.has_listeners(session_id):
+                    await self._agent.broadcaster.broadcast(session_id, {"type": "work_updated", "work": work.model_dump()})
+                if self.notifications is not None:
+                    await self.notifications.on_work(session, work)
 
         self.in_background(tell())
 

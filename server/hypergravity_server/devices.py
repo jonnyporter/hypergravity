@@ -12,7 +12,7 @@ import logging
 import re
 import secrets
 import time
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -82,6 +82,8 @@ class Devices:
         self._here: dict[str, list[Connection]] = {}
         self._tasks: set[asyncio.Task[None]] = set()
         self._saved_at = time.monotonic()
+        self.on_remove: Callable[[str], None] = lambda name: None
+        self.on_push_status: Callable[[], set[str]] = set
 
     # ------------------------------------------------------------ coming in
 
@@ -183,6 +185,7 @@ class Devices:
 
     def summary(self) -> list[dict[str, Any]]:
         """For the list of phones, the one that was here last first."""
+        push_ids = self.on_push_status()
         rows = []
         for name, record in self._config.devices.items():
             here = self._here.get(name, [])
@@ -193,6 +196,7 @@ class Devices:
                 "connected": bool(here),
                 # "lan", "tailscale" or "relay", as in the list of clients.
                 "route": route_of(here[-1].address) if here else None,
+                "has_push": name in push_ids,
             })
         return sorted(rows, key=lambda row: row["last_seen"], reverse=True)
 
@@ -202,6 +206,7 @@ class Devices:
             return False
         self._keep({k: v for k, v in self._config.devices.items() if k != name}, at_once=True)
         self._end(name)
+        self.on_remove(name)
         return True
 
     def _end(self, name: str) -> None:
