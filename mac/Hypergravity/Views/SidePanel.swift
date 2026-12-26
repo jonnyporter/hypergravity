@@ -73,16 +73,70 @@ struct SidePanel: View {
         let take: (Work.Step) -> Void = { window.take($0, now, in: conversation, app) }
         switch window.side ?? .changes {
         case .changes:
-            ChangesPage(
-                conversation: conversation, git: conversation.git, session: session, leftOut: now.work?.changes?.leftOut,
-                isQuiet: isQuiet, width: width, widest: widest, onWidth: onWidth
-            )
-            .id(session.id)
+            if now.work?.isMultiRepo == true, let client = app.client {
+                let sessionID = session.id
+                let currentSocket = socket
+                MultiRepoChangesView(
+                    model: MultiRepoChangesModel(
+                        sessionID: sessionID,
+                        client: client,
+                        initialWorkRepos: now.work?.repos ?? [],
+                        refreshWork: { [weak currentSocket] in
+                            guard let detail = try? await client.fetchSessionDetail(id: sessionID),
+                                  let updated = detail.session.work else { return nil }
+                            currentSocket?.take(updated)
+                            return updated
+                        }
+                    ),
+                    session: session,
+                    conversation: conversation,
+                    work: now.work,
+                    isQuiet: isQuiet,
+                    width: width,
+                    widest: widest,
+                    onWidth: onWidth,
+                    onTakeWork: { socket.take($0) },
+                    onRefreshChanges: { Task { await conversation.loadChanges() } }
+                ) {
+                    ChangesPage(
+                        conversation: conversation, git: conversation.git, session: session, leftOut: now.work?.changes?.leftOut,
+                        isQuiet: isQuiet, width: width, widest: widest, onWidth: onWidth
+                    )
+                    .id(session.id)
+                }
+                .id(session.id)
+            } else {
+                ChangesPage(
+                    conversation: conversation, git: conversation.git, session: session, leftOut: now.work?.changes?.leftOut,
+                    isQuiet: isQuiet, width: width, widest: widest, onWidth: onWidth
+                )
+                .id(session.id)
+            }
         case .checks:
-            ChecksView(
-                checks: conversation.checks, work: now.work, project: session.workspaceName, path: session.copyOf ?? session.workspacePath,
-                isQuiet: isQuiet, elsewhere: elsewhere, running: steps.running, onStep: take
-            )
+            if now.work?.isMultiRepo == true, let client = app.client {
+                MultiRepoChecksView(
+                    model: MultiRepoChecksModel(sessionID: session.id, client: client),
+                    checks: conversation.checks,
+                    work: now.work,
+                    project: session.workspaceName,
+                    path: session.copyOf ?? session.workspacePath,
+                    isQuiet: isQuiet,
+                    elsewhere: elsewhere,
+                    running: steps.running,
+                    onStep: take
+                ) {
+                    ChecksView(
+                        checks: conversation.checks, work: now.work, project: session.workspaceName, path: session.copyOf ?? session.workspacePath,
+                        isQuiet: isQuiet, elsewhere: elsewhere, running: steps.running, onStep: take
+                    )
+                }
+                .id(session.id)
+            } else {
+                ChecksView(
+                    checks: conversation.checks, work: now.work, project: session.workspaceName, path: session.copyOf ?? session.workspacePath,
+                    isQuiet: isQuiet, elsewhere: elsewhere, running: steps.running, onStep: take
+                )
+            }
         case .clash:
             ClashView(
                 clash: conversation.clash, work: now.work, ourName: "\(session.title), \(app.name(session.worker))",
@@ -90,10 +144,40 @@ struct SidePanel: View {
             )
         case .main:
             if let work = now.work {
-                MainView(
-                    main: conversation.main, work: work, path: session.copyOf ?? session.workspacePath, isOwnCopy: session.isInCopy,
-                    isQuiet: isQuiet, elsewhere: elsewhere, running: steps.running, onStep: take
-                )
+                if work.isMultiRepo, let client = app.client {
+                    let sessionID = session.id
+                    let currentSocket = socket
+                    MultiRepoMainView(
+                        changesModel: MultiRepoChangesModel(
+                            sessionID: sessionID,
+                            client: client,
+                            initialWorkRepos: work.repos ?? [],
+                            refreshWork: { [weak currentSocket] in
+                                guard let detail = try? await client.fetchSessionDetail(id: sessionID),
+                                      let updated = detail.session.work else { return nil }
+                                currentSocket?.take(updated)
+                                return updated
+                            }
+                        ),
+                        main: conversation.main,
+                        work: work,
+                        sessionTitle: session.title,
+                        path: session.copyOf ?? session.workspacePath,
+                        isOwnCopy: session.isInCopy,
+                        isQuiet: isQuiet,
+                        elsewhere: elsewhere,
+                        running: steps.running,
+                        onTakeWork: { socket.take($0) },
+                        onRefreshChanges: { Task { await conversation.loadChanges() } },
+                        onStep: take
+                    )
+                    .id(session.id)
+                } else {
+                    MainView(
+                        main: conversation.main, work: work, path: session.copyOf ?? session.workspacePath, isOwnCopy: session.isInCopy,
+                        isQuiet: isQuiet, elsewhere: elsewhere, running: steps.running, onStep: take
+                    )
+                }
             }
         case .plan: PlanPage(steps: Standing.plan(session, socket), isWorking: socket.agentState.isActive)
         case .files: FilesPage(session: session)
@@ -1013,7 +1097,7 @@ private struct UndoPartSheet: View {
     }
 }
 
-private struct ChangedFile: View {
+struct ChangedFile: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     let file: ChangedFileItem

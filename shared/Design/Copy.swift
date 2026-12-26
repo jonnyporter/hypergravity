@@ -4335,6 +4335,133 @@ enum Copy {
         static func showAll(_ count: Int) -> String { "Show all \(CountWords.number(count))" }
         // words: draft
         static let showFewer = "Show fewer"
+        // words: draft
+        static let commit = "Commit"
+        // words: draft
+        static let committing = "Committing"
+        // words: draft
+        static let pushing = "Pushing"
+        // words: draft
+        static let merging = "Merging"
+        // words: draft
+        static let openingPullRequests = "Opening"
+        // words: draft
+        static let undoing = "Undoing"
+        // words: draft
+        static let saving = "Saving"
+        // words: draft
+        static let savedRepositories = "Repositories saved."
+        // words: draft
+        static func mergeInto(_ branch: String) -> String { "Merge into \(branch)" }
+        // words: draft
+        static let pushed = "Pushed"
+        // words: draft
+        static func pushRefused(_ detail: String?) -> String {
+            let trimmed = detail?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return trimmed.isEmpty ? "Push refused" : "Push refused: \(trimmed)"
+        }
+        // words: draft
+        static func pushPartial(pushed: [String], refusedName: String, detail: String) -> String {
+            let trimmed = detail.trimmingCharacters(in: .whitespacesAndNewlines)
+            let suffix = trimmed.isEmpty ? "" : (trimmed.hasSuffix(".") || trimmed.hasSuffix("…") ? "" : ".")
+            let reason = trimmed.isEmpty ? "refused." : "\(trimmed)\(suffix)"
+            if pushed.isEmpty {
+                return "Not pushed. \(refusedName) stopped: \(reason)"
+            }
+            return "Pushed \(pushed.joined(separator: ", ")). \(refusedName) stopped: \(reason)"
+        }
+        // words: draft
+        static func pullRequestsPartial(opened: [String], failedName: String, detail: String) -> String {
+            let trimmed = detail.trimmingCharacters(in: .whitespacesAndNewlines)
+            let suffix = trimmed.isEmpty ? "" : (trimmed.hasSuffix(".") || trimmed.hasSuffix("…") ? "" : ".")
+            let reason = trimmed.isEmpty ? "failed." : "\(trimmed)\(suffix)"
+            if opened.isEmpty {
+                return "No pull requests opened. \(failedName) stopped: \(reason)"
+            }
+            return "Opened for \(opened.joined(separator: ", ")). \(failedName) stopped: \(reason)"
+        }
+        // words: draft
+        static func pullRequestTitle(_ name: String) -> String { "Pull request title for \(name)" }
+        // words: draft
+        static let pullRequestBody = "Description"
+        // words: draft
+        static let openAsDraft = "Open as draft"
+        // words: draft
+        static func openPullRequestsTitle(_ count: Int) -> String {
+            "Open \(CountWords.number(count, "pull request", "pull requests"))?"
+        }
+        // words: draft
+        static let openPullRequestsNote = "Opens one pull request per eligible repository and links siblings together."
+        // words: draft
+        static func openPullRequestsButton(_ count: Int) -> String { "Open \(CountWords.number(count))" }
+        // words: draft
+        static func openPullRequestLink(_ number: Int) -> String { "Open pull request #\(number)" }
+        // words: draft
+        static let targetBranch = "Target branch"
+        // words: draft
+        static let includeSwitch = "Include in sessions"
+        // words: draft
+        static let submoduleKind = "Submodule"
+        // words: draft
+        static let plainKind = "Plain folder"
+        // words: draft
+        static let readOnlyKind = "Read only"
+        // words: draft
+        static func submoduleNeedsTarget(_ name: String) -> String {
+            "\(name) needs a target branch."
+        }
+        // words: draft
+        static func submoduleNeedsParent(_ name: String, parent: String) -> String {
+            "\(name) needs \(parent) included."
+        }
+        // words: draft
+        static func blankPullRequestTitle(_ name: String) -> String {
+            "Enter a title for \(name)."
+        }
+        // words: draft
+        static func mergeMissingMessages(_ names: [String]) -> String {
+            "Enter commit messages for \(names.joined(separator: ", ")) before merging."
+        }
+        // words: draft
+        static func stateInMain(_ branch: String) -> String { "In \(branch)" }
+        // words: draft
+        static func stateNotMerged(_ branch: String) -> String { "Not merged into \(branch)" }
+        // words: draft
+        static func stateVerifying(_ branch: String) -> String { "Verifying in \(branch)" }
+        // words: draft
+        static func stateUnclear(_ branch: String) -> String { "Couldn’t verify in \(branch)" }
+        // words: draft
+        static func stateMissing(_ missing: Int, branch: String) -> String {
+            "\(CountWords.lines(missing)) missing from \(branch)"
+        }
+        // words: draft
+        static func undoSkipped(reverted: [String], skippedName: String, detail: String) -> String {
+            let trimmed = detail.trimmingCharacters(in: .whitespacesAndNewlines)
+            let suffix = trimmed.isEmpty ? "" : (trimmed.hasSuffix(".") || trimmed.hasSuffix("…") ? "" : ".")
+            let reason = trimmed.isEmpty ? "skipped." : "\(trimmed)\(suffix)"
+            if reverted.isEmpty {
+                return "Nothing reverted. \(skippedName) stopped: \(reason)"
+            }
+            return "Reverted \(reverted.joined(separator: ", ")). \(skippedName) stopped: \(reason)"
+        }
+        // words: draft
+        static let undoDone = "Merge undone."
+        // words: draft
+        static let noRemoteShort = "No remote"
+        // words: draft
+        static let askAboutChanges = "Ask about changes"
+        // words: draft
+        static let restore = "Restore"
+        // words: draft
+        static let singleColumn = "Single column"
+        // words: draft
+        static let sideBySide = "Side by side"
+        // words: draft
+        static func pushedAll(_ count: Int) -> String { "Pushed \(repositories(count))." }
+        // words: draft
+        static let undoMissingLandingID = "Couldn’t find the merge to undo."
+        // words: draft
+        static let changesNotLoaded = "Couldn’t load changes. Try again before merging."
     }
 
     // MARK: - Documents, media, formulas, and sandboxed previews

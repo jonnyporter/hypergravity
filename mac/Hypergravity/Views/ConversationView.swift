@@ -99,7 +99,13 @@ struct ConversationView: View {
     private func header(_ now: Standing) -> some View {
         let facts = now.work.map(WorkFact.all) ?? []
         let workerName = app.name(session.worker)
-        let suffix = session.isInCopy ? Copy.Head.inOwnCopy(", \(workerName)") : ", \(workerName)"
+        let multiCount = MultiRepoHeaderText.multiRepoCount(in: now.work)
+        let suffix: String
+        if let multiCount {
+            suffix = MultiRepoHeaderText.suffix(workerName: workerName, isInCopy: session.isInCopy, repoCount: multiCount)
+        } else {
+            suffix = session.isInCopy ? Copy.Head.inOwnCopy(", \(workerName)") : ", \(workerName)"
+        }
         return TopBar(height: facts.isEmpty ? 52 : 76) {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -123,7 +129,9 @@ struct ConversationView: View {
                                 .lineLimit(1)
                         } else {
                             let place = "\(session.workspaceName), \(workerName)"
-                            Text(session.isInCopy ? Copy.Head.inOwnCopy(place) : place)
+                            let line = multiCount.flatMap { MultiRepoHeaderText.subtitle(place: place, isInCopy: session.isInCopy, repoCount: $0) }
+                                ?? (session.isInCopy ? Copy.Head.inOwnCopy(place) : place)
+                            Text(line)
                                 .type(.macNote)
                                 .foregroundStyle(HG.muted)
                                 .lineLimit(1)
@@ -495,7 +503,7 @@ struct ConversationView: View {
                     (app.problem, app.news) = (nil, nil)
                 }
             }
-            NextStep(now: now, conversation: conversation, steps: conversation.steps, answer: conversation.answer, onLook: look)
+            NextStep(now: now, session: session, conversation: conversation, steps: conversation.steps, answer: conversation.answer, onLook: look)
                 .padding(.horizontal, 4)
                 .padding(.bottom, -4)
             if !pendingComments.isEmpty {
@@ -907,10 +915,14 @@ private struct NextStep: View {
     @Environment(WindowModel.self) private var window
 
     let now: Standing
+    let session: SessionSummary
     let conversation: Conversation
     @ObservedObject var steps: WorkSteps
     @ObservedObject var answer: AnswerDraft
     let onLook: (ApprovalRequest) -> Void
+
+    @State private var activeMultiRepoSheet: MultiRepoSheetKind?
+    @State private var multiRepoModel: MultiRepoChangesModel?
 
     var body: some View {
         if let row = now.row {
@@ -929,9 +941,88 @@ private struct NextStep: View {
                 onOpen: more.map { more in { more() } }
             ) { choice in
                 switch choice {
-                case let .step(step): window.take(step, now, in: conversation, app)
-                case .look: if let approval = now.approval { onLook(approval) }
+                case let .step(step):
+                    if now.work?.isMultiRepo == true,
+                       let client = app.client,
+                       let sheet = MultiRepoActionRouting.confirmSheet(for: step, in: now.work) {
+                        presentMultiRepoSheet(sheet, work: now.work, client: client)
+                    } else {
+                        window.take(step, now, in: conversation, app)
+                    }
+                case .look:
+                    if let approval = now.approval { onLook(approval) }
                 }
+            }
+            .onChange(of: now.work?.repos) { _, _ in
+                multiRepoModel?.syncWork(now.work)
+            }
+            .sheet(item: $activeMultiRepoSheet) { sheet in
+                if let model = multiRepoModel {
+                    multiRepoSheetView(sheet, model: model)
+                }
+            }
+        }
+    }
+
+    private func presentMultiRepoSheet(_ sheet: MultiRepoSheetKind, work: Work?, client: APIClient) {
+        let model: MultiRepoChangesModel
+        if let existing = multiRepoModel, existing.sessionID == session.id {
+            model = existing
+        } else {
+            let sessionID = session.id
+            let socket = conversation.socket
+            model = MultiRepoChangesModel(
+                sessionID: sessionID,
+                client: client,
+                initialWorkRepos: work?.repos ?? [],
+                refreshWork: { [weak socket] in
+                    guard let detail = try? await client.fetchSessionDetail(id: sessionID),
+                          let updated = detail.session.work else { return nil }
+                    socket?.take(updated)
+                    return updated
+                }
+            )
+            multiRepoModel = model
+        }
+        model.syncWork(work)
+        activeMultiRepoSheet = sheet
+        Task { await model.load(sessionTitle: session.title) }
+    }
+
+    @ViewBuilder
+    private func multiRepoSheetView(_ sheet: MultiRepoSheetKind, model: MultiRepoChangesModel) -> some View {
+        let onTakeWork: (Work) -> Void = { conversation.socket.take($0) }
+        let onRefreshChanges: () -> Void = { Task { await conversation.loadChanges() } }
+        switch sheet {
+        case .merge:
+            MultiRepoMergeConfirmSheet(
+                model: model,
+                repos: model.repos,
+                targetBranch: now.work?.main?.branch ?? "main",
+                why: now.work?.why,
+                sessionTitle: session.title,
+                onTakeWork: onTakeWork,
+                onRefreshChanges: onRefreshChanges
+            )
+        case .push:
+            MultiRepoPushConfirmSheet(model: model, onRefreshChanges: {
+                if let notice = model.pushNotice { app.news = notice }
+                onRefreshChanges()
+            })
+        case .pullRequests:
+            MultiRepoPullRequestsConfirmSheet(
+                model: model,
+                sessionTitle: session.title,
+                onRefreshChanges: onRefreshChanges
+            )
+        case .undoMerge:
+            if let work = now.work {
+                MultiRepoUndoMergeConfirmSheet(
+                    model: model,
+                    work: work,
+                    onTakeWork: onTakeWork,
+                    onRefreshChanges: onRefreshChanges
+                )
             }
         }
     }

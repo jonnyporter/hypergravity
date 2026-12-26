@@ -21,6 +21,14 @@ struct ProjectView: View {
                     .padding(.top, 16)
             }
             if let work {
+                if let client = app.client {
+                    MultiRepoProjectReposSection(
+                        model: MultiRepoProjectReposModel(path: path, client: client),
+                        isReadOnly: notice != nil,
+                        onSaved: { Task { await work.refresh(includeCheckpoints: true) } }
+                    )
+                    .id("\(path)#\(app.connectionGeneration)")
+                }
                 ProjectPageView(
                     work: work,
                     sessions: app.sessions,

@@ -372,7 +372,7 @@ struct GitBox: View {
     }
 }
 
-private struct GitField: View {
+struct GitField: View {
     let label: String
     @Binding var text: String
     var lines: ClosedRange<Int> = 1...1

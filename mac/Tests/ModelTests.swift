@@ -2159,6 +2159,728 @@ final class ModelTests: XCTestCase {
         model.cancel()
         XCTAssertEqual(model.phase, .idle)
     }
+
+    // MARK: - Multi-repository views
+
+    private func changedFile(_ path: String, status: String = "M", diff: String = "@@ -1 +1 @@\n-old\n+new\n") -> ChangedFileItem {
+        let json: [String: Any] = ["path": path, "status": status, "diff": diff]
+        let data = try! JSONSerialization.data(withJSONObject: json)
+        return try! JSONDecoder().decode(ChangedFileItem.self, from: data)
+    }
+
+    private func checkItem(_ id: String, name: String, state: String? = nil) -> Check {
+        var json: [String: Any] = ["id": id, "name": name, "command": "run \(id)", "is_chosen": true]
+        if let state {
+            json["result"] = ["state": state, "passed": state == "passed" ? 2 : 0, "failed": state == "failed" ? 1 : 0]
+        }
+        let data = try! JSONSerialization.data(withJSONObject: json)
+        return try! JSONDecoder().decode(Check.self, from: data)
+    }
+
+    private func pullRequest(number: Int, url: String, title: String = "PR") -> GitState.PullRequest {
+        let json: [String: Any] = ["number": number, "url": url, "state": "open", "title": title]
+        let data = try! JSONSerialization.data(withJSONObject: json)
+        return try! JSONDecoder().decode(GitState.PullRequest.self, from: data)
+    }
+
+    func testMultiRepoHeaderTextOnlyAppliesToTwoOrMoreRepos() {
+        XCTAssertNil(MultiRepoHeaderText.multiRepoCount(in: nil))
+        XCTAssertNil(MultiRepoHeaderText.multiRepoCount(in: Work(state: .ready, why: "changed", line: "Ok")))
+        let single = Work(state: .ready, why: "changed", line: "Ok", repos: [WorkRepo(id: "only")])
+        XCTAssertNil(MultiRepoHeaderText.multiRepoCount(in: single))
+        XCTAssertNil(MultiRepoHeaderText.subtitle(place: "harbor, Codex", isInCopy: true, repoCount: 1))
+
+        let multi = Work(state: .ready, why: "changed", line: "Ok", repos: [WorkRepo(id: "api"), WorkRepo(id: "app"), WorkRepo(id: "web")])
+        XCTAssertEqual(MultiRepoHeaderText.multiRepoCount(in: multi), 3)
+        XCTAssertEqual(MultiRepoHeaderText.subtitle(place: "harbor, Codex", isInCopy: true, repoCount: 3), "harbor, Codex, 3 repositories in copy")
+        XCTAssertEqual(MultiRepoHeaderText.subtitle(place: "harbor, Codex", isInCopy: false, repoCount: 3), "harbor, Codex, 3 repositories")
+        XCTAssertEqual(MultiRepoHeaderText.suffix(workerName: "Codex", isInCopy: true, repoCount: 3), ", Codex, 3 repositories in copy")
+        XCTAssertEqual(MultiRepoHeaderText.suffix(workerName: "Codex", isInCopy: false, repoCount: 1), ", Codex")
+    }
+
+    func testMultiRepoChangesSummaryDisambiguatesAndFolds200Repos() {
+        var repos: [RepoChanges] = [
+            RepoChanges(id: "a", name: "app", relPath: "ios/app", branch: "feat", target: "main", remote: "origin", files: [changedFile("a.swift")]),
+            RepoChanges(id: "b", name: "app", relPath: "web/app", branch: "feat", target: "main", remote: "origin", files: [changedFile("b.ts")], clash: .init(state: .lines)),
+            RepoChanges(id: "plain", name: "notes", relPath: "notes", kind: "plain", isGitRepo: false, files: [changedFile("todo.md")]),
+            RepoChanges(id: "ro", name: "vendor", relPath: "vendor", readOnly: true, files: [changedFile("lib.c")]),
+        ]
+        for index in 0..<196 {
+            repos.append(RepoChanges(id: "svc-\(index)", name: "svc-\(index)", relPath: "services/svc-\(index)", branch: "main", target: "main", remote: "origin"))
+        }
+
+        let summary = MultiRepoChangesSummary(repos: repos, work: nil, showAllClean: false)
+        XCTAssertEqual(summary.displayNames["a"], "ios/app")
+        XCTAssertEqual(summary.displayNames["b"], "web/app")
+        XCTAssertEqual(summary.changedCount, 4)
+        XCTAssertEqual(summary.unchangedCount, 196)
+        XCTAssertEqual(summary.readyCount, 1)
+        XCTAssertEqual(summary.targetBranch, "main")
+        XCTAssertEqual(summary.folded.hiddenUnchanged.count, 196)
+        XCTAssertEqual(summary.folded.expanded.count, 4)
+        XCTAssertEqual(summary.totalsByRepoID["a"], MultiRepoLineTotals(added: 1, removed: 1))
+        XCTAssertNil(summary.totalsByRepoID["plain"])
+        XCTAssertTrue(summary.canShowMerge)
+
+        let expandedClean = MultiRepoChangesSummary(repos: repos, work: nil, showAllClean: true)
+        XCTAssertEqual(expandedClean.folded.collapsed.count, 196)
+        XCTAssertTrue(expandedClean.folded.hiddenUnchanged.isEmpty)
+    }
+
+    func testMultiRepoMainRowSummaryFormatsPlainReadOnlyNoRemoteAndPush() {
+        let plain = WorkRepo(id: "notes", name: "notes", relPath: "notes", kind: "plain", changes: .init(files: 2), main: .init(state: .lost, missing: 9))
+        let plainRow = MultiRepoMainRowSummary.make(repo: plain, displayName: "notes")
+        XCTAssertTrue(plainRow.isPlain)
+        XCTAssertEqual(plainRow.stateText, "notes, 2 files changed")
+        XCTAssertTrue(plainRow.notes.isEmpty)
+        XCTAssertNil(plainRow.pullRequest)
+
+        let readOnly = WorkRepo(id: "vendor", name: "vendor", readOnly: true, changes: .init(files: 1))
+        let readOnlyRow = MultiRepoMainRowSummary.make(repo: readOnly, displayName: "vendor")
+        XCTAssertEqual(readOnlyRow.stateText, Copy.Multi.readOnlyNote)
+        XCTAssertTrue(readOnlyRow.notes.isEmpty)
+
+        let refused = WorkRepo(
+            id: "api",
+            name: "api",
+            remote: nil,
+            checks: .init(state: .failed),
+            main: .init(state: .inMain, branch: "main"),
+            request: .init(number: 14, url: "http://insecure.example/14"),
+            pushState: "refused",
+            pushError: "protected"
+        )
+        let refusedRow = MultiRepoMainRowSummary.make(repo: refused, displayName: "api")
+        XCTAssertTrue(refusedRow.isPushRefused)
+        XCTAssertNil(refusedRow.pullRequest)
+        XCTAssertEqual(refusedRow.stateText, "In main")
+        XCTAssertEqual(refusedRow.notes, [Copy.Multi.noRemote, "Push refused: protected", Copy.Fact.checksFailed])
+
+        let validPR = WorkRepo(
+            id: "app",
+            name: "app",
+            remote: "origin",
+            main: .init(state: .inMain, branch: "main"),
+            request: .init(number: 22, url: "https://github.com/org/app/pull/22"),
+            pushState: "pushed"
+        )
+        let prRow = MultiRepoMainRowSummary.make(repo: validPR, displayName: "app")
+        XCTAssertEqual(prRow.pullRequest?.number, 22)
+        XCTAssertEqual(prRow.pullRequest?.url.absoluteString, "https://github.com/org/app/pull/22")
+        XCTAssertEqual(prRow.notes, [Copy.Multi.pushed])
+    }
+
+    func testMultiRepoPullRequestDraftsValidateAndKeepFailedDrafts() {
+        let sub = WorkRepo(id: "sub", name: "sub", remote: "origin", changes: .init(commits: 1), parentRepoID: "parent")
+        let parent = WorkRepo(id: "parent", name: "parent", remote: "origin", main: .init(state: .open, ahead: 1))
+        let local = WorkRepo(id: "local", name: "local", remote: nil, changes: .init(commits: 1))
+        let existing = WorkRepo(id: "done", name: "done", remote: "origin", changes: .init(commits: 1), request: .init(number: 3, url: "https://github.com/org/done/pull/3"))
+        let plain = WorkRepo(id: "plain", name: "plain", kind: "plain", remote: "origin", changes: .init(files: 1))
+        let readOnly = WorkRepo(id: "ro", name: "ro", readOnly: true, remote: "origin", changes: .init(commits: 1))
+        let clean = WorkRepo(id: "clean", name: "clean", remote: "origin")
+        let merged = WorkRepo(id: "merged", name: "merged", remote: "origin", changes: .init(commits: 1), main: .init(state: .inMain, ahead: 0))
+
+        let eligible = MultiRepoPullRequestDrafts.eligibleRepos(in: [parent, sub, local, existing, plain, readOnly, clean, merged])
+        XCTAssertEqual(eligible.map(\.id), ["sub", "parent"])
+
+        var drafts = MultiRepoPullRequestDrafts()
+        drafts.prefill(for: eligible, sessionTitle: "Fix retries...", names: ["sub": "sub", "parent": "parent"])
+        XCTAssertEqual(drafts["sub"].title, "Fix retries")
+        XCTAssertTrue(drafts.canOpen(for: eligible))
+
+        drafts["parent"].title = "  "
+        XCTAssertFalse(drafts.canOpen(for: eligible))
+        XCTAssertEqual(drafts.missingTitles(for: eligible).map(\.id), ["parent"])
+
+        drafts["parent"].title = "Parent PR"
+        let request = drafts.request(for: eligible)
+        XCTAssertEqual(request.items.map(\.repoID), ["sub", "parent"])
+
+        let partial = MultiRepoPullRequestsResponse(
+            opened: ["sub": pullRequest(number: 1, url: "https://github.com/org/sub/pull/1", title: "Sub PR")],
+            failed: ["parent": "auth expired"]
+        )
+        drafts.apply(partial)
+        XCTAssertEqual(drafts["sub"].title, "")
+        XCTAssertEqual(drafts["parent"].title, "Parent PR")
+        XCTAssertEqual(
+            drafts.partialBanner(for: partial, in: eligible, names: ["sub": "sub", "parent": "parent"]),
+            "Opened for sub #1. parent stopped: auth expired."
+        )
+    }
+
+    func testMultiRepoPushPlanSkipsPlainReadOnlyAndNoRemote() {
+        let plan = MultiRepoPushPlan(workRepos: [
+            WorkRepo(id: "parent", name: "parent", remote: "origin", main: .init(state: .open, ahead: 1)),
+            WorkRepo(id: "sub", name: "sub", remote: "origin", changes: .init(commits: 1), parentRepoID: "parent"),
+            WorkRepo(id: "local", name: "local", remote: nil, changes: .init(commits: 1)),
+            WorkRepo(id: "plain", name: "plain", kind: "plain", remote: "origin", changes: .init(files: 1)),
+            WorkRepo(id: "ro", name: "ro", readOnly: true, remote: "origin", changes: .init(commits: 1)),
+            WorkRepo(id: "clean", name: "clean", remote: "origin"),
+            WorkRepo(id: "pushed", name: "pushed", remote: "origin", changes: .init(commits: 1), main: .init(state: .inMain, ahead: 0), pushState: "pushed"),
+        ])
+        XCTAssertEqual(plan.repos.map(\.id), ["sub", "parent"])
+        XCTAssertEqual(plan.request().repos.map(\.repoID), ["sub", "parent"])
+
+        let partial = PushAllResponse(pushed: ["sub": "main"], refused: ["parent": "protected"])
+        XCTAssertEqual(plan.partialBanner(for: partial), "Pushed sub. parent stopped: protected.")
+    }
+
+    func testMultiRepoActionRoutingOpensConfirmSheets() {
+        let multi = Work(state: .ready, why: "checked", line: "Ready", repos: [WorkRepo(id: "api"), WorkRepo(id: "app")])
+        let single = Work(state: .ready, why: "checked", line: "Ready", repos: [WorkRepo(id: "only")])
+
+        XCTAssertEqual(MultiRepoActionRouting.confirmSheet(for: Work.Step(.land, "Merge into main"), in: multi), .merge)
+        XCTAssertNil(MultiRepoActionRouting.confirmSheet(for: Work.Step(.land, "Merge into main"), in: single))
+        XCTAssertEqual(MultiRepoActionRouting.confirmSheet(for: Work.Step(.pushAll, Copy.Multi.pushAll), in: multi), .push)
+        XCTAssertEqual(MultiRepoActionRouting.confirmSheet(for: Work.Step(.undoMerge, Copy.Multi.undoMerge), in: multi), .undoMerge)
+    }
+
+    func testMultiRepoWorkFilterExcludesMergedAndUntouchedRepos() {
+        let merged = WorkRepo(id: "api", changes: .init(commits: 1), main: .init(state: .inMain, branch: "main", ahead: 0))
+        let untouched = WorkRepo(id: "web", changes: .init(files: 0, commits: 0), main: .init(state: .open, branch: "main", ahead: 0))
+        let dirty = RepoChanges(id: "app", files: [changedFile("a.swift")])
+        let work = Work(state: .done, why: "in_main", line: "Merged", repos: [merged, untouched])
+
+        let summary = MultiRepoChangesSummary(
+            repos: [
+                RepoChanges(id: "api", files: [], main: .init(state: .inMain, branch: "main", ahead: 0)),
+                RepoChanges(id: "web", files: [], main: .init(state: .open, branch: "main", ahead: 0)),
+            ],
+            work: work,
+            showAllClean: false
+        )
+        XCTAssertEqual(summary.participatingCount, 0)
+        XCTAssertEqual(summary.readyCount, 0)
+        XCTAssertFalse(summary.canShowMerge)
+        XCTAssertNil(summary.readyLine)
+
+        XCTAssertTrue(MultiRepoWorkFilter.needsMerge(repo: dirty, workRepo: nil))
+        XCTAssertFalse(MultiRepoWorkFilter.needsMerge(workRepo: merged))
+        XCTAssertFalse(MultiRepoWorkFilter.needsMerge(workRepo: untouched))
+
+        let brandNew = [
+            WorkRepo(id: "api", remote: "origin"),
+            WorkRepo(id: "app", remote: "origin"),
+        ]
+        XCTAssertTrue(MultiRepoPushPlan(workRepos: brandNew).isEmpty)
+        XCTAssertTrue(MultiRepoPullRequestDrafts.eligibleRepos(in: brandNew).isEmpty)
+    }
+
+    func testMultiRepoUndoPlanBlocksEmptyLandingID() {
+        let missingID = Work(
+            state: .done,
+            why: "in_main",
+            line: "Merged",
+            landing: .init(step: "merge", line: "", landingID: nil),
+            repos: [
+                WorkRepo(id: "api", main: .init(state: .inMain, branch: "main")),
+                WorkRepo(id: "app", main: .init(state: .inMain, branch: "main")),
+            ]
+        )
+        let plan = MultiRepoUndoPlan(work: missingID)
+        XCTAssertFalse(plan.eligibility.isAllowed)
+        XCTAssertEqual(plan.eligibility.blockReason, Copy.Multi.undoMissingLandingID)
+    }
+
+    func testMultiRepoPullRequestPartialExcludesOpenedAndRefreshesWork() async {
+        let helper = FakeMultiRepoHelper()
+        await helper.setChangesResponse(MultiRepoChangesResponse(
+            isGitRepo: true,
+            branch: "main",
+            files: [],
+            repos: [
+                RepoChanges(id: "api", name: "api", remote: "origin", files: [changedFile("a.py")]),
+                RepoChanges(id: "app", name: "app", remote: "origin", files: [changedFile("b.swift")]),
+            ]
+        ))
+        var refreshCount = 0
+        let refreshedWork = Work(
+            state: .ready,
+            why: "changed",
+            line: "Updated",
+            repos: [
+                WorkRepo(id: "api", name: "api", remote: "origin", changes: .init(commits: 1)),
+                WorkRepo(id: "app", name: "app", remote: "origin", changes: .init(commits: 1)),
+            ]
+        )
+        let model = MultiRepoChangesModel(
+            sessionID: "s1",
+            client: helper,
+            initialWorkRepos: refreshedWork.repos ?? [],
+            refreshWork: {
+                refreshCount += 1
+                return refreshedWork
+            }
+        )
+        await model.load(sessionTitle: "Fix retries")
+        model.prefillPullRequests(sessionTitle: "Fix retries")
+        await helper.setPullRequestsResponse(MultiRepoPullRequestsResponse(
+            opened: ["api": pullRequest(number: 42, url: "https://github.com/org/api/pull/42", title: "Fix retries")],
+            failed: ["app": "not signed in to GitHub"]
+        ))
+
+        let result = await model.openPullRequests()
+        XCTAssertEqual(result?.opened["api"]?.number, 42)
+        XCTAssertEqual(refreshCount, 1)
+        XCTAssertEqual(model.prEligibleRepos.map(\.id), ["app"])
+        XCTAssertEqual(model.pullRequestBanner, "Opened for api #42. app stopped: not signed in to GitHub.")
+        XCTAssertEqual(model.pullRequestDrafts["app"].title, "Fix retries")
+        XCTAssertTrue(model.pullRequestDrafts.canOpen(for: model.prEligibleRepos))
+
+        await helper.setPushResponse(PushAllResponse(pushed: ["api": "main", "app": "main"], refused: [:]))
+        _ = await model.pushAll()
+        XCTAssertEqual(refreshCount, 2)
+        XCTAssertEqual(model.pushNotice, "Pushed 2 repositories.")
+    }
+
+    func testMultiRepoMergeBlockedWhenChangesNotLoaded() async {
+        let helper = FakeMultiRepoHelper()
+        let model = MultiRepoChangesModel(sessionID: "s1", client: helper)
+        let outcome = await model.landAll(why: "not_landed", sessionTitle: "Fix retries")
+        XCTAssertFalse(outcome.succeeded)
+        XCTAssertNil(outcome.work)
+        XCTAssertEqual(model.problem, Copy.Multi.changesNotLoaded)
+        let landCount = await helper.landCallCount
+        XCTAssertEqual(landCount, 0)
+    }
+
+    func testProjectReposEditorKeepsSectionVisibleWhenOneOfTwoExcluded() async {
+        let helper = FakeMultiRepoHelper()
+        await helper.setProjectSnapshot(ProjectReposSnapshot(
+            path: "/proj",
+            repos: [],
+            discoveredRepos: [
+                ProjectRepo(id: "api", name: "api", relPath: "api", target: "main", remote: "origin"),
+                ProjectRepo(id: "app", name: "app", relPath: "app", target: "main", remote: "origin"),
+            ],
+            hasMultiRepoSupport: true
+        ))
+        let model = MultiRepoProjectReposModel(path: "/proj", client: helper)
+        await model.load()
+        XCTAssertTrue(model.shouldShow)
+        XCTAssertEqual(model.editor?.rows.count, 2)
+
+        model.editor?.rows[0].included = true
+        let saved = await model.save()
+        XCTAssertTrue(saved)
+        XCTAssertTrue(model.shouldShow)
+        XCTAssertEqual(model.editor?.rows.count, 2)
+        XCTAssertEqual(model.editor?.rows[0].included, true)
+        XCTAssertEqual(model.editor?.rows[1].included, false)
+    }
+
+    func testMultiRepoChangesAndChecksDiscardStaleResponses() async {
+        let helper = FakeMultiRepoHelper()
+        let changesModel = MultiRepoChangesModel(sessionID: "s1", client: helper)
+        let gateA = AsyncGate()
+        let gateB = AsyncGate()
+        let staleResponse = MultiRepoChangesResponse(isGitRepo: true, branch: "stale", repos: [RepoChanges(id: "a"), RepoChanges(id: "b")])
+        let freshResponse = MultiRepoChangesResponse(isGitRepo: true, branch: "fresh", repos: [RepoChanges(id: "a"), RepoChanges(id: "b")])
+        await helper.enqueueChanges(gate: gateA, response: staleResponse)
+        await helper.enqueueChanges(gate: gateB, response: freshResponse)
+
+        let taskA = Task { await changesModel.toggleIgnoreSpace(sessionTitle: "Fix") }
+        await gateA.waitUntilEntered()
+        let taskB = Task { await changesModel.load(sessionTitle: "Fix") }
+        await gateB.waitUntilEntered()
+
+        let requestedFlags = await helper.recordedIgnoreSpaceFlags
+        XCTAssertEqual(requestedFlags, [true, true])
+
+        await gateB.release()
+        await taskB.value
+        await gateA.release()
+        await taskA.value
+        XCTAssertEqual(changesModel.response?.branch, "fresh")
+        XCTAssertTrue(changesModel.ignoreSpace)
+
+        let checksModel = MultiRepoChecksModel(sessionID: "s1", client: helper)
+        let checksGateA = AsyncGate()
+        let checksGateB = AsyncGate()
+        await helper.enqueueChecks(gate: checksGateA, response: MultiRepoChecksResponse(repos: [RepoChecks(id: "old1"), RepoChecks(id: "old2")]))
+        await helper.enqueueChecks(gate: checksGateB, response: MultiRepoChecksResponse(repos: [RepoChecks(id: "new1"), RepoChecks(id: "new2")]))
+
+        let checksTaskA = Task { await checksModel.load() }
+        await checksGateA.waitUntilEntered()
+        let checksTaskB = Task { await checksModel.load() }
+        await checksGateB.waitUntilEntered()
+        await checksGateB.release()
+        await checksTaskB.value
+        await checksGateA.release()
+        await checksTaskA.value
+        XCTAssertEqual(checksModel.response?.repos?.map(\.id), ["new1", "new2"])
+    }
+
+    func testMultiRepoChecksGroupFoldsUnchangedAndDisambiguates() {
+        var repos: [RepoChecks] = [
+            RepoChecks(id: "a", name: "app", relPath: "ios/app", checks: [checkItem("t1", name: "Tests", state: "failed")], hasChanges: true),
+            RepoChecks(id: "b", name: "app", relPath: "web/app", checks: [checkItem("t2", name: "Tests", state: "passed")], hasChanges: false),
+        ]
+        for index in 0..<6 {
+            repos.append(RepoChecks(id: "c-\(index)", name: "svc-\(index)", relPath: "svc-\(index)", checks: [], hasChanges: false))
+        }
+        let group = MultiRepoChecksGroup(repos: repos, showAllUnchanged: false)
+        XCTAssertEqual(group.displayNames["a"], "ios/app")
+        XCTAssertEqual(group.displayNames["b"], "web/app")
+        XCTAssertEqual(group.expanded.map(\.id), ["a"])
+        XCTAssertTrue(group.collapsed.isEmpty)
+        XCTAssertEqual(group.hiddenUnchanged.count, 7)
+
+        let expanded = MultiRepoChecksGroup(repos: repos, showAllUnchanged: true)
+        XCTAssertEqual(expanded.collapsed.count, 7)
+        XCTAssertTrue(expanded.hiddenUnchanged.isEmpty)
+    }
+
+    func testMultiRepoUndoPlanReflectsPartialState() {
+        let partial = Work(
+            state: .needsYou,
+            why: "not_landed",
+            line: "api merged, app didn’t",
+            landing: .init(step: "merge", line: "", landingID: "land-42"),
+            repos: [
+                WorkRepo(id: "api", main: .init(state: .inMain, branch: "main")),
+                WorkRepo(id: "app", main: .init(state: .open, branch: "main")),
+            ]
+        )
+        let plan = MultiRepoUndoPlan(work: partial)
+        XCTAssertTrue(plan.eligibility.isAllowed)
+        XCTAssertTrue(plan.eligibility.onlySafe)
+        XCTAssertEqual(plan.title, Copy.Multi.undoMergeSafeTitle)
+        XCTAssertEqual(plan.note, Copy.Multi.undoMergeSafeNote)
+        XCTAssertEqual(plan.affectedRepos.map(\.id), ["api"])
+        XCTAssertEqual(plan.request().landingID, "land-42")
+        XCTAssertTrue(plan.request().onlySafe)
+    }
+
+    func testProjectReposEditorFolds200AndValidatesSubmodules() {
+        let parent = ProjectRepo(id: "parent", name: "parent", relPath: "parent", kind: "git", target: "main", remote: "origin")
+        let sub = ProjectRepo(id: "sub", name: "sub", relPath: "parent/sub", kind: "submodule", target: nil, remote: "origin", parentRepoID: "parent")
+        var discovered: [ProjectRepo] = []
+        for index in 0..<198 {
+            discovered.append(ProjectRepo(id: "d-\(index)", name: "svc-\(index)", relPath: "services/svc-\(index)", kind: "git", target: "main", remote: "origin"))
+        }
+        let snapshot = ProjectReposSnapshot(path: "/proj", repos: [parent, sub], discoveredRepos: discovered, hasMultiRepoSupport: true)
+        var editor = ProjectReposEditorState(snapshot: snapshot)
+
+        XCTAssertEqual(editor.rows.count, 200)
+        XCTAssertEqual(editor.folded.visible.count, 20)
+        XCTAssertEqual(editor.folded.hiddenCount, 180)
+        XCTAssertFalse(editor.isDirty)
+        XCTAssertEqual(editor.validationError, "sub needs a target branch.")
+
+        editor.showAll = true
+        XCTAssertEqual(editor.folded.visible.count, 200)
+
+        editor.rows[1].target = "main"
+        XCTAssertNil(editor.validationError)
+        XCTAssertTrue(editor.isDirty)
+        XCTAssertTrue(editor.canSave)
+
+        editor.rows[0].included = false
+        XCTAssertEqual(editor.validationError, "sub needs parent included.")
+        XCTAssertFalse(editor.canSave)
+
+        editor.rows[1].readOnly = true
+        XCTAssertNil(editor.validationError)
+        XCTAssertTrue(editor.canSave)
+        let choices = editor.choices()
+        XCTAssertEqual(choices[0].included, false)
+        XCTAssertEqual(choices[1].readOnly, true)
+        XCTAssertNil(choices[1].target)
+    }
+
+    func testMultiRepoChangesModelOlderHelperFallbackAndPartialCommit() async {
+        let helper = FakeMultiRepoHelper()
+        await helper.setChangesError(APIError.serverError(statusCode: 404, message: "Not Found"))
+        let model = MultiRepoChangesModel(sessionID: "s1", client: helper)
+        await model.load(sessionTitle: "Fix retries")
+        XCTAssertTrue(model.isUnsupported)
+        XCTAssertTrue(model.shouldFallback)
+        XCTAssertNil(model.problem)
+
+        await helper.setChangesError(nil)
+        await helper.setChangesResponse(MultiRepoChangesResponse(
+            isGitRepo: true,
+            branch: "main",
+            files: [],
+            repos: [
+                RepoChanges(id: "api", name: "api", branch: "feat", target: "main", remote: "origin", files: [changedFile("a.py")]),
+                RepoChanges(id: "app", name: "app", branch: "feat", target: "main", remote: "origin", files: [changedFile("b.swift")]),
+            ]
+        ))
+        await model.load(sessionTitle: "Fix retries")
+        XCTAssertFalse(model.isUnsupported)
+        XCTAssertFalse(model.shouldFallback)
+        XCTAssertEqual(model.commitMessages["api"], "Fix retries")
+        XCTAssertEqual(model.commitMessages["app"], "Fix retries")
+
+        await helper.setCommitResponse(MultiRepoCommitResponse(commits: ["api": "abc"], failed: ["app": "secret found"]))
+        let allOK = await model.commitAll(sessionTitle: "Fix retries")
+        XCTAssertFalse(allOK)
+        XCTAssertEqual(model.commitBanner, "Committed api. app stopped: secret found.")
+        XCTAssertEqual(model.commitMessages["api"], "")
+        XCTAssertEqual(model.commitMessages["app"], "Fix retries")
+    }
+
+    func testMultiRepoChecksModelFallbackAndGrouping() async {
+        let helper = FakeMultiRepoHelper()
+        await helper.setChecksError(APIError.serverError(statusCode: 405, message: "Method Not Allowed"))
+        let model = MultiRepoChecksModel(sessionID: "s1", client: helper)
+        await model.load()
+        XCTAssertTrue(model.isUnsupported)
+        XCTAssertTrue(model.shouldFallback)
+        XCTAssertNil(model.problem)
+
+        await helper.setChecksError(nil)
+        await helper.setChecksResponse(MultiRepoChecksResponse(repos: [
+            RepoChecks(id: "api", name: "api", hasChanges: true),
+            RepoChecks(id: "web", name: "web", hasChanges: false),
+        ]))
+        await model.load()
+        XCTAssertFalse(model.shouldFallback)
+        XCTAssertEqual(model.response?.repos?.count, 2)
+    }
+
+    func testMultiRepoProjectReposModelFallbackAndSave() async {
+        let helper = FakeMultiRepoHelper()
+        await helper.setProjectError(APIError.serverError(statusCode: 404, message: "Not Found"))
+        let model = MultiRepoProjectReposModel(path: "/proj", client: helper)
+        await model.load()
+        XCTAssertTrue(model.isUnsupported)
+        XCTAssertFalse(model.shouldShow)
+        XCTAssertNil(model.problem)
+
+        await helper.setProjectError(nil)
+        await helper.setProjectSnapshot(ProjectReposSnapshot(
+            path: "/proj",
+            repos: [ProjectRepo(id: "only", name: "only", target: "main")],
+            discoveredRepos: [],
+            hasMultiRepoSupport: true
+        ))
+        await model.load()
+        XCTAssertFalse(model.shouldShow)
+
+        await helper.setProjectSnapshot(ProjectReposSnapshot(
+            path: "/proj",
+            repos: [
+                ProjectRepo(id: "api", name: "api", target: "main", remote: "origin"),
+                ProjectRepo(id: "app", name: "app", target: "main", remote: "origin"),
+            ],
+            discoveredRepos: [],
+            hasMultiRepoSupport: true
+        ))
+        await model.load()
+        XCTAssertTrue(model.shouldShow)
+        model.editor?.rows[1].readOnly = true
+        let saved = await model.save()
+        XCTAssertTrue(saved)
+        XCTAssertEqual(model.savedNotice, Copy.Multi.savedRepositories)
+        let savedCount = await helper.updateProjectCallCount
+        XCTAssertEqual(savedCount, 1)
+    }
+
+    func testMultiRepoMacDraftCopyFollowsVoiceRules() {
+        let lines = [
+            Copy.Multi.commit,
+            Copy.Multi.committing,
+            Copy.Multi.pushing,
+            Copy.Multi.merging,
+            Copy.Multi.openingPullRequests,
+            Copy.Multi.undoing,
+            Copy.Multi.saving,
+            Copy.Multi.savedRepositories,
+            Copy.Multi.mergeInto("main"),
+            Copy.Multi.pushed,
+            Copy.Multi.pushRefused(nil),
+            Copy.Multi.pushRefused("protected"),
+            Copy.Multi.pushPartial(pushed: ["api"], refusedName: "app", detail: "protected"),
+            Copy.Multi.pullRequestsPartial(opened: ["api"], failedName: "app", detail: "expired"),
+            Copy.Multi.pullRequestTitle("api"),
+            Copy.Multi.pullRequestBody,
+            Copy.Multi.openAsDraft,
+            Copy.Multi.openPullRequestsTitle(2),
+            Copy.Multi.openPullRequestsNote,
+            Copy.Multi.openPullRequestsButton(2),
+            Copy.Multi.openPullRequestLink(12),
+            Copy.Multi.targetBranch,
+            Copy.Multi.includeSwitch,
+            Copy.Multi.submoduleKind,
+            Copy.Multi.plainKind,
+            Copy.Multi.readOnlyKind,
+            Copy.Multi.submoduleNeedsTarget("sub"),
+            Copy.Multi.submoduleNeedsParent("sub", parent: "parent"),
+            Copy.Multi.blankPullRequestTitle("api"),
+            Copy.Multi.mergeMissingMessages(["api", "app"]),
+            Copy.Multi.stateInMain("main"),
+            Copy.Multi.stateNotMerged("main"),
+            Copy.Multi.stateVerifying("main"),
+            Copy.Multi.stateUnclear("main"),
+            Copy.Multi.stateMissing(3, branch: "main"),
+            Copy.Multi.undoSkipped(reverted: ["api"], skippedName: "app", detail: "moved"),
+            Copy.Multi.undoDone,
+            Copy.Multi.noRemoteShort,
+            Copy.Multi.askAboutChanges,
+            Copy.Multi.restore,
+            Copy.Multi.singleColumn,
+            Copy.Multi.sideBySide,
+            Copy.Multi.pushedAll(2),
+            Copy.Multi.undoMissingLandingID,
+            Copy.Multi.changesNotLoaded,
+        ]
+        let banned = ["worktree", "reflog", "cherry-pick", "staging area", "hunk", "rebase", "conflict"]
+        for line in lines {
+            XCTAssertFalse(line.contains("\u{2014}"), "Em dash in \(line)")
+            XCTAssertFalse(line.contains("--"), "Double dash in \(line)")
+            XCTAssertFalse(line.contains("!"), "Exclamation in \(line)")
+            XCTAssertFalse(line.contains("\u{00B7}"), "Middle dot in \(line)")
+            XCTAssertFalse(line.contains("|"), "Pipe in \(line)")
+            XCTAssertFalse(line.contains("/"), "Slash in \(line)")
+            let lower = line.lowercased()
+            for word in banned {
+                XCTAssertFalse(lower.contains(word), "Banned word \(word) in \(line)")
+            }
+            XCTAssertNil(lower.range(of: #"\b(repo|head|land)\b"#, options: .regularExpression), "Banned term in \(line)")
+        }
+    }
+}
+
+private actor AsyncGate {
+    private var entered = false
+    private var released = false
+    private var enterWaiter: CheckedContinuation<Void, Never>?
+    private var releaseWaiter: CheckedContinuation<Void, Never>?
+
+    func enter() async {
+        entered = true
+        enterWaiter?.resume()
+        enterWaiter = nil
+        if released { return }
+        await withCheckedContinuation { continuation in
+            releaseWaiter = continuation
+        }
+    }
+
+    func waitUntilEntered() async {
+        if entered { return }
+        await withCheckedContinuation { continuation in
+            enterWaiter = continuation
+        }
+    }
+
+    func release() {
+        released = true
+        releaseWaiter?.resume()
+        releaseWaiter = nil
+    }
+}
+
+private actor FakeMultiRepoHelper: MultiRepoHelper {
+    private var projectSnapshot = ProjectReposSnapshot(path: "/proj")
+    private var projectError: Error?
+    private var changesResponse = MultiRepoChangesResponse()
+    private var changesError: Error?
+    private var changesQueue: [(AsyncGate, MultiRepoChangesResponse)] = []
+    private(set) var recordedIgnoreSpaceFlags: [Bool] = []
+    private var checksResponse = MultiRepoChecksResponse()
+    private var checksError: Error?
+    private var checksQueue: [(AsyncGate, MultiRepoChecksResponse)] = []
+    private var commitResponse = MultiRepoCommitResponse()
+    private var pushResponse = PushAllResponse()
+    private var pullRequestsResponse = MultiRepoPullRequestsResponse()
+    private var undoResponse = UndoMergeResponse()
+    private var landWork: Work?
+    private(set) var updateProjectCallCount = 0
+    private(set) var landCallCount = 0
+
+    func setProjectSnapshot(_ value: ProjectReposSnapshot) { projectSnapshot = value }
+    func setProjectError(_ error: Error?) { projectError = error }
+    func setChangesResponse(_ value: MultiRepoChangesResponse) { changesResponse = value }
+    func setChangesError(_ error: Error?) { changesError = error }
+    func setChecksResponse(_ value: MultiRepoChecksResponse) { checksResponse = value }
+    func setChecksError(_ error: Error?) { checksError = error }
+    func setCommitResponse(_ value: MultiRepoCommitResponse) { commitResponse = value }
+    func setPushResponse(_ value: PushAllResponse) { pushResponse = value }
+    func setPullRequestsResponse(_ value: MultiRepoPullRequestsResponse) { pullRequestsResponse = value }
+    func enqueueChanges(gate: AsyncGate, response: MultiRepoChangesResponse) { changesQueue.append((gate, response)) }
+    func enqueueChecks(gate: AsyncGate, response: MultiRepoChecksResponse) { checksQueue.append((gate, response)) }
+
+    func fetchProjectRepos(path: String) async throws -> ProjectReposSnapshot {
+        if let projectError { throw projectError }
+        return projectSnapshot
+    }
+
+    func updateProjectRepos(_ choices: [ProjectRepoChoice], path: String) async throws -> ProjectReposSnapshot {
+        updateProjectCallCount += 1
+        let all = projectSnapshot.repos + projectSnapshot.discoveredRepos
+        var seen: Set<String> = []
+        let unique = all.filter { seen.insert($0.id).inserted }
+        var nextIncluded: [ProjectRepo] = []
+        var nextDiscovered: [ProjectRepo] = []
+        for repo in unique {
+            guard let choice = choices.first(where: { $0.id == repo.id }) else {
+                nextDiscovered.append(repo)
+                continue
+            }
+            var copy = repo
+            copy.readOnly = choice.readOnly
+            copy.target = choice.target
+            if choice.included {
+                nextIncluded.append(copy)
+            } else {
+                nextDiscovered.append(copy)
+            }
+        }
+        projectSnapshot.repos = nextIncluded
+        projectSnapshot.discoveredRepos = nextDiscovered
+        return projectSnapshot
+    }
+
+    func fetchMultiRepoChanges(sessionID: String, ignoreSpace: Bool) async throws -> MultiRepoChangesResponse {
+        recordedIgnoreSpaceFlags.append(ignoreSpace)
+        if !changesQueue.isEmpty {
+            let (gate, next) = changesQueue.removeFirst()
+            await gate.enter()
+            return next
+        }
+        if let changesError { throw changesError }
+        return changesResponse
+    }
+
+    func fetchMultiRepoChecks(sessionID: String) async throws -> MultiRepoChecksResponse {
+        if !checksQueue.isEmpty {
+            let (gate, next) = checksQueue.removeFirst()
+            await gate.enter()
+            return next
+        }
+        if let checksError { throw checksError }
+        return checksResponse
+    }
+
+    func fetchClash(sessionID: String, repo: String?, with other: String?) async throws -> ClashDetail {
+        ClashDetail(wholeFiles: [])
+    }
+
+    func commitRepos(sessionID: String, _ request: MultiRepoCommitRequest) async throws -> MultiRepoCommitResponse {
+        commitResponse
+    }
+
+    func pushAll(sessionID: String, _ request: PushAllRequest) async throws -> PushAllResponse {
+        pushResponse
+    }
+
+    func openPullRequests(sessionID: String, _ request: MultiRepoPullRequestsRequest) async throws -> MultiRepoPullRequestsResponse {
+        pullRequestsResponse
+    }
+
+    func undoMerge(sessionID: String, _ request: UndoMergeRequest) async throws -> UndoMergeResponse {
+        undoResponse
+    }
+
+    func landRepos(sessionID: String, _ request: MultiRepoLandRequest) async throws -> Work? {
+        landCallCount += 1
+        return landWork
+    }
 }
 
 private actor FakeProjectMergeHelper: MergeQueueHelper, PullRequestHelper {
