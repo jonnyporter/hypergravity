@@ -3858,6 +3858,136 @@ enum Copy {
         static let stepContentError = "Fill in the required command, question, or gated action for each step."
         // words: draft
         static let stepTimingError = "Step retries and timeout must be valid."
+        // words: draft
+        static let edit = "Edit"
+        // words: draft
+        static let delete = "Delete"
+        // words: draft
+        static let removeRuleFile = "Also remove rule file"
+        // words: draft
+        static let loadMore = "Load more"
+        // words: draft
+        static let hookAddress = "Web message address"
+        // words: draft
+        static let hookSecret = "Signing secret"
+        // words: draft
+        static let copyOnceNote = "Shown once. Save it now."
+        // words: draft
+        static let copy = "Copy"
+        // words: draft
+        static let copied = "Copied"
+        // words: draft
+        static let nameLabel = "Name"
+        // words: draft
+        static let triggerLabel = "Trigger"
+        // words: draft
+        static let triggerSchedule = "Schedule"
+        // words: draft
+        static let triggerLocal = "Local"
+        // words: draft
+        static let triggerGitHub = "GitHub"
+        // words: draft
+        static let triggerWebhook = "Web message"
+        // words: draft
+        static let daysLabel = "Days"
+        // words: draft
+        static let timeLabel = "Time"
+        // words: draft
+        static let zoneLabel = "Time zone"
+        // words: draft
+        static let missedPolicyLabel = "If Mac slept"
+        // words: draft
+        static let missedOnceOption = "Run once"
+        // words: draft
+        static let missedSkipOption = "Skip"
+        // words: draft
+        static let eventLabel = "Event"
+        // words: draft
+        static let branchLabel = "Branch"
+        // words: draft
+        static let intervalLabel = "Check interval in seconds"
+        // words: draft
+        static let labelsLabel = "Labels"
+        // words: draft
+        static let authorLabel = "Author filter"
+        // words: draft
+        static let formatLabel = "Format"
+        // words: draft
+        static let acceptQueuedLabel = "Accept queued messages"
+        // words: draft
+        static let filtersLabel = "Message filters"
+        // words: draft
+        static let addFilter = "Add filter"
+        // words: draft
+        static let removeFilter = "Remove"
+        // words: draft
+        static let projectRelLabel = "Project subfolder"
+        // words: draft
+        static let sessionLabel = "Session"
+        // words: draft
+        static let sessionNew = "New session"
+        // words: draft
+        static let sessionSame = "Same session"
+        // words: draft
+        static let ownCopyLabel = "Own copy"
+        // words: draft
+        static let agentLabel = "Agent"
+        // words: draft
+        static let modelLabel = "Model"
+        // words: draft
+        static let effortLabel = "Effort"
+        // words: draft
+        static let modeLabel = "Mode"
+        // words: draft
+        static let modeAsk = "Ask"
+        // words: draft
+        static let modePlan = "Plan"
+        // words: draft
+        static let modeAgent = "Agent"
+        // words: draft
+        static let commandsLabel = "Commands"
+        // words: draft
+        static let pathsLabel = "Allowed paths"
+        // words: draft
+        static let maxMinutesLabel = "Max minutes"
+        // words: draft
+        static let maxWorkLabel = "Max work budget"
+        // words: draft
+        static let maxRunsLabel = "Max runs per day"
+        // words: draft
+        static let maxFailuresLabel = "Stop after failures"
+        // words: draft
+        static let wideningNote = "Widening permissions pauses this rule until you review it."
+        // words: draft
+        static let filesSafeNote = "Rule files stayed safe."
+        // words: draft
+        static let stateChangedError = "Rule state changed elsewhere. Reload and review before trying again."
+        // words: draft
+        static let validationError = "Check the rule fields and try again."
+        // words: draft
+        static let payloadHashLabel = "Approval hash"
+        // words: draft
+        static let payloadMissingError = "Approval hash is missing, so nothing was allowed."
+        // words: draft
+        static let macNotReachable = "Mac isn’t reachable. Showing last known rules."
+        // words: draft
+        static let previewFallbackNote = "Couldn’t read that sentence automatically. Set the parts below."
+        // words: draft
+        static let emptyHistorySteps = "No step details recorded."
+        // words: draft
+        static let commaSeparatedHint = "Separate entries with commas"
+        // words: draft
+        static let filterKeyHint = "payload.action"
+        // words: draft
+        static let filterValueHint = "Value"
+        // words: draft
+        static let clearSearch = "Clear search"
+        // words: draft
+        static let askModeStepError = "Ask mode allows only read-only steps."
+        // words: draft
+        static let stepsLabel = "Steps"
+        // words: draft
+        static let stepPromptLabel = "Step prompt"
     }
 
     // MARK: - Standalone iPhone conversations
