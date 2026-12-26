@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from office import Desk, Office, client, desk, git, make_repo, needs_engine, office, own_surroundings, put  # noqa: F401
 
 from hypergravity_server import tools, words
+from hypergravity_server.db import utc_now
 from hypergravity_server.models import Asked, SessionSummary, Work
 from hypergravity_server.projects import ChosenCheck
 from hypergravity_server.work import Checking
@@ -93,6 +94,29 @@ async def test_a_failed_check_never_looks_ready(office: Office) -> None:
     await office.until(session, lambda work: work.why == "unchecked")
     await office.do(session, "check")
     assert (await _checked(office, session)).line == words.and_no_clash(words.checks_passed(2))
+
+
+async def test_a_check_that_could_not_start_stays_visible(office: Office, monkeypatch: pytest.MonkeyPatch) -> None:
+    session = await office.copy()
+    await office.keeper.look(session.id)
+    await office.desk.runner.db.begin_run(session.id, utc_now())
+    (Path(session.workspace_path) / "change.txt").write_text("new\n")
+    await office.desk.runner.db.end_run(session.id, "completed")
+    checker = office.keeper.checker
+    checks = await checker.choose(session, [WrittenCheck(command="true", name="Build")])
+    with monkeypatch.context() as patch:
+        patch.setattr("hypergravity_server.work_checks.command_profile", Mock(side_effect=tools.WorkspaceSecurityError()))
+        await checker.run(session, checks)
+    work = await office.work(session)
+    assert work.why == "checks_failed" and work.line == words.check_did_not_start("Build")
+    result = (await checker.listed(session)).checks[0].result
+    assert result and result.state == "failed" and result.reason == "no_start"
+    await office.keeper.look(session.id)
+    assert (await office.work(session)).why == "checks_failed"
+    await checker.run(session, checks)
+    assert (await office.work(session)).why == "checked"
+    passed = (await checker.listed(session)).checks[0].result
+    assert passed and passed.state == "passed"
 
 
 async def test_stopping_and_starting_again(office: Office) -> None:

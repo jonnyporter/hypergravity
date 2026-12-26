@@ -202,6 +202,7 @@ class Live:
     checking: Checking | None = None
     repo_checks: dict[str, Checking] = field(default_factory=dict)
     blocked_checks: dict[str, tuple[str | None, dict[str, CheckResult]]] = field(default_factory=dict)
+    not_started: dict[str, CheckResult] = field(default_factory=dict)
     checks_were_stopped: bool = False
     checks_follow: bool = False
     # Eligible to start an automatic check fix round after this check run finishes.
@@ -3163,6 +3164,16 @@ class WorkKeeper:
                 if facts.is_in_main and live.landing is None:
                     # The helper ended after the merge and before it could say so.
                     record.landing_pending = False
+                if live.not_started and facts.tree:
+                    # The previous lookup can predate the edit that triggered the check.
+                    for result in live.not_started.values():
+                        if not result.tree:
+                            result.tree = facts.tree
+                    live.not_started = {
+                        key: result for key, result in live.not_started.items() if result.tree == facts.tree
+                    }
+                    facts.results = [c for c in facts.results if c.check not in live.not_started]
+                    facts.results.extend(live.not_started.values())
                 before, record.facts = record.facts, facts
                 before_guard = (record.guard_tree, record.guard_findings)
                 if guard_update is not None:

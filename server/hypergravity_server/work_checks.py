@@ -151,6 +151,9 @@ class WorkChecker:
     async def listed(self, session: SessionSummary) -> CheckList:
         found = await self.listed_in(self._keeper.project_of(session), session.workspace_path)
         live = self._keeper.live(session.id)
+        for check in found.checks:
+            if blocked := live.not_started.get(check.id):
+                check.result = _shown(check, blocked, None, is_old=False)
         if run := live.checking:
             for check in found.checks:
                 if any(check.id == one.id for one in run.open_ones):
@@ -424,7 +427,7 @@ class WorkChecker:
         if session is None or facts is None or not facts.is_repo or not facts.files or facts.clash or facts.is_in_main:
             live.auto_fix_eligible = False
             return
-        done = {result.check for result in facts.results}
+        done = {result.check for result in facts.results if result.check not in live.not_started}
         if left := [check for check in checking.checks if check.id not in done]:
             self._begin(session, Checking(checks=left))
             return
@@ -474,6 +477,12 @@ class WorkChecker:
                 if folders := tuple(folder for folder in candidates if os.path.isdir(folder)):
                     await self._agent.nets.begin(session.id, *folders)
             await asyncio.gather(*(self._one(session, checking, check) for check in checking.checks))
+            # A check refused before launch has no result in the engine.
+            for key, result in checking.ended.items():
+                if result.state == "blocked" and not result.tree:
+                    live.not_started[key] = result
+                else:
+                    live.not_started.pop(key, None)
             self._keeper.is_news(session.id)
             facts = await self._keeper.look(session.id, run_guard=True)
             await self._record_week_events(session, facts, checking)
