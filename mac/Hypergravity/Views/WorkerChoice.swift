@@ -12,6 +12,8 @@ struct WorkerChoice: View {
     @Binding var context: Int
     let onChoose: (Worker) -> Void
 
+    @State private var fieldArea = LengthFieldArea()
+
     var body: some View {
         ChoiceButton(
             choice: .worker, title: worker.map(app.name) ?? "No model",
@@ -22,6 +24,7 @@ struct WorkerChoice: View {
                     onChoose(chosen)
                     close()
                 }
+                .ignoresLengthFieldCommit()
                 if worker?.takesEffort(agents: app.agents) ?? true {
                     VStack(alignment: .leading, spacing: 8) {
                         MacLabel("Thinking effort")
@@ -29,8 +32,12 @@ struct WorkerChoice: View {
                     }
                 }
                 // The other agents look after their own memory.
-                if worker?.isLocal ?? true { ContextChoice(context: $context) }
+                if worker?.isLocal ?? true {
+                    let model = worker.flatMap { chosen in app.models.first { $0.id == chosen.modelID } }
+                    ContextChooser(context: $context, scale: ContextScale(model))
+                }
             }
+            .lengthFieldScope(fieldArea)
         }
     }
 }

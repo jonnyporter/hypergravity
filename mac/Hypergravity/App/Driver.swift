@@ -143,7 +143,7 @@ final class Driver {
         case "rename":
             if let id = desk.current?.sessionID { await desk.app.update(id, SessionChanges(title: rest)) }
         case "delete": if let id = desk.current?.sessionID { await desk.app.delete(id) }
-        case "load": Task { await desk.app.load(rest, contextLength: 32768) }
+        case "load": Task { await desk.app.load(rest, contextLength: 0) }
         case "unload": await desk.app.unloadModels()
         case "cancel-load": await desk.app.cancelLoading()
         case "new-code": return await desk.app.makeNewCode() ? "made" : "failed"

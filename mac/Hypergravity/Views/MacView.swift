@@ -4,9 +4,9 @@ import SwiftUI
 struct MacView: View {
     @Environment(AppModel.self) private var app
 
-    @AppStorage("ContextLength") private var context = ContextLengthOption.k32.rawValue
+    @AppStorage("ContextLength") private var context = 0
     @State private var search = ""
-    /// The amount was changed here, so a loaded model can be loaded again with it.
+    /// Fallback when an older helper doesn't report the loaded model's length.
     @State private var isOtherAmount = false
 
     var body: some View {
@@ -27,7 +27,7 @@ struct MacView: View {
                     if let problem = app.problem {
                         ProblemLine(text: problem) { app.problem = nil }.padding(.bottom, 20)
                     }
-                    ContextChoice(context: $context).padding(.bottom, 26)
+                    ContextChooser(context: $context, scale: ContextScale(all: app.models)).padding(.bottom, 26)
                     models
                 }
                 .frame(maxWidth: 560)
@@ -103,7 +103,18 @@ struct MacView: View {
             }
             .padding(.bottom, 8)
             ForEach(found) { model in
-                ModelRow(model: model, context: context, canLoadAgain: isOtherAmount)
+                ModelRow(
+                    model: model,
+                    context: $context,
+                    canLoadAgain: ContextChooserModel.needsReload(
+                        chosen: context,
+                        loaded: app.loadedContext(of: model.id),
+                        automatic: model.contextAuto,
+                        most: model.contextMax,
+                        lastRequested: app.requestedContext(of: model.id),
+                        changedHere: isOtherAmount
+                    )
+                )
             }
             if !app.models.isEmpty, found.isEmpty {
                 Text("No matching models.").type(.macRow).foregroundStyle(HG.muted).padding(.vertical, 12)
@@ -116,7 +127,7 @@ private struct ModelRow: View {
     @Environment(AppModel.self) private var app
     @Environment(WindowModel.self) private var window
     let model: ModelInfo
-    let context: Int
+    @Binding var context: Int
     let canLoadAgain: Bool
 
     private var loadedNote: String {
@@ -130,8 +141,8 @@ private struct ModelRow: View {
             if app.loading == nil {
                 if model.loaded {
                     if canLoadAgain {
-                        Button("Reload with \(ContextLengthOption.nearest(to: context).label)") {
-                            Task { await app.load(model.id, contextLength: context) }
+                        Button(Copy.Length.reload(context == 0 ? nil : ContextScale.label(context))) {
+                            Task { await app.load(model.id, contextLength: context, reloading: true) }
                         }
                         .buttonStyle(.macQuiet(HG.accentText))
                     }

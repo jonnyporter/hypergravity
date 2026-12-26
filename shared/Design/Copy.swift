@@ -1158,4 +1158,54 @@ enum Copy {
         /// Where: read aloud as the name of the text one types in. Longest without the name: 20.
         static func textOf(_ name: String) -> String { "Contents of \(name)" }
     }
+
+    // MARK: - Conversation length
+
+    /// Choosing how long a conversation a local model holds.
+    enum Length {
+        // words: draft
+        /// Where: heading above the control, and VoiceOver label of the field and slider.
+        /// Longest: 24.
+        static let title = "Conversation length"
+        // words: draft
+        /// Where: row that lets the Mac pick a length up to 128K that fits. Longest: 14.
+        static let automatic = "Automatic"
+        // words: draft
+        /// Where: in the mono field when automatic is chosen and no length is known for it.
+        /// Longest: 8.
+        static let automaticShort = "Auto"
+        // words: draft
+        /// Where: note below Automatic when the length for this model is known, such as "128K".
+        /// Longest without the length: 20.
+        static func automaticNote(_ length: String) -> String { "\(length) with this model" }
+        // words: draft
+        /// Where: quiet line below the slider. True: this is what the model needs once the
+        /// conversation fills up, not when it starts. `memory` is like "23.4 GB". Longest: 60.
+        static func memoryWhenFull(_ memory: String) -> String { "Needs \(memory) of memory when full." }
+        // words: draft
+        /// Where: quiet line below the slider when the person asked for more than this Mac fits
+        /// with this model. `length` is like "745K". Longest: 64.
+        static func mostPossible(_ length: String, on device: AgentInfo.Device = .this) -> String {
+            "Up to \(length) fits on \(device == .mac ? "this" : "your") Mac with this model."
+        }
+        // words: draft
+        /// Where: quiet line below the slider for a model that reports no maximum length.
+        /// Longest: 44.
+        static let noLimit = "This model doesn’t list a limit."
+        // words: draft
+        /// Where: button beside a loaded model in This Mac when another length is chosen.
+        /// `length` is nil for automatic, or a length like "256K". Longest: 28.
+        static func reload(_ length: String?) -> String {
+            length.map { "Reload with \($0)" } ?? "Reload with automatic"
+        }
+        // words: draft
+        /// Where: VoiceOver value of the slider. Speaks the length and memory when full, never a
+        /// percentage.
+        static func spoken(_ length: String, memory: String?) -> String {
+            memory.map { "\(length), \($0) of memory when full" } ?? length
+        }
+        // words: draft
+        /// Where: VoiceOver hint on a quick button that is longer than what fits on this Mac.
+        static func exceedsHint(_ possible: String) -> String { "Uses \(possible), the most that fits" }
+    }
 }

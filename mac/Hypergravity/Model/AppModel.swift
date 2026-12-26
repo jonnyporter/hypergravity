@@ -10,8 +10,17 @@ final class AppModel {
     let keepAwake = KeepAwake()
     let login: LoginItem
 
+    private struct LoadedContext: Equatable {
+        let modelID: String
+        let length: Int?
+        let wished: Int?
+    }
+
     private(set) var status: ServerStatus?
     private(set) var models: [ModelInfo] = []
+    private var modelLoadedContexts: [String: Int] = [:]
+    private var statusLoadedContext: LoadedContext?
+    private var lastLoadedContext: LoadedContext?
     /// Claude Code, Codex and Antigravity, whether they can work here or not.
     private(set) var agents: [AgentInfo] = []
     /// With the choices just made, whether the helper has confirmed them or not.
@@ -67,6 +76,8 @@ final class AppModel {
     @ObservationIgnored private var saving: [String: Task<Void, Never>] = [:]
     /// Counts what was saved. A list that was asked for before that is out of date.
     @ObservationIgnored private var savedCount = 0
+    /// Counts model loads, unloads, and session switches so stale polls don't overwrite them.
+    @ObservationIgnored private var modelEpoch = 0
 
     init(supervisor: HelperSupervisor? = nil, preferences: Preferences? = nil, login: LoginItem? = nil) {
         self.supervisor = supervisor ?? HelperSupervisor()
@@ -265,11 +276,44 @@ final class AppModel {
         let limit: Double = visibleWindows > 0 ? 10 : 60
         if let overviewAt, ContinuousClock.now - overviewAt < .seconds(limit) { return }
         overviewAt = .now
-        async let status = client.fetchStatus()
-        async let models = client.fetchModels()
+        let epoch = modelEpoch
+        async let statusReply: StatusEnvelope = client.send(method: "GET", path: "/api/status", timeout: 10)
+        async let modelsReply: ModelsEnvelope = client.send(method: "GET", path: "/api/models", timeout: 20)
         async let agents = client.fetchAgents()
-        if let new = try? await status, new != self.status { self.status = new }
-        if let new = try? await models, new != self.models { self.models = new }
+        let statusResult = try? await statusReply
+        let modelsResult = try? await modelsReply
+        if epoch == modelEpoch {
+            if let reply = statusResult {
+                if reply.status != self.status { self.status = reply.status }
+                let next: LoadedContext? = reply.model.flatMap { loaded in
+                    guard let id = loaded.modelID, let length = loaded.contextLength, length > 0 else { return nil }
+                    return LoadedContext(modelID: id, length: length, wished: nil)
+                }
+                if next != statusLoadedContext { statusLoadedContext = next }
+                if reply.status.loadedModels.isEmpty, next == nil, lastLoadedContext != nil {
+                    lastLoadedContext = nil
+                }
+            }
+            if let reply = modelsResult {
+                let newModels = reply.models.map(\.model)
+                if newModels != self.models { self.models = newModels }
+                var lengths: [String: Int] = [:]
+                for entry in reply.models where entry.model.loaded {
+                    if let length = entry.contextLength, length > 0 { lengths[entry.model.id] = length }
+                }
+                if lengths != modelLoadedContexts { modelLoadedContexts = lengths }
+                if let last = lastLoadedContext {
+                    let stillLoaded = newModels.contains { $0.id == last.modelID && $0.loaded }
+                    let reported = lengths[last.modelID] ?? (statusLoadedContext?.modelID == last.modelID ? statusLoadedContext?.length : nil)
+                    if !stillLoaded || (reported != nil && last.length != nil && reported != last.length) {
+                        lastLoadedContext = nil
+                    }
+                }
+            }
+        } else {
+            // A load, unload, or session switch finished mid-flight; poll again with fresh state.
+            overviewAt = nil
+        }
         if let new = try? await agents { take(new) }
         guard !isOldHelper else { return }
         async let settings = client.fetchHelperSettings()
@@ -342,6 +386,19 @@ final class AppModel {
         models.first(where: \.loaded) ?? models.first { status?.loadedModels.contains($0.id) == true }
     }
 
+    /// The loaded conversation length reported for a model, when known.
+    func loadedContext(of id: String) -> Int? {
+        if let known = modelLoadedContexts[id], known > 0 { return known }
+        if statusLoadedContext?.modelID == id, let known = statusLoadedContext?.length, known > 0 { return known }
+        if lastLoadedContext?.modelID == id, let known = lastLoadedContext?.length, known > 0 { return known }
+        return nil
+    }
+
+    /// What this app last asked to load `id` with, for helpers that don't report loaded lengths.
+    func requestedContext(of id: String) -> Int? {
+        lastLoadedContext?.modelID == id ? lastLoadedContext?.wished : nil
+    }
+
     var memory: MemoryShare? { MemoryShare(status: status, models: models) }
 
     var modelServer: ModelServer {
@@ -391,7 +448,12 @@ final class AppModel {
         socket.onSessionUpdated = { [weak self] in self?.follow($0) }
         socket.onPendingApprovalsChanged = { [weak self] _ in self?.refresh() }
         socket.onPendingQuestionsChanged = { [weak self] _ in self?.refresh() }
-        socket.onModelLoaded = { [weak self] _ in self?.refresh(all: true) }
+        socket.onModelLoaded = { [weak self] _ in
+            guard let self else { return }
+            self.modelEpoch += 1
+            self.lastLoadedContext = nil
+            self.refresh(all: true)
+        }
         let id = conversation.id
         socket.onWorkUpdated = { [weak self] in self?.take($0, for: id) }
         socket.start()
@@ -556,7 +618,7 @@ final class AppModel {
     @ObservationIgnored private var isLoadingHere = false
     @ObservationIgnored private var hasCancelledLoading = false
 
-    func load(_ model: String, contextLength: Int) async {
+    func load(_ model: String, contextLength: Int, reloading: Bool = false) async {
         guard let client, loading == nil else { return }
         problem = nil
         isLoadingHere = true
@@ -564,7 +626,24 @@ final class AppModel {
         loading = ModelLoading(modelID: model, progress: 0)
         refresh()
         do {
-            _ = try await client.loadModel(modelID: model, contextLength: contextLength)
+            let modelInfo = models.first { $0.id == model }
+            if reloading, ContextChooserModel.shouldUnloadBeforeReload(
+                chosen: contextLength,
+                loaded: loadedContext(of: model),
+                most: modelInfo?.contextMax
+            ) {
+                _ = try await client.unloadModels()
+                modelEpoch += 1
+                lastLoadedContext = nil
+                modelLoadedContexts = [:]
+                statusLoadedContext = nil
+            }
+            let answer = try await client.loadModel(modelID: model, contextLength: contextLength)
+            let actual = answer.contextLength.flatMap { $0 > 0 ? $0 : nil }
+            modelEpoch += 1
+            lastLoadedContext = LoadedContext(modelID: model, length: actual, wished: contextLength)
+            statusLoadedContext = nil
+            modelLoadedContexts = actual.map { [model: $0] } ?? [:]
         } catch {
             // Stopping it is an answer, not a mistake.
             if !hasCancelledLoading { say(error) }
@@ -580,7 +659,13 @@ final class AppModel {
     }
 
     func unloadModels() async {
-        await attempt { _ = try await $0.unloadModels() }
+        await attempt {
+            _ = try await $0.unloadModels()
+            self.modelEpoch += 1
+            self.lastLoadedContext = nil
+            self.modelLoadedContexts = [:]
+            self.statusLoadedContext = nil
+        }
         refresh(all: true)
     }
 
@@ -674,8 +759,50 @@ struct NewSession: Equatable {
     var mode: AgentMode = .agent
     var effort: ReasoningEffort = .medium
     var sandbox: SandboxPolicy = .workspace
-    var contextLength = ContextLengthOption.k32.rawValue
+    var contextLength = 0
     var approvesAll = false
 
     var isReady: Bool { !pictures.isEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+}
+
+private struct StatusEnvelope: Decodable, Sendable {
+    struct Loaded: Decodable, Sendable {
+        let modelID: String?
+        let contextLength: Int?
+
+        private enum CodingKeys: String, CodingKey {
+            case modelID = "model_id"
+            case contextLength = "context_length"
+        }
+    }
+
+    let status: ServerStatus
+    let model: Loaded?
+
+    private enum CodingKeys: String, CodingKey { case model }
+
+    init(from decoder: Decoder) throws {
+        status = try ServerStatus(from: decoder)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        model = c.kindly(.model)
+    }
+}
+
+private struct ModelsEnvelope: Decodable, Sendable {
+    struct Entry: Decodable, Sendable {
+        let model: ModelInfo
+        let contextLength: Int?
+
+        private enum CodingKeys: String, CodingKey {
+            case contextLength = "context_length"
+        }
+
+        init(from decoder: Decoder) throws {
+            model = try ModelInfo(from: decoder)
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            contextLength = c.kindly(.contextLength)
+        }
+    }
+
+    let models: [Entry]
 }

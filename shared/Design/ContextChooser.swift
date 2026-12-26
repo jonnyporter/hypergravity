@@ -1,0 +1,1108 @@
+#if os(macOS)
+import AppKit
+#endif
+import Observation
+import SwiftUI
+
+/// Decisions and transient editing state for `ContextChooser`, kept out of SwiftUI views so
+/// every interaction can be tested directly.
+@Observable
+final class ContextChooserModel {
+    enum Action: Equatable, Sendable {
+        case automatic
+        case button(Int)
+        case drag(Double)
+        case endDrag(committed: Bool)
+        case commitField
+        case step(Int)
+    }
+
+    private static let sliderMinimumEnd = 16_384
+    private static let gibibyte = 1_073_741_824.0
+
+    /// Text currently in the mono field. Empty while showing automatic so typing starts clean.
+    var fieldText: String
+    /// Value while dragging the slider. `nil` at rest so the binding updates only on release.
+    private(set) var draftTokens: Int?
+    /// Set when the person asked for more than this Mac can fit with this model.
+    private(set) var askedTooLong = false
+    /// `true` while the mono field has keyboard focus.
+    private(set) var isEditing = false
+    /// Incremented only on direct tap/step choices so dragging and external updates never fire
+    /// button haptics.
+    private(set) var tapFeedbackCount = 0
+
+    @ObservationIgnored private var editStart: String?
+    @ObservationIgnored private var lastBounds: (most: Int?, possible: Int?)?
+
+    init(context: Int = 0, scale: ContextScale = ContextScale()) {
+        fieldText = Self.editableText(for: context)
+        lastBounds = (most: scale.most, possible: scale.possible)
+    }
+
+    var isDragging: Bool { draftTokens != nil }
+
+    /// The token count shown right now: live drag value, or the committed context.
+    func displayed(context: Int) -> Int {
+        draftTokens ?? context
+    }
+
+    /// Below 16K there is not enough range for a slider.
+    static func showsSlider(for scale: ContextScale) -> Bool {
+        scale.end >= sliderMinimumEnd
+    }
+
+    /// Minimum height of the mono length field: 44 pt for touch on iPhone, 26 pt on Mac.
+    static func fieldMinHeight(for device: AgentInfo.Device = .this) -> CGFloat {
+        device == .mac ? 26 : 44
+    }
+
+    /// `true` when this Mac's memory caps the model below its own limit.
+    static func isCappedByMac(_ scale: ContextScale) -> Bool {
+        guard let possible = scale.possible else { return false }
+        return possible < scale.end
+    }
+
+    /// Position of the cap mark along the slider (0...1), or `nil` when the full scale fits.
+    static func capPlace(for scale: ContextScale) -> Double? {
+        guard isCappedByMac(scale), let possible = scale.possible else { return nil }
+        return scale.place(of: possible)
+    }
+
+    /// Note below the Automatic row when the automatic length for this model is known.
+    static func automaticNote(for scale: ContextScale) -> String? {
+        scale.automatic.map { Copy.Length.automaticNote(ContextScale.label($0)) }
+    }
+
+    /// Formatted GB string for `tokens`, matching how memory is written elsewhere in the app.
+    static func memoryText(for tokens: Int, scale: ContextScale) -> String? {
+        guard let bytes = scale.bytes(for: tokens) else { return nil }
+        return MemoryWords.gigabytes(Double(bytes) / gibibyte)
+    }
+
+    /// Whether a loaded model's length differs from what is chosen, so a Reload button should show.
+    static func needsReload(
+        chosen: Int,
+        loaded: Int?,
+        automatic: Int?,
+        most: Int?,
+        lastRequested: Int? = nil,
+        changedHere: Bool = false
+    ) -> Bool {
+        if let loaded, loaded > 0 {
+            if chosen == 0 {
+                if let automatic, automatic > 0 { return loaded != automatic }
+                if let lastRequested { return lastRequested != 0 }
+                return changedHere
+            }
+            let target = most.map { $0 > 0 ? min(chosen, $0) : chosen } ?? chosen
+            return loaded != target
+        }
+        if let lastRequested { return lastRequested != chosen }
+        return changedHere
+    }
+
+    /// Whether an explicit reload must unload first so `LocalModels._has` does not treat a shorter
+    /// length or automatic (0) as already satisfied and skip the reload.
+    static func shouldUnloadBeforeReload(chosen: Int, loaded: Int?, most: Int?) -> Bool {
+        guard let loaded, loaded > 0 else { return false }
+        if chosen == 0 { return true }
+        let target = most.map { $0 > 0 ? min(chosen, $0) : chosen } ?? chosen
+        return loaded >= target
+    }
+
+    /// Placeholder shown when `fieldText` is empty (automatic).
+    func fieldPlaceholder(context: Int, scale: ContextScale) -> String {
+        let shown = displayed(context: context)
+        if shown > 0 { return ContextScale.label(shown) }
+        return scale.automatic.map { ContextScale.label($0) } ?? Copy.Length.automaticShort
+    }
+
+    /// What the person sees in the mono field right now.
+    func visibleFieldText(context: Int, scale: ContextScale) -> String {
+        fieldText.isEmpty ? fieldPlaceholder(context: context, scale: scale) : fieldText
+    }
+
+    /// Which quick button is lit, or `nil` when automatic or another length is active.
+    func selectedChoice(context: Int, scale: ContextScale) -> Int? {
+        let shown = displayed(context: context)
+        guard shown > 0, scale.choices.contains(shown) else { return nil }
+        return shown
+    }
+
+    /// Handle position along the slider (0...1), never going past `possible`.
+    func handlePlace(context: Int, scale: ContextScale) -> Double {
+        let raw = scale.place(of: displayed(context: context))
+        guard let cap = Self.capPlace(for: scale) else { return raw }
+        return min(raw, cap)
+    }
+
+    /// One quiet line below the slider, or `nil` when nothing is known.
+    func note(context: Int, scale: ContextScale, device: AgentInfo.Device = .this) -> String? {
+        let shown = displayed(context: context)
+        if Self.isCappedByMac(scale), let possible = scale.possible,
+           askedTooLong || (draftTokens == nil && !scale.fits(shown)) {
+            return Copy.Length.mostPossible(ContextScale.label(possible), on: device)
+        }
+        let memory = Self.memoryText(for: shown, scale: scale)
+        // Distinguish a model that reports no limit from an empty scale where nothing is known.
+        let namesNoLimit = scale.most == nil && (scale.possible != nil || scale.automatic != nil || !scale.memory.isEmpty)
+        switch (memory, namesNoLimit) {
+        case let (gb?, false): return Copy.Length.memoryWhenFull(gb)
+        case let (gb?, true): return "\(Copy.Length.memoryWhenFull(gb)) \(Copy.Length.noLimit)"
+        case (nil, true): return Copy.Length.noLimit
+        case (nil, false): return nil
+        }
+    }
+
+    /// VoiceOver value for the slider: length and memory when known, never a percentage.
+    func spokenValue(context: Int, scale: ContextScale) -> String {
+        let shown = displayed(context: context)
+        let length: String
+        if shown == 0 {
+            length = scale.automatic.map { "\(Copy.Length.automatic), \(ContextScale.label($0))" } ?? Copy.Length.automatic
+        } else {
+            length = ContextScale.label(shown)
+        }
+        return Copy.Length.spoken(length, memory: Self.memoryText(for: shown, scale: scale))
+    }
+
+    // MARK: - Actions
+
+    /// Routes every user action through one path so tests cover the exact commit behavior of the view.
+    func perform(_ action: Action, current: Int, scale: ContextScale, commit: (Int) -> Void) {
+        switch action {
+        case .automatic:
+            let next = chooseAutomatic()
+            if next != current {
+                tapFeedbackCount += 1
+                commit(next)
+            }
+        case let .button(choice):
+            let wasTooLong = askedTooLong
+            let next = chooseButton(choice, scale: scale)
+            if next != current || askedTooLong != wasTooLong {
+                tapFeedbackCount += 1
+            }
+            if next != current { commit(next) }
+        case let .drag(position):
+            drag(to: position, scale: scale)
+        case let .endDrag(committed):
+            let next = endDrag(committed: committed, current: current, scale: scale)
+            if committed, next != current { commit(next) }
+        case .commitField:
+            let next = commitField(current: current, scale: scale)
+            if next != current { commit(next) }
+        case let .step(delta):
+            let next = step(by: delta, current: current, scale: scale)
+            if next != current {
+                tapFeedbackCount += 1
+                commit(next)
+            }
+        }
+    }
+
+    /// Keeps field text and cap notice aligned when `context` or `scale` changes externally.
+    func sync(context: Int, scale: ContextScale) {
+        let bounds = (most: scale.most, possible: scale.possible)
+        if let last = lastBounds, last.most != bounds.most || last.possible != bounds.possible {
+            askedTooLong = false
+            draftTokens = nil
+        }
+        lastBounds = bounds
+        if context != scale.possible {
+            askedTooLong = false
+        }
+        if !isEditing && !isDragging {
+            fieldText = Self.editableText(for: context)
+        }
+    }
+
+    func beginEditing(context: Int) {
+        guard !isEditing else { return }
+        fieldText = Self.editableText(for: context)
+        editStart = fieldText
+        isEditing = true
+    }
+
+    func cancelEditing(context: Int) {
+        isEditing = false
+        editStart = nil
+        fieldText = Self.editableText(for: context)
+    }
+
+    /// Parses typed input, settles it onto `scale`, and returns the resulting length.
+    /// Unreadable input restores the previous length.
+    @discardableResult
+    func commitField(current: Int, scale: ContextScale) -> Int {
+        let start = editStart
+        isEditing = false
+        editStart = nil
+        if let start, fieldText == start {
+            fieldText = Self.editableText(for: current)
+            return current
+        }
+        guard let parsed = ContextScale.read(fieldText) else {
+            fieldText = Self.editableText(for: current)
+            return current
+        }
+        let settled = scale.settled(parsed)
+        askedTooLong = Self.isCappedByMac(scale) && !scale.fits(parsed)
+        fieldText = Self.editableText(for: settled)
+        return settled
+    }
+
+    /// Choosing Automatic sets context to 0.
+    @discardableResult
+    func chooseAutomatic() -> Int {
+        isEditing = false
+        editStart = nil
+        draftTokens = nil
+        askedTooLong = false
+        fieldText = ""
+        return 0
+    }
+
+    /// Tapping a quick button takes `choice` if it fits, or `possible` with the cap note if not.
+    @discardableResult
+    func chooseButton(_ choice: Int, scale: ContextScale) -> Int {
+        isEditing = false
+        editStart = nil
+        draftTokens = nil
+        let settled = scale.settled(choice)
+        askedTooLong = Self.isCappedByMac(scale) && !scale.fits(choice)
+        fieldText = Self.editableText(for: settled)
+        return settled
+    }
+
+    /// Updates live preview while dragging; never commits to the binding.
+    func drag(to position: Double, scale: ContextScale) {
+        isEditing = false
+        editStart = nil
+        askedTooLong = false
+        let tokens = scale.tokens(at: position)
+        draftTokens = tokens
+        fieldText = Self.editableText(for: tokens)
+    }
+
+    /// Finishes a drag and returns the value to commit, or `current` if cancelled.
+    @discardableResult
+    func endDrag(committed: Bool, current: Int, scale: ContextScale) -> Int {
+        let target = committed ? (draftTokens ?? current) : current
+        draftTokens = nil
+        fieldText = Self.editableText(for: target)
+        return target
+    }
+
+    /// Moves by one slider stop for Mac arrow keys and VoiceOver adjustable actions.
+    @discardableResult
+    func step(by delta: Int, current: Int, scale: ContextScale) -> Int {
+        let stops = scale.stops
+        guard !stops.isEmpty, delta != 0 else { return current }
+        let base = current == 0 ? (scale.automatic ?? stops[0]) : current
+        let next: Int
+        if delta > 0 {
+            next = stops.first { $0 > base } ?? current
+        } else if base > stops.last! {
+            // The handle is clamped at the cap, so stepping down moves to the stop before it.
+            next = stops.count >= 2 ? stops[stops.count - 2] : stops[0]
+        } else {
+            next = stops.last { $0 < base } ?? current
+        }
+        guard next != current else { return current }
+        isEditing = false
+        editStart = nil
+        draftTokens = nil
+        askedTooLong = false
+        fieldText = Self.editableText(for: next)
+        return next
+    }
+
+    private static func editableText(for tokens: Int) -> String {
+        tokens > 0 ? ContextScale.label(tokens) : ""
+    }
+}
+
+/// Lets a person choose a conversation length by automatic mode, quick buttons, slider, or typing.
+struct ContextChooser: View {
+    @Binding var context: Int
+    let scale: ContextScale
+
+    @State private var model: ContextChooserModel
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    #if os(macOS)
+    @Environment(\.lengthFieldArea) private var inheritedArea
+    @State private var ownArea = LengthFieldArea()
+    @State private var isMacFieldFocused = false
+    @State private var macFocusRequest = 0
+    @State private var macResignRequest = 0
+    @ScaledMetric(relativeTo: .footnote) private var scaledFieldWidth: CGFloat = 96
+    @ScaledMetric(relativeTo: .footnote) private var scaledFieldFontSize: CGFloat = TypeStyle.macMono.size
+    private static let fieldHorizontalPadding: CGFloat = 8
+    private static let fieldVerticalPadding: CGFloat = 4
+    private static let markSize: CGFloat = 14
+    private static let rowSpacing: CGFloat = 12
+    private static let rowMinHeight: CGFloat = 36
+    #else
+    @FocusState private var isFieldFocused: Bool
+    @ScaledMetric(relativeTo: .footnote) private var scaledFieldWidth: CGFloat = 112
+    private static let fieldFont = TypeStyle.mono
+    private static let fieldHorizontalPadding: CGFloat = 10
+    private static let fieldVerticalPadding: CGFloat = 10
+    private static let markSize: CGFloat = 18
+    private static let rowSpacing: CGFloat = 14
+    private static let rowMinHeight: CGFloat = 44
+    #endif
+
+    private static let fieldMinHeight = ContextChooserModel.fieldMinHeight()
+
+    init(context: Binding<Int>, scale: ContextScale) {
+        _context = context
+        self.scale = scale
+        _model = State(initialValue: ContextChooserModel(context: context.wrappedValue, scale: scale))
+    }
+
+    var body: some View {
+        let displayed = model.displayed(context: context)
+        let isAutomatic = displayed == 0
+        let note = model.note(context: context, scale: scale)
+
+        let stack = VStack(alignment: .leading, spacing: 10) {
+            header
+            automaticRow(isOn: isAutomatic)
+                .ignoresLengthFieldCommitOnMac()
+            ContextButtons(
+                choices: scale.choices,
+                selected: model.selectedChoice(context: context, scale: scale),
+                scale: scale
+            ) { choice in
+                clearFocus()
+                run(.button(choice))
+            }
+            .ignoresLengthFieldCommitOnMac()
+            if ContextChooserModel.showsSlider(for: scale) {
+                ContextSlider(
+                    scale: scale,
+                    handlePlace: model.handlePlace(context: context, scale: scale),
+                    isDragging: model.isDragging,
+                    spokenValue: model.spokenValue(context: context, scale: scale),
+                    onDrag: { position in
+                        clearFocus()
+                        run(.drag(position))
+                    },
+                    onEnd: { committed in
+                        run(.endDrag(committed: committed))
+                    },
+                    onStep: { delta in
+                        clearFocus()
+                        run(.step(delta))
+                    }
+                )
+                .ignoresLengthFieldCommitOnMac()
+            }
+            if let note {
+                Text(note)
+                    .type(Sized.note)
+                    .foregroundStyle(HG.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .sensoryFeedback(.selection, trigger: model.tapFeedbackCount)
+        .sensoryFeedback(trigger: model.draftTokens) { old, new in
+            new == nil || old == new ? nil : .selection
+        }
+        .sensoryFeedback(trigger: model.isDragging) { was, isNow in
+            was && !isNow ? .impact(weight: .light) : nil
+        }
+        .onChange(of: context) { _, new in model.sync(context: new, scale: scale) }
+        .onChange(of: scale) { _, new in model.sync(context: context, scale: new) }
+        .onDisappear {
+            if model.isEditing { run(.commitField) }
+        }
+
+        #if os(macOS)
+        stack.environment(\.lengthFieldArea, inheritedArea ?? ownArea)
+        #else
+        stack.onChange(of: isFieldFocused) { _, focused in
+            if focused {
+                model.beginEditing(context: context)
+            } else if model.isEditing {
+                run(.commitField)
+            }
+        }
+        #endif
+    }
+
+    @ViewBuilder
+    private var header: some View {
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 6) {
+                titleLabel
+                lengthField
+            }
+        } else {
+            HStack(alignment: .center, spacing: 12) {
+                titleLabel
+                Spacer(minLength: 8)
+                lengthField
+            }
+        }
+    }
+
+    private var titleLabel: some View {
+        Text(Copy.Length.title)
+            .type(Sized.note)
+            .foregroundStyle(HG.dim)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private var lengthField: some View {
+        @Bindable var model = model
+        let placeholder = model.fieldPlaceholder(context: context, scale: scale)
+        let isAccessible = typeSize.isAccessibilitySize
+
+        #if os(macOS)
+        let area = inheritedArea ?? ownArea
+        return MacLengthField(
+            text: $model.fieldText,
+            placeholder: placeholder,
+            isEditing: { model.isEditing },
+            fontSize: scaledFieldFontSize,
+            alignment: isAccessible ? .left : .right,
+            focusRequest: macFocusRequest,
+            resignRequest: macResignRequest,
+            ignoredArea: area,
+            onBeginEditing: { model.beginEditing(context: context) },
+            onCommit: { live in
+                model.fieldText = live
+                run(.commitField)
+                return model.fieldText
+            },
+            onCancel: {
+                model.cancelEditing(context: context)
+                return model.fieldText
+            },
+            onFocusChange: { focused in
+                if isMacFieldFocused != focused { isMacFieldFocused = focused }
+            }
+        )
+        .padding(.horizontal, Self.fieldHorizontalPadding)
+        .padding(.vertical, Self.fieldVerticalPadding)
+        .frame(
+            minWidth: isAccessible ? nil : scaledFieldWidth,
+            maxWidth: isAccessible ? .infinity : scaledFieldWidth,
+            minHeight: Self.fieldMinHeight
+        )
+        .background {
+            RoundedRectangle(cornerRadius: 7)
+                .fill(HG.raised)
+                .onTapGesture { macFocusRequest += 1 }
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 7)
+                .strokeBorder(isMacFieldFocused ? HG.accent : HG.rule, lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+        #else
+        return TextField("", text: $model.fieldText, prompt: Text(placeholder).foregroundStyle(HG.muted))
+            .textFieldStyle(.plain)
+            .type(Self.fieldFont)
+            .foregroundStyle(HG.ink)
+            .multilineTextAlignment(isAccessible ? .leading : .trailing)
+            .autocorrectionDisabled()
+            .keyboardType(.numbersAndPunctuation)
+            .textInputAutocapitalization(.never)
+            .submitLabel(.done)
+            .focused($isFieldFocused)
+            .padding(.horizontal, Self.fieldHorizontalPadding)
+            .padding(.vertical, Self.fieldVerticalPadding)
+            .frame(
+                minWidth: isAccessible ? nil : scaledFieldWidth,
+                maxWidth: isAccessible ? .infinity : scaledFieldWidth,
+                minHeight: Self.fieldMinHeight
+            )
+            .background {
+                RoundedRectangle(cornerRadius: 7)
+                    .fill(HG.raised)
+                    .onTapGesture { isFieldFocused = true }
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 7)
+                    .strokeBorder(isFieldFocused ? HG.accent : HG.rule, lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+            .onSubmit {
+                run(.commitField)
+                isFieldFocused = false
+            }
+            .accessibilityLabel(Copy.Length.title)
+        #endif
+    }
+
+    private func automaticRow(isOn: Bool) -> some View {
+        let note = ContextChooserModel.automaticNote(for: scale)
+        return Button {
+            clearFocus()
+            run(.automatic)
+        } label: {
+            HStack(spacing: Self.rowSpacing) {
+                ChoiceMark(isOn: isOn, size: Self.markSize)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(Copy.Length.automatic)
+                        .type(isOn ? Sized.strong : Sized.row)
+                        .foregroundStyle(HG.ink)
+                    if let note {
+                        Text(note)
+                            .type(Sized.note)
+                            .foregroundStyle(HG.muted)
+                    }
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.vertical, 4)
+            .frame(minHeight: Self.rowMinHeight)
+        }
+        .buttonStyle(.row)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
+    }
+
+    private func clearFocus() {
+        #if os(macOS)
+        isMacFieldFocused = false
+        macResignRequest += 1
+        #else
+        isFieldFocused = false
+        #endif
+    }
+
+    private func run(_ action: ContextChooserModel.Action) {
+        model.perform(action, current: context, scale: scale) { context = $0 }
+    }
+}
+
+/// Quick round-number buttons using `SegmentLayout`, dimming choices above what fits on this Mac.
+private struct ContextButtons: View {
+    let choices: [Int]
+    let selected: Int?
+    let scale: ContextScale
+    let onChoose: (Int) -> Void
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(SegmentLayout())
+        layout {
+            ForEach(choices, id: \.self) { option in
+                let isOn = option == selected
+                let fits = scale.fits(option)
+                Button { onChoose(option) } label: {
+                    Text(ContextScale.label(option))
+                        .type(.mono)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .foregroundStyle(isOn ? HG.ink : (fits ? HG.muted : HG.dim))
+                        .opacity(fits || isOn ? 1 : 0.55)
+                        .padding(.horizontal, 5)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background {
+                            if isOn { RoundedRectangle(cornerRadius: 10).fill(HG.accentSoft) }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.row)
+                .accessibilityAddTraits(isOn ? .isSelected : [])
+                .accessibilityHint(hint(for: option, fits: fits))
+            }
+        }
+        .padding(3)
+        .background { RoundedRectangle(cornerRadius: 13).fill(HG.raised) }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Copy.Length.title)
+    }
+
+    private func hint(for option: Int, fits: Bool) -> String {
+        guard !fits, let possible = scale.possible else { return "" }
+        return Copy.Length.exceedsHint(ContextScale.label(possible))
+    }
+}
+
+/// Logarithmic slider with a dashed cap segment where this Mac runs out of room.
+private struct ContextSlider: View {
+    let scale: ContextScale
+    let handlePlace: Double
+    let isDragging: Bool
+    let spokenValue: String
+    let onDrag: (Double) -> Void
+    let onEnd: (Bool) -> Void
+    let onStep: (Int) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let inset: CGFloat = 11
+    private static let handleSize: CGFloat = 22
+    private static let trackY: CGFloat = 22
+    private static let sliderStart = 8192
+
+    #if os(macOS)
+    private static let axisFont = TypeStyle.macMonoSmall
+    #else
+    private static let axisFont = TypeStyle.monoSmall
+    #endif
+
+    var body: some View {
+        let capPlace = ContextChooserModel.capPlace(for: scale)
+        VStack(alignment: .leading, spacing: 0) {
+            GeometryReader { proxy in
+                let length = max(proxy.size.width - 2 * Self.inset, 1)
+                let usableEnd = Self.inset + length * CGFloat(capPlace ?? 1)
+                let handleX = Self.inset + length * CGFloat(handlePlace)
+                ZStack(alignment: .topLeading) {
+                    HG.rule
+                        .frame(width: max(usableEnd - Self.inset, 0), height: 2)
+                        .offset(x: Self.inset, y: Self.trackY - 1)
+                    HG.muted
+                        .frame(width: max(handleX - Self.inset, 0), height: 2)
+                        .offset(x: Self.inset, y: Self.trackY - 1)
+                    if let capPlace {
+                        let capX = Self.inset + length * CGFloat(capPlace)
+                        Path { path in
+                            path.move(to: CGPoint(x: capX, y: Self.trackY))
+                            path.addLine(to: CGPoint(x: Self.inset + length, y: Self.trackY))
+                        }
+                        .stroke(HG.dim, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [3, 4]))
+
+                        Path { path in
+                            path.move(to: CGPoint(x: capX, y: Self.trackY - 5))
+                            path.addLine(to: CGPoint(x: capX, y: Self.trackY + 5))
+                        }
+                        .stroke(HG.dim, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                    }
+                    Circle()
+                        .fill(HG.accent)
+                        .frame(width: Self.handleSize, height: Self.handleSize)
+                        .scaleEffect(isDragging ? 1.2 : 1)
+                        .position(x: handleX, y: Self.trackY)
+                    SlideArea(inset: Self.inset, onMove: onDrag, onEnd: onEnd)
+                }
+                .animation(reduceMotion || isDragging ? nil : .snappy(duration: 0.2), value: handlePlace)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.16), value: isDragging)
+            }
+            .frame(height: 44)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Copy.Length.title)
+            .accessibilityValue(spokenValue)
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: onStep(1)
+                case .decrement: onStep(-1)
+                @unknown default: break
+                }
+            }
+            #if os(macOS)
+            .focusable(interactions: .activate)
+            .onMoveCommand { direction in
+                switch direction {
+                case .right: onStep(1)
+                case .left: onStep(-1)
+                default: break
+                }
+            }
+            #endif
+
+            axisLabels(capPlace: capPlace)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func axisLabels(capPlace: Double?) -> some View {
+        let possibleLabel: String? = {
+            guard capPlace != nil, let possible = scale.possible, possible != Self.sliderStart else { return nil }
+            return ContextScale.label(possible)
+        }()
+        return SliderLabelsLayout(inset: Self.inset, capPlace: capPlace) {
+            Text(ContextScale.label(Self.sliderStart))
+                .type(Self.axisFont)
+                .foregroundStyle(HG.dim)
+            Text(ContextScale.label(scale.end))
+                .type(Self.axisFont)
+                .foregroundStyle(HG.dim)
+            if let possibleLabel {
+                Text(possibleLabel)
+                    .type(Self.axisFont)
+                    .foregroundStyle(HG.muted)
+            }
+        }
+    }
+}
+
+/// Places 8K at the left, the model's limit at the right, and an optional cap label under its mark
+/// without colliding with either end.
+private struct SliderLabelsLayout: Layout {
+    let inset: CGFloat
+    let capPlace: Double?
+    private static let gap: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width.map { $0.isFinite ? $0 : 280 } ?? 280
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let singleHeight = sizes.map(\.height).max() ?? 0
+        guard sizes.count == 3 else { return CGSize(width: width, height: singleHeight) }
+        let roomBetween = width - sizes[0].width - sizes[1].width - 2 * Self.gap
+        if sizes[2].width <= roomBetween {
+            return CGSize(width: width, height: singleHeight)
+        }
+        return CGSize(width: width, height: singleHeight + 2 + sizes[2].height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        guard sizes.count >= 2 else { return }
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.minY), proposal: ProposedViewSize(sizes[0]))
+        subviews[1].place(at: CGPoint(x: bounds.maxX - sizes[1].width, y: bounds.minY), proposal: ProposedViewSize(sizes[1]))
+        guard sizes.count == 3, let capPlace else { return }
+        let trackLength = max(bounds.width - 2 * inset, 0)
+        let capX = bounds.minX + inset + trackLength * CGFloat(capPlace)
+        let minX = bounds.minX + sizes[0].width + Self.gap
+        let maxX = bounds.maxX - sizes[1].width - Self.gap - sizes[2].width
+        if minX <= maxX {
+            let x = min(max(capX - sizes[2].width / 2, minX), maxX)
+            subviews[2].place(at: CGPoint(x: x, y: bounds.minY), proposal: ProposedViewSize(sizes[2]))
+        } else {
+            let y = bounds.minY + max(sizes[0].height, sizes[1].height) + 2
+            let x = min(max(capX - sizes[2].width / 2, bounds.minX), max(bounds.minX, bounds.maxX - sizes[2].width))
+            subviews[2].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(sizes[2]))
+        }
+    }
+}
+
+// MARK: - macOS text field and click-outside commit
+
+private extension View {
+    @ViewBuilder
+    func ignoresLengthFieldCommitOnMac() -> some View {
+        #if os(macOS)
+        ignoresLengthFieldCommit()
+        #else
+        self
+        #endif
+    }
+}
+
+#if os(macOS)
+/// Marks views whose mouse-downs set or replace the model or length directly, so a pending field
+/// edit is cancelled instead of committed against stale state before the click runs.
+final class LengthFieldArea {
+    private let views = NSHashTable<NSView>.weakObjects()
+
+    init() {}
+
+    @MainActor
+    func add(_ view: NSView) {
+        views.add(view)
+    }
+
+    @MainActor
+    func contains(windowPoint: NSPoint, in window: NSWindow) -> Bool {
+        views.allObjects.contains { view in
+            guard view.window === window, !view.isHiddenOrHasHiddenAncestor else { return false }
+            let point = view.convert(windowPoint, from: nil)
+            return view.bounds.contains(point)
+        }
+    }
+}
+
+private struct LengthFieldAreaKey: EnvironmentKey {
+    static var defaultValue: LengthFieldArea? { nil }
+}
+
+extension EnvironmentValues {
+    var lengthFieldArea: LengthFieldArea? {
+        get { self[LengthFieldAreaKey.self] }
+        set { self[LengthFieldAreaKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// Shares a `LengthFieldArea` between sibling views (such as `WorkerList` and `ContextChooser`).
+    func lengthFieldScope(_ area: LengthFieldArea) -> some View {
+        environment(\.lengthFieldArea, area)
+    }
+
+    /// Clicks inside this view cancel any pending length-field edit instead of committing it first.
+    func ignoresLengthFieldCommit() -> some View {
+        modifier(IgnoresLengthFieldCommit())
+    }
+}
+
+private struct IgnoresLengthFieldCommit: ViewModifier {
+    @Environment(\.lengthFieldArea) private var area
+
+    func body(content: Content) -> some View {
+        content.background(Marker(area: area).accessibilityHidden(true))
+    }
+
+    private struct Marker: NSViewRepresentable {
+        let area: LengthFieldArea?
+
+        func makeNSView(context: Context) -> PassthroughView {
+            let view = PassthroughView()
+            area?.add(view)
+            return view
+        }
+
+        func updateNSView(_ view: PassthroughView, context: Context) {
+            area?.add(view)
+        }
+    }
+
+    private final class PassthroughView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+}
+
+final class LengthTextField: NSTextField {
+    var onFocus: (() -> Void)?
+    var onWindowMouseDown: ((NSPoint, NSWindow) -> Void)?
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted { onFocus?() }
+        return accepted
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        super.mouseDown(with: event)
+        if currentEditor() != nil { onFocus?() }
+    }
+
+    func handleWindowMouseDown(at windowPoint: NSPoint, in window: NSWindow) {
+        onWindowMouseDown?(windowPoint, window)
+    }
+}
+
+/// Single-line mono field on macOS that commits synchronously on Return, Tab, window resign,
+/// or mouse-down outside the field so sibling buttons (`Load`, `Reload`) read the new value.
+private struct MacLengthField: NSViewRepresentable {
+    struct Appearance: Equatable {
+        let fontSize: CGFloat
+        let alignment: NSTextAlignment
+        let placeholder: String
+        let ink: RGB
+        let muted: RGB
+    }
+
+    @Binding var text: String
+    let placeholder: String
+    let isEditing: () -> Bool
+    let fontSize: CGFloat
+    let alignment: NSTextAlignment
+    let focusRequest: Int
+    let resignRequest: Int
+    let ignoredArea: LengthFieldArea
+    let onBeginEditing: () -> Void
+    let onCommit: (String) -> String
+    let onCancel: () -> String
+    let onFocusChange: (Bool) -> Void
+
+    private var appearance: Appearance {
+        let palette = ColorStore.shared.palette
+        return Appearance(
+            fontSize: fontSize,
+            alignment: alignment,
+            placeholder: placeholder,
+            ink: palette.ink,
+            muted: palette.muted
+        )
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> LengthTextField {
+        _ = HGFonts.register
+        let field = LengthTextField()
+        field.delegate = context.coordinator
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.usesSingleLineMode = true
+        field.lineBreakMode = .byTruncatingHead
+        field.cell?.isScrollable = true
+        field.cell?.wraps = false
+        field.setAccessibilityLabel(Copy.Length.title)
+        field.onFocus = { [weak coordinator = context.coordinator] in
+            coordinator?.handleFocus()
+        }
+        field.onWindowMouseDown = { [weak coordinator = context.coordinator] point, window in
+            coordinator?.handleWindowMouseDown(at: point, in: window)
+        }
+        context.coordinator.field = field
+        applyAppearance(appearance, to: field, coordinator: context.coordinator)
+        field.stringValue = text
+        return field
+    }
+
+    func updateNSView(_ field: LengthTextField, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.parent = self
+        applyAppearance(appearance, to: field, coordinator: coordinator)
+        if coordinator.resignRequest != resignRequest {
+            coordinator.resignRequest = resignRequest
+            if field.currentEditor() != nil {
+                field.window?.makeFirstResponder(nil)
+            }
+        }
+        if !isEditing(), field.stringValue != text {
+            field.stringValue = text
+        }
+        if coordinator.focusRequest != focusRequest {
+            coordinator.focusRequest = focusRequest
+            if focusRequest > 0 {
+                DispatchQueue.main.async {
+                    field.window?.makeFirstResponder(field)
+                }
+            }
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: LengthTextField, context: Context) -> CGSize? {
+        let intrinsic = nsView.intrinsicContentSize
+        let width = proposal.width.map { $0.isFinite ? $0 : intrinsic.width } ?? intrinsic.width
+        let height = max(intrinsic.height, ceil(fontSize * 1.25))
+        return CGSize(width: max(width, 0), height: height)
+    }
+
+    static func dismantleNSView(_ field: LengthTextField, coordinator: Coordinator) {
+        coordinator.stopWatching()
+    }
+
+    @MainActor
+    private func applyAppearance(_ next: Appearance, to field: NSTextField, coordinator: Coordinator) {
+        guard coordinator.lastAppearance != next else { return }
+        coordinator.lastAppearance = next
+        let font = NSFont(name: "GeistMono-Regular", size: next.fontSize)
+            ?? .monospacedSystemFont(ofSize: next.fontSize, weight: .regular)
+        field.font = font
+        field.alignment = next.alignment
+        field.textColor = NSColor(HG.ink)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = next.alignment
+        field.placeholderAttributedString = NSAttributedString(
+            string: next.placeholder,
+            attributes: [
+                .font: font,
+                .foregroundColor: NSColor(HG.muted),
+                .paragraphStyle: paragraph,
+            ]
+        )
+        field.invalidateIntrinsicContentSize()
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: MacLengthField
+        var focusRequest = 0
+        var resignRequest = 0
+        var lastAppearance: Appearance?
+        weak var field: LengthTextField?
+        private var mouseMonitor: Any?
+        private var isWatchingResign = false
+        private var isFinishing = false
+
+        init(_ parent: MacLengthField) { self.parent = parent }
+
+        func handleFocus() {
+            parent.onBeginEditing()
+            parent.onFocusChange(true)
+            if !isWatchingResign { startWatching() }
+        }
+
+        func controlTextDidBeginEditing(_ obj: Notification) {
+            handleFocus()
+        }
+
+        func controlTextDidChange(_ obj: Notification) {
+            guard let field else { return }
+            parent.text = field.currentEditor()?.string ?? field.stringValue
+        }
+
+        func controlTextDidEndEditing(_ obj: Notification) {
+            stopWatching()
+            parent.onFocusChange(false)
+            guard !isFinishing else { return }
+            finish(commit: true, resign: false)
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+                finish(commit: true, resign: true)
+                return true
+            }
+            if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+                finish(commit: false, resign: true)
+                return true
+            }
+            return false
+        }
+
+        private func startWatching() {
+            stopWatching()
+            guard let window = field?.window else { return }
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(windowDidResignKey(_:)),
+                name: NSWindow.didResignKeyNotification,
+                object: window
+            )
+            isWatchingResign = true
+            mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+                if let eventWindow = event.window {
+                    self?.field?.handleWindowMouseDown(at: event.locationInWindow, in: eventWindow)
+                }
+                return event
+            }
+        }
+
+        func stopWatching() {
+            if let mouseMonitor {
+                NSEvent.removeMonitor(mouseMonitor)
+                self.mouseMonitor = nil
+            }
+            if isWatchingResign {
+                NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
+                isWatchingResign = false
+            }
+        }
+
+        @objc private func windowDidResignKey(_ note: Notification) {
+            finish(commit: true, resign: true)
+        }
+
+        func handleWindowMouseDown(at windowPoint: NSPoint, in window: NSWindow) {
+            guard let field, field.window === window, field.currentEditor() != nil || parent.isEditing() else { return }
+            let local = field.convert(windowPoint, from: nil)
+            // Keep editing when clicking inside the field itself (including its padded border).
+            if field.bounds.insetBy(dx: -8, dy: -6).contains(local) { return }
+            let discard = parent.ignoredArea.contains(windowPoint: windowPoint, in: window)
+            finish(commit: !discard, resign: true)
+        }
+
+        private func finish(commit: Bool, resign: Bool) {
+            guard !isFinishing else { return }
+            isFinishing = true
+            defer { isFinishing = false }
+            stopWatching()
+            let live = field?.currentEditor()?.string ?? field?.stringValue ?? parent.text
+            let updated = commit ? parent.onCommit(live) : parent.onCancel()
+            if resign, let field, field.currentEditor() != nil {
+                field.window?.makeFirstResponder(nil)
+            }
+            field?.stringValue = updated
+            parent.onFocusChange(false)
+        }
+    }
+}
+#endif

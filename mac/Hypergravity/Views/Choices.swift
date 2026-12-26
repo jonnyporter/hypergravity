@@ -82,26 +82,6 @@ struct FolderChoice: View {
     }
 }
 
-/// How much of the conversation fits into the model's memory at once.
-struct ContextChoice: View {
-    @Binding var context: Int
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            MacLabel("Conversation length", trailing: "")
-            SegmentRow(
-                label: "Conversation length",
-                options: ContextLengthOption.allCases,
-                selection: Binding(
-                    get: { ContextLengthOption.nearest(to: context) },
-                    set: { context = $0.rawValue }
-                ),
-                isMono: true
-            ) { $0.label }
-        }
-    }
-}
-
 enum FolderPanel {
     @MainActor
     static func choose(from start: String? = nil, _ then: @escaping (String) -> Void) {
