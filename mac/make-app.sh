@@ -92,6 +92,16 @@ if otool -L "$HELPER/bin/hypergravity-engine" | grep $'^\t' | grep -qvE '^\s(/us
   stop "The engine needs something that other Macs do not have."
 fi
 
+say "The docs helper"
+docs=(swift build --package-path ../docs-helper --scratch-path "$BUILD_DIR/docs-helper" -c release --arch arm64 --product hypergravity-docs -j 6)
+"${docs[@]}" > "$BUILD_DIR/docs-helper.log" 2>&1 \
+  || { grep -E 'error:' "$BUILD_DIR/docs-helper.log" | sort -u >&2; stop "The docs helper did not build. All of it: $BUILD_DIR/docs-helper.log"; }
+# Without the notes for a debugger, which name the folder it was built in.
+strip -S -x -o "$HELPER/bin/hypergravity-docs" "$("${docs[@]}" --show-bin-path)/hypergravity-docs" 2>/dev/null
+if otool -L "$HELPER/bin/hypergravity-docs" | grep $'^\t' | grep -qvE '^\s(/usr/lib|/System)/'; then
+  stop "The docs helper needs something that other Macs do not have."
+fi
+
 say "The app"
 xcodegen generate --quiet
 conditions=()
@@ -138,6 +148,7 @@ while IFS= read -r file; do
 done < <(find "$IN" -type f ! -path "$IN/bin/*" \( -name '*.so' -o -name '*.dylib' -o -perm -100 \))
 (( $#libraries )) && "${sign[@]}" $libraries 2>/dev/null
 "${sign[@]}" --identifier net.oovra.hypergravity.engine "$IN/bin/hypergravity-engine" 2>/dev/null
+"${sign[@]}" --identifier net.oovra.hypergravity.docs "$IN/bin/hypergravity-docs" 2>/dev/null
 "${sign[@]}" $entitled --identifier net.oovra.hypergravity.helper "$IN/bin/hypergravity-helper" 2>/dev/null
 "${sign[@]}" "$NEW" 2>/dev/null
 codesign --verify --deep --strict "$NEW"
@@ -147,4 +158,4 @@ APP="$BUILD_DIR/Hypergravity.app"
 if [[ -e "$APP" ]]; then mv "$APP" "$STAGE/before.app"; fi
 mv "$NEW" "$APP"
 say "$APP"
-say "$(du -sm "$APP" | cut -f1) MB, of which the helper $(du -sm "$APP/Contents/Resources/helper" | cut -f1) MB, $(( $#libraries + 2 )) signed parts inside"
+say "$(du -sm "$APP" | cut -f1) MB, of which the helper $(du -sm "$APP/Contents/Resources/helper" | cut -f1) MB, $(( $#libraries + 3 )) signed parts inside"
