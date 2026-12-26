@@ -762,6 +762,7 @@ def create_app(
         if session is None or not deleted:
             raise HTTPException(status_code=404, detail="Session not found")
         request.app.state.work.forget(session_id)
+        agent.nets.forget(session_id)
         await request.app.state.lmstudio.forget(session_id)
         kept: str | None = None
         note: str | None = None

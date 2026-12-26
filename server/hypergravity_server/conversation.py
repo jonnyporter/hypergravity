@@ -12,7 +12,7 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
-from .git_work import looks_secret
+from .files.hiding import looks_secret
 from .models import ChatMessage, Instructions, SessionSummary
 
 # So many names of files that a person changed by hand are told. The rest is a number.

@@ -150,6 +150,7 @@ class AgentTurn:
         self, id: str, name: str, arguments: dict[str, Any], *, diff: str | None = None
     ) -> None:
         """A tool it uses. Called again for one that is known, it completes what is known."""
+        self._runner.nets.hear(self.session.id, arguments)
         written = json.dumps(arguments, ensure_ascii=False)
         if known := self._steps.get(id):
             message, tool = known
@@ -339,6 +340,9 @@ class AgentTurn:
             raise
         finally:
             runner.questions.cleanup(asked.id)
+        # The person has seen the options without the values of `.env`.
+        shown = {self._runner.nets.out_of(self.session.id, option): option for option in options}
+        answer = shown.get(answer, answer)
         await self.end_step(step, output=f"User answered: {answer}")
         await self.status("thinking", "Thinking")
         return answer

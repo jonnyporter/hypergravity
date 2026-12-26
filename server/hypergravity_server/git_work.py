@@ -23,31 +23,12 @@ from pydantic import BaseModel, Field
 
 from .agents.programs import find_program, search_path
 from .config import get_db_path
+from .files.hiding import COULD_HOLD_KEYS, brings_keys, looks_secret
 from .git_run import GitProblem, in_words
 from .git_run import ask as _ask
 from .git_run import do as _do
 from .git_run import run as _run
 from .git_run import with_store
-
-# Names with values, one on each line, that programs read when they start. Examples are for everybody.
-EXAMPLE_WORDS = ("example", "sample", "template", "dist", "defaults", "schema")
-_EXAMPLE = rf"(?!([^/]*\.)?({'|'.join(EXAMPLE_WORDS)})(\.|$))"
-_LOOKS_LIKE_ENV = re.compile(rf"(^|/)(\.envrc|\.env(\.{_EXAMPLE}[^/]*)?|{_EXAMPLE}[^/]+\.env)$", re.IGNORECASE)
-# Files that are nobody's business, unless the person has committed them before.
-_LOOKS_SECRET = re.compile(
-    r"(^|/)(id_(rsa|dsa|ecdsa|ed25519)|[^/]*\.(pem|p12|pfx|key|keystore|jks|kdbx)"
-    r"|\.netrc|\.npmrc|\.pypirc|\.git-credentials|credentials(\.json)?|secrets?\.(json|ya?ml|toml))$",
-    re.IGNORECASE,
-)
-
-
-def looks_like_env(path: str) -> bool:
-    return _LOOKS_LIKE_ENV.search(path) is not None
-
-
-def looks_secret(path: str) -> bool:
-    return looks_like_env(path) or _LOOKS_SECRET.search(path) is not None
-
 
 _SNAPSHOTS = "refs/hypergravity"
 _BRANCHES = "hyg"
@@ -273,6 +254,11 @@ async def commit(folder: str, message: str, *, only: list[str] | None = None) ->
         folder, "diff", "--cached", "--name-only", "--diff-filter=A", "--relative", "-z", "--", "."
     ) or ""
     refuse_secrets(new.split("\0"))
+    known = await _ask(
+        folder, "diff", "--name-only", "--diff-filter=M", "--no-renames", "--relative", "-z", "HEAD", "--",
+        *COULD_HOLD_KEYS,
+    ) or ""  # fmt: skip
+    await _refuse_new_keys(folder, known.split("\0"))
     await _do(folder, "add", "--all", "--", ".")
     if await _ask(folder, "diff", "--cached", "--quiet", "--", ".") is not None:
         raise NothingToCommit
@@ -286,6 +272,36 @@ async def commit(folder: str, message: str, *, only: list[str] | None = None) ->
 def refuse_secrets(new: list[str]) -> None:
     if secret := [path for path in new if looks_secret(path)]:
         raise LooksSecret(secret[0])
+
+
+async def _refuse_new_keys(folder: str, known: list[str]) -> None:
+    """Some projects have such files in Git, with values that everybody may see. Then only a new secret is refused."""
+    for path in known:
+        if not looks_secret(path):
+            continue
+        _, before, _ = await _run(["git", "cat-file", "blob", f"HEAD:./{path}"], folder)
+        try:
+            after = await asyncio.to_thread((Path(folder) / path).read_bytes)
+        except OSError:
+            continue
+        if brings_keys(path, before.encode(), after):
+            raise LooksSecret(path)
+
+
+async def refuse_keys_in(folder: str, base: str, tip: str) -> None:
+    """For commits that somebody else has made. A key that a later one has taken out again is still in the history."""
+    root = await _do(folder, "rev-parse", "--show-toplevel")
+    told = await _do(
+        root, "log", "--format=%x01%H", "--name-only", "--no-renames", "--diff-filter=AM", "-z", f"{base}..{tip}",
+        "--", *COULD_HOLD_KEYS,
+    )  # fmt: skip
+    for change in told.split("\x01")[1:]:
+        commit, *paths = change.split("\0")
+        for path in filter(looks_secret, (path.strip("\n") for path in paths)):
+            is_known, before, _ = await _run(["git", "cat-file", "blob", f"{base}:{path}"], root)
+            _, after, _ = await _run(["git", "cat-file", "blob", f"{commit.strip()}:{path}"], root)
+            if is_known != 0 or brings_keys(path, before.encode(), after.encode()):
+                raise LooksSecret(path)
 
 
 async def check_repositories(folder: str, only: list[str] | None = None) -> None:
@@ -322,6 +338,7 @@ async def _commit_only(folder: str, message: str, paths: list[str]) -> str:
     if not changed:
         raise NothingToCommit
     refuse_secrets(new)
+    await _refuse_new_keys(root, [path for path in changed if path not in new])
     listed = "\0".join(f":(literal){path}" for path in changed)
     from_list = ("--pathspec-from-file=-", "--pathspec-file-nul")
     await _do(root, "add", "--all", *from_list, given=listed)
@@ -363,6 +380,11 @@ async def open_pull_request(folder: str, title: str, body: str, *, draft: bool) 
         raise GitProblem("No new commits for a pull request yet.")
     if not title.strip():
         raise GitProblem("Enter a pull request title.")
+    for place in ("remotes/origin", "heads") if state.main_branch and state.branch else ():
+        base = f"refs/{place}/{state.main_branch}"
+        if await _ask(folder, "rev-parse", "--verify", "--quiet", base) is not None:
+            await refuse_keys_in(folder, base, state.branch or "HEAD")
+            break
     await push(folder)
     words = ["gh", "pr", "create", "--title", title.strip(), "--body-file", "-"]
     words += ["--head", state.branch or ""] + (["--draft"] if draft else [])
@@ -504,6 +526,7 @@ async def bring_back(folder: str, original: str) -> str:
         raise GitProblem(f"{state.original_branch} is already up to date.")
     if await _ask(original, "rev-parse", "--verify", "--quiet", "MERGE_HEAD") is not None:
         raise GitProblem(f"A merge is in progress in {Path(original).name}. Finish it first.")
+    await refuse_keys_in(folder, state.original_branch, state.branch)
     code, out, err = await _run(
         ["git", "merge", "--no-edit", "--no-overwrite-ignore", state.branch], original, limit=600
     )
@@ -660,7 +683,7 @@ async def take_snapshot(folder: str, session_id: str, name: str) -> str | None:
 async def _take_snapshot(folder: str, session_id: str, name: str) -> str:
     git_folder = await _do(folder, "rev-parse", "--path-format=absolute", "--git-dir")
     is_ours = os.path.realpath(git_folder) == os.path.realpath(_store_of(folder))
-    left_out = await _left_out(folder, without_secrets=is_ours)
+    left_out = await _left_out(folder)
     with tempfile.TemporaryDirectory(prefix="hypergravity-") as scratch:
         index = Path(scratch) / "index"
         # Starting from the real one, only what has changed is read again.
@@ -688,20 +711,24 @@ async def _take_snapshot(folder: str, session_id: str, name: str) -> str:
     return kept
 
 
-async def _left_out(folder: str, *, without_secrets: bool) -> list[str]:
+async def _left_out(folder: str) -> list[str]:
     """New files that are too large to be copied before each message, such as a model or a film, and those that are
-    only in the cloud. Keys and passwords are never copied to another place."""
-    new = await _do(folder, "ls-files", "--others", "--exclude-standard", "-z", "--", ".")
+    only in the cloud. Keys and passwords are never copied to another place. Of a file with keys that is in Git, the
+    note has what was committed."""
+    new, known = await asyncio.gather(
+        _do(folder, "ls-files", "--others", "--exclude-standard", "-z", "--", "."),
+        _do(folder, "ls-files", "--cached", "-z", "--", *COULD_HOLD_KEYS),
+    )
 
     def look() -> list[str]:
-        found = []
+        found = [path for path in known.split("\0") if looks_secret(path)]
         for path in filter(None, new.split("\0")):
             try:
                 about = (Path(folder) / path).lstat()
             except OSError:
                 continue
             is_too_large = about.st_size > _LARGEST_IN_SNAPSHOT or about.st_flags & _IS_ELSEWHERE
-            if is_too_large or (without_secrets and looks_secret(path)):
+            if is_too_large or looks_secret(path):
                 found.append(path)
         return found
 
@@ -772,6 +799,8 @@ async def _look_back(folder: str, session_id: str, name: str) -> tuple[Restore, 
     changes = [(about.split(), path) for about, path in zip(parts[::2], parts[1::2], strict=False) if path]
     # A repository inside this one is only a number here. What is in it was never noted.
     changes = [(about, path) for about, path in changes if "160000" not in (about[0][1:], about[1])]
+    # Files with keys are left alone. Older notes still have them, and a value from then would go over the one from now.
+    changes = [(about, path) for about, path in changes if not looks_secret(path)]
     gone = [path for about, path in changes if about[4] == "D"]
     kept = await _not_ours_to_remove(folder, then, gone)
     files = [

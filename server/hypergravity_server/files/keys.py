@@ -13,10 +13,11 @@ from typing import Any
 from .. import words
 from ..db import Database
 from ..git_run import ask
-from ..git_work import is_our_copy, looks_like_env
+from ..git_work import is_our_copy
 from . import disk, env
 from . import text as texts
 from .finding import project_folder
+from .hiding import looks_like_env
 from .pages import Files, Place
 from .reads import Reads, reads_of
 from .saving import in_bytes, version_of

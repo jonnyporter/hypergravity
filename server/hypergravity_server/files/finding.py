@@ -13,9 +13,10 @@ from typing import Any
 
 from .. import words
 from ..git_run import ask, end, run, start
-from ..git_work import TOOL_FOLDERS, looks_secret
+from ..git_work import TOOL_FOLDERS
 from ..work_keeper import WorkKeeper
 from . import text as texts
+from .hiding import looks_secret
 from .pages import Files, Place, kind_of
 from .spots import Refused, find, true_folder
 from .where import listed, walk

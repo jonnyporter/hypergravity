@@ -20,6 +20,7 @@ from ..work_keeper import WorkKeeper
 from . import disk
 from . import text as texts
 from .branch import Branch, branch_of, git_dir_of, known_to_git, until_git_is_done
+from .hiding import looks_like_env, looks_secret
 from .merge import changes, marks
 from .saving import MOST_TO_CHANGE, Versions, bring_in, in_bytes, version_of
 from .spots import Refused, Spot, find, true_folder
@@ -63,9 +64,9 @@ class Place:
 
 
 def kind_of(*names: str) -> Kind:
-    if any(git_work.looks_like_env(name) for name in names):
+    if any(looks_like_env(name) for name in names):
         return "env"
-    if any(git_work.looks_secret(name) for name in names):
+    if any(looks_secret(name) for name in names):
         return "secret"
     return "picture" if os.path.splitext(names[-1])[1].lower() in _PICTURES else "text"
 

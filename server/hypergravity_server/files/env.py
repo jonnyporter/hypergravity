@@ -16,10 +16,21 @@ _HEAD = re.compile(r"[ \t]*(export[ \t]+)?([\w.-]+)([ \t]*=|:(?=[ \t]+\S))[ \t]*
 _TAIL = r"(?=[ \t]*(?:#[^\n]*)?(?:\n|\Z))"
 # A quote with a backslash does not end it, unless nothing else would make sense.
 _IN_QUOTES = {quote: re.compile(rf"{quote}((?:\\{quote}|[^{quote}])*){quote}{_TAIL}") for quote in ("'", '"', "`")}
-_PLAIN_IN_SHELL = re.compile(rf"(?:[^\s\\'\"`;&|<>()#]|\\[^\n]|(?<![\s=])#)*{_TAIL}")
 _COMMENT = re.compile(r"[ \t]*#[ \t]?(.*)")
 _ESCAPED = re.compile(r"\\([nr\"\\$`])")
-_ESCAPED_IN_SHELL = re.compile(r"\\([\"\\$`])")
+# A key that has lost its quotes. The end of its last line looks like a name.
+_KEY_BEGINS, _KEY_ENDS = "-----BEGIN ", "-----END "
+
+# A shell knows no spaces around the sign, and a comment begins only after one. A backtick begins a command, also
+# between double quotes.
+_HEAD_IN_SHELL = re.compile(r"[ \t]*(export[ \t]+)?([A-Za-z_]\w*)(=)", re.ASCII)
+_TAIL_IN_SHELL = r"(?=(?:[ \t]+#[^\n]*|[ \t]*)(?:\n|\Z))"
+_IN_QUOTES_IN_SHELL = {
+    "'": re.compile(rf"'([^']*)'{_TAIL_IN_SHELL}"),
+    '"': re.compile(rf'"((?:\\[\s\S]|[^"\\`])*)"{_TAIL_IN_SHELL}'),
+}
+_PLAIN_IN_SHELL = re.compile(rf"(?:[^\s\\'\"`;&|<>()#]|\\[^\n]|(?<!\s)#)*{_TAIL_IN_SHELL}")
+_ESCAPED_IN_SHELL = re.compile(r"\\([\"\\$`\n])")
 
 # Every program reads these as they are, also a shell.
 _SAFE = re.compile(r"[A-Za-z0-9_./:@%+,=-]+")
@@ -91,7 +102,7 @@ def read(text: str, *, in_shell: bool = False) -> Env:
     entries: list[Entry] = []
     odd: list[int] = []
     notes: list[str] = []
-    at, line = 0, 1
+    at, line, key_ends = 0, 1, 0
     while at < len(text):
         end = text.find("\n", at)
         end = len(text) if end < 0 else end
@@ -100,7 +111,7 @@ def read(text: str, *, in_shell: bool = False) -> Env:
         elif not text[at:end].strip():
             notes = []
         else:
-            entry = _entry(text, at, line, notes, in_shell=in_shell)
+            entry = _entry(text, at, line, notes, in_shell=in_shell) if at >= key_ends else None
             if not in_shell and (entry is None or not _is_whole(entry)):
                 odd.append(line)
             if entry is not None:
@@ -108,18 +119,20 @@ def read(text: str, *, in_shell: bool = False) -> Env:
                 end = text.find("\n", entry.end)
                 end = len(text) if end < 0 else end
                 line += entry.count - 1
+            if text.rfind(_KEY_BEGINS, at, end) > text.rfind(_KEY_ENDS, at, end):
+                ends = text.find(_KEY_ENDS, end)
+                key_ends = ends if text.find(_KEY_BEGINS, end, max(end, ends)) < 0 else 0
             notes = []
         at, line = end + 1, line + 1
     return Env(entries, odd)
 
 
 def _entry(text: str, at: int, line: int, notes: list[str], *, in_shell: bool) -> Entry | None:
-    head = _HEAD.match(text, at)
+    head = (_HEAD_IN_SHELL if in_shell else _HEAD).match(text, at)
     if head is None:
         return None
     start, quote = head.end(), text[head.end() : head.end() + 1]
-    # Between backticks a shell has a command.
-    known = _IN_QUOTES.get(quote) if quote != "`" or not in_shell else None
+    known = (_IN_QUOTES_IN_SHELL if in_shell else _IN_QUOTES).get(quote)
     if known is not None and (found := known.match(text, start)):
         end = found.end()
         value = _out_of_quotes(found[1], quote, in_shell=in_shell)
@@ -162,19 +175,23 @@ def _is_whole(entry: Entry) -> bool:
 
 
 def _out_of_quotes(inside: str, quote: str, *, in_shell: bool) -> str:
+    if quote == '"' and in_shell:
+        return _ESCAPED_IN_SHELL.sub(lambda sign: sign[1].strip("\n"), inside)
     if quote == '"':
-        signs = _ESCAPED_IN_SHELL if in_shell else _ESCAPED
-        return signs.sub(lambda sign: {"n": "\n", "r": "\r"}.get(sign[1], sign[1]), inside)
+        return _ESCAPED.sub(lambda sign: {"n": "\n", "r": "\r"}.get(sign[1], sign[1]), inside)
     return inside.replace("\\'", "'") if quote == "'" and not in_shell else inside
 
 
 def _note(lines: list[str]) -> str:
     """The comment that belongs to it. An old value that stands in there is not for showing."""
-    return "\n".join(line for line in lines if line and not _tells_something(line))[:_LONGEST_NOTE].strip()
+    return "\n".join(line for line in lines if line and not tells_something(line))[:_LONGEST_NOTE].strip()
 
 
-def _tells_something(line: str) -> bool:
-    if said := re.match(r"(?:export\s+)?([\w.-]+)\s*(=|:\s)\s*\S", line, re.ASCII):
+def tells_something(line: str) -> bool:
+    """Whether a comment could hold a value, for example an old one."""
+    if re.search(r"(?:^|#)\s*[A-Z][A-Z0-9_]*\s*:\s*\S+\s*(?:#|$)", line):
+        return True  # The other way to write a name with its value. `NOTE: more words` is none.
+    for said in re.finditer(r"([\w.-]+)[\"'`]?\s*([=:])(?=\s*\S)", line, re.ASCII):
         if said[2] == "=" or _SECRET_WORDS.search(said[1].upper()):
             return True
     for word in re.split(r"[\s\"'`<>()\[\],]+", line):
@@ -183,7 +200,7 @@ def _tells_something(line: str) -> bool:
             continue
         if len(word) >= 12 and re.search(r"\d", word) and re.search(r"[A-Za-z]", word):
             return True
-        if re.search(r"://[^/\s]*@", word):
+        if re.search(r"://[^/\s]*@", word) or begins_like_a_secret(word):
             return True
     return False
 
@@ -307,9 +324,14 @@ def _is_this_mac(value: str) -> bool:
     return found is not None and all(len(part) <= (8 if re.search(r"\d", part) else 20) for part in parts)
 
 
+def in_capitals(name: str) -> str:
+    """`STRIPE_KEY`, also for `stripeKey`."""
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name).upper()
+
+
 def is_harmless(name: str, value: str) -> bool:
     """Surely nothing that somebody else must not see. In doubt it is a secret."""
-    big = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name).upper()
+    big = in_capitals(name)
     if _YES_OR_NO.fullmatch(value):
         return not _SECRET_EVEN_AS_YES.search(big)
     if _SECRET_WORDS.search(big):
@@ -330,12 +352,16 @@ _BEGINS_LIKE_A_SECRET = re.compile(
 )
 
 
+def begins_like_a_secret(value: str) -> bool:
+    return _BEGINS_LIKE_A_SECRET.match(value) is not None
+
+
 def is_public(name: str, value: str) -> bool:
     """It should be a secret, and its name gives it to everybody."""
     big = name.upper()
     if not _FOR_EVERYBODY.match(big) or _YES_OR_NO.fullmatch(value) or re.fullmatch(r"\d{1,3}", value):
         return False
-    return _NEVER_PUBLIC.search(big) is not None or _BEGINS_LIKE_A_SECRET.match(value) is not None
+    return _NEVER_PUBLIC.search(big) is not None or begins_like_a_secret(value)
 
 
 _STARTS_PROGRAMS = {

@@ -16,7 +16,6 @@ import signal
 import subprocess
 import stat
 import sys
-import tempfile
 import threading
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
@@ -24,6 +23,10 @@ from pathlib import Path
 from typing import Any
 
 from .config import get_config_path
+from .files import disk
+from .files import text as texts
+from .files.hiding import CannotPutBack, looks_like_env, looks_secret, names_only, put_back, seen
+from .files.spots import Refused, find
 from .lifecycle import CommandRegistry
 
 MAX_OUTPUT_CHARS = 16384
@@ -576,9 +579,27 @@ def validate_tool_arguments(tool_name: str, arguments: dict[str, Any]) -> dict[s
 def truncate_output(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
     if len(text) <= limit:
         return text
-    kept = text[:limit]
-    omitted = len(text) - limit
+    kept = _whole_words(text[:limit])
+    omitted = len(text) - len(kept)
     return f"{kept}\n\n... [output truncated, {omitted} chars omitted]"
+
+
+def _whole_words(text: str) -> str:
+    """What was cut off ends with a whole word, so that nobody sees the first half of a key."""
+    end = max(text.rfind(sign, max(0, len(text) - 500)) for sign in " \t\n")
+    return text[: end + 1] if end >= 0 else text
+
+
+def _holding_keys(*names: str) -> str | None:
+    """The first of these names of a file that says there are keys in it. One is what was asked for, the other what
+    a link leads to."""
+    return next((name for name in names if looks_secret(name)), None)
+
+
+def _as_seen(raw: bytes, *names: str) -> str:
+    """The text as a model and the apps get it. A file with keys has its names, and no value."""
+    holds = _holding_keys(*names)
+    return seen(holds, raw) if holds else raw.decode("utf-8", errors="replace")
 
 
 def resolve_workspace_path(workspace_path: str | Path, target_path: str = ".") -> Path:
@@ -634,7 +655,8 @@ def _open_workspace_file_readonly(
         if leaf in ("", ".", ".."):
             raise WorkspaceSecurityError(f"Invalid filename in '{target_path}'")
         try:
-            file_fd = os.open(leaf, os.O_RDONLY | nofollow, dir_fd=cur_fd)
+            # Otherwise a named pipe would hold us for ever.
+            file_fd = os.open(leaf, os.O_RDONLY | os.O_NONBLOCK | nofollow, dir_fd=cur_fd)
         except OSError as exc:
             if exc.errno == errno.ELOOP:
                 raise WorkspaceSecurityError(
@@ -768,6 +790,12 @@ def find_files(
     return truncate_output("\n".join(results))
 
 
+_ABOUT_KEYS = (
+    "Values in this file are never shown. Where one stands you see (hidden: NAME). Programs that run here read the "
+    "real ones. When you change this file, leave (hidden: NAME) behind its name to keep the value."
+)
+
+
 def read_file(
     workspace_path: str | Path,
     path: str,
@@ -785,7 +813,7 @@ def read_file(
     if end - start + 1 > MAX_READ_LINES:
         end = start + MAX_READ_LINES - 1
 
-    text = raw.decode("utf-8", errors="replace")
+    text = _as_seen(raw, rel, path)
     all_lines = text.splitlines()
     total = len(all_lines)
     if total == 0:
@@ -794,16 +822,18 @@ def read_file(
     sliced = all_lines[start - 1 : end]
     actual_end = min(end, total)
     header = f"File: {rel} (lines {start}-{actual_end} of {total})"
+    if _holding_keys(rel, path):
+        header += f"\n{_ABOUT_KEYS}"
     numbered = [f"{start + i}: {line}" for i, line in enumerate(sliced)]
     return truncate_output(header + "\n" + "\n".join(numbered))
 
 
 def text_of_file(workspace_path: str | Path, path: str, max_bytes: int) -> str:
-    """The text as it is. Raises an OSError or a ValueError when there is none."""
-    raw, _ = _read_bounded_workspace_file(
+    """The text as a model sees it. Raises an OSError or a ValueError when there is none."""
+    raw, rel = _read_bounded_workspace_file(
         workspace_path, path, max_bytes=max_bytes, reject_binary=True
     )
-    return raw.decode("utf-8")
+    return _as_seen(raw, rel, path) if _holding_keys(rel, path) else raw.decode("utf-8")
 
 
 def read_workspace_file_raw(
@@ -815,7 +845,7 @@ def read_workspace_file_raw(
         max_bytes=MAX_FILE_READ_BYTES,
         reject_binary=True,
     )
-    text = raw.decode("utf-8", errors="replace")
+    text = _as_seen(raw, rel, path)
     line_count = len(text.splitlines()) if text else 0
     return {
         "path": rel,
@@ -843,6 +873,8 @@ def _search_files_python(root: Path, query: str, glob: str) -> str:
                     continue
                 rel = resolved.relative_to(root).as_posix()
             except (OSError, ValueError):
+                continue
+            if _holding_keys(rel, filename):
                 continue
 
             if glob and glob != "*":
@@ -925,6 +957,19 @@ async def _run_bounded_subprocess(
     return (proc.returncode or 0, bytes(stdout_buf), bytes(stderr_buf))
 
 
+def _found(raw: bytes) -> str:
+    """Each line has the path, a zero byte, and then the number and the text. What was found in a file with keys is
+    left out without a word, because whoever searches for a value would learn from it that it is there."""
+    lines: list[str] = []
+    for line in raw.decode("utf-8", errors="replace").split("\n"):
+        path, _, rest = line.partition("\0")
+        if rest and not looks_secret(path):
+            lines.append(f"{path}:{rest}")
+    if len(lines) > MAX_SEARCH_MATCHES:
+        lines = lines[:MAX_SEARCH_MATCHES] + ["... (match limit reached)"]
+    return truncate_output("\n".join(lines)) if lines else "No matches found."
+
+
 async def search_files(
     workspace_path: str | Path, query: str, glob: str = "*"
 ) -> str:
@@ -938,6 +983,7 @@ async def search_files(
             rg_bin,
             "--line-number",
             "--no-heading",
+            "--null",
             "--color",
             "never",
             "--max-count",
@@ -957,10 +1003,7 @@ async def search_files(
         cmd = base_cmd + ["--", query, "."]
         rc, stdout_b, stderr_b = await _run_bounded_subprocess(cmd, cwd=root, timeout=30.0)
         if rc == 0:
-            lines = stdout_b.decode("utf-8", errors="replace").splitlines()
-            if len(lines) > MAX_SEARCH_MATCHES:
-                lines = lines[:MAX_SEARCH_MATCHES] + ["... (match limit reached)"]
-            return truncate_output("\n".join(lines))
+            return _found(stdout_b)
         if rc == 1:
             return "No matches found."
         if rc == 2:
@@ -970,10 +1013,7 @@ async def search_files(
                 fixed_cmd, cwd=root, timeout=30.0
             )
             if rc2 == 0:
-                lines = stdout2_b.decode("utf-8", errors="replace").splitlines()
-                if len(lines) > MAX_SEARCH_MATCHES:
-                    lines = lines[:MAX_SEARCH_MATCHES] + ["... (match limit reached)"]
-                return truncate_output("\n".join(lines))
+                return _found(stdout2_b)
             if rc2 == 1:
                 return "No matches found."
             err_msg = stderr2_b.decode("utf-8", errors="replace").strip() or stderr_b.decode("utf-8", errors="replace").strip()
@@ -1147,22 +1187,47 @@ async def git_diff(workspace_path: str | Path, path: str = "") -> str:
         rel_target = resolved.relative_to(ctx.ws_root).as_posix() or "."
 
     rc_head, _, _ = await _run_git(ctx.ws_root, ["rev-parse", "--verify", "HEAD"])
-    common_flags = ["--no-ext-diff", "--no-textconv", "--relative"]
-    if rc_head == 0:
-        diff_args = ["diff", *common_flags, "HEAD", "--", rel_target]
-    else:
-        diff_args = ["diff", *common_flags, "--", rel_target]
-
-    rc, out, err = await _run_git(ctx.ws_root, diff_args)
-    if rc != 0:
-        return f"git diff failed: {err.strip()}"
-    if not out.strip() and rc_head != 0:
-        cached_args = ["diff", *common_flags, "--cached", "--", rel_target]
-        _, cached_out, _ = await _run_git(ctx.ws_root, cached_args)
-        out = cached_out
+    out = ""
+    for against in ["HEAD"] if rc_head == 0 else ["", "--cached"]:
+        base = ["--relative", *([against] if against else []), "--", rel_target]
+        rc, names, err = await _run_git(ctx.ws_root, ["diff", "--name-only", "-z", "--no-renames", *base])
+        if rc != 0:
+            return f"git diff failed: {err.strip()}"
+        with_keys = [name for name in names.split("\0") if looks_secret(name)]
+        # Git would show the values, so these are left to us.
+        others = [f":(exclude,literal){name}" for name in with_keys]
+        rc, out, err = await _run_git(ctx.ws_root, ["diff", "--no-ext-diff", "--no-textconv", *base, *others])
+        if rc != 0:
+            return f"git diff failed: {err.strip()}"
+        for name in with_keys:
+            out += await _diff_by_name(ctx, name, None if against == "--cached" else against)
+        if out.strip():
+            break
     if not out.strip():
         return "(no diff)"
     return truncate_output(out)
+
+
+async def _diff_by_name(ctx: _GitContext, rel_path: str, revision: str | None) -> str:
+    """What is another one in a file with keys, without a value of it. An empty revision means what is staged, and
+    `None` that there was nothing before."""
+    code, old = 1, b""
+    if revision is not None:
+        code, old, _ = await _run_git_bytes(ctx.ws_root, ["cat-file", "blob", f"{revision}:./{rel_path}"])
+    try:
+        new, _ = await asyncio.to_thread(_read_bounded_workspace_file, ctx.ws_root, rel_path, reject_binary=False)
+        is_there = True
+    except FileTooLargeError as exc:
+        return f"{exc}\n"
+    except (OSError, WorkspaceSecurityError):
+        new, is_there = b"", False
+    before = seen(rel_path, old) if code == 0 else ""
+    after = seen(rel_path, new, old if code == 0 else None)
+    if before == after and old != new:
+        return f"In {rel_path} only something hidden is different.\n"
+    return _make_unified_diff(
+        before, after, f"a/{rel_path}" if code == 0 else "/dev/null", f"b/{rel_path}" if is_there else "/dev/null"
+    )
 
 
 def _normalize_porcelain_status(xy: str) -> str:
@@ -1227,7 +1292,7 @@ def _preview_untracked_file(ws_root: Path, rel_path: str) -> str:
         return f"New file {verified_rel} (>{MAX_UNTRACKED_DIFF_BYTES} bytes, too large to preview)"
     if b"\x00" in raw_bytes[:8192]:
         return f"Binary file {verified_rel} ({len(raw_bytes)} bytes)"
-    content = raw_bytes.decode("utf-8", errors="replace")
+    content = _as_seen(raw_bytes, verified_rel, rel_path)
     return _make_unified_diff("", content, "/dev/null", f"b/{verified_rel}")
 
 
@@ -1266,6 +1331,8 @@ async def get_workspace_git_changes(workspace_path: str | Path) -> dict[str, Any
             diff_text = await asyncio.to_thread(
                 _preview_untracked_file, ctx.ws_root, rel_path
             )
+        elif looks_secret(rel_path):
+            diff_text = await _diff_by_name(ctx, rel_path, "HEAD" if has_head else None)
         else:
             if has_head:
                 _, diff_out, _ = await _run_git(
@@ -1313,6 +1380,25 @@ def _verify_parent_inside_workspace(root: Path, target: Path) -> None:
                 )
 
 
+def _change_by_name(path: str, raw: bytes, change: Callable[[str], str]) -> tuple[str, str, bytes]:
+    """A model changes a file with keys without having seen a value. What it sees before and after, and the bytes."""
+    try:
+        text, shape = texts.read(raw)
+    except texts.NotText:
+        text, shape = "", None
+    if raw and (shape is None or not looks_like_env(path)):
+        raise ValueError("This file holds keys. Only the person can change it.")
+    before = names_only(path, text) if raw else ""
+    after = change(before).replace("\r\n", "\n")
+    try:
+        made = put_back(path, after, text)
+    except CannotPutBack as exc:
+        raise ValueError(
+            "(hidden: NAME) can only stand behind the name that it had. Leave that line as it is, or give a new value."
+        ) from exc
+    return before, after, texts.write(made, shape or texts.Shape(), text)
+
+
 def preview_edit_file(
     workspace_path: str | Path, path: str, old_text: str, new_text: str
 ) -> ToolPreview:
@@ -1323,12 +1409,18 @@ def preview_edit_file(
     raw_bytes, rel = _read_bounded_workspace_file(
         root, path, max_bytes=MAX_FILE_READ_BYTES * 4, reject_binary=True
     )
-    original = raw_bytes.decode("utf-8")
-    if old_text not in original:
-        raise ValueError(f"Target text not found in {path}")
 
-    updated = original.replace(old_text, new_text, 1)
-    proposed_bytes = updated.encode("utf-8")
+    def edit(text: str) -> str:
+        if old_text not in text:
+            raise ValueError(f"Target text not found in {path}")
+        return text.replace(old_text, new_text, 1)
+
+    if holds := _holding_keys(rel, path):
+        original, updated, proposed_bytes = _change_by_name(holds, raw_bytes, edit)
+    else:
+        original = raw_bytes.decode("utf-8")
+        updated = edit(original)
+        proposed_bytes = updated.encode("utf-8")
     diff = _make_unified_diff(original, updated, f"a/{rel}", f"b/{rel}")
     summary = f"Edit file: {rel}"
     plan = FileMutationPlan(
@@ -1361,12 +1453,17 @@ def preview_write_file(
         raw_bytes, rel = _read_bounded_workspace_file(
             root, path, max_bytes=MAX_FILE_READ_BYTES * 4, reject_binary=False
         )
-        original = raw_bytes.decode("utf-8", errors="replace")
+        if holds := _holding_keys(rel, path):
+            original, _, proposed_bytes = _change_by_name(holds, raw_bytes, lambda _: content)
+        else:
+            original = raw_bytes.decode("utf-8", errors="replace")
         diff = _make_unified_diff(original, content, f"a/{rel}", f"b/{rel}")
         summary = f"Overwrite file: {rel}"
         expected_existed = True
         expected_sha256: str | None = _sha256_hex(raw_bytes)
     else:
+        if looks_like_env(rel):
+            _change_by_name(rel, b"", lambda _: content)  # Nothing is hidden behind a name that is not there yet.
         diff = _make_unified_diff("", content, "/dev/null", f"b/{rel}")
         summary = f"Create file: {rel}"
         expected_existed = False
@@ -1385,85 +1482,47 @@ def preview_write_file(
     return ToolPreview(summary=summary, diff_preview=diff, mutation_plan=plan)
 
 
-def _check_preimage(root: Path, plan: FileMutationPlan) -> Path:
-    target = resolve_workspace_path(root, plan.rel_path)
-    _verify_parent_inside_workspace(root, target)
-    if target.is_symlink():
-        raise WorkspaceSecurityError(f"Refusing to mutate symlink: {plan.rel_path}")
-    if plan.expected_existed:
-        if not target.exists():
-            raise FilePreimageMismatchError(
-                f"File '{plan.rel_path}' was removed after preview; aborting write."
-            )
-        if not target.is_file():
-            raise FilePreimageMismatchError(
-                f"Target '{plan.rel_path}' is no longer a regular file; aborting write."
-            )
-        current_bytes, _ = _read_bounded_workspace_file(
-            root, plan.rel_path, max_bytes=MAX_FILE_READ_BYTES * 4, reject_binary=False
-        )
-        if _sha256_hex(current_bytes) != plan.expected_sha256:
-            raise FilePreimageMismatchError(
-                f"File '{plan.rel_path}' changed on disk since preview; aborting write."
-            )
-    else:
-        if target.exists():
-            raise FilePreimageMismatchError(
-                f"File '{plan.rel_path}' was created on disk since preview; aborting write."
-            )
-    return target
-
-
 def commit_file_mutation(
     plan: FileMutationPlan,
     *,
     is_cancelled: Callable[[], bool] | None = None,
 ) -> str:
-    """Verify preimage + cancellation and atomically replace target via same-dir temp file."""
-    root = Path(plan.workspace_root).expanduser().resolve()
-    lock = _get_workspace_commit_lock(str(root))
-    with lock:
+    """Puts it in place when the file is still what it was, and in one piece. When somebody writes at the same moment,
+    what they wrote stays."""
+
+    def go_on() -> None:
         if is_cancelled is not None and is_cancelled():
             raise RuntimeError("File mutation cancelled before commit.")
 
-        target = _check_preimage(root, plan)
-        target.parent.mkdir(parents=True, exist_ok=True)
-
-        existing_mode: int | None = None
-        if plan.expected_existed and target.exists():
+    changed = FilePreimageMismatchError(f"File '{plan.rel_path}' changed on disk since preview; aborting write.")
+    root = str(Path(plan.workspace_root).expanduser().resolve())
+    with _get_workspace_commit_lock(root):
+        go_on()
+        if plan.expected_existed:
             try:
-                existing_mode = stat.S_IMODE(os.stat(target).st_mode)
-            except OSError:
-                existing_mode = None
-
-        fd, tmp_name = tempfile.mkstemp(
-            prefix=f".{target.name}.",
-            suffix=".hg_tmp",
-            dir=str(target.parent),
-        )
-        tmp_path = Path(tmp_name)
-        try:
-            with os.fdopen(fd, "wb") as f:
-                f.write(plan.proposed_bytes)
-                f.flush()
-                os.fsync(f.fileno())
-            if existing_mode is not None:
-                try:
-                    os.chmod(tmp_path, existing_mode)
-                except OSError:
-                    pass
-
-            # Final verification immediately prior to atomic rename.
-            if is_cancelled is not None and is_cancelled():
-                raise RuntimeError("File mutation cancelled before atomic replace.")
-            _check_preimage(root, plan)
-            os.replace(tmp_path, target)
-        except Exception:
+                spot = find(root, plan.rel_path)
+                there = disk.read(spot, MAX_FILE_READ_BYTES * 4)
+            except Refused as exc:
+                raise FilePreimageMismatchError(
+                    f"File '{plan.rel_path}' was removed after preview; aborting write."
+                    if exc.status == 404
+                    else exc.detail
+                ) from exc
+            if there.data is None or _sha256_hex(there.data) != plan.expected_sha256:
+                raise changed
+            if not there.can_write:
+                raise PermissionError(f"File '{plan.rel_path}' is read-only.")
+            go_on()
             try:
-                tmp_path.unlink(missing_ok=True)
-            except OSError:
-                pass
-            raise
+                disk.replace(spot, plan.proposed_bytes, there)
+            except disk.Changed as exc:
+                raise changed from exc
+        else:
+            if os.path.lexists(os.path.join(root, plan.rel_path)):
+                raise FilePreimageMismatchError(
+                    f"File '{plan.rel_path}' was created on disk since preview; aborting write."
+                )
+            disk.make(disk.room_for(root, plan.rel_path), plan.proposed_bytes, is_private=looks_secret(plan.rel_path))
 
     if plan.operation == "edit_file":
         return f"Successfully edited {plan.rel_path}\n{plan.diff_preview}"
@@ -1799,7 +1858,7 @@ async def run_command_detailed(
             bucket.append(text)
             await _emit_delta(on_output_delta, text)
         else:
-            kept = encoded[: max(0, remaining)].decode("utf-8", errors="ignore")
+            kept = _whole_words(encoded[: max(0, remaining)].decode("utf-8", errors="ignore"))
             cap_state["bytes"] = MAX_COMMAND_OUTPUT_BYTES
             cap_state["truncated"] = True
             if kept:

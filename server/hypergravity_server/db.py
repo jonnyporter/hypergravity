@@ -189,6 +189,8 @@ class Database:
     def __init__(self, db_path: Path | str | None = None) -> None:
         self.db_path = Path(db_path) if db_path is not None else get_db_path()
         self._write_lock = asyncio.Lock()
+        # Takes the values of `.env` out of what is kept for a session, when there is somebody who knows them.
+        self.without_values: Callable[..., Any] = lambda session_id, thing, key="": thing
 
     def _connect(self, *, isolation_level: str | None = "") -> aiosqlite.Connection:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -356,6 +358,7 @@ class Database:
     ) -> LastRun | None:
         """Notes how a run ended. Returns `None` when no run was under way, so the reason that
         came first stays."""
+        detail = self.without_values(session_id, detail)
 
         async def _op() -> LastRun | None:
             async with self._connect() as conn:
@@ -521,6 +524,8 @@ class Database:
                     fields[k] = int(v)
                 else:
                     fields[k] = v
+        told = {name: fields[name] for name in ("title", "current_focus", "plan_steps_json") if name in fields}
+        fields.update(self.without_values(session_id, told))
 
         async def _op() -> SessionSummary | None:
             async with self._connect() as conn:
@@ -552,6 +557,8 @@ class Database:
     async def update_focus(
         self, session_id: str, focus: str | None
     ) -> SessionSummary | None:
+        focus = self.without_values(session_id, focus)
+
         async def _op() -> SessionSummary | None:
             async with self._connect() as conn:
                 conn.row_factory = aiosqlite.Row
@@ -579,7 +586,7 @@ class Database:
         await self._save_pair(
             "INSERT INTO session_work (session_id, record_json) VALUES (?, ?) "
             "ON CONFLICT (session_id) DO UPDATE SET record_json = excluded.record_json",
-            (session_id, record_json),
+            (session_id, self.without_values(session_id, record_json, "record_json")),
         )
 
     async def load_projects(self) -> dict[str, str]:
@@ -631,7 +638,16 @@ class Database:
 
         return await self._run_write(_op)
 
+    def _said(self, msg: ChatMessage) -> tuple[str, str | None, str]:
+        """The words and the steps, as they are kept. What a person writes stays as it is."""
+        said = [msg.content, msg.reasoning_content, [tc.model_dump() for tc in msg.tool_calls]]
+        if msg.role != "user":
+            said = self.without_values(msg.session_id, said)
+        return said[0], said[1], json.dumps(said[2])
+
     async def add_message(self, msg: ChatMessage) -> ChatMessage:
+        content, reasoning, tool_calls = self._said(msg)
+
         async def _op() -> ChatMessage:
             async with self._connect(isolation_level=None) as conn:
                 await self._configure_conn(conn)
@@ -656,11 +672,11 @@ class Database:
                             msg.id,
                             msg.session_id,
                             msg.role,
-                            msg.content,
-                            msg.reasoning_content,
+                            content,
+                            reasoning,
                             msg.thinking_seconds,
                             json.dumps(msg.image_data_urls),
-                            json.dumps([tc.model_dump() for tc in msg.tool_calls]),
+                            tool_calls,
                             msg.agent_mode,
                             msg.created_at,
                             next_seq,
@@ -682,6 +698,8 @@ class Database:
         return await self._run_write(_op)
 
     async def update_message(self, msg: ChatMessage) -> None:
+        content, reasoning, tool_calls = self._said(msg)
+
         async def _op() -> None:
             async with self._connect() as conn:
                 await self._configure_conn(conn)
@@ -691,13 +709,7 @@ class Database:
                     SET content = ?, reasoning_content = ?, thinking_seconds = ?, tool_calls_json = ?
                     WHERE id = ?
                     """,
-                    (
-                        msg.content,
-                        msg.reasoning_content,
-                        msg.thinking_seconds,
-                        json.dumps([tc.model_dump() for tc in msg.tool_calls]),
-                        msg.id,
-                    ),
+                    (content, reasoning, msg.thinking_seconds, tool_calls, msg.id),
                 )
                 await conn.execute(
                     "UPDATE sessions SET updated_at = ? WHERE id = ?",
@@ -764,6 +776,8 @@ class Database:
     # ------------------------------------------------------------------
 
     async def create_approval(self, req: ApprovalRequest) -> ApprovalRequest:
+        kept = self.without_values(req.session_id, req.model_dump())
+
         async def _op() -> ApprovalRequest:
             async with self._connect() as conn:
                 await self._configure_conn(conn)
@@ -779,10 +793,10 @@ class Database:
                         req.session_id,
                         req.tool_call_id,
                         req.tool_name,
-                        req.summary,
-                        req.arguments_json,
-                        req.diff_preview,
-                        req.command,
+                        kept["summary"],
+                        kept["arguments_json"],
+                        kept["diff_preview"],
+                        kept["command"],
                         req.sandboxed,
                         req.created_at,
                     ),
@@ -936,6 +950,8 @@ class Database:
     # ------------------------------------------------------------------
 
     async def create_question(self, req: UserQuestion) -> UserQuestion:
+        kept = self.without_values(req.session_id, req.model_dump())
+
         async def _op() -> UserQuestion:
             async with self._connect() as conn:
                 await self._configure_conn(conn)
@@ -950,8 +966,8 @@ class Database:
                         req.id,
                         req.session_id,
                         req.tool_call_id,
-                        req.question,
-                        json.dumps(req.options),
+                        kept["question"],
+                        json.dumps(kept["options"]),
                         int(req.allow_custom),
                         req.created_at,
                     ),

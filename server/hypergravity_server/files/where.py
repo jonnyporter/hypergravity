@@ -12,8 +12,9 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ..git_run import ask, run
-from ..git_work import EXAMPLE_WORDS, TOOL_FOLDERS, copies_folder, looks_like_env
+from ..git_work import TOOL_FOLDERS, copies_folder
 from . import disk
+from .hiding import EXAMPLE_WORDS, looks_like_env
 from .spots import Refused, Spot, find
 
 # More than a file with names and values ever has.

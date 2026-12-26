@@ -101,6 +101,14 @@ A file with keys that is neither ignored nor in Git is ignored from then on, in 
 
 `GET /api/env/kept` has `[{"id", "at", "session", "who", "names", "is_gone"}]`: what changed there during a run. `POST /api/env/kept/{id}/back` `{"names": null for all}` puts it back.
 
+## What everybody but the person sees
+
+The helper takes values out of all that it keeps or sends: words and thoughts of an agent, what its commands print, its steps, diffs, questions, titles. `(hidden: STRIPE_KEY)` stands there instead. Live text can come a few letters later for that. What a person writes in a message stays as it is.
+
+`GET /api/sessions/{id}/file` and `/changes` show a file with keys by its names: `STRIPE_KEY=(hidden: STRIPE_KEY)`, in a diff also `(hidden: STRIPE_KEY, another one)`, and `(hidden: everything in here)` for a certificate or a private key.
+
+A commit, landing and a pull request are refused when they would take a new file with keys along, or a new secret in one that Git has already.
+
 ## A key that an agent asks for
 
 The session hears `{"type": "secret_required", "secret": {"id", "name", "why" (in the words of the agent), "who", "path", "seen_in": {"path", "line"} or null}}`. In its `work` it stands as `needs_you` with the reason `secret`. `POST /api/secrets/{id}` with `{"value"}`, or `{"refused": true}`. The agent hears "It is in .env now" or "The person said no", never the value.

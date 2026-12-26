@@ -209,6 +209,8 @@ class WorkLander:
                 facts = await self._look(id)
             if facts.behind or facts.open_files or facts.target != branch:
                 continue
+            if facts.target_tip and facts.tip:
+                await git_work.refuse_keys_in(root, facts.target_tip, facts.tip)
             checked = await self._checked(entry, facts)
             if checked is None:
                 return

@@ -9,7 +9,8 @@ second file elsewhere, and "quick" is over before it says that it has begun. Eve
 What a test puts next to the program changes how it is: `signed-out-codex` means that nobody is signed
 in to that one, `version-codex` has another version, and `gone` names what its maker has taken away.
 Started as `open` it is the browser of the Mac. The page of the maker waits until there is a file
-`person`, which says that somebody "signs in" or "says no", or that the program "breaks" then.
+`person`, which says that somebody "signs in" or "says no", or that the program "breaks" then. What is in a file
+`says` it thinks, says and prints instead of its own words.
 """
 
 from __future__ import annotations
@@ -181,7 +182,7 @@ def claude() -> None:
                  "result": "You have reached your limit."})  # fmt: skip
             continue
         if word in ("write", "trap"):
-            say(f"m{count}a", "Let me see.", "I write it.")
+            say(f"m{count}a", told("says", "Let me see."), "I write it.")
             file = FILE if word == "write" else ".git/hooks/post-commit"
             given = {"file_path": str(Path(os.getcwd(), file)), "content": "new\n"}
             assistant(f"m{count}a", {"type": "tool_use", "id": "t1", "name": "Write", "input": given})
@@ -203,7 +204,7 @@ def claude() -> None:
             ask_permission(url, "AskUserQuestion", given, "t2")
         windows = {"five_hour": {"utilization": 0.25, "resetsAt": 1}}
         out({"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": windows}})
-        say(f"m{count}b", "", f"Done with {word}.")
+        say(f"m{count}b", "", told("says", f"Done with {word}."))
         out({"type": "result", "is_error": False, "session_id": session, "result": "Done."})
 
 
@@ -267,7 +268,7 @@ def codex() -> None:
         plan = [{"step": "Look", "status": "completed"}, {"step": "Write", "status": "inProgress"}]
         line.tell("turn/plan/updated", threadId=thread, plan=plan)
         item("started", type="reasoning", id="r1", summary=[], content=[])
-        line.tell("item/reasoning/summaryTextDelta", threadId=thread, itemId="r1", delta="Let me see.")
+        line.tell("item/reasoning/summaryTextDelta", threadId=thread, itemId="r1", delta=told("says", "Let me see."))
         # Another thread, of a helper. Nothing of it belongs in the conversation.
         line.tell("item/agentMessage/delta", threadId="other", itemId="x", delta="NOT MINE")
         if word == "long":
@@ -282,8 +283,8 @@ def codex() -> None:
                 "commandActions": [{"type": "unknown", "command": "echo hi"}],
             }  # fmt: skip
             item("started", **command, status="inProgress")
-            line.tell("item/commandExecution/outputDelta", threadId=thread, itemId="c1", delta="hi\n")
-            item("completed", **command, status="completed", exitCode=0, aggregatedOutput="hi\n")
+            line.tell("item/commandExecution/outputDelta", threadId=thread, itemId="c1", delta=told("says", "hi") + "\n")
+            item("completed", **command, status="completed", exitCode=0, aggregatedOutput=told("says", "hi") + "\n")
             path = str(Path(os.getcwd(), FILE if word == "write" else ".codex/config.toml"))
             change = {"path": path, "kind": {"type": "add"}, "diff": "new\n"}
             item("started", type="fileChange", id="f1", changes=[change], status="inProgress")
@@ -300,9 +301,10 @@ def codex() -> None:
             line.ask(
                 "item/tool/requestUserInput", threadId=thread, itemId="i1", questions=[question]
             )
-        line.tell("item/agentMessage/delta", threadId=thread, itemId="a1", delta="Done with ")
-        line.tell("item/agentMessage/delta", threadId=thread, itemId="a1", delta=f"{word}.")
-        item("completed", type="agentMessage", id="a1", text=f"Done with {word}.")
+        words = told("says", f"Done with {word}.")
+        line.tell("item/agentMessage/delta", threadId=thread, itemId="a1", delta=words[:10])
+        line.tell("item/agentMessage/delta", threadId=thread, itemId="a1", delta=words[10:])
+        item("completed", type="agentMessage", id="a1", text=words)
         end("completed")
 
     def handle(line: Line, method: str, params: dict[str, Any]) -> Any:
@@ -395,7 +397,7 @@ def agy() -> None:
             return {}
         line.stopped.clear()
         word = params["prompt"][0]["text"].rsplit("\n", 1)[-1]
-        update("agent_thought_chunk", content={"type": "text", "text": "Let me see."})
+        update("agent_thought_chunk", content={"type": "text", "text": told("says", "Let me see.")})
         if word == "long":
             update("agent_message_chunk", content={"type": "text", "text": "Working on it"})
             line.stopped.wait(60)
@@ -421,7 +423,8 @@ def agy() -> None:
             if allowed:
                 write_file()
             update("tool_call_update", toolCallId="w1", status="completed" if allowed else "failed")
-        for part in ("Done with ", f"{word}."):
+        words = told("says", f"Done with {word}.")
+        for part in (words[:10], words[10:]):
             update("agent_message_chunk", content={"type": "text", "text": part})
         return {"stopReason": "end_turn"}
 

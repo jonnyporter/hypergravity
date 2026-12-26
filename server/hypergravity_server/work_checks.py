@@ -252,6 +252,8 @@ class WorkChecker:
     async def _round(self, session: SessionSummary, checking: Checking) -> None:
         live = self._keeper.live(session.id)
         try:
+            if not self._agent.nets.knows(session.id):  # What a check prints can have a value of `.env` in it.
+                await self._agent.nets.begin(session.id, session.workspace_path)
             await asyncio.gather(*(self._one(session, checking, check) for check in checking.checks))
             self._keeper.is_news(session.id)
             await self._keeper.look(session.id)

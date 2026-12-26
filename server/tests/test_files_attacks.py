@@ -333,7 +333,7 @@ def test_two_writers_never_lose_what_was_typed(tmp_path: Path) -> None:
             text = "\n".join(lines)
             for _ in range(50):
                 try:
-                    saved = saving.bring_in(spot, text, base, version)
+                    saved = saving.bring_in(spot, text, base, version, is_secret=False)
                     break
                 except disk.Changed:
                     continue
@@ -435,7 +435,7 @@ def test_thousands_of_edits_at_the_worst_moment(tmp_path: Path, monkeypatch: pyt
         for _ in range(20):
             left = chance.randrange(3)
             try:
-                saved = saving.bring_in(spot, "\n".join(lines), base, version)
+                saved = saving.bring_in(spot, "\n".join(lines), base, version, is_secret=False)
                 break
             except disk.Changed:
                 continue
