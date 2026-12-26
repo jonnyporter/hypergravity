@@ -1057,3 +1057,55 @@ KEYS_CHECK_OK = "All shortcuts are valid."  # words: draft
 KEYS_LOCAL_OFFLINE = "Hypergravity isn’t running. Reading local keybindings.json."  # words: draft
 KEYS_LOCAL_OLD = "Hypergravity is older than this version of hyg. Reading local keybindings.json."  # words: draft
 KEYS_LOCAL_UNREACHABLE = "Couldn’t reach Hypergravity. Reading local keybindings.json."  # words: draft
+
+
+# ----------------------------------------------------------- preview and proof
+
+# Section in `hyg help` for `hyg preview` and `hyg proof`. 72 chars max per line.
+# words: draft
+HELP_PREVIEW = """\
+Preview
+  hyg preview [SESSION]  app URL, allowed origins, booted simulators
+  hyg proof [SESSION]    proof freshness vs current files, --json"""
+
+# Shown when `hyg preview` or `hyg proof` runs against an older helper.
+PREVIEW_UPDATE_MAC = "Update Hypergravity on your Mac to use Preview and Proof."  # words: draft
+
+# Shown by `hyg preview` when no project server port is running.
+PREVIEW_EMPTY = "No running app found for this project."  # words: draft
+
+# Section headings and labels for `hyg preview`.
+PREVIEW_URL = "URL"  # words: draft
+PREVIEW_ORIGINS = "Allowed origins"  # words: draft
+PREVIEW_SIMULATORS = "Booted simulators"  # words: draft
+PREVIEW_NONE = "None"  # words: draft
+PREVIEW_SIM_FREE = "free"  # words: draft
+PREVIEW_SIM_IN_USE = "in use"  # words: draft
+PREVIEW_SIM_SELECTED = "selected"  # words: draft
+
+
+# Port list shown beside the preview URL when multiple ports run or URL is external.
+def preview_ports(ports: list[int]) -> str:
+    label = "port" if len(ports) == 1 else "ports"
+    return f"{label} {', '.join(str(port) for port in ports)}"  # words: draft
+
+
+# Status lines and labels for `hyg proof`.
+PROOF_CURRENT = "Proof is current."  # words: draft
+PROOF_STALE = "Out of date after edits."  # words: draft
+PROOF_UNKNOWN = "Could not confirm proof freshness."  # words: draft
+PROOF_MISSING = "No proof captured yet."  # words: draft
+PROOF_SIGN_IN_WARN = "Captured while signed in. Keep private."  # words: draft
+PROOF_TREE = "Tree"  # words: draft
+PROOF_BEFORE_TREE = "Before"  # words: draft
+PROOF_CURRENT_TREE = "Current"  # words: draft
+PROOF_CAPTURES = {  # words: draft
+    "before": "before",
+    "after": "after",
+    "recording": "recording",
+}
+
+
+# Warning on stderr when `hyg proof` falls back after /changes fails.
+def proof_changes_warning(reason: str) -> str:
+    return f"Could not check current files: {reason}"  # words: draft

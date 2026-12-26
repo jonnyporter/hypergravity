@@ -15,7 +15,7 @@ from typing import cast
 from .. import __version__
 from .. import words as texts
 from . import commands as c
-from . import decisions, docs, files, mcp, link, imports, keys, tools, widget, work
+from . import decisions, docs, files, mcp, link, imports, keys, preview, proof, tools, widget, work
 from . import words as hyg_words
 from .mac import HygProblem, Mac
 from .screen import Keyboard, Screen
@@ -72,6 +72,8 @@ Changes
 
 {widgets}
 
+{preview}
+
 This Mac
   hyg status           model, memory, relay, and running sessions
   hyg agents           list available agents, sign-in NAME to sign in
@@ -97,7 +99,7 @@ like a command, run: hyg run "stop the timer when the page closes".
     ).replace(
         "  Commands exit 1", f"{hyg_words.HELP_EXT}\n  Commands exit 1", 1
     ),
-).replace("{load_context}", _LOAD_CONTEXT_HELP).replace("{files}", hyg_words.HELP_WITH_FILES).replace("{tools}", tools.HELP_WITH_TOOLS).replace("{widgets}", hyg_words.HELP_WITH_WIDGETS).replace("{list_extra}", hyg_words.HELP_LIST_EXTRA).replace("{decisions_help}", hyg_words.HELP_DECISIONS).replace("{link_help}", hyg_words.HELP_LINK).replace("{moving_in}", hyg_words.HELP_WITH_MOVING_IN)
+).replace("{load_context}", _LOAD_CONTEXT_HELP).replace("{files}", hyg_words.HELP_WITH_FILES).replace("{tools}", tools.HELP_WITH_TOOLS).replace("{widgets}", hyg_words.HELP_WITH_WIDGETS).replace("{preview}", hyg_words.HELP_PREVIEW).replace("{list_extra}", hyg_words.HELP_LIST_EXTRA).replace("{decisions_help}", hyg_words.HELP_DECISIONS).replace("{link_help}", hyg_words.HELP_LINK).replace("{moving_in}", hyg_words.HELP_WITH_MOVING_IN)
 
 
 # These take a message.
@@ -296,6 +298,8 @@ def _parsers() -> dict[str, tuple[argparse.ArgumentParser, Action]]:
     link.add_parser(add("link", link.link))
     imports.add_parser(made, _Parser)
     keys.add_parser(made, _Parser)
+    preview.add_parser(add)
+    proof.add_parser(add)
     return made
 
 
