@@ -54,6 +54,7 @@
 		714D78857C09F21F3415278B /* PairScreens.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4BD472110515D121FE87800 /* PairScreens.swift */; };
 		72AB2744FBE86F6B0E445CFA /* Newsreader-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = B0D6705D840A0280A92E9ACA /* Newsreader-Regular.ttf */; };
 		73F651C39F989AEB1ADFEDC4 /* TipScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF345ED49B29FD970B235105 /* TipScreen.swift */; };
+		7A31465C997209B9926250A6 /* Turning.swift in Sources */ = {isa = PBXBuildFile; fileRef = AABB3BC168A4C085F0E1A0BB /* Turning.swift */; };
 		7BC1A60B370A089F451A7AEF /* GitWork.swift in Sources */ = {isa = PBXBuildFile; fileRef = B22BAF1C030BA82E10FC0243 /* GitWork.swift */; };
 		86B730ACEDD0C0A170B07D03 /* Buttons.swift in Sources */ = {isa = PBXBuildFile; fileRef = D46C91ED043440A3C270B43E /* Buttons.swift */; };
 		8B7BA9DDD1775E10C8F5D347 /* APIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 941FAA55F891A07471346444 /* APIClient.swift */; };
@@ -67,6 +68,7 @@
 		B0B9F9073236CE1C7E3D1FFA /* Work.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEFF76AD8522D2DFEEF3EC51 /* Work.swift */; };
 		B5FAF90B1024BCFF237EC0F4 /* Words.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97149474C891EB30B750F0D3 /* Words.swift */; };
 		B899FD5D2665C89DF40D12AB /* LICENSES.txt in Resources */ = {isa = PBXBuildFile; fileRef = D3620C6D59C6BACFB2376157 /* LICENSES.txt */; };
+		BA55F78FD0C61BDC024F830E /* BlackHolePace.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5964A025E1BDFF056A78FDC /* BlackHolePace.swift */; };
 		BEA8C9B2F6D32825AD7D0A4B /* Asked.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1D12CCFF905800E4B968F3B /* Asked.swift */; };
 		C2D768C5DF76C1A8A6914FB4 /* Rows.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEEC52670E2A79BD1D72E031 /* Rows.swift */; };
 		C3A3E0C8864150E11E552A7C /* Question.swift in Sources */ = {isa = PBXBuildFile; fileRef = 188A121516CE78AB501CBD54 /* Question.swift */; };
@@ -149,9 +151,11 @@
 		9C374ED6AD64EE3EE121DC26 /* NewSessionDraft.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewSessionDraft.swift; sourceTree = "<group>"; };
 		A4BD472110515D121FE87800 /* PairScreens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairScreens.swift; sourceTree = "<group>"; };
 		A52E5FC4C3358CF9A50EEA9B /* GeistMono-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "GeistMono-Regular.ttf"; sourceTree = "<group>"; };
+		A5964A025E1BDFF056A78FDC /* BlackHolePace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlackHolePace.swift; sourceTree = "<group>"; };
 		A5F9252B369D9F39097249A2 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		A66ED524852B4C0643C24734 /* CommitScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommitScreen.swift; sourceTree = "<group>"; };
 		A7ABF8BE1B2FB125EAD8AEF3 /* SessionGroups.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionGroups.swift; sourceTree = "<group>"; };
+		AABB3BC168A4C085F0E1A0BB /* Turning.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Turning.swift; sourceTree = "<group>"; };
 		AEEC52670E2A79BD1D72E031 /* Rows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Rows.swift; sourceTree = "<group>"; };
 		AEFF76AD8522D2DFEEF3EC51 /* Work.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Work.swift; sourceTree = "<group>"; };
 		B0D6705D840A0280A92E9ACA /* Newsreader-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Newsreader-Regular.ttf"; sourceTree = "<group>"; };
@@ -263,6 +267,7 @@
 		708A50D7D483C724563A9274 /* Design */ = {
 			isa = PBXGroup;
 			children = (
+				A5964A025E1BDFF056A78FDC /* BlackHolePace.swift */,
 				851308FBF972D0A6F573192C /* BlackHoleView.swift */,
 				D46C91ED043440A3C270B43E /* Buttons.swift */,
 				C17BE50D61E1DCBB87261F96 /* ColorChoices.swift */,
@@ -275,6 +280,7 @@
 				AEEC52670E2A79BD1D72E031 /* Rows.swift */,
 				1BC1CF5DD00134D6AFFF7022 /* Sizes.swift */,
 				ECE9FEF981D38460F03E1DFE /* SlideArea.swift */,
+				AABB3BC168A4C085F0E1A0BB /* Turning.swift */,
 				F78A76712AD50C1B096081CF /* Typography.swift */,
 				97149474C891EB30B750F0D3 /* Words.swift */,
 			);
@@ -454,6 +460,7 @@
 				CBFE89D857C266D37F362758 /* Approval.swift in Sources */,
 				F7FA2200CACD8DAB0199A8B8 /* ApprovalBox.swift in Sources */,
 				BEA8C9B2F6D32825AD7D0A4B /* Asked.swift in Sources */,
+				BA55F78FD0C61BDC024F830E /* BlackHolePace.swift in Sources */,
 				032726BE4DA53826FC8F4F6D /* BlackHoleShader.metal in Sources */,
 				D9353A1714DB23D74DB8D6D6 /* BlackHoleView.swift in Sources */,
 				F113E28D0C7E69EC76797309 /* BottomSheet.swift in Sources */,
@@ -513,6 +520,7 @@
 				94447F25C2DD69F3AF89747E /* Timeline.swift in Sources */,
 				1C238E23C99D923B05261A09 /* TipJarManager.swift in Sources */,
 				73F651C39F989AEB1ADFEDC4 /* TipScreen.swift in Sources */,
+				7A31465C997209B9926250A6 /* Turning.swift in Sources */,
 				23E5FA1FEC453B19A5C9607D /* Typography.swift in Sources */,
 				B5FAF90B1024BCFF237EC0F4 /* Words.swift in Sources */,
 				B0B9F9073236CE1C7E3D1FFA /* Work.swift in Sources */,
