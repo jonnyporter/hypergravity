@@ -69,6 +69,14 @@ enum NotificationDecrypter {
     static let atStakeKey = "at_stake"
     static let fitsBannerKey = "fits_banner"
 
+    private static let snapshotLock = NSLock()
+    private static let snapshotLockURL: URL = {
+        let base = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: GlanceSnapshotStore.defaultAppGroup
+        ) ?? FileManager.default.temporaryDirectory
+        return base.appendingPathComponent("glance.snapshot.lock")
+    }()
+
     static let fallback = DecryptedNotification(
         didDecrypt: false,
         title: NotificationCopy.appName,
@@ -217,6 +225,129 @@ enum NotificationDecrypter {
             }
             completion?()
         }
+    }
+
+    /// Returns true when an incoming alert push must leave the cached `top` session untouched.
+    ///
+    /// Guards `summary_*` reasons and lower-priority alerts whenever `payload.top` is absent.
+    static func shouldPreserveTop(
+        for payload: PushPayload,
+        current: GlanceSnapshot,
+        nextCounts: GlanceCounts
+    ) -> Bool {
+        guard payload.kind == .alert, payload.top == nil else {
+            return false
+        }
+        let why = payload.why.flatMap(trimmed) ?? ""
+        if why.hasPrefix("summary_") {
+            return true
+        }
+        if let currentTop = current.top, isTopCountExhausted(currentTop, in: nextCounts) {
+            return false
+        }
+        let state = payload.state.flatMap(trimmed) ?? ""
+        if state == "ready" || state == "done" {
+            return true
+        }
+        if state == "working" && nextCounts.needsYou > 0 {
+            return true
+        }
+        if state.isEmpty {
+            let isReadyReason = !why.isEmpty
+                && NotificationPolicy.shouldAlert(why: why, choice: .alsoReady)
+                && !NotificationPolicy.shouldAlert(why: why, choice: .needsYou)
+            if isReadyReason {
+                return true
+            }
+            if nextCounts.needsYou > 0 {
+                let isNeedsYouReason = !why.isEmpty
+                    && NotificationPolicy.shouldAlert(why: why, choice: .needsYou)
+                let hasLiveNeedsYouTop = payload.live.map {
+                    $0.phase == .needsYou
+                        && $0.sessionID.flatMap(trimmed) != nil
+                        && ($0.title.flatMap(trimmed) != nil || $0.body.flatMap(trimmed) != nil)
+                } ?? false
+                if !isNeedsYouReason && !hasLiveNeedsYouTop {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    /// Merges one decrypted push payload into the cached snapshot while protecting `top` on
+    /// `summary_*` and lower-priority alerts and preserving omitted `limits`, `widgets`, and `supportsPinLater`.
+    static func mergeGlanceSnapshot(
+        current: GlanceSnapshot?,
+        payload: PushPayload,
+        now: Date = Date()
+    ) -> GlanceSnapshot {
+        let base = current ?? .empty
+        var next = base.applying(push: payload, now: now)
+        let isActive = next.counts.needsYou > 0 || next.counts.working > 0
+        guard !next.counts.isEmpty else {
+            next.top = nil
+            next.startedAt = nil
+            return next
+        }
+        if shouldPreserveTop(for: payload, current: base, nextCounts: next.counts) {
+            next.top = base.top
+            next.startedAt = isActive ? (payload.live?.startedAt ?? base.startedAt ?? next.startedAt) : nil
+        }
+        // Clear a carried-over top session when its state count dropped to zero (for example, after a ready alert).
+        if payload.kind == .alert,
+           payload.top == nil,
+           let currentTop = base.top,
+           next.top == currentTop,
+           isTopCountExhausted(currentTop, in: next.counts) {
+            next.top = nil
+        }
+        if !isActive {
+            next.startedAt = nil
+        }
+        return next
+    }
+
+    /// Writes the merged `GlanceSnapshot` for a decrypted notification, skipping failed decrypts.
+    @discardableResult
+    static func updateGlanceSnapshot(
+        for result: DecryptedNotification,
+        store: GlanceSnapshotStore = GlanceSnapshotStore(),
+        now: Date = Date()
+    ) -> GlanceSnapshot? {
+        guard result.didDecrypt, let payload = result.payload else {
+            return nil
+        }
+        return withSnapshotLock {
+            let next = mergeGlanceSnapshot(current: store.load(), payload: payload, now: now)
+            store.save(next)
+            return next
+        }
+    }
+
+    private static func isTopCountExhausted(_ top: GlanceTopSession, in counts: GlanceCounts) -> Bool {
+        switch trimmed(top.state) {
+        case "needs_you": return counts.needsYou == 0
+        case "working": return counts.working == 0
+        case "ready": return counts.ready == 0
+        default: return false
+        }
+    }
+
+    /// Coordinates snapshot read-modify-write sequences across threads and extension processes.
+    private static func withSnapshotLock<T>(_ body: () -> T) -> T {
+        snapshotLock.lock()
+        defer { snapshotLock.unlock() }
+        var coordError: NSError?
+        var result: T?
+        let coordinator = NSFileCoordinator(filePresenter: nil)
+        coordinator.coordinate(writingItemAt: snapshotLockURL, options: [], error: &coordError) { _ in
+            result = body()
+        }
+        if let result {
+            return result
+        }
+        return body()
     }
 
     private static func set(_ key: String, to value: Any?, in userInfo: inout [AnyHashable: Any]) {

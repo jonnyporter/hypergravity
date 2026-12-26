@@ -5,5 +5,8 @@ import WidgetKit
 struct HypergravityWidgetsBundle: WidgetBundle {
     var body: some Widget {
         HypergravityLiveActivity()
+        StatusWidget()
+        LimitsWidget()
+        CustomAgentWidget()
     }
 }

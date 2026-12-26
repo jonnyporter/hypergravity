@@ -93,6 +93,9 @@ targets:
       - path: ../shared/Notifications/NotificationPolicy.swift
       - path: ../shared/Notifications/NotificationDecrypter.swift
       - path: ../shared/Design/NotificationCopy.swift
+      - path: ../shared/Glance/GlanceSnapshot.swift
+      - path: ../shared/Glance/AgentWidget.swift
+      - path: ../shared/Design/GlanceCopy.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: net.oovra.hypergravity.notify
@@ -129,6 +132,15 @@ targets:
           - "**/*.entitlements"
           - "Info.plist"
       - path: ../shared/Notifications/LiveState.swift
+      - path: ../shared/Notifications/PushModels.swift
+      - path: ../shared/Networking/Noise.swift
+      - path: ../shared/Networking/PhoneKeys.swift
+      - path: ../shared/Networking/PushKeyStore.swift
+      - path: ../shared/Networking/WidgetConnectionStore.swift
+      - path: ../shared/Networking/WidgetClient.swift
+      - path: ../shared/Glance/GlanceSnapshot.swift
+      - path: ../shared/Glance/AgentWidget.swift
+      - path: ../shared/Design/GlanceCopy.swift
       - path: ../shared/Design/NotificationCopy.swift
       - path: ../shared/Design/Colors.swift
       - path: ../shared/Design/Typography.swift
@@ -147,12 +159,15 @@ targets:
       properties:
         com.apple.security.application-groups:
           - group.net.oovra.hypergravity
+        keychain-access-groups:
+          - "$(AppIdentifierPrefix)net.oovra.hypergravity.shared"
     info:
       path: HypergravityWidgets/Info.plist
       properties:
         CFBundleDisplayName: "Hypergravity"
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSLocalNetworkUsageDescription: "Hypergravity talks to your Mac over your Wi-Fi."
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
 schemes:

@@ -1,5 +1,6 @@
 import Foundation
 import UserNotifications
+import WidgetKit
 
 /// Decrypts incoming push payloads, tags `userInfo["event_id"]`, and sweeps resolved alerts.
 final class NotificationService: UNNotificationServiceExtension {
@@ -35,6 +36,10 @@ final class NotificationService: UNNotificationServiceExtension {
         }
         self.bestAttemptContent = updated
         lock.unlock()
+
+        if NotificationDecrypter.updateGlanceSnapshot(for: output) != nil {
+            WidgetCenter.shared.reloadAllTimelines()
+        }
 
         guard !output.dismissIDs.isEmpty else {
             deliver(updated)
