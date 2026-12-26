@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import io
 import json
+from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 
+from hypergravity_server import words as texts
+from hypergravity_server.hyg import words
 from hypergravity_server.hyg.__main__ import read
+from hypergravity_server.hyg.commands import Desk
 from hypergravity_server.hyg.confirm import CODE, NotConfirmed, Review
 from hypergravity_server.hyg.follow import Follower
 from hypergravity_server.hyg.mac import HygProblem, Mac
@@ -73,6 +77,44 @@ async def test_preview(yes: bool, keys: str | None, expected: int) -> None:
     if keys:
         assert "[y/N]" in shown
     assert seen == (["receipt1", "receipt2"] if not expected else ["receipt1"] if yes or keys == "yn" else [])
+
+
+@pytest.mark.parametrize("yes", [False, True])
+async def test_restore_shows_what_will_move_aside_after_a_refused_write(tmp_path: Path, yes: bool) -> None:
+    sent: list[str] = []
+    # With --yes, the first question comes after the refusal. Change the files again during it.
+    paths = iter(["a.txt", "b.txt", "new.txt"] if yes else ["a.txt", "a.txt", "new.txt"])
+    review = dict(required=True, title="Restore files?", action="Restore", facts=["a.txt"])
+
+    def reply(req: httpx.Request) -> httpx.Response:
+        # The updated question must wait for both the file list and the helper's review.
+        assert words.PROJECT_PREVIEW_CHANGED not in err.getvalue()
+        if req.url.path == "/api/sure":
+            return httpx.Response(200, json=dict(review, code="first" if not sent else "third"))
+        if req.url.path.endswith("/preview"):
+            change = {"path": next(paths), "kind": "removed" if sent else "changed"}
+            return httpx.Response(200, json={"changes": [change]})
+        assert req.url.path.endswith("/restore")
+        sent.append(req.headers[CODE])
+        assert sent == ["first"]
+        warning = texts.SURE_EXPIRED if yes else texts.SURE_CHANGED
+        second = dict(review, code="second", facts=["b.txt" if yes else "new.txt"], warning=warning)
+        return httpx.Response(409, json={"sure": second})
+
+    flags = ["--yes"] if yes else []
+    _, args, action = read(["project", "restore", "one", "-C", str(tmp_path), *flags])
+    err = io.StringIO()
+    client = httpx.AsyncClient(transport=httpx.MockTransport(reply), base_url="http://test")
+    async with Mac("http://test", "test", client=client) as mac:
+        with pytest.raises(NotConfirmed) as exc:
+            await action(Desk(mac, Screen(io.StringIO(), err), Keys("yn"), args))
+        assert exc.value.status == 1
+    assert sent == ["first"]
+    second = err.getvalue().split("[y/N]")[1]
+    assert words.PROJECT_PREVIEW_CHANGED in second
+    if yes:
+        assert texts.SURE_EXPIRED in err.getvalue()
+    assert "new.txt" in second and words.PROJECT_RESTORE_FATES["removed"] in second
 
 
 @pytest.mark.parametrize("status", [404, 409, 500])

@@ -18,7 +18,7 @@ from .mac import HygProblem, Mac
 from .screen import Keyboard, Screen
 
 CODE = "X-Hypergravity-Code"
-Prompt = Callable[[], Awaitable[bool]]
+Prompt = Callable[[str | None], Awaitable[bool]]
 
 
 class NotConfirmed(Exception):
@@ -71,7 +71,7 @@ class Review:
         screen = self.screen
         screen.status(None)
         warning = _text(view.get("warning")) or (texts.SURE_CHANGED if changed else "")
-        if warning:
+        if warning and not (changed and prompt):
             screen.say(screen.bad(warning), "asked")
         screen.say(screen.bad(title) if view.get("destructive") else screen.bold(title), "asked")
         tasks = view.get("tasks")
@@ -101,7 +101,7 @@ class Review:
             raise NotConfirmed(words.SURE_TERMINAL)
         try:
             if prompt:
-                accepted = await prompt()
+                accepted = await prompt(warning if changed else None)
             else:
                 yes, no = words.SURE_YES, words.SURE_NO
                 screen.say(f"{_text(view.get('action'))} [y/N]  y {yes}  n {no}", "asked")
@@ -152,7 +152,10 @@ async def send(
         if not isinstance(data, dict) or "sure" not in data:
             return response
         mac.has_sure = True
-        code = await review.ask(data["sure"], changed=True)
+        if prompt:
+            # A new preview can restart the request. Never reuse --yes after a refusal.
+            review.yes = False
+        code = await review.ask(data["sure"], changed=True, prompt=prompt)
         if not code:
             raise NotConfirmed(texts.SURE_UNAVAILABLE)
         request.headers[CODE] = code

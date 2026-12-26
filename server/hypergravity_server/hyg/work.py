@@ -792,7 +792,9 @@ async def _restore_checkpoint(desk: Desk, checkpoint_id: str) -> int:
     files = _rebase_restore_files(folder, toplevel, args.file) if args.file else None
     is_undo = bool(getattr(args, "undo", False))
     base = f"/api/project/checkpoints/{quote(checkpoint_id, safe='')}"
-    preview = await desk.mac.post(f"{base}/preview", {"files": files}, params=params, limit=120)
+
+    async def get_preview() -> dict[str, Any]:
+        return await desk.mac.post(f"{base}/preview", {"files": files}, params=params, limit=120)
 
     def render_preview(current: dict[str, Any]) -> list[dict[str, Any]]:
         ordered = sorted(
@@ -810,6 +812,7 @@ async def _restore_checkpoint(desk: Desk, checkpoint_id: str) -> int:
         screen.say("\n".join(lines), "asked")
         return rest
 
+    preview = await get_preview()
     if not preview.get("changes"):
         if args.json:
             _json(desk, {"files": [], "moved_aside": [], "moved_to": None, "before": None})
@@ -817,9 +820,15 @@ async def _restore_checkpoint(desk: Desk, checkpoint_id: str) -> int:
             screen.tell(hyg_words.PROJECT_CHECKPOINT_NO_CHANGES)
         return DONE
 
-    async def choose() -> bool:
+    async def choose(warning: str | None = None) -> bool:
         assert desk.keyboard
         nonlocal preview
+        if warning is not None:
+            preview = await get_preview()
+        if warning == words.SURE_CHANGED or (not warning and changed):
+            screen.say(hyg_words.PROJECT_PREVIEW_CHANGED, "asked")
+        elif warning:
+            screen.say(screen.bad(warning), "asked")
         rest = render_preview(preview)
         while True:
             keys = {"y": i18n.t("hyg.key.yes", "yes"), "n": i18n.t("hyg.key.no", "no")}
@@ -837,9 +846,8 @@ async def _restore_checkpoint(desk: Desk, checkpoint_id: str) -> int:
                 break
         if key != "y":
             return False
-        latest = await desk.mac.post(f"{base}/preview", {"files": files}, params=params, limit=120)
+        latest = await get_preview()
         if _preview_signature(latest) != _preview_signature(preview):
-            screen.say(hyg_words.PROJECT_PREVIEW_CHANGED, "asked")
             preview = latest
             raise PreviewChanged
         return True
@@ -847,6 +855,7 @@ async def _restore_checkpoint(desk: Desk, checkpoint_id: str) -> int:
     class PreviewChanged(Exception):
         pass
 
+    changed = False
     while True:
         try:
             options: dict[str, Any] = {}
@@ -859,7 +868,7 @@ async def _restore_checkpoint(desk: Desk, checkpoint_id: str) -> int:
             )
             break
         except PreviewChanged:
-            continue
+            changed = True
     if args.json:
         _json(desk, restored)
         return DONE
