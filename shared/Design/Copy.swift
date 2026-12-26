@@ -5300,6 +5300,78 @@ enum Copy {
         static let trackersOriginChangeWarning = "Changing this address removes the saved key and sign-in."
         // words: draft
         static let trackersIssuesUnavailable = "Issues aren’t available for this project."
+        // words: draft
+        static let trackersConnectedHeading = "Connected"
+        // words: draft
+        static let trackersAvailableHeading = "Available"
+        // words: draft
+        static let trackersKeyField = "Scoped key"
+        // words: draft
+        static let trackersKeyPlaceholder = "Paste scoped key"
+        // words: draft
+        static let trackersAccountField = "Account (optional)"
+        // words: draft
+        static let trackersServerURLField = "Server address (optional)"
+        // words: draft
+        static let trackersServerURLPlaceholder = "https://tracker.example.com"
+        // words: draft
+        static let trackersURLError = "Enter an https address without a key or query in the URL."
+        // words: draft
+        static let trackersKeyRequired = "Enter a key to save."
+        // words: draft
+        static func trackersRemoveKeyTitle(_ name: String) -> String { "Remove saved key for \(name)?" }
+        // words: draft
+        static let trackersRemoveKeyNote = "Deletes the key stored in Keychain for this tracker."
+        // words: draft
+        static func trackersSignOutTitle(_ name: String) -> String { "Sign out of \(name)?" }
+        // words: draft
+        static let trackersSignOutNote = "Clears this tracker sign-in from Hypergravity."
+        // words: draft
+        static let trackersOpenSignInPage = "Open sign-in page"
+        // words: draft
+        static let trackersProjectBindingHeading = "Project binding"
+        // words: draft
+        static let trackersNoProjects = "No projects yet. Open a folder in Hypergravity to bind a tracker."
+        // words: draft
+        static let trackersGitHostLabel = "Git host"
+        // words: draft
+        static let trackersGitHostNone = "Not detected"
+        // words: draft
+        static let trackersIssueTrackerLabel = "Issue tracker"
+        // words: draft
+        static let trackersSameAsGitHost = "Same as Git host"
+        // words: draft
+        static let trackersProjectKeyField = "Tracker project or team"
+        // words: draft
+        static let trackersProjectKeyPlaceholder = "LIN, PAY, or org/project"
+        // words: draft
+        static let trackersBindingSaved = "Project tracker saved."
+        // words: draft
+        static let trackersBindingCleared = "Project tracker cleared."
+        // words: draft
+        static let trackersChangeOriginTitle = "Change tracker address?"
+        // words: draft
+        static let trackersChangeOriginConfirm = "Change address"
+        // words: draft
+        static let trackersPRURLField = "Pull request address"
+        // words: draft
+        static let trackersPRURLPlaceholder = "https://github.com/org/repo/pull/42"
+        // words: draft
+        static let trackersPRURLError = "Enter an https pull request address without a password."
+        // words: draft
+        static let trackersChooseIssueError = "Choose an issue to link."
+        // words: draft
+        static func trackersLinkPRConfirmTitle(_ issueKey: String, tracker: String) -> String {
+            "Link pull request to \(issueKey) on \(tracker)?"
+        }
+        // words: draft
+        static let trackersLinkPRConfirmButton = "Link pull request"
+        // words: draft
+        static func trackersLinkPRDone(_ issueKey: String) -> String {
+            "Linked pull request to \(issueKey)."
+        }
+        // words: draft
+        static let trackersLinkPRFailed = "Couldn’t link pull request to this issue."
     }
 }
 

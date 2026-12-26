@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case general, models, agents, colors, connection, keyboard
+    case general, models, agents, colors, connection, keyboard, trackers
 
     var id: String { rawValue }
 
@@ -14,6 +14,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .colors: return "Colors"
         case .connection: return "Connection"
         case .keyboard: return "Keyboard"
+        case .trackers: return Copy.MovingIn.trackersTitle
         }
     }
 
@@ -45,6 +46,7 @@ struct SettingsView: View {
                 case .colors: ColorsPage()
                 case .connection: ConnectionPage()
                 case .keyboard: KeyboardPage()
+                case .trackers: TrackersSettingsView()
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
