@@ -756,3 +756,29 @@ async def test_keeps_a_copy_with_commits_whatever_the_branches_are_called(repo: 
     assert await git_work.why_keep_copy(copy) == "it has commits that aren’t anywhere else"
     await git_work.bring_back(copy, str(repo))
     assert await git_work.remove_copy(copy)
+
+
+async def test_make_copy_with_base_commit_and_branch_name(repo: Path) -> None:
+    first = git(repo, "rev-parse", "HEAD")
+    (repo / "a.txt").write_text("two\n")
+    git(repo, "commit", "-qam", "Second")
+
+    copy = Path(await git_work.make_copy(str(repo), "group-4a2b", base_commit=first, branch_name="hyg/group-4a2b"))
+    assert (copy / "a.txt").read_text() == "one\n"
+    assert git(copy, "rev-parse", "HEAD") == first
+    assert git(copy, "symbolic-ref", "--short", "HEAD") == "hyg/group-4a2b"
+
+    # A custom branch name stays as chosen instead of being renamed from the session title.
+    await git_work.name_copy(str(copy), "group-4a2b", "Something else entirely")
+    assert git(copy, "symbolic-ref", "--short", "HEAD") == "hyg/group-4a2b"
+
+    with pytest.raises(GitProblem, match="already exists"):
+        await git_work.make_copy(str(repo), "other-1234", branch_name="hyg/group-4a2b")
+    with pytest.raises(GitProblem, match="Base commit"):
+        await git_work.make_copy(str(repo), "bad-base", base_commit="deadbeefdeadbeef")
+    with pytest.raises(GitProblem, match="Base commit"):
+        await git_work.make_copy(str(repo), "flag-base", base_commit="-n")
+    with pytest.raises(GitProblem, match="Enter a branch name"):
+        await git_work.make_copy(str(repo), "empty-br", branch_name="...")
+
+    assert await git_work.remove_copy(str(copy)) == git_work.Removed()

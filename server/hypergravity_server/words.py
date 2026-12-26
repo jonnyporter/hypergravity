@@ -2021,3 +2021,29 @@ def night_power_summary(
         parts.append(memory_part)
     parts.append(activity_part)
     return ", ".join(parts)
+
+# ------------------------------------------------------------- races
+
+# Tried to start a race in a folder without Git.
+# words: draft
+RACE_NEEDS_GIT: Sentence = "Races require a Git project so each agent works in its own copy."
+
+# Tried to read or act on a race that does not exist.
+# words: draft
+NO_SUCH_RACE: Sentence = "This race wasn’t found."
+
+# Tried to pick a winner for a race that already has one.
+# words: draft
+RACE_ALREADY_DECIDED: Sentence = "A winner was already chosen for this race."
+
+# Tried to act on a session that is not part of the race.
+# words: draft
+SESSION_NOT_IN_RACE: Sentence = "This session isn’t part of this race."
+
+# Tried to remove losing copies before picking a winner.
+# words: draft
+RACE_NO_WINNER: Sentence = "Choose a winner before removing the other copy."
+
+# Tried to remove losing copies without confirmation.
+# words: draft
+RACE_CONFIRM_REMOVE: Sentence = "Confirm before removing the other copy."

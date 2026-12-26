@@ -1055,22 +1055,45 @@ async def to_trash(path: str) -> bool:
     return code == 0 and not os.path.lexists(path)
 
 
-async def make_copy(folder: str, session_id: str) -> str:
+def _clean_branch(raw: str) -> str:
+    return branch_name(raw)
+
+
+async def make_copy(
+    folder: str,
+    session_id: str,
+    base_commit: str | None = None,
+    branch_name: str | None = None,
+) -> str:
     """A second working folder of the same repository, on a branch of its own. The place inside
     it that matches `folder` comes back. It is the same place each time for a session."""
     root = await _ask(folder, "rev-parse", "--show-toplevel")
     if root is None:
         raise GitProblem("Creating a copy requires a Git project.")
-    if await _ask(folder, "rev-parse", "--verify", "HEAD") is None:
-        raise GitProblem("Creating a copy requires at least 1 commit.")
+    if base_commit is not None:
+        wanted = base_commit.strip()
+        commit_ref = None if not wanted or wanted.startswith("-") else await tip_of(root, wanted)
+        if commit_ref is None:
+            raise GitProblem("Base commit wasn’t found in this project.")  # words: draft
+    else:
+        commit_ref = await tip_of(root, "HEAD")
+        if commit_ref is None:
+            raise GitProblem("Creating a copy requires at least 1 commit.")
     inside = await _do(folder, "rev-parse", "--show-prefix")
     short = session_id.replace("-", "")[:6]
     place = copies_folder() / f"{Path(root).name}-{short}"
     await asyncio.to_thread(place.parent.mkdir, mode=0o700, parents=True, exist_ok=True)
-    branch, number = f"{_BRANCHES}/{short}", 2
-    while await tip_of(root, f"refs/heads/{branch}") is not None:
-        branch, number = f"{_BRANCHES}/{short}-{number}", number + 1
-    await _do(root, "worktree", "add", "--quiet", "-b", branch, str(place), "HEAD", limit=300)
+    if branch_name is not None:
+        branch = _clean_branch(branch_name)
+        if not branch:
+            raise GitProblem("Enter a branch name.")
+        if await tip_of(root, f"refs/heads/{branch}") is not None:
+            raise GitProblem(f"Branch {branch} already exists.")  # words: draft
+    else:
+        branch, number = f"{_BRANCHES}/{short}", 2
+        while await tip_of(root, f"refs/heads/{branch}") is not None:
+            branch, number = f"{_BRANCHES}/{short}-{number}", number + 1
+    await _do(root, "worktree", "add", "--quiet", "-b", branch, str(place), commit_ref, limit=300)
     return str((place / inside).resolve())
 
 

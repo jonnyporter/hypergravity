@@ -422,6 +422,14 @@ class WorkLanding(BaseModel):
     at: str | None = None
 
 
+class WorkRace(BaseModel):
+    """Links a session to the race it belongs to."""
+
+    id: str
+    recommended: bool = False
+    kept: bool = False
+
+
 class Work(BaseModel):
     """The state of a session's work: one of four, with the reason, one line and the next step."""
 
@@ -441,6 +449,7 @@ class Work(BaseModel):
     limit: WorkLimit | None = None
     guard: WorkGuard | None = None
     landing: WorkLanding | None = None
+    race: WorkRace | None = None
     # Files that the person has changed by hand since the last message. The next one takes them along.
     by_hand: list[str] = Field(default_factory=list)
     # External sources read in this session, such as web hosts or MCP servers.

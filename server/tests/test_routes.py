@@ -81,6 +81,10 @@ _ROUTES = {
     "POST /api/project/checkpoints/{id}/restore": 422,
     "GET /api/running": 200,
     "POST /api/running/stop": 422,
+    "POST /api/races": 422,
+    "GET /api/races/{race_id}": 404,
+    "POST /api/races/{race_id}/keep": 422,
+    "POST /api/races/{race_id}/remove-loser": 422,
     "GET /api/sessions": 200,
     "POST /api/sessions": 422,
     "GET /api/sessions/search": 200,
@@ -136,6 +140,7 @@ _ROUTES = {
     "POST /api/secrets/{id}": 422,
     "WS /ws/sessions/{session_id}": 4404,
     "WS /ws/files": 101,
+    "WS /ws/events": 101,
     # Last because taking itself off the list ends the connection.
     "DELETE /api/devices/me": None,
 }

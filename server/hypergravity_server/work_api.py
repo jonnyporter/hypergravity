@@ -21,6 +21,14 @@ from .git_api import Session
 from .git_run import GitProblem
 from .git_work import project_of
 from .models import CommentSide, LineComment, SessionSummary, Work
+from .races import (
+    CreateRaceRequest,
+    KeepRaceRequest,
+    RaceComparison,
+    RaceConflict,
+    RaceNotFound,
+    RemoveLoserRequest,
+)
 from .work_checkpoints import (
     Checkpoint,
     CheckpointConflict,
@@ -120,7 +128,7 @@ class UpdateCommentRequest(BaseModel):
         return cleaned
 
 
-async def _folder(path: Annotated[str, Query(min_length=1, max_length=4096)], request: Request) -> str:
+async def _checked_project(path: str, request: Request) -> str:
     folder = Path(path).expanduser()
     if not folder.is_absolute():
         raise HTTPException(status_code=404, detail=words.NO_SUCH_FOLDER)
@@ -142,14 +150,20 @@ async def _folder(path: Annotated[str, Query(min_length=1, max_length=4096)], re
     return root
 
 
+async def _folder(path: Annotated[str, Query(min_length=1, max_length=4096)], request: Request) -> str:
+    return await _checked_project(path, request)
+
+
 ProjectFolder = Annotated[str, Depends(_folder)]
+RaceId = Annotated[str, PathParam(min_length=1, max_length=100)]
 
 
 async def as_it_is_now(session: SessionSummary, request: Request) -> SessionSummary:
     """With what is true at this moment, also when it was changed since."""
     state = request.app.state
     newest = await state.db.get_session(session.id) or session
-    return state.work.with_work(state.agent.with_status(newest))
+    shown = state.work.with_work(state.agent.with_status(newest))
+    return state.races.attach_work(shown) if hasattr(state, "races") else shown
 
 
 def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
@@ -380,6 +394,41 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
     @app.post("/api/running/stop", dependencies=guards)
     async def stop_program(body: StopRequest, request: Request) -> Stopped:
         return await tried(request.app.state.work.projects.stop(body))
+
+    @app.post("/api/races", dependencies=guards, response_model=RaceComparison)
+    async def create_race(body: CreateRaceRequest, request: Request) -> RaceComparison:
+        project = await _checked_project(body.project, request)
+        try:
+            return await request.app.state.races.create(body, project=project)
+        except RaceConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.get("/api/races/{race_id}", dependencies=guards, response_model=RaceComparison)
+    async def get_race(race_id: RaceId, request: Request) -> RaceComparison:
+        try:
+            return await request.app.state.races.get(race_id)
+        except RaceNotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/races/{race_id}/keep", dependencies=guards, response_model=RaceComparison)
+    async def keep_race(race_id: RaceId, body: KeepRaceRequest, request: Request) -> RaceComparison:
+        try:
+            return await request.app.state.races.keep(race_id, body.session_id)
+        except RaceNotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except RaceConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/api/races/{race_id}/remove-loser", dependencies=guards, response_model=RaceComparison)
+    async def remove_race_loser(race_id: RaceId, body: RemoveLoserRequest, request: Request) -> RaceComparison:
+        try:
+            return await request.app.state.races.remove_loser(
+                race_id, confirm=body.confirm, session_id=body.session_id
+            )
+        except RaceNotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except RaceConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 def _agreed_of(request: Request) -> WorkAgreed:

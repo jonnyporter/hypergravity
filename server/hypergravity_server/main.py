@@ -89,10 +89,12 @@ from .models import (
     SessionDetail,
     SessionSummary,
     UpdateSessionRequest,
+    Work,
 )
 from .notifications import Notifications
 from .pairing import identity, new_pairing_code, pairing_places
 from .projects import Projects
+from .races import Races
 from .relay import Relay
 from .search import SearchIndex, register_search_routes
 from .tools import (
@@ -253,7 +255,101 @@ def _as_it_is_now(session: SessionSummary, request: Request) -> SessionSummary:
     """With what it does at this moment, and the state of its work."""
     agent: AgentRunner = request.app.state.agent
     work: WorkKeeper = request.app.state.work
-    return work.with_work(agent.with_status(session))
+    shown = work.with_work(agent.with_status(session))
+    races: Races | None = getattr(request.app.state, "races", None)
+    return races.attach_work(shown) if races is not None else shown
+
+
+class _EventSubscriber:
+    """Bounded queue for one `/ws/events` socket so slow clients cannot block others."""
+
+    def __init__(self, ws: WebSocket, on_dead: Callable[[WebSocket], None], maxsize: int = 256) -> None:
+        self.ws = ws
+        self.on_dead = on_dead
+        self.queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=maxsize)
+        self.closed = False
+        self._task = asyncio.create_task(self._pump(), name="hg-ws-events")
+
+    async def _pump(self) -> None:
+        try:
+            while not self.closed:
+                event = await self.queue.get()
+                try:
+                    await asyncio.wait_for(self.ws.send_json(event), timeout=5.0)
+                except Exception:
+                    self.closed = True
+                    self.on_dead(self.ws)
+                    with suppress(Exception):
+                        await self.ws.close(code=1013)
+                    return
+        except asyncio.CancelledError:
+            return
+
+    def enqueue(self, event: dict[str, Any]) -> bool:
+        if self.closed:
+            return False
+        try:
+            self.queue.put_nowait(event)
+            return True
+        except asyncio.QueueFull:
+            self.closed = True
+            self._task.cancel()
+            return False
+
+    def stop(self) -> None:
+        self.closed = True
+        if not self._task.done():
+            self._task.cancel()
+
+
+class EventHub:
+    """Broadcasts helper-wide events such as `race_updated` and `group_updated` on `/ws/events`."""
+
+    def __init__(self) -> None:
+        self._subscribers: dict[WebSocket, _EventSubscriber] = {}
+
+    def connect(self, ws: WebSocket) -> None:
+        existing = self._subscribers.pop(ws, None)
+        if existing is not None:
+            existing.stop()
+        self._subscribers[ws] = _EventSubscriber(ws, self.disconnect)
+
+    def disconnect(self, ws: WebSocket) -> None:
+        sub = self._subscribers.pop(ws, None)
+        if sub is not None:
+            sub.stop()
+
+    async def send_pong(self, ws: WebSocket) -> None:
+        sub = self._subscribers.get(ws)
+        if sub is not None and not sub.enqueue({"type": "pong"}):
+            self.disconnect(ws)
+            with suppress(Exception):
+                await ws.close(code=1013)
+        elif sub is not None:
+            await asyncio.sleep(0)
+
+    async def broadcast(self, event: dict[str, Any]) -> None:
+        dead: list[WebSocket] = []
+        for sub in list(self._subscribers.values()):
+            if not sub.enqueue(event):
+                dead.append(sub.ws)
+        for ws in dead:
+            self.disconnect(ws)
+            with suppress(Exception):
+                await ws.close(code=1013)
+        if self._subscribers:
+            await asyncio.sleep(0)
+
+    async def race_updated(self, race: dict[str, Any]) -> None:
+        await self.broadcast({"type": "race_updated", "race": race})
+
+    async def group_updated(self, group: dict[str, Any]) -> None:
+        await self.broadcast({"type": "group_updated", "group": group})
+
+    def close_all(self) -> None:
+        for sub in list(self._subscribers.values()):
+            sub.stop()
+        self._subscribers.clear()
 
 
 def _build_quick_paths(default_workspace: str) -> list[dict[str, str]]:
@@ -557,6 +653,35 @@ def create_app(
         await work.start()
         steps = WorkSteps(agent, work, lambda agent_id: default_model_of(agent_id, app))
         await steps.start()
+        events = EventHub()
+        prior_work_for = work.work_for
+        prior_tell = work.tell
+        races = Races(
+            agent,
+            work,
+            lambda agent_id: default_model_of(agent_id, app),
+            on_event=events.race_updated,
+            session_lock=steps.lock_for,
+            on_work_changed=prior_tell,
+        )
+        await races.start()
+
+        def _work_for_with_race(session: SessionSummary) -> Work:
+            return races.attach_work_to(session.id, prior_work_for(session))
+
+        def _tell_with_race(session_id: str) -> None:
+            prior_tell(session_id)
+            races.hear_work(session_id)
+
+        work.work_for = _work_for_with_race  # type: ignore[method-assign]
+        work.tell = _tell_with_race  # type: ignore[method-assign]
+        prior_on_event = agent.broadcaster.on_event
+
+        def _on_session_event(session_id: str, event: dict[str, Any]) -> None:
+            prior_on_event(session_id, event)
+            races.hear(session_id, event)
+
+        agent.broadcaster.on_event = _on_session_event
         await asyncio.to_thread(clear_workshop)
         files = Files(agent, work)
         await files.start()
@@ -571,6 +696,8 @@ def create_app(
         app.state.projects = projects
         app.state.work = work
         app.state.steps = steps
+        app.state.events = events
+        app.state.races = races
         app.state.files = files
         app.state.finder = finder = Finder(files, work)
         app.state.keys = keys = Keys(files, database)
@@ -651,6 +778,8 @@ def create_app(
             await files.close()
             await steps.close()
             await agent.shutdown()
+            await races.close()
+            events.close_all()
             await asked.close()
             await work.close()
             await lm_client.close()
@@ -1296,6 +1425,26 @@ def create_app(
         if outcome.status == "invalid":
             raise HTTPException(status_code=400, detail=outcome.detail or "Invalid answer")
         return {"question_id": question_id, "answer": body.answer.strip()}
+
+    @app.websocket("/ws/events")
+    async def events_websocket(websocket: WebSocket) -> None:
+        if not await socket_is_allowed(websocket):
+            return
+        events: EventHub = websocket.app.state.events
+        live_sockets: set[WebSocket] = websocket.app.state.live_sockets
+        await websocket.accept()
+        events.connect(websocket)
+        live_sockets.add(websocket)
+        try:
+            while True:
+                payload = await websocket.receive_json()
+                if isinstance(payload, dict) and payload.get("type") == "ping":
+                    await events.send_pong(websocket)
+        except (WebSocketDisconnect, asyncio.CancelledError):
+            pass
+        finally:
+            events.disconnect(websocket)
+            live_sockets.discard(websocket)
 
     @app.websocket("/ws/sessions/{session_id}")
     async def session_websocket(websocket: WebSocket, session_id: str) -> None:
