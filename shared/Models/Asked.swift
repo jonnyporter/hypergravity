@@ -34,7 +34,9 @@ struct Asked: Codable, Equatable, Sendable {
             return Copy.Asked.fixChecks
         case "fix_clash": return Copy.Asked.fixClash(branch ?? "main")
         case "go_on": return Copy.Asked.goOn
-        case Self.handOver: return clean ? Copy.Asked.handOverClean : Copy.Asked.handOver
+        case Self.handOver:
+            if clean { return Copy.Asked.handOverClean }
+            return auto ? Copy.Asked.afterLimit : Copy.Asked.handOver
         default: return Copy.Asked.something
         }
     }

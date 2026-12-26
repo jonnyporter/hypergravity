@@ -4153,6 +4153,15 @@ final class ModelTests: XCTestCase {
         }
     }
 
+    func testAutomaticHandOverExplainsTheSwitch() {
+        let asked = Asked(step: Asked.handOver, auto: true)
+        let handover = Work.Handover(fromAgent: "claude", toAgent: "codex", auto: true)
+        XCTAssertEqual(
+            HandOverTranscriptMeta.summaryLine(asked: asked, handover: handover, isLatest: true, agents: []),
+            "Claude Code limit reached. Handed over to Codex, kept agreed goal"
+        )
+    }
+
     func testHandOverTranscriptMetaAppliesLatestMetadataOnly() {
         var older = ChatMessage(id: "m1", sessionID: "s1", role: .user, content: "brief 1")
         older.asked = Asked(step: Asked.handOver)

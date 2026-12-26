@@ -876,6 +876,7 @@ enum Copy {
         static let goOn = "Asked agent to continue"
         // words: draft
         static let handOver = "Handed over to another agent"
+        static let afterLimit = "Limit reached. Handed over to another agent" // words: draft
         // words: draft
         static let handOverClean = "Started clean, kept agreed goal"
         // words: draft
@@ -8051,10 +8052,9 @@ enum HandOverTranscriptLine {
         agents: [AgentInfo],
         device: AgentInfo.Device = .this
     ) -> String {
-        let isClean = message.wasAsked?.clean ?? false
-        guard isLatestHandOver, let handover, handover.clean == isClean else {
-            return isClean ? Copy.Asked.handOverClean : Copy.Asked.handOver
-        }
+        guard let asked = message.wasAsked, asked.isHandOver else { return Copy.Asked.handOver }
+        guard isLatestHandOver, let handover, handover.clean == asked.clean,
+              handover.auto == asked.auto else { return asked.line }
         return bannerLine(handover: handover, agents: agents, device: device)
     }
 
@@ -8065,7 +8065,7 @@ enum HandOverTranscriptLine {
     ) -> String {
         let rawTarget = handover.toAgent.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !rawTarget.isEmpty else {
-            return handover.clean ? Copy.Asked.handOverClean : Copy.Asked.handOver
+            return Asked(step: Asked.handOver, auto: handover.auto, clean: handover.clean).line
         }
         let targetName = rawTarget == Worker.local
             ? Copy.Agents.pickerLocal(on: device)
@@ -8073,7 +8073,12 @@ enum HandOverTranscriptLine {
         if handover.clean {
             return Copy.Asked.handOverClean(to: targetName)
         }
-        return Copy.Asked.handOver(to: targetName, step: handover.step, keptAttempts: handover.keptAttempts)
+        let line = Copy.Asked.handOver(to: targetName, step: handover.step, keptAttempts: handover.keptAttempts)
+        guard handover.auto else { return line }
+        let source = handover.fromAgent.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !source.isEmpty else { return "Limit reached. \(line)" } // words: draft
+        let name = source == Worker.local ? Copy.Agents.pickerLocal(on: device) : AgentInfo.name(of: source, in: agents)
+        return "\(name) limit reached. \(line)" // words: draft
     }
 
     static func shouldShowStandaloneBanner(messages: [ChatMessage], handover: Work.Handover?) -> Bool {

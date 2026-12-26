@@ -566,12 +566,9 @@ enum HandOverTranscriptMeta {
         isLatest: Bool,
         agents: [AgentInfo]
     ) -> String {
-        guard isLatest, let handover else { return asked.line }
-        let targetName = WorkerLabel.name(of: handover.toAgent, in: agents)
-        if asked.clean || handover.clean {
-            return Copy.Asked.handOverClean(to: targetName)
-        }
-        return Copy.Asked.handOver(to: targetName, step: handover.step, keptAttempts: handover.keptAttempts)
+        guard isLatest, var handover, handover.auto == asked.auto else { return asked.line }
+        handover.clean = asked.clean || handover.clean
+        return HandOverTranscriptLine.bannerLine(handover: handover, agents: agents)
     }
 }
 

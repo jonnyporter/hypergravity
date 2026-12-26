@@ -909,6 +909,17 @@ struct LimitsTests {
         #expect(WorkersScreenState.adviceLine(for: emptyAgent, advice: planlessAdvice, suggestLocalWhenLow: true) == nil)
     }
 
+    @Test func automaticHandOverExplainsTheLimitWithoutReusingAnotherTurn() {
+        var message = ChatMessage(id: "m", sessionID: "s", role: .user, content: "brief")
+        message.asked = Asked(step: Asked.handOver, auto: true)
+        var handover = Work.Handover(fromAgent: "claude", toAgent: "codex", auto: true)
+        let line = HandOverTranscriptLine.line(for: message, handover: handover, isLatestHandOver: true, agents: [])
+        #expect(line == "Claude Code limit reached. Handed over to Codex, kept agreed goal")
+        #expect(HandOverTranscriptLine.line(for: message, handover: nil, isLatestHandOver: false, agents: []) == Copy.Asked.afterLimit)
+        handover.auto = false
+        #expect(HandOverTranscriptLine.line(for: message, handover: handover, isLatestHandOver: true, agents: []) == Copy.Asked.afterLimit)
+    }
+
     @Test func handOverTranscriptLineSelectsLatestMatchingDetails() throws {
         var first = ChatMessage(id: "m1", sessionID: "s1", role: .user, content: "first brief")
         first.asked = Asked(step: Asked.handOver, clean: false)
