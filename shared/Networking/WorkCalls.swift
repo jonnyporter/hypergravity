@@ -421,26 +421,159 @@ struct WorkPiece: Decodable, Equatable, Identifiable, Sendable {
     }
 }
 
+/// Everything waiting for a person across all sessions.
+struct PendingWork: Decodable, Equatable, Sendable {
+    /// Another pending approval in the same project asking for the exact same command.
+    struct SameCommand: Decodable, Equatable, Hashable, Sendable {
+        let id: String
+        let sessionID: String
+        let title: String
+
+        enum CodingKeys: String, CodingKey {
+            case id, title
+            case sessionID = "session_id"
+        }
+
+        init(id: String, sessionID: String, title: String) {
+            self.id = id
+            self.sessionID = sessionID
+            self.title = title
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decode(String.self, forKey: .id)
+            sessionID = try c.decode(String.self, forKey: .sessionID)
+            title = c.kindly(.title) ?? ""
+        }
+    }
+
+    let approvals: [ApprovalRequest]
+    let questions: [UserQuestion]
+    /// Maps an approval ID to matching pending sandboxed commands in the same project.
+    var sameInProject: [String: [SameCommand]] = [:]
+
+    enum CodingKeys: String, CodingKey {
+        case approvals, questions
+        case sameInProject = "same_in_project"
+    }
+
+    init(
+        approvals: [ApprovalRequest] = [],
+        questions: [UserQuestion] = [],
+        sameInProject: [String: [SameCommand]] = [:]
+    ) {
+        self.approvals = approvals
+        self.questions = questions
+        self.sameInProject = sameInProject
+    }
+
+    private struct DynamicKey: CodingKey {
+        let stringValue: String
+        var intValue: Int? { nil }
+        init?(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        approvals = c.kindly(all: .approvals)
+        questions = c.kindly(all: .questions)
+        if let map = try? c.nestedContainer(keyedBy: DynamicKey.self, forKey: .sameInProject) {
+            var decoded: [String: [SameCommand]] = [:]
+            for key in map.allKeys {
+                let items: [SameCommand] = map.kindly(all: key)
+                if !items.isEmpty {
+                    decoded[key.stringValue] = items
+                }
+            }
+            sameInProject = decoded
+        } else {
+            sameInProject = [:]
+        }
+    }
+}
+
 // MARK: - Asking
 
 extension APIClient: AgreedHelper, ChecksHelper {
+    /// Everything that waits for an answer, over all sessions.
+    func fetchPending() async throws -> PendingWork {
+        try await send(method: "GET", path: "/api/pending", timeout: 15)
+    }
+
+    /// Fetches sessions together with archive metadata (`archived_count`, `has_more`).
+    func fetchSessionsList(
+        includeArchived: Bool = false,
+        archivedOnly: Bool = false,
+        limit: Int? = nil,
+        offset: Int? = nil
+    ) async throws -> SessionsResponse {
+        var queryItems: [URLQueryItem] = []
+        if includeArchived { queryItems.append(URLQueryItem(name: "include_archived", value: "true")) }
+        if archivedOnly { queryItems.append(URLQueryItem(name: "archived_only", value: "true")) }
+        if let limit { queryItems.append(URLQueryItem(name: "limit", value: String(limit))) }
+        if let offset { queryItems.append(URLQueryItem(name: "offset", value: String(offset))) }
+        return try await send(method: "GET", path: "/api/sessions", queryItems: queryItems, timeout: 15)
+    }
+
+    /// Deletes a session, requesting a 10-second undo window when `undo` is true.
+    func deleteSession(id: String, undo: Bool) async throws -> DeleteSessionResponse {
+        let query = undo ? [URLQueryItem(name: "undo", value: "true")] : []
+        return try await send(method: "DELETE", path: "/api/sessions/\(id)", queryItems: query, timeout: 40)
+    }
+
+    /// Restores a session soft-deleted within the helper's undo window.
+    func undoDeleteSession(id: String) async throws -> SessionSummary {
+        try await send(method: "POST", path: "/api/sessions/\(id)/undo-delete", timeout: 20)
+    }
+
     /// Does one of the steps the session offers right now. When it offers something else in the
     /// meantime nothing happens, and `APIError.refused` brings what it offers instead.
     ///
     /// - Parameters:
     ///   - work: how the session stood on screen when the step was chosen.
     ///   - message: for a commit.
-    func carryOut(_ step: Work.Action, sessionID: String, shown work: Work?, message: String? = nil) async throws -> Work? {
+    func carryOut(
+        _ step: Work.Action,
+        sessionID: String,
+        shown work: Work?,
+        message: String? = nil
+    ) async throws -> Work? {
+        try await carryOut(step, sessionID: sessionID, shown: work, message: message, alsoAsks: [])
+    }
+
+    /// Same as above, sending matching same-project approval IDs alongside `allow`.
+    func carryOut(
+        _ step: Work.Action,
+        sessionID: String,
+        shown work: Work?,
+        message: String? = nil,
+        alsoAsks: [String]
+    ) async throws -> Work? {
         struct Body: Encodable {
             let `do`: String
             let why: String?
             /// The approval it is about, so that a yes is for that one and no other.
             let asks: String?
             let message: String?
+            let alsoAsks: [String]?
+
+            enum CodingKeys: String, CodingKey {
+                case `do`, why, asks, message
+                case alsoAsks = "also_asks"
+            }
         }
         let answer: WorkAnswer = try await send(
             method: "POST", path: "/api/sessions/\(sessionID)/do",
-            body: Body(do: step.rawValue, why: work?.why, asks: work?.asks?.id, message: message), timeout: 900
+            body: Body(
+                do: step.rawValue,
+                why: work?.why,
+                asks: work?.asks?.id,
+                message: message,
+                alsoAsks: alsoAsks.isEmpty ? nil : alsoAsks
+            ),
+            timeout: 900
         )
         return answer.work
     }

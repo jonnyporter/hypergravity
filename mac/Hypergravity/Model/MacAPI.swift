@@ -37,11 +37,6 @@ struct HelperSettingsChange: Encodable, Sendable {
     }
 }
 
-struct PendingWork: Decodable, Equatable, Sendable {
-    let approvals: [ApprovalRequest]
-    let questions: [UserQuestion]
-}
-
 struct PresenceUpdate: Encodable, Equatable, Sendable {
     let active: Bool
     let sessionID: String?
@@ -88,10 +83,6 @@ enum LMStudioStart: String, Decodable, Sendable {
 private struct Answer<Value: Decodable>: Decodable { let status: Value }
 
 extension APIClient {
-    func fetchPending() async throws -> PendingWork {
-        try await send(method: "GET", path: "/api/pending", timeout: 10)
-    }
-
     func reportPresence(_ update: PresenceUpdate, timeout: TimeInterval = 10) async throws -> PresenceResponse {
         try await send(method: "POST", path: "/api/presence", body: update, timeout: timeout)
     }

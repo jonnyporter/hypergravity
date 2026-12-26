@@ -128,18 +128,28 @@ struct Work: Codable, Equatable, Hashable, Sendable {
         /// Defaults conservatively when an older helper omits these fields.
         var atStake = true
         var fitsBanner = false
+        /// Other pending sandboxed `run_command` approvals in the same project asking for the exact same command.
+        var sameCount = 0
 
-        init(kind: String, id: String, atStake: Bool = true, fitsBanner: Bool = false) {
+        init(
+            kind: String,
+            id: String,
+            atStake: Bool = true,
+            fitsBanner: Bool = false,
+            sameCount: Int = 0
+        ) {
             self.kind = kind
             self.id = id
             self.atStake = atStake
             self.fitsBanner = fitsBanner
+            self.sameCount = sameCount
         }
 
         enum CodingKeys: String, CodingKey {
             case kind, id
             case atStake = "at_stake"
             case fitsBanner = "fits_banner"
+            case sameCount = "same_count"
         }
 
         init(from decoder: Decoder) throws {
@@ -148,6 +158,7 @@ struct Work: Codable, Equatable, Hashable, Sendable {
             id = try c.decode(String.self, forKey: .id)
             atStake = c.kindly(.atStake) ?? true
             fitsBanner = c.kindly(.fitsBanner) ?? false
+            sameCount = c.kindly(.sameCount) ?? 0
         }
     }
 

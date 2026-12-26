@@ -112,6 +112,7 @@
 		9B6197B06B4C54CC5A55738A /* Typography.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2268C9A74774322EBB22B49 /* Typography.swift */; };
 		9BB84CD9AF8513D2B9306EE2 /* ClashWork.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC2234FB54828CAA00D2ED47 /* ClashWork.swift */; };
 		9C58A17A7C32BD4C2FF1207A /* BlackHoleShader.metal in Sources */ = {isa = PBXBuildFile; fileRef = E38A2827D141784BA98E2866 /* BlackHoleShader.metal */; };
+		9D525D70E1B08EA0C3644078 /* ListFreeze.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72AA93296F94E362E6F0E622 /* ListFreeze.swift */; };
 		9F4BCCEE3BF887EAB4656542 /* ProjectPieceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C2B29BB9AC615AF0921A859 /* ProjectPieceView.swift */; };
 		9F8B9817917BF125546C1259 /* ApprovalBox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F5A598699597FA8FFCD5344 /* ApprovalBox.swift */; };
 		A03200BD9D1F4B823F3EC2D1 /* ProjectWork.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1DC5056BA17DC9C84CDFB2 /* ProjectWork.swift */; };
@@ -277,6 +278,7 @@
 		69C10A61BB0DAA806EAEC6E7 /* Copy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Copy.swift; sourceTree = "<group>"; };
 		6ED7EDE112D70A51E917497E /* ProjectCalls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectCalls.swift; sourceTree = "<group>"; };
 		7191B5995EBD717003AC7925 /* APIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIClient.swift; sourceTree = "<group>"; };
+		72AA93296F94E362E6F0E622 /* ListFreeze.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListFreeze.swift; sourceTree = "<group>"; };
 		740E41310905FB5788344290 /* EffortChooser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EffortChooser.swift; sourceTree = "<group>"; };
 		75F0DCC33C87141797078AB1 /* HypergravityWidgetsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HypergravityWidgetsBundle.swift; sourceTree = "<group>"; };
 		77F5F3A4D3807B90FEBE5B43 /* Timeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Timeline.swift; sourceTree = "<group>"; };
@@ -576,6 +578,7 @@
 				1E751E7EEF9CC6D9FD49810D /* ContextScale.swift */,
 				B7A945C6ED7EF50FF5307834 /* FirstStart.swift */,
 				68A7178C77BD9950C0EE0701 /* GitWork.swift */,
+				72AA93296F94E362E6F0E622 /* ListFreeze.swift */,
 				904346023C41BB9C213F7D31 /* MainWork.swift */,
 				FEFCEEB979FAF29AE9106FDA /* Models.swift */,
 				19EB4304F31000B152C0BDD0 /* ModelsWork.swift */,
@@ -909,6 +912,7 @@
 				817EE8B7B28DDE0F44EAB5A9 /* LineChange.swift in Sources */,
 				C14BADD0B129BAAAD104DE09 /* LineStarts.swift in Sources */,
 				3FA626DFAFB218B9F75CCEB6 /* Lines.swift in Sources */,
+				9D525D70E1B08EA0C3644078 /* ListFreeze.swift in Sources */,
 				B818C2564706A4C09E4E8C33 /* LiveActivityController.swift in Sources */,
 				FDFDF931EBCBFF1A1EE0C76C /* LiveState.swift in Sources */,
 				A6F906ECAB7540AE3B507DFC /* MacBefore.swift in Sources */,

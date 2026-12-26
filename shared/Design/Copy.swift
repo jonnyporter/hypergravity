@@ -134,6 +134,121 @@ enum Copy {
         /// Where: below a title. When: a question is open and its words are not known on this
         /// device yet. Longest: 40.
         static let asks = "Waiting for your answer"
+
+        // words: draft
+        /// Where: list order toggle. Longest: 14 each.
+        static let byState = "By state"
+        // words: draft
+        static let byProject = "By project"
+        // words: draft
+        /// Where: group headings and disclosure footers. Longest: 14 each.
+        static let pinned = "Pinned"
+        // words: draft
+        static let later = "Later"
+        // words: draft
+        static let archived = "Archived"
+        // words: draft
+        /// Where: disclosure footers showing hidden counts. Longest: 20 each.
+        static func laterCount(_ count: Int) -> String { "Later, \(CountWords.number(count))" }
+        // words: draft
+        static func archivedCount(_ count: Int) -> String { "Archived, \(CountWords.number(count))" }
+        // words: draft
+        /// Where: inline batch approval button. Longest: 14.
+        static func allowAll(_ count: Int) -> String { "Allow all \(CountWords.number(count))" }
+        // words: draft
+        /// Where: note above inline batch approval button. Longest: 56 each.
+        static func sameCommandOne(_ title: String) -> String { "Same command in \(title)" }
+        // words: draft
+        static func sameCommandMany(_ count: Int) -> String {
+            "Same command in \(CountWords.number(count, "other session", "other sessions"))"
+        }
+        // words: draft
+        /// Where: inline question controls in a session row. Longest: 20 each.
+        static let otherOption = "Other…"
+        // words: draft
+        static let typeAnswer = "Type an answer"
+        // words: draft
+        static let sendAnswer = "Send"
+        // words: draft
+        /// Where: busy labels for inline row buttons. Longest: 12 each.
+        static let allowing = "Allowing"
+        // words: draft
+        static let sending = "Sending"
+        // words: draft
+        static let stopping = "Stopping"
+        // words: draft
+        /// Where: session row menu and swipe actions. Longest: 12 each.
+        static let pin = "Pin"
+        // words: draft
+        static let unpin = "Unpin"
+        // words: draft
+        static let archive = "Archive"
+        // words: draft
+        static let unarchive = "Unarchive"
+        // words: draft
+        /// Where: Later preset menu. Longest: 28 each.
+        static let laterOneHour = "In 1 hour"
+        // words: draft
+        static let laterToday = "Later today, 6:00 PM"
+        // words: draft
+        static let laterTomorrow = "Tomorrow, 9:00 AM"
+        // words: draft
+        static let laterMonday = "Next Monday, 9:00 AM"
+        // words: draft
+        static let laterUntilNeedsYou = "Until it needs you"
+        // words: draft
+        /// Where: expanded Later rows. Longest: 24 each.
+        static func untilTime(_ time: String) -> String { "Until \(time)" }
+        // words: draft
+        static let untilNeedsYou = "Until it needs you"
+        // words: draft
+        static let bringBack = "Bring back"
+        // words: draft
+        /// Where: 6-second undo strip at the bottom of the list. Longest: 48.
+        static func undidMove(_ verb: String, _ title: String) -> String { "\(verb) “\(title)”" }
+        // words: draft
+        static let archivedVerb = "Archived"
+        // words: draft
+        static let unarchivedVerb = "Unarchived"
+        // words: draft
+        static let laterVerb = "Put aside"
+        // words: draft
+        static let broughtBackVerb = "Brought back"
+        // words: draft
+        static let pinnedVerb = "Pinned"
+        // words: draft
+        static let unpinnedVerb = "Unpinned"
+        // words: draft
+        static let deletedVerb = "Deleted"
+        // words: draft
+        static let undo = "Undo"
+        // words: draft
+        static let undoing = "Undoing"
+        // words: draft
+        /// Where: fixed header line shown while list order is frozen. Longest: 24 each.
+        static func updatesPending(_ count: Int) -> String { CountWords.number(count, "update", "updates") }
+        // words: draft
+        static let reorder = "Reorder"
+        // words: draft
+        /// Where: search field and empty states. Longest: 48 each.
+        static let searchPlaceholder = "Search sessions, branches, messages"
+        // words: draft
+        static let searchEmpty = "No sessions yet."
+        // words: draft
+        static let searchNoMatch = "No matching sessions."
+        // words: draft
+        /// Where: search status notices. Longest: 110 each.
+        static let searchIndexing = "Indexing older messages. More results appear shortly."
+        // words: draft
+        static let searchLocalOnly = "Searching titles and folders only. Update Hypergravity on your Mac for full search."
+        // words: draft
+        /// Where: menu bar tooltip when sessions wait. Longest: 36.
+        static func menuBarNeedYou(_ count: Int) -> String {
+            count == 1 ? "Hypergravity, 1 needs you" : "Hypergravity, \(CountWords.number(count)) need you"
+        }
+        // words: draft
+        /// Where: error line when undoing fails. Longest: 40.
+        static let couldNotUndo = "Couldn’t undo that change."
     }
 
     // MARK: - The facts under the title

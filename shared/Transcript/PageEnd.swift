@@ -4,17 +4,42 @@ import SwiftUI
 /// that it can be tested.
 struct Following: Equatable {
     private(set) var isOn = true
+    /// Keeps programmatic layout callbacks from resuming follow after jumping to an earlier hit.
+    private(set) var isPaused = false
     private var last: CGFloat = 0
 
     /// Whoever scrolls down gets caught this far before the end.
     static let slack: CGFloat = 44
 
-    mutating func goToEnd() { isOn = true }
+    mutating func goToEnd() {
+        isPaused = false
+        isOn = true
+    }
+
+    mutating func pause() {
+        isPaused = true
+        isOn = false
+    }
+
+    /// Clears pause once layout settles on a page too short to scroll off the bottom.
+    mutating func finishProgrammaticScroll(start: CGFloat, end: CGFloat) {
+        if isPaused, end - start < 10 {
+            isPaused = false
+            isOn = true
+        }
+    }
 
     /// The page moved. `end` is the offset at which its last line stands at the bottom.
     mutating func moved(to offset: CGFloat, start: CGFloat, end: CGFloat, byHand: Bool) {
         defer { last = offset }
         let below = end - offset
+        if isPaused {
+            if byHand, end - start >= 10, offset > last + 1, below <= Self.slack {
+                isPaused = false
+                isOn = true
+            }
+            return
+        }
         if end - start < 10 || below <= 4 {
             isOn = true
         } else if byHand {
@@ -50,6 +75,15 @@ struct TranscriptWindow: Equatable {
     }
 
     mutating func showEarlier(of count: Int) { hidden = max(0, hidden(of: count) - Self.size) }
+
+    /// Expands the window back to `index` so an earlier search hit is rendered.
+    mutating func reveal(index: Int, of count: Int) {
+        guard count > 0 else { hidden = nil; return }
+        let target = max(0, min(index, count - 1))
+        if target < hidden(of: count) {
+            hidden = target
+        }
+    }
 }
 
 /// Keeps a page at its end while it grows, and finds the way back there.
@@ -65,16 +99,20 @@ final class PageEnd {
     @ObservationIgnored private var page: (any Page)?
     /// What stood below the top edge before earlier lines were put above it.
     @ObservationIgnored private var keptBelow: CGFloat?
+    @ObservationIgnored private(set) var isProgrammaticScroll = false
+    @ObservationIgnored private var programmaticTask: Task<Void, Never>?
 
     func attach(_ new: (any Page)?) {
         page = new
         guard let page else { return }
+        page.isProgrammaticScroll = isProgrammaticScroll
         page.onMove = { [weak self] byHand in self?.moved(byHand: byHand) }
         page.onResize = { [weak self] in self?.resized() }
         resized()
     }
 
     func go(animated: Bool = true) {
+        clearProgrammaticScroll()
         following.goToEnd()
         publish()
         guard let page else { return }
@@ -93,9 +131,61 @@ final class PageEnd {
         keptBelow = page.length - page.offset
     }
 
+    /// Synchronous following state for callers that immediately update `TranscriptWindow`.
+    var isFollowing: Bool { following.isOn }
+
+    /// Stops sticking to the end, for example before scrolling to an earlier search hit.
+    func pauseFollowing() {
+        following.pause()
+        isAtEnd = false
+        beginProgrammaticScroll(autoEnd: true)
+    }
+
+    /// Marks scroll changes as programmatic until `endProgrammaticScroll()` or real user scrolling.
+    func beginProgrammaticScroll(autoEnd: Bool = false) {
+        programmaticTask?.cancel()
+        programmaticTask = nil
+        isProgrammaticScroll = true
+        page?.isProgrammaticScroll = true
+        if autoEnd {
+            programmaticTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(350))
+                guard !Task.isCancelled else { return }
+                self?.endProgrammaticScroll()
+            }
+        }
+    }
+
+    /// Ends the programmatic scroll guard and unpauses if layout settled with nothing to scroll.
+    func endProgrammaticScroll() {
+        clearProgrammaticScroll()
+        if let page {
+            following.finishProgrammaticScroll(start: page.start, end: page.end)
+            if isAtEnd != following.isOn { isAtEnd = following.isOn }
+        }
+    }
+
+    private func clearProgrammaticScroll() {
+        programmaticTask?.cancel()
+        programmaticTask = nil
+        isProgrammaticScroll = false
+        page?.isProgrammaticScroll = false
+    }
+
     private func moved(byHand: Bool) {
         guard let page else { return }
-        following.moved(to: page.offset, start: page.start, end: page.end, byHand: byHand)
+        let userMoved: Bool
+        if byHand && isProgrammaticScroll {
+            if !page.isProgrammaticScroll || page.isHeld {
+                clearProgrammaticScroll()
+                userMoved = true
+            } else {
+                userMoved = false
+            }
+        } else {
+            userMoved = byHand
+        }
+        following.moved(to: page.offset, start: page.start, end: page.end, byHand: userMoved)
         publish()
     }
 
@@ -115,6 +205,9 @@ final class PageEnd {
         }
         if let to = following.correction(offset: page.offset, start: page.start, end: page.end, byHand: page.isHeld) {
             page.offset = to
+        }
+        if !isProgrammaticScroll {
+            following.finishProgrammaticScroll(start: page.start, end: page.end)
         }
         moved(byHand: page.isHeld)
     }
@@ -137,6 +230,8 @@ final class PageEnd {
         var length: CGFloat { get }
         /// A finger moves it, or it still rolls from that.
         var isHeld: Bool { get }
+        /// Keeps non-user bounds changes (such as `ScrollViewReader`) from unpausing following.
+        var isProgrammaticScroll: Bool { get set }
         /// Says whether a person moved it.
         var onMove: (Bool) -> Void { get set }
         var onResize: () -> Void { get set }
@@ -197,6 +292,7 @@ private final class ScrollPage: PageEnd.Page {
     weak var view: UIScrollView?
     var onMove: (Bool) -> Void = { _ in }
     var onResize: () -> Void = {}
+    var isProgrammaticScroll = false
     private var watches: [NSKeyValueObservation] = []
 
     init(_ view: UIScrollView) {
@@ -276,6 +372,7 @@ private final class ScrollPage: PageEnd.Page {
     weak var view: NSScrollView?
     var onMove: (Bool) -> Void = { _ in }
     var onResize: () -> Void = {}
+    var isProgrammaticScroll = false
     private var watches: [any NSObjectProtocol] = []
     private var isMine = false
     private var isLive = false
@@ -310,10 +407,24 @@ private final class ScrollPage: PageEnd.Page {
         if size != clipSize {
             clipSize = size
             onResize()
+        } else if isMine {
+            onMove(false)
+        } else if isProgrammaticScroll {
+            if isUserScroll {
+                isProgrammaticScroll = false
+                onMove(true)
+            } else {
+                onMove(false)
+            }
         } else {
             // A plain wheel and the keys do not count as a live scroll, so whatever it did not do itself.
-            onMove(!isMine)
+            onMove(true)
         }
+    }
+
+    private var isUserScroll: Bool {
+        if isLive { return true }
+        return NSApp?.currentEvent?.type == .scrollWheel
     }
 
     var offset: CGFloat {

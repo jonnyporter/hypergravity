@@ -67,8 +67,12 @@ struct SessionChanges: Equatable, Sendable {
     var worker: Worker?
     var folder: String?
     var title: String?
+    var pinned: Bool?
+    /// `"off"`, `"needs_you"`, or an ISO-8601 UTC timestamp.
+    var later: String?
+    var archived: Bool?
 
-    func applied(to session: SessionSummary) -> SessionSummary {
+    func applied(to session: SessionSummary, archivedAt: String? = nil) -> SessionSummary {
         var session = session
         if let mode { session.agentMode = mode }
         if let effort { session.reasoningEffort = effort }
@@ -78,6 +82,17 @@ struct SessionChanges: Equatable, Sendable {
         if let worker { session.worker = worker }
         if let folder { session.workspacePath = folder }
         if let title { session.title = title }
+        if let pinned { session.pinned = pinned }
+        if let later {
+            if later == "off" {
+                session.laterUntil = nil
+            } else if !later.isEmpty {
+                session.laterUntil = later
+            }
+        }
+        if let archived {
+            session.archivedAt = archived ? (session.archivedAt ?? archivedAt ?? TimestampFormatter.iso()) : nil
+        }
         return session
     }
 }
@@ -85,14 +100,16 @@ struct SessionChanges: Equatable, Sendable {
 /// Shows a choice the moment it is made. What the Mac last said stays underneath and comes back
 /// if it refuses.
 struct PendingChanges: Sendable {
-    private var changes: [(id: Int, change: SessionChanges)] = []
+    private var changes: [(id: Int, change: SessionChanges, archivedAt: String?)] = []
     private var lastID = 0
 
     var isEmpty: Bool { changes.isEmpty }
 
-    mutating func add(_ change: SessionChanges) -> Int {
+    mutating func add(_ change: SessionChanges, at now: Date = Date()) -> Int {
         lastID += 1
-        changes.append((lastID, change))
+        // Capture once so repeated polls produce the same optimistic archive timestamp.
+        let archivedAt = change.archived == true ? TimestampFormatter.iso(now) : nil
+        changes.append((lastID, change, archivedAt))
         return lastID
     }
 
@@ -101,7 +118,7 @@ struct PendingChanges: Sendable {
     }
 
     func applied(to session: SessionSummary) -> SessionSummary {
-        changes.reduce(session) { $1.change.applied(to: $0) }
+        changes.reduce(session) { $1.change.applied(to: $0, archivedAt: $1.archivedAt) }
     }
 }
 
@@ -282,6 +299,10 @@ enum TimestampFormatter {
 
     static func parse(_ raw: String) -> Date? {
         isoWithFractional.date(from: raw) ?? isoStandard.date(from: raw)
+    }
+
+    static func iso(_ date: Date = Date()) -> String {
+        isoStandard.string(from: date)
     }
 
     /// The time for today, the day for anything older.

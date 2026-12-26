@@ -51,11 +51,6 @@ struct ModelLoad: Equatable {
 // MARK: - Calls that newer helpers answer
 
 extension APIClient {
-    struct Pending: Decodable, Sendable {
-        let approvals: [ApprovalRequest]
-        let questions: [UserQuestion]
-    }
-
     struct Loading: Decodable, Sendable {
         struct Model: Decodable, Sendable {
             let modelID: String
@@ -73,11 +68,6 @@ extension APIClient {
     }
 
     private struct Stopped: Decodable, Sendable { let stopped: Bool }
-
-    /// Everything that waits for an answer, over all sessions.
-    func fetchPending() async throws -> Pending {
-        try await send(method: "GET", path: "/api/pending", timeout: 15)
-    }
 
     func fetchLoading() async throws -> Loading.Model? {
         let answer: Loading = try await send(method: "GET", path: "/api/models/loading", timeout: 10)

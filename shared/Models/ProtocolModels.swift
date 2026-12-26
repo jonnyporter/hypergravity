@@ -1301,8 +1301,34 @@ struct WorkspaceFileContent: Codable, Equatable, Sendable {
     }
 }
 
-struct SessionsResponse: Codable, Sendable {
+struct SessionsResponse: Codable, Equatable, Sendable {
     let sessions: [SessionSummary]
+    /// Number of archived sessions on the helper. `nil` from an older helper without archive support.
+    var archivedCount: Int? = nil
+    /// Whether more rows remain when querying a paginated slice such as `archived_only=true`.
+    var hasMore: Bool? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case sessions
+        case archivedCount = "archived_count"
+        case hasMore = "has_more"
+    }
+
+    init(sessions: [SessionSummary], archivedCount: Int? = nil, hasMore: Bool? = nil) {
+        self.sessions = sessions
+        self.archivedCount = archivedCount
+        self.hasMore = hasMore
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sessions = try c.decodeIfPresent([SessionSummary].self, forKey: .sessions) ?? []
+        archivedCount = c.kindly(.archivedCount)
+        hasMore = c.kindly(.hasMore)
+    }
+
+    /// Pin, later, and archive controls appear only when the helper reports archive metadata.
+    var supportsOrganization: Bool { archivedCount != nil }
 }
 
 enum RunOutcome: String, Codable, Sendable {
@@ -1360,6 +1386,15 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
     var lastRun: LastRun? = nil
     /// Where it stands and what comes next. `nil` from a helper that does not say.
     var work: Work? = nil
+    var pinned: Bool = false
+    /// ISO-8601 UTC timestamp or `"needs_you"`. `nil` when not put aside.
+    var laterUntil: String? = nil
+    /// ISO-8601 UTC timestamp when archived, or `nil`.
+    var archivedAt: String? = nil
+    /// Canonical project root path from the helper. `nil` from an older helper.
+    var projectPath: String? = nil
+    /// Active Git branch from the helper. `nil` when unavailable or from an older helper.
+    var branch: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -1385,6 +1420,11 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         case activeStartedAt = "active_started_at"
         case lastRun = "last_run"
         case work
+        case pinned
+        case laterUntil = "later_until"
+        case archivedAt = "archived_at"
+        case projectPath = "project_path"
+        case branch
     }
 
     init(
@@ -1410,7 +1450,12 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         activeState: AgentState = .idle,
         activeStartedAt: String? = nil,
         lastRun: LastRun? = nil,
-        work: Work? = nil
+        work: Work? = nil,
+        pinned: Bool = false,
+        laterUntil: String? = nil,
+        archivedAt: String? = nil,
+        projectPath: String? = nil,
+        branch: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -1435,6 +1480,11 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         self.activeStartedAt = activeStartedAt
         self.lastRun = lastRun
         self.work = work
+        self.pinned = pinned
+        self.laterUntil = laterUntil
+        self.archivedAt = archivedAt
+        self.projectPath = projectPath
+        self.branch = branch
     }
 
     init(from decoder: Decoder) throws {
@@ -1474,11 +1524,26 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         // One this version does not know is as good as none.
         lastRun = try? c.decodeIfPresent(LastRun.self, forKey: .lastRun)
         work = try? c.decodeIfPresent(Work.self, forKey: .work)
+        pinned = c.kindly(.pinned) ?? false
+        let rawLater: String? = c.kindly(.laterUntil)
+        laterUntil = (rawLater?.isEmpty == false) ? rawLater : nil
+        let rawArchived: String? = c.kindly(.archivedAt)
+        archivedAt = (rawArchived?.isEmpty == false) ? rawArchived : nil
+        let rawProject: String? = c.kindly(.projectPath)
+        projectPath = (rawProject?.isEmpty == false) ? rawProject : nil
+        let rawBranch: String? = c.kindly(.branch)
+        branch = (rawBranch?.isEmpty == false) ? rawBranch : nil
     }
 
     /// It works in a folder of its own. Once its work is in main that copy can be taken away. Then
     /// it stands in the folder it was made from, until the next message brings a new one.
     var isInCopy: Bool { copyOf != nil && copyOf != workspacePath }
+
+    var isArchived: Bool { archivedAt != nil }
+
+    var isLater: Bool { laterUntil != nil && !isArchived }
+
+    var effectiveProjectPath: String { projectPath ?? copyOf ?? workspacePath }
 
     var workspaceName: String {
         let trimmed = workspacePath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -1563,6 +1628,10 @@ struct UpdateSessionRequest: Codable, Sendable {
     var contextLength: Int?
     var autoApprove: Bool?
     var workspacePath: String?
+    var pinned: Bool? = nil
+    /// `"off"`, `"needs_you"`, or an ISO-8601 UTC timestamp.
+    var later: String? = nil
+    var archived: Bool? = nil
 
     enum CodingKeys: String, CodingKey {
         case title
@@ -1574,15 +1643,42 @@ struct UpdateSessionRequest: Codable, Sendable {
         case contextLength = "context_length"
         case autoApprove = "auto_approve"
         case workspacePath = "workspace_path"
+        case pinned
+        case later
+        case archived
     }
 }
 
-struct DeleteSessionResponse: Codable, Sendable {
+struct DeleteSessionResponse: Codable, Equatable, Sendable {
     let deleted: Bool
     /// Why its own copy of the folder is still there.
     var kept: String? = nil
     /// What became of it, where that is worth knowing: it can be in the Trash.
     var note: String? = nil
+    /// ISO-8601 UTC deadline until which `undo-delete` can restore it. `nil` from an older helper
+    /// or an immediate delete.
+    var undoUntil: String? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case deleted, kept, note
+        case undoUntil = "undo_until"
+    }
+
+    init(deleted: Bool, kept: String? = nil, note: String? = nil, undoUntil: String? = nil) {
+        self.deleted = deleted
+        self.kept = kept
+        self.note = note
+        self.undoUntil = undoUntil
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        deleted = c.kindly(.deleted) ?? false
+        kept = c.kindly(.kept)
+        note = c.kindly(.note)
+        let rawUndo: String? = c.kindly(.undoUntil)
+        undoUntil = (rawUndo?.isEmpty == false) ? rawUndo : nil
+    }
 }
 
 struct SessionDetail: Codable, Equatable, Sendable {

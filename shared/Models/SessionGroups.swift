@@ -1,59 +1,248 @@
 import Foundation
 
-/// The sessions by how they stand, first what needs a person.
+/// How the session list groups rows.
+enum ListOrder: String, Codable, CaseIterable, Identifiable, Sendable {
+    case state
+    case project
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .state: return Copy.List.byState
+        case .project: return Copy.List.byProject
+        }
+    }
+}
+
+/// The sessions by how they stand (first what needs a person) or by project.
 struct SessionGroups: Equatable, Sendable {
     struct Group: Equatable, Identifiable, Sendable {
+        enum Kind: Hashable, Sendable {
+            case state(Work.State)
+            case pinned
+            case project(String)
+        }
+
+        let id: String
+        let kind: Kind
+        /// For state groups, that state; for pinned or project groups, the highest-urgency state inside.
         let state: Work.State
         let title: String
         var sessions: [SessionSummary]
+        let order: ListOrder
+        /// IDs whose effective state (including `kept`) is not `.done`.
+        let nonDoneIDs: Set<String>
 
-        var id: Work.State { state }
+        init(
+            id: String,
+            kind: Kind,
+            state: Work.State,
+            title: String,
+            sessions: [SessionSummary],
+            order: ListOrder = .state,
+            nonDoneIDs: Set<String>? = nil
+        ) {
+            self.id = id
+            self.kind = kind
+            self.state = state
+            self.title = title
+            self.sessions = sessions
+            self.order = order
+            if let nonDoneIDs {
+                self.nonDoneIDs = nonDoneIDs
+            } else {
+                self.nonDoneIDs = Set(sessions.compactMap { session in
+                    let isNonDone = session.work.map { $0.state != .done } ?? (session.isWaiting || session.isActive)
+                    return isNonDone ? session.id : nil
+                })
+            }
+        }
 
-        /// There is more of what is done than one wants to see every time.
-        var hidesSome: Bool { state == .done && sessions.count > SessionGroups.fewDone }
+        var count: Int { sessions.count }
 
-        /// The newest few of what is done, and the one that is open wherever it stands.
+        /// Whether any row is hidden when folded with nothing extra kept open.
+        var hidesSome: Bool { hidesSome(with: nil) }
+
+        /// Whether any row is hidden when folded while keeping `openID` visible.
+        func hidesSome(with openID: String? = nil) -> Bool {
+            few(with: openID).count < sessions.count
+        }
+
+        /// The newest few rows, keeping `openID`, plus pinned and non-`done` sessions in `By project`.
         func few(with openID: String? = nil) -> [SessionSummary] {
-            guard hidesSome else { return sessions }
-            let few = Array(sessions.prefix(SessionGroups.fewDone))
-            guard let openID, !few.contains(where: { $0.id == openID }), let open = sessions.first(where: { $0.id == openID }) else { return few }
-            return few + [open]
+            let limit: Int
+            let isProject: Bool
+            switch kind {
+            case .state(.done):
+                limit = SessionGroups.fewDone
+                isProject = false
+            case .project:
+                limit = SessionGroups.fewPerProject
+                isProject = true
+            case .state, .pinned:
+                return sessions
+            }
+            guard sessions.count > limit else { return sessions }
+            let keptIDs = Set(sessions.prefix(limit).map(\.id))
+            return sessions.filter { session in
+                if keptIDs.contains(session.id) || session.id == openID { return true }
+                if isProject {
+                    return session.pinned || nonDoneIDs.contains(session.id)
+                }
+                return false
+            }
         }
     }
 
     /// So many of what is done are shown until someone asks for the rest.
     static let fewDone = 5
+    /// So many rows per project are shown in `By project` until someone asks for the rest.
+    static let fewPerProject = 3
+    /// At most this many sessions show in the menu bar panel.
+    static let mostInMenuBar = 5
 
+    let order: ListOrder
     private(set) var groups: [Group] = []
+    /// Active sessions put aside until a wake time or until they need you.
+    private(set) var later: [SessionSummary] = []
+    /// Archived sessions, newest first.
+    private(set) var archived: [SessionSummary] = []
+    /// All active (non-later, non-archived) sessions indexed by state, regardless of `order`.
+    private var byState: [Work.State: [SessionSummary]] = [:]
 
-    /// - Parameter kept: how a session stood when someone opened it. It keeps its place in the
-    ///   list while it is being read, so that it does not move away under the pointer.
-    init(_ sessions: [SessionSummary], kept: [String: Work] = [:]) {
+    /// - Parameters:
+    ///   - sessions: all sessions to organize.
+    ///   - kept: how a session stood when someone opened it. It keeps its place in the
+    ///     list while it is being read, so that it does not move away under the pointer.
+    ///   - order: whether to group by state or by project.
+    init(_ sessions: [SessionSummary], kept: [String: Work] = [:], order: ListOrder = .state) {
+        self.order = order
+        archived = sessions.filter(\.isArchived).sorted {
+            (($0.archivedAt ?? $0.updatedAt), $0.id) > (($1.archivedAt ?? $1.updatedAt), $1.id)
+        }
+        later = sessions.filter(\.isLater).sorted { a, b in
+            let aDate = a.laterUntil.flatMap(TimestampFormatter.parse)
+            let bDate = b.laterUntil.flatMap(TimestampFormatter.parse)
+            switch (aDate, bDate) {
+            case let (ad?, bd?) where ad != bd: return ad < bd
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default: return (a.updatedAt, a.id) > (b.updatedAt, b.id)
+            }
+        }
+
+        let active = sessions.filter { !$0.isArchived && !$0.isLater }
         // An older helper knows three states, under the names they had.
-        let knows = sessions.contains { $0.work != nil }
+        let knows = active.contains { $0.work != nil }
         func place(_ session: SessionSummary) -> Work? {
             guard let work = session.work else { return nil }
             guard let old = kept[session.id], old.state == .ready, work.state == .done, old.why == work.why else { return work }
             return old
         }
-        let places = Dictionary(sessions.compactMap { session in place(session).map { (session.id, $0) } }, uniquingKeysWith: { first, _ in first })
-        let sorted = sessions.sorted {
-            let (a, b) = (places[$0.id]?.order ?? .max, places[$1.id]?.order ?? .max)
-            return a == b ? ($0.updatedAt, $0.id) > ($1.updatedAt, $1.id) : a < b
+        let places = Dictionary(active.compactMap { session in place(session).map { (session.id, $0) } }, uniquingKeysWith: { first, _ in first })
+        func sessionState(of session: SessionSummary) -> Work.State {
+            places[session.id]?.state ?? session.plainState
         }
-        for state in [Work.State.needsYou, .ready, .working, .done] {
-            let these = sorted.filter { (places[$0.id]?.state ?? $0.plainState) == state }
-            guard !these.isEmpty else { continue }
-            groups.append(Group(state: state, title: knows ? state.title : state.oldTitle, sessions: these))
+        func byOrderThenTime(_ a: SessionSummary, _ b: SessionSummary) -> Bool {
+            let (oa, ob) = (places[a.id]?.order ?? .max, places[b.id]?.order ?? .max)
+            return oa == ob ? (a.updatedAt, a.id) > (b.updatedAt, b.id) : oa < ob
+        }
+
+        let sorted = active.sorted(by: byOrderThenTime)
+        for workState in Work.State.displayOrder {
+            let these = sorted.filter { sessionState(of: $0) == workState }
+            if !these.isEmpty { byState[workState] = these }
+        }
+
+        switch order {
+        case .state:
+            if let needsYou = byState[.needsYou] {
+                groups.append(Group(
+                    id: "state:\(Work.State.needsYou.rawValue)",
+                    kind: .state(.needsYou),
+                    state: .needsYou,
+                    title: knows ? Work.State.needsYou.title : Work.State.needsYou.oldTitle,
+                    sessions: needsYou,
+                    order: .state
+                ))
+            }
+            let pinned = active
+                .filter { $0.pinned && sessionState(of: $0) != .needsYou }
+                .sorted { a, b in
+                    let (sa, sb) = (sessionState(of: a).rank, sessionState(of: b).rank)
+                    return sa == sb ? byOrderThenTime(a, b) : sa < sb
+                }
+            if !pinned.isEmpty {
+                let topState = pinned.map(sessionState(of:)).min { $0.rank < $1.rank } ?? .ready
+                groups.append(Group(
+                    id: "pinned",
+                    kind: .pinned,
+                    state: topState,
+                    title: Copy.List.pinned,
+                    sessions: pinned,
+                    order: .state
+                ))
+            }
+            for workState in [Work.State.ready, .working, .done] {
+                let these = (byState[workState] ?? []).filter { !$0.pinned }
+                guard !these.isEmpty else { continue }
+                groups.append(Group(
+                    id: "state:\(workState.rawValue)",
+                    kind: .state(workState),
+                    state: workState,
+                    title: knows ? workState.title : workState.oldTitle,
+                    sessions: these,
+                    order: .state
+                ))
+            }
+
+        case .project:
+            let bucketed = Dictionary(grouping: active) { Self.normalizedProjectPath($0.effectiveProjectPath) }
+            let projectGroups: [Group] = bucketed.map { path, members in
+                let ordered = members.sorted { a, b in
+                    let (sa, sb) = (sessionState(of: a), sessionState(of: b))
+                    let aNeeds = sa == .needsYou
+                    let bNeeds = sb == .needsYou
+                    if aNeeds != bNeeds { return aNeeds }
+                    if a.pinned != b.pinned { return a.pinned }
+                    if sa.rank != sb.rank { return sa.rank < sb.rank }
+                    return byOrderThenTime(a, b)
+                }
+                let topState = ordered.map(sessionState(of:)).min { $0.rank < $1.rank } ?? .done
+                let nonDone = Set(ordered.filter { sessionState(of: $0) != .done }.map(\.id))
+                return Group(
+                    id: "project:\(path)",
+                    kind: .project(path),
+                    state: topState,
+                    title: Self.projectName(for: path),
+                    sessions: ordered,
+                    order: .project,
+                    nonDoneIDs: nonDone
+                )
+            }
+            groups = projectGroups.sorted { a, b in
+                if a.state.rank != b.state.rank { return a.state.rank < b.state.rank }
+                let aRecent = a.sessions.map(\.updatedAt).max() ?? ""
+                let bRecent = b.sessions.map(\.updatedAt).max() ?? ""
+                if aRecent != bRecent { return aRecent > bRecent }
+                return (a.title.lowercased(), a.id) < (b.title.lowercased(), b.id)
+            }
         }
     }
 
-    /// As they stand in the list, for the number keys.
+    /// As they stand in the list, for the number keys and arrow navigation.
     var all: [SessionSummary] { groups.flatMap(\.sessions) }
 
-    subscript(_ state: Work.State) -> [SessionSummary] { groups.first { $0.state == state }?.sessions ?? [] }
+    subscript(_ state: Work.State) -> [SessionSummary] { byState[state] ?? [] }
 
     var waiting: [SessionSummary] { self[.needsYou] }
+
+    /// Up to 5 active sessions in priority order (`Needs you`, `Ready`, `Working`).
+    /// Never includes `Done`, `Later`, or `Archived`.
+    var menuBarSessions: [SessionSummary] {
+        Array((self[.needsYou] + self[.ready] + self[.working]).prefix(Self.mostInMenuBar))
+    }
 
     /// The one after the current one among those that need you, starting over at the end.
     func nextWaiting(after id: String?) -> SessionSummary? {
@@ -61,9 +250,35 @@ struct SessionGroups: Equatable, Sendable {
         guard let id, let index = waiting.firstIndex(where: { $0.id == id }) else { return waiting.first }
         return waiting[(index + 1) % waiting.count]
     }
+
+    private static func normalizedProjectPath(_ path: String) -> String {
+        var trimmed = path
+        while trimmed.count > 1, trimmed.hasSuffix("/") {
+            trimmed.removeLast()
+        }
+        return trimmed.isEmpty ? "/" : trimmed
+    }
+
+    private static func projectName(for path: String) -> String {
+        let trimmed = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if trimmed.isEmpty { return "/" }
+        let name = (path as NSString).lastPathComponent
+        return name.isEmpty ? path : name
+    }
 }
 
 extension Work.State {
+    fileprivate static let displayOrder: [Work.State] = [.needsYou, .ready, .working, .done]
+
+    fileprivate var rank: Int {
+        switch self {
+        case .needsYou: return 0
+        case .ready: return 1
+        case .working: return 2
+        case .done: return 3
+        }
+    }
+
     var title: String {
         switch self {
         case .needsYou: return Copy.List.needsYou
