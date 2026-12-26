@@ -129,6 +129,19 @@ def test_the_list_that_we_ship_is_whole() -> None:
         assert len(one.revision) == 40 and one.size > 10**8 and one.ahead > 0 and one.shape
 
 
+def test_the_mixture_helper_belongs_to_the_mlx_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    listed = helpers.read_json(Path(helpers.__file__).with_name("helpers.json"))["helpers"]
+    monkeypatch.setattr(helpers, "_known", lambda: tuple(Known(**item) for item in listed))
+    model = Found(path="/models/Qwen3.6-35B-A3B-4bit", form="mlx")
+    known = helpers.known_for(model)
+    assert known and known.licence == "Apache-2.0"
+    assert known.found.shape["windows"] == {"2048": 24576}
+    helper = helpers.for_model(model, [known.found])
+    assert helper and helper.ahead == 3 and helper.size == 1052513456
+    assert helpers.known_for(Found(path=model.path, form="gguf")) is None
+    assert helpers.known_for(Found(path="/models/Qwen3.5-35B-A3B", form="mlx")) is None
+
+
 def test_a_helper_never_takes_room_that_the_work_needs() -> None:
     found = Found(path="/big.gguf", form="gguf", size=10 * GIB, context=131072, shape={"per_token": 65536})
     helper = Found(path="/small.gguf", form="gguf", size=GIB, shape={"windows": {"2048": 20480}})

@@ -23,11 +23,12 @@ _GAP = -1
 class Lookup:
     """Finds where the last tokens stood before, and guesses that the same comes after them."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, pairs: bool = False) -> None:
+        self._pairs = pairs
         # Everything that was said, and files beside it, with gaps between them.
         self._text: list[int] = []
-        # Where every three tokens in a row were followed by something.
-        self._after: dict[tuple[int, int, int], list[int]] = {}
+        # Where each short sequence was followed by something.
+        self._after: dict[tuple[int, ...], list[int]] = {}
         # The answer so far with some tokens before it, and where in `_text` it runs along.
         self._said: list[int] = []
         self._at = 0
@@ -44,6 +45,10 @@ class Lookup:
             text.append(_GAP)
         begin = len(text)
         text.extend(tokens)
+        if self._pairs:
+            for end in range(max(2, begin), len(text)):
+                self._after.setdefault((text[end - 2], text[end - 1]), []).append(end)
+            return
         for end in range(max(3, begin), len(text)):
             self._after.setdefault((text[end - 3], text[end - 2], text[end - 1]), []).append(end)
 
@@ -86,9 +91,11 @@ class Lookup:
         text, said = self._text, self._said
         if self._sure:
             return self._up_to_gap(self._at, most), 6
-        if len(said) < 3:
+        if len(said) < (2 if self._pairs else 3):
             return [], 0
-        places = self._after.get((said[-3], said[-2], said[-1]), ())
+        key = (said[-2], said[-1]) if self._pairs else (said[-3], said[-2], said[-1])
+        places = self._after.get(key, ())
+        bonus = 1 if self._pairs else 8
         best, best_length = 0, 0
         for at in [*places[-24:], self._at]:
             if at >= len(text):
@@ -97,7 +104,7 @@ class Lookup:
             while length < 32 and length < len(said) and at > length and text[at - 1 - length] == said[-1 - length]:
                 length += 1
             # The text it runs along already is the better guess, also after few tokens.
-            if length + (8 if at == self._at and length else 0) >= best_length + (8 if best == self._at and best_length else 0):
+            if length + (bonus if at == self._at and length else 0) >= best_length + (bonus if best == self._at and best_length else 0):
                 best, best_length = at, length
         if not best_length:
             return [], 0
@@ -133,17 +140,29 @@ class Costs:
     # What it takes besides when the helper makes the guesses.
     _HELPER = 0.25
 
-    def __init__(self) -> None:
-        self.one = 0.05
+    # The mixture reads different experts for each token. Long guesses cost much more.
+    VERIFY = (1, 2, 4, 8)
+    _MIXTURE = ((1, 1.0), (2, 1.31), (4, 1.78), (8, 2.8), (12, 4.0), (16, 5.0), (24, 7.7), (32, 10.0))
+
+    def __init__(self, *, mixture: bool = False) -> None:
+        self.mixture = mixture
+        usual = self._MIXTURE if mixture else self._USUAL
+        self.one = 0.0091 if mixture else 0.05
         self._steps = 0
-        self._share = dict(self._USUAL)
-        self._helped = {size: share + self._HELPER for size, share in self._USUAL}
+        self._share = dict(usual)
+        self._helped = {size: share + (0.5 if mixture else self._HELPER) for size, share in usual}
         self.measured: Sequence[Sequence[float]] = ()
 
     def take(self, measured: Sequence[Sequence[float]]) -> None:
         """For each size the seconds of a step, and those of the helper's guesses for it."""
         if measured:
             self.measured, self.one = measured, measured[0][1]
+            if self.mixture:
+                for size, alone, helped in measured:
+                    if size in self.VERIFY:
+                        self._share[int(size)] = alone / self.one
+                        self._helped[int(size)] = (alone + helped) / self.one
+                return
             self._share = {int(size): alone / self.one for size, alone, _ in measured}
             self._helped = {int(size): (alone + helped) / self.one for size, alone, helped in measured}
 
@@ -151,13 +170,16 @@ class Costs:
         return self.one * (self._helped if helped else self._share)[self._size(rows)]
 
     def _size(self, rows: int) -> int:
-        return next((size for size in self._share if rows <= size), 32)
+        for size in self._share:
+            if rows <= size:
+                return size
+        return max(self._share)
 
     def learn(self, rows: int, seconds: float, helped: bool = False) -> None:
         self._steps += 1
         # The first ones are believed. Later a single one says little: something else may have run.
         off = seconds / self.of(rows, helped)
-        off = off if self._steps < 4 else min(2.0, max(0.5, off))
+        off = off if self._steps < 4 and not self.mixture else min(2.0, max(0.5, off))
         self.one *= off ** max(0.15, 1 / self._steps)
         if rows > 1:
             shares, size = self._helped if helped else self._share, self._size(rows)
@@ -237,26 +259,26 @@ class Guesser:
         self._luck = {"helper": Luck(0.85), "text": Luck(0.85)}
         # Steps without the helper that are still to come, how many it will be the next time, and
         # whether it has been tried since.
-        self._rest, self._pause, self._tried = 0, 2, False
+        # For the mixture, even a short unsuccessful probe costs more than two singles.
+        self._first_pause = 8 if costs.mixture else 2
+        self._rest, self._pause, self._tried = 0, self._first_pause, False
 
     def plan(self, room: int, sure: Sequence[int] = ()) -> Plan:
         """`room` is how many tokens may still be written after the next one, and `sure` are those
         that have to come next in any case."""
+        if self.costs.mixture:
+            if sure or not self._on or min(room, self._helper_most) < 3:
+                return self._copy(room, sure)
+            # A second group of four rows rarely pays for the extra guesses.
+            helper, speed = self._helper(3)
+            text = self._copy(room, sure, speed if helper.count else 0.0)
+            return text if text.count else helper
         if sure:
             return self._after(tuple(sure[:MOST]), room)
         if not self._on or room <= 0:
             return NOTHING
         # A little more than without guesses, or it is not worth the trouble.
-        best, best_speed = NOTHING, 1.03 / self.costs.of(1)
-        if self._helper_most:
-            signs = (1.0,) * min(self._helper_most, room)
-            count, speed = self._most_worth("helper", signs)
-            if speed > best_speed:
-                best, best_speed = Plan("helper", (), count, signs[:count]), speed
-            elif self._resting():
-                self._rest -= 1
-            else:
-                best = Plan("helper", (), min(3, len(signs)), signs[:3])
+        best, best_speed = self._helper(room) if self._helper_most else (NOTHING, 1.03 / self.costs.of(1))
         found, length = self.lookup.guess(min(MOST, room))
         if found:
             signs = (_agreeing(length),) * len(found)
@@ -264,6 +286,40 @@ class Guesser:
             if speed > best_speed:
                 best = Plan("text", tuple(found[:count]), count, signs[:count])
         return best
+
+    def _helper(self, room: int) -> tuple[Plan, float]:
+        minimum = (1.10 if self.costs.mixture else 1.03) / self.costs.of(1)
+        signs = (1.0,) * min(self._helper_most, room)
+        count, speed = self._most_worth("helper", signs)
+        if speed > minimum:
+            return Plan("helper", (), count, signs[:count]), speed
+        if self._resting():
+            self._rest -= 1
+            return NOTHING, minimum
+        return Plan("helper", (), min(3, len(signs)), signs[:3]), minimum
+
+    def _copy(self, room: int, sure: Sequence[int], alternative: float = 0.0) -> Plan:
+        """Only a few widths need compiling. A short match buys one guess, a longer one buys more."""
+        if room <= 0:
+            return NOTHING
+        found, length = self.lookup.guess(min(7, room)) if self._on else ([], 0)
+        fixed = list(sure[:room])
+        if found[: len(fixed)] != fixed:
+            found = fixed
+        if not found or length < 2 and not fixed:
+            return NOTHING
+        # Approximate continuation rates from the replay. Count fixed bytes at their usual spelling.
+        chance = 0.5 if length == 2 else 0.7 if length < 6 else 0.8 if length < 10 else 0.94
+        count, speed = 0, 0.0 if fixed else max(alternative, 1.03 / self.costs.of(1))
+        for rows in Costs.VERIFY[1:]:
+            if rows > len(found) + 1:
+                break
+            prefix = min(len(fixed), rows - 1)
+            expected = prefix + (1 - chance ** (rows - prefix)) / (1 - chance)
+            rate = expected / self.costs.of(rows)
+            if rate > speed:
+                count, speed = rows - 1, rate
+        return Plan("sure" if fixed else "text", tuple(found[:count]), count) if count else NOTHING
 
     def _resting(self) -> bool:
         """The helper does not pay just now. It is tried again after a pause, because the text may have
@@ -284,6 +340,8 @@ class Guesser:
         best, best_speed, hope = 0, 0.0, 1.0
         for count, alive in enumerate(self._luck[source].alive(signs), 1):
             hope += alive
+            if self.costs.mixture and count != 3:
+                continue
             speed = hope / self.costs.of(count + 1, source == "helper")
             if speed > best_speed:
                 best, best_speed = count, speed
@@ -295,7 +353,7 @@ class Guesser:
         if plan.source == "helper":
             self._tried = True
             if right > 1:
-                self._pause = 2
+                self._pause = self._first_pause
         self.costs.learn(plan.count + 1, seconds, helped=plan.source == "helper")
 
 

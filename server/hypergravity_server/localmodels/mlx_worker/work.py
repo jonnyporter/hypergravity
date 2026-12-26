@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from .drafts import Costs, Guesser
+from .drafts import Costs, Guesser, Lookup
 from .kept import Kept, Talk, places
 from .prompt import Message, Piece, Refused, Said, Template, Unreadable, common, whole, without_pictures
 from .speech import Speech
@@ -111,7 +111,7 @@ class Worker:
         self._context, self._marks = context, marks
         self._eyes = brain.eyes
         self._kept = Kept(brain.fresh, self._encode)
-        self._costs = Costs()
+        self._costs = Costs(mixture=getattr(brain, "mixture", False))
 
         self._orders: dict[str, Callable[[Order], dict[str, Any]]] = {
             "answer": self._answer, "ahead": self._ahead, "save": self._save, "restore": self._restore,
@@ -387,8 +387,8 @@ class Worker:
 
     def _look_into(self, talk: Talk, tokens: list[int], kept: int, messages: list[Message]) -> None:
         """What the answer may repeat: all that was said, and files as they would look inside a call."""
-        if len(talk.lookup) > 6 * self._context:
-            talk.lookup, talk.looked, talk.files = type(talk.lookup)(), 0, set()
+        if len(talk.lookup) > 6 * self._context or self._costs.mixture and not len(talk.lookup):
+            talk.lookup, talk.looked, talk.files = Lookup(pairs=self._costs.mixture), 0, set()
         talk.lookup.add(tokens[min(talk.looked, kept) :], apart=kept < talk.looked)
         talk.looked = len(tokens)
         for message in messages if self._known.style in _ESCAPED else ():

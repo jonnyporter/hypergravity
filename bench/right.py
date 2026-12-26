@@ -1029,7 +1029,7 @@ def _answer_one(
         lookup.begin([*prepared.prefix[-32:], *suffix][-32:])
         guesser = Guesser(lookup, costs, machine.helper_most, on=True)
     else:
-        guesser = Guesser(Lookup(), Costs(), 0, on=False)
+        guesser = Guesser(Lookup(), Costs(mixture=getattr(machine, "mixture", False)), 0, on=False)
 
     speech = Speech(known.style, None, prepared.opened[index])
     reader = tokens.reader()
@@ -1153,7 +1153,7 @@ def run_ways(
                 continue
 
             mark = state.mark()
-            costs = Costs()
+            costs = Costs(mixture=getattr(machine, "mixture", False))
             if needs_helper and len(prepared.prefix) >= max(Costs.SIZES):
                 costs.take(machine.measure(state, prepared.prefix, lambda: False))
 

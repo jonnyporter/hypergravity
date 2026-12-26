@@ -50,11 +50,28 @@ def causal(q: mx.array, k: mx.array, v: mx.array, *, scale: float, window: int) 
     return _usual(q, k, v, scale=scale, mask="causal" if q.shape[2] > 1 else None)
 
 
-def teach_attention() -> None:
+def _mixture_attention(q: mx.array, k: Any, v: Any, *, scale: float, mask: Any = None, **more: Any) -> mx.array:
+    # For long reads MLX can build the entire score matrix. Finish one group of
+    # heads before allocating the other, without cutting any of the sums.
+    if (
+        isinstance(mask, str) and mask == "causal" and more.get("sinks") is None
+        and isinstance(k, mx.array) and isinstance(v, mx.array) and q.ndim == k.ndim == 4
+        and q.shape[:2] == (1, 16) and k.shape[:2] == (1, 2) and v.shape == k.shape
+        and q.shape[-1] == k.shape[-1] == 256 and q.dtype == k.dtype == v.dtype == mx.bfloat16
+        and q.shape[2] >= 1024 and q.shape[2] * k.shape[2] >= 8 * 1024**2
+    ):
+        first = _usual(q[:, :8], k[:, :1], v[:, :1], scale=scale, mask=mask, **more)
+        mx.eval(first)
+        second = _usual(q[:, 8:], k[:, 1:], v[:, 1:], scale=scale, mask=mask, **more)
+        return mx.concatenate([first, second], axis=1)
+    return _attention(q, k, v, scale=scale, mask=mask, **more)
+
+
+def teach_attention(*, mixture: bool = False) -> None:
     """The families hand a window to MLX as an array of yes and no, and that takes the long way.
     There is a quicker one for whoever knows that it is a window."""
     if mx.default_device() == mx.gpu:
-        mx.fast.scaled_dot_product_attention = _attention
+        mx.fast.scaled_dot_product_attention = _mixture_attention if mixture else _attention
 
 
 class Window(RotatingKVCache):

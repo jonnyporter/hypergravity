@@ -310,18 +310,19 @@ def cheap() -> Costs:
     return costs
 
 
+class Never(Guesser):
+    def plan(self, room: int, sure: Any = ()) -> Any:
+        from hypergravity_server.localmodels.mlx_worker.drafts import NOTHING
+
+        return NOTHING
+
+
 @pytest.mark.parametrize("temperature", [0.0, 0.9])
 def test_guesses_change_nothing(tiny: Any, helped: Any, temperature: float) -> None:
     tokens = words(90)
     how = {"temperature": temperature, "top_p": 0.9, "top_k": 40, "seed": 11}
     alone, writer = written(tiny, tokens, guesser=Guesser(Lookup(), Costs()), most=1, **how)
     assert len(alone) == 1
-
-    class Never(Guesser):
-        def plan(self, room: int, sure: Any = ()) -> Any:
-            from hypergravity_server.localmodels.mlx_worker.drafts import NOTHING
-
-            return NOTHING
 
     alone, writer = written(tiny, tokens, guesser=Never(Lookup(), Costs()), **how)
     assert len(alone) == 150 and writer.guessed == 0
@@ -459,6 +460,23 @@ def test_calls_are_never_broken(tiny: Any, helped: Any, begun: str) -> None:
             assert set(given.get("sizes", ())) <= {1, 22, 333}
     # From nothing but its first mark a model of random numbers seldom gets to the end of a call.
     assert "paint" in names or "paint" not in begun
+
+
+@pytest.mark.parametrize("temperature", [0.0, 0.8])
+def test_a_fixed_spelling_can_still_have_several_tokenizations(tiny: Any, temperature: float) -> None:
+    from hypergravity_server.localmodels.mlx_worker.grammar import Grammar
+
+    vocab = _Vocabulary()
+    # The encoder spells this one byte at a time. The model can also take it in one token.
+    vocab.parts[-2] = b"unction"
+    answers = []
+    for choice in (Never, Guesser):
+        rules = Grammar("qwen", _TOOLS, vocab, "", frozenset([WORDS - 1]))
+        rules.took(vocab.encode("<tool_call>\n<"))
+        guesser = choice(Lookup(pairs=True), Costs(mixture=True))
+        tokens, _ = written(tiny, words(90), guesser=guesser, most=10, temperature=temperature, seed=7, rules=rules)
+        answers.append(tokens)
+    assert answers[1] == answers[0]
 
 
 def test_an_end_does_not_cut_a_call(tiny: Any) -> None:

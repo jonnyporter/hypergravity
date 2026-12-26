@@ -44,7 +44,7 @@ _SMALLER = 16
 
 
 class Helper:
-    def __init__(self, folder: Path, network: Any) -> None:
+    def __init__(self, folder: Path, network: Any, *, pack: bool = False) -> None:
         from mlx_vlm.speculative.drafters.dflash2 import dflash2
         from mlx_vlm.speculative.drafters.dflash2.config import DFlash2Config
 
@@ -85,6 +85,12 @@ class Helper:
         kind = getattr(table, "scales", table.weight).dtype
         own = {name: part for name, part in net.parameters().items() if name not in ("embed_tokens", "lm_head")}
         net.update(tree_map(lambda a: a.astype(kind) if mx.issubdtype(a.dtype, mx.floating) else a, own))
+        if pack and not packed:
+            # Only the helper's projections. The vocabulary belongs to the large model.
+            def projection(path: str, layer: nn.Module) -> bool:
+                return path.split(".")[0] in own and isinstance(layer, nn.Linear) and layer.weight.shape[1] % 64 == 0
+
+            nn.quantize(net, group_size=64, bits=4, class_predicate=projection)
         mx.eval(net.parameters())
         # Layers of the large model whose output it looks at.
         self.wanted = tuple(config.target_layer_ids)

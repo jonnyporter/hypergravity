@@ -694,7 +694,7 @@ def measure_at(
     began = time.perf_counter()
     first = machine.read(state, question_tokens, lambda _: guard.check())
     assert first is not None
-    how = How(Guesser(Lookup(), Costs(), on=False), frozenset(), write_tokens + 1, guard.stopped)
+    how = How(Guesser(Lookup(), Costs(mixture=getattr(machine, "mixture", False)), on=False), frozenset(), write_tokens + 1, guard.stopped)
     writer = machine.write(state, first, how)
     stream = writer.run()
     next(stream)

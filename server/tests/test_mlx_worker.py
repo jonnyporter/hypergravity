@@ -459,3 +459,95 @@ def test_memory_goes_back_when_nobody_asks(monkeypatch: pytest.MonkeyPatch) -> N
     threading.Thread(target=ask).start()
     order = wire.next(rested.set)
     assert rested.is_set() and order and order["id"] == 1 and wire.next() is None
+
+
+def test_pairs_in_the_mixture_keep_the_longest_context_and_the_latest_tie() -> None:
+    lookup = Lookup(pairs=True)
+    lookup.add([7, 1, 2, 3, 4, 5, 1, 2, 6])
+    lookup.begin([1, 2])
+    assert lookup.guess(1) == ([6], 2)
+    lookup.begin([7, 1, 2])
+    assert lookup.guess(2) == ([3, 4], 3)
+    lookup.add([9, 10], apart=True)
+    lookup.add([11, 12, 13], apart=True)
+    lookup.begin([9, 10])
+    assert lookup.guess(2)[0] == []
+    lookup.begin([10, 11])
+    assert lookup.guess(2)[0] == []
+    lookup.said([15, 16, 17, 15, 16])
+    assert lookup.guess(1)[0] == [17]
+    dense = Lookup()
+    dense.add([1, 2, 6])
+    dense.begin([1, 2])
+    assert dense.guess(1) == ([], 0)
+
+
+def test_mixture_reuses_widths_and_stays_in_the_exact_layers() -> None:
+    costs = Costs(mixture=True)
+    lookup = Lookup(pairs=True)
+    lookup.add(range(100))
+    guesser = Guesser(lookup, costs)
+    for length, count in [(2, 1), (3, 3), (10, 7)]:
+        lookup.begin(list(range(20 - length, 20)))
+        plan = guesser.plan(31)
+        assert plan.count == count
+        assert plan.tokens == tuple(range(20, 20 + count))
+    assert guesser.plan(0) is NOTHING
+    assert guesser.plan(2).count == 1
+    assert guesser.plan(5, [101, 102, 103, 104]).tokens == (101, 102, 103)
+    assert guesser.plan(99, list(range(31))).count == 7
+    assert Guesser(lookup, costs, on=False).plan(20) is NOTHING
+    assert Guesser(lookup, costs, on=False).plan(20, [101]).tokens == (101,)
+    assert costs.of(8) > 2 * costs.of(1)
+    assert Costs().of(8) < 2 * Costs().of(1)
+
+
+def test_a_partial_measurement_uses_its_largest_size_for_longer_steps() -> None:
+    costs = Costs()
+    costs.take([(1, 0.01, 0.0), (4, 0.02, 0.01), (8, 0.03, 0.02)])
+    assert costs.of(3) == costs.of(4)
+    assert costs.of(32) == costs.of(8)
+    assert costs.of(64, helped=True) == costs.of(8, helped=True)
+    costs.learn(24, 0.04, helped=True)
+    assert costs.of(24, helped=True) == costs.of(8, helped=True)
+
+
+def test_measured_prices_can_rule_out_a_mixture_copy() -> None:
+    costs = Costs(mixture=True)
+    lookup = Lookup(pairs=True)
+    lookup.add(range(40))
+    lookup.begin([3, 4])
+    guesser = Guesser(lookup, costs)
+    assert guesser.plan(7).count == 1
+    costs.take([(1, 0.01, 0), (2, 0.02, 0.01), (4, 0.04, 0.01), (8, 0.05, 0.01)])
+    assert guesser.plan(7) is NOTHING
+    assert guesser.plan(7, [5]).tokens == (5,)
+    costs.take([(1, 0.01, 0), (2, 0.016, 0.01), (4, 0.017, 0.01), (8, 0.05, 0.01)])
+    assert guesser.plan(7).count == 3
+    assert costs.of(32) >= costs.of(8)
+
+
+def test_the_mixture_uses_the_helper_for_weak_matches_and_rests_when_it_misses() -> None:
+    costs = Costs(mixture=True)
+    lookup = Lookup(pairs=True)
+    lookup.add(range(100))
+    guesser = Guesser(lookup, costs, 7)
+    lookup.begin([18, 19])
+    assert guesser.plan(7).source == "helper"
+    assert guesser.plan(7, [10]).tokens == (10,)
+    assert guesser.plan(2).source != "helper"
+    lookup.begin(list(range(20)))
+    assert guesser.plan(7).tokens == tuple(range(20, 27))
+    lookup.begin([])
+    probes = []
+    for step in range(100):
+        plan = guesser.plan(7)
+        if plan.count:
+            assert plan.source == "helper" and plan.count == 3
+            probes.append(step)
+        guesser.learn(plan, 0, costs.of(plan.count + 1, helped=bool(plan.count)))
+    assert len(probes) < 10
+    assert probes[2] - probes[1] > 8
+    assert probes[-1] > 50
+    lookup.begin([18, 19])
+    assert guesser.plan(7).tokens == (20,)

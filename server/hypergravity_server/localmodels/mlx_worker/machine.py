@@ -31,6 +31,8 @@ if TYPE_CHECKING:
 AT_ONCE = 2048
 # So much freed memory MLX may keep for the next step. Without a limit it was three times that while reading, and no quicker.
 _HELD_BACK = 512 * 2**20
+# The mixture writes into its own buffers and needs no second copy of the conversation.
+_MIXTURE_CACHE = 256 * 2**20
 # Conversations longer than this keep full-attention layers in 8-bit parts.
 _LONG = 131072
 
@@ -47,6 +49,8 @@ class Machine:
         self._length = length
         # The same for a few tokens at once, and for the experts when a long text is read.
         self._few = mixture.QuickMixture(self.words) if mixture.fits(self.words) else None
+        self.mixture = self._few is not None
+        teach_attention(mixture=self.mixture)
         experts.teach(holder["layers"])
         self.helper: Helper | None = None
         self.eyes: Eyes | None = None
@@ -54,7 +58,7 @@ class Machine:
         self._counts_rows = hasattr(self.words, "_rope_deltas")
 
     def add_helper(self, folder: Path) -> None:
-        self.helper = Helper(folder, self.network)
+        self.helper = Helper(folder, self.network, pack=self.mixture)
         self.watch.wanted = self.helper.wanted
 
     def fresh(self) -> State:
@@ -72,10 +76,15 @@ class Machine:
         `told` hears many times a second how many are done. It may raise something to stop this:
         then the state is where the last whole piece ended.
         """
-        mx.set_cache_limit(_HELD_BACK)
+        mx.set_cache_limit(_MIXTURE_CACHE if self.mixture else _HELD_BACK)
         last, start = None, 0
+        # Short tool results can take a second to compile. Reuse the writer's
+        # widths for the larger ones. Keep smaller reads in a single pass.
+        split = self.mixture and max(Costs.VERIFY) < len(tokens) <= mixture.READ and min(tokens) >= 0
         while start < len(tokens):
             end = min(start + AT_ONCE, len(tokens))
+            if split:
+                end = start + max(n for n in Costs.VERIFY if n <= end - start)
             # A picture stays in one piece where it can.
             end = max(end if (begin := whole(tokens, end)) <= start else begin, start + 1)
             last = self._read_piece(state, tokens[start:end], lambda done, start=start: told(start + done), end == len(tokens))
@@ -126,7 +135,8 @@ class Machine:
     def measure(self, state: State, tokens: Sequence[int], halt: Callable[[], bool]) -> list[tuple[int, float, float]]:
         """For each number of tokens how long a step takes here, and the helper's guesses for it. `tokens` is what
         was read, and the state stays as it is. Nothing if somebody comes who wants something."""
-        least = dict.fromkeys(Costs.SIZES if len(tokens) >= max(Costs.SIZES) else (), (math.inf, math.inf))
+        sizes = Costs.VERIFY if self.mixture else Costs.SIZES
+        least = dict.fromkeys(sizes if len(tokens) >= max(sizes) else (), (math.inf, math.inf))
         for size in [*least] * 3:
             if halt():
                 return []
@@ -161,11 +171,11 @@ class Machine:
 
     def write(self, state: State, first: mx.array, how: How) -> Writer:
         # A step may copy all that is kept, and needs that much again for the next copy.
-        mx.set_cache_limit(_HELD_BACK + state.bytes)
+        mx.set_cache_limit(_MIXTURE_CACHE if self.mixture else _HELD_BACK + state.bytes)
         return Writer(self, state, first, how)
 
     def _pass(self, state: State, tokens: mx.array, last_only: bool = False, **given: Any) -> mx.array:
-        if self._few and tokens.shape[1] <= mixture.MOST and not given:
+        if self._few and tokens.shape[1] <= (mixture.READ if last_only else mixture.MOST) and not given:
             return self._few(tokens[0], state.caches, state.position, last_only=last_only)[None]
         if self._counts_rows:
             given["position_ids"] = state.positions(tokens.shape[1])
@@ -182,7 +192,6 @@ class Machine:
 
 def _load(folder: Path, progress: Callable[[float], None]) -> Any:
     open_networks()
-    teach_attention()
     from mlx_vlm.utils import load_model
 
     network = load_model(folder, lazy=True)

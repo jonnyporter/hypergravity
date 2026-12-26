@@ -109,7 +109,10 @@ class Writer:
                 token, coming = self._arrived(coming), None
                 yield self._new([token])
                 continue
-            new = self._several(token, plan, len(sure))
+            # Fixed bytes can still be written with different tokens. Check the mixture's
+            # grammar guesses with the same sampler as a single row.
+            forced = 0 if self._guesser.costs.mixture else min(len(sure), plan.count)
+            new = self._several(token, plan, forced)
             token = new[-1]
             yield self._new(new)
         if coming is not None:

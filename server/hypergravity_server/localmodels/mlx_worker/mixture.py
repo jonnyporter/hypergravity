@@ -13,7 +13,7 @@ itself. Here a layer has six steps:
     asked      the first half of the experts that were chosen
     answered   the second half, added to the token
 
-A token goes through the same chain of sums whether it is alone or one of 16, so guesses change
+A token goes through the same chain of sums whether it is alone or one of 32, so guesses change
 nothing about what is written.
 
 The kernels for the experts and the delta rule follow those of mlx-serve (MIT, see mac/licenses). New
@@ -31,15 +31,15 @@ import mlx.core as mx
 from mlx.utils import tree_flatten
 from mlx_vlm.models.cache import ArraysCache, KVCache
 
-# So many tokens at once go through these kernels. A longer piece is read by the library's layers.
-MOST = 16
+# Keep the reading boundary. Verification uses the same sums up to 32 rows.
+READ, MOST = 16, 32
 # Rows of the ring that the delta rule reads the last tokens from: three before the first, those of
 # the last step that may still count, the new ones, and as many again that are on their way.
-RING = 64
+RING = 128
 # How many outputs of a matrix one SIMD group computes. Never by the number of tokens: the sums of
 # squares come in these parts, and in another order the last digits would differ.
 EACH = 4
-# From so many tokens on, each expert is read once for all of them that ask it.
+# From two tokens on, share expert weights within each group of up to eight.
 SHARING = 2
 # How many tokens more get a place at once when the kept words need more room.
 ROOM = 1024
@@ -97,6 +97,28 @@ _ADD = r"""
     }
 """
 
+# A single token has little parallel work. Give each output a SIMD group of its
+# own, then sum the squares in the same groups of four as for several tokens.
+_ADD_ONE = r"""
+    threadgroup float values[8];
+    const int group = int(simdgroup_index_in_threadgroup);
+    const T now = T(float(before[begin]) + simd_sum(sum[0][0]));
+    if (lane == 0) {
+        after[begin] = now;
+        next[begin] = T(float(now) * float(norm[begin]));
+        values[group] = float(now);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (group == 0 && lane < 2) {
+        float square = 0.0f;
+        UNROLL for (int e = 0; e < 4; ++e) {
+            const float one = values[lane * 4 + e];
+            square = fma(one, one, square);
+        }
+        parts[begin / 4 + lane] = square;
+    }
+"""
+
 _PREPARE = r"""
     const size_t place = (size_t(thread_position_in_grid.y) * WIDE) + thread_position_in_grid.x * EACH;
     float square = 0.0f;
@@ -110,6 +132,7 @@ _PREPARE = r"""
 
 # Tokens with a packed matrix. A lane takes 16 numbers of each 512, eight at a time.
 _PRODUCT = r"""
+    const int FIRST = (TILED ? int(thread_position_in_grid.z) * TOKENS : 0);
     const int lane = int(thread_index_in_simdgroup), begin = int(thread_position_in_grid.y) * EACH;
     float sum[EACH][TOKENS];
     UNROLL for (int e = 0; e < EACH; ++e) UNROLL for (int n = 0; n < TOKENS; ++n) sum[e][n] = 0.0f;
@@ -121,7 +144,7 @@ _PRODUCT = r"""
                 eight<BITS>(w + row * (SIZE / 32 * BITS) + (at / 8 + two) * BITS / 4, float(scales[group]), float(biases[group]), weights[e]);
             }
             UNROLL for (int n = 0; n < TOKENS; ++n) {
-                const device vec<T, 4>* from = (const device vec<T, 4>*)(x + size_t(n) * SIZE + at + 8 * two);
+                const device vec<T, 4>* from = (const device vec<T, 4>*)(x + size_t(FIRST + n) * SIZE + at + 8 * two);
                 const float4 a = float4(from[0]), b = float4(from[1]);
                 UNROLL for (int e = 0; e < EACH; ++e) sum[e][n] = chain(weights[e], a, b, sum[e][n]);
             }
@@ -131,7 +154,7 @@ _PRODUCT = r"""
 _AS_IT_IS = r"""
     UNROLL for (int e = 0; e < EACH; ++e) UNROLL for (int n = 0; n < TOKENS; ++n) {
         const float found = simd_sum(sum[e][n]);
-        if (lane == 0) out[size_t(n) * WIDE + begin + e] = OUT(found);
+        if (lane == 0) out[size_t(FIRST + n) * WIDE + begin + e] = OUT(found);
     }
 """
 
@@ -196,6 +219,14 @@ _ASKED_ALONE = r"""
 # Some tokens, of which several often ask the same expert. First the list of experts that anybody asks, by
 # their numbers, and which token has which of them at which place.
 _ROUTES = r"""
+    const int first = (TILED ? int(threadgroup_position_in_grid.y) * TOKENS : 0);
+    parts += first * PARTS;
+    wishes += first * EXPERTS;
+    shared_door += first;
+    shares += first * SLOTS;
+    experts += first * (SLOTS - 1);
+    asks += first * (SLOTS - 1);
+    places += first * (SLOTS - 1) * TOKENS;
     const int lane = int(thread_index_in_simdgroup), n = int(simdgroup_index_in_threadgroup);
     const float by = to_size(parts + size_t(n) * PARTS, PARTS, SIZE, eps, lane);
 """
@@ -234,7 +265,17 @@ _LISTED = r"""
 
 # Each group of threads takes one expert of that list, with all tokens that ask it.
 _ASKED_BY_SOME = r"""
-    const int lane = int(thread_index_in_simdgroup), begin = int(thread_position_in_grid.y) * EACH, spot = int(thread_position_in_grid.z);
+    const int lane = int(thread_index_in_simdgroup), begin = int(thread_position_in_grid.y) * EACH;
+    const int at = int(thread_position_in_grid.z), spot = TILED ? at % (TOKENS * SLOTS) : at;
+    const int first = TILED ? at / (TOKENS * SLOTS) * TOKENS : 0;
+    x += first * SIZE;
+    parts += first * PARTS;
+    shared_gate += first * WIDE;
+    shared_up += first * WIDE;
+    out += first * SLOTS * WIDE;
+    experts += first * (SLOTS - 1);
+    asks += first * (SLOTS - 1);
+    places += first * (SLOTS - 1) * TOKENS;
     if (spot >= TOKENS * (SLOTS - 1)) {
         // The one that everybody asks.
         const int n = spot - TOKENS * (SLOTS - 1);
@@ -332,7 +373,12 @@ _ANSWERED = r"""
 # The same for some tokens, where each expert is read only once.
 _ANSWERED_TO_SOME = r"""
     const int lane = int(thread_index_in_simdgroup), begin = int(thread_position_in_grid.y) * EACH;
-    constexpr int FIRST = 0;
+    const int FIRST = (TILED ? int(thread_position_in_grid.z) * TOKENS : 0);
+    x += FIRST * SLOTS * SIZE;
+    shares += FIRST * SLOTS;
+    experts += FIRST * (SLOTS - 1);
+    asks += FIRST * (SLOTS - 1);
+    places += FIRST * (SLOTS - 1) * TOKENS;
     float sum[EACH][TOKENS];
     UNROLL for (int e = 0; e < EACH; ++e) UNROLL for (int n = 0; n < TOKENS; ++n) sum[e][n] = 0.0f;
     for (int spot = 0; spot <= TOKENS * (SLOTS - 1); ++spot) {
@@ -648,17 +694,25 @@ def prepare(x: mx.array, norm: Any) -> Token:
     return Token(x, following, parts)
 
 
+@lru_cache
+def _tile(tokens: int) -> int:
+    """Split wide batches evenly. More than eight sets of sums spill out of registers."""
+    return next(n for n in range(min(tokens, 8), 0, -1) if tokens % n == 0)
+
+
 def product(x: mx.array, layer: Any, kind: Any = mx.float32) -> mx.array:
     """The tokens with one packed matrix."""
     tokens, size = x.shape
+    tile = _tile(tokens)
     wide = layer.weight.shape[0]
     each = EACH if wide % EACH == 0 else 1
     return kernel("product", "x w scales biases", "out", _PRODUCT, _AS_IT_IS)(
         inputs=[x, layer.weight, layer.scales, layer.biases],
         template=[
-            ("T", x.dtype), ("OUT", kind), ("BITS", layer.bits), ("SIZE", size), ("WIDE", wide), ("EACH", each), ("TOKENS", tokens),
+            ("T", x.dtype), ("OUT", kind), ("BITS", layer.bits), ("SIZE", size), ("WIDE", wide),
+            ("EACH", each), ("TOKENS", tile), ("TILED", tile != tokens),
         ],
-        grid=(32, wide // each, 1), threadgroup=(32, min(8, wide // each), 1),
+        grid=(32, wide // each, tokens // tile), threadgroup=(32, min(8, wide // each), 1),
         # MLX hands over less than eight numbers in another way, and would compile the next kernel again and again.
         output_shapes=[(max(tokens, -(-8 // wide)), wide)], output_dtypes=[kind],
     )[0]
@@ -667,11 +721,13 @@ def product(x: mx.array, layer: Any, kind: Any = mx.float32) -> mx.array:
 def leave(x: mx.array, layer: Any, before: mx.array, norm: Any) -> Token:
     """The tokens, and what this matrix makes of `x` added to them."""
     tokens, size = x.shape
+    tile = _tile(tokens)
     wide = before.shape[1]
-    after = kernel("leave", "x w scales biases before norm", "after next parts", "    constexpr int FIRST = 0;", _PRODUCT, _ADD)(
+    each = 1 if tokens == 1 else EACH
+    after = kernel("leave", "x w scales biases before norm", "after next parts", _PRODUCT, _ADD_ONE if tokens == 1 else _ADD)(
         inputs=[x, layer.weight, layer.scales, layer.biases, before, norm.weight],
-        template=[("T", x.dtype), ("BITS", layer.bits), ("SIZE", size), ("WIDE", wide), ("EACH", EACH), ("TOKENS", tokens)],
-        grid=(32, wide // EACH, 1), threadgroup=(32, 8, 1),
+        template=[("T", x.dtype), ("BITS", layer.bits), ("SIZE", size), ("WIDE", wide), ("EACH", each), ("TOKENS", tile), ("TILED", tile != tokens)],
+        grid=(32, wide // each, tokens // tile), threadgroup=(32, 8, 1),
         output_shapes=[before.shape, before.shape, (tokens, wide // EACH)], output_dtypes=[x.dtype, x.dtype, mx.float32],
     )
     return Token(*after)
@@ -681,14 +737,15 @@ def ask(token: Token, mlp: Any, eps: float, norm: Any) -> Token:
     """The tokens, and what their experts say added to them."""
     x, shared, many = token.next, mlp.shared_expert, mlp.switch_mlp
     tokens, size = x.shape
+    tile = _tile(tokens)
     slots, count = mlp.top_k + 1, many.num_experts
     wide = shared.gate_proj.weight.shape[0]
     wishes, *beside = (product(x, layer) for layer in (mlp.gate, shared.gate_proj, shared.up_proj, mlp.shared_expert_gate))
     experts = [a for layer in (many.gate_proj, many.up_proj) for a in (layer.weight, layer.scales, layer.biases)]
     down = [a for layer in (many.down_proj, shared.down_proj) for a in (layer.weight, layer.scales, layer.biases)]
-    kind = [("T", x.dtype), ("BITS", many.gate_proj.bits), ("EACH", EACH), ("SLOTS", slots), ("TOKENS", tokens)]
-    before = [*kind, ("SIZE", size), ("WIDE", wide), ("EXPERTS", count), ("PARTS", size // EACH)]
-    behind = [*kind, ("SIZE", wide), ("WIDE", size)]
+    kind = [("T", x.dtype), ("BITS", many.gate_proj.bits), ("SLOTS", slots), ("TOKENS", tile), ("TILED", tile != tokens)]
+    before = [*kind, ("EACH", EACH), ("SIZE", size), ("WIDE", wide), ("EXPERTS", count), ("PARTS", size // EACH)]
+    behind = [*kind, ("EACH", 1 if tokens == 1 else EACH), ("SIZE", wide), ("WIDE", size)]
     into = "gate_w gate_scales gate_biases up_w up_scales up_biases"
     out_of = "down_w down_scales down_biases shared_w shared_scales shared_biases before norm"
     given: dict[str, Any] = {
@@ -702,16 +759,16 @@ def ask(token: Token, mlp: Any, eps: float, norm: Any) -> Token:
             grid=(32, wide // EACH, slots * tokens), threadgroup=(32, 8, 1),
             output_shapes=[(tokens, slots, wide), (tokens, slots), (tokens, slots)], output_dtypes=[x.dtype, mx.int32, mx.float32],
         )
-        return Token(*kernel("answered", f"x experts shares {out_of}", "after next parts", _ANSWERED, _ADD)(
+        return Token(*kernel("answered", f"x experts shares {out_of}", "after next parts", _ANSWERED, _ADD_ONE)(
             inputs=[found, whom, shares, *down, token.now, norm.weight], template=[one for one in behind if one[0] != "TOKENS"],
-            grid=(32, size // EACH, tokens), threadgroup=(32, 8, 1), **given,
+            grid=(32, size, tokens), threadgroup=(32, 8, 1), **given,
         ))
     most = tokens * (slots - 1)
     whom, asks, places, shares = kernel(
         "routes", "parts wishes shared_door eps", "experts asks places shares", _ROUTES, CHOICE, _LISTED,
     )(
-        inputs=[token.parts, wishes, beside[2], eps], template=before, grid=(32 * tokens, 1, 1), threadgroup=(32 * tokens, 1, 1),
-        output_shapes=[(most,), (most,), (most, tokens), (tokens, slots)], output_dtypes=[mx.int32, mx.int32, mx.int32, mx.float32],
+        inputs=[token.parts, wishes, beside[2], eps], template=before, grid=(32 * tile, tokens // tile, 1), threadgroup=(32 * tile, 1, 1),
+        output_shapes=[(most,), (most,), (most, tile), (tokens, slots)], output_dtypes=[mx.int32, mx.int32, mx.int32, mx.float32],
     )
     found = kernel(
         "asked_by_some", f"x parts experts asks places shared_gate shared_up {into} eps", "out", _ASKED_BY_SOME, head=_CURLS,
@@ -721,7 +778,7 @@ def ask(token: Token, mlp: Any, eps: float, norm: Any) -> Token:
     )[0]
     return Token(*kernel("answered_to_some", f"x experts asks places shares {out_of}", "after next parts", _ANSWERED_TO_SOME, _ADD)(
         inputs=[found, whom, asks, places, shares, *down, token.now, norm.weight], template=behind,
-        grid=(32, size // EACH, 1), threadgroup=(32, 8, 1), **given,
+        grid=(32, size // EACH, tokens // tile), threadgroup=(32, 8, 1), **given,
     ))
 
 
@@ -762,6 +819,12 @@ class Summary(ArraysCache):
     @cache.setter
     def cache(self, parts: Sequence[mx.array | None]) -> None:
         self._plain, self._quick, self._behind = list(parts), None, 0
+
+    def update_window(self, index: int, source: mx.array, width: int, *, lengths: mx.array | None = None) -> mx.array:
+        tail = super().update_window(index, source, width, lengths=lengths)
+        # A pending slice keeps the whole convolution input alive through all the layers.
+        mx.async_eval(tail)
+        return tail
 
     # --- The quick form ---
 
@@ -843,7 +906,7 @@ def summed(how: Any, kept: Sequence[mx.array], now: mx.array, token: Token | Non
         inputs=[total, ring, pace, fresh, gate, forget, learn, parts, how.conv1d.weight, how.A_log, how.dt_bias, how.norm.weight, now, eps],
         template=[
             ("T", kind), ("SIZE", size), ("PARTS", size // EACH), ("KEYS", keys), ("KEY", key), ("VALUES", values), ("VALUE", value),
-            ("EACH_ROW", each), ("RING", RING), ("MOST", MOST), ("TOKENS", tokens),
+            ("EACH_ROW", each), ("RING", RING), ("MOST", max(1, tokens)), ("TOKENS", tokens),
         ],
         grid=(values * (value // each) * 32, 1, 1), threadgroup=(value // each * 32, 1, 1),
         output_shapes=[(max(tokens, 1), values * value), total.shape], output_dtypes=[kind, mx.float32],
@@ -968,11 +1031,13 @@ def looked_up(how: Any, kept: Sequence[mx.array], now: mx.array, token: Token, e
         grid=(size, tokens * 8, shared), threadgroup=(size, 1, 1),
         output_shapes=[(tokens, heads * size)], output_dtypes=[x.dtype],
     )[0]
-    return out, queries
+    # The next step needs only the dependency on the write to the cache. Keep its
+    # shape fixed so MLX can reuse the plan whatever the previous step's width.
+    return out, queries[0, 0, :8]
 
 
 class QuickMixture:
-    """What the model would write after each of up to 16 tokens of text, with the library's weights."""
+    """What the model would write after each of up to 32 tokens of text, with the library's weights."""
 
     def __init__(self, words: Any) -> None:
         self._words, self._layers = words, words.model.layers

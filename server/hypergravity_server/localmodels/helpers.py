@@ -45,6 +45,7 @@ class Known:
     ahead: int
     # What its memory depends on, as in `Found`.
     shape: dict[str, Any] = field(default_factory=dict)
+    licence: str = ""
 
     @property
     def found(self) -> Found:

@@ -118,9 +118,10 @@ def tokens(count: int, size: int = 128, seed: int = 1) -> Any:
 
 
 ROWS = [1, 2, 3, 5, 8, 16]
+WIDE_ROWS = [17, 24, 31, 32]
 
 
-@pytest.mark.parametrize("rows", ROWS)
+@pytest.mark.parametrize("rows", ROWS + WIDE_ROWS)
 def test_a_product_is_what_the_library_makes_of_it(words: Any, exact: Any, rows: int) -> None:
     x = tokens(rows)
     for find in (lambda w: w.model.layers[0].mlp.gate, lambda w: w.model.layers[0].linear_attn.in_proj_qkv, lambda w: w.lm_head):
@@ -142,6 +143,22 @@ def test_the_experts_say_the_same(words: Any, exact: Any, rows: int) -> None:
     # What the next layer begins with.
     again = mixture.prepare(ours.now, following)
     assert mx.array_equal(ours.next, again.next) and mx.array_equal(ours.parts, again.parts)
+
+
+@pytest.mark.parametrize("rows", WIDE_ROWS)
+def test_expert_tiles_match_the_serial_route(words: Any, rows: int) -> None:
+    """A near tie can change experts in float32. Even then every serial bit must agree."""
+    layer, following = words.model.layers[1], words.model.layers[2].input_layernorm
+    norm = layer.post_attention_layernorm
+    x = tokens(rows, seed=rows)
+
+    def answers(batch: Any) -> Any:
+        return mixture.ask(mixture.prepare(batch, norm), layer.mlp, norm.eps, following)
+
+    serial = [answers(x[i : i + 1]) for i in range(rows)]
+    batch = answers(x)
+    for part in ("now", "next", "parts"):
+        assert mx.array_equal(getattr(batch, part), mx.concatenate([getattr(one, part) for one in serial]))
 
 
 @pytest.mark.parametrize("rows", [1, 7, 33, 64, 300, 1000])
@@ -252,12 +269,27 @@ def told(words: Any, sizes: list[int], quick: Any, cache: list[Any], ids: list[i
     return out
 
 
+def test_a_plan_does_not_depend_on_the_previous_width(words: Any) -> None:
+    traced = []
+
+    class Counted(mixture.QuickMixture):
+        def _pass(self, tokens: Any, now: Any, kept: list[Any], last_only: int) -> Any:
+            traced.append(tokens.size)
+            return super()._pass(tokens, now, kept, last_only)
+
+    quick = Counted(words)
+    out = told(words, [1, 4, 1, 1, 4, 4], quick, quick.make_cache(), some(15))
+    assert traced == [1, 4]
+    alone = told(words, [1] * 15, quick, quick.make_cache(), some(15))
+    assert mx.array_equal(mx.concatenate(out), mx.concatenate(alone))
+
+
 def test_a_token_gets_the_same_numbers_alone_and_among_others(words: Any) -> None:
     quick = mixture.QuickMixture(words)
     dice = random.Random(3)
     ids = [dice.randrange(WORDS - 10) for _ in range(700)]
     said = []
-    for sizes in ([1] * 40, [16, 16, 8], [3, 7, 1, 1, 12, 16], [5] * 8):
+    for sizes in ([1] * 40, [16, 16, 8], [32, 8], [24, 16], [31, 9], [3, 7, 1, 1, 12, 16], [5] * 8):
         cache = quick.make_cache()
         words(mx.array([ids[:300]]), cache=cache)
         out = mx.concatenate(told(words, sizes, quick, cache, ids, 300))
@@ -328,6 +360,19 @@ def test_long_and_short_pieces_in_turns(tiny: Any, monkeypatch: pytest.MonkeyPat
         assert state.length == at and close(last, plain(tiny, tokens[:at])[-1])
 
 
+@pytest.mark.parametrize("length, stops", [(5, [5]), (9, [8, 9]), (15, [8, 12, 14, 15]), (16, [8, 16])])
+def test_short_reads_reuse_writing_widths(tiny: Any, length: int, stops: list[int]) -> None:
+    tokens = some(length)
+    whole, split = tiny.fresh(), tiny.fresh()
+    expected = tiny._read_piece(whole, tokens, lambda _: None, True)
+    done: list[int] = []
+    actual = tiny.read(split, tokens, done.append)
+    assert done == stops and split.length == whole.length == length
+    assert mx.array_equal(actual, expected)
+    for left, right in zip(whole.caches, split.caches, strict=True):
+        assert all(mx.array_equal(a, b) for a, b in zip(left.state, right.state, strict=True))
+
+
 def test_rows_that_are_taken_back(tiny: Any) -> None:
     tokens, state = some(300), tiny.fresh()
     read(tiny, state, tokens)
@@ -364,6 +409,52 @@ def test_marks_copies_and_files(tiny: Any, tmp_path: Path, before: int) -> None:
     for place, back in ((state, mark), (again, marks[0])):
         place.return_to(back)
         assert close(read(tiny, place, other), expected)
+
+
+def test_two_long_drafts_can_wrap_the_ring(words: Any) -> None:
+    quick = mixture.QuickMixture(words)
+    ids = some(250, seed=6)
+    caches = quick.make_cache()
+    alone = quick.make_cache()
+    for state in (caches, alone):
+        mx.eval(quick(mx.array(ids[:8]), state, 0))
+    at = 8
+    for keep in (32, 31, 32, 3, 32, 1):
+        for cache in caches:
+            if isinstance(cache, mixture.Summary):
+                cache.start_speculation(32)
+        batch = quick(mx.array(ids[at : at + 32]), caches, at)
+        serial = mx.concatenate(told(words, [1] * keep, quick, alone, ids, at))
+        assert mx.array_equal(batch[:keep], serial)
+        for cache in caches:
+            if isinstance(cache, mixture.Summary):
+                cache.commit_speculation([keep], 32)
+            else:
+                cache.trim(32 - keep)
+        at += keep
+    assert mx.array_equal(quick(mx.array([7]), caches, at), quick(mx.array([7]), alone, at))
+
+
+def test_only_the_convolution_tail_stays_in_memory(words: Any) -> None:
+    cache = mixture.Summary(words.model.layers[0].linear_attn)
+    x = mx.arange(1024 * 512).reshape(1, 1024, 512)
+    tail = cache.update_window(0, x, 3)
+    mx.synchronize()
+    assert mx.get_array_buffer_size(tail) < x.nbytes // 10
+    assert mx.array_equal(tail, x[:, -3:])
+    assert mx.array_equal(cache.update_window(0, x, 3, lengths=mx.array([100])), x[:, 100:103])
+
+
+def test_the_mixture_does_not_reserve_an_extra_copy(tiny: Any) -> None:
+    previous = mx.set_cache_limit(0)
+    try:
+        state = tiny.fresh()
+        first = tiny.read(state, some(50), lambda done: None)
+        assert mx.set_cache_limit(0) == machines._MIXTURE_CACHE
+        tiny.write(state, first, How(Guesser(Lookup(), Costs(mixture=True)), frozenset(), 10, lambda: False))
+        assert mx.set_cache_limit(0) == machines._MIXTURE_CACHE
+    finally:
+        mx.set_cache_limit(previous)
 
 
 def test_a_mark_keeps_little(tiny: Any) -> None:
@@ -449,6 +540,17 @@ def test_guesses_change_nothing(tiny: Any, monkeypatch: pytest.MonkeyPatch, temp
     assert with_text == alone and writer.guessed > 100
 
 
+@pytest.mark.parametrize("temperature", [0.0, 0.7, 1.3])
+def test_mixture_copy_policy_keeps_the_serial_answer(tiny: Any, temperature: float) -> None:
+    prompt = some(70)
+    how = {"temperature": temperature, "top_p": 0.9, "top_k": 32, "seed": 567}
+    alone, _ = written(tiny, prompt, Never(Lookup(), Costs()), most=85, **how)
+    lookup = Lookup(pairs=True)
+    lookup.add([*prompt[-10:], *alone[:31], 1, 2, 3, *alone[34:]])
+    copied, writer = written(tiny, prompt, Guesser(lookup, Costs(mixture=True)), most=85, **how)
+    assert copied == alone and writer.guessed > 55
+
+
 def test_a_stop_while_the_next_token_is_on_its_way(tiny: Any) -> None:
     tokens, state, new = some(200), tiny.fresh(), []
     first = tiny.read(state, tokens, lambda done: None)
@@ -458,3 +560,39 @@ def test_a_stop_while_the_next_token_is_on_its_way(tiny: Any) -> None:
     assert len(new) == 4 and state.length == len(tokens) + 3
     more = some(20, seed=9)
     assert close(read(tiny, state, [new[-1], *more]), plain(tiny, [*tokens, *new, *more])[-1])
+
+
+def test_packing_a_helper_leaves_the_target_and_its_answers_alone(tiny: Any, tmp_path: Path) -> None:
+    from mlx.utils import tree_flatten
+    from mlx_vlm.speculative.drafters.dflash2.config import DFlash2Config
+    from mlx_vlm.speculative.drafters.dflash2.dflash2 import DFlash2DraftModel
+
+    config = {
+        "architectures": ["DFlash2DraftModel"], "model_type": "qwen3", "hidden_size": 128, "intermediate_size": 256,
+        "num_hidden_layers": 2, "num_attention_heads": 4, "num_key_value_heads": 2, "head_dim": 32, "rms_norm_eps": 1e-5,
+        "rope_parameters": {"rope_theta": 500000.0, "rope_type": "default"}, "vocab_size": WORDS,
+        "max_position_embeddings": 4096, "hidden_act": "silu", "is_causal": False, "num_target_layers": 8,
+        "sliding_window": 64, "layer_types": ["sliding_attention"] * 2,
+        "dflash_config": {
+            "block_size": 8, "mask_token_id": 319, "target_layer_ids": [1, 3, 4], "conv_kernel_size": 2,
+            "conv_group_size": 16, "selector_rank": 8, "selector_top_k": 4,
+        },
+    }
+    net = DFlash2DraftModel(DFlash2Config.from_dict(config))
+    (tmp_path / "config.json").write_text(json.dumps(config))
+    mx.save_safetensors(str(tmp_path / "model.safetensors"), dict(tree_flatten(net.parameters())), {"format": "mlx"})
+    prompt = some(75)
+    head, table = tiny.words.lm_head, tiny.words.model.embed_tokens
+    how = {"most": 40, "temperature": 0.7, "seed": 9}
+    alone, _ = written(tiny, prompt, Never(Lookup(), Costs()), **how)
+    try:
+        tiny.add_helper(tmp_path)
+        assert tiny.helper._net.layers[0].self_attn.q_proj.bits == 4
+        assert tiny.words.lm_head is head and tiny.words.model.embed_tokens is table
+        guesser = Guesser(Lookup(pairs=True), Costs(mixture=True), tiny.helper_most)
+        assert guesser.plan(7).source == "helper"
+        helped, _ = written(tiny, prompt, guesser, **how)
+        assert helped == alone
+    finally:
+        tiny.helper = None
+        tiny.watch.wanted = ()

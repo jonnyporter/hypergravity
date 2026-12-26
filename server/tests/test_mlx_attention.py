@@ -104,3 +104,24 @@ def test_the_helper_goes_the_way_of_the_library() -> None:
         token = mx.array([17])
         theirs = selector.select(hidden, logits, token, lambda scores: mx.argmax(scores, axis=-1))[0]
         assert ours._path(hidden, logits, token).tolist() == theirs.tolist()
+
+
+def test_whole_groups_of_mixture_heads_give_identical_attention(monkeypatch: pytest.MonkeyPatch) -> None:
+    mx.random.seed(21)
+    q = mx.random.normal((1, 1025, 16, 256)).astype(mx.bfloat16).transpose(0, 2, 1, 3)
+    k, v = (mx.random.normal((1, 2, 9216, 256)).astype(mx.bfloat16)[:, :, :8241] for _ in range(2))
+    usual = window._usual
+    calls = []
+
+    def record(x: Any, *args: Any, **kw: Any) -> Any:
+        calls.append(x.shape[1])
+        return usual(x, *args, **kw)
+
+    monkeypatch.setattr(window, "_usual", record)
+    expected = usual(q, k, v, scale=0.0625, mask="causal")
+    mx.eval(expected)
+    actual = window._mixture_attention(q, k, v, scale=0.0625, mask="causal")
+    assert calls == [8, 8]
+    assert mx.array_equal(actual, expected)
+    window._mixture_attention(q[:, :, :729], k, v, scale=0.0625, mask="causal")
+    assert calls[-1] == 16
