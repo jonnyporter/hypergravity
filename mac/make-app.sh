@@ -69,6 +69,7 @@ rsync -a \
   --exclude '*.pyi' --exclude '*.c' --exclude '*.pyx' --exclude '*.pxd' \
   "$STAGE/packages/" "$LIBRARY/site-packages/"
 rsync -a --exclude __pycache__ "$SERVER/hypergravity_server" "$LIBRARY/site-packages/"
+cp "$MAC/../shared/Resources/default-keybindings.json" "$LIBRARY/site-packages/hypergravity_server/default-keybindings.json"
 engines=()
 if [[ "$ENGINES" != none ]]; then
   # MLX has a folder of its own, so that the helper itself never loads anything from it.

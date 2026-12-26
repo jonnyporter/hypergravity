@@ -484,3 +484,17 @@ async def test_api_keys_routes_permissions_and_atomic_storage(tmp_path: Path) ->
 
         await look_phone.leave()
         await all_phone.leave()
+
+
+def test_installed_helpers_include_the_shared_defaults():
+    import tomllib
+
+    root = Path(__file__).resolve().parents[2]
+    manifest = "shared/Resources/default-keybindings.json"
+    destination = "hypergravity_server/default-keybindings.json"
+    build = (root / "mac/make-app.sh").read_text()
+    assert f'cp "$MAC/../{manifest}" "$LIBRARY/site-packages/{destination}"' in build
+    config = tomllib.loads((root / "server/pyproject.toml").read_text())
+    wheel = config["tool"]["hatch"]["build"]["targets"]["wheel"]
+    assert wheel["force-include"][f"../{manifest}"] == destination
+    assert (root / manifest).samefile(keys_api.DEFAULT_KEYBINDINGS_PATH)
