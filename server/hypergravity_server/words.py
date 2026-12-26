@@ -2047,3 +2047,42 @@ RACE_NO_WINNER: Sentence = "Choose a winner before removing the other copy."
 # Tried to remove losing copies without confirmation.
 # words: draft
 RACE_CONFIRM_REMOVE: Sentence = "Confirm before removing the other copy."
+
+
+# ------------------------------------------------------------- documents
+
+# A document or table file could not be read or parsed.
+# words: draft
+DOC_UNREADABLE: Sentence = "Couldn’t open this file. It stayed unchanged on disk."
+
+# An archive uses a format that Hypergravity does not list, such as .7z or .rar.
+# words: draft
+ARCHIVE_UNSUPPORTED: Sentence = "Can’t list this archive format. Open it on your Mac."
+
+# An archive could not be parsed because it is damaged or uses an unsupported method.
+# words: draft
+ARCHIVE_CORRUPT: Sentence = "Couldn’t read this archive. It stayed unchanged on disk."
+
+# The requested item is not in the archive.
+# words: draft
+ARCHIVE_ENTRY_NOT_FOUND: Sentence = "This item wasn’t found in the archive."
+
+# The requested archive item has an unsafe path, is a link, or is a special file.
+# words: draft
+ARCHIVE_ENTRY_UNSAFE: Sentence = "This item isn’t safe to preview. Nothing was extracted."
+
+# The requested archive item is encrypted or password-protected.
+# words: draft
+ARCHIVE_ENTRY_ENCRYPTED: Sentence = "This item is password-protected and can’t be previewed."
+
+# An archive item exceeds the safe preview size or compression ratio limit.
+# words: draft
+ARCHIVE_ENTRY_TOO_LARGE: Sentence = "Entry is too large to preview safely."
+
+# An archive item is binary or uses an unsupported encoding.
+# words: draft
+ARCHIVE_ENTRY_BINARY: Sentence = "This item isn’t text and can’t be previewed."
+
+# The requested sheet does not exist in this table.
+# words: draft
+TABLE_BAD_SHEET: Sentence = "This sheet wasn’t found."
