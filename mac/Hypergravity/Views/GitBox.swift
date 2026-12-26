@@ -1,5 +1,30 @@
 import SwiftUI
 
+/// Guards in-flight `GitBox` text drafts so stale replies never cross sessions or forms.
+struct GitDraftToken: Equatable, Sendable {
+    let generation: UInt64
+    let sessionID: String
+    let form: WindowModel.GitForm
+}
+
+enum GitDraftPolicy {
+    static func shouldApply(
+        replyToken: GitDraftToken,
+        currentGeneration: UInt64,
+        currentSessionID: String?,
+        currentForm: WindowModel.GitForm
+    ) -> Bool {
+        replyToken.generation == currentGeneration
+            && replyToken.sessionID == currentSessionID
+            && replyToken.form == currentForm
+    }
+
+    static func isUnsupportedError(_ error: Error) -> Bool {
+        guard let apiError = error as? APIError else { return false }
+        return apiError.isMissingRoute || apiError.statusCode == 405
+    }
+}
+
 /// Under the changes: commit them, push them, ask others to look at them.
 struct GitBox: View {
     @ObservedObject var git: GitWork
@@ -11,11 +36,23 @@ struct GitBox: View {
     @Binding var form: WindowModel.GitForm
     /// Something was committed, so the list above is out of date.
     let onDone: () -> Void
+    /// Opens the session's pull request tab instead of leaving the app.
+    var onOpenRequest: (() -> Void)? = nil
+    /// Optional helper client for read-only commit, branch, and pull request text drafting.
+    var draftClient: (any PullRequestHelper)? = nil
+    var sessionID: String? = nil
 
     @State private var branch = ""
     @State private var heading = ""
     @State private var words = ""
     @State private var isDraft = false
+    @State private var isDrafting = false
+    @State private var draftForm: WindowModel.GitForm?
+    @State private var draftUnsupported = false
+    @State private var draftGeneration: UInt64 = 0
+    @State private var draftTask: Task<Void, Never>?
+
+    private var canDraft: Bool { draftClient != nil && !(sessionID ?? "").isEmpty && !draftUnsupported }
 
     var body: some View {
         if let state = git.state, state.isRepo, isNeeded(state) {
@@ -36,8 +73,16 @@ struct GitBox: View {
             .overlay(alignment: .top) { Rule() }
             .onAppear { if git.message.isEmpty { git.message = GitWork.firstMessage(from: title) } }
             .onChange(of: form, initial: true) { _, form in
+                if draftForm != form { draftForm = nil }
+                if isDrafting { cancelDraft() }
                 if form == .pullRequest, heading.isEmpty { heading = state.aheadOfMain == 1 && !hasChanges ? state.lastCommit ?? title : title }
             }
+            .onChange(of: sessionID) { _, _ in
+                cancelDraft()
+                draftForm = nil
+                draftUnsupported = false
+            }
+            .onDisappear { cancelDraft() }
             .onChange(of: hasChanges) { _, has in if has, git.message.isEmpty { git.message = GitWork.firstMessage(from: title) } }
         }
     }
@@ -54,6 +99,9 @@ struct GitBox: View {
     @ViewBuilder
     private func commit(_ state: GitState) -> some View {
         if hasChanges {
+            if draftForm == .commit {
+                draftLabel
+            }
             GitField(label: "Commit message", text: $git.message, lines: 1...5)
             sentence(state)
             HStack(spacing: 10) {
@@ -64,9 +112,13 @@ struct GitBox: View {
                         Button("Commit and push") { Task { await commit(thenPush: true) } }.buttonStyle(pill())
                     }
                 }
-                .disabled(git.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(isDrafting || git.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Spacer(minLength: 0)
+                if canDraft {
+                    draftButton(.commit)
+                }
                 Button("New branch") {
+                    cancelDraft()
                     branch = ""
                     form = .branch
                 }
@@ -88,8 +140,14 @@ struct GitBox: View {
                 Button(git.step == .push ? "Pushing" : "Push") { Task { await git.push() } }
                     .buttonStyle(pill())
             }
-            if let made = state.pullRequest, let page = URL(string: made.url) {
-                Button("Pull request \(made.number)") { Outside.open(page) }.buttonStyle(.macPill(isFilled: false))
+            if let made = state.pullRequest {
+                if let onOpenRequest {
+                    Button(Copy.PullRequest.tab(made.number), action: onOpenRequest)
+                        .buttonStyle(.macPill(isFilled: false))
+                } else if let page = URL(string: made.url) {
+                    Button("Pull request \(made.number)") { Outside.open(page) }
+                        .buttonStyle(.macPill(isFilled: false))
+                }
             } else if canOpen {
                 Button("Open pull request") { form = .pullRequest }
                     .buttonStyle(pill(isFilled: state.unpushedWords == nil))
@@ -112,25 +170,44 @@ struct GitBox: View {
     }
 
     private func commit(thenPush push: Bool) async {
-        if await git.commit(thenPush: push) { onDone() }
+        if await git.commit(thenPush: push) {
+            draftForm = nil
+            onDone()
+        }
     }
 
     // MARK: - The other two
 
     @ViewBuilder
     private var newBranch: some View {
+        if draftForm == .branch {
+            draftLabel
+        }
         GitField(label: "New branch name", text: $branch)
-        buttons(git.step == .branch ? "Creating" : "Create branch", isReady: !branch.isEmpty) {
-            if await git.makeBranch(branch) { form = .commit }
+        HStack(spacing: 10) {
+            buttons(git.step == .branch ? "Creating" : "Create branch", isReady: !branch.isEmpty) {
+                if await git.makeBranch(branch) {
+                    draftForm = nil
+                    form = .commit
+                }
+            }
+            if canDraft {
+                Spacer(minLength: 0)
+                draftButton(.branch)
+            }
         }
     }
 
     /// Whatever is still missing for it comes first, in the same place.
     @ViewBuilder
     private func pullRequest(_ state: GitState) -> some View {
-        if let made = state.pullRequest, let page = URL(string: made.url) {
+        if let made = state.pullRequest {
             HStack(spacing: 10) {
-                Button("Pull request \(made.number)") { Outside.open(page) }.buttonStyle(pill())
+                if let onOpenRequest {
+                    Button(Copy.PullRequest.tab(made.number), action: onOpenRequest).buttonStyle(pill())
+                } else if let page = URL(string: made.url) {
+                    Button("Pull request \(made.number)") { Outside.open(page) }.buttonStyle(pill())
+                }
                 notNow
             }
         } else if let need = state.requestNeed(hasChanges: hasChanges) {
@@ -156,27 +233,137 @@ struct GitBox: View {
         Text(text).type(.macRow).foregroundStyle(HG.muted).fixedSize(horizontal: false, vertical: true)
     }
 
-    private var notNow: some View { Button(Copy.Git.notNow) { form = .commit }.buttonStyle(.macQuiet()) }
+    private var notNow: some View {
+        Button(Copy.Git.notNow) {
+            cancelDraft()
+            form = .commit
+        }
+        .buttonStyle(.macQuiet())
+    }
 
     @ViewBuilder
     private var pullRequestForm: some View {
+        if draftForm == .pullRequest {
+            draftLabel
+        }
         GitField(label: "Pull request title", text: $heading)
         GitField(label: "Description", text: $words, lines: 2...6)
         Toggle(isOn: $isDraft) { MacRowText(title: "Open as draft", note: "Others can view it, but it can’t be merged yet.") }
             .toggleStyle(MacSwitchStyle())
-        buttons(git.step == .pullRequest ? "Opening" : "Open pull request", isReady: !heading.isEmpty) {
-            if await git.openPullRequest(title: heading, body: words, isDraft: isDraft) != nil {
-                (heading, words) = ("", "")
-                form = .commit
+        HStack(spacing: 10) {
+            buttons(git.step == .pullRequest ? "Opening" : "Open pull request", isReady: !heading.isEmpty) {
+                if await git.openPullRequest(title: heading, body: words, isDraft: isDraft) != nil {
+                    (heading, words) = ("", "")
+                    draftForm = nil
+                    form = .commit
+                }
+            }
+            if canDraft {
+                Spacer(minLength: 0)
+                draftButton(.pullRequest)
             }
         }
     }
 
+    private var draftLabel: some View {
+        Text(Copy.PullRequest.draftLabel)
+            .type(.macNote)
+            .foregroundStyle(HG.dim)
+    }
+
+    private func draftButton(_ kind: TextDraft.Kind) -> some View {
+        Button(isDrafting ? Copy.PullRequest.drafting : Copy.PullRequest.draftText) {
+            if isDrafting {
+                cancelDraft()
+            } else {
+                startDraft(kind)
+            }
+        }
+        .buttonStyle(.macQuiet(HG.accentText))
+        .disabled(git.isBusy)
+    }
+
+    private func startDraft(_ kind: TextDraft.Kind) {
+        guard let draftClient, let sessionID, !sessionID.isEmpty, !isDrafting else { return }
+        draftGeneration &+= 1
+        let token = GitDraftToken(generation: draftGeneration, sessionID: sessionID, form: form)
+        isDrafting = true
+        draftTask = Task { @MainActor in
+            defer {
+                if token.generation == draftGeneration {
+                    isDrafting = false
+                    draftTask = nil
+                }
+            }
+            do {
+                let drafted = try await draftClient.draftGitText(sessionID: token.sessionID, kind: kind)
+                guard !Task.isCancelled,
+                      GitDraftPolicy.shouldApply(
+                        replyToken: token,
+                        currentGeneration: draftGeneration,
+                        currentSessionID: self.sessionID,
+                        currentForm: self.form
+                      ) else {
+                    return
+                }
+                switch kind {
+                case .commit:
+                    let combined = drafted.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? drafted.title
+                        : "\(drafted.title)\n\n\(drafted.body)"
+                    if !combined.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        git.message = combined
+                        draftForm = .commit
+                    }
+                case .branch:
+                    let trimmed = drafted.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty {
+                        branch = trimmed
+                        draftForm = .branch
+                    }
+                case .pullRequest:
+                    if !drafted.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        heading = drafted.title
+                    }
+                    if !drafted.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        words = drafted.body
+                    }
+                    draftForm = .pullRequest
+                }
+                git.problem = nil
+            } catch {
+                guard !error.isCancellation,
+                      GitDraftPolicy.shouldApply(
+                        replyToken: token,
+                        currentGeneration: draftGeneration,
+                        currentSessionID: self.sessionID,
+                        currentForm: self.form
+                      ) else {
+                    return
+                }
+                if GitDraftPolicy.isUnsupportedError(error) {
+                    draftUnsupported = true
+                } else {
+                    git.problem = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func cancelDraft() {
+        draftGeneration &+= 1
+        draftTask?.cancel()
+        draftTask = nil
+        isDrafting = false
+    }
+
     private func buttons(_ yes: String, isReady: Bool, _ action: @escaping () async -> Void) -> some View {
         HStack(spacing: 10) {
-            Button(yes) { Task { await action() } }.buttonStyle(pill()).disabled(!isReady || git.isBusy)
+            Button(yes) { Task { await action() } }.buttonStyle(pill()).disabled(!isReady || git.isBusy || isDrafting)
             Button("Cancel") {
+                cancelDraft()
                 git.problem = nil
+                draftForm = nil
                 form = .commit
             }
             .buttonStyle(.macPill(isFilled: false))

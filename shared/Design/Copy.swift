@@ -3074,6 +3074,54 @@ enum Copy {
         static let fetchRuleOn = "Fetches before starting or merging."
         // words: draft
         static let fetchRuleOff = "Uses the local branch until you fetch."
+        // words: draft
+        static func everythingIn(_ branch: String = "main") -> String { "Everything is in \(branch)" }
+        // words: draft
+        static let readyOutsideQueue = "Ready outside queue"
+        // words: draft
+        static func inMainTrashNote(_ branch: String = "main") -> String {
+            "In \(branch), copies move to Trash after 1 day"
+        }
+        // words: draft
+        static let autoTrashNever = "Never"
+        // words: draft
+        static let autoTrashDay = "1 day"
+        // words: draft
+        static let autoTrashWeek = "7 days"
+        // words: draft
+        static let revokeHooks = "Revoke trusted hooks"
+        // words: draft
+        static let publishProject = "Publish repository"
+        // words: draft
+        static let publishName = "Repository name"
+        // words: draft
+        static let publishPrivate = "Private"
+        // words: draft
+        static let publishPublic = "Public"
+        // words: draft
+        static let publishButton = "Publish"
+        // words: draft
+        static let publishing = "Publishing"
+        // words: draft
+        static let showMore = "Show more"
+        // words: draft
+        static let checkingRequests = "Checking pull requests"
+        // words: draft
+        static let checkingIssues = "Checking issues"
+        // words: draft
+        static let rulesHeading = "Settings"
+        // words: draft
+        static let pullRequestsHeading = "Pull requests"
+        // words: draft
+        static let issuesSearch = "Search issues…"
+        // words: draft
+        static let targetBranch = "Target branch"
+        // words: draft
+        static let remoteCreated = "Repository published."
+        // words: draft
+        static func issuePrompt(number: Int, title: String) -> String {
+            "Work on issue #\(number): \(title)"
+        }
     }
 
     enum Hook {
@@ -3196,6 +3244,32 @@ enum Copy {
         static let confirmNote = "This runs on the remote host right away."
         // words: draft
         static let noDetails = "Pull request actions aren’t available on this Mac version."
+        // words: draft
+        static let noPullRequest = "No pull request"
+        // words: draft
+        static let loading = "Checking pull request"
+        // words: draft
+        static let checksHeading = "Checks"
+        // words: draft
+        static let noChecks = "No checks reported"
+        // words: draft
+        static let allChecksPassed = "All checks passed"
+        // words: draft
+        static let checksRunning = "Checks running"
+        // words: draft
+        static let commentsHeading = "Comments"
+        // words: draft
+        static func commentsUnresolved(_ count: Int) -> String {
+            "Comments (\(CountWords.number(count)) unresolved)"
+        }
+        // words: draft
+        static let noComments = "No comments"
+        // words: draft
+        static func intoBranch(_ branch: String) -> String { "Into \(branch)" }
+        // words: draft
+        static let watchLimit = "Stopped after 3 rounds."
+        // words: draft
+        static let fallbackTab = "PR"
     }
 
     enum Issues {
@@ -3234,6 +3308,8 @@ enum Copy {
         static let heldBackNote = "Request text is hidden."
         // words: draft
         static let timedOut = "Still reading history. Try again in a moment."
+        // words: draft
+        static let cancel = "Cancel"
         // words: draft
         static func outside(author: String?, date: String?) -> String {
             if let author, !author.isEmpty, let date, !date.isEmpty {

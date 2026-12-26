@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// One panel at the right: an approval, or a page about the work of the session.
@@ -44,12 +45,18 @@ struct SidePanel: View {
 
     private func tabs(_ now: Standing) -> some View {
         let open = window.side ?? .changes
-        let shown = WindowModel.Side.tabs(open: open, hasPlan: !Standing.plan(session, socket).isEmpty, hasChecks: now.work?.checks != nil)
+        let requestNumber = now.work?.request?.number ?? conversation.git.state?.pullRequest?.number
+        let shown = WindowModel.Side.tabs(
+            open: open,
+            hasPlan: !Standing.plan(session, socket).isEmpty,
+            hasChecks: now.work?.checks != nil,
+            hasRequest: requestNumber != nil
+        )
         return HStack(spacing: 18) {
             ForEach(shown, id: \.self) { side in
                 Button { window.open(side) } label: {
                     // A branch can have a very long name.
-                    Text(side.title(now.work?.main?.branch)).lineLimit(1).truncationMode(.middle)
+                    Text(side.title(now.work?.main?.branch, requestNumber: requestNumber)).lineLimit(1).truncationMode(.middle)
                 }
                 .buttonStyle(.macQuiet(open == side ? HG.ink : HG.muted, .macRow))
                 .accessibilityAddTraits(open == side ? .isSelected : [])
@@ -70,6 +77,7 @@ struct SidePanel: View {
                 conversation: conversation, git: conversation.git, session: session, leftOut: now.work?.changes?.leftOut,
                 isQuiet: isQuiet, width: width, widest: widest, onWidth: onWidth
             )
+            .id(session.id)
         case .checks:
             ChecksView(
                 checks: conversation.checks, work: now.work, project: session.workspaceName, path: session.copyOf ?? session.workspacePath,
@@ -90,6 +98,28 @@ struct SidePanel: View {
         case .plan: PlanPage(steps: Standing.plan(session, socket), isWorking: socket.agentState.isActive)
         case .files: FilesPage(session: session)
         case .env: EnvSide(session: session)
+        case .request:
+            if let client = app.client {
+                let targetBranch = now.work?.main?.branch ?? conversation.git.state?.mainBranch ?? "main"
+                PullRequestPanelView(
+                    sessionID: session.id,
+                    client: client,
+                    work: now.work,
+                    git: conversation.git,
+                    targetBranch: targetBranch,
+                    isQuiet: isQuiet,
+                    isConnected: app.isConnected,
+                    onOpenChanges: { path, line in window.openChanges(at: path, line: line) },
+                    onOpenURL: { Outside.open($0) }
+                )
+                .id(session.id)
+            } else {
+                Text(Copy.PullRequest.noPullRequest)
+                    .type(.macRow)
+                    .foregroundStyle(HG.muted)
+                    .padding(20)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
         }
     }
 
@@ -100,8 +130,11 @@ struct SidePanel: View {
         let isSending = socket.submittingApprovalIDs.contains(approval.id)
         if covers {
             ApprovalFoot(approval: approval, work: now.work, isSending: isSending) { action in
-                guard let decision = action.decision else { return }
-                Task { await app.decide(approval, decision) }
+                if approval.isHook {
+                    Task { await conversation.steps.run(action, work: now.work, approval: approval) }
+                } else if let decision = action.decision {
+                    Task { await app.decide(approval, decision) }
+                }
             } onAllChanges: { allChanges() }
                 .frame(maxWidth: 420)
                 .padding(.horizontal, 20)
@@ -167,6 +200,7 @@ struct ChangesPage: View {
     @AppStorage("SideBySide") private var isSplit = true
     @State private var open: String?
     @State private var currentStopLine: Int?
+    @State private var currentStopSide: LineComment.Side?
     @State private var activeScrollTarget: ChangesTarget?
     @State private var pendingScrollTarget: ChangesTarget?
     @State private var scrollTask: Task<Void, Never>?
@@ -179,6 +213,7 @@ struct ChangesPage: View {
     @State private var showsAllPlaces = false
     @State private var showsAllNotes = false
     @State private var confirmingUndo: UndoPartRequest?
+    @State private var whyLineUnsupported = false
 
     /// Below this there is no room for two halves.
     static let splitWidth: CGFloat = 760
@@ -225,6 +260,12 @@ struct ChangesPage: View {
                 guard mods.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
                 return toggleFineOnOpenFile() ? .handled : .ignored
             }
+            .onKeyPress(characters: CharacterSet(charactersIn: "yY")) { press in
+                guard !isFindFocused, focusedCommentIDs.isEmpty else { return .ignored }
+                let mods = press.modifiers.intersection([.command, .control, .option, .shift])
+                guard mods == [.command, .option] else { return .ignored }
+                return openWhyLineForFocused() ? .handled : .ignored
+            }
             .onAppear {
                 if !showFind { isListFocused = true }
             }
@@ -253,9 +294,32 @@ struct ChangesPage: View {
             @Bindable var window = window
             GitBox(
                 git: git, title: session.title, hasChanges: conversation.changes?.files.isEmpty == false,
-                isQuiet: isQuiet, form: $window.gitForm
-            ) {
-                Task { await conversation.loadChanges() }
+                isQuiet: isQuiet, form: $window.gitForm,
+                onDone: { Task { await conversation.loadChanges() } },
+                onOpenRequest: { window.openRequestTab() },
+                draftClient: app.client,
+                sessionID: session.id
+            )
+            .id(session.id)
+        }
+        .popover(item: activeWhyLine) { target in
+            if let client = app.client {
+                WhyLinePopover(
+                    target: target,
+                    client: client,
+                    onOpenMessage: { targetSessionID, messageID in
+                        WhyLineNavigation.openMessage(
+                            from: window,
+                            targetSessionID: targetSessionID,
+                            messageID: messageID,
+                            existingWindow: { Desk.shared.model(.session($0)) },
+                            showExisting: { Desk.shared.show($0) },
+                            openMainWindow: { Desk.shared.openMain() }
+                        )
+                    },
+                    onUnsupported: { whyLineUnsupported = true },
+                    onClose: { window.clearWhyLine() }
+                )
             }
         }
         .sheet(item: $confirmingUndo) { request in
@@ -375,13 +439,22 @@ struct ChangesPage: View {
                         isInReach: app.isConnected,
                         isFineInFlight: conversation.inFlightFinePaths.contains(file.path),
                         isLoadingChanges: conversation.isLoadingChanges,
+                        whyLineUnsupported: whyLineUnsupported,
+                        currentStopLine: open == file.path ? currentStopLine : nil,
+                        currentStopSide: open == file.path ? currentStopSide : nil,
                         draftStore: Bindable(conversation).commentDrafts,
                         scrollTarget: activeScrollTarget,
                         partActions: partActions,
                         onToggle: {
                             let willOpen = open != file.path
                             open = willOpen ? file.path : nil
-                            if !willOpen, activeScrollTarget?.path == file.path { activeScrollTarget = nil }
+                            if !willOpen || activeScrollTarget?.path != file.path {
+                                if activeScrollTarget?.path == file.path || willOpen {
+                                    activeScrollTarget = nil
+                                    currentStopLine = nil
+                                    currentStopSide = nil
+                                }
+                            }
                             isListFocused = true
                         },
                         onWhole: { window.door.open(FileSpot(path: file.path, line: FileDiff.cached(file.diff).firstLine), FileDoor.isAlone) },
@@ -394,6 +467,14 @@ struct ChangesPage: View {
                         },
                         onCommentFocusChange: { id, focused in
                             if focused { focusedCommentIDs.insert(id) } else { focusedCommentIDs.remove(id) }
+                        },
+                        onWhyLine: { path, line in
+                            window.openWhyLine(
+                                path: session.copyOf ?? session.workspacePath,
+                                file: path,
+                                line: line,
+                                sessionID: session.id
+                            )
                         }
                     )
                     .id("file:\(file.path)")
@@ -795,6 +876,34 @@ struct ChangesPage: View {
         return true
     }
 
+    private var activeWhyLine: Binding<WhyLineTarget?> {
+        Binding(
+            get: { app.client == nil || whyLineUnsupported ? nil : window.whyLine },
+            set: { next in if next == nil { window.clearWhyLine() } }
+        )
+    }
+
+    private func openWhyLineForFocused() -> Bool {
+        guard app.isConnected, app.client != nil, !whyLineUnsupported,
+              let path = open,
+              let file = conversation.changes?.files.first(where: { $0.path == path }),
+              !file.status.contains("D") else {
+            return false
+        }
+        let diff = FileDiff.cached(file.diff)
+        let focusedLine = currentStopSide == .old ? nil : currentStopLine
+        guard let line = focusedLine ?? WhyLineHitTest.firstCurrentLine(in: diff) else {
+            return false
+        }
+        window.openWhyLine(
+            path: session.copyOf ?? session.workspacePath,
+            file: path,
+            line: line,
+            sessionID: session.id
+        )
+        return true
+    }
+
     private func jump(to target: ChangesTarget, proxy: ScrollViewProxy) {
         if showFind, let changes = conversation.changes {
             let visible = ChangesFilter.filter(changes.files, query: findQuery, in: changes)
@@ -804,6 +913,7 @@ struct ChangesPage: View {
         }
         open = target.path
         currentStopLine = target.line
+        currentStopSide = target.side
         activeScrollTarget = target
         if let changes = conversation.changes {
             scheduleScroll(to: target, in: changes, proxy: proxy)
@@ -920,6 +1030,9 @@ private struct ChangedFile: View {
     let isInReach: Bool
     let isFineInFlight: Bool
     let isLoadingChanges: Bool
+    let whyLineUnsupported: Bool
+    let currentStopLine: Int?
+    let currentStopSide: LineComment.Side?
     @Binding var draftStore: DiffCommentDraftStore
     let scrollTarget: ChangesTarget?
     let partActions: DiffPartActions?
@@ -927,6 +1040,10 @@ private struct ChangedFile: View {
     let onWhole: () -> Void
     let onFine: (Bool) -> Void
     let onCommentFocusChange: (String, Bool) -> Void
+    let onWhyLine: (String, Int) -> Void
+
+    @ScaledMetric(relativeTo: .footnote) private var diffPitch: CGFloat = 21
+    @State private var diffWidth: CGFloat = 0
 
     private var clearFindingCount: Int { guardFindings.filter(\.clear).count }
     private var canMarkFine: Bool {
@@ -1053,6 +1170,44 @@ private struct ChangedFile: View {
                     }
                     .padding(.vertical, 8)
                     .background(HG.code)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { diffWidth = $0 }
+                    // Compact diffs have no comment tap handler, so Option-click cannot double-fire or shift on 1 pt hunk rules.
+                    .simultaneousGesture(
+                        SpatialTapGesture(coordinateSpace: .local).onEnded { value in
+                            guard !supportsStep3,
+                                  NSEvent.modifierFlags.contains(.option),
+                                  !whyLineUnsupported,
+                                  isInReach,
+                                  !isDeleted else {
+                                return
+                            }
+                            let hitLine: Int?
+                            if isSplit, !diff.isNewFile {
+                                hitLine = WhyLineHitTest.splitLine(
+                                    y: value.location.y,
+                                    pitch: diffPitch,
+                                    topPadding: 8,
+                                    places: diff.places,
+                                    isLeftHalf: value.location.x < diffWidth / 2,
+                                    usesCompactGaps: true,
+                                    hasOverlays: false
+                                )
+                            } else {
+                                hitLine = WhyLineHitTest.unifiedLine(
+                                    y: value.location.y,
+                                    pitch: diffPitch,
+                                    topPadding: 8,
+                                    places: diff.places,
+                                    usesCompactGaps: true,
+                                    hasOverlays: false
+                                )
+                            }
+                            if let hitLine {
+                                onWhyLine(file.path, hitLine)
+                            }
+                        },
+                        including: supportsStep3 ? .none : .all
+                    )
                     .overlay(alignment: .top) { Rule() }
                     .overlay(alignment: .bottom) { Rule() }
                 }
@@ -1077,10 +1232,18 @@ private struct ChangedFile: View {
         }
         if !isDeleted {
             Button("Open", action: onWhole)
+            if !whyLineUnsupported, isInReach, let line = preferredWhyLine(diff) {
+                Button(Copy.WhyLine.menuItem) { onWhyLine(file.path, line) }
+            }
             Button(Copy.Files.openOutside) { Outside.openInEditor(path) }
             Button("Show in Finder") { Outside.showInFinder(path) }
         }
         if !diff.isEmpty { Button("Copy changes") { Clipboard.copy(file.diff) } }
+    }
+
+    private func preferredWhyLine(_ diff: FileDiff) -> Int? {
+        let focusedLine = currentStopSide == .old ? nil : currentStopLine
+        return focusedLine ?? WhyLineHitTest.firstCurrentLine(in: diff)
     }
 
     private var isDeleted: Bool { file.status.contains("D") }

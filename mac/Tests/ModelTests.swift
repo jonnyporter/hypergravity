@@ -1681,6 +1681,576 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(ChangesScrollAnchor.jumpSide(for: GuardFinding(id: "2", path: "t.swift", beforeLine: 42, afterLine: 44)), .new)
         XCTAssertNil(ChangesScrollAnchor.jumpSide(for: GuardFinding(id: "3", path: "t.swift", beforeLine: nil, afterLine: nil)))
     }
+
+    // MARK: - Merge queue, PR tab, and why-line popover
+
+    func testRequestTabAndWhyLineWindowLifecycle() {
+        XCTAssertEqual(
+            WindowModel.Side.tabs(open: .changes, hasPlan: false, hasChecks: true, hasRequest: true),
+            [.request, .changes, .checks, .files, .env]
+        )
+        XCTAssertEqual(
+            WindowModel.Side.tabs(open: .request, hasPlan: false, hasChecks: false, hasRequest: false),
+            [.request, .changes, .files, .env]
+        )
+        XCTAssertEqual(WindowModel.Side.request.title(requestNumber: 214), "PR 214")
+        XCTAssertEqual(WindowModel.Side.request.title(), "PR")
+        XCTAssertNil(WindowModel.Side.request.place)
+
+        let window = WindowModel()
+        window.show("a")
+        window.openRequestTab()
+        XCTAssertEqual(window.side, .request)
+        window.openWhyLine(path: "/repo", file: "router.ts", line: 0, sessionID: "a")
+        XCTAssertEqual(window.whyLine?.line, 1)
+        XCTAssertEqual(window.whyLine?.displayLocation, "router.ts:1")
+
+        window.openMessage(sessionID: "b", messageID: "m-1")
+        XCTAssertEqual(window.sessionID, "b")
+        XCTAssertNil(window.side)
+        XCTAssertNil(window.whyLine)
+        XCTAssertEqual(window.messageTarget?.sessionID, "b")
+        XCTAssertEqual(window.messageTarget?.messageID, "m-1")
+
+        window.openWhyLine(path: "/repo", file: "a.swift", line: 9, sessionID: "b")
+        window.open(.checks)
+        XCTAssertNil(window.whyLine)
+
+        window.open(.changes)
+        window.openWhyLine(path: "/repo", file: "a.swift", line: 9, sessionID: "b")
+        window.toggle(.changes)
+        XCTAssertNil(window.side)
+        XCTAssertNil(window.whyLine)
+
+        window.open(.changes)
+        window.openWhyLine(path: "/repo", file: "a.swift", line: 9, sessionID: "b")
+        window.closeSide()
+        XCTAssertNil(window.side)
+        XCTAssertNil(window.whyLine)
+
+        window.openWhyLine(path: "/repo", file: "a.swift", line: 9, sessionID: "b")
+        window.showProject("/repo")
+        XCTAssertNil(window.whyLine)
+        XCTAssertNil(window.messageTarget)
+
+        let single = WindowModel(session: "only")
+        single.openMessage(sessionID: "other", messageID: "m-9")
+        XCTAssertNil(single.messageTarget)
+        single.openMessage(sessionID: "only", messageID: "m-2")
+        XCTAssertEqual(single.messageTarget?.messageID, "m-2")
+
+        // Cross-window forwarding preserves messageID for both existing session windows and main window.
+        let otherWindow = WindowModel(session: "other")
+        var shownExisting: String?
+        let mainWindow = WindowModel()
+        WhyLineNavigation.openMessage(
+            from: single,
+            targetSessionID: "other",
+            messageID: "m-42",
+            existingWindow: { $0 == "other" ? otherWindow : nil },
+            showExisting: { shownExisting = $0 },
+            openMainWindow: { mainWindow }
+        )
+        XCTAssertEqual(shownExisting, "other")
+        XCTAssertEqual(otherWindow.messageTarget?.sessionID, "other")
+        XCTAssertEqual(otherWindow.messageTarget?.messageID, "m-42")
+        XCTAssertNil(mainWindow.messageTarget)
+
+        WhyLineNavigation.openMessage(
+            from: single,
+            targetSessionID: "third",
+            messageID: "m-7",
+            existingWindow: { _ in nil },
+            showExisting: { _ in XCTFail("Expected main window path") },
+            openMainWindow: { mainWindow }
+        )
+        XCTAssertEqual(mainWindow.sessionID, "third")
+        XCTAssertEqual(mainWindow.messageTarget?.sessionID, "third")
+        XCTAssertEqual(mainWindow.messageTarget?.messageID, "m-7")
+    }
+
+    func testProjectMergePolicyGuardsAndFormatting() {
+        XCTAssertNil(ProjectMergePolicy.mergeButtonTitle(eligibleCount: 0, branch: "main", hasQueue: true))
+        XCTAssertNil(ProjectMergePolicy.mergeButtonTitle(eligibleCount: 3, branch: "main", hasQueue: false))
+        XCTAssertEqual(ProjectMergePolicy.mergeButtonTitle(eligibleCount: 1, branch: "main", hasQueue: true), "Merge into main")
+        XCTAssertEqual(ProjectMergePolicy.mergeButtonTitle(eligibleCount: 3, branch: "main", hasQueue: true), "Merge all 3")
+
+        let eligible = (1...200).map { MergeQueue.Eligible(sessionID: "s\($0)", title: "Session \($0)") }
+        let preview = ProjectMergePolicy.visibleConfirmTitles(from: eligible)
+        XCTAssertEqual(preview.shown.count, 8)
+        XCTAssertEqual(preview.moreCount, 192)
+
+        let item1 = MergeQueue.Item(sessionID: "s1", title: "Rate limits", place: 1, step: "prove", line: "Verifying lines in main")
+        let item2 = MergeQueue.Item(sessionID: "s2", title: "Cache headers", place: 2, step: "wait", line: "", parentBranch: "hyg/rate-limits")
+        let item3 = MergeQueue.Item(sessionID: "s3", title: "Retry logic", place: 3, step: "compare", line: "", resolveRound: 1)
+        var parentSession = session("s1", title: "Rate limits")
+        parentSession.branch = "hyg/rate-limits"
+
+        XCTAssertEqual(ProjectMergePolicy.queueMark(for: item1), .working)
+        XCTAssertEqual(ProjectMergePolicy.queueMark(for: item2), .ready)
+        XCTAssertEqual(ProjectMergePolicy.queueMark(for: item3), .waiting)
+        XCTAssertEqual(ProjectMergePolicy.queueLine(for: item2, in: [item1, item2, item3]), "Waiting for Rate limits")
+        XCTAssertEqual(ProjectMergePolicy.queueLine(for: item3, in: [item1, item2, item3]), "Resolving clash, round 1 of 2")
+        XCTAssertEqual(
+            ProjectMergePolicy.stackParentLabel(parentBranch: "hyg/rate-limits", eligible: eligible, items: [item1, item2], sessions: [parentSession]),
+            "Stacked on Rate limits"
+        )
+        XCTAssertEqual(
+            ProjectMergePolicy.readyOutsideQueue(eligible: Array(eligible.prefix(3)), items: [item1, item2]).map(\.sessionID),
+            ["s3"]
+        )
+
+        let now = TimestampFormatter.parse("2026-12-26T00:00:00Z")!
+        XCTAssertEqual(ProjectMergePolicy.trashCountdownText(autoTrashAt: "2026-12-26T17:10:00Z", now: now), "Trash in 18 h")
+        XCTAssertNil(ProjectMergePolicy.trashCountdownText(autoTrashAt: nil, now: now))
+
+        let signedOut = ProjectHost(kind: .gitlab, cli: "glab", signedIn: false)
+        XCTAssertEqual(
+            ProjectMergePolicy.hostNotSignedInNote(signedOut),
+            "Not signed in to GitLab. Run `glab auth login` in Terminal."
+        )
+        XCTAssertNil(ProjectMergePolicy.hostNotSignedInNote(ProjectHost(kind: .github, cli: "gh", signedIn: true)))
+
+        XCTAssertFalse(ProjectMergePolicy.shouldShowMergeRules(snapshot: nil))
+        XCTAssertFalse(ProjectMergePolicy.shouldShowMergeRules(snapshot: ProjectMergeSnapshot(path: "/repo")))
+        XCTAssertTrue(ProjectMergePolicy.shouldShowMergeRules(snapshot: ProjectMergeSnapshot(path: "/repo", hasAutoTrashSetting: true, autoTrashHours: nil)))
+
+        let customOptions = ProjectMergePolicy.autoTrashOptions(currentHours: 48)
+        XCTAssertEqual(customOptions.map(\.hours), [nil, 24, 48, 168])
+
+        XCTAssertFalse(ProjectMergePolicy.canStartIssue(isReadOnly: false, hasHandler: false))
+        XCTAssertFalse(ProjectMergePolicy.canStartIssue(isReadOnly: true, hasHandler: true))
+        XCTAssertTrue(ProjectMergePolicy.canStartIssue(isReadOnly: false, hasHandler: true))
+
+        let extraReasons = ProjectMergePolicy.unshownRefusalReasons(
+            ["s1": "tip moved", "s2": "still ready", "s9": "   "],
+            ready: [MergeQueue.Eligible(sessionID: "s2", title: "Cache headers")],
+            items: [],
+            sessions: [parentSession],
+            submittedTitles: ["s3": "Retry logic"]
+        )
+        XCTAssertEqual(extraReasons, [ProjectMergePolicy.RefusalReasonRow(sessionID: "s1", label: "Rate limits", reason: "tip moved")])
+
+        let fallbackReasons = ProjectMergePolicy.unshownRefusalReasons(
+            ["s3": "checks stale"],
+            ready: [],
+            items: [],
+            sessions: [],
+            submittedTitles: ["s3": "Retry logic"]
+        )
+        XCTAssertEqual(fallbackReasons, [ProjectMergePolicy.RefusalReasonRow(sessionID: "s3", label: "Retry logic", reason: "checks stale")])
+    }
+
+    func testGitDraftPolicyGuardsSessionFormAndRoute404() {
+        let token = GitDraftToken(generation: 3, sessionID: "a", form: .commit)
+        XCTAssertTrue(GitDraftPolicy.shouldApply(replyToken: token, currentGeneration: 3, currentSessionID: "a", currentForm: .commit))
+        XCTAssertFalse(GitDraftPolicy.shouldApply(replyToken: token, currentGeneration: 4, currentSessionID: "a", currentForm: .commit))
+        XCTAssertFalse(GitDraftPolicy.shouldApply(replyToken: token, currentGeneration: 3, currentSessionID: "b", currentForm: .commit))
+        XCTAssertFalse(GitDraftPolicy.shouldApply(replyToken: token, currentGeneration: 3, currentSessionID: "a", currentForm: .pullRequest))
+
+        XCTAssertTrue(GitDraftPolicy.isUnsupportedError(APIError.serverError(statusCode: 404, message: "Not Found")))
+        XCTAssertTrue(GitDraftPolicy.isUnsupportedError(APIError.serverError(statusCode: 404, message: "")))
+        XCTAssertTrue(GitDraftPolicy.isUnsupportedError(APIError.serverError(statusCode: 405, message: "Method Not Allowed")))
+        XCTAssertFalse(GitDraftPolicy.isUnsupportedError(APIError.serverError(statusCode: 404, message: "Session not found")))
+        XCTAssertFalse(GitDraftPolicy.isUnsupportedError(APIError.serverError(statusCode: 500, message: "Failed")))
+    }
+
+    func testProjectMergeModelHandlesOlderHelperRefusalAndRuleValidation() async {
+        let helper = FakeProjectMergeHelper()
+        await helper.setSnapshotError(APIError.serverError(statusCode: 404, message: "Not Found"))
+        let oldModel = ProjectMergeModel(path: "/repo", client: helper)
+        await oldModel.load()
+        XCTAssertNil(oldModel.snapshot)
+        XCTAssertNil(oldModel.problem)
+        XCTAssertFalse(oldModel.capabilities.mergeQueue)
+        XCTAssertFalse(oldModel.capabilities.hasRules)
+
+        let s1 = MergeQueue.Eligible(sessionID: "s1", title: "Rate limits", tip: "t1", tree: "tr1")
+        let s2 = MergeQueue.Eligible(sessionID: "s2", title: "Cache headers", tip: "t2", tree: "tr2")
+        let snapshot = ProjectMergeSnapshot(
+            path: "/repo",
+            target: "main",
+            mergeQueue: MergeQueue(batchID: "b1", eligible: [s1], items: [MergeQueue.Item(sessionID: "s0", title: "First", place: 1, step: "merge")]),
+            hasAutoTrashSetting: true,
+            autoTrashHours: 24,
+            stripAgentNames: false,
+            fetchBeforeMerge: true,
+            host: ProjectHost(kind: .github, cli: "gh", signedIn: true, account: "sam", accounts: ["sam"])
+        )
+        await helper.setSnapshotError(nil)
+        await helper.setSnapshot(snapshot)
+        await helper.setRequestsError(APIError.serverError(statusCode: 404, message: "Not Found"))
+        await helper.setIssuesError(APIError.serverError(statusCode: 404, message: "Not Found"))
+
+        var cancelledItems: [String] = []
+        let model = ProjectMergeModel(path: "/repo", client: helper) { id in
+            cancelledItems.append(id)
+            return nil
+        }
+        await model.load()
+        XCTAssertTrue(model.capabilities.mergeQueue)
+        XCTAssertFalse(model.capabilities.requests)
+        XCTAssertFalse(model.capabilities.issues)
+        XCTAssertNil(model.requestsProblem)
+        XCTAssertNil(model.issuesProblem)
+
+        let refusal = MergeAllRefusal(detail: "Moved.", eligible: [s2], reasons: ["s1": "stale"])
+        await helper.setMergeAllError(MergeAllError.refused(refusal))
+        let outcome = await model.startMergeAll(target: "main", sessions: [s1], autoResolve: true)
+        XCTAssertEqual(outcome, .refused)
+        XCTAssertEqual(model.eligible, [s2])
+        XCTAssertEqual(model.refusalReasons, ["s1": "stale"])
+        XCTAssertEqual(model.problem, "Moved.")
+
+        // 409 with empty reasons still closes as .refused and updates eligible.
+        await helper.setMergeAllError(MergeAllError.refused(MergeAllRefusal(detail: "Target moved.", eligible: [s1], reasons: [:])))
+        let targetMovedOutcome = await model.startMergeAll(target: "main", sessions: [s2], autoResolve: true)
+        XCTAssertEqual(targetMovedOutcome, .refused)
+        XCTAssertEqual(model.eligible, [s1])
+        XCTAssertEqual(model.problem, "Target moved.")
+
+        // Malformed empty 409 still returns .refused and refreshes instead of wiping eligible.
+        await helper.setMergeAllError(MergeAllError.refused(MergeAllRefusal()))
+        let emptyRefusalOutcome = await model.startMergeAll(target: "main", sessions: [s1], autoResolve: true)
+        XCTAssertEqual(emptyRefusalOutcome, .refused)
+        XCTAssertEqual(model.eligible, [s1])
+        XCTAssertEqual(model.problem, Copy.Row.changedMeanwhile)
+
+        // 409 missing `eligible` (decoded as []) refreshes snapshot instead of wiping eligible, keeps reasons, and later refresh clears them.
+        await helper.setMergeAllError(MergeAllError.refused(MergeAllRefusal(detail: "Session state changed.", eligible: [], reasons: ["s1": "tip moved"])))
+        let missingEligibleOutcome = await model.startMergeAll(target: "main", sessions: [s1], autoResolve: true)
+        XCTAssertEqual(missingEligibleOutcome, .refused)
+        XCTAssertEqual(model.eligible, [s1])
+        XCTAssertEqual(model.refusalReasons, ["s1": "tip moved"])
+        XCTAssertEqual(model.lastSubmittedTitles["s1"], "Rate limits")
+        XCTAssertEqual(model.problem, "Session state changed.")
+        await model.refreshSnapshot()
+        XCTAssertTrue(model.refusalReasons.isEmpty)
+        XCTAssertTrue(model.lastSubmittedTitles.isEmpty)
+
+        // Non-409 failures return .failed so the confirm sheet stays open showing the error.
+        await helper.setMergeAllError(APIError.serverError(statusCode: 500, message: "Server down"))
+        let serverErrorOutcome = await model.startMergeAll(target: "main", sessions: [s1], autoResolve: true)
+        XCTAssertEqual(serverErrorOutcome, .failed)
+        XCTAssertEqual(model.problem, "Server down")
+
+        // Route-level 404s keep sections enabled and surface errors; failed filter switches preserve displayed tab.
+        let routeModel = ProjectMergeModel(path: "/missing", client: helper)
+        await helper.setRequestsError(APIError.serverError(statusCode: 404, message: "No such folder"))
+        await helper.setIssuesError(APIError.serverError(statusCode: 404, message: "No such folder"))
+        await routeModel.load()
+        XCTAssertTrue(routeModel.capabilities.requests)
+        XCTAssertTrue(routeModel.capabilities.issues)
+        XCTAssertEqual(routeModel.requestsProblem, "No such folder")
+        XCTAssertEqual(routeModel.issuesProblem, "No such folder")
+
+        let prOpen = PullRequestSummary(number: 214, title: "Rate limits", url: "https://github.com/sam/repo/pull/214", host: .github)
+        await helper.setRequestsError(nil)
+        await helper.setRequestsList(PullRequestListResponse(requests: [prOpen], page: 1, hasMore: false))
+        await routeModel.loadRequests(view: .open, page: 1, append: false)
+        XCTAssertEqual(routeModel.requestView, .open)
+        XCTAssertEqual(routeModel.requests, [prOpen])
+
+        await helper.setRequestsError(APIError.serverError(statusCode: 500, message: "Host error"))
+        await routeModel.loadRequests(view: .mine, page: 1, append: false)
+        XCTAssertEqual(routeModel.requestView, .open)
+        XCTAssertEqual(routeModel.failedRequestView, .mine)
+        XCTAssertEqual(routeModel.requests, [prOpen])
+        XCTAssertEqual(routeModel.requestsProblem, "Host error")
+
+        // Issue search failure keeps loadedIssueQuery separate from the failed query.
+        await helper.setIssuesError(nil)
+        await helper.setIssuesList(IssueListResponse(issues: [ProjectIssue(number: 88, title: "Dates")], page: 1, hasMore: false))
+        await routeModel.loadIssues(query: "", page: 1, append: false)
+        XCTAssertEqual(routeModel.loadedIssueQuery, "")
+        await helper.setIssuesError(APIError.serverError(statusCode: 500, message: "Search failed"))
+        await routeModel.loadIssues(query: "date", page: 1, append: false)
+        XCTAssertEqual(routeModel.loadedIssueQuery, "")
+        XCTAssertEqual(routeModel.failedIssueQuery, "date")
+        XCTAssertEqual(routeModel.issuesProblem, "Search failed")
+
+        // openRequestSession preserves full SessionSummary and records failedOpenRequest on error.
+        let prSession = session("s-pr", title: "PR 214")
+        await helper.setOpenRequestResponse(OpenRequestResponse(session: prSession, sessionID: prSession.id))
+        let opened = await routeModel.openRequestSession(number: 214, ownCopy: true, request: prOpen)
+        XCTAssertEqual(opened?.session, prSession)
+        XCTAssertEqual(opened?.sessionID, "s-pr")
+        XCTAssertNil(routeModel.failedOpenRequest)
+
+        await helper.setOpenRequestError(APIError.serverError(statusCode: 403, message: "Forbidden"))
+        let failedOpen = await routeModel.openRequestSession(number: 214, ownCopy: true, request: prOpen)
+        XCTAssertNil(failedOpen)
+        XCTAssertEqual(routeModel.failedOpenRequest, prOpen)
+        XCTAssertEqual(routeModel.requestsProblem, "Forbidden")
+        routeModel.dismissRequestsProblem()
+        XCTAssertNil(routeModel.failedOpenRequest)
+        XCTAssertNil(routeModel.failedRequestView)
+
+        let badRule = await model.updateRules(ProjectMergeRulesChange(autoTrashHours: .hours(0)))
+        XCTAssertFalse(badRule)
+        XCTAssertNotNil(model.problem)
+        let ruleCallsBefore = await helper.ruleCallCount
+        XCTAssertEqual(ruleCallsBefore, 0)
+
+        let batchCancelled = await model.cancelBatch()
+        let itemCancelled = await model.cancelItem(sessionID: "s0")
+        XCTAssertTrue(batchCancelled)
+        XCTAssertTrue(itemCancelled)
+        XCTAssertEqual(cancelledItems, ["s0"])
+
+        model.syncLostLines(from: [ProjectPiece(id: "p1", title: "Lost", stage: .lost, lostLines: 3)])
+        XCTAssertEqual(model.haltedLostLines, 3)
+        model.syncLostLines(from: [ProjectPiece(id: "p1", title: "Clean", stage: .landed)])
+        XCTAssertNil(model.haltedLostLines)
+
+        // Lost pieces synced before load() reconcile automatically once the snapshot loads.
+        let reopenModel = ProjectMergeModel(path: "/repo", client: helper)
+        reopenModel.syncLostLines(from: [ProjectPiece(id: "p1", title: "Lost", stage: .lost, lostLines: 4)])
+        XCTAssertNil(reopenModel.haltedLostLines)
+        await reopenModel.load()
+        XCTAssertEqual(reopenModel.haltedLostLines, 4)
+
+        // startMergeAll reconciles haltedLostLines again after refreshing snapshot.
+        await helper.setMergeAllError(nil)
+        let started = await reopenModel.startMergeAll(target: "main", sessions: [s1], autoResolve: true)
+        XCTAssertEqual(started, .started)
+        XCTAssertEqual(reopenModel.haltedLostLines, 4)
+    }
+
+    func testPullRequestPanelPolicyAndFallbackMode() {
+        let open = PullRequestDetail(
+            request: PullRequestSummary(number: 214, title: "Rate limits", state: "open", failed: 1, waitsFor: "checks", unresolvedComments: 1, headSHA: "sha-1", host: .github),
+            base: "hyg/parent",
+            headSHA: "sha-1",
+            autoMerge: false
+        )
+        XCTAssertEqual(PullRequestPanelPolicy.hostName(for: open), "GitHub")
+        XCTAssertEqual(PullRequestPanelPolicy.stateSummary(for: open), "Open on GitHub, 1 check failed, 1 unresolved note")
+        XCTAssertEqual(PullRequestPanelPolicy.baseLine(for: open), "Into hyg/parent, auto-merge off")
+        XCTAssertEqual(PullRequestPanelPolicy.availableActions(for: open), [.merge, .squash, .autoMerge, .close, .updateBase])
+        XCTAssertEqual(PullRequestPanelPolicy.actionTitle(.autoMerge, autoMerge: true), "Disable auto-merge")
+        XCTAssertEqual(PullRequestPanelPolicy.actionTitle(.updateBase, autoMerge: false), "Retarget to main")
+        XCTAssertTrue(PullRequestPanelPolicy.hasValidHeadSHA(open))
+        XCTAssertTrue(PullRequestPanelPolicy.isPrimaryAction(.merge))
+        XCTAssertFalse(PullRequestPanelPolicy.isPrimaryAction(.squash))
+
+        XCTAssertTrue(PullRequestPanelPolicy.requiresConfirmation(.merge))
+        XCTAssertTrue(PullRequestPanelPolicy.requiresConfirmation(.squash))
+        XCTAssertTrue(PullRequestPanelPolicy.requiresConfirmation(.close))
+        XCTAssertFalse(PullRequestPanelPolicy.requiresConfirmation(.ready))
+        XCTAssertFalse(PullRequestPanelPolicy.requiresConfirmation(.reopen))
+        XCTAssertFalse(PullRequestPanelPolicy.requiresConfirmation(.autoMerge))
+        XCTAssertFalse(PullRequestPanelPolicy.requiresConfirmation(.updateBase))
+
+        let mergePrompt = PullRequestPanelPolicy.confirmPrompt(for: .merge, number: 214, headSHA: "abcdef123456")
+        XCTAssertEqual(mergePrompt?.title, "Merge pull request 214 at abcdef1?")
+        XCTAssertEqual(mergePrompt?.note, Copy.PullRequest.confirmNote)
+        XCTAssertEqual(mergePrompt?.button, Copy.PullRequest.merge)
+        let squashPrompt = PullRequestPanelPolicy.confirmPrompt(for: .squash, number: 214, headSHA: "  ")
+        XCTAssertEqual(squashPrompt?.title, "Squash and merge pull request 214?")
+        XCTAssertEqual(squashPrompt?.button, Copy.PullRequest.squash)
+        let closePrompt = PullRequestPanelPolicy.confirmPrompt(for: .close, number: 214, headSHA: "abcdef1")
+        XCTAssertEqual(closePrompt?.title, "Close pull request 214?")
+        XCTAssertEqual(closePrompt?.button, Copy.PullRequest.close)
+        XCTAssertNil(PullRequestPanelPolicy.confirmPrompt(for: .ready, number: 214, headSHA: "abcdef1"))
+
+        let draft = PullRequestDetail(request: PullRequestSummary(number: 1, state: "open", isDraft: true), base: "main")
+        XCTAssertEqual(PullRequestPanelPolicy.availableActions(for: draft), [.ready, .close])
+        XCTAssertFalse(PullRequestPanelPolicy.hasValidHeadSHA(draft))
+
+        let masterBase = PullRequestDetail(request: PullRequestSummary(number: 2, state: "open"), base: "master", headSHA: "sha-2")
+        XCTAssertEqual(PullRequestPanelPolicy.availableActions(for: masterBase, targetBranch: "master"), [.merge, .squash, .autoMerge, .close])
+        let stackedOnMaster = PullRequestDetail(request: PullRequestSummary(number: 3, state: "open"), base: "hyg/parent", headSHA: "sha-3")
+        XCTAssertEqual(PullRequestPanelPolicy.availableActions(for: stackedOnMaster, targetBranch: "master"), [.merge, .squash, .autoMerge, .close, .updateBase])
+        XCTAssertEqual(PullRequestPanelPolicy.actionTitle(.updateBase, autoMerge: false, targetBranch: "master"), "Retarget to master")
+
+        let closed = PullRequestDetail(request: PullRequestSummary(number: 1, state: "closed"))
+        XCTAssertEqual(PullRequestPanelPolicy.availableActions(for: closed), [.reopen])
+
+        let merged = PullRequestDetail(request: PullRequestSummary(number: 1, state: "merged"))
+        XCTAssertTrue(PullRequestPanelPolicy.availableActions(for: merged).isEmpty)
+
+        XCTAssertTrue(PullRequestPanelPolicy.showsFallbackOnly(isUnsupported: true, fallbackURL: URL(string: "https://github.com/a/b/pull/1")))
+        XCTAssertFalse(PullRequestPanelPolicy.showsFallbackOnly(isUnsupported: false, fallbackURL: URL(string: "https://github.com/a/b/pull/1")))
+        XCTAssertTrue(PullRequestPanelPolicy.shouldOfferPushUpdate(detail: PullRequestDetail(watchRounds: 3), hasUnpushed: false))
+        XCTAssertEqual(
+            PullRequestPanelPolicy.threadHeader(PullRequestThread(id: "t1", path: "router.ts", line: 42, author: "sam")),
+            "sam: router.ts:42"
+        )
+        XCTAssertEqual(PullRequestPanelPolicy.checkMark(for: PullRequestCheck(name: "test", state: "failure")), .failed)
+        XCTAssertEqual(PullRequestPanelPolicy.checkMark(for: PullRequestCheck(name: "lint", state: "success")), .arrived)
+    }
+
+    func testWhyLineHitTestDisplayAndModel() async {
+        let diff = FileDiff("@@ -10,2 +10,2 @@\n-old_line\n+new_line\n@@ -20,1 +20,1 @@\n same\n")
+        // Removed lines are skipped because Origins.why diffs against HEAD.
+        XCTAssertNil(WhyLineHitTest.unifiedLine(y: 12, pitch: 20, topPadding: 8, places: diff.places))
+        XCTAssertEqual(WhyLineHitTest.unifiedLine(y: 32, pitch: 20, topPadding: 8, places: diff.places), 10)
+        XCTAssertNil(WhyLineHitTest.unifiedLine(y: 52, pitch: 20, topPadding: 8, places: diff.places))
+        XCTAssertEqual(WhyLineHitTest.unifiedLine(y: 72, pitch: 20, topPadding: 8, places: diff.places), 20)
+        // Interactive diffs separate hunks with a 1 pt Rule rather than a 20 pt gap row.
+        XCTAssertNil(WhyLineHitTest.unifiedLine(y: 48.5, pitch: 20, topPadding: 8, places: diff.places, usesCompactGaps: false))
+        XCTAssertEqual(WhyLineHitTest.unifiedLine(y: 52, pitch: 20, topPadding: 8, places: diff.places, usesCompactGaps: false), 20)
+        XCTAssertNil(WhyLineHitTest.unifiedLine(y: 32, pitch: 20, topPadding: 8, places: diff.places, hasOverlays: true))
+        XCTAssertNil(WhyLineHitTest.splitLine(y: 12, pitch: 20, topPadding: 8, places: diff.places, isLeftHalf: true))
+        XCTAssertEqual(WhyLineHitTest.splitLine(y: 12, pitch: 20, topPadding: 8, places: diff.places, isLeftHalf: false), 10)
+        XCTAssertEqual(WhyLineHitTest.splitLine(y: 32, pitch: 20, topPadding: 8, places: diff.places, isLeftHalf: true, usesCompactGaps: false), 20)
+        XCTAssertNil(WhyLineHitTest.splitLine(y: 12, pitch: 20, topPadding: 8, places: diff.places, isLeftHalf: false, hasOverlays: true))
+
+        let removedOnly = FileDiff("@@ -5,1 +5,0 @@\n-gone\n")
+        XCTAssertNil(WhyLineHitTest.firstCurrentLine(in: removedOnly))
+        XCTAssertEqual(WhyLineHitTest.firstCurrentLine(in: diff), 10)
+
+        let held = WhyLine(
+            file: "auth.ts",
+            line: 7,
+            kind: "step",
+            isHeldBack: true,
+            commit: "1234567890",
+            session: "s1",
+            step: "tc-1",
+            messageID: "m-1",
+            message: "SECRET",
+            note: "Written in a session"
+        )
+        let heldDisplay = WhyLineDisplay(held)
+        XCTAssertNil(heldDisplay.messageExcerpt)
+        XCTAssertFalse(heldDisplay.canOpenMessage)
+        XCTAssertNil(heldDisplay.messageID)
+        XCTAssertEqual(heldDisplay.shortCommit, "1234567")
+
+        let outside = WhyLine(file: "app.ts", line: 3, kind: "git", author: "Sam", date: "2026-12-03T12:00:00Z")
+        let outsideDisplay = WhyLineDisplay(outside)
+        XCTAssertTrue(outsideDisplay.note.hasPrefix("Committed by Sam"))
+        XCTAssertFalse(outsideDisplay.canOpenMessage)
+
+        let missingDisplay = WhyLineDisplay(WhyLine(file: "app.ts", line: 3))
+        XCTAssertEqual(missingDisplay.note, Copy.WhyLine.missing)
+        XCTAssertFalse(missingDisplay.canOpenMessage)
+
+        let helper = FakeWhyLineHelper()
+        await helper.setError(APIError.serverError(statusCode: 404, message: "No such line"))
+        let model = WhyLineModel(client: helper)
+        let target = WhyLineTarget(path: "/repo", file: "router.ts", line: 42, sessionID: "s1")
+        model.load(target)
+        for _ in 0..<20 where model.phase == .loading {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(model.phase, .failed("No such line"))
+
+        await helper.setError(APIError.serverError(statusCode: 404, message: "Not Found"))
+        model.load(target)
+        for _ in 0..<20 where model.phase == .loading {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(model.phase, .unsupported)
+
+        await helper.setError(nil)
+        await helper.setResult(WhyLine(file: "router.ts", line: 42, kind: "step", session: "s1", messageID: "m-14", note: "Asked Dec 3"))
+        model.load(target)
+        for _ in 0..<20 where model.phase == .loading {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        if case let .loaded(why) = model.phase {
+            XCTAssertEqual(why.messageID, "m-14")
+        } else {
+            XCTFail("Expected loaded why-line response")
+        }
+        model.cancel()
+        XCTAssertEqual(model.phase, .idle)
+    }
+}
+
+private actor FakeProjectMergeHelper: MergeQueueHelper, PullRequestHelper {
+    private var snapshot = ProjectMergeSnapshot(path: "/repo")
+    private var snapshotError: Error?
+    private var requestsError: Error?
+    private var requestsList = PullRequestListResponse()
+    private var issuesError: Error?
+    private var issuesList = IssueListResponse()
+    private var openRequestError: Error?
+    private var openRequestResponse = OpenRequestResponse(sessionID: "s-pr")
+    private var mergeAllError: Error?
+    private(set) var ruleCallCount = 0
+
+    func setSnapshot(_ value: ProjectMergeSnapshot) { snapshot = value }
+    func setSnapshotError(_ error: Error?) { snapshotError = error }
+    func setRequestsError(_ error: Error?) { requestsError = error }
+    func setRequestsList(_ value: PullRequestListResponse) { requestsList = value }
+    func setIssuesError(_ error: Error?) { issuesError = error }
+    func setIssuesList(_ value: IssueListResponse) { issuesList = value }
+    func setOpenRequestError(_ error: Error?) { openRequestError = error }
+    func setOpenRequestResponse(_ value: OpenRequestResponse) { openRequestResponse = value }
+    func setMergeAllError(_ error: Error?) { mergeAllError = error }
+
+    func fetchProjectMerge(path: String) async throws -> ProjectMergeSnapshot {
+        if let snapshotError { throw snapshotError }
+        return snapshot
+    }
+
+    func changeProjectMergeRules(_ change: ProjectMergeRulesChange, path: String) async throws -> ProjectMergeSnapshot {
+        ruleCallCount += 1
+        return snapshot
+    }
+
+    func startMergeAll(_ request: MergeAllRequest) async throws -> MergeAllResponse {
+        if let mergeAllError { throw mergeAllError }
+        return MergeAllResponse(batchID: "b1", queued: request.sessions.map(\.id))
+    }
+
+    func cancelMergeAll(path: String, batchID: String) async throws -> CancelMergeResponse {
+        CancelMergeResponse(cancelled: [], finishing: [])
+    }
+
+    func publishProject(_ request: PublishProjectRequest) async throws -> PublishProjectResponse {
+        PublishProjectResponse(url: "https://github.com/sam/\(request.name)", remote: "origin", host: .github, name: request.name, visibility: request.visibility.rawValue)
+    }
+
+    func draftGitText(sessionID: String, kind: TextDraft.Kind) async throws -> TextDraft {
+        TextDraft(title: "Draft", body: "", source: .local)
+    }
+
+    func fetchPullRequest(sessionID: String) async throws -> PullRequestDetail { PullRequestDetail() }
+
+    func performPullRequestAction(sessionID: String, action: PullRequestAction, body: PullRequestActionBody) async throws -> PullRequestDetail {
+        PullRequestDetail()
+    }
+
+    func fetchProjectRequests(path: String, view: RequestView, page: Int) async throws -> PullRequestListResponse {
+        if let requestsError { throw requestsError }
+        return requestsList
+    }
+
+    func openPullRequestSession(path: String, number: Int, ownCopy: Bool) async throws -> OpenRequestResponse {
+        if let openRequestError { throw openRequestError }
+        return openRequestResponse
+    }
+
+    func fetchProjectIssues(path: String, query: String, state: String, page: Int) async throws -> IssueListResponse {
+        if let issuesError { throw issuesError }
+        return issuesList
+    }
+
+    func createProjectIssue(_ draft: IssueDraft) async throws -> ProjectIssue {
+        ProjectIssue(number: 1, title: draft.title)
+    }
+
+    func updateProjectIssue(number: Int, _ change: IssueChange) async throws -> ProjectIssue {
+        ProjectIssue(number: number, state: change.state ?? "open")
+    }
+}
+
+private actor FakeWhyLineHelper: WhyLineHelper {
+    private var result = WhyLine(file: "", line: 1)
+    private var error: Error?
+
+    func setResult(_ value: WhyLine) { result = value }
+    func setError(_ value: Error?) { error = value }
+
+    func fetchWhyLine(path: String, file: String, line: Int, sessionID: String?) async throws -> WhyLine {
+        if let error { throw error }
+        return result
+    }
 }
 
 private actor FakeModelsHelper: ModelsHelper {

@@ -31,6 +31,8 @@ final class WindowModel {
         case changes, checks, files, env, plan
         /// These two have a tab only while they are open. Something else leads there.
         case clash, main
+        /// Shown when a session has a pull request, or while it is open.
+        case request
 
         init(_ place: WorkPlace) {
             switch place {
@@ -47,12 +49,13 @@ final class WindowModel {
             case .checks: return .checks
             case .clash: return .clash
             case .main: return .main
-            case .files, .env, .plan: return nil
+            case .files, .env, .plan, .request: return nil
             }
         }
 
         /// - Parameter branch: the real name of the main branch.
-        func title(_ branch: String? = nil) -> String {
+        /// - Parameter requestNumber: the pull request number shown in the tab title.
+        func title(_ branch: String? = nil, requestNumber: Int? = nil) -> String {
             switch self {
             case .changes: return "Changes"
             case .checks: return Copy.Checks.name
@@ -61,19 +64,31 @@ final class WindowModel {
             case .plan: return "Plan"
             case .clash: return Copy.Clash.name
             case .main: return Copy.Main.name(branch ?? "main")
+            case .request: return requestNumber.map(Copy.PullRequest.tab) ?? Copy.PullRequest.fallbackTab
             }
         }
 
-        /// The tabs of the panel. A plan and checks are only there when the session has them.
-        static func tabs(open: Side, hasPlan: Bool, hasChecks: Bool) -> [Side] {
-            allCases.filter { side in
+        /// The tabs of the panel. Plan, checks, and pull request tabs only appear when available.
+        static func tabs(open: Side, hasPlan: Bool, hasChecks: Bool, hasRequest: Bool = false) -> [Side] {
+            var order: [Side] = []
+            if hasRequest || open == .request {
+                order.append(.request)
+            }
+            for side in allCases where side != .request {
                 switch side {
-                case .changes, .files, .env: return true
-                case .checks: return hasChecks || open == side
-                case .plan: return hasPlan || open == side
-                case .clash, .main: return open == side
+                case .changes, .files, .env:
+                    order.append(side)
+                case .checks:
+                    if hasChecks || open == side { order.append(side) }
+                case .plan:
+                    if hasPlan || open == side { order.append(side) }
+                case .clash, .main:
+                    if open == side { order.append(side) }
+                case .request:
+                    break
                 }
             }
+            return order
         }
     }
 
@@ -120,6 +135,11 @@ final class WindowModel {
     /// Message to reveal and scroll to once the transcript loads (for example from a search hit).
     private(set) var targetMessageID: String?
     private(set) var targetMessageNonce: UInt64 = 0
+    /// Open "Why is this line here?" popover target.
+    var whyLine: WhyLineTarget?
+    /// Pending transcript jump target set by `Open message` in `WhyLinePopover`.
+    var messageTarget: MessageTarget?
+    private var messageTargetNonce: UInt64 = 0
 
     var showsSidebar = true
     var isSearching = false
@@ -189,10 +209,12 @@ final class WindowModel {
             target = nil
             changesTarget = nil
             targetMessageID = nil
+            whyLine = nil
+            messageTarget = nil
             finding = nil
             gitForm = .commit
             // These are about something that the other session may not have.
-            if side == .clash || side == .main { side = nil }
+            if side == .clash || side == .main || side == .request { side = nil }
         }
         projectSide = nil
         place = .session(id)
@@ -236,6 +258,8 @@ final class WindowModel {
         if projectPath != normalized {
             projectSide = nil
         }
+        whyLine = nil
+        messageTarget = nil
         openApproval = nil
         targetMessageID = nil
         place = .project(normalized)
@@ -246,6 +270,8 @@ final class WindowModel {
         guard !isSingle else { return }
         if let folder { new.folder = folder }
         if new.text.isEmpty, new.pictures.isEmpty { new.mode = mode }
+        whyLine = nil
+        messageTarget = nil
         openApproval = nil
         projectSide = nil
         targetMessageID = nil
@@ -256,6 +282,8 @@ final class WindowModel {
     func showMac(_ page: MacPage = .overview) {
         isSearching = false
         guard !isSingle else { return }
+        whyLine = nil
+        messageTarget = nil
         projectSide = nil
         openApproval = nil
         targetMessageID = nil
@@ -266,13 +294,19 @@ final class WindowModel {
     func focus() { focusRequest += 1 }
 
     func toggle(_ side: Side) {
-        if self.side == side, openApproval == nil { self.side = nil } else { open(side) }
+        if self.side == side, openApproval == nil {
+            whyLine = nil
+            self.side = nil
+        } else {
+            open(side)
+        }
     }
 
     func open(_ side: Side) {
         // What was open is only put away, so it does not come back by itself.
         if let openApproval { closedApproval = openApproval }
         openApproval = nil
+        if self.side != side { whyLine = nil }
         self.side = side
         lookAgain()
     }
@@ -284,6 +318,29 @@ final class WindowModel {
     }
 
     func clearChangesTarget() { changesTarget = nil }
+
+    func openRequestTab() { open(.request) }
+
+    func openWhyLine(path: String, file: String, line: Int, sessionID: String?) {
+        let trimmedFile = file.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !path.isEmpty, !trimmedFile.isEmpty else { return }
+        whyLine = WhyLineTarget(path: path, file: trimmedFile, line: max(1, line), sessionID: sessionID)
+    }
+
+    func clearWhyLine() { whyLine = nil }
+
+    func openMessage(sessionID: String, messageID: String) {
+        guard !sessionID.isEmpty, !messageID.isEmpty else { return }
+        guard !isSingle || self.sessionID == sessionID else { return }
+        whyLine = nil
+        if self.sessionID != sessionID {
+            show(sessionID)
+        }
+        messageTargetNonce &+= 1
+        messageTarget = MessageTarget(sessionID: sessionID, messageID: messageID, nonce: messageTargetNonce)
+    }
+
+    func clearMessageTarget() { messageTarget = nil }
 
     // MARK: - Files
 
@@ -373,6 +430,7 @@ final class WindowModel {
     }
 
     func closeSide() {
+        whyLine = nil
         if projectPath != nil {
             projectSide = nil
         } else if let openApproval {
@@ -683,6 +741,24 @@ struct ChangesTarget: Equatable, Sendable {
         self.side = side
         self.nonce = nonce
     }
+}
+
+/// Target line for the Mac "Why is this line here?" popover.
+struct WhyLineTarget: Identifiable, Equatable, Hashable, Sendable {
+    let path: String
+    let file: String
+    let line: Int
+    let sessionID: String?
+
+    var id: String { "\(path)\u{1F}\(file)\u{1F}\(line)\u{1F}\(sessionID ?? "")" }
+    var displayLocation: String { "\(file):\(max(1, line))" }
+}
+
+/// Pending transcript message jump created by `Open message` in `WhyLinePopover`.
+struct MessageTarget: Equatable, Sendable {
+    let sessionID: String
+    let messageID: String
+    var nonce: UInt64 = 0
 }
 
 /// How the parts of a window share its width.
