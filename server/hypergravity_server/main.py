@@ -371,7 +371,7 @@ def create_app(
         app.state.work = work
         app.state.steps = steps
         app.state.files = files
-        app.state.finder = Finder(files, work)
+        app.state.finder = finder = Finder(files, work)
         app.state.keys = keys = Keys(files, database)
         app.state.live_sockets = set()
         app.state.model_memory = ModelMemory()
@@ -414,6 +414,7 @@ def create_app(
             await relay.stop()
             await devices.close()
             await keys.close()
+            await finder.close()
             await files.close()
             await steps.close()
             await agent.shutdown()

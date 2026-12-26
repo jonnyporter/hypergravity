@@ -24,6 +24,7 @@ from hypergravity_server.config import ServerConfig, load_or_create_config
 from hypergravity_server.db import Database
 from hypergravity_server.devices import HELLO_SIZE, Devices
 from hypergravity_server.door import MAX_WAITING, Door
+from hypergravity_server.files import finding
 from hypergravity_server.main import create_app
 from tests.phone import DoorPhone, Keys, Left, Refused
 
@@ -128,6 +129,43 @@ async def _pair(mac: httpx.AsyncClient) -> Keys:
     answer = await mac.post("/api/pairing")
     assert answer.headers["cache-control"] == "no-store"
     return Keys.from_code(answer.json()["pairing_uri"])
+
+
+async def test_shutdown_with_two_sockets_and_a_directory_refresh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    started = asyncio.Event()
+
+    async def waiting(*args: str) -> None:
+        started.set()
+        await asyncio.Event().wait()
+
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "note.txt").write_text("hello")
+    async with asyncio.timeout(10):
+        async with helper(tmp_path) as (app, mac, port):
+            phone = await DoorPhone.connect(await _pair(mac), port)
+            made = await phone.request("POST", "/api/sessions", json={"workspace_path": str(project)})
+            session = made.json()["id"]
+            chat = await phone.websocket(f"/ws/sessions/{session}")
+            watch = await phone.websocket("/ws/files")
+            await watch.send_json({"watch": [{"session": session, "path": "note.txt", "version": "old"}]})
+            assert (await watch.receive_json())["path"] == "note.txt"
+            path = f"/api/files/names?session={session}"
+            assert (await phone.get(path)).status == 200
+            listing, = app.state.finder._listings.values()
+            listing.at -= 60
+            monkeypatch.setattr(finding, "listed", waiting)
+            assert (await phone.get(path)).status == 200
+            await started.wait()
+            pending = listing.under_way
+            assert pending and not pending.done()
+        for stream in (chat, watch):
+            with pytest.raises(Left):
+                await stream.receive_json()
+        await phone.leave()
+        assert not app.state.live_sockets and not app.state.devices._tasks
+        assert not app.state.files._watched and app.state.files._watcher._queue is None
+        assert pending.done()
 
 
 async def test_a_phone_uses_the_helper(tmp_path: Path) -> None:

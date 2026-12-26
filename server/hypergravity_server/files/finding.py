@@ -46,6 +46,14 @@ class Finder:
         self._files, self._keeper = files, keeper
         self._listings: dict[str, _Listing] = {}
 
+    async def close(self) -> None:
+        """A directory can still be refreshing after its page has closed."""
+        tasks = [listing.under_way for listing in self._listings.values() if listing.under_way is not None]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        self._listings.clear()
+
     def look_again(self) -> None:
         """A file was made, renamed or deleted from here, and the next list has to know."""
         for listing in self._listings.values():
