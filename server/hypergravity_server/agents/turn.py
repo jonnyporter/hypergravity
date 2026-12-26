@@ -29,6 +29,7 @@ from .. import tools_web, words
 from ..computer.local import do_in_apps
 from ..computer.tools import COMPUTER_TOOLS
 from ..db import utc_now
+from ..docs.tools import document_taint_source, read_document, validate_doc_tool_arguments
 from ..files import env
 from ..git_run import GitProblem
 from ..guards import GuardSettings, check_file_emptied, emptied_message
@@ -65,7 +66,7 @@ _MAC_COMMAND = re.compile(
 )
 _ONLY_LOOKS = frozenset({
     "ask_for_key", "ask_user", "describe_tool", "find_files", "git_diff", "git_status", "list_dir",
-    "read_file", "search_files", "update_focus", "update_plan", "use_skill", "web_fetch", "web_search",
+    "read_document", "read_file", "search_files", "update_focus", "update_plan", "use_skill", "web_fetch", "web_search",
 })
 _SAVE_EVERY_SECONDS = 2.0
 _PROXY_APPROVAL_TTL_SECONDS = 60.0
@@ -1871,7 +1872,9 @@ class AgentTurn:
         return call.output or "", call.status != "completed", picture
 
     async def call_proxy_tool(self, name: str, arguments: dict[str, Any]) -> tuple[str, bool]:
-        """Executes one of the 5 proxied tools over PermissionBridge with taint and secret scrubbing."""
+        """Execute a PermissionBridge tool with taint tracking and secret scrubbing."""
+        if name == "read_document":
+            return await self._proxy_read_document(arguments)
         if name == "describe_tool":
             return await self._proxy_describe_tool(arguments)
         if name == "use_skill":
@@ -1883,6 +1886,27 @@ class AgentTurn:
         if name == "call_tool":
             return await self._proxy_call_tool(arguments)
         return f"Unknown tool: {self.scrub_text(name)}.", True
+
+    async def _proxy_read_document(self, arguments: dict[str, Any]) -> tuple[str, bool]:
+        session = await self.session_now()
+        args = validate_doc_tool_arguments("read_document", arguments)
+        proxy_id = f"proxy_{uuid.uuid4().hex[:8]}"
+        await self.step(proxy_id, "read_document", args)
+        try:
+            try:
+                output = await asyncio.to_thread(read_document, session.workspace_path, **args)
+            except (ValueError, OSError) as exc:
+                message = self.scrub_text(str(exc) if isinstance(exc, ValueError) else words.DOC_UNREADABLE)
+                await self.end_step(proxy_id, output=message, worked=False)
+                return message, True
+            source = document_taint_source(args["path"], session.workspace_path)
+            await self._record_taint_now(session.id, self.scrub_text(source))
+            cleaned = self.scrub_text(output)
+            await self.end_step(proxy_id, output=cleaned)
+            return cleaned, False
+        except asyncio.CancelledError:
+            await self.refuse_step(proxy_id, words.YOU_STOPPED_IT)
+            raise
 
     async def _proxy_describe_tool(self, arguments: dict[str, Any]) -> tuple[str, bool]:
         await self._ensure_nets()

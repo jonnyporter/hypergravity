@@ -1113,3 +1113,31 @@ async def test_agent_info_notes_external_boundary_only_when_ready(tmp_path: Path
     signed_out = await checks.check("codex", Place(str(programs / "codex")), env)
     assert signed_out.state == "signed_out"
     assert words.EXTERNAL_TAINT_BOUNDARY not in signed_out.notes
+
+
+async def test_document_through_agent_turn(rig: Rig) -> None:
+    session = await rig.session(agent_mode="ask")
+    folder = Path(session.workspace_path)
+    secret = "private-value-123456"
+    (folder / ".env").write_text(f"API_KEY={secret}\n")
+    (folder / "prices.csv").write_text(f"code,price\nblue,825\nred,{secret}\n")
+    turn = AgentTurn(rig.desk.runner, session, "r_docs")
+    bridge = PermissionBridge(proxy_tool=turn.call_proxy_tool, scrub=turn.scrub_text)
+    await bridge.start()
+    try:
+        async def read(path):
+            _, msg = await _call_mcp(bridge, "tools/call", {
+                "name": "read_document", "arguments": {"path": path},
+            })
+            return msg["result"]
+
+        assert (await read(".env"))["isError"]
+        assert not rig.keeper.tainted_by(session.id)
+        result = await read("prices.csv")
+        assert not result.get("isError"), result
+        text = result["content"][0]["text"]
+        assert '<external_content source="file:prices.csv">' in text
+        assert "825" in text and secret not in text
+        assert rig.keeper.tainted_by(session.id) == ["file:prices.csv"]
+    finally:
+        await bridge.close()
