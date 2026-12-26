@@ -8,7 +8,9 @@ import SwiftUI
 @Observable
 final class QuickQuestion {
     let app: AppModel
-    var text = ""
+    var text = MessageDrafts.shared["quick:question"]?.text ?? "" {
+        didSet { MessageDrafts.shared.put("quick:question", text) }
+    }
     private(set) var sessionID: String?
     private(set) var isStarting = false
     private(set) var focusRequest = 0
@@ -80,7 +82,7 @@ final class QuickQuestion {
             new.sandbox = .readOnly
             new.effort = .low
             guard let id = await app.startSession(new, isQuick: true) else { return }
-            text = ""
+            if text.trimmingCharacters(in: .whitespacesAndNewlines) == question { text = "" }
             sessionID = id
         }
     }

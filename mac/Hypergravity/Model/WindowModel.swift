@@ -205,8 +205,36 @@ final class WindowModel {
     /// Explicit focus area override (for example, when focus sits in the session list).
     var focusedArea: KeyContext?
     @ObservationIgnored private var lastResponderKind: ResponderKind = .none
+    private var changingDraft = false
+
+    func selectDraft(_ folder: String?) {
+        guard !changingDraft else { return }
+        changingDraft = true
+        defer { changingDraft = false }
+        let saved = MessageDrafts.shared[MessageDrafts.project(folder)]
+        new.text = saved?.text ?? ""
+        new.pictures = saved?.pictures ?? []
+    }
+
     var new = NewSession() {
         didSet {
+            if !changingDraft {
+                if oldValue.folder != new.folder && oldValue.text == new.text && oldValue.pictures == new.pictures {
+                    let destination = MessageDrafts.project(new.folder)
+                    if queuedStart != nil && MessageDrafts.shared[destination] == nil {
+                        // Changing the destination of a queued start keeps the edits.
+                        MessageDrafts.shared.put(destination, new.text, new.pictures)
+                        MessageDrafts.shared.put(MessageDrafts.project(oldValue.folder), "")
+                    } else if oldValue.folder != nil || new.text.isEmpty && new.pictures.isEmpty {
+                        selectDraft(new.folder)
+                    } else {
+                        MessageDrafts.shared.put(MessageDrafts.project(nil), "")
+                        MessageDrafts.shared.put(MessageDrafts.project(new.folder), new.text, new.pictures)
+                    }
+                } else if oldValue.text != new.text || oldValue.pictures != new.pictures {
+                    MessageDrafts.shared.put(MessageDrafts.project(new.folder), new.text, new.pictures)
+                }
+            }
             if new.text.isEmpty { preparedSource = nil }
             if new.mode != .auto {
                 autoConfirmedForStart = false
@@ -766,7 +794,10 @@ final class WindowModel {
         next.mode = app.preferences.lastMode
         startVoice.cancelAll()
         startVoice.removeClip()
+        MessageDrafts.shared.put(MessageDrafts.project(new.folder), "")
+        changingDraft = true
         new = next
+        changingDraft = false
         autoConfirmedForStart = false
         pendingAutoDownloadID = nil
         lastSelectedDownloadName = nil

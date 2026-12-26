@@ -1103,7 +1103,7 @@ struct SessionRow: View {
         let extraValues = [approvalDetails?.exactCommand, approvalDetails?.sameCommandNote, workNote]
             .compactMap { $0 }
             .filter { !$0.isEmpty }
-        let spokenValue = ([line.plain] + extraValues).joined(separator: ". ")
+        let spokenValue = ((MessageDrafts.shared.keys.contains(session.id) ? [Copy.Screen.labelDraft] : []) + [line.plain] + extraValues).joined(separator: ". ")
         let helpText = Self.helpText(title: session.title, line: line.plain, extras: extraValues)
 
         VStack(alignment: .leading, spacing: 4) {
@@ -1119,6 +1119,9 @@ struct SessionRow: View {
                                     .foregroundStyle(HG.ink)
                                     .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                                     .frame(maxWidth: .infinity, alignment: .leading)
+                                if MessageDrafts.shared.keys.contains(session.id) {
+                                    Text(Copy.Screen.labelDraft).type(.label).foregroundStyle(HG.dim).lineLimit(1)
+                                }
                                 // Room for the time, which lies over this line.
                                 SessionTime(session: session, color: quiet)
                                     .hidden()

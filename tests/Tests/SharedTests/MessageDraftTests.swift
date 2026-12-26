@@ -1,0 +1,40 @@
+import Foundation
+import Testing
+@testable import Shared
+
+@MainActor
+struct MessageDraftTests {
+    @Test func restartAndForget() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let drafts = MessageDrafts(folder: folder)
+        let project = MessageDrafts.project("a")
+        drafts.put("a", "first")
+        drafts.put(project, "next", ["image"])
+        drafts.put("a", "last")
+        await drafts.finish()
+        let restored = MessageDrafts(folder: folder)
+        #expect(restored["a"]?.text == "last")
+        #expect(restored[project]?.pictures == ["image"])
+        #expect(try folder.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
+        restored.put("a", "")
+        await restored.finish()
+        #expect(MessageDrafts(folder: folder)["a"] == nil)
+        restored.erase()
+        await restored.finish()
+        #expect(MessageDrafts(folder: folder)[project] == nil)
+    }
+
+    @Test func typingAndLimits() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let drafts = MessageDrafts(folder: folder)
+        for i in 0...200 { drafts.put(String(i), "abc") }
+        #expect(drafts["0"] == nil)
+        drafts.put("1", "still here", [String(repeating: "x", count: 2_000_001)])
+        try await Task.sleep(for: .milliseconds(1400))
+        let saved = MessageDrafts(folder: folder)
+        #expect(saved["1"]?.text == "still here")
+        #expect(saved["1"]?.pictures.isEmpty == true)
+    }
+}

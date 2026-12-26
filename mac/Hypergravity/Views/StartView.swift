@@ -94,6 +94,10 @@ struct StartView: View {
             }
         }
         .onAppear {
+            if window.new.folder == nil {
+                window.new.folder = selectedFolder
+                if selectedFolder == nil && window.new.text.isEmpty { window.selectDraft(nil) }
+            }
             if window.new.text.isEmpty { window.new.mode = app.preferences.lastMode }
             voice.updateSystem(.live(client: app.client))
             voice.attachPlaybackListener()
@@ -121,6 +125,7 @@ struct StartView: View {
             await app.loadSuggestedModels()
         }
         .task(id: "\(selectedFolder ?? "")|\(app.isConnected)") {
+            if window.new.folder == nil, let selectedFolder { window.new.folder = selectedFolder }
             await loadStarters(for: selectedFolder)
         }
         .task(id: "\(app.isConnected)|\(app.isOldHelper)|\(app.connectionGeneration)|\(window.isImporting)") {

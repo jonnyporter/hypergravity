@@ -293,6 +293,13 @@ final class AppState: ObservableObject {
     }
 
     func sceneDidEnterBackground() {
+        #if os(iOS)
+        let task = UIApplication.shared.beginBackgroundTask()
+        Task {
+            await MessageDrafts.shared.finish()
+            if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
+        }
+        #endif
         wasInBackground = true
         isAppActive = false
         presenceLoopTask?.cancel()
@@ -744,6 +751,9 @@ final class AppState: ObservableObject {
         self.apiClient = client
         self.modelsWork = work
         observeModelsWork(work)
+        if let previous = self.connectionConfig, previous.serverID != updated.serverID || previous.token != updated.token {
+            MessageDrafts.shared.erase()
+        }
         self.connectionConfig = updated
         self.macBefore = nil
         self.serverStatus = status
@@ -851,6 +861,7 @@ final class AppState: ObservableObject {
     }
 
     func disconnectAndUnpair() {
+        MessageDrafts.shared.erase()
         pairingGeneration += 1
         refreshTask?.cancel()
         refreshTask = nil
@@ -2825,6 +2836,7 @@ final class AppState: ObservableObject {
             if let note = answer.note { news = note }
             return
         }
+        MessageDrafts.shared.put(id, "")
         savedCount += 1
         deleteGenerations[id, default: 0] += 1
         let wasArchived = (cachedSessions[id]?.isArchived == true || snapshot?.isArchived == true)
@@ -3053,6 +3065,7 @@ final class AppState: ObservableObject {
         guard startedSavedCount == savedCount else { return }
         let new = reply.sessions
         let newIDs = Set(new.map(\.id))
+        MessageDrafts.shared.reconcile(newIDs, archived: reply.archivedCount, client: apiClient)
         for session in confirmedSessions where !newIDs.contains(session.id) {
             if let pending = pendingOrgChanges[session.id]?.applied(to: session), pending.isArchived {
                 cachedSessions[session.id] = pending

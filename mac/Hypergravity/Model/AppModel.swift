@@ -612,6 +612,7 @@ final class AppModel {
         }
         if sameInProject != openSame { sameInProject = openSame }
         let newIDs = Set(new.map(\.id))
+        MessageDrafts.shared.reconcile(newIDs, archived: archivedCount, client: client)
         let previousArchivedCount = self.archivedCount
         let archivedGrew: Bool
         if let newCount = archivedCount {
@@ -1882,6 +1883,7 @@ final class AppModel {
             }
         case .notFound:
             guard changes[id] == nil else { return }
+            MessageDrafts.shared.put(id, "")
             cachedSessions.removeValue(forKey: id)
             archivedSessions.removeAll { $0.id == id }
         case .failed:
@@ -1892,6 +1894,7 @@ final class AppModel {
     func handleSocketError(_ error: Error, for id: String) {
         guard (error as? APIError)?.statusCode == 404,
               changes[id] == nil else { return }
+        MessageDrafts.shared.put(id, "")
         cachedSessions.removeValue(forKey: id)
         archivedSessions.removeAll { $0.id == id }
     }
@@ -2539,6 +2542,7 @@ final class AppModel {
             if let note = answer.note { news = note }
             return
         }
+        MessageDrafts.shared.put(id, "")
         savedCount += 1
         deleteGenerations[id, default: 0] += 1
         let wasArchived = (cachedSessions[id]?.isArchived == true || snapshot?.isArchived == true)
@@ -3225,6 +3229,7 @@ final class AppModel {
         guard let client else { return false }
         do {
             try await client.endAllPairings()
+            MessageDrafts.shared.erase()
         } catch {
             say(error)
             return false

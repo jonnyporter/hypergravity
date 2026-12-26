@@ -1609,7 +1609,7 @@ private struct SessionRow: View {
         let extras = [approvalPlan?.exactCommand, approvalPlan?.sameCommandNote, workNote]
             .compactMap { $0 }
             .filter { !$0.isEmpty }
-        let spokenValue = ([line.plain] + extras).joined(separator: ". ")
+        let spokenValue = ((MessageDrafts.shared.keys.contains(session.id) ? [Copy.Screen.labelDraft] : []) + [line.plain] + extras).joined(separator: ". ")
 
         VStack(alignment: .leading, spacing: 0) {
             Button(action: onOpen) {
@@ -1623,6 +1623,9 @@ private struct SessionRow: View {
                                 .foregroundStyle(HG.ink)
                                 .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                                 .frame(maxWidth: .infinity, alignment: .leading)
+                            if MessageDrafts.shared.keys.contains(session.id) {
+                                Text(Copy.Screen.labelDraft).type(.label).foregroundStyle(HG.dim).lineLimit(1)
+                            }
                             time
                         }
                         SessionReason(line: line, code: .monoSmall, lines: reasonLines)
@@ -2203,8 +2206,14 @@ private struct EmptyHome: View {
     @State private var startersTask: Task<Void, Never>?
     @State private var startersGeneration: UInt64 = 0
 
-    @State private var text = ""
-    @State private var pictures: [String] = []
+    private var text: String {
+        get { draft.prompt }
+        nonmutating set { draft.prompt = newValue }
+    }
+    private var pictures: [String] {
+        get { draft.pictures }
+        nonmutating set { draft.pictures = newValue }
+    }
     @State private var isAddingPictures = false
     @State private var picksPictures = false
     @State private var picked: [PhotosPickerItem] = []
@@ -2932,7 +2941,7 @@ private struct EmptyHome: View {
             }
             if let folder = draft.folder, let client = appState.apiClient {
                 KeyNotice(
-                    text: $text,
+                    text: $draft.prompt,
                     keys: keys,
                     env: PhoneFiles.of(client).env(.project(folder))
                 ) {
@@ -2946,7 +2955,7 @@ private struct EmptyHome: View {
                 HStack(alignment: .top, spacing: 8) {
                     TextField(
                         "",
-                        text: $text,
+                        text: $draft.prompt,
                         prompt: Text(Copy.FirstStart.prompt).foregroundStyle(HG.dim),
                         axis: .vertical
                     )
@@ -3337,8 +3346,10 @@ private struct EmptyHome: View {
                     navigator.path = [.chat(chat)]
                 }
                 chat.send()
-                text = ""
-                pictures = []
+                if text == snapshot.text && pictures == snapshot.pictures && draft.folder == snapshot.folder {
+                    text = ""
+                    pictures = []
+                }
                 queuedStart = nil
                 selectedDownloadID = nil
                 isStarting = false

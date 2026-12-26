@@ -26,8 +26,8 @@ final class Conversation: Identifiable {
     @ObservationIgnored private let client: APIClient
 
     /// What is in the message box. It stays when another session is chosen.
-    var draft = ""
-    var pictures: [String] = []
+    var draft = "" { didSet { keepDraft() } }
+    var pictures: [String] = [] { didSet { keepDraft() } }
     var pins: [PreviewPin] = []
     private(set) var sendingPins = 0
     @ObservationIgnored private var shownPorts: Set<Int> = []
@@ -92,6 +92,17 @@ final class Conversation: Identifiable {
         checks = ChecksWork(socket: socket, client: client)
         clash = ClashWork(sessionID: id, client: client)
         main = MainWork(client: client)
+        if let saved = MessageDrafts.shared[id] {
+            draft = saved.text
+            pictures = saved.pictures
+        }
+    }
+
+    private let draftEpoch = MessageDrafts.shared.generation
+
+    private func keepDraft() {
+        guard draftEpoch == MessageDrafts.shared.generation else { return }
+        MessageDrafts.shared.put(id, draft, pictures)
     }
 
     var hasDraft: Bool {

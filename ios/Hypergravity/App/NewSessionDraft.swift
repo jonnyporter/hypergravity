@@ -3,10 +3,38 @@ import SwiftUI
 /// What a new session will be started with. Shared by the screens that set it.
 @MainActor
 final class NewSessionDraft: ObservableObject, Hashable {
-    @Published var prompt = ""
+    private var changing = false
+    private let epoch = MessageDrafts.shared.generation
+    @Published var prompt = "" { didSet { save() } }
+    @Published var pictures: [String] = [] { didSet { save() } }
+
+    init() {
+        let saved = MessageDrafts.shared[MessageDrafts.project(nil)]
+        prompt = saved?.text ?? ""
+        pictures = saved?.pictures ?? []
+    }
+
+    private func save() {
+        guard !changing, epoch == MessageDrafts.shared.generation else { return }
+        MessageDrafts.shared.put(MessageDrafts.project(folder), prompt, pictures)
+    }
     @Published var source: String?
     @Published var projectWarning: String?
-    @Published var folder: String?
+    @Published var folder: String? {
+        didSet {
+            guard folder != oldValue else { return }
+            if oldValue == nil && (!prompt.isEmpty || !pictures.isEmpty) {
+                MessageDrafts.shared.put(MessageDrafts.project(nil), "")
+                save()
+                return
+            }
+            changing = true
+            let saved = MessageDrafts.shared[MessageDrafts.project(folder)]
+            prompt = saved?.text ?? ""
+            pictures = saved?.pictures ?? []
+            changing = false
+        }
+    }
     lazy var voice = VoiceControlsModel()
     @Published var mode: AgentMode = .agent
     /// `nil` follows whatever is ready.

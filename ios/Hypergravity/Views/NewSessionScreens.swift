@@ -236,6 +236,9 @@ struct NewSessionScreen: View {
                 guard generation == appState.pairingGeneration, navigator.path.last == .newSession(draft),
                       let chat = ChatModel(session: session, appState: appState, tipJar: tipJar) else { return }
                 chat.draft = draft.prompt
+                chat.pictures = draft.pictures
+                draft.prompt = ""
+                draft.pictures = []
                 chat.linkSource = draft.source
                 if let clip = draft.voice.state.attachedClip {
                     var transfer = VoiceClipHandoff()

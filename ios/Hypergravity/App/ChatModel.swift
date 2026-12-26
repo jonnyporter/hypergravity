@@ -12,7 +12,7 @@ final class ChatModel: ObservableObject, Hashable {
     /// With the choices just made, whether the Mac has confirmed them or not.
     @Published private(set) var session: SessionSummary
     @Published var linkSource: String?
-    @Published var draft = ""
+    @Published var draft = "" { didSet { keepDraft() } }
     lazy var voice = VoiceControlsModel()
     @Published private(set) var sendingDraft = false
 
@@ -38,7 +38,7 @@ final class ChatModel: ObservableObject, Hashable {
             socket.lastError = error.message
         }
     }
-    @Published var pictures: [String] = []
+    @Published var pictures: [String] = [] { didSet { keepDraft() } }
     /// What was pointed at in Preview and goes along with the next message.
     @Published var pins: [PreviewPin] = []
     @Published var isAddingPictures = false
@@ -174,6 +174,17 @@ final class ChatModel: ObservableObject, Hashable {
             apiClient: client,
             initialActivityStartedAt: session.activeStartedAt.flatMap(TimestampFormatter.parse)
         )
+        if let saved = MessageDrafts.shared[session.id] {
+            draft = saved.text
+            pictures = saved.pictures
+        }
+    }
+
+    private let draftEpoch = MessageDrafts.shared.generation
+
+    private func keepDraft() {
+        guard draftEpoch == MessageDrafts.shared.generation else { return }
+        MessageDrafts.shared.put(session.id, draft, pictures)
     }
 
     // MARK: - Opening and closing

@@ -74,6 +74,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
+    func applicationDidResignActive(_ note: Notification) { MessageDrafts.shared.flush() }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ application: NSApplication) -> Bool { false }
     func applicationSupportsSecureRestorableState(_ application: NSApplication) -> Bool { true }
 
@@ -131,6 +133,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Clipboard.takeBack()
         statusItem.close()
         Task {
+            await MessageDrafts.shared.finish()
             notifier.stop()
             await presence.stop()
             await desk.app.stop()
