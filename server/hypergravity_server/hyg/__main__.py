@@ -46,9 +46,13 @@ Session options
       --json           print one event per line, for scripts
 
 Sessions
-  hyg ls               list sessions, --here for this folder
-  hyg watch            follow a running session
-  hyg stop             stop the current run
+  hyg ls                 list sessions, --here for this folder
+                         {list_extra}
+  hyg pin [SESSION]      pin or unpin, --off
+  hyg later [SESSION]    set aside, --until TIME, --off
+  hyg archive [SESSION]  archive or restore, --undo
+  hyg watch              follow a running session
+  hyg stop               stop the current run
 
 Changes
   hyg diff             show uncommitted changes, --names for file names
@@ -81,7 +85,7 @@ like a command, run: hyg run "stop the timer when the page closes".
 """.replace(
     "{finished}",
     texts.HELP_WITH_FINISHED_WORK.replace("missing lines\n", f"missing lines\n{hyg_words.HELP_WITH_PROJECT}\n", 1),
-).replace("{load_context}", _LOAD_CONTEXT_HELP).replace("{files}", hyg_words.HELP_WITH_FILES)
+).replace("{load_context}", _LOAD_CONTEXT_HELP).replace("{files}", hyg_words.HELP_WITH_FILES).replace("{list_extra}", hyg_words.HELP_LIST_EXTRA)
 
 
 # These take a message.
@@ -161,9 +165,18 @@ def _parsers() -> dict[str, tuple[argparse.ArgumentParser, Action]]:
     _session_choices(go)
     go.add_argument("-s", "--session", nargs=1)
     ls = add("ls", c.ls)
+    ls.add_argument("--project", action="store_true")
+    ls.add_argument("--search", nargs="+", metavar="WORDS")
+    ls.add_argument("--later", action="store_true")
+    ls.add_argument("--archived", action="store_true")
     ls.add_argument("--all", action="store_true")
     ls.add_argument("--here", action="store_true")
     ls.add_argument("--json", action="store_true")
+    add("pin", c.pin, on_session=True).add_argument("--off", action="store_true")
+    later = add("later", c.later, on_session=True)
+    later.add_argument("--until")
+    later.add_argument("--off", action="store_true")
+    add("archive", c.archive, on_session=True).add_argument("--undo", action="store_true")
     watch = add("watch", c.watch, on_session=True)
     watch.add_argument("--thoughts", action="store_true")
     watch.add_argument("--json", action="store_true")
@@ -361,7 +374,7 @@ def talk(first: argparse.Namespace, screen: Screen) -> int:
             except (HygProblem, ValueError) as exc:
                 screen.say(str(exc))
                 continue
-            if session and hasattr(args, "session") and not args.session:
+            if session and hasattr(args, "session") and not args.session and not (name == "archive" and args.undo):
                 args.session = [session]
             _start(args, command, screen)
         else:

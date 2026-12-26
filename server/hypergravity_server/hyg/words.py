@@ -688,3 +688,51 @@ def project_moved_aside(number: int, folder: str) -> str:
 # words: draft
 def project_undo_restore(command: str) -> str:
     return f"Undo with: {command}"
+
+
+# ----------------------------------------------------------------- session list
+
+# Extra flags shown beneath `hyg ls` in `hyg help`.
+# words: draft
+HELP_LIST_EXTRA = "--project, --search WORDS, --later, --archived"
+
+# Group headings and row tags in `hyg ls`.
+PINNED = "Pinned"  # words: draft
+LATER = "Later"  # words: draft
+ARCHIVED = "Archived"  # words: draft
+UNTIL_NEEDS_YOU = "Until it needs you"  # words: draft
+
+
+# Wake time label for a session put aside with `hyg later`.
+def until_time(time: str) -> str:
+    return f"Until {time}"  # words: draft
+
+
+# Footer hints in `hyg ls` when hidden sessions exist.
+def later_hint(number: int) -> str:
+    return f"Later, {number:,}: hyg ls --later"  # words: draft
+
+
+def archived_hint(number: int) -> str:
+    return f"Archived, {number:,}: hyg ls --archived"  # words: draft
+
+
+# Empty-state messages for filtered `hyg ls` views.
+NO_ACTIVE_SESSIONS = "No active sessions."  # words: draft
+NO_LATER_SESSIONS = "No sessions set aside."  # words: draft
+NO_ARCHIVED_SESSIONS = "No archived sessions."  # words: draft
+NO_HIDDEN_SESSIONS = "No sessions set aside or archived."  # words: draft
+SEARCH_NO_MATCH = "No matching sessions."  # words: draft
+SEARCH_INDEXING = "Indexing older messages. More results appear shortly."  # words: draft
+
+# Shown when conflicting flags are passed to `hyg later`.
+LATER_FLAG_CONFLICT = "Use either --until or --off, not both."  # words: draft
+
+
+# Warnings printed to stderr when `/api/sessions/search` reaches its row cap.
+def search_capped(limit: int) -> str:
+    return f"Showing the first {limit:,} matches. Narrow your search to see more."  # words: draft
+
+
+def search_filtered_capped(limit: int) -> str:
+    return f"Search stopped at the first {limit:,} matches before filtering. Narrow your search."  # words: draft

@@ -5,9 +5,11 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -19,7 +21,8 @@ import httpx
 
 from .. import words as texts
 from ..efforts import is_effort
-from .follow import DONE, FAILED, Follower, mark_of
+from . import words as hyg_words
+from .follow import DONE, FAILED, Follower, mark_of, proof_of
 from .mac import HygProblem, Mac, NeedsYes, open_app
 from .screen import Keyboard, Screen
 from .words import (
@@ -28,11 +31,13 @@ from .words import (
     count,
     folder_of,
     gigabytes,
+    moment,
     number_of_gigabytes,
     one_line,
     plain,
     sentence,
     short_path,
+    uses_24_hour_clock,
     when,
 )
 
@@ -96,9 +101,10 @@ class Desk:
             raise HygProblem(f"Folder not found: {shown}{'' if shown.endswith('.') else '.'}")
         return folder
 
-    async def sessions(self) -> list[dict[str, Any]]:
+    async def sessions(self, *, include_archived: bool = False) -> list[dict[str, Any]]:
         """The newest first."""
-        found = (await self.mac.get("/api/sessions"))["sessions"]
+        params = {"include_archived": "true"} if include_archived else None
+        found = (await self.mac.get("/api/sessions", params=params))["sessions"]
         return sorted(found, key=lambda s: s["updated_at"], reverse=True)
 
     async def session(self) -> dict[str, Any]:
@@ -152,17 +158,39 @@ def in_folder(sessions: list[dict[str, Any]], folder: Path) -> list[dict[str, An
     return [s for d, s in near if d == closest]
 
 
-def find_session(sessions: list[dict[str, Any]], named: str) -> dict[str, Any]:
-    wanted = named.lower()
-    found = [s for s in sessions if s["id"].startswith(wanted)] if len(wanted) >= 3 else []
-    found = found or [s for s in sessions if s["title"].lower() == wanted]
-    found = found or [s for s in sessions if wanted in s["title"].lower()]
+def _one_match(found: list[dict[str, Any]], named: str) -> dict[str, Any]:
     if not found:
         raise HygProblem(f"No session matches “{named}”. List all with hyg ls.")
     if len(found) > 1:
         names = "\n".join(f"  {short_id(s)}  {one_line(s['title'], 60)}" for s in found[:8])
         raise HygProblem(f"{count(len(found), 'session')} match. Specify one by its ID:\n{names}")
     return found[0]
+
+
+def find_session(sessions: list[dict[str, Any]], named: str) -> dict[str, Any]:
+    wanted = named.lower()
+    found = [s for s in sessions if s["id"].startswith(wanted)] if len(wanted) >= 3 else []
+    found = found or [s for s in sessions if s["title"].lower() == wanted]
+    found = found or [s for s in sessions if wanted in s["title"].lower()]
+    return _one_match(found, named)
+
+
+def _find_across(
+    active: list[dict[str, Any]], archived: list[dict[str, Any]], named: str
+) -> dict[str, Any]:
+    """Ranks ID prefix, exact title, then substring across both sets, preferring active within a rank."""
+    wanted = named.lower()
+    matchers: list[Callable[[dict[str, Any]], bool]] = []
+    if len(wanted) >= 3:
+        matchers.append(lambda s: s["id"].startswith(wanted))
+    matchers.append(lambda s: s["title"].lower() == wanted)
+    matchers.append(lambda s: wanted in s["title"].lower())
+    for matches in matchers:
+        if found := [s for s in active if matches(s)]:
+            return _one_match(found, named)
+        if found := [s for s in archived if matches(s)]:
+            return _one_match(found, named)
+    raise HygProblem(f"No session matches “{named}”. List all with hyg ls.")
 
 
 def find_model(models: list[dict[str, Any]], named: str, key: str = "name") -> dict[str, Any] | None:
@@ -643,35 +671,517 @@ async def stop(desk: Desk) -> int:
     raise HygProblem("Session hasn’t stopped yet. Check the app.")
 
 
-async def ls(desk: Desk) -> int:
-    sessions = await desk.sessions()
-    if desk.args.here:
-        sessions = in_folder(sessions, desk.folder)
-    if desk.args.json:
-        import json
+_STATE_RANK = {"needs_you": 0, "ready": 1, "working": 2, "done": 3}
+_LIST_LIMIT = 15
+_ARCHIVED_PAGE_SIZE = 50
+_RELATIVE_TIME_RE = re.compile(r"^([1-9]\d*)([mhd])$", re.IGNORECASE | re.ASCII)
+_RELATIVE_UNITS = {"m": "minutes", "h": "hours", "d": "days"}
 
-        desk.screen.tell(json.dumps(sessions, ensure_ascii=False))
+
+def _session_state(session: dict[str, Any]) -> str:
+    work = session.get("work")
+    if isinstance(work, dict) and work.get("state") in _STATE_RANK:
+        return str(work["state"])
+    if session.get("has_pending_approval") or session.get("has_pending_question"):
+        return "needs_you"
+    return "working" if session.get("is_active") else "done"
+
+
+def _work_order(session: dict[str, Any]) -> int:
+    work = session.get("work")
+    if isinstance(work, dict) and isinstance(work.get("order"), int):
+        return work["order"]
+    return _STATE_RANK.get(_session_state(session), 3) * 1000 + 999
+
+
+def _next_hint(screen: Screen, work: dict[str, Any]) -> str:
+    if work.get("state") not in ("needs_you", "ready") or not work.get("next"):
+        return ""
+    return proof_of(screen, work, with_line=False)
+
+
+def _until_text(raw: str, now: datetime | None = None) -> str:
+    if raw == "needs_you":
+        return hyg_words.UNTIL_NEEDS_YOU
+    at = moment(raw)
+    if at is None:
+        return hyg_words.UNTIL_NEEDS_YOU
+    now = now or datetime.now().astimezone()
+    clock = f"{at:%H:%M}" if uses_24_hour_clock() else f"{at:%I:%M %p}".removeprefix("0")
+    days = (at.date() - now.date()).days
+    if days <= 0:
+        return hyg_words.until_time(clock)
+    if days == 1:
+        return hyg_words.until_time(f"tomorrow, {clock}")
+    if days < 7:
+        return hyg_words.until_time(f"{at:%A}, {clock}")
+    return hyg_words.until_time(f"{at:%b %-d}, {clock}")
+
+
+def _later_value(raw: str) -> str:
+    value = raw.strip()
+    if match := _RELATIVE_TIME_RE.fullmatch(value):
+        amount = int(match.group(1))
+        unit = _RELATIVE_UNITS[match.group(2).lower()]
+        try:
+            target = datetime.now(UTC) + timedelta(**{unit: amount})
+        except OverflowError as exc:
+            raise HygProblem(texts.BAD_LATER_TIME) from exc
+        if target.microsecond:
+            target = target.replace(microsecond=0) + timedelta(seconds=1)
+        return target.strftime("%Y-%m-%dT%H:%M:%SZ")
+    return value
+
+
+def _sort_later(sessions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def key(session: dict[str, Any]) -> tuple[int, float, str]:
+        at = moment(session.get("later_until"))
+        if at is not None:
+            return (0, at.timestamp(), "")
+        return (1, 0.0, "")
+
+    ordered = sorted(sessions, key=lambda s: (s.get("updated_at") or "", s["id"]), reverse=True)
+    return sorted(ordered, key=key)
+
+
+def _project_path(session: dict[str, Any]) -> str:
+    raw = str(session.get("project_path") or session.get("copy_of") or session.get("workspace_path") or "")
+    while len(raw) > 1 and raw.endswith("/"):
+        raw = raw[:-1]
+    return raw or "/"
+
+
+def _project_name(path: str) -> str:
+    return plain(Path(path).name or path, strict=True) or "/"
+
+
+def _state_groups(sessions: list[dict[str, Any]]) -> list[tuple[str, list[dict[str, Any]]]]:
+    ordered = sorted(sessions, key=_work_order)
+    needs_you = [s for s in ordered if _session_state(s) == "needs_you"]
+    pinned = sorted(
+        (s for s in ordered if s.get("pinned") and _session_state(s) != "needs_you"),
+        key=lambda s: (_STATE_RANK.get(_session_state(s), 3), _work_order(s)),
+    )
+    groups: list[tuple[str, list[dict[str, Any]]]] = []
+    if needs_you:
+        groups.append((texts.STATES["needs_you"], needs_you))
+    if pinned:
+        groups.append((hyg_words.PINNED, pinned))
+    for state in ("ready", "working", "done"):
+        items = [s for s in ordered if not s.get("pinned") and _session_state(s) == state]
+        if items:
+            groups.append((texts.STATES[state], items))
+    return groups
+
+
+def _project_groups(sessions: list[dict[str, Any]]) -> list[tuple[str, list[dict[str, Any]]]]:
+    buckets: dict[str, list[dict[str, Any]]] = {}
+    for session in sessions:
+        buckets.setdefault(_project_path(session), []).append(session)
+    built: list[tuple[int, str, str, str, list[dict[str, Any]]]] = []
+    for path, members in buckets.items():
+        ordered = sorted(
+            members,
+            key=lambda s: (
+                0 if _session_state(s) == "needs_you" else 1,
+                0 if s.get("pinned") else 1,
+                _STATE_RANK.get(_session_state(s), 3),
+                _work_order(s),
+            ),
+        )
+        top_rank = min(_STATE_RANK.get(_session_state(s), 3) for s in ordered)
+        latest = max(s.get("updated_at") or "" for s in ordered)
+        built.append((top_rank, latest, _project_name(path).lower(), path, ordered))
+    built.sort(key=lambda item: (item[2], item[3]))
+    built.sort(key=lambda item: item[1], reverse=True)
+    built.sort(key=lambda item: item[0])
+    return [(_project_name(path), members) for _, _, _, path, members in built]
+
+
+def _more_command(args: argparse.Namespace) -> str:
+    parts = ["hyg", "ls"]
+    if args.project:
+        parts.append("--project")
+    if args.search is not None and (query := " ".join(args.search).strip()):
+        parts.extend(["--search", shlex.quote(query)])
+    if args.later:
+        parts.append("--later")
+    if args.archived:
+        parts.append("--archived")
+    if args.here:
+        parts.append("--here")
+    parts.append("--all")
+    return " ".join(parts)
+
+
+def _row_kind(session: dict[str, Any], default: str | None) -> str:
+    if default is not None:
+        return default
+    if session.get("archived_at"):
+        return "archived"
+    if session.get("later_until"):
+        return "later"
+    return "active"
+
+
+def _print_session_row(
+    screen: Screen,
+    session: dict[str, Any],
+    room: int,
+    *,
+    kind: str = "active",
+    match: dict[str, Any] | None = None,
+) -> None:
+    work = session.get("work") if isinstance(session.get("work"), dict) else {}
+    tags: list[str] = []
+    if session.get("pinned"):
+        tags.append(hyg_words.PINNED.lower())
+    if (kind != "archived" or match is not None) and session.get("archived_at"):
+        tags.append(hyg_words.ARCHIVED.lower())
+    tag_text = f"({', '.join(tags)})" if tags else ""
+    suffix_plain = f" {tag_text}" if tag_text else ""
+    title_room = max(10, room - len(suffix_plain))
+    title = one_line(session["title"], title_room)
+    suffix = f" {screen.dim(tag_text)}" if tag_text else ""
+    stamp = session.get("archived_at") if kind == "archived" else session.get("updated_at")
+    time_text = when(stamp)
+    mark = mark_of(screen, work) if work.get("why") is not None and work.get("state") is not None else screen.dim("○")
+    pad = " " * max(2, room + 2 - len(title) - len(suffix_plain))
+    screen.tell(f"{mark} {screen.dim(short_id(session))}  {title}{suffix}{pad}{screen.dim(time_text)}")
+
+    line = plain(work.get("line") or "")
+    folder = folder_of(session)
+    if (kind == "later" or (match is not None and not session.get("archived_at") and session.get("later_until"))) and (
+        raw_later := session.get("later_until")
+    ):
+        until = _until_text(str(raw_later))
+        detail = f"{folder}, {until}" + (f", {line}" if line else "")
+        hint = ""
+    elif kind == "archived":
+        archived_when = when(session.get("archived_at"))
+        note = f"{hyg_words.ARCHIVED.lower()} {archived_when}" if archived_when else hyg_words.ARCHIVED.lower()
+        detail = f"{folder}, {note}" + (f", {line}" if line else "")
+        hint = ""
+    else:
+        detail = f"{folder}, {line}" if line else folder
+        hint = "" if (session.get("archived_at") or session.get("later_until")) else _next_hint(screen, work)
+    text = f"{detail.rstrip('.')}. " if hint else detail
+    screen.tell(f"        {screen.dim(text)}{hint}")
+
+    if match and match.get("in") != "title" and (snippet := match.get("text")):
+        where = plain(str(match.get("in") or "match"))
+        shown_snippet = one_line(str(snippet), max(20, screen.width - len(where) - 12))
+        screen.tell(f"        {screen.dim(f'{where}: ')}{shown_snippet}")
+
+
+def _print_groups(
+    screen: Screen,
+    groups: list[tuple[str, list[dict[str, Any]], str | None]],
+    *,
+    limit: int,
+    total: int,
+    more_cmd: str,
+    show_counts: bool = False,
+) -> None:
+    room = max(20, screen.width - 20)
+    shown = 0
+    for heading, items, kind in groups:
+        if shown >= limit:
+            break
+        batch = items[: limit - shown]
+        if not batch:
+            continue
+        label = f"{screen.bold(heading)}  {screen.dim(str(len(items)))}" if show_counts else screen.bold(heading)
+        screen.tell(label)
+        for session in batch:
+            _print_session_row(screen, session, room, kind=_row_kind(session, kind))
+            shown += 1
+    if total > limit:
+        screen.tell(screen.dim(f"{total - limit:,} more: {more_cmd}"))
+
+
+async def _archived_sessions(desk: Desk, *, fetch_all: bool) -> tuple[list[dict[str, Any]], int]:
+    rows: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    offset = 0
+    total = 0
+    while True:
+        page = await desk.mac.get(
+            "/api/sessions",
+            params={"archived_only": "true", "limit": _ARCHIVED_PAGE_SIZE, "offset": offset},
+        )
+        if "archived_count" not in page:
+            raise HygProblem(_OLD_HELPER)
+        total = int(page.get("archived_count") or 0)
+        raw = page.get("sessions") or []
+        batch = [s for s in raw if s.get("archived_at")]
+        # Deduplicate across offset pages if another client archives a session mid-scan.
+        new_rows = [s for s in batch if s["id"] not in seen]
+        for session in new_rows:
+            seen.add(session["id"])
+        rows.extend(new_rows)
+        if not fetch_all or not page.get("has_more") or not raw or not batch:
+            break
+        offset += len(raw)
+    return rows, max(total, len(rows))
+
+
+async def _search_ls(desk: Desk, query: str) -> int:
+    import json
+
+    args, screen = desk.args, desk.screen
+    filtered = bool(args.later or args.archived or args.here)
+    limit = 100 if (args.all or args.json or filtered or args.project) else 40
+    has_more = False
+    if not query:
+        results: list[dict[str, Any]] = []
+        is_indexing = False
+    else:
+        include_archived = "false" if (args.later and not args.archived) else "true"
+        found = await desk.mac.get(
+            "/api/sessions/search",
+            params={"q": query, "include_archived": include_archived, "limit": limit},
+        )
+        results = list(found.get("results") or [])
+        is_indexing = bool(found.get("is_indexing"))
+        has_more = bool(found.get("has_more"))
+    if args.later or args.archived:
+        results = [
+            hit
+            for hit in results
+            if (args.later and hit["session"].get("later_until") and not hit["session"].get("archived_at"))
+            or (args.archived and hit["session"].get("archived_at"))
+        ]
+    if args.here:
+        allowed = {s["id"] for s in in_folder([hit["session"] for hit in results], desk.folder)}
+        results = [hit for hit in results if hit["session"]["id"] in allowed]
+    if has_more:
+        if filtered:
+            screen.say(screen.dim(hyg_words.search_filtered_capped(limit)))
+        elif args.all or args.json:
+            screen.say(screen.dim(hyg_words.search_capped(limit)))
+    if args.json:
+        payload = [{**hit["session"], "match": hit.get("match")} for hit in results]
+        if args.project:
+            by_id = {hit["session"]["id"]: hit for hit in results}
+            groups = _project_groups([hit["session"] for hit in results])
+            payload = [{**s, "match": by_id[s["id"]].get("match")} for _, items in groups for s in items]
+        screen.tell(json.dumps(payload, ensure_ascii=False))
         return DONE
-    if not sessions:
-        desk.screen.tell("No sessions yet. Start one with: hyg \"what should be done\"")
+    if is_indexing:
+        screen.say(screen.dim(hyg_words.SEARCH_INDEXING))
+    if not results:
+        if not (has_more and filtered):
+            screen.tell(hyg_words.SEARCH_NO_MATCH)
         return DONE
-    screen = desk.screen
-    # What needs somebody comes first, as in the apps.
-    shown = sorted(sessions, key=lambda s: s["work"]["order"])
-    limit = len(shown) if desk.args.all else 15
-    room, state = max(20, screen.width - 20), None
-    for session in shown[:limit]:
-        work = session["work"]
-        if work["state"] != state:
-            state = work["state"]
-            screen.tell(screen.bold(texts.STATES[state]))
-        title = one_line(session["title"], room)
-        time = when(session["updated_at"])
-        mark = mark_of(screen, work)
-        screen.tell(f"{mark} {screen.dim(short_id(session))}  {title}{' ' * max(2, room + 2 - len(title))}{screen.dim(time)}")
-        screen.tell(f"        {screen.dim(f'{folder_of(session)}, {plain(work["line"])}')}")
-    if len(shown) > limit:
-        screen.tell(screen.dim(f"{len(shown) - limit:,} more: hyg ls --all"))
+    cap = len(results) if args.all else _LIST_LIMIT
+    room = max(20, screen.width - 20)
+    if args.project:
+        by_id = {hit["session"]["id"]: hit.get("match") for hit in results}
+        shown = 0
+        for heading, items in _project_groups([hit["session"] for hit in results]):
+            if shown >= cap:
+                break
+            batch = items[: cap - shown]
+            screen.tell(f"{screen.bold(heading)}  {screen.dim(str(len(items)))}")
+            for session in batch:
+                _print_session_row(
+                    screen,
+                    session,
+                    room,
+                    kind=_row_kind(session, None),
+                    match=by_id.get(session["id"]),
+                )
+                shown += 1
+    else:
+        for hit in results[:cap]:
+            session = hit["session"]
+            _print_session_row(
+                screen,
+                session,
+                room,
+                kind=_row_kind(session, None),
+                match=hit.get("match"),
+            )
+    if len(results) > cap:
+        plus = "+" if has_more else ""
+        screen.tell(screen.dim(f"{len(results) - cap:,}{plus} more: {_more_command(args)}"))
+    return DONE
+
+
+async def ls(desk: Desk) -> int:
+    import json
+
+    args, screen = desk.args, desk.screen
+    if args.search is not None:
+        return await _search_ls(desk, " ".join(args.search).strip())
+
+    more_cmd = _more_command(args)
+    if args.later or args.archived:
+        later_rows: list[dict[str, Any]] = []
+        archived_rows: list[dict[str, Any]] = []
+        archived_total = 0
+        if args.later:
+            page = await desk.mac.get("/api/sessions")
+            if "archived_count" not in page:
+                raise HygProblem(_OLD_HELPER)
+            all_later = sorted(page["sessions"], key=lambda s: s["updated_at"], reverse=True)
+            later_rows = _sort_later([s for s in all_later if s.get("later_until")])
+            if args.here:
+                later_rows = in_folder(later_rows, desk.folder)
+        if args.archived:
+            fetch_all = args.all or args.here or args.json or args.project
+            archived_rows, archived_total = await _archived_sessions(desk, fetch_all=fetch_all)
+            if args.here:
+                archived_rows = in_folder(archived_rows, desk.folder)
+                archived_total = len(archived_rows)
+        if args.later and args.archived and archived_rows:
+            archived_ids = {s["id"] for s in archived_rows}
+            later_rows = [s for s in later_rows if s["id"] not in archived_ids]
+        combined = [*later_rows, *archived_rows]
+        if args.json:
+            payload = [s for _, items in _project_groups(combined) for s in items] if args.project else combined
+            screen.tell(json.dumps(payload, ensure_ascii=False))
+            return DONE
+        if not combined:
+            if args.later and args.archived:
+                screen.tell(hyg_words.NO_HIDDEN_SESSIONS)
+            elif args.archived:
+                screen.tell(hyg_words.NO_ARCHIVED_SESSIONS)
+            else:
+                screen.tell(hyg_words.NO_LATER_SESSIONS)
+            return DONE
+        total = len(later_rows) + (archived_total if args.archived else 0)
+        limit = total if args.all else _LIST_LIMIT
+        if args.project:
+            groups = [(heading, items, None) for heading, items in _project_groups(combined)]
+        else:
+            groups = []
+            if later_rows:
+                groups.append((hyg_words.LATER, later_rows, "later"))
+            if archived_rows:
+                groups.append((hyg_words.ARCHIVED, archived_rows, "archived"))
+        _print_groups(screen, groups, limit=limit, total=total, more_cmd=more_cmd, show_counts=args.project)
+        return DONE
+
+    page = await desk.mac.get("/api/sessions")
+    all_sessions = sorted(page["sessions"], key=lambda s: s["updated_at"], reverse=True)
+    archived_count = int(page.get("archived_count") or 0)
+    if args.here:
+        all_sessions = in_folder(all_sessions, desk.folder)
+    later = [s for s in all_sessions if s.get("later_until")]
+    active = [s for s in all_sessions if not s.get("later_until")]
+    if args.json:
+        payload = [s for _, items in _project_groups(active) for s in items] if args.project else active
+        screen.tell(json.dumps(payload, ensure_ascii=False))
+        return DONE
+    hidden_archived = 0 if args.here else archived_count
+    if not active:
+        if args.here and not later and archived_count > 0:
+            here_archived, _ = await _archived_sessions(desk, fetch_all=True)
+            hidden_archived = len(in_folder(here_archived, desk.folder))
+        if later or hidden_archived:
+            screen.tell(hyg_words.NO_ACTIVE_SESSIONS)
+            if later:
+                screen.tell(screen.dim(hyg_words.later_hint(len(later))))
+            if hidden_archived:
+                screen.tell(screen.dim(hyg_words.archived_hint(hidden_archived)))
+        else:
+            screen.tell('No sessions yet. Start one with: hyg "what should be done"')
+        return DONE
+    raw_groups = _project_groups(active) if args.project else _state_groups(active)
+    groups = [(heading, items, "active") for heading, items in raw_groups]
+    limit = len(active) if args.all else _LIST_LIMIT
+    _print_groups(screen, groups, limit=limit, total=len(active), more_cmd=more_cmd, show_counts=args.project)
+    if later:
+        screen.tell(screen.dim(hyg_words.later_hint(len(later))))
+    if hidden_archived:
+        screen.tell(screen.dim(hyg_words.archived_hint(hidden_archived)))
+    return DONE
+
+
+async def _resolve_session(desk: Desk, *, prefer_archived: bool = False) -> dict[str, Any]:
+    """Finds the named session (including archived ones) or the newest matching session here."""
+    named = " ".join(getattr(desk.args, "session", None) or []).strip()
+    if prefer_archived:
+        page = await desk.mac.get("/api/sessions", params={"include_archived": "true"})
+        if "archived_count" not in page:
+            raise HygProblem(_OLD_HELPER)
+        all_sessions = sorted(page["sessions"], key=lambda s: s["updated_at"], reverse=True)
+        archived = sorted(
+            (s for s in all_sessions if s.get("archived_at")),
+            key=lambda s: str(s.get("archived_at") or s.get("updated_at") or ""),
+            reverse=True,
+        )
+        if named:
+            try:
+                return find_session(archived, named)
+            except HygProblem as exc:
+                if "No session matches" not in str(exc):
+                    raise
+                active = [s for s in all_sessions if not s.get("archived_at")]
+                other = find_session(active, named)
+                raise HygProblem(f"“{one_line(other['title'], 60)}” isn’t archived.") from exc  # words: draft
+        here = in_folder(archived, desk.folder)
+        if not here:
+            raise HygProblem("No archived sessions in this folder. List them with hyg ls --archived.")  # words: draft
+        return here[0]
+
+    if named:
+        all_sessions = await desk.sessions(include_archived=True)
+        active = [s for s in all_sessions if not s.get("archived_at")]
+        archived = [s for s in all_sessions if s.get("archived_at")]
+        return _find_across(active, archived, named)
+    active = await desk.sessions()
+    here = in_folder(active, desk.folder)
+    if not here:
+        raise HygProblem("No sessions in this folder yet. List all with hyg ls.")
+    return here[0]
+
+
+async def pin(desk: Desk) -> int:
+    session = await _resolve_session(desk)
+    want = not desk.args.off
+    updated = await desk.mac.patch(f"/api/sessions/{session['id']}", {"pinned": want})
+    if "pinned" not in updated:
+        raise HygProblem(_OLD_HELPER)
+    title = one_line(updated["title"], 60)
+    verb = "Pinned" if want else "Unpinned"
+    desk.screen.tell(f"{verb} “{title}”.")  # words: draft
+    return DONE
+
+
+async def later(desk: Desk) -> int:
+    if desk.args.off and desk.args.until is not None:
+        raise HygProblem(hyg_words.LATER_FLAG_CONFLICT)
+    if desk.args.off:
+        value = "off"
+    elif desk.args.until is not None:
+        value = _later_value(desk.args.until)
+    else:
+        value = "needs_you"
+    session = await _resolve_session(desk)
+    updated = await desk.mac.patch(f"/api/sessions/{session['id']}", {"later": value})
+    if "later_until" not in updated:
+        raise HygProblem(_OLD_HELPER)
+    title = one_line(updated["title"], 60)
+    if updated["later_until"] is None:
+        desk.screen.tell(f"Brought back “{title}”.")  # words: draft
+    else:
+        until = _until_text(str(updated["later_until"]))
+        desk.screen.tell(f"Put aside “{title}” {until[0].lower()}{until[1:]}.")  # words: draft
+    return DONE
+
+
+async def archive(desk: Desk) -> int:
+    want = not desk.args.undo
+    session = await _resolve_session(desk, prefer_archived=desk.args.undo)
+    updated = await desk.mac.patch(f"/api/sessions/{session['id']}", {"archived": want})
+    if "archived_at" not in updated:
+        raise HygProblem(_OLD_HELPER)
+    title = one_line(updated["title"], 60)
+    verb = "Archived" if want else "Unarchived"
+    desk.screen.tell(f"{verb} “{title}”.")  # words: draft
     return DONE
 
 
