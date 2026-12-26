@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import CoreText
 #endif
 import Foundation
 import SwiftUI
@@ -252,13 +253,209 @@ import Testing
         #expect(!keys.maySend(text))
     }
 
+    @Test func theKeyNoticeSaysWhatStoppedAndWhereMovePutsIt() async throws {
+        let helper = MadeUpEnv([".env": "PORT=1\n"])
+        let env = await open(helper), keys = KeyWatch()
+        var draft = "Use \(Self.key) for the tests", sent = 0
+        let notice = KeyNotice(text: Binding(get: { draft }, set: { draft = $0 }), keys: keys, env: env) { sent += 1 }
+
+        keys.read(draft)
+        let unnamed = try #require(keys.found)
+        let typingLine = KeyNotice.line(for: unnamed, isStopped: keys.hasStopped, isTaken: keys.isTaken)
+        #expect(!typingLine.hasPrefix("Not sent yet."))
+        #expect(typingLine.contains("sk_l…"))
+        #expect(!typingLine.contains(Self.key))
+        #expect(notice.moveTitle(for: unnamed) == "Move to .env as STRIPE_SECRET_KEY")
+        #expect(notice.leaveTitle == Copy.Env.leaveIt)
+
+        #expect(!keys.maySend(draft))
+        let stoppedLine = KeyNotice.line(for: unnamed, isStopped: keys.hasStopped, isTaken: keys.isTaken)
+        #expect(stoppedLine.hasPrefix("Not sent yet."))
+        #expect(stoppedLine.contains("sk_l…"))
+        #expect(!stoppedLine.contains(Self.key))
+        #expect(notice.leaveTitle == Copy.Env.sendAnyway)
+
+        // Moving puts the value into the file and never sends the message.
+        await notice.move()
+        #expect(sent == 0)
+        #expect(draft == "Use STRIPE_SECRET_KEY for the tests")
+        #expect(await helper.texts[".env"] == "PORT=1\nSTRIPE_SECRET_KEY=\(Self.key)\n")
+
+        // Leaving before Send was pressed does not send the message.
+        let leaveKeys = KeyWatch()
+        var leaveDraft = "Use \(Self.key) for the tests"
+        let leaveNotice = KeyNotice(text: Binding(get: { leaveDraft }, set: { leaveDraft = $0 }), keys: leaveKeys, env: env) { sent += 1 }
+        leaveKeys.read(leaveDraft)
+        leaveNotice.leave()
+        #expect(sent == 0)
+        #expect(leaveKeys.found == nil)
+
+        // A named key still identifies the value by prefix, and a taken name still says it was not sent yet.
+        let localHelper = MadeUpEnv([".env.local": "STRIPE_KEY=old\n"])
+        let localEnv = await open(localHelper), localKeys = KeyWatch()
+        var namedDraft = "STRIPE_KEY=\(Self.key)\nand run it"
+        let localNotice = KeyNotice(text: Binding(get: { namedDraft }, set: { namedDraft = $0 }), keys: localKeys, env: localEnv) { sent += 1 }
+        #expect(!localKeys.maySend(namedDraft))
+        let named = try #require(localKeys.found)
+        #expect(localNotice.moveTitle(for: named) == "Move to .env.local as STRIPE_KEY")
+        let namedLine = KeyNotice.line(for: named, isStopped: localKeys.hasStopped, isTaken: localKeys.isTaken)
+        #expect(namedLine.hasPrefix("Not sent yet."))
+        #expect(namedLine.contains("sk_l…"))
+        #expect(!namedLine.contains(Self.key))
+        #expect(!namedLine.contains("STRIPE_KEY"))
+        await localNotice.move()
+        #expect(localKeys.isTaken)
+        #expect(sent == 0)
+        let takenLine = KeyNotice.line(for: named, isStopped: localKeys.hasStopped, isTaken: localKeys.isTaken)
+        #expect(takenLine.hasPrefix("Not sent yet."))
+        #expect(takenLine.contains("STRIPE_KEY"))
+        #expect(!KeyNotice.line(for: named, isStopped: false, isTaken: true).hasPrefix("Not sent yet."))
+        #expect(KeyNotice.line(for: named, isStopped: false, isTaken: true).contains("STRIPE_KEY"))
+        // Replacing a taken name still does not send the message.
+        await localNotice.move(replaces: true)
+        #expect(sent == 0)
+        #expect(namedDraft == "STRIPE_KEY\nand run it")
+        #expect(await localHelper.texts[".env.local"] == "STRIPE_KEY=\(Self.key)\n")
+        var sendDraft = "STRIPE_KEY=\(Self.key)\nand run it"
+        let sendKeys = KeyWatch()
+        let sendNotice = KeyNotice(text: Binding(get: { sendDraft }, set: { sendDraft = $0 }), keys: sendKeys, env: localEnv) { sent += 1 }
+        #expect(!sendKeys.maySend(sendDraft))
+        sendNotice.leave()
+        #expect(sent == 1)
+    }
+
+    #if os(macOS)
+    private static let registerGeist: Void = {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let font = URL(fileURLWithPath: #filePath).resolvingSymlinksInPath().appending(path: "../../../../shared/Fonts/Geist-Regular.ttf").standardized
+        CTFontManagerRegisterFontsForURL(font as CFURL, .process, nil)
+    }()
+
+    @Test func theKeyNoticeFitsOneLineAt560AndWrapsAt340() async throws {
+        Self.registerGeist
+        try #require(NSFont(name: "Geist-Regular", size: 14) != nil)
+
+        func measure(_ notice: KeyNotice, width: CGFloat) -> CGSize {
+            NSHostingView(rootView: notice.frame(width: width)).fittingSize
+        }
+
+        let env = await open(MadeUpEnv([".env": "PORT=1\n"]))
+        for text in [
+            "Use \(Self.key) for the tests",
+            "STRIPE_KEY=\(Self.key)\nand run it",
+            "STRIPE_SECRET_KEY=\(Self.key)\nand run it",
+        ] {
+            for stop in [false, true] {
+                let keys = KeyWatch()
+                if stop { _ = keys.maySend(text) } else { keys.read(text) }
+                var draft = text
+                let notice = KeyNotice(text: Binding(get: { draft }, set: { draft = $0 }), keys: keys, env: env) {}
+                let wide = measure(notice, width: 560)
+                let narrow = measure(notice, width: 340)
+                #expect(wide.height >= Sized.rowHeight - 1 && wide.height <= Sized.rowHeight + 1, "\(text) stop=\(stop) wide=\(wide)")
+                #expect(narrow.height >= Sized.rowHeight * 2 - 1, "\(text) stop=\(stop) narrow=\(narrow)")
+            }
+        }
+
+        let localEnv = await open(MadeUpEnv([".env.local": "STRIPE_KEY=old\n"]))
+        for stop in [false, true] {
+            let keys = KeyWatch()
+            var draft = "STRIPE_KEY=\(Self.key)\nand run it"
+            if stop { _ = keys.maySend(draft) } else { keys.read(draft) }
+            let notice = KeyNotice(text: Binding(get: { draft }, set: { draft = $0 }), keys: keys, env: localEnv) {}
+            let wide = measure(notice, width: 560)
+            let narrow = measure(notice, width: 340)
+            #expect(wide.height >= Sized.rowHeight - 1 && wide.height <= Sized.rowHeight + 1, "local stop=\(stop) wide=\(wide)")
+            #expect(narrow.height >= Sized.rowHeight * 2 - 1, "local stop=\(stop) narrow=\(narrow)")
+            await notice.move()
+            #expect(keys.isTaken)
+            let takenWide = measure(notice, width: 560)
+            let takenNarrow = measure(notice, width: 340)
+            #expect(takenWide.height >= Sized.rowHeight - 1 && takenWide.height <= Sized.rowHeight + 1, "taken stop=\(stop) wide=\(takenWide)")
+            #expect(takenNarrow.height >= Sized.rowHeight * 2 - 1, "taken stop=\(stop) narrow=\(takenNarrow)")
+        }
+
+        // The two buttons exceed 340 pt together, so they must split onto a third row rather than stay in an HStack.
+        let splitEnv = await open(MadeUpEnv([".env.local": "PORT=1\n"]))
+        let splitKeys = KeyWatch()
+        var splitDraft = "Use \(Self.key) for the tests"
+        #expect(!splitKeys.maySend(splitDraft))
+        let splitNotice = KeyNotice(text: Binding(get: { splitDraft }, set: { splitDraft = $0 }), keys: splitKeys, env: splitEnv) {}
+        let splitNarrow = measure(splitNotice, width: 340)
+        #expect(splitNarrow.height >= Sized.rowHeight * 3 - 1, "split narrow=\(splitNarrow)")
+    }
+
+    @Test func keyNoticeAndSecretCardReloadStaleEnv() async throws {
+        Self.registerGeist
+        func wait(for env: EnvWork, until ready: () -> Bool) async {
+            for _ in 0..<60 where !ready() {
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.004))
+                try? await Task.sleep(for: .milliseconds(8))
+                await env.settled()
+            }
+        }
+
+        // SecretCard reloads when env was loaded earlier and again when a new request arrives for the same place.
+        let secretHelper = MadeUpEnv([".env": "KEY=old\n"])
+        let secretEnv = await open(secretHelper)
+        let first = SecretRequest(id: "s1", name: "KEY", path: ".env")
+        #expect(SecretCard(secret: first, env: secretEnv) {}.prompt == "New value")
+        await secretHelper.write(".env", "KEY=\n")
+        let cardWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        cardWindow.isReleasedWhenClosed = false
+        let cardHost = NSHostingView(rootView: SecretCard(secret: first, env: secretEnv) {})
+        cardWindow.contentView = cardHost
+        cardHost.layoutSubtreeIfNeeded()
+        await wait(for: secretEnv) { SecretCard(secret: first, env: secretEnv) {}.prompt == "Value" }
+        #expect(SecretCard(secret: first, env: secretEnv) {}.prompt == "Value")
+
+        await secretHelper.write(".env", "KEY=added\n")
+        let second = SecretRequest(id: "s2", name: "KEY", path: ".env")
+        cardHost.rootView = SecretCard(secret: second, env: secretEnv) {}
+        cardHost.layoutSubtreeIfNeeded()
+        await wait(for: secretEnv) { SecretCard(secret: second, env: secretEnv) {}.prompt == "New value" }
+        #expect(SecretCard(secret: second, env: secretEnv) {}.prompt == "New value")
+        cardWindow.contentView = nil
+
+        // KeyNotice reloads so it targets .env.local created after env was first loaded.
+        let noticeHelper = MadeUpEnv([".env": "PORT=1\n"])
+        let noticeEnv = await open(noticeHelper), keys = KeyWatch()
+        var draft = "STRIPE_KEY=\(Self.key)\nand run it"
+        #expect(!keys.maySend(draft))
+        let found = try #require(keys.found)
+        let notice = KeyNotice(text: Binding(get: { draft }, set: { draft = $0 }), keys: keys, env: noticeEnv) {}
+        #expect(notice.moveTitle(for: found) == "Move to .env as STRIPE_KEY")
+        await noticeHelper.write(".env.local", "STRIPE_KEY=old\n")
+        let noticeWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        noticeWindow.isReleasedWhenClosed = false
+        let noticeHost = NSHostingView(rootView: notice.frame(width: 560))
+        noticeWindow.contentView = noticeHost
+        noticeHost.layoutSubtreeIfNeeded()
+        await wait(for: noticeEnv) { notice.moveTitle(for: found) == "Move to .env.local as STRIPE_KEY" }
+        #expect(notice.moveTitle(for: found) == "Move to .env.local as STRIPE_KEY")
+        await notice.move()
+        #expect(keys.isTaken)
+        #expect(await noticeHelper.texts[".env"] == "PORT=1\n")
+        noticeWindow.contentView = nil
+    }
+    #endif
+
     @Test func anAgentAsksForOne() async throws {
         let json = #"{"type": "secret_required", "secret": {"id": "x", "name": "KEY", "why": "For the tests.", "who": "Codex", "path": ".env", "seen_in": {"path": "a.ts", "line": 4}}}"#
         guard case let .secretRequired(secret) = try JSONDecoder().decode(ServerEvent.self, from: Data(json.utf8)) else { Issue.record("Not a card."); return }
         #expect(secret.seenIn == .init(path: "a.ts", line: 4))
         let helper = MadeUpEnv([:]), env = await open(helper)
+        #expect(SecretCard(secret: secret, env: env) {}.prompt == "Value")
         #expect(await env.answer(secret, "made-up") == nil)
         #expect(await helper.texts[".env"] == "KEY=made-up\n")
+        await env.settled()
+        #expect(SecretCard(secret: secret, env: env) {}.prompt == "New value")
+        let emptyEnv = await open(MadeUpEnv([".env": "KEY=\n"]))
+        #expect(SecretCard(secret: secret, env: emptyEnv) {}.prompt == "Value")
+        let clearedEnv = await open(MadeUpEnv([".env": "KEY=old\nKEY=\n"]))
+        #expect(SecretCard(secret: secret, env: clearedEnv) {}.prompt == "Value")
+        let otherFileEnv = await open(MadeUpEnv([".env.local": "KEY=old\n"]))
+        #expect(SecretCard(secret: secret, env: otherFileEnv) {}.prompt == "Value")
     }
 
     /// Keys are put together here, so that nobody who looks for keys in this project finds one.

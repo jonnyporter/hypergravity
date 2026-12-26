@@ -72,35 +72,64 @@ struct KeyNotice: View {
     var body: some View {
         if let key = keys.found {
             VStack(alignment: .leading, spacing: 0) {
-                Flow(spacing: 16) {
-                    Text(keys.isTaken ? Copy.Env.replace([key.name], risky: []) : Copy.Env.keyInMessage(key.isNamed ? key.name : nil))
+                Flow(spacing: 14) {
+                    Text(Self.line(for: key, isStopped: keys.hasStopped, isTaken: keys.isTaken))
                         .type(Sized.row)
                         .foregroundStyle(HG.ink)
+                        .fixedSize(horizontal: false, vertical: true)
                         .frame(minHeight: Sized.rowHeight)
-                    HStack(spacing: 16) {
+                    // Buttons stay direct children of Flow so they wrap cleanly on narrow screens.
+                    Group {
                         if keys.isTaken {
                             let free = env.freeName(key.name)
-                            Button(Copy.Env.replaceButton) { move(replaces: true) }
-                            Button(Copy.Env.addAs(free)) { move(as: free) }
+                            Button(Copy.Env.replaceButton) { Task { await move(replaces: true) } }
+                            Button(Copy.Env.addAs(free)) { Task { await move(as: free) } }
                         } else {
-                            Button(Copy.Env.moveTo(env.home(of: key.name))) { move() }
+                            Button(moveTitle(for: key)) { Task { await move() } }
                         }
-                        Button(keys.hasStopped ? Copy.Env.sendAnyway : Copy.Env.leaveIt, action: leave)
+                        Button(leaveTitle, action: leave)
                     }
                     .plainButton(HG.accentText, isStrong: true)
                     .disabled(keys.isMoving)
                 }
-                if let problem = keys.problem { Text(problem).type(Sized.note).foregroundStyle(HG.bad) }
+                if let problem = keys.problem {
+                    Text(problem)
+                        .type(Sized.note)
+                        .foregroundStyle(HG.bad)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .contain)
-            .task { if env.env == nil { env.load() } }
+            .task(id: env.place) { env.load() }
         }
     }
 
-    private func move(as name: String? = nil, replaces: Bool = false) { Task { await keys.move($text, into: env, as: name, replaces: replaces) } }
+    static func shown(_ key: FoundKey) -> String {
+        // Use the value prefix even for named keys so the name is not repeated beside the move button.
+        "\(key.value.prefix(4))…"
+    }
 
-    private func leave() {
+    static func line(for key: FoundKey, isStopped: Bool, isTaken: Bool) -> String {
+        if isTaken {
+            return Copy.Env.keyTaken(key.name, isStopped: isStopped)
+        }
+        return Copy.Env.keyInMessage(shown(key), isStopped: isStopped)
+    }
+
+    func moveTitle(for key: FoundKey) -> String {
+        Copy.Env.moveTo(env.home(of: key.name), as: key.name)
+    }
+
+    var leaveTitle: String {
+        keys.hasStopped ? Copy.Env.sendAnyway : Copy.Env.leaveIt
+    }
+
+    func move(as name: String? = nil, replaces: Bool = false) async {
+        await keys.move($text, into: env, as: name, replaces: replaces)
+    }
+
+    func leave() {
         let wasStopped = keys.hasStopped
         keys.leave(text)
         if wasStopped, keys.found == nil { onSend() }
@@ -120,7 +149,19 @@ struct SecretCard: View {
     @State private var problem: String?
     @FocusState private var isTyping: Bool
 
+    private struct LoadID: Hashable {
+        let place: FilePlace
+        let secret: String
+    }
+
     private var who: String { secret.who ?? Copy.Env.someAgent }
+
+    var prompt: String {
+        let path = secret.path ?? ".env"
+        // If a name appears more than once in the file, the last entry counts.
+        let hasValue = env.env?.files.first { $0.path == path }?.names.last { $0.name == secret.name }?.isEmpty == false
+        return hasValue ? Copy.Env.newValue : Copy.Env.value
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -133,7 +174,7 @@ struct SecretCard: View {
                     }
                 }
             }
-            SecureField("", text: $value, prompt: Text(Copy.Env.newValue).foregroundStyle(HG.dim))
+            SecureField("", text: $value, prompt: Text(prompt).foregroundStyle(HG.dim))
                 .textFieldStyle(.plain)
                 .type(Sized.mono)
                 .focused($isTyping)
@@ -154,6 +195,7 @@ struct SecretCard: View {
         .frame(maxWidth: 520, alignment: .leading)
         .background { RoundedRectangle(cornerRadius: Space.cardRadius).fill(HG.raised) }
         .onAppear { isTyping = true }
+        .task(id: LoadID(place: env.place, secret: secret.id)) { env.load() }
         .accessibilityElement(children: .contain)
     }
 

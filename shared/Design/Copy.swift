@@ -991,12 +991,20 @@ enum Copy {
 
         // words: draft
         /// Where: above the message box. When: the text that is not sent yet has something that looks like
-        /// a key. Longest: 60.
-        static func keyInMessage(_ name: String?) -> String { name.map { "\($0) looks like a key." } ?? "This looks like a key." }
+        /// a key. `shown` is its first four letters and "…". Longest: 40.
+        static func keyInMessage(_ shown: String, isStopped: Bool = false) -> String {
+            isStopped ? "Not sent yet. Key: \(shown)" : "\(shown) looks like a key."
+        }
         // words: draft
-        /// Where: the button beside that. When: a click writes the value into .env and leaves only its
-        /// name in the message. Longest: 18.
-        static func moveTo(_ file: String) -> String { "Move to \(file)" }
+        /// Where: above the message box. When: the key's name already has another value in the file.
+        /// Longest: 44.
+        static func keyTaken(_ name: String, isStopped: Bool = false) -> String {
+            isStopped ? "Not sent yet. \(name) exists." : "\(name) already exists."
+        }
+        // words: draft
+        /// Where: the button beside that. When: a click writes the value into the file under this name and
+        /// leaves only the name in the message. Moving never sends the message. Longest: 40.
+        static func moveTo(_ file: String, as name: String) -> String { "Move to \(file) as \(name)" }
         // words: draft
         /// Where: the other button beside it. When: it is no key, or one wants to send it. Longest: 14.
         static let leaveIt = "Leave it"
@@ -1014,6 +1022,9 @@ enum Copy {
         static func needs(_ who: String, _ name: String) -> String { "\(who) needs \(name)" }
         /// When: we don’t know which one it is.
         static let someAgent = "The agent"
+        // words: draft
+        /// Where: the empty field of that card. When: the name is not in the file yet. Longest: 10.
+        static let value = "Value"
         // words: draft
         /// Where: below the field of that card. True: the value goes into the file, and the agent only hears
         /// that it is there. Longest: 90.
