@@ -45,6 +45,10 @@ final class SessionSocket: ObservableObject {
 
     @Published var messages: [ChatMessage] = []
     @Published var pendingApprovals: [ApprovalRequest] = []
+    /// What the agent does in other apps of the Mac, and what it was allowed.
+    @Published private(set) var computer = ComputerModel()
+    /// Pictures of windows, in memory only.
+    let computerPictures = ComputerPictures()
     @Published var pendingQuestions: [UserQuestion] = []
     /// A value that an agent waits for.
     @Published var secret: SecretRequest?
@@ -392,6 +396,42 @@ final class SessionSocket: ObservableObject {
                 return
             }
             await self.loadHistory(generation: generation)
+        }
+    }
+
+    /// Reads the state beside this session. An older helper answers nothing, and nothing of it is shown.
+    func loadComputer() async {
+        guard let about = try? await apiClient.fetchComputerAbout() else { return }
+        computer.about = about
+        if about.isThere, let state = try? await apiClient.fetchComputer(sessionID: sessionID) { computer.take(state) }
+    }
+
+    func setComputer(isOn: Bool) async {
+        await computer { try await $0.setComputer(sessionID: self.sessionID, isOn: isOn) }
+    }
+
+    func forbidComputer(_ what: String) async {
+        await computer { try await $0.forbidComputer(sessionID: self.sessionID, what: what) }
+    }
+
+    /// A picture of a step or a question, or of the window as it is now.
+    func computerPicture(_ name: String) async -> Data? {
+        await computerPictures.picture(name, sessionID: sessionID, with: apiClient)
+    }
+
+    func askForComputerPermission(_ name: String) async {
+        do {
+            computer.about = try await apiClient.askForComputerPermission(name)
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    private func computer(_ call: (APIClient) async throws -> ComputerState) async {
+        do {
+            computer.take(try await call(apiClient))
+        } catch {
+            lastError = error.localizedDescription
         }
     }
 
@@ -1574,6 +1614,7 @@ final class SessionSocket: ObservableObject {
     @discardableResult
     func sendApproval(approvalID: String, decision: ApprovalDecision) async -> Bool {
         guard !submittingApprovalIDs.contains(approvalID) else { return false }
+        let isComputer = pendingApprovals.first { $0.id == approvalID }.flatMap(ComputerQuestion.init) != nil
         submittingApprovalIDs.insert(approvalID)
         defer { submittingApprovalIDs.remove(approvalID) }
 
@@ -1596,7 +1637,7 @@ final class SessionSocket: ObservableObject {
         eventClock += 1
         pendingApprovals.removeAll { $0.id == approvalID }
         approvalMessageIDs.removeValue(forKey: approvalID)
-        if decision == .approveSession {
+        if decision == .approveSession, !isComputer {
             // Turns on auto-approval for later file edits only after Mac HTTP 200 confirmation.
             onAutoApproveEnabled?()
         }
@@ -2099,6 +2140,19 @@ final class SessionSocket: ObservableObject {
             } else {
                 modelLoadProgress = nil
             }
+
+        case let .computerChanged(state):
+            computer.take(state)
+
+        case let .computerStep(step):
+            computer.take(step)
+            streamRevision += 1
+
+        case let .computerPicture(_, name):
+            computer.arrived(name)
+
+        case let .workListUpdated(list):
+            computer.take(list)
 
         case .pong:
             awaitingPongSince = nil

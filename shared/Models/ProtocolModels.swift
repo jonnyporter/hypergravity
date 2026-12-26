@@ -2594,6 +2594,10 @@ enum ServerEvent: Decodable, Sendable {
     case checkOutput(check: String, text: String)
     case downloadUpdated(ModelDownload)
     case browserCommand(BrowserCommand)
+    case computerChanged(ComputerState)
+    case computerStep(ComputerStep)
+    case computerPicture(step: Int, name: String)
+    case workListUpdated(ComputerWorkList)
     case error(message: String, statusCode: Int? = nil)
     case pong(supportsSetLocale: Bool)
     case unknown(String)
@@ -2623,6 +2627,7 @@ enum ServerEvent: Decodable, Sendable {
         case outcome
         case lastRun = "last_run"
         case work, check, text, download, review, suggestion
+        case computer, step, name
     }
 
     init(from decoder: Decoder) throws {
@@ -2728,6 +2733,17 @@ enum ServerEvent: Decodable, Sendable {
             self = .checkOutput(check: check, text: try c.decodeIfPresent(String.self, forKey: .text) ?? "")
         case "download_updated":
             self = .downloadUpdated(try c.decode(ModelDownload.self, forKey: .download))
+        case "computer_changed":
+            self = .computerChanged(try c.decode(ComputerState.self, forKey: .computer))
+        case "computer_step":
+            self = .computerStep(try c.decode(ComputerStep.self, forKey: .step))
+        case "computer_picture":
+            let step = try c.decodeIfPresent(Int.self, forKey: .step) ?? 0
+            self = .computerPicture(step: step, name: try c.decodeIfPresent(String.self, forKey: .name) ?? "")
+        case "work_list_updated":
+            struct Box: Decodable { var items: [ComputerWorkList.Item]?; var words: String?; var counts: [String: Int]? }
+            let box = try Box(from: decoder)
+            self = .workListUpdated(ComputerWorkList(items: box.items ?? [], words: box.words ?? ""))
         case "browser_command":
             self = .browserCommand(try BrowserCommand(from: decoder))
         case "error":

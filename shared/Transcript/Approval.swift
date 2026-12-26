@@ -15,6 +15,8 @@ struct ApprovalText: Equatable {
     let command: String?
     let diff: FileDiff?
     let isCommand: Bool
+    /// A question about work in another app. Only its own card answers it.
+    let isComputer: Bool
 
     init(_ approval: ApprovalRequest) {
         let data = approval.argumentsJSON.data(using: .utf8) ?? Data()
@@ -29,6 +31,16 @@ struct ApprovalText: Equatable {
 
         let file = path.map(PathWords.name)
         let isNew = approval.toolName == "write_file" && diff?.isNewFile == true
+        if let question = ComputerQuestion(approval) {
+            // The yes belongs to what the card shows, so a list only says what is asked.
+            title = question.title
+            wants = question.title
+            wantsCode = nil
+            wantsRest = ""
+            isComputer = true
+            return
+        }
+        isComputer = false
         if isCommand {
             title = Copy.Screen.labelRunThisCommand
             wantsCode = command.map(Self.inOneLine).flatMap { $0.isEmpty ? nil : $0 }
@@ -79,6 +91,7 @@ struct ApprovalText: Equatable {
     /// The whole of what would be approved fits in the card, so a button there is safe. A
     /// command that is long, or that may write outside the folder, has to be looked at first.
     func canApproveFromCard(_ approval: ApprovalRequest) -> Bool {
+        if isComputer { return false }
         guard isCommand else { return diff != nil && path != nil }
         guard let command, approval.sandboxed == true, !isBlank, !hidesSomething else { return false }
         return command.count <= 80 && !command.contains { $0.isNewline || $0 == "\t" }
@@ -89,7 +102,8 @@ struct ApprovalText: Equatable {
     ///
     /// - Parameter isInSight: whether all of it can be read there right now.
     func canAllow(_ approval: ApprovalRequest, isInSight: Bool) -> Bool {
-        isCommand ? isInSight && !isBlank && !hidesSomething : isInSight || canApproveFromCard(approval)
+        if isComputer { return false }
+        return isCommand ? isInSight && !isBlank && !hidesSomething : isInSight || canApproveFromCard(approval)
     }
 
     /// The command, where a sentence about it does not hold all of it. Whoever allows it there has

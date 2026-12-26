@@ -1,0 +1,98 @@
+import Foundation
+
+// The routes of the work in other apps. `docs/plan/computer.md` lists them.
+
+extension APIClient {
+    /// `nil` from a helper that does not know the work in other apps yet.
+    func fetchComputerAbout() async throws -> ComputerAbout? {
+        try await unlessOlder {
+            try await send(method: "GET", path: "/api/computer", timeout: 30)
+        }
+    }
+
+    /// Brings up the question of macOS. Only from the Mac itself.
+    func askForComputerPermission(_ name: String) async throws -> ComputerAbout {
+        try await send(method: "POST", path: "/api/computer/permissions", body: ["ask": name], timeout: 40)
+    }
+
+    func fetchComputerApps(search: String = "") async throws -> ComputerApps {
+        try await send(method: "GET", path: "/api/computer/apps",
+                       queryItems: search.isEmpty ? [] : [URLQueryItem(name: "search", value: search)])
+    }
+
+    func fetchComputer(sessionID: String, last: Int = 200) async throws -> ComputerState? {
+        return try await unlessOlder {
+            try await send(method: "GET", path: "/api/sessions/\(sessionID)/computer", queryItems: [URLQueryItem(name: "last", value: String(last))])
+        }
+    }
+
+    func setComputer(sessionID: String, isOn: Bool) async throws -> ComputerState {
+        try await send(method: "PATCH", path: "/api/sessions/\(sessionID)/computer", body: ["is_on": isOn])
+    }
+
+    /// Allows an app before anybody asks. `until` is "session" or "project".
+    func allowComputer(sessionID: String, app: String, until: String) async throws -> ComputerState {
+        return try await send(method: "PUT", path: "/api/sessions/\(sessionID)/computer/allowed/\(app)", body: ["until": until])
+    }
+
+    /// Takes a yes back, however long it was meant for.
+    func forbidComputer(sessionID: String, what: String) async throws -> ComputerState {
+        // A site's name has slashes, and the route takes all of the path.
+        try await send(method: "DELETE", path: "/api/sessions/\(sessionID)/computer/allowed/\(what)")
+    }
+
+    /// A picture of a step or of a question, held in memory only. `nil` when it is not there.
+    func computerPicture(sessionID: String, name: String) async throws -> Data? {
+        let file = name.hasPrefix("pictures/") ? String(name.dropFirst("pictures/".count)) : name
+        return try await unlessGone {
+            try await fetchByteRange(path: "/api/sessions/\(sessionID)/computer/pictures/\(file)", start: 0, length: 4 * 1024 * 1024)
+        }
+    }
+
+    /// The window the agent works in, as it is at this moment. `nil` when it works in none.
+    func computerPictureNow(sessionID: String) async throws -> Data? {
+        try await unlessGone {
+            try await fetchByteRange(path: "/api/sessions/\(sessionID)/computer/picture", start: 0, length: 4 * 1024 * 1024)
+        }
+    }
+
+    private func unlessGone(_ call: () async throws -> RawByteRange) async throws -> Data? {
+        do {
+            return try await call().data
+        } catch APIError.serverError(statusCode: 404, message: _), APIError.serverError(statusCode: 409, message: _) {
+            return nil
+        }
+    }
+
+    private func unlessOlder<T>(_ call: () async throws -> T) async throws -> T? {
+        do {
+            return try await call()
+        } catch APIError.serverError(statusCode: 404, message: "Not Found") {
+            return nil
+        }
+    }
+}
+
+/// The pictures of windows are private: loaded when they are looked at, kept in memory only, and gone
+/// with the session on screen. Nothing writes them to a file.
+@MainActor
+final class ComputerPictures {
+    private var held: [String: Data] = [:]
+    private var order: [String] = []
+    private let limit = 30
+
+    func picture(_ name: String, sessionID: String, with client: APIClient) async -> Data? {
+        let key = "\(sessionID)/\(name)"
+        if let data = held[key] { return data }
+        guard let data = try? await client.computerPicture(sessionID: sessionID, name: name) else { return nil }
+        held[key] = data
+        order.append(key)
+        if order.count > limit { held[order.removeFirst()] = nil }
+        return data
+    }
+
+    func forget() {
+        held = [:]
+        order = []
+    }
+}

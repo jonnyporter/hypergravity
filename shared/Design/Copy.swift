@@ -5010,6 +5010,79 @@ enum Copy {
         static var importNote: String { tr("PhoneLocal.importNote", "Copied from your iPhone. Choose an agent to continue here.") }
     }
 
+    // MARK: - Work in other apps
+
+    enum Computer {
+        // words: draft
+        static var switchName: String { tr("Computer.switchName", "Work in other apps") }
+        // words: draft
+        static var switchOff: String { tr("Computer.switchOff", "The agent can't see or use your apps.") }
+        // words: draft
+        static var switchOn: String { tr("Computer.switchOn", "The agent can work in apps you allow. It asks before each one.") }
+        // words: draft
+        static var site: String { tr("Computer.site", "Site") }
+        // words: draft
+        static var address: String { tr("Computer.address", "Address") }
+        // words: draft
+        static var file: String { tr("Computer.file", "File") }
+        // words: draft
+        static var writes: String { tr("Computer.writes", "Text it would type") }
+        // words: draft
+        static var script: String { tr("Computer.script", "Script") }
+        // words: draft
+        static func goesOn(_ length: Int) -> String { tr("Computer.goesOn", "Goes on, {1} characters in all.", String(length)) }
+        // words: draft
+        static var untilRun: String { tr("Computer.untilRun", "Until this task is done") }
+        // words: draft
+        static var untilSession: String { tr("Computer.untilSession", "In this session") }
+        // words: draft
+        static var untilProject: String { tr("Computer.untilProject", "In this project") }
+        // words: draft
+        static var lookAtIt: String { tr("Computer.lookAtIt", "Waiting for your yes in another app") }
+        // words: draft
+        static var changed: String { tr("Computer.changed", "This has changed. Look again.") }
+        // words: draft
+        static var pictureOfWindow: String { tr("Computer.pictureOfWindow", "Picture of the window") }
+        // words: draft
+        static var pictureMarked: String { tr("Computer.pictureMarked", "Picture of the window. What would be pressed is marked.") }
+        // words: draft
+        static var noPicture: String { tr("Computer.noPicture", "There is no picture any more.") }
+        // words: draft
+        static var larger: String { tr("Computer.larger", "Shows the picture larger") }
+        // words: draft
+        static var readLabel: String { tr("Computer.readLabel", "What it has read") }
+        // words: draft
+        static var close: String { tr("Computer.close", "Close") }
+        // words: draft
+        static var stop: String { tr("Computer.stop", "Stop") }
+        // words: draft
+        static var workList: String { tr("Computer.workList", "Work list") }
+        // words: draft
+        static var done: String { tr("Computer.done", "Done") }
+        // words: draft
+        static var now: String { tr("Computer.now", "Now") }
+        // words: draft
+        static var open: String { tr("Computer.open", "Open") }
+        // words: draft
+        static var pageName: String { tr("Computer.pageName", "Other apps") }
+        // words: draft
+        static var given: String { tr("Computer.given", "Allowed") }
+        // words: draft
+        static var notGiven: String { tr("Computer.notGiven", "Not allowed yet") }
+        // words: draft
+        static var allow: String { tr("Computer.allow", "Allow") }
+        // words: draft
+        static var openSettings: String { tr("Computer.openSettings", "Set up") }
+        // words: draft
+        static var always: String { tr("Computer.always", "Allowed for always") }
+        // words: draft
+        static var nothingAlways: String { tr("Computer.nothingAlways", "Nothing is allowed for always.") }
+        // words: draft
+        static var takeBack: String { tr("Computer.takeBack", "Take back") }
+        // words: draft
+        static var olderHelper: String { tr("Computer.olderHelper", "The helper on this Mac does not work in other apps yet. Update Hypergravity.") }
+    }
+
     // MARK: - Decisions queue
 
     enum Decisions {
