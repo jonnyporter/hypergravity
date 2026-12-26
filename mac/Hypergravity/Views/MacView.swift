@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// This Mac: how its memory is shared out, its models, and pages for each model.
@@ -50,6 +51,8 @@ private struct MacOverview: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     @State private var search = ""
+    @State private var showsFoldersSheet = false
+    @State private var agentsRouteReturned404 = false
 
     private var work: ModelsWork? { app.modelsWork }
 
@@ -90,15 +93,17 @@ private struct MacOverview: View {
                     .frame(maxWidth: .infinity)
                     .padding(.bottom, 28)
 
-                    if let work, work.hasLoaded, app.usesLMStudio, app.modelServer != .noModels {
-                        ModelNotice().padding(.bottom, 20)
-                    }
                     if let problem = topProblem {
                         ProblemLine(text: problem) {
                             work?.dismissProblem()
                             app.problem = nil
                         }
                         .padding(.bottom, 20)
+                    }
+                    agentsSection
+                        .padding(.bottom, 28)
+                    if let work, work.hasLoaded, app.usesLMStudio, app.modelServer != .noModels {
+                        ModelNotice().padding(.bottom, 20)
                     }
                     modelsSection
                 }
@@ -110,6 +115,51 @@ private struct MacOverview: View {
             }
         }
         .onAppear { app.refresh(all: true) }
+        .onChange(of: app.supervisor.running) { _, _ in
+            agentsRouteReturned404 = false
+        }
+        .onChange(of: app.isConnected) { _, connected in
+            if !connected { agentsRouteReturned404 = false }
+        }
+        .onChange(of: app.agents.isEmpty) { _, isEmpty in
+            if !isEmpty { agentsRouteReturned404 = false }
+        }
+        .task(id: app.isConnected) {
+            guard app.isConnected else { return }
+            await app.watchAgents()
+        }
+        .task(id: agentsProbeKey) {
+            guard app.isConnected,
+                  app.hasOverview,
+                  app.agents.isEmpty,
+                  !app.isOldHelper,
+                  let client = app.client else {
+                return
+            }
+            do {
+                let _: AgentsResponse = try await client.send(
+                    method: "GET",
+                    path: "/api/agents",
+                    queryItems: [],
+                    timeout: 15
+                )
+                guard !Task.isCancelled else { return }
+                agentsRouteReturned404 = false
+            } catch {
+                guard !Task.isCancelled else { return }
+                agentsRouteReturned404 = AgentsEmptyState.isRouteMissing(error)
+            }
+        }
+        .sheet(isPresented: $showsFoldersSheet) {
+            if let work = app.modelsWork {
+                ModelFoldersSheet(work: work)
+            }
+        }
+    }
+
+    private var agentsProbeKey: String {
+        let running = app.supervisor.running
+        return "\(app.isConnected)|\(app.hasOverview)|\(app.agents.isEmpty)|\(app.isOldHelper)|\(running?.port ?? 0)|\(running?.serverID ?? "")"
     }
 
     // MARK: - Memory and live status
@@ -194,6 +244,95 @@ private struct MacOverview: View {
 
     private var canGetModel: Bool {
         !(work?.hasLoaded == true && work?.supportsLocalModels == false)
+    }
+
+    // MARK: - Agents
+
+    @ViewBuilder
+    private var agentsSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            MacLabel(Copy.FirstStart.agentsHeading)
+                .padding(.bottom, 6)
+
+            if app.agents.isEmpty {
+                let emptyText = AgentsEmptyState.resolve(
+                    isOldHelper: app.isOldHelper,
+                    agentsRouteReturned404: agentsRouteReturned404
+                ).text
+                Text(emptyText)
+                    .type(.macRow)
+                    .foregroundStyle(HG.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay(alignment: .top) { Rule() }
+                    .overlay(alignment: .bottom) { Rule() }
+            } else {
+                Text(Copy.Agents.note)
+                    .type(.macNote)
+                    .foregroundStyle(HG.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.bottom, 10)
+                ForEach(app.agents) { agent in
+                    agentRow(agent)
+                }
+                Rule()
+            }
+        }
+    }
+
+    private func agentRow(_ agent: AgentInfo) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(agent.name)
+                        .type(.macRowStrong)
+                        .foregroundStyle(HG.ink)
+                        .accessibilityAddTraits(.isHeader)
+                    if let standing = agent.standing {
+                        Text(standing)
+                            .type(.macNote)
+                            .foregroundStyle(HG.muted)
+                    }
+                }
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 16) {
+                    Text(agent.name)
+                        .type(.macRowStrong)
+                        .foregroundStyle(HG.ink)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    if let standing = agent.standing {
+                        Text(standing)
+                            .type(.macNote)
+                            .foregroundStyle(HG.muted)
+                            .multilineTextAlignment(.trailing)
+                    }
+                }
+            }
+            if agent.state == .ready {
+                if !agent.usage.isEmpty || !agent.notes.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(agent.usage, id: \.name) { Text($0.words()) }
+                        ForEach(agent.notes, id: \.self) { Text.marked($0, code: Sized.mono, HG.muted) }
+                    }
+                    .type(.macNote)
+                    .foregroundStyle(HG.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+            } else if agent.state != .checking {
+                AgentSetup(
+                    agent: agent,
+                    isFilled: false,
+                    signIn: { await app.signIn(to: agent.id) },
+                    stop: { await app.stopSigningIn(to: agent.id) },
+                    lookAgain: { await app.lookForAgents() }
+                )
+            }
+        }
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .top) { Rule() }
     }
 
     // MARK: - Models
@@ -325,7 +464,8 @@ private struct MacOverview: View {
     @ViewBuilder
     private func placesFooter(_ places: [ModelPlace]) -> some View {
         let summary = ModelPlacesSummary.line(places: places)
-        let foldersButton = Button(Copy.Models.folders) { Desk.shared.openSettings(.models) }
+        // words: draft
+        let foldersButton = Button("Model folders") { showsFoldersSheet = true }
             .buttonStyle(.macQuiet(HG.accentText))
             .fixedSize()
 
@@ -388,5 +528,230 @@ private struct MacOverview: View {
         default:
             break
         }
+    }
+}
+
+/// Inline sheet for viewing, adding, and forgetting model folders from This Mac.
+private struct ModelFoldersSheet: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    let work: ModelsWork
+
+    var body: some View {
+        let rows = ModelFoldersSheetModel.rows(
+            from: work.listedPlaces,
+            customDestination: work.settings?.folder,
+            hasLoadedSettings: work.settings != nil
+        )
+        let folderProblem = work.settingsProblem(for: .folders)
+        let generalProblem = work.generalSettingsProblem
+
+        VStack(alignment: .leading, spacing: 0) {
+            // words: draft
+            Text("Model folders")
+                .type(.macTitle)
+                .foregroundStyle(HG.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.bottom, 14)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if rows.isEmpty {
+                        Text(work.isLooking || !work.hasLoaded ? Copy.Models.looking : Copy.Models.noFolders)
+                            .type(.macRow)
+                            .foregroundStyle(HG.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.vertical, 12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .overlay(alignment: .top) { Rule() }
+                    } else {
+                        ForEach(rows) { row in
+                            placeRowView(row)
+                        }
+                    }
+
+                    if ModelFoldersSheetModel.hasForgettableRow(rows) {
+                        Text(Copy.Models.forgetFolderNote)
+                            .type(.macNote)
+                            .foregroundStyle(HG.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, 10)
+                            .overlay(alignment: .top) { Rule() }
+                    }
+                }
+            }
+            .frame(maxHeight: 320)
+            .scrollBounceBehavior(.basedOnSize)
+
+            if let folderProblem {
+                ProblemLine(text: folderProblem) { work.dismissSettingsProblem(for: .folders) }
+                    .padding(.top, 10)
+            }
+            if let generalProblem, generalProblem != folderProblem {
+                ProblemLine(text: generalProblem) { work.dismissProblem() }
+                    .padding(.top, 10)
+            }
+
+            VStack(alignment: .leading, spacing: 12) {
+                Text(PermissionHint.macDrives.text)
+                    .type(.macNote)
+                    .foregroundStyle(HG.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if typeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 8) {
+                        buttons
+                    }
+                } else {
+                    HStack(spacing: 10) {
+                        Spacer(minLength: 0)
+                        buttons
+                    }
+                }
+            }
+            .padding(.top, 14)
+            .overlay(alignment: .top) { Rule() }
+            .padding(.top, 12)
+        }
+        .padding(26)
+        .frame(width: 500, alignment: .leading)
+        .background(HG.raised)
+        .preferredColorScheme(.dark)
+        .tint(HG.accent)
+        .onAppear {
+            if work.settings == nil, !work.settingsUnsupported, work.supportsLocalModels {
+                Task { await app.loadModelSettings() }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if work.listedPlaces.contains(where: { $0.state != .there }) {
+                Task { await app.refreshModels(again: true) }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var buttons: some View {
+        // words: draft
+        Button("Done") { dismiss() }
+            .buttonStyle(.macPill(isFilled: false))
+            .keyboardShortcut(.cancelAction)
+        Button(Copy.Models.addFolder) { addFolder() }
+            .buttonStyle(.macPill(isFilled: true))
+    }
+
+    private func placeRowView(_ row: ModelFolderRow) -> some View {
+        let isBusy = work.isPlaceBusy(row.path)
+        let showsOpenSetting = row.offersOpenSetting
+
+        return Group {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: row.name)
+                        .type(.macRowStrong)
+                        .foregroundStyle(HG.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let count = row.countText {
+                        Text(count)
+                            .type(.macNote)
+                            .foregroundStyle(HG.muted)
+                    }
+                    placePathAndProblem(row)
+                    if showsOpenSetting || row.canForget {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 14) { placeActions(row, showsOpenSetting: showsOpenSetting, isBusy: isBusy) }
+                            VStack(alignment: .leading, spacing: 4) { placeActions(row, showsOpenSetting: showsOpenSetting, isBusy: isBusy) }
+                        }
+                        .padding(.top, 2)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                HStack(alignment: .top, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Text(verbatim: row.name)
+                                .type(.macRowStrong)
+                                .foregroundStyle(HG.ink)
+                            if let count = row.countText {
+                                Text(count)
+                                    .type(.macNote)
+                                    .foregroundStyle(HG.muted)
+                                    .fixedSize()
+                            }
+                        }
+                        placePathAndProblem(row)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if showsOpenSetting || row.canForget {
+                        HStack(spacing: 14) {
+                            placeActions(row, showsOpenSetting: showsOpenSetting, isBusy: isBusy)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 10)
+        .frame(minHeight: 54, alignment: .leading)
+        .overlay(alignment: .top) { Rule() }
+        .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder
+    private func placePathAndProblem(_ row: ModelFolderRow) -> some View {
+        Text(verbatim: row.displayPath)
+            .type(.macMono)
+            .foregroundStyle(HG.dim)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+        if let problemLine = row.problemLine {
+            Text(verbatim: problemLine)
+                .type(.macNote)
+                .foregroundStyle(HG.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 2)
+        }
+    }
+
+    @ViewBuilder
+    private func placeActions(_ row: ModelFolderRow, showsOpenSetting: Bool, isBusy: Bool) -> some View {
+        if showsOpenSetting {
+            Button(Copy.Models.openSetting) { openAccessSetting() }
+                .buttonStyle(.macQuiet(HG.accentText, .macRow))
+                .fixedSize()
+                .accessibilityLabel("\(Copy.Models.openSetting), \(row.name)")
+        }
+        if row.canForget {
+            Button(Copy.Models.forgetFolder) {
+                Task { await app.forgetModelPlace(row.path) }
+            }
+            .buttonStyle(.macQuiet(HG.accentText, .macRow))
+            .disabled(isBusy)
+            .fixedSize()
+            .accessibilityLabel("\(Copy.Models.forgetFolder) \(row.name)")
+        }
+    }
+
+    private func openAccessSetting() {
+        if let open = work.onOpenAccessSetting {
+            open()
+        } else {
+            Outside.openPrivacyFilesAndFolders()
+        }
+    }
+
+    private func addFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.prompt = Copy.Models.addFolderPrompt
+        panel.message = Copy.Models.addFolderMessage
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task { await app.addModelPlace(url.path) }
     }
 }

@@ -168,7 +168,7 @@ struct MacLines: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        let words = MacSentence(app)
+        let words = MacSentence.sidebar(app)
         VStack(alignment: .leading, spacing: 2) {
             Text(Copy.List.thisMac).type(.macBar).foregroundStyle(HG.ink).lineLimit(1)
             Group {
@@ -180,48 +180,6 @@ struct MacLines: View {
             .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-/// What this Mac is ready for, in plain words.
-@MainActor
-struct MacSentence {
-    let title: String
-    let note: String
-    /// The same without what the title says already, where there is little room.
-    let short: String
-
-    init(_ app: AppModel) {
-        let words = Self.read(app)
-        (title, note) = (words.title, words.note)
-        short = words.short ?? words.note
-    }
-
-    private static func read(_ app: AppModel) -> (title: String, note: String, short: String?) {
-        let free = app.memory.map { "\(MemoryWords.number($0.free)) of \(MemoryWords.gigabytes($0.total)) memory free." }
-        if let loading = app.loading {
-            return (app.modelName(loading.modelID), "Loading, \(Int((loading.progress * 100).rounded()))%", nil)
-        }
-        if let notice = HelperNotice(app.supervisor.state) { return ("Not running", notice.title + ".", nil) }
-        switch app.modelServer {
-        case .unknown: return (app.isConnected ? "Checking for models" : "Starting", "", nil)
-        case .notInstalled: return ("LM Studio not installed", "Needed for models on this Mac.", nil)
-        case .closed: return ("LM Studio isn’t open", "Open it to run models on this Mac.", nil)
-        case let .farAway(host): return ("No models", "LM Studio on \(host) isn’t responding.", nil)
-        case .noModels:
-            if let placeLine = app.modelPlaces.first(where: { $0.state != .there })?.problemLine {
-                return (placeLine, free ?? "", nil)
-            }
-            return ("No models", free ?? "", nil)
-        case .noneLoaded: return ("No model loaded", free ?? "A model loads when you send a message.", nil)
-        case .ready:
-            let name = app.loadedModel?.displayName ?? app.status?.loadedModels.first.map(app.modelName) ?? "Ready"
-            // In a line this short only the fact. The page says how much and why.
-            let isOnDisk = app.memory?.isModelMostlyOnDisk == true
-            let loaded = isOnDisk ? "Loaded, mostly moved to disk." : "Loaded."
-            let note = [loaded, free].compactMap { $0 }.joined(separator: " ")
-            return (name, note, isOnDisk ? note : free ?? loaded)
-        }
     }
 }
 

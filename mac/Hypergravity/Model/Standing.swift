@@ -61,3 +61,223 @@ struct Standing {
         )
     }
 }
+
+/// What this Mac is ready for, in plain words.
+@MainActor
+struct MacSentence {
+    let title: String
+    let note: String
+    /// The same without what the title says already, where there is little room.
+    let short: String
+
+    init(_ app: AppModel) {
+        self.init(app, prefersReadyAgents: false)
+    }
+
+    /// Subtitle for the sidebar's `This Mac` row, preferring ready agents over LM Studio notices.
+    static func sidebar(_ app: AppModel) -> MacSentence {
+        MacSentence(app, prefersReadyAgents: true)
+    }
+
+    /// LM Studio status text for local-model views such as `WorkerChoice`.
+    static func lmStudioNotice(for modelServer: ModelServer) -> (title: String, note: String)? {
+        switch modelServer {
+        case .notInstalled:
+            return ("LM Studio not installed", "Needed for models on this Mac.")
+        case .closed:
+            return ("LM Studio isn’t open", "Open it to run models on this Mac.")
+        case let .farAway(host):
+            return ("No models", "LM Studio on \(host) isn’t responding.")
+        case .unknown, .noModels, .noneLoaded, .ready:
+            return nil
+        }
+    }
+
+    private init(_ app: AppModel, prefersReadyAgents: Bool) {
+        self.init(
+            loading: app.loading,
+            loadingName: app.loading.map { app.modelName($0.modelID) },
+            supervisorState: app.supervisor.state,
+            modelServer: app.modelServer,
+            isConnected: app.isConnected,
+            memory: app.memory,
+            modelPlaces: app.modelPlaces,
+            loadedModelName: app.loadedModel?.displayName ?? app.status?.loadedModels.first.map(app.modelName),
+            readySummary: app.readySummary,
+            prefersReadyAgents: prefersReadyAgents
+        )
+    }
+
+    init(
+        loading: ModelLoading? = nil,
+        loadingName: String? = nil,
+        supervisorState: HelperSupervisor.State,
+        modelServer: ModelServer,
+        isConnected: Bool = true,
+        memory: MemoryShare? = nil,
+        modelPlaces: [ListedPlace] = [],
+        loadedModelName: String? = nil,
+        readySummary: MacReadySummary,
+        prefersReadyAgents: Bool = false
+    ) {
+        let words = Self.read(
+            loading: loading,
+            loadingName: loadingName,
+            supervisorState: supervisorState,
+            modelServer: modelServer,
+            isConnected: isConnected,
+            memory: memory,
+            modelPlaces: modelPlaces,
+            loadedModelName: loadedModelName,
+            readySummary: readySummary,
+            prefersReadyAgents: prefersReadyAgents
+        )
+        (title, note) = (words.title, words.note)
+        short = words.short ?? words.note
+    }
+
+    /// Mirrors `HelperNotice` titles without referencing `StartView`, which `HypergravityTests` omits.
+    static func helperErrorTitle(_ state: HelperSupervisor.State) -> String? {
+        switch state {
+        case .starting, .running, .stopped:
+            return nil
+        case let .restarting(count):
+            return count > 1 ? "Hypergravity keeps stopping" : nil
+        case let .portTaken(port, _):
+            return "Port \(port) is in use"
+        case .damagedSettings:
+            return "Can’t read settings file"
+        case .failed:
+            return "Hypergravity didn’t start"
+        }
+    }
+
+    private static func read(
+        loading: ModelLoading?,
+        loadingName: String?,
+        supervisorState: HelperSupervisor.State,
+        modelServer: ModelServer,
+        isConnected: Bool,
+        memory: MemoryShare?,
+        modelPlaces: [ListedPlace],
+        loadedModelName: String?,
+        readySummary: MacReadySummary,
+        prefersReadyAgents: Bool
+    ) -> (title: String, note: String, short: String?) {
+        let free = memory.map { "\(MemoryWords.number($0.free)) of \(MemoryWords.gigabytes($0.total)) memory free." }
+        if let loading {
+            let name = loadingName ?? PathWords.name(loading.modelID)
+            return (name, "Loading, \(ModelRowWords.percent(loading.progress))%", nil)
+        }
+        if let helperTitle = helperErrorTitle(supervisorState) {
+            return ("Not running", helperTitle + ".", nil)
+        }
+        switch modelServer {
+        case .unknown:
+            guard isConnected else { return ("Starting", "", nil) }
+            if readySummary.isReady {
+                return (readySummary.sidebarSubtitle, free ?? "", nil)
+            }
+            return ("Checking for models", "", nil)
+        case .notInstalled, .closed, .farAway:
+            if prefersReadyAgents, readySummary.readyAgentCount > 0 {
+                return (readySummary.sidebarSubtitle, free ?? "", nil)
+            }
+            if let notice = lmStudioNotice(for: modelServer) {
+                return (notice.title, notice.note, nil)
+            }
+            return (readySummary.sidebarSubtitle, free ?? "", nil)
+        case .noModels:
+            if readySummary.readyAgentCount == 0,
+               let placeLine = modelPlaces.first(where: { $0.state != .there })?.problemLine {
+                return (placeLine, free ?? "", nil)
+            }
+            return (readySummary.sidebarSubtitle, free ?? "", nil)
+        case .noneLoaded:
+            if readySummary.readyAgentCount == 0,
+               readySummary.readyModelCount == 0,
+               let placeLine = modelPlaces.first(where: { $0.state != .there })?.problemLine {
+                return (placeLine, free ?? "", nil)
+            }
+            let fallback = (readySummary.readyAgentCount == 0 && readySummary.readyModelCount > 0)
+                ? "A model loads when you send a message."
+                : ""
+            return (readySummary.sidebarSubtitle, free ?? fallback, nil)
+        case .ready:
+            let name = loadedModelName ?? "Ready"
+            // In a line this short only the fact. The page says how much and why.
+            let isOnDisk = memory?.isModelMostlyOnDisk == true
+            let loaded = isOnDisk ? "Loaded, mostly moved to disk." : "Loaded."
+            let note = [loaded, free].compactMap { $0 }.joined(separator: " ")
+            return (name, note, isOnDisk ? note : free ?? loaded)
+        }
+    }
+}
+
+/// Decides what `This Mac` shows while `app.agents` is empty without treating transient errors as 404.
+enum AgentsEmptyState: Equatable, Sendable {
+    case checking
+    case unsupported
+
+    var text: String {
+        switch self {
+        case .checking: return Copy.Agents.checking
+        case .unsupported: return Copy.FirstStart.updateMacForAgents
+        }
+    }
+
+    static func resolve(isOldHelper: Bool, agentsRouteReturned404: Bool) -> AgentsEmptyState {
+        (isOldHelper || agentsRouteReturned404) ? .unsupported : .checking
+    }
+
+    static func isRouteMissing(_ error: Error) -> Bool {
+        (error as? APIError)?.statusCode == 404
+    }
+}
+
+/// Row data for `ModelFoldersSheet`, preserving exact `PlaceState` values such as `drive_silent`.
+struct ModelFolderRow: Identifiable, Equatable, Sendable {
+    var id: String { path }
+    let path: String
+    let name: String
+    let displayPath: String
+    let countText: String?
+    let problemLine: String?
+    let offersOpenSetting: Bool
+    let canForget: Bool
+}
+
+enum ModelFoldersSheetModel {
+    static func rows(
+        from listedPlaces: [ListedPlace],
+        customDestination: String?,
+        hasLoadedSettings: Bool
+    ) -> [ModelFolderRow] {
+        listedPlaces.map { listed in
+            let base = ModelSettingsModel.placeRow(
+                for: listed.place,
+                customDestination: hasLoadedSettings ? customDestination : nil
+            )
+            let isUnavailable = listed.state != .there
+            let countText: String? = isUnavailable
+                ? (listed.place.models > 0 ? Copy.Models.folderModelCount(listed.place.models) : nil)
+                : base.countText
+            let problemLine = isUnavailable ? listed.problemLine : base.problemLine
+            let offersOpenSetting = base.offersOpenSetting || listed.state.mayNeedMacPermission
+            let canForget = hasLoadedSettings && base.canForget
+            return ModelFolderRow(
+                path: base.path,
+                name: base.name,
+                displayPath: base.displayPath,
+                countText: countText,
+                problemLine: problemLine,
+                offersOpenSetting: offersOpenSetting,
+                canForget: canForget
+            )
+        }
+    }
+
+    static func hasForgettableRow(_ rows: [ModelFolderRow]) -> Bool {
+        rows.contains(where: \.canForget)
+    }
+}

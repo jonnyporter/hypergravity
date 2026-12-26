@@ -790,6 +790,347 @@ final class ModelTests: XCTestCase {
         awake.update(false)
         XCTAssertFalse(awake.isHeld)
     }
+
+    // MARK: - MacSentence
+
+    func testMacSentenceForEmptyMacReadyAgentsAndLMStudio() {
+        let running = HelperSupervisor.State.running(
+            HelperSupervisor.Running(port: 8765, serverID: "s1", version: "1.0", owner: .app)
+        )
+        let memory = MemoryShare(total: 36, model: 0, free: 19.4)
+        let codex = AgentInfo(id: "codex", name: "Codex", state: .ready)
+        let claude = AgentInfo(id: "claude", name: "Claude Code", state: .ready)
+        let signedOut = AgentInfo(id: "claude", name: "Claude Code", state: .signedOut)
+        let readyModel = localModel("qwen-9b", state: .ready)
+        let ineligible = [
+            localModel("download:d1", state: .ready),
+            localModel("m-dl", state: .downloading),
+            localModel("m-drive", state: .driveMissing),
+            localModel("m-big", state: .tooLarge, fits: false),
+        ]
+        let missingDrive = ListedPlace(
+            place: ModelPlace(
+                path: "/Volumes/External/models",
+                name: "External",
+                kind: .added,
+                state: .driveMissing,
+                line: "Drive disconnected, External"
+            )
+        )
+
+        let empty = MacSentence(
+            supervisorState: running,
+            modelServer: .noModels,
+            memory: memory,
+            readySummary: MacReadySummary(agents: [signedOut], models: ineligible)
+        )
+        XCTAssertEqual(empty.title, "No agent or model")
+        XCTAssertEqual(empty.note, "19.4 of 36 GB memory free.")
+        XCTAssertEqual(empty.short, "19.4 of 36 GB memory free.")
+
+        let emptyWithMissingDrive = MacSentence(
+            supervisorState: running,
+            modelServer: .noModels,
+            memory: memory,
+            modelPlaces: [missingDrive],
+            readySummary: MacReadySummary(agents: [], models: [])
+        )
+        XCTAssertEqual(emptyWithMissingDrive.title, "Drive disconnected, External")
+        XCTAssertEqual(emptyWithMissingDrive.note, "19.4 of 36 GB memory free.")
+
+        let oneAgent = MacSentence(
+            supervisorState: running,
+            modelServer: .noModels,
+            memory: memory,
+            modelPlaces: [missingDrive],
+            readySummary: MacReadySummary(agents: [signedOut, codex], models: ineligible)
+        )
+        XCTAssertEqual(oneAgent.title, "Codex ready")
+        XCTAssertEqual(oneAgent.note, "19.4 of 36 GB memory free.")
+
+        let twoAgents = MacSentence(
+            supervisorState: running,
+            modelServer: .noneLoaded,
+            memory: memory,
+            readySummary: MacReadySummary(agents: [claude, codex], models: ineligible + [readyModel])
+        )
+        XCTAssertEqual(twoAgents.title, "2 agents ready")
+        XCTAssertEqual(twoAgents.note, "19.4 of 36 GB memory free.")
+
+        let modelOnly = MacSentence(
+            supervisorState: running,
+            modelServer: .noneLoaded,
+            memory: nil,
+            readySummary: MacReadySummary(agents: [], models: [readyModel])
+        )
+        XCTAssertEqual(modelOnly.title, "1 model ready")
+        XCTAssertEqual(modelOnly.note, "A model loads when you send a message.")
+
+        let ineligibleOnly = MacSentence(
+            supervisorState: running,
+            modelServer: .noneLoaded,
+            memory: memory,
+            readySummary: MacReadySummary(agents: [signedOut], models: ineligible)
+        )
+        XCTAssertEqual(ineligibleOnly.title, "No agent or model")
+
+        let noneLoadedWithMissingDrive = MacSentence(
+            supervisorState: running,
+            modelServer: .noneLoaded,
+            memory: memory,
+            modelPlaces: [missingDrive],
+            readySummary: MacReadySummary(agents: [signedOut], models: ineligible)
+        )
+        XCTAssertEqual(noneLoadedWithMissingDrive.title, "Drive disconnected, External")
+        XCTAssertEqual(noneLoadedWithMissingDrive.note, "19.4 of 36 GB memory free.")
+
+        let noneLoadedMissingDriveWithReadyModel = MacSentence(
+            supervisorState: running,
+            modelServer: .noneLoaded,
+            memory: memory,
+            modelPlaces: [missingDrive],
+            readySummary: MacReadySummary(agents: [], models: [readyModel])
+        )
+        XCTAssertEqual(noneLoadedMissingDriveWithReadyModel.title, "1 model ready")
+        XCTAssertEqual(noneLoadedMissingDriveWithReadyModel.note, "19.4 of 36 GB memory free.")
+
+        let checking = MacSentence(
+            supervisorState: running,
+            modelServer: .unknown,
+            isConnected: true,
+            readySummary: MacReadySummary(agents: [], models: [])
+        )
+        XCTAssertEqual(checking.title, "Checking for models")
+        XCTAssertEqual(checking.note, "")
+
+        let starting = MacSentence(
+            supervisorState: running,
+            modelServer: .unknown,
+            isConnected: false,
+            readySummary: MacReadySummary(agents: [], models: [])
+        )
+        XCTAssertEqual(starting.title, "Starting")
+
+        let disconnectedWithCachedAgent = MacSentence(
+            supervisorState: running,
+            modelServer: .unknown,
+            isConnected: false,
+            memory: memory,
+            readySummary: MacReadySummary(agents: [codex], models: [])
+        )
+        XCTAssertEqual(disconnectedWithCachedAgent.title, "Starting")
+        XCTAssertEqual(disconnectedWithCachedAgent.note, "")
+
+        let unknownWithAgent = MacSentence(
+            supervisorState: running,
+            modelServer: .unknown,
+            isConnected: true,
+            memory: memory,
+            readySummary: MacReadySummary(agents: [codex], models: [])
+        )
+        XCTAssertEqual(unknownWithAgent.title, "Codex ready")
+        XCTAssertEqual(unknownWithAgent.note, "19.4 of 36 GB memory free.")
+
+        let notInstalled = MacSentence(
+            supervisorState: running,
+            modelServer: .notInstalled,
+            readySummary: MacReadySummary(agents: [], models: [])
+        )
+        XCTAssertEqual(notInstalled.title, "LM Studio not installed")
+        XCTAssertEqual(notInstalled.note, "Needed for models on this Mac.")
+
+        let closed = MacSentence(
+            supervisorState: running,
+            modelServer: .closed,
+            readySummary: MacReadySummary(agents: [], models: [])
+        )
+        XCTAssertEqual(closed.title, "LM Studio isn’t open")
+        XCTAssertEqual(closed.note, "Open it to run models on this Mac.")
+
+        let farAway = MacSentence(
+            supervisorState: running,
+            modelServer: .farAway("10.0.0.9"),
+            readySummary: MacReadySummary(agents: [], models: [])
+        )
+        XCTAssertEqual(farAway.title, "No models")
+        XCTAssertEqual(farAway.note, "LM Studio on 10.0.0.9 isn’t responding.")
+
+        // Sidebar prefers ready agents over LM Studio notices; default MacSentence keeps LM Studio text.
+        let closedDefaultWithAgent = MacSentence(
+            supervisorState: running,
+            modelServer: .closed,
+            memory: memory,
+            readySummary: MacReadySummary(agents: [codex], models: [])
+        )
+        XCTAssertEqual(closedDefaultWithAgent.title, "LM Studio isn’t open")
+        XCTAssertEqual(closedDefaultWithAgent.note, "Open it to run models on this Mac.")
+
+        for server in [ModelServer.notInstalled, .closed, .farAway("10.0.0.9")] {
+            let sidebarWithAgent = MacSentence(
+                supervisorState: running,
+                modelServer: server,
+                memory: memory,
+                readySummary: MacReadySummary(agents: [codex], models: []),
+                prefersReadyAgents: true
+            )
+            XCTAssertEqual(sidebarWithAgent.title, "Codex ready")
+            XCTAssertEqual(sidebarWithAgent.note, "19.4 of 36 GB memory free.")
+        }
+        XCTAssertEqual(MacSentence.lmStudioNotice(for: .closed)?.title, "LM Studio isn’t open")
+        XCTAssertNil(MacSentence.lmStudioNotice(for: .noModels))
+    }
+
+    func testMacSentenceForLoadedModelLoadingAndHelperErrors() {
+        let running = HelperSupervisor.State.running(
+            HelperSupervisor.Running(port: 8765, serverID: "s1", version: "1.0", owner: .app)
+        )
+        let memory = MemoryShare(total: 36, model: 6.0, free: 19.4)
+        let onDiskMemory = MemoryShare(total: 36, model: 2.0, modelOnDisk: 4.0, free: 19.4)
+        let codex = AgentInfo(id: "codex", name: "Codex", state: .ready)
+
+        let loaded = MacSentence(
+            supervisorState: running,
+            modelServer: .ready,
+            memory: memory,
+            loadedModelName: "Qwen3.5 9B",
+            readySummary: MacReadySummary(agents: [codex], models: [])
+        )
+        XCTAssertEqual(loaded.title, "Qwen3.5 9B")
+        XCTAssertEqual(loaded.note, "Loaded. 19.4 of 36 GB memory free.")
+        XCTAssertEqual(loaded.short, "19.4 of 36 GB memory free.")
+
+        let loadedOnDisk = MacSentence(
+            supervisorState: running,
+            modelServer: .ready,
+            memory: onDiskMemory,
+            loadedModelName: "Qwen3.5 9B",
+            readySummary: MacReadySummary(agents: [], models: [])
+        )
+        XCTAssertEqual(loadedOnDisk.title, "Qwen3.5 9B")
+        XCTAssertEqual(loadedOnDisk.note, "Loaded, mostly moved to disk. 19.4 of 36 GB memory free.")
+        XCTAssertEqual(loadedOnDisk.short, loadedOnDisk.note)
+
+        let loadedUnnamed = MacSentence(
+            supervisorState: running,
+            modelServer: .ready,
+            memory: nil,
+            loadedModelName: nil,
+            readySummary: MacReadySummary(agents: [], models: [])
+        )
+        XCTAssertEqual(loadedUnnamed.title, "Ready")
+        XCTAssertEqual(loadedUnnamed.note, "Loaded.")
+
+        let loading = MacSentence(
+            loading: ModelLoading(modelID: "qwen-9b", progress: 0.42),
+            loadingName: "Qwen3.5 9B",
+            supervisorState: running,
+            modelServer: .noneLoaded,
+            readySummary: MacReadySummary(agents: [codex], models: [])
+        )
+        XCTAssertEqual(loading.title, "Qwen3.5 9B")
+        XCTAssertEqual(loading.note, "Loading, 42%")
+        XCTAssertEqual(loading.short, "Loading, 42%")
+
+        let progressCases: [(Double, String)] = [
+            (-0.1, "Loading, 0%"),
+            (1.5, "Loading, 100%"),
+            (.nan, "Loading, 0%"),
+            (.infinity, "Loading, 0%"),
+        ]
+        for (raw, expected) in progressCases {
+            let clamped = MacSentence(
+                loading: ModelLoading(modelID: "qwen-9b", progress: raw),
+                loadingName: "Qwen3.5 9B",
+                supervisorState: running,
+                modelServer: .noneLoaded,
+                readySummary: MacReadySummary(agents: [], models: [])
+            )
+            XCTAssertEqual(clamped.note, expected)
+        }
+
+        let oneRestart = MacSentence(
+            supervisorState: .restarting(count: 1),
+            modelServer: .noModels,
+            memory: memory,
+            readySummary: MacReadySummary(agents: [], models: [])
+        )
+        XCTAssertEqual(oneRestart.title, "No agent or model")
+
+        let repeatedRestart = MacSentence(
+            supervisorState: .restarting(count: 3),
+            modelServer: .noModels,
+            readySummary: MacReadySummary(agents: [], models: [])
+        )
+        XCTAssertEqual(repeatedRestart.title, "Not running")
+        XCTAssertEqual(repeatedRestart.note, "Hypergravity keeps stopping.")
+
+        let portTaken = MacSentence(
+            supervisorState: .portTaken(port: 8765, free: 8766),
+            modelServer: .noModels,
+            readySummary: MacReadySummary(agents: [], models: [])
+        )
+        XCTAssertEqual(portTaken.title, "Not running")
+        XCTAssertEqual(portTaken.note, "Port 8765 is in use.")
+
+        let damaged = MacSentence(
+            supervisorState: .damagedSettings,
+            modelServer: .noModels,
+            readySummary: MacReadySummary(agents: [], models: [])
+        )
+        XCTAssertEqual(damaged.title, "Not running")
+        XCTAssertEqual(damaged.note, "Can’t read settings file.")
+
+        let failed = MacSentence(
+            supervisorState: .failed("Exited"),
+            modelServer: .noModels,
+            readySummary: MacReadySummary(agents: [], models: [])
+        )
+        XCTAssertEqual(failed.title, "Not running")
+        XCTAssertEqual(failed.note, "Hypergravity didn’t start.")
+    }
+
+    func testAgentsEmptyStateAndModelFoldersSheetModel() {
+        XCTAssertEqual(AgentsEmptyState.resolve(isOldHelper: false, agentsRouteReturned404: false), .checking)
+        XCTAssertEqual(AgentsEmptyState.resolve(isOldHelper: true, agentsRouteReturned404: false), .unsupported)
+        XCTAssertEqual(AgentsEmptyState.resolve(isOldHelper: false, agentsRouteReturned404: true), .unsupported)
+        XCTAssertTrue(AgentsEmptyState.isRouteMissing(APIError.serverError(statusCode: 404, message: "Not Found")))
+        XCTAssertFalse(AgentsEmptyState.isRouteMissing(APIError.serverError(statusCode: 500, message: "Error")))
+        XCTAssertFalse(AgentsEmptyState.isRouteMissing(APIError.networkError("Timed out")))
+
+        let silentDrive = ListedPlace(
+            place: ModelPlace(path: "/Volumes/Models", name: "Models", kind: .added, state: .there, line: nil, models: 0),
+            state: .driveSilent
+        )
+        let extraAdded = ListedPlace(
+            place: ModelPlace(path: "/Users/sam/ExtraModels", name: "ExtraModels", kind: .added, state: .there, models: 2),
+            state: .there
+        )
+
+        let beforeSettings = ModelFoldersSheetModel.rows(
+            from: [silentDrive, extraAdded],
+            customDestination: nil,
+            hasLoadedSettings: false
+        )
+        XCTAssertNil(beforeSettings[0].countText)
+        XCTAssertEqual(beforeSettings[0].problemLine, "Drive not responding, Models")
+        XCTAssertTrue(beforeSettings[0].offersOpenSetting)
+        XCTAssertFalse(beforeSettings[0].canForget)
+        XCTAssertFalse(beforeSettings[1].canForget)
+        XCTAssertFalse(ModelFoldersSheetModel.hasForgettableRow(beforeSettings))
+
+        let afterSettings = ModelFoldersSheetModel.rows(
+            from: [silentDrive, extraAdded],
+            customDestination: "/Volumes/Models",
+            hasLoadedSettings: true
+        )
+        XCTAssertNil(afterSettings[0].countText)
+        XCTAssertEqual(afterSettings[0].problemLine, "Drive not responding, Models")
+        XCTAssertTrue(afterSettings[0].offersOpenSetting)
+        XCTAssertFalse(afterSettings[0].canForget)
+        XCTAssertEqual(afterSettings[1].countText, "2 models")
+        XCTAssertTrue(afterSettings[1].canForget)
+        XCTAssertTrue(ModelFoldersSheetModel.hasForgettableRow(afterSettings))
+    }
 }
 
 private actor FakeModelsHelper: ModelsHelper {
