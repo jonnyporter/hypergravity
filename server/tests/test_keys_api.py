@@ -93,6 +93,8 @@ _FIXED_MENU_KEYS = (
     *( (str(digit), ("command",)) for digit in range(1, 10) ),
 )
 _EDITING_KEYS = (
+    ("e", ("option",)),
+    ("n", ("option", "shift")),
     ("z", ("command",)),
     ("z", ("command", "shift")),
     ("x", ("command",)),

@@ -331,7 +331,8 @@ def _check_single_rules(binding: KeyBinding) -> dict[str, Any] | None:
         return _issue("modifier_required", binding.command, binding.when, words.KEY_MODIFIER_REQUIRED, keys=display)
     if not (mod_set & SHORTCUT_MODIFIERS):
         return _issue("modifier_required", binding.command, binding.when, words.KEY_MODIFIER_REQUIRED, keys=display)
-    if combo in EDITING_KEYS and binding.when in EDITING_CONTEXTS:
+    types_letter = len(normalized) == 1 and normalized.isalpha() and mod_set - {"shift"} == {"option"}
+    if (types_letter or combo in EDITING_KEYS) and binding.when in EDITING_CONTEXTS:
         return _issue("editing", binding.command, binding.when, words.key_editing(display), keys=display)
     return None
 

@@ -205,6 +205,8 @@ struct KeybindingsTests {
         ("9", [.command]),
     ]
     private static let editingShortcuts: [(String, [KeyModifier])] = [
+        ("e", [.option]),
+        ("n", [.option, .shift]),
         ("z", [.command]),
         ("z", [.command, .shift]),
         ("x", [.command]),

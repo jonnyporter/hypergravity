@@ -570,7 +570,9 @@ enum KeymapValidator {
                 message: Copy.Screen.labelAddCommandOptionOrControlSoThis // words: draft
             )
         }
-        if SystemKeys.editingKeys.contains(combo), SystemKeys.editingContexts.contains(when) {
+        let typesLetter = combo.key.count == 1 && combo.key.first?.isLetter == true
+            && combo.modifiers.subtracting([.shift]) == [.option]
+        if typesLetter || SystemKeys.editingKeys.contains(combo), SystemKeys.editingContexts.contains(when) {
             return KeyBindingIssue(
                 code: .editing,
                 command: command,
