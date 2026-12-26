@@ -2497,6 +2497,132 @@ RACE_NO_WINNER: Sentence = "Choose a winner before removing the other copy."
 RACE_CONFIRM_REMOVE: Sentence = "Confirm before removing the other copy."
 
 
+# ------------------------------------------------------------- groups
+
+# Tried to split a plan in a folder without Git.
+# words: draft
+GROUP_NEEDS_GIT: Sentence = "Split plans require a Git project."
+
+# Tried to propose a split plan with fewer than 2 steps.
+# words: draft
+GROUP_NEEDS_STEPS: Sentence = "Splitting a plan requires at least 2 steps."
+
+# Tried to save or start a split plan without any parts.
+# words: draft
+GROUP_NO_PARTS: Sentence = "Add at least 1 part before starting."
+
+# Tried to read or act on a split plan that does not exist.
+# words: draft
+NO_SUCH_GROUP: Sentence = "This split plan wasn’t found."
+
+# Tried to edit or start a split plan after it already left draft state.
+# words: draft
+GROUP_ALREADY_STARTED: Sentence = "This split plan has already started."
+
+# Tried to merge a split plan that has not started yet.
+# words: draft
+GROUP_NOT_STARTED: Sentence = "Start this split plan before merging it."
+
+# Tried to merge a split plan that is already in the target branch.
+# words: draft
+GROUP_ALREADY_LANDED: Sentence = "This split plan is already in the target branch."
+
+# Tried to merge a split plan before all parts are ready.
+# words: draft
+GROUP_NOT_READY: Sentence = "Finish all parts before merging this split plan."
+
+# Tried to save or start a split plan whose dependencies form a cycle.
+# words: draft
+GROUP_CYCLE: Sentence = "Part dependencies form a cycle. Fix the order before starting."
+
+# Tried to save or start a split plan referencing an unknown dependency.
+# words: draft
+GROUP_BAD_DEP: Sentence = "A part depends on another part that wasn’t found."
+
+# Tried to save or start a split plan with duplicate part IDs.
+# words: draft
+GROUP_DUPLICATE_PART: Sentence = "Each part needs its own ID."
+
+# Tried to propose a split plan without a session or plan steps.
+# words: draft
+GROUP_NEED_SOURCE: Sentence = "Choose a session or provide plan steps to split."
+
+# Tried to start a split plan whose target branch does not exist.
+# words: draft
+GROUP_BAD_TARGET: Sentence = "This target branch wasn’t found."
+
+# Tried to remove a part copy before the whole split plan merged into target.
+# words: draft
+GROUP_PART_STILL_IN_GROUP: Sentence = "Wait until the whole split plan is merged before removing this copy."
+
+# Tried to merge a single part directly into the target branch before the split plan merges.
+# words: draft
+GROUP_PART_LAND_BLOCKED: Sentence = "Merge the whole split plan instead of merging this part alone."
+
+# Tried to start a split plan using a local model while no local engine is running.
+# words: draft
+GROUP_NO_LOCAL_ENGINE: Sentence = "No local model engine is running."
+
+# Tried to save or start a split plan with a secret in a part ID or target branch name.
+# words: draft
+GROUP_SECRET_IN_FIELD: Sentence = "Remove secret values from part IDs and branch names."
+
+
+# words: draft
+def group_agent_not_ready(name: str) -> Sentence:
+    return f"{name} isn’t ready to run a part."
+
+
+# words: draft
+def group_draft_line(parts: int) -> Line:
+    return f"Draft, {count(parts, 'part')}"
+
+
+# words: draft
+def group_landed_line(parts: int, target: str) -> Line:
+    return f"All {parts} parts in {target}" if parts > 1 else f"Merged into {target}"
+
+
+# words: draft
+def group_ready_line(parts: int) -> Line:
+    return f"All {parts} parts ready to merge" if parts > 1 else "Ready to merge"
+
+
+# words: draft
+def group_landing_line(target: str) -> Line:
+    return f"Merging into {target}"
+
+
+# words: draft
+def group_part_waiting(target: str) -> Line:
+    return f"Waiting for group merge into {target}"
+
+
+# words: draft
+def group_working_count(working: int) -> Part:
+    return f"{working} working"
+
+
+# words: draft
+def group_waiting_for(waiting: int, blocker: str | None) -> Part:
+    return f"{waiting} waiting for {blocker}" if blocker else f"{waiting} waiting"
+
+
+# words: draft
+def group_merged_count(merged: int) -> Part:
+    return f"{merged} ready"
+
+
+# words: draft
+def group_failed_count(failed: int) -> Part:
+    return f"{failed} stopped"
+
+
+# words: draft
+def group_clash_with(title: str, files: list[str]) -> Sentence:
+    return f"{title} clashes in {files_named(files)}. Nothing was merged."
+
+
 # ------------------------------------------------------------- documents
 
 # A document or table file could not be read or parsed.

@@ -15,12 +15,22 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
 from . import words
+from .agents import LOCAL_AGENT
 from .clients import is_this_mac
 from .conversation import is_secret_path, normalize_comment_path
 from .engine import EngineProblem
 from .git_api import Session
 from .git_run import GitProblem
 from .git_work import project_of
+from .groups import (
+    CreateGroupRequest,
+    GroupConflict,
+    GroupNotFound,
+    Groups,
+    GroupSummary,
+    ProposeGroupRequest,
+    UpdateGroupRequest,
+)
 from .local_api import require_this_mac
 from .models import AgentID, CommentSide, LineComment, SessionSummary, Work
 from .races import (
@@ -191,6 +201,7 @@ async def _folder(path: Annotated[str, Query(min_length=1, max_length=4096)], re
 
 ProjectFolder = Annotated[str, Depends(_folder)]
 RaceId = Annotated[str, PathParam(min_length=1, max_length=100)]
+GroupId = Annotated[str, PathParam(min_length=1, max_length=100)]
 
 
 async def as_it_is_now(session: SessionSummary, request: Request) -> SessionSummary:
@@ -198,7 +209,9 @@ async def as_it_is_now(session: SessionSummary, request: Request) -> SessionSumm
     state = request.app.state
     newest = await state.db.get_session(session.id) or session
     shown = state.work.with_work(state.agent.with_status(newest))
-    return state.races.attach_work(shown) if hasattr(state, "races") else shown
+    if hasattr(state, "races"):
+        shown = state.races.attach_work(shown)
+    return state.groups.attach_work(shown) if hasattr(state, "groups") else shown
 
 
 def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
@@ -212,6 +225,21 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
             yield state
 
     app.router.lifespan_context = _review_lifespan
+    if not getattr(app.state, "_groups_lifespan_wrapped", False):
+        original_lifespan = app.router.lifespan_context
+
+        @asynccontextmanager
+        async def _with_groups(target_app: FastAPI) -> AsyncIterator[Any]:
+            async with original_lifespan(target_app) as state:
+                groups = _ensure_groups(target_app)
+                await groups.start()
+                try:
+                    yield state
+                finally:
+                    await groups.close()
+
+        app.router.lifespan_context = _with_groups
+        app.state._groups_lifespan_wrapped = True
 
     look_guards = [Depends(require_auth), allow("look")]
     answer_guards = [Depends(require_auth), allow("answer")]
@@ -457,6 +485,14 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
 
     @app.post("/api/sessions/{session_id}/clean-up", dependencies=all_guards, response_model=Work)
     async def clean_up(session: Session, request: Request) -> Any:
+        groups = await _groups_of(request)
+        if groups.blocks_session(session.id):
+            work = (await as_it_is_now(session, request)).work
+            assert work is not None
+            return JSONResponse(
+                status_code=409,
+                content={"detail": words.GROUP_PART_STILL_IN_GROUP, "work": work.model_dump()},
+            )
         return await do_step(session, StepRequest(do="clean_up"), request)
 
     async def tried[T](answer: Coroutine[Any, Any, T]) -> T:
@@ -558,6 +594,113 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except RaceConflict as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/api/groups/propose", dependencies=all_guards, response_model=GroupSummary)
+    async def propose_group(body: ProposeGroupRequest, request: Request) -> GroupSummary:
+        source_session: SessionSummary | None = None
+        if body.session_id is not None:
+            source_session = await request.app.state.db.get_session(body.session_id)
+            if source_session is None:
+                raise HTTPException(status_code=404, detail="Session not found")
+        raw_project = body.project or (
+            request.app.state.work.project_of(source_session) if source_session is not None else None
+        )
+        if not raw_project:
+            raise HTTPException(status_code=409, detail=words.GROUP_NEED_SOURCE)
+        project = await _checked_project(raw_project, request)
+        groups = await _groups_of(request)
+        try:
+            return await groups.propose(body, project=project, source_session=source_session)
+        except GroupConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/api/groups", dependencies=all_guards, response_model=GroupSummary)
+    async def create_group(body: CreateGroupRequest, request: Request) -> GroupSummary:
+        project = await _checked_project(body.project, request)
+        groups = await _groups_of(request)
+        try:
+            return await groups.create(body, project=project)
+        except GroupConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.get("/api/groups", dependencies=look_guards)
+    async def list_groups(
+        request: Request,
+        project: Annotated[str | None, Query(max_length=4096)] = None,
+    ) -> dict[str, list[GroupSummary]]:
+        checked = await _checked_project(project, request) if project else None
+        groups = await _groups_of(request)
+        return {"groups": await groups.list(project=checked)}
+
+    @app.get("/api/groups/{group_id}", dependencies=look_guards, response_model=GroupSummary)
+    async def get_group(group_id: GroupId, request: Request) -> GroupSummary:
+        groups = await _groups_of(request)
+        try:
+            return await groups.get(group_id)
+        except GroupNotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.patch("/api/groups/{group_id}", dependencies=all_guards, response_model=GroupSummary)
+    async def update_group(group_id: GroupId, body: UpdateGroupRequest, request: Request) -> GroupSummary:
+        groups = await _groups_of(request)
+        try:
+            return await groups.update(group_id, body)
+        except GroupNotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except GroupConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/api/groups/{group_id}/start", dependencies=all_guards, response_model=GroupSummary)
+    async def start_group(group_id: GroupId, request: Request) -> GroupSummary:
+        groups = await _groups_of(request)
+        try:
+            return await groups.start_group(group_id)
+        except GroupNotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except GroupConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/api/groups/{group_id}/land", dependencies=all_guards, response_model=GroupSummary)
+    async def land_group(group_id: GroupId, request: Request) -> GroupSummary:
+        groups = await _groups_of(request)
+        try:
+            return await groups.land(group_id)
+        except GroupNotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except GroupConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+async def _default_model_of(agent_id: str, app: FastAPI) -> str:
+    if agent_id != LOCAL_AGENT:
+        return "default"
+    return await app.state.lmstudio.default_model(app.state.config.default_model)
+
+
+def _ensure_groups(app: FastAPI) -> Groups:
+    state = app.state
+    groups: Groups | None = getattr(state, "groups", None)
+    if groups is None:
+        events = getattr(state, "events", None)
+        steps = getattr(state, "steps", None)
+        groups = Groups(
+            state.agent,
+            state.work,
+            lambda agent_id: _default_model_of(agent_id, app),
+            worker_settings_of=lambda: state.config.workers,
+            on_event=events.group_updated if events is not None else None,
+            session_lock=steps.lock_for if steps is not None else None,
+        )
+        groups.attach_keeper(state.work)
+        state.groups = groups
+    return groups
+
+
+async def _groups_of(request: Request) -> Groups:
+    groups = _ensure_groups(request.app)
+    if not groups.is_loaded:
+        await groups.start()
+    return groups
 
 
 def _agreed_of(request: Request) -> WorkAgreed:

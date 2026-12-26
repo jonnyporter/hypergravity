@@ -588,6 +588,16 @@ class WorkRepo(BaseModel):
     parent_repo_id: str | None = None
 
 
+class WorkGroup(BaseModel):
+    """Links a session to the split-plan group it belongs to."""
+
+    id: str
+    title: str
+    part: int
+    of: int
+    waits_for: str | None = None
+
+
 class Work(BaseModel):
     """The state of a session's work: one of four, with the reason, one line and the next step."""
 
@@ -610,6 +620,7 @@ class Work(BaseModel):
     handover: WorkHandover | None = None
     landing: WorkLanding | None = None
     race: WorkRace | None = None
+    group: WorkGroup | None = None
     # Files that the person has changed by hand since the last message. The next one takes them along.
     by_hand: list[str] = Field(default_factory=list)
     # External sources read in this session, such as web hosts or MCP servers.

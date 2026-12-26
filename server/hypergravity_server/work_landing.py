@@ -11,20 +11,30 @@ import asyncio
 import logging
 import os
 import sqlite3
+import tempfile
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import git_merge, git_work, words
+import aiosqlite
+
+from . import git_merge, git_run, git_work, words
 from .agents import AGENT_NAMES
 from .db import utc_now
+from .engine import EngineProblem
+from .files.hiding import without_secrets
 from .files.where import bring_keys
 from .git_run import GitProblem
 from .models import SessionSummary, WorkLanding
 from .projects import Projects
-from .work import GOES_TO_ITS_END, Facts, WorkRecord
+from .tests_guard import compare
+from .tools import WorkspaceSecurityError, command_profile
+from .work import GOES_TO_ITS_END, CheckResult, Facts, WorkRecord, said_by
+from .work_checks import _read_tree_blobs
 
 if TYPE_CHECKING:
     from .agent import AgentRunner
+    from .groups import Groups
     from .work_keeper import WorkKeeper
 
 logger = logging.getLogger(__name__)
@@ -51,6 +61,8 @@ class WorkLander:
         self._agent = agent
         self._projects = projects
         self._keeper = keeper
+        # Set once Groups is attached so part copies stay protected before target merge.
+        self.groups: Groups | None = None
         # The ones that wait in each project, behind the one whose turn it is.
         self._lines: dict[str, list[_Entry]] = {}
         self._turns: dict[str, asyncio.Lock] = {}
@@ -60,6 +72,8 @@ class WorkLander:
         record = self._keeper.record_of(session.id)
         if record is None or self._entry(session.id) is not None:
             raise GitProblem(words.NOT_OFFERED)
+        if await self._is_blocked_by_group(session.id):
+            raise GitProblem(words.GROUP_PART_LAND_BLOCKED)
         project = self._keeper.project_of(session)
         if self._keeper.checkpoints.is_restoring(project):
             raise GitProblem(words.RESTORE_IN_PROGRESS)
@@ -106,6 +120,177 @@ class WorkLander:
                 entry.task.cancel()
         return entry.task
 
+    def _turn_lock(self, project: str) -> asyncio.Lock:
+        canonical = os.path.realpath(project)
+        for known, lock in self._turns.items():
+            if os.path.realpath(known) == canonical:
+                return lock
+        lock = asyncio.Lock()
+        self._turns[canonical] = lock
+        return lock
+
+    async def _is_blocked_by_group(self, session_id: str) -> bool:
+        if self.groups is not None and self.groups.is_loaded:
+            return self.groups.blocks_session(session_id)
+        try:
+            async with self._agent.db._connect() as conn:
+                async with conn.execute(
+                    """
+                    SELECT g.state FROM plan_parts p
+                    JOIN plan_groups g ON g.id = p.group_id
+                    WHERE p.session_id = ?
+                    LIMIT 1
+                    """,
+                    (session_id,),
+                ) as cur:
+                    row = await cur.fetchone()
+        except sqlite3.OperationalError:
+            return False
+        return row is not None and str(row[0]) != "landed"
+
+    async def _worktree_on(self, project: str, branch: str) -> str | None:
+        listed = await git_run.ask(project, "worktree", "list", "--porcelain", "-z")
+        if not listed:
+            return None
+        for entry in listed.split("\0\0"):
+            lines = entry.strip("\0").split("\0")
+            place = lines[0].removeprefix("worktree ")
+            if Path(place).is_dir() and f"branch refs/heads/{branch}" in lines:
+                return place
+        return None
+
+    async def _run_branch_guard(
+        self, project: str, target_tip: str, source_tip: str, *, task: str = ""
+    ) -> None:
+        try:
+            before, after = await _read_tree_blobs(project, target_tip, source_tip, None)
+        except (OSError, TimeoutError, GitProblem) as exc:
+            logger.warning("tests_guard could not read branch snapshots (%s)", type(exc).__name__)
+            raise GitProblem(words.COULD_NOT_LOOK) from exc
+        if not before and not after:
+            return
+        report = await asyncio.to_thread(compare, before, after, task)
+        blocked = [finding for finding in report.findings if finding.clear]
+        if blocked:
+            paths = list(dict.fromkeys(without_secrets(finding.path) for finding in blocked))
+            raise GitProblem(without_secrets(words.tests_bent(len(blocked), paths)))
+
+    async def _run_branch_checks(
+        self, source_tip: str, project: str, sandbox_policy: str
+    ) -> None:
+        chosen = self._projects.of(project).checks
+        if not chosen:
+            return
+        if not self._keeper._engine.is_there:
+            raise GitProblem(words.COULD_NOT_LOOK)
+        # Keep the detached check tree under copies_folder() so bring_keys() accepts it.
+        copies_dir = git_work.copies_folder().resolve()
+        await asyncio.to_thread(copies_dir.mkdir, mode=0o700, parents=True, exist_ok=True)
+        check_temp = tempfile.TemporaryDirectory(prefix="hg-check-", dir=copies_dir)
+        check_path = os.path.join(check_temp.name, "tree")
+        try:
+            await git_run.do(
+                project, "worktree", "add", "--quiet", "--detach", check_path, source_tip, limit=300
+            )
+            await bring_keys(project, check_path)
+            for check in chosen:
+                try:
+                    answer = await self._keeper._engine.ask(
+                        "run_check",
+                        limit=None,
+                        path=check_path,
+                        check=check.id,
+                        name=check.name,
+                        command=check.command,
+                        folder=check.folder,
+                        sandbox=command_profile(sandbox_policy),
+                    )
+                except (EngineProblem, WorkspaceSecurityError) as exc:
+                    raise GitProblem(without_secrets(words.check_did_not_start(check.name))) from exc
+                result = CheckResult(**answer)
+                if result.state != "passed":
+                    raise GitProblem(without_secrets(said_by(check, result)))
+        finally:
+            await _cleanup_temp_worktree(project, check_temp)
+
+    async def land_branch(
+        self,
+        project: str,
+        branch: str,
+        target: str,
+        *,
+        work_dir: str | None = None,
+        sandbox_policy: str = "workspace",
+        task: str = "",
+    ) -> str:
+        """Merges `branch` (such as `hyg/group-<short>`) into `target` as one verified merge."""
+        canonical = os.path.realpath(project)
+        if not branch or branch.startswith("-") or not target or target.startswith("-"):
+            raise GitProblem(words.COULD_NOT_LOOK)
+        if branch == target:
+            raise GitProblem(words.NOT_OFFERED)
+        if self._keeper.checkpoints.is_restoring(canonical):
+            raise GitProblem(words.RESTORE_IN_PROGRESS)
+        async with self._turn_lock(canonical):
+            if self._keeper.checkpoints.is_restoring(canonical):
+                raise GitProblem(words.RESTORE_IN_PROGRESS)
+            if await git_work.tip_of(canonical, f"refs/heads/{branch}") is None:
+                raise GitProblem(words.COULD_NOT_LOOK)
+            if await git_work.tip_of(canonical, f"refs/heads/{target}") is None:
+                raise GitProblem(words.GROUP_BAD_TARGET)
+
+            temp_dir: tempfile.TemporaryDirectory[str] | None = None
+            merge_root: str | None = None
+            if work_dir and Path(work_dir).is_dir() and await git_work.current_branch(work_dir) == branch:
+                merge_root = work_dir
+            else:
+                merge_root = await self._worktree_on(canonical, branch)
+            try:
+                if merge_root is None:
+                    temp_dir = tempfile.TemporaryDirectory(prefix="hg-land-")
+                    temp_path = os.path.join(temp_dir.name, "tree")
+                    await git_run.do(canonical, "worktree", "add", "--quiet", temp_path, branch, limit=300)
+                    merge_root = temp_path
+
+                for _ in range(_TRIES):
+                    if await git_run.ask(merge_root, "status", "--porcelain") != "":
+                        raise GitProblem(words.IN_THE_MIDDLE)
+                    source_tip = await git_work.tip_of(merge_root, f"refs/heads/{branch}")
+                    target_tip = await git_work.tip_of(merge_root, f"refs/heads/{target}")
+                    if not source_tip or not target_tip:
+                        raise GitProblem(words.COULD_NOT_LOOK)
+                    already_code, _, _ = await git_run.run(
+                        ["git", "merge-base", "--is-ancestor", source_tip, target_tip],
+                        merge_root,
+                    )
+                    if already_code == 0:
+                        return target_tip
+                    contains_code, _, _ = await git_run.run(
+                        ["git", "merge-base", "--is-ancestor", target_tip, source_tip],
+                        merge_root,
+                    )
+                    if contains_code != 0:
+                        try:
+                            await git_merge.take_in(merge_root, target)
+                        except git_merge.Moved:
+                            continue
+                        source_tip = await git_work.tip_of(merge_root, f"refs/heads/{branch}")
+                        if not source_tip:
+                            raise GitProblem(words.COULD_NOT_LOOK)
+                    await git_work.refuse_keys_in(merge_root, target_tip, source_tip)
+                    await self._run_branch_guard(canonical, target_tip, source_tip, task=task)
+                    await self._run_branch_checks(source_tip, canonical, sandbox_policy)
+                    if await git_work.tip_of(merge_root, f"refs/heads/{branch}") != source_tip:
+                        continue
+                    try:
+                        return await git_merge.put_into(merge_root, target, target_tip, source_tip)
+                    except git_merge.Moved:
+                        continue
+                raise GitProblem(words.kept_moving(target))
+            finally:
+                if temp_dir is not None:
+                    await _cleanup_temp_worktree(canonical, temp_dir)
+
     # Its own copy, before and after
 
     async def clean_up(self, session: SessionSummary) -> None:
@@ -113,6 +298,8 @@ class WorkLander:
         record = self._keeper.record_of(session.id)
         if record is None or session.copy_of is None or not record.is_copy:
             raise GitProblem(words.NOT_OFFERED)
+        if await self._is_blocked_by_group(session.id):
+            raise GitProblem(words.GROUP_PART_STILL_IN_GROUP)
         facts = await self._keeper.look(session.id)
         if facts is None or not facts.is_in_main:
             raise GitProblem(words.NOT_OFFERED)
@@ -188,7 +375,7 @@ class WorkLander:
         try:
             if entry.stopped:
                 return
-            async with self._turns.setdefault(project, asyncio.Lock()):
+            async with self._turn_lock(project):
                 if self._keeper.checkpoints.is_restoring(project):
                     raise _NotLanded(words.RESTORE_IN_PROGRESS)
                 await self._land(entry, record, message)
@@ -314,6 +501,31 @@ class WorkLander:
                 self._keeper.is_news(entry.session_id)
                 return None
         return facts
+
+
+async def _cleanup_temp_worktree(
+    canonical: str, temp_dir: tempfile.TemporaryDirectory[str]
+) -> None:
+    """Force-removes a call-owned temporary worktree, shielding cleanup from cancellation."""
+    temp_path = os.path.join(temp_dir.name, "tree")
+
+    async def _clean() -> None:
+        removed = await git_run.ask(canonical, "worktree", "remove", "--force", temp_path)
+        temp_dir.cleanup()
+        if removed is None:
+            await git_run.ask(canonical, "worktree", "prune")
+
+    task = asyncio.create_task(_clean())
+    cancelled = False
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            cancelled = True
+            if task.done():
+                break
+    if cancelled:
+        raise asyncio.CancelledError
 
 
 def _reason(problem: Exception) -> str:
