@@ -222,18 +222,18 @@ struct ModelSettingsTests {
         #expect(missingEmptyRow.countText == nil)
         #expect(missingEmptyRow.problemLine == Copy.Models.driveMissing)
 
-        // Blocked folder offers "Open the setting" and shows the helper's line.
+        // Blocked folder offers "Open Settings" and shows the helper's line.
         let blocked = ModelPlace(
             path: "/Users/sam/Documents/Models",
             name: "Models",
             kind: .added,
             state: .noAccess,
-            line: "macOS doesn’t allow access to this folder",
+            line: "macOS doesn’t allow access to this folder.",
             models: 0
         )
         let blockedRow = ModelSettingsModel.placeRow(for: blocked)
         #expect(blockedRow.countText == nil)
-        #expect(blockedRow.problemLine == "macOS doesn’t allow access to this folder")
+        #expect(blockedRow.problemLine == "macOS doesn’t allow access to this folder.")
         #expect(blockedRow.offersOpenSetting)
         #expect(blockedRow.canForget)
 

@@ -524,7 +524,7 @@ struct ProjectCheckpointsWordsTests {
     }
 
     @Test func labelsAndNewDraftCopyStayPlain() {
-        #expect(ProjectCheckpointsWords.changeLabel(.changed) == "Changed")
+        #expect(ProjectCheckpointsWords.changeLabel(.changed) == "Restores saved version")
         #expect(ProjectCheckpointsWords.changeLabel(.created) == "Restores deleted file")
         #expect(ProjectCheckpointsWords.changeLabel(.removed) == "Moves new file aside")
         #expect(ProjectCheckpointsWords.kindLabel(.byHand) == "Saved by you")

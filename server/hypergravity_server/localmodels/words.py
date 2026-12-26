@@ -81,7 +81,7 @@ def from_app(name: str) -> str:
 
 # --- A folder where models are looked for, 45 characters ---------------------------------------
 
-PLACE_NO_ACCESS = "macOS doesn’t allow access to this folder"
+PLACE_NO_ACCESS = "macOS doesn’t allow access to this folder."
 # A path was given that is no folder on this Mac, or on a drive that is not connected.
 PLACE_NOT_A_FOLDER = "Folder not found."
 # The folder to forget was never added, or it belongs to another app.

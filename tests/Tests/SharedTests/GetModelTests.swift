@@ -282,7 +282,7 @@ struct GetModelTests {
             return
         }
         #expect(!secondRow.isFilled)
-        #expect(secondRow.action?.title == "Get")
+        #expect(secondRow.action?.title == "Download")
         #expect(secondRow.subtitle == "Fast replies and solid for coding.")
 
         // Search results never use a filled button and name tight fit in words.
@@ -388,7 +388,7 @@ struct GetModelTests {
             "licence": "apache-2.0",
             "licence_line": "Model license, apache-2.0",
             "helper_bytes": Int64(1_181_116_006),
-            "helper_line": "Includes a 1.1 GB helper model for faster replies",
+            "helper_line": "Includes a helper model (1.1 GB) for faster replies",
             "page": "https://huggingface.co/lmstudio-community/Qwen3.8-27B-GGUF",
             "note": "Strongest for coding, though slower to reply.",
             "variants": [
@@ -410,7 +410,7 @@ struct GetModelTests {
         #expect(details.facts[3].value == "128K")
         #expect(details.facts[3].isMono)
         #expect(details.licenceLine == "Model license, apache-2.0")
-        #expect(details.helperLine == "Includes a 1.1 GB helper model for faster replies")
+        #expect(details.helperLine == "Includes a helper model (1.1 GB) for faster replies")
         #expect(details.pageURL == URL(string: "https://huggingface.co/lmstudio-community/Qwen3.8-27B-GGUF"))
         #expect(details.variants.count == 3)
         #expect(details.variants[0].title == "Q4_K_M" && details.variants[0].isSelected && details.variants[0].note == nil)
@@ -462,7 +462,7 @@ struct GetModelTests {
         #expect(mlx4.details.pageURL == URL(string: "https://huggingface.co/mlx-community/Qwen3-30B-4bit"))
         // Licence and helper fallbacks work when *_line is absent.
         #expect(mlx4.details.licenceLine == "Model license, mit")
-        #expect(mlx4.details.helperLine == "Includes a 1.1 GB helper model for faster replies")
+        #expect(mlx4.details.helperLine == "Includes a helper model (1.1 GB) for faster replies")
 
         let mlx8ID = mlx.variants[1].id
         guard case let .offer(mlx8) = GetModelRow.make(offer: mlx, selectedVariantID: mlx8ID) else {
@@ -483,7 +483,7 @@ struct GetModelTests {
             "quant_format": "Q4_K_M",
             "size_bytes": Int64(18 * 1_073_741_824),
             "helper_bytes": Int64(1_181_116_006),
-            "helper_line": "Includes a 1.1 GB helper model for faster replies",
+            "helper_line": "Includes a helper model (1.1 GB) for faster replies",
             "variants": [
                 ["repo": "org/qwen-gguf", "variant": "Qwen-Q4_K_M", "quant_format": "Q4_K_M", "size_bytes": Int64(18 * 1_073_741_824), "fit": "yes"],
                 ["repo": "org/qwen-gguf", "variant": "Qwen-Q8_0", "quant_format": "Q8_0", "size_bytes": Int64(30 * 1_073_741_824), "fit": "yes"],
@@ -592,7 +592,7 @@ struct GetModelTests {
             return
         }
         #expect(startingRow.isDisabled)
-        #expect(startingRow.action?.title == "Get")
+        #expect(startingRow.action?.title == "Download")
 
         // 2. Once download begins, row switches to live ModelPresentation with Pause + Cancel.
         let runningDL = try Made.download("d1", repo: "org/qwen-4bit", name: "Qwen 14B", state: "running", [

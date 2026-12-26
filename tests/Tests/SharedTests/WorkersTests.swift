@@ -268,14 +268,14 @@ struct WorkerPickerModelTests {
         let all = sampleAgents()
         let macPicker = WorkerPickerModel(agents: all, models: localModels, device: .mac)
         #expect(macPicker.groups.map(\.kind) == [.local, .agents, .endpoints])
-        #expect(macPicker.groups.map(\.title) == ["This Mac", "Agents", "Custom endpoints"])
+        #expect(macPicker.groups.map(\.title) == ["Models on this Mac", "Agents", "Custom endpoints"])
         #expect(macPicker.groups[0].entries == [.local(models: localModels)])
         #expect(macPicker.groups[1].entries.map(\.id) == ["claude", "codex", "antigravity", "opencode", "claude:work"])
         #expect(macPicker.groups[2].entries.map(\.id) == ["api:openrouter"])
 
         let phonePicker = WorkerPickerModel(agents: Array(all.prefix(5)), models: localModels, device: .phone)
         #expect(phonePicker.groups.map(\.kind) == [.local, .agents])
-        #expect(phonePicker.groups.map(\.title) == ["Your Mac", "Agents"])
+        #expect(phonePicker.groups.map(\.title) == ["Models on your Mac", "Agents"])
     }
 
     @Test func searchMatchesAgentsAccountsEndpointsHostsProtocolsAndModels() {

@@ -510,7 +510,7 @@ struct WorkerPickerModel: Equatable, Sendable {
 
         func title(on device: AgentInfo.Device = .this) -> String {
             switch self {
-            case .local: return Copy.Agents.pickerLocal(on: device)
+            case .local: return Copy.Places.local(on: device)
             case let .agent(agent, _): return agent.displayName
             }
         }

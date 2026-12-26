@@ -377,7 +377,7 @@ struct MacScreen: View {
     @ViewBuilder
     private func usageRow(_ entry: WorkerEntry, hasRule: Bool) -> some View {
         let costLine = entry.cost?.line(isLocal: entry.isLocal) ?? Copy.Workers.noCostReported
-        let name = entry.isLocal ? Copy.Agents.pickerLocal(on: .phone) : entry.name
+        let name = entry.isLocal ? Copy.Places.local(on: .phone) : entry.name
         let hasHistory = WorkersScreenState.hasRecordedUsage(entry) || (entry.record?.sessions ?? 0) > 0
         if hasHistory {
             Button {

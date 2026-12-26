@@ -245,11 +245,11 @@ enum Copy {
         // words: draft
         /// Where: menu bar tooltip when sessions wait. Longest: 36.
         static func menuBarNeedYou(_ count: Int) -> String {
-            count == 1 ? "Hypergravity, 1 needs you" : "Hypergravity, \(CountWords.number(count)) need you"
+            count == 1 ? "Hypergravity, 1 session needs you" : "Hypergravity, \(CountWords.number(count)) sessions need you"
         }
         // words: draft
         /// Where: error line when undoing fails. Longest: 40.
-        static let couldNotUndo = "Couldn’t undo that change."
+        static let couldNotUndo = "Couldn’t undo that action."
     }
 
     // MARK: - The facts under the title
@@ -730,13 +730,13 @@ enum Copy {
         // words: draft
         static func commentCount(_ count: Int) -> String { CountWords.number(count, "line comment", "line comments") }
         // words: draft
-        static let takeBack = "Take back part"
+        static let takeBack = "Discard section"
         // words: draft
-        static func takeBackAsk(_ file: String) -> String { "Take back this part of \(file)?" }
+        static func takeBackAsk(_ file: String) -> String { "Discard this section of \(file)?" }
         // words: draft
-        static let takeBackNote = "Removes these uncommitted lines. A copy is saved first so you can undo."
+        static let takeBackNote = "Discards these uncommitted changes. A backup is saved first so you can undo."
         // words: draft
-        static let partChanged = "This part changed on disk. Reload changes before taking it back."
+        static let partChanged = "This section changed on disk. Reload changes before discarding it."
         // words: draft
         static let undoPart = "Undo"
         // words: draft
@@ -744,9 +744,12 @@ enum Copy {
         // words: draft
         static let leaveOut = "Leave out"
         // words: draft
-        static let fine = "Fine"
+        static let fine = "Mark reviewed"
         // words: draft
-        static let unmark = "Clear fine"
+        /// Where: a file or section that was marked.
+        static let isFine = "Reviewed"
+        // words: draft
+        static let unmark = "Mark unreviewed"
         // words: draft
         static let leftOutPart = "Left out"
         // words: draft
@@ -766,17 +769,17 @@ enum Copy {
         // words: draft
         static let commentRemoved = "Comment removed"
         // words: draft
-        static let takeBackDone = "Part taken back"
+        static let takeBackDone = "Section discarded"
         // words: draft
-        static let takeBackWorking = "Taking back part"
+        static let takeBackWorking = "Discarding section"
         // words: draft
-        static let takeBackFailed = "Couldn’t take back part"
+        static let takeBackFailed = "Couldn’t discard section."
         // words: draft
-        static let takeBackUndone = "Part restored"
+        static let takeBackUndone = "Section restored"
         // words: draft
         static let undoingPart = "Undoing"
         // words: draft
-        static let notFineChanged = "File changed since it was marked fine."
+        static let notFineChanged = "File changed since it was marked reviewed."
         // words: draft
         static func asOf(_ time: String) -> String { "As of \(time)" }
         // words: draft
@@ -794,23 +797,23 @@ enum Copy {
         // words: draft
         static let dismiss = "Dismiss"
         // words: draft
-        static let takeBackDoneNote = "Those uncommitted lines were removed. You can undo this right afterward."
+        static let takeBackDoneNote = "Those uncommitted changes were discarded. You can still undo this."
         // words: draft
-        static let takeBackDoneNoteNoUndo = "Those uncommitted lines were removed."
+        static let takeBackDoneNoteNoUndo = "Those uncommitted changes were discarded."
         // words: draft
-        static let takeBackUndoneNote = "That part is back as it was."
+        static let takeBackUndoneNote = "That section is back as it was."
         // words: draft
         static let sentCommentReadOnly = "Sent comments can’t be edited or removed."
         // words: draft
         static let findPlaceholder = "Find in changes"
         // words: draft
-        static func partUndone(_ file: String) -> String { "Took back part of \(file)." }
+        static func partUndone(_ file: String) -> String { "Discarded a section of \(file)." }
         // words: draft
         static func guardRemoved(_ count: Int) -> String {
-            count == 1 ? "1 check removed" : "\(CountWords.number(count)) checks changed"
+            count == 1 ? "1 check changed" : "\(CountWords.number(count)) checks changed"
         }
         // words: draft
-        static func fineNote(_ how: String) -> String { "Fine, \(how)" }
+        static func fineNote(_ how: String) -> String { "Reviewed, \(how)" }
         // words: draft
         static let bucketBlocked = "Blocked"
         // words: draft
@@ -818,7 +821,7 @@ enum Copy {
         // words: draft
         static let bucketOther = "Other changes"
         // words: draft
-        static let bucketFine = "Fine"
+        static let bucketFine = "Reviewed"
         // words: draft
         static let bucketFolded = "Folded"
         // words: draft
@@ -826,7 +829,7 @@ enum Copy {
         // words: draft
         static let placesToRead = "Places to read first"
         // words: draft
-        static let guardFindings = "Test guard findings"
+        static let guardFindings = "Test issues"
         // words: draft
         static let onlyWhitespace = "Whitespace changes hidden"
         // words: draft
@@ -1042,7 +1045,7 @@ enum Copy {
         /// Where: section heading and notes for external MCP access in Settings, Agents.
         static let externalAgentsHeading = "External agents"
         // words: draft
-        static let externalAgentsOff = "Let other agents ask Hypergravity about clashes, checks, checkpoints, questions, and merges over MCP."
+        static let externalAgentsOff = "Let other agents ask Hypergravity about clashes, checks, commits, questions, and merges over MCP."
         // words: draft
         static let externalAgentsOn = "Accepting MCP requests on this Mac using a separate access key. Merges always wait for your approval."
         // words: draft
@@ -1069,7 +1072,7 @@ enum Copy {
         static let pickerSearch = "Search agents or models"
         // words: draft
         static func pickerLocal(on device: AgentInfo.Device = .this) -> String {
-            device == .mac ? "This Mac" : "Your Mac"
+            device == .mac ? "Models on this Mac" : "Models on your Mac"
         }
         // words: draft
         static let pickerAgents = "Agents"
@@ -1353,7 +1356,7 @@ enum Copy {
         // words: draft
         static let endpointNamePlaceholder = "OpenRouter"
         // words: draft
-        static let endpointProtocolField = "Format"
+        static let endpointProtocolField = "Protocol"
         // words: draft
         static let endpointURLField = "Address"
         // words: draft
@@ -2074,14 +2077,14 @@ enum Copy {
         // words: draft
         static let resume = "Resume"
         // words: draft
-        static let downloadRest = "Download the rest"
+        static let downloadRest = "Finish download"
         // words: draft
-        static let openSetting = "Open the setting"
+        static let openSetting = "Open Settings"
         // words: draft
         /// Where: quiet word in the helper section when a helper model can be fetched.
         /// `size` is like "1.1 GB", or nil if unknown. Longest: 18.
         static func getHelper(_ size: String?) -> String {
-            size.map { "Get it, \($0)" } ?? "Get it"
+            size.map { "Download, \($0)" } ?? "Download"
         }
 
         // MARK: Now line
@@ -2107,10 +2110,10 @@ enum Copy {
         static let preparing = "Preparing"
         // words: draft
         static func unloadsIn(minutes: Int) -> String {
-            minutes == 1 ? "Unloads in 1 minute without use" : "Unloads in \(CountWords.number(minutes)) minutes without use"
+            minutes == 1 ? "Unloads in 1 minute if unused" : "Unloads in \(CountWords.number(minutes)) minutes if unused"
         }
         // words: draft
-        static let unloadsSoon = "Unloads in less than a minute without use"
+        static let unloadsSoon = "Unloads in under a minute if unused"
 
         // MARK: Fallback state lines (when a helper sends no `line`)
 
@@ -2144,7 +2147,7 @@ enum Copy {
         // words: draft
         static let canReadImages = "Can read images"
         // words: draft
-        static let location = "Where it is"
+        static let location = "Location"
         // words: draft
         static let sharedWith = "Also used by"
         // words: draft
@@ -2187,8 +2190,8 @@ enum Copy {
         /// Where: second sentence of that quiet line when non-chat files were skipped.
         static func leftOut(_ count: Int) -> String {
             count == 1
-                ? "1 file left out because it isn’t a chat model."
-                : "\(CountWords.files(count)) left out because they aren’t chat models."
+                ? "Skipped 1 file that isn’t a conversation model."
+                : "Skipped \(CountWords.files(count)) that aren’t conversation models."
         }
 
         // MARK: Get a model
@@ -2204,7 +2207,7 @@ enum Copy {
         static let clear = "Clear"
         // words: draft
         /// Where: error when an action is requested while another one is running on that model.
-        static let busy = "Another action is already running for this model."
+        static let busy = "Another action is running on this model. Try again when it finishes."
         // words: draft
         /// Where: quiet note on a model's page on the iPhone when macOS blocks access to its folder.
         static let noAccessOnMac = "Allow Hypergravity to read this folder in Privacy & Security, Files & Folders on your Mac."
@@ -2224,7 +2227,7 @@ enum Copy {
         static let searching = "Searching"
         // words: draft
         /// Where: button at the right of an offer row to download the model. Longest: 8.
-        static let get = "Get"
+        static let get = "Download"
         // words: draft
         /// Where: button in place of Get when a model requires an account on huggingface.co. Longest: 14.
         static let openPage = "Open page"
@@ -2266,7 +2269,7 @@ enum Copy {
         static func license(_ name: String) -> String { "Model license, \(name)" }
         // words: draft
         /// Where: fallback helper line if the helper sent `helper_bytes` without `helper_line`.
-        static func helperAlong(_ size: String) -> String { "Includes a \(size) helper model for faster replies" }
+        static func helperAlong(_ size: String) -> String { "Includes a helper model (\(size)) for faster replies" }
         // words: draft
         /// Where: VoiceOver hints on an offer row that expands and collapses details in place. Longest each: 30.
         static let showsDetails = "Shows model details"
@@ -2293,13 +2296,13 @@ enum Copy {
         // words: draft
         /// Where: fallback line on a folder row when macOS blocks access and the helper sent no line.
         /// Longest: 50.
-        static let placeNoAccess = "macOS doesn’t allow access to this folder"
+        static let placeNoAccess = "macOS doesn’t allow access to this folder."
         // words: draft
         /// Where: in place of the folder list when no model folders exist yet. Longest: 44.
         static let noFolders = "No model folders found yet."
         // words: draft
         /// Where: button under the list of folders in model settings. Longest: 18.
-        static let addFolder = "Add a folder"
+        static let addFolder = "Add folder"
         // words: draft
         /// Where: confirm button and message of the folder panel for adding a model folder.
         static let addFolderPrompt = "Add"
@@ -2315,7 +2318,7 @@ enum Copy {
 
         // words: draft
         /// Where: heading above the download destination folder in model settings. Longest: 24.
-        static let newModelsGoTo = "New models go to"
+        static let newModelsGoTo = "Download folder"
         // words: draft
         /// Where: button beside the download destination folder in model settings. Longest: 12.
         static let changeFolder = "Change"
@@ -2330,7 +2333,7 @@ enum Copy {
 
         // words: draft
         /// Where: heading above the idle unload picker in model settings. Longest: 28.
-        static let unloadAfter = "Unload a model after"
+        static let unloadAfter = "Unload unused models after"
         // words: draft
         /// Where: one sentence below the idle unload heading in model settings. Longest: 90.
         static let unloadAfterNote = "Frees memory for other apps when no session is using the model."
@@ -2429,14 +2432,14 @@ enum Copy {
         // words: draft
         static let checkpoints = "Checkpoints"
         // words: draft
-        static let preferences = "Preferences"
+        static let preferences = "Settings"
 
         // words: draft
         /// Where: placeholder in the filter field when a project has many graph items. Longest: 40.
         static let filterPlaceholder = "Filter items"
         // words: draft
         /// Where: footer below landed items when older merges were capped. Longest: 40.
-        static func moreInMain(_ count: Int, _ branch: String) -> String { "and \(CountWords.number(count)) older in \(branch)" }
+        static func moreInMain(_ count: Int, _ branch: String) -> String { "\(CountWords.number(count)) older in \(branch)" }
         // words: draft
         /// Where: clash note below a piece row in the project picture. Longest: 80.
         static func clashesWith(_ title: String, _ files: String) -> String { "Clashes with \(title): \(files)" }
@@ -2544,7 +2547,7 @@ enum Copy {
         static func pid(_ pid: Int) -> String { "PID \(pid)" }
         // words: draft
         /// Where: quiet notice above a cached project when the Mac cannot be reached. Longest: 70.
-        static let offlineNote = "Mac isn’t reachable. Showing last known state."
+        static let offlineNote = "Can’t reach your Mac. Showing last known state."
         // words: draft
         /// Where: timestamp below the offline notice. Longest: 40.
         static func lastUpdated(_ time: String) -> String { "Last updated \(time)" }
@@ -2560,7 +2563,7 @@ enum Copy {
         // words: draft
         static let stageCommitted = "committed"
         // words: draft
-        static let stageWorking = "in progress"
+        static let stageWorking = "working"
         // words: draft
         static func stageUnclear(_ target: String) -> String { "unclear in \(target)" }
         // words: draft
@@ -2592,7 +2595,7 @@ enum Copy {
         static let noCommitsYet = "No commits yet."
         // words: draft
         /// Where: stage labels in piece detail. Longest each: 20.
-        static let pieceStageLost = "Lines missing"
+        static let pieceStageLost = "Missing lines"
         // words: draft
         static let pieceStageCommitted = "Committed"
         // words: draft
@@ -2607,13 +2610,13 @@ enum Copy {
         static let checkingFiles = "Checking files"
         // words: draft
         /// Where: note when restoring a checkpoint would change no files. Longest: 60.
-        static let checkpointNoChanges = "Nothing differs from this checkpoint."
+        static let checkpointNoChanges = "Files already match this checkpoint."
         // words: draft
         /// Where: quiet button to untick all files in checkpoint restore. Longest: 18.
         static let selectNone = "Select none"
         // words: draft
         /// Where: file change descriptions in checkpoint preview. Longest each: 28.
-        static let changeModified = "Changed"
+        static let changeModified = "Restores saved version"
         // words: draft
         static let changeCreated = "Restores deleted file"
         // words: draft
@@ -2634,7 +2637,7 @@ enum Copy {
         /// Where: fallback shown when checkpoints route returns 404 on an older helper. Longest: 80.
         static let checkpointsUnavailableTitle = "Checkpoints unavailable"
         // words: draft
-        static let checkpointsUnavailable = "Checkpoints aren’t available with this helper version."
+        static let checkpointsUnavailable = "Update Hypergravity on your Mac to use checkpoints."
         // words: draft
         /// Where: notice when opening another checkpoint while a restore is running. Longest: 90.
         static let restoreBusyTitle = "Restore in progress"
@@ -2654,19 +2657,19 @@ enum Copy {
     enum FirstStart {
         // words: draft
         /// Where: StartView and HomeScreen section 1 heading. Longest: 30.
-        static let whoHeading = "Who should work for you?"
+        static let whoHeading = "Agent"
         // words: draft
         /// Where: StartView and HomeScreen section 2 heading. Longest: 12.
-        static let whereHeading = "Where?"
+        static let whereHeading = "Folder"
         // words: draft
         /// Where: StartView and HomeScreen starters heading. Longest: 24.
         static let startersHeading = "Try starting with"
         // words: draft
         /// Where: StartView and HomeScreen empty message box prompt. Longest: 28.
-        static let prompt = "What should be done?"
+        static let prompt = "What should the agent do?"
         // words: draft
         /// Where: StartView and HomeScreen folder picker row when choosing manually. Longest: 20.
-        static let chooseFolder = "Choose a folder"
+        static let chooseFolder = "Choose folder"
         // words: draft
         /// Where: StartView and HomeScreen worker picker when no worker is ready. Longest: 12.
         static let noAgent = "No agent"
@@ -2709,7 +2712,7 @@ enum Copy {
         // words: draft
         /// Where: queued start status line above the box while download runs. Longest: 56.
         static func startsWhenReady(_ model: String) -> String {
-            "Starts once \(model) finishes downloading"
+            "Starting when \(model) is ready"
         }
         // words: draft
         /// Where: queued start status line above the box while download is paused or offline. Longest: 56.
@@ -2844,7 +2847,7 @@ enum Copy {
         static let pairNotReadyTitle = "No agent or model ready"
         // words: draft
         /// Where: PairView ready-to-work row note when nothing is ready. Longest: 60.
-        static let pairNotReadyNote = "Sign in or get a model on your Mac."
+        static let pairNotReadyNote = "Sign in to an agent or download a model on your Mac."
         // words: draft
         /// Where: StartView error line when Start is triggered with no ready agent or model. Longest: 60.
         static let noWorkerToStart = "Sign in to an agent or download a model first."
@@ -2915,11 +2918,11 @@ enum Copy {
         // words: draft
         static let auth = "Sign-in change"
         // words: draft
-        static let money = "Money change"
+        static let money = "Payment or billing"
         // words: draft
         static let key = "Key or secret change"
         // words: draft
-        static let command = "Command run"
+        static let command = "Runs a command"
         // words: draft
         static let network = "New network address"
         // words: draft
@@ -2939,7 +2942,7 @@ enum Copy {
         // words: draft
         static let reviewLocal = "Review locally"
         // words: draft
-        static let reviewing = "Reviewing changes against goal"
+        static let reviewing = "Reviewing changes against the goal"
         // words: draft
         static let stale = "Out of date after edits"
         // words: draft
@@ -2947,7 +2950,7 @@ enum Copy {
         // words: draft
         static let stop = "Stop"
         // words: draft
-        static let noAgent = "No ready agent on this Mac to review these changes."
+        static let noAgent = "No agent ready on this Mac to review these changes."
         // words: draft
         static let rounds = "Automatic fix rounds"
         // words: draft
@@ -2975,7 +2978,7 @@ enum Copy {
             "Sends these changes to \(agent) in read-only mode to compare against the agreed goal."
         }
         // words: draft
-        static let reviewSheetLocalNote = "Uses the local model on your Mac in read-only mode. Nothing leaves your Mac."
+        static let reviewSheetLocalNote = "Uses the model on your Mac in read-only mode. Nothing leaves your Mac."
         // words: draft
         static let startReview = "Review"
         // words: draft
@@ -2990,15 +2993,15 @@ enum Copy {
             }
         }
         // words: draft
-        static let blockedBucket = "Blocked"
+        static let blockedBucket = "Needs you"
         // words: draft
         static let flaggedBucket = "Read first"
         // words: draft
         static let otherBucket = "Other files"
         // words: draft
-        static let fineBucket = "Fine and folded"
+        static let fineBucket = "Reviewed and folded"
         // words: draft
-        static func fineWithReason(_ reason: String) -> String { "\(Copy.Changes.fine), \(reason)" }
+        static func fineWithReason(_ reason: String) -> String { "\(Copy.Changes.isFine), \(reason)" }
         // words: draft
         static func noteOnLine(_ line: Int) -> String { "Line \(CountWords.number(line))" }
     }
@@ -8069,7 +8072,7 @@ enum HandOverTranscriptLine {
             return Asked(step: Asked.handOver, auto: handover.auto, clean: handover.clean).line
         }
         let targetName = rawTarget == Worker.local
-            ? Copy.Agents.pickerLocal(on: device)
+            ? Copy.Places.local(on: device)
             : AgentInfo.name(of: rawTarget, in: agents)
         if handover.clean {
             return Copy.Asked.handOverClean(to: targetName)
@@ -8176,7 +8179,7 @@ enum RaceViewState {
         device: AgentInfo.Device = .this
     ) -> String {
         if agentID == Worker.local {
-            return Copy.Agents.pickerLocal(on: device)
+            return Copy.Places.local(on: device)
         }
         return AgentInfo.name(of: agentID, in: agents)
     }
@@ -8382,7 +8385,7 @@ enum GroupViewState {
             .filter { $0.state == .ready }
             .map { AgentChoice(id: $0.id, name: $0.displayName) }
         if hasLocalModel {
-            choices.append(AgentChoice(id: Worker.local, name: Copy.Agents.pickerLocal(on: device)))
+            choices.append(AgentChoice(id: Worker.local, name: Copy.Places.local(on: device)))
         }
         return choices
     }

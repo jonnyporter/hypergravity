@@ -321,7 +321,7 @@ struct WorkerPicker: View {
                 options: model.segmentIDs,
                 selection: Binding(get: { place }, set: { shown = $0 })
             ) { id in
-                id == Worker.local ? Copy.Agents.pickerLocal(on: .phone) : AgentInfo.name(of: id, in: appState.agents)
+                id == Worker.local ? Copy.Places.local(on: .phone) : AgentInfo.name(of: id, in: appState.agents)
             }
             .padding(.top, 8)
             .padding(.bottom, 14)

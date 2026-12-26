@@ -127,7 +127,7 @@ private struct WorkerList: View {
                 label: "Agent",
                 options: picker.segmentIDs,
                 selection: Binding(get: { place }, set: { shown = $0 })
-            ) { id in id == Worker.local ? Copy.Agents.pickerLocal(on: .mac) : AgentInfo.name(of: id, in: app.agents) }
+            ) { id in id == Worker.local ? Copy.Places.local(on: .mac) : AgentInfo.name(of: id, in: app.agents) }
         }
         if isWorking, place != worker?.agentID {
             Text("You can switch agents after this work finishes.")

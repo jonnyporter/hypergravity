@@ -596,7 +596,7 @@ struct ChangesScreen: View {
         let foldedWhy = answer.readFirst?.folded.first(where: { $0.path == file.path }).map { Copy.Review.folded($0.why) }
         if file.isFine == true {
             if let foldedWhy { return (Copy.Review.fineWithReason(foldedWhy), false) }
-            return (Copy.Changes.fine, false)
+            return (Copy.Changes.isFine, false)
         }
         if let readFirst = answer.readFirst {
             let touchLabels = readFirst.touches.filter { $0.path == file.path }.map(\.label)

@@ -108,7 +108,7 @@ struct LevelTests {
             {"path": "/Users/sam/Models", "name": "Hypergravity", "kind": "own", "state": "there", "models": 2},
             {"path": "/Volumes/Media/Models", "name": "Media", "kind": "added", "state": "drive_silent", "line": "Drive not responding, Media"},
             {"path": "/Volumes/Archive/Models", "name": "Archive", "kind": "added", "state": "drive_missing", "line": "Drive disconnected, Archive"},
-            {"path": "/Users/sam/Desktop/Models", "name": "Desktop", "kind": "added", "state": "no_access", "line": "macOS doesn’t allow access to this folder"},
+            {"path": "/Users/sam/Desktop/Models", "name": "Desktop", "kind": "added", "state": "no_access", "line": "macOS doesn’t allow access to this folder."},
             {"path": "/Volumes/Vault/Models", "name": "Vault", "kind": "added", "state": "locked", "line": "Drive locked, Vault"}
           ],
           "engines": {"llama": {"there": true}, "mlx": {"there": true}},
@@ -477,7 +477,7 @@ struct LevelTests {
             state: .driveSilent
         )
         let denied = ListedPlace(
-            place: ModelPlace(path: "/Users/sam/Desktop/Models", name: "Desktop", kind: .added, state: .noAccess, line: "macOS doesn’t allow access to this folder"),
+            place: ModelPlace(path: "/Users/sam/Desktop/Models", name: "Desktop", kind: .added, state: .noAccess, line: "macOS doesn’t allow access to this folder."),
             state: .noAccess
         )
         let future = ListedPlace(
@@ -539,13 +539,13 @@ struct LevelTests {
 
         // `no_access`: shows line + permission help on both apps, setting button on Mac only.
         let deniedPhone = ModelListNotice.make(modelsCount: 0, places: [denied], usesLMStudio: false, lmStudioOnline: false, device: .phone)
-        #expect(deniedPhone.placeLines == ["macOS doesn’t allow access to this folder"])
+        #expect(deniedPhone.placeLines == ["macOS doesn’t allow access to this folder."])
         #expect(deniedPhone.accessHelp != nil)
         #expect(!deniedPhone.showsOpenSetting)
         #expect(deniedPhone.emptyLine == nil)
 
         let deniedMac = ModelListNotice.make(modelsCount: 0, places: [denied], usesLMStudio: false, lmStudioOnline: false, device: .mac)
-        #expect(deniedMac.placeLines == ["macOS doesn’t allow access to this folder"])
+        #expect(deniedMac.placeLines == ["macOS doesn’t allow access to this folder."])
         #expect(deniedMac.accessHelp != nil)
         #expect(deniedMac.showsOpenSetting)
         #expect(deniedMac.emptyLine == nil)

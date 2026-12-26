@@ -704,7 +704,7 @@ def project_checkpoint_saved(title: str) -> str:
 
 # Shown by `hyg project restore` when restoring changes nothing.
 # words: draft
-PROJECT_CHECKPOINT_NO_CHANGES = "Nothing differs from this checkpoint."
+PROJECT_CHECKPOINT_NO_CHANGES = "Files already match this checkpoint."
 
 # Shown in `hyg project restore` preview when commits moved since the checkpoint.
 # words: draft
@@ -920,7 +920,7 @@ REVIEW_WARNING = "warning"  # words: draft
 REVIEW_READ_FIRST = "Read first"  # words: draft
 REVIEW_NOTES = "Review"  # words: draft
 REVIEW_STALE = "out of date after edits"  # words: draft
-REVIEW_RUNNING = "Reviewing changes against goal"  # words: draft
+REVIEW_RUNNING = "Reviewing changes against the goal"  # words: draft
 REVIEW_LOST_CONNECTION = "Lost connection to Hypergravity while reviewing."  # words: draft
 REVIEW_TIMED_OUT = "Review timed out before finishing."  # words: draft
 REVIEW_NONE = "No test guard findings, read-first places, or review notes."  # words: draft

@@ -1623,11 +1623,11 @@ def part_excluded(branch: str | None, parts: int, paths: list[str]) -> Line:
 
 # Someone tried to mark a file fine or clear it after its content changed.
 # words: draft
-NOT_FINE_CHANGED: Sentence = "File changed since it was marked fine."
+NOT_FINE_CHANGED: Sentence = "File changed since it was marked reviewed."
 
 # Someone tried to undo a part after the file changed on disk.
 # words: draft
-PART_CHANGED: Sentence = "This part changed on disk. Reload changes before taking it back."
+PART_CHANGED: Sentence = "This section changed on disk. Reload changes before discarding it."
 
 # Taking back a part could not save an undo snapshot first.
 # words: draft
@@ -1662,7 +1662,7 @@ BAD_FILE_PATH: Sentence = "This path isn’t valid in this project."
 
 # No ready agent is available to run a second-agent review.
 # words: draft
-NO_REVIEW_AGENT: Sentence = "No ready agent on this Mac to review these changes."
+NO_REVIEW_AGENT: Sentence = "No agent ready on this Mac to review these changes."
 
 # No local model is available when reviewing locally.
 # words: draft

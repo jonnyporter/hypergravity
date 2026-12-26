@@ -108,7 +108,7 @@ struct ModelPageTests {
             line: "Loaded",
             unloadsAt: "2026-12-25T18:12:00Z"
         )
-        #expect(ModelNowLine.make(now: idleTwelve, lastModel: nil, at: base)?.detail == "Unloads in 12 minutes without use")
+        #expect(ModelNowLine.make(now: idleTwelve, lastModel: nil, at: base)?.detail == "Unloads in 12 minutes if unused")
 
         let idleOne = ModelNow(
             modelID: "qwen",
@@ -116,7 +116,7 @@ struct ModelPageTests {
             state: .loaded,
             unloadsAt: "2026-12-25T18:01:00Z"
         )
-        #expect(ModelNowLine.make(now: idleOne, lastModel: nil, at: base)?.detail == "Unloads in 1 minute without use")
+        #expect(ModelNowLine.make(now: idleOne, lastModel: nil, at: base)?.detail == "Unloads in 1 minute if unused")
 
         let idleSoon = ModelNow(
             modelID: "qwen",
@@ -124,7 +124,7 @@ struct ModelPageTests {
             state: .loaded,
             unloadsAt: "2026-12-25T18:00:25Z"
         )
-        #expect(ModelNowLine.make(now: idleSoon, lastModel: nil, at: base)?.detail == "Unloads in less than a minute without use")
+        #expect(ModelNowLine.make(now: idleSoon, lastModel: nil, at: base)?.detail == "Unloads in under a minute if unused")
 
         let idleNoTimer = ModelNow(
             modelID: "qwen",
@@ -213,10 +213,10 @@ struct ModelPageTests {
         #expect(ModelRowWords.offerTitle(.pauseDownload(id: "d1", rowID: "r1")) == "Pause")
         #expect(ModelRowWords.offerTitle(.resumeDownload(id: "d1", rowID: "r1")) == "Resume")
         #expect(ModelRowWords.offerTitle(.cancelDownload(id: "d1", rowID: "r1")) == "Cancel")
-        #expect(ModelRowWords.offerTitle(.downloadRest(modelID: "m1", repo: "org/m")) == "Download the rest")
-        #expect(ModelRowWords.offerTitle(.openAccessSetting(modelID: "m1")) == "Open the setting")
-        #expect(ModelRowWords.offerTitle(.getHelper(modelID: "m1"), helperBytes: 1_181_116_006) == "Get it, 1.1 GB")
-        #expect(ModelRowWords.offerTitle(.getHelper(modelID: "m1"), helperBytes: 0) == "Get it")
+        #expect(ModelRowWords.offerTitle(.downloadRest(modelID: "m1", repo: "org/m")) == "Finish download")
+        #expect(ModelRowWords.offerTitle(.openAccessSetting(modelID: "m1")) == "Open Settings")
+        #expect(ModelRowWords.offerTitle(.getHelper(modelID: "m1"), helperBytes: 1_181_116_006) == "Download, 1.1 GB")
+        #expect(ModelRowWords.offerTitle(.getHelper(modelID: "m1"), helperBytes: 0) == "Download")
     }
 
     // MARK: - Which facts are shown for which model
@@ -436,7 +436,7 @@ struct ModelPageTests {
             chosenContext: 0,
             loadedContext: nil
         )
-        #expect(incKnownButtons.main == .init(title: "Download the rest", offer: .downloadRest(modelID: "inc-1", repo: "org/m"), isFilled: true))
+        #expect(incKnownButtons.main == .init(title: "Finish download", offer: .downloadRest(modelID: "inc-1", repo: "org/m"), isFilled: true))
         #expect(incKnownButtons.showsTrash)
 
         let incUnknown = try Made.model("inc-2", state: "incomplete")
@@ -452,7 +452,7 @@ struct ModelPageTests {
             chosenContext: 0,
             loadedContext: nil
         )
-        #expect(noAccessButtons.main == .init(title: "Open the setting", offer: .openAccessSetting(modelID: "na-1"), isFilled: true))
+        #expect(noAccessButtons.main == .init(title: "Open Settings", offer: .openAccessSetting(modelID: "na-1"), isFilled: true))
         #expect(noAccessButtons.showsTrash)
 
         // Too large and unsupported: no main button, can Trash. Drive missing: no main, no Trash.
@@ -530,7 +530,7 @@ struct ModelPageTests {
         ]
         #expect(
             ModelPlacesSummary.line(places: duplicated)
-                == "Looked in LM Studio and Hugging Face. 1 file left out because it isn’t a chat model."
+                == "Looked in LM Studio and Hugging Face. Skipped 1 file that isn’t a conversation model."
         )
 
         let three = [
@@ -540,13 +540,13 @@ struct ModelPageTests {
         ]
         #expect(
             ModelPlacesSummary.line(places: three)
-                == "Looked in LM Studio, Hugging Face, and Ollama. 3 files left out because they aren’t chat models."
+                == "Looked in LM Studio, Hugging Face, and Ollama. Skipped 3 files that aren’t conversation models."
         )
 
         let four = three + [ModelPlace(path: "/d", name: "Hypergravity", leftOut: 0)]
         #expect(
             ModelPlacesSummary.line(places: four)
-                == "Looked in LM Studio, Hugging Face, and 2 more. 3 files left out because they aren’t chat models."
+                == "Looked in LM Studio, Hugging Face, and 2 more. Skipped 3 files that aren’t conversation models."
         )
     }
 

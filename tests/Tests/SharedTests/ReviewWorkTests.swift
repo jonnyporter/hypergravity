@@ -922,9 +922,9 @@ struct ReviewWorkTests {
         #expect(Copy.Review.readFirst(first: 40, total: 420) == "40 of 420 lines to read first")
         #expect(Copy.Review.reviewWith("Claude Code") == "Review with Claude Code")
         #expect(Copy.Review.reviewLocal == "Review locally")
-        #expect(Copy.Changes.takeBackAsk("auth.test.ts") == "Take back this part of auth.test.ts?")
+        #expect(Copy.Changes.takeBackAsk("auth.test.ts") == "Discard this section of auth.test.ts?")
         #expect(Copy.Review.folded("moved") == Copy.Review.moved)
-        #expect(Copy.Review.fineWithReason(Copy.Review.moved) == "Fine, Moved code folded")
+        #expect(Copy.Review.fineWithReason(Copy.Review.moved) == "Reviewed, Moved code folded")
     }
 
     @Test func reviewOrderScalesToManyFilesAndKeepsBuckets() {

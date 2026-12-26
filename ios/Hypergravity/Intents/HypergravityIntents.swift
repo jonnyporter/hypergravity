@@ -710,7 +710,7 @@ struct StartSessionIntent: AppIntent {
             resolvedPrompt = existing
         } else {
             resolvedPrompt = try await $prompt.requestValue(
-                IntentDialog(stringLiteral: "What should be done?") // words: draft
+                IntentDialog(stringLiteral: "What should the agent do?") // words: draft
             )
         }
 

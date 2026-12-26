@@ -246,7 +246,7 @@ All new fields decode with `c.kindly(...)` defaults (`nil` or `[]`). When an old
 | `words.py` / `Asked` | `fix_checks_auto` | `Asked agent to fix failed checks, round {r} of {max}` |
 | `words.py` / `Asked` | `fix_checks_message` | Add: `Round {r} of {max}. Keep agreed decisions and do not weaken tests.` |
 | `words.py` / sentence | `NOT_FINE_CHANGED` | `File changed since it was marked fine.` |
-| `words.py` / sentence | `PART_CHANGED` | `This part changed on disk. Reload changes before taking it back.` |
+| `words.py` / sentence | `PART_CHANGED` | `This section changed on disk. Reload changes before discarding it.` |
 | `Copy.Fact` | `guardBlocked` | `{n} blocked` |
 | `Copy.Agreed` | `label` / `empty` / `edit` | `Agreed` / `No agreed goal yet` / `Edit` |
 | `Copy.Agreed` | `goal` / `decisions` / `failed` | `Goal` / `Decisions` / `Tried and failed` |

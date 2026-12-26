@@ -389,7 +389,7 @@ struct FirstStartTests {
         #expect(queued.modelName == "Qwen3.5 9B")
         #expect(queued.draft == secretDraft)
         #expect(queued.isArmed)
-        #expect(queued.statusLine == "Starts once Qwen3.5 9B finishes downloading")
+        #expect(queued.statusLine == "Starting when Qwen3.5 9B is ready")
 
         // Editing any draft field or switching worker disarms while caller keeps edits.
         let dlWorker = Worker(modelID: "download:d1")
@@ -536,7 +536,7 @@ struct FirstStartTests {
         #expect(empty.sidebarSubtitle == "No agent or model")
         #expect(empty.pairRow == .init(
             title: "No agent or model ready",
-            note: "Sign in or get a model on your Mac.",
+            note: "Sign in to an agent or download a model on your Mac.",
             isReady: false
         ))
 

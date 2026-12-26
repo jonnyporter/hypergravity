@@ -952,7 +952,7 @@ struct ModelsWorkTests {
             "gated_line": "You need an account",
             "page": "https://huggingface.co/org/qwen-4bit",
             "helper_bytes": 1_100_000_000,
-            "helper_line": "Includes a 1.1 GB helper model for faster replies",
+            "helper_line": "Includes a helper model (1.1 GB) for faster replies",
         ])
         #expect(offer.variants.count == 2)
         #expect(offer.variants[1].repo == "org/qwen-8bit")

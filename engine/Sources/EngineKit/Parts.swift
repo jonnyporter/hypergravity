@@ -138,7 +138,7 @@ extension Engine {
         }
         let actualHash = try Self.fileContentHash(in: folder.worktree, path: requestedFile)
         guard actualHash == extra.expectedHash else {
-            throw Trouble("This part changed on disk. Reload changes before taking it back.")
+            throw Trouble("This section changed on disk. Reload changes before discarding it.")
         }
         guard group.files.count == 1, actualHash != "dir", actualHash?.hasPrefix("special:") != true else {
             throw Trouble("This file changed type. Restore the file as a whole instead of taking back one part.")
@@ -220,7 +220,7 @@ extension Engine {
         try Task.checkCancellation()
         let currentHash = try fileContentHash(in: worktree, path: requestedFile)
         guard currentHash == expectedHash else {
-            throw Trouble("This part changed on disk. Reload changes before taking it back.")
+            throw Trouble("This section changed on disk. Reload changes before discarding it.")
         }
         let applyRes = try await runner.runGit(
             ["apply", "-R", "--whitespace=nowarn", "-"],
@@ -687,7 +687,7 @@ extension Engine {
         guard fd >= 0 else {
             let err = errno
             if err == ENOENT || err == ENOTDIR { return nil }
-            if err == ELOOP { throw Trouble("This part changed on disk. Reload changes before taking it back.") }
+            if err == ELOOP { throw Trouble("This section changed on disk. Reload changes before discarding it.") }
             throw Trouble("Could not read \(relativePath).")
         }
         var info = stat()
@@ -697,7 +697,7 @@ extension Engine {
         }
         guard (info.st_mode & S_IFMT) == S_IFREG else {
             Darwin.close(fd)
-            throw Trouble("This part changed on disk. Reload changes before taking it back.")
+            throw Trouble("This section changed on disk. Reload changes before discarding it.")
         }
         return (fd, info)
     }

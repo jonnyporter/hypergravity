@@ -1375,7 +1375,7 @@ struct GroupDetailView: View {
     private func partRow(_ part: GroupSummary.Part, in group: GroupSummary, isDraft: Bool, hasRule: Bool) -> some View {
         let deps = GroupViewState.dependencyTitles(for: part, in: group.parts)
         let agentName = part.agentID == Worker.local
-            ? Copy.Agents.pickerLocal(on: .phone)
+            ? Copy.Places.local(on: .phone)
             : AgentInfo.name(of: part.agentID, in: appState.agents)
         let label = HStack(alignment: .firstTextBaseline, spacing: 12) {
             StatusMark(kind: mark(for: part.stage), size: 13)

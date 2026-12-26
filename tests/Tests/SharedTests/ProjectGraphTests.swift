@@ -237,7 +237,7 @@ struct ProjectGraphTests {
         #expect(twoHundred.openRows.count == 10 && twoHundred.openFold?.title == "Show all 20")
         #expect(twoHundred.landedRows.count == 5 && twoHundred.landedFold?.title == "Show all 100")
         #expect(twoHundred.cleanUpPieces.count == 5 && twoHundred.cleanUpFold?.title == "Show all 8")
-        #expect(twoHundred.moreLandedText == "and 55 older in main")
+        #expect(twoHundred.moreLandedText == "55 older in main")
         #expect(twoHundred.landedFold?.spineBelow == .quiet)
 
         var expanded = ProjectGraph.GroupState()
@@ -277,7 +277,7 @@ struct ProjectGraphTests {
         #expect(!inactiveFilter.isFiltering)
         #expect(inactiveFilter.landedRows.count == 5)
         #expect(inactiveFilter.landedFold?.title == "Show all 12")
-        #expect(inactiveFilter.moreLandedText == "and 4 older in main")
+        #expect(inactiveFilter.moreLandedText == "4 older in main")
     }
 
     @Test func detectsFirstScanOnlyBeforeAnyTargetPiecesOrOverflow() {
@@ -343,7 +343,7 @@ struct ProjectGraphTests {
         #expect(graph.allRows[2].accessibilityLabel == "Legacy, unclear in main")
         #expect(graph.allRows[2].accessibilityValue == "")
 
-        #expect(graph.allRows[3].accessibilityLabel == "Cache, in progress")
+        #expect(graph.allRows[3].accessibilityLabel == "Cache, working")
         #expect(graph.allRows[3].accessibilityValue == "Clashes with main: cache.py")
 
         #expect(graph.allRows[4].accessibilityLabel == "Retry backoff, in main")

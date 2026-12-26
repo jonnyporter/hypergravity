@@ -218,7 +218,7 @@ struct PartsTests {
         let winners = replies.filter { $0.error.isNull }
         let losers = replies.filter { !$0.error.isNull }
         #expect(winners.count == 1 && losers.count == 1)
-        #expect(losers[0].error.words == "This part changed on disk. Reload changes before taking it back.")
+        #expect(losers[0].error.words == "This section changed on disk. Reload changes before discarding it.")
 
         let winner = winners[0].ok
         let diskData = try Data(contentsOf: talk.base.appendingPathComponent("repo/notes.txt"))
@@ -508,7 +508,7 @@ struct PartsTests {
             "part_id": fooDeletePart.id.words!,
             "expected_hash": targetRawHash,
         ])
-        #expect(untaggedGuess.error.words == "This part changed on disk. Reload changes before taking it back.")
+        #expect(untaggedGuess.error.words == "This section changed on disk. Reload changes before discarding it.")
         #expect(try talk.run("readlink foo") == "target")
 
         // A modified regular file holding "target" keeps the raw SHA-256 hash.
@@ -535,7 +535,7 @@ struct PartsTests {
             "part_id": partID,
             "expected_hash": NSNull(),
         ])
-        #expect(dirReply.error.words == "This part changed on disk. Reload changes before taking it back.")
+        #expect(dirReply.error.words == "This section changed on disk. Reload changes before discarding it.")
 
         try talk.run("rmdir hello.txt && mkfifo hello.txt")
         let fifoHash = await talk.ask("parts", ["path": talk.path(), "file": "hello.txt"]).ok.files[0].content_hash.words
@@ -546,6 +546,6 @@ struct PartsTests {
             "part_id": partID,
             "expected_hash": NSNull(),
         ])
-        #expect(fifoReply.error.words == "This part changed on disk. Reload changes before taking it back.")
+        #expect(fifoReply.error.words == "This section changed on disk. Reload changes before discarding it.")
     }
 }

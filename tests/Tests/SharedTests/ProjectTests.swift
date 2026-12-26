@@ -258,7 +258,7 @@ struct ProjectModelTests {
         #expect(Copy.Project.movedAside(1, "Quarantine") == "Moved 1 new file to Quarantine.")
         #expect(Copy.Project.movedAside(2, "Quarantine") == "Moved 2 new files to Quarantine.")
         #expect(Copy.Project.startGitTitle("harbor-api") == "Start Git in harbor-api?")
-        #expect(Copy.Project.moreInMain(12, "main") == "and 12 older in main")
+        #expect(Copy.Project.moreInMain(12, "main") == "12 older in main")
         #expect(Copy.Project.clashesWith("Router cleanup", "router.py") == "Clashes with Router cleanup: router.py")
         #expect(Copy.Project.landsByMerge("main") == "Merge into main")
 
