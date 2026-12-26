@@ -151,8 +151,8 @@ struct ChangesScreen: View {
         }
         .onChange(of: chat.work?.changes) { _, _ in Task { await load() } }
         .sheet(item: $whyTarget) { target in
-            WhyLineSheet(target: target, client: chat.client) { id, _ in
-                navigator.openSession(id: id, in: appState, tipJar: tipJar)
+            WhyLineSheet(target: target, client: chat.client) { id, messageID in
+                navigator.openSession(id: id, messageID: messageID, in: appState, tipJar: tipJar)
             }
         }
         .sheet(item: $takingBack) { item in

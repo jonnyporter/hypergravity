@@ -100,8 +100,8 @@ private struct FileContent: View {
                     )
                 }
                 .sheet(item: $history) { target in
-                    WhyLineSheet(target: target, client: chat.client) { id, _ in
-                        navigator.openSession(id: id, in: appState, tipJar: tipJar)
+                    WhyLineSheet(target: target, client: chat.client) { id, messageID in
+                        navigator.openSession(id: id, messageID: messageID, in: appState, tipJar: tipJar)
                     }
                 }
             } else if work.file?.kind == .env {

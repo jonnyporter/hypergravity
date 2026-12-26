@@ -18,7 +18,7 @@ struct RequestScreen: View {
                 fallbackRequest: chat.work?.request,
                 projectPath: ProjectWork.projectPath(of: chat.session),
                 onOpenFile: { path, line in navigator.open(.chatFile(chat, path: path, line: line)) },
-                onOpenMessage: { sessionID, _ in navigator.openSession(id: sessionID, in: appState, tipJar: tipJar) },
+                onOpenMessage: { sessionID, messageID in navigator.openSession(id: sessionID, messageID: messageID, in: appState, tipJar: tipJar) },
                 onOpenCommit: onOpenCommit
             )
         }

@@ -1186,6 +1186,7 @@ private struct Conversation: View {
 
     @State private var end = PageEnd()
     @State private var window = TranscriptWindow()
+    @State private var expandedActivityIDs: Set<String> = []
     @State private var restoring: ChatMessage?
 
     private struct JumpKey: Equatable {
@@ -1305,7 +1306,13 @@ private struct Conversation: View {
         in items: [TranscriptItem],
         proxy: ScrollViewProxy
     ) async {
-        let targetItemID = items[index].id
+        let targetItemID: String
+        if case let .activity(activity) = items[index] {
+            expandedActivityIDs.insert(activity.id)
+            targetItemID = activity.stepID(for: targetID) ?? activity.id
+        } else {
+            targetItemID = items[index].id
+        }
         let pauses = ChatModel.shouldPauseFollowing(forTargetIndex: index, itemCount: items.count)
         if pauses {
             end.pauseFollowing()
@@ -1352,7 +1359,10 @@ private struct Conversation: View {
                 }
             }
         case let .activity(activity):
-            StepList(steps: activity.steps, seconds: chat.stepSeconds)
+            StepList(
+                steps: activity.steps, seconds: chat.stepSeconds,
+                visibleCount: expandedActivityIDs.contains(activity.id) ? activity.steps.count : 7
+            )
         }
     }
 

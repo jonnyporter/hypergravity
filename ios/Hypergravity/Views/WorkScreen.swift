@@ -206,7 +206,7 @@ struct WorkScreen: View {
                         projectPath: path,
                         showsSocketNotice: false,
                         onOpenFile: { filePath, line in navigator.open(.chatFile(chat, path: filePath, line: line)) },
-                        onOpenMessage: { sessionID, _ in navigator.openSession(id: sessionID, in: appState, tipJar: tipJar) },
+                        onOpenMessage: { sessionID, messageID in navigator.openSession(id: sessionID, messageID: messageID, in: appState, tipJar: tipJar) },
                         onOpenCommit: { navigator.open(.chatCommit(chat, forRequest: false)) }
                     )
                 } else if let work = chat.work {

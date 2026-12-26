@@ -504,6 +504,10 @@ final class ChatModel: ObservableObject, Hashable {
         if let exact = items.firstIndex(where: { $0.id == messageID }) {
             return exact
         }
+        if let index = items.firstIndex(where: { item in
+            guard case let .activity(activity) = item else { return false }
+            return activity.stepID(for: messageID) != nil
+        }) { return index }
         if let directActivity = activityIndex(for: messageID, in: items) {
             return directActivity
         }
