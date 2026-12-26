@@ -69,6 +69,22 @@ final class Driver {
             Self.show(panel)
         case "number": desk.show(number: Int(rest) ?? 1)
         case "open": desk.show(rest)
+        case "seen":
+            // To measure what it costs to be looked at: over all other windows, but as good as
+            // transparent and without clicks.
+            guard words.count == 2, let window = window(words[0]) else { return "seen window on|off" }
+            if words[1] == "on" {
+                window.level = .statusBar
+                window.orderFrontRegardless()
+            } else {
+                Self.show(window)
+            }
+            try? await Task.sleep(for: .milliseconds(600))
+            return window.occlusionState.contains(.visible) ? "visible" : "not visible"
+        case "screen":
+            // As macOS tells it when the display goes to sleep.
+            let name = rest == "off" ? NSWorkspace.screensDidSleepNotification : NSWorkspace.screensDidWakeNotification
+            NSWorkspace.shared.notificationCenter.post(name: name, object: nil)
         case "front":
             // The test app never comes to the front, so what happens there has to be pretended.
             Self.pretendsInFront = rest == "on"
