@@ -96,7 +96,7 @@ class AllowedTool(BaseModel):
 
 
 class HostBinding(BaseModel):
-    host_kind: Literal["github", "gitlab", "forgejo"] | None = None
+    host_kind: Literal["github", "gitlab", "forgejo", "bitbucket"] | None = None
     host_account: str | None = None
     host_url: str | None = None
     tracker_kind: str | None = None
@@ -106,6 +106,12 @@ class HostBinding(BaseModel):
 
 
 class Project(HostBinding):
+    def bitbucket_binding(self) -> tuple[str | None, str | None]:
+        # An explicit host takes precedence. Never combine one key's account with another origin.
+        if self.tracker_kind == "bitbucket" and not (self.host_url or self.host_account):
+            return self.tracker_url, self.tracker_account
+        return self.host_url, self.host_account
+
     # Commands that no session here asks about any more, exactly as they were written.
     always_allowed: list[str] = Field(default_factory=list)
     allowed_since: dict[str, float] = Field(default_factory=dict)

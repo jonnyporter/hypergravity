@@ -79,9 +79,9 @@ function run(paths) {
 }
 """
 
-HostKind = Literal["github", "gitlab", "forgejo"]
+HostKind = Literal["github", "gitlab", "forgejo", "bitbucket"]
 _HOST_CLI: dict[HostKind, str] = {"github": "gh", "gitlab": "glab", "forgejo": "tea"}
-_HOST_NAME: dict[HostKind, str] = {"github": "GitHub", "gitlab": "GitLab", "forgejo": "Forgejo"}
+_HOST_NAME: dict[HostKind, str] = {"github": "GitHub", "gitlab": "GitLab", "forgejo": "Forgejo", "bitbucket": "Bitbucket"}
 _PR_STATE = {"open": "OPEN", "opened": "OPEN", "merged": "MERGED", "closed": "CLOSED"}
 
 _EXTRA_HOOKS = ("reference-transaction", "pre-auto-gc")
@@ -241,9 +241,13 @@ async def tip_of(folder: str | Path, branch: str) -> str | None:
 def _host_of(remote: str | None, host_kind: HostKind | None = None) -> HostKind | None:
     if not remote:
         return None
+    domain = remote.split("/", 1)[0].lower()
+    if host_kind == "bitbucket" and domain != "bitbucket.org":
+        return None
     if host_kind is not None:
         return host_kind
-    domain = remote.split("/", 1)[0].lower()
+    if domain == "bitbucket.org":
+        return "bitbucket"
     if domain == "github.com":
         return "github"
     if domain == "gitlab.com" or domain.startswith("gitlab."):
@@ -257,6 +261,8 @@ async def _has_request_cli(remote: str | None, *, host_kind: HostKind | None = N
     kind = _host_of(remote, host_kind)
     if kind is None:
         return None
+    if kind == "bitbucket":
+        return kind
     return kind if find_program(_HOST_CLI[kind], await search_path()) else None
 
 
@@ -308,6 +314,9 @@ async def state_of(
     with_pull_request: bool = False,
     copy_of: str | None = None,
     host_kind: HostKind | None = None,
+    host_url: str | None = None,
+    host_account: str | None = None,
+    require_request_lookup: bool = False,
 ) -> GitState:
     if await _ask(folder, "rev-parse", "--is-inside-work-tree") != "true":
         return GitState()
@@ -347,7 +356,17 @@ async def state_of(
     if kind := await _has_request_cli(state.remote, host_kind=host_kind):
         state.can_open_pull_request = branch is not None and branch != main
         if with_pull_request and state.can_open_pull_request:
-            state.pull_request = await _pull_request(folder, kind=kind, branch=branch)
+            if kind == "bitbucket":
+                from .hosts.bitbucket import BitbucketHost, HostProblem
+
+                try:
+                    host = BitbucketHost().for_project(host_url, None)
+                    state.pull_request = await host.branch_request(folder, branch, host_account)
+                except HostProblem:
+                    if require_request_lookup:
+                        raise
+            else:
+                state.pull_request = await _pull_request(folder, kind=kind, branch=branch)
     return state
 
 
@@ -1529,10 +1548,13 @@ async def open_pull_request(
     *,
     draft: bool,
     host_kind: HostKind | None = None,
+    host_url: str | None = None,
+    host_account: str | None = None,
     approved_hooks: Mapping[str, str] | None = None,
     skip_hooks: bool = False,
 ) -> PullRequest:
-    state = await state_of(folder, with_pull_request=True, host_kind=host_kind)
+    state = await state_of(folder, with_pull_request=True, host_kind=host_kind,
+                           host_url=host_url, host_account=host_account, require_request_lookup=True)
     if state.pull_request and state.pull_request.state == "OPEN":
         await push(folder, approved_hooks=approved_hooks, skip_hooks=skip_hooks)
         return state.pull_request
@@ -1544,8 +1566,7 @@ async def open_pull_request(
     kind = await _has_request_cli(state.remote, host_kind=host_kind)
     if not state.can_open_pull_request or kind is None:
         raise GitProblem(
-            "Pull requests require a project on GitHub, GitLab, or Forgejo with its CLI "
-            "(`gh`, `glab`, or `tea`) installed and signed in."
+            "Use Bitbucket Cloud or sign in with the GitHub, GitLab or Forgejo command-line tool."  # words: draft
         )
     if state.main_branch and state.ahead_of_main == 0:
         raise GitProblem("No new commits for a pull request yet.")
@@ -1554,10 +1575,18 @@ async def open_pull_request(
         raise GitProblem("Enter a pull request title.")
     refuse_secrets_in_text(title, where="title")
     refuse_secrets_in_text(body, where="body")
+    cloud = None
+    if kind == "bitbucket":
+        from .hosts.bitbucket import BitbucketHost
+
+        cloud = BitbucketHost().for_project(host_url, None)
+        cloud.check_request(title, body, host_account)
     server = await _remote_of(folder, state.branch) or "origin"
     base = await _push_base(folder, state.branch, server)
     await refuse_keys_in(folder, base, state.branch or "HEAD")
     await push(folder, approved_hooks=approved_hooks, skip_hooks=skip_hooks)
+    if cloud:
+        return await cloud.create_request(folder, state.branch, state.main_branch, title, body, draft, host_account)
     given: str | None = None
     if kind == "github":
         words = ["gh", "pr", "create", "--title", title, "--body-file", "-", "--head", state.branch or ""]

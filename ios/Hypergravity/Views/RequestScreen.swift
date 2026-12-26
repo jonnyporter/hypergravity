@@ -520,7 +520,7 @@ struct ProjectPullRequestsSection: View {
 
                 if let host = model.snapshot?.host, !host.signedIn, let kind = host.kind {
                     Text.marked(
-                        Copy.PullRequest.notSignedIn(host: kind.displayName, command: "\(host.cli ?? kind.defaultCLI) auth login"),
+                        host.signInNote(kind),
                         code: Sized.mono,
                         HG.muted
                     )

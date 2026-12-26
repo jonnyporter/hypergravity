@@ -213,7 +213,7 @@ class Stopped(BaseModel):
 
 
 class ProjectHost(BaseModel):
-    kind: Literal["github", "gitlab", "forgejo"] | None = None
+    kind: Literal["github", "gitlab", "forgejo", "bitbucket"] | None = None
     cli: str | None = None
     signed_in: bool = False
     account: str | None = None
@@ -808,6 +808,14 @@ class WorkProjects:
         server = await _remote_of(root, await current_branch(root))
         remote = _plain_remote(await ask(root, "remote", "get-url", server or "origin"))
         kind = _host_of(remote, chosen.host_kind) or chosen.host_kind
+        if kind == "bitbucket":
+            host = ADAPTERS[kind]
+            if not remote or not host.matches_remote(remote):
+                return ProjectHost(kind=kind)
+            url, account = chosen.bitbucket_binding()
+            status = await host.for_project(url, None).status(root, account=account)
+            return ProjectHost(kind=kind, account=status.account or account,
+                               signed_in=status.signed_in, accounts=status.accounts)
         cli = _HOST_CLI[kind] if kind is not None else None
         path = await search_path()
         has_cli = bool(cli and find_program(cli, path))

@@ -165,11 +165,16 @@ class WorkRequests:
         host = await host_for_folder(path, host_kind=host_kind or configured_kind)
         if host is None:
             raise HostProblem(words.HOST_NO_REMOTE)
+        if host.kind == "bitbucket":
+            url, account = self._keeper._chosen.of(path).bitbucket_binding()
+            host = host.for_project(url, None)
         return host, account
 
     async def host_status(self, path: str) -> HostStatus:
         configured_kind, account = self._project_host(path)
-        return await host_status(path, host_kind=configured_kind, account=account)
+        url, cloud_account = self._keeper._chosen.of(path).bitbucket_binding()
+        return await host_status(path, host_kind=configured_kind, account=account,
+                                 host_url=url, bitbucket_account=cloud_account)
 
     async def detail(self, session_id: str) -> SessionRequestDetail:
         record = self._keeper.record_of(session_id)
@@ -361,7 +366,7 @@ class WorkRequests:
             raise HostNotFound(words.HOST_NO_REMOTE)
         if kind == project.tracker_kind:
             bound = host.for_project(project.tracker_url, project.tracker_project)
-            if bound is not host or not host.supports_pull_requests:
+            if kind == "bitbucket" or bound is not host or not host.supports_pull_requests:
                 return bound, project.tracker_account
         if not host.supports_pull_requests:
             return host, None
@@ -376,7 +381,7 @@ class WorkRequests:
     def _issue_id(host: Host, number: str | int) -> int | str:
         if re.fullmatch(r"[1-9][0-9]{0,17}", str(number)):
             return int(number)
-        if host.kind not in ("gitlab", "github", "forgejo") and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,48}-[1-9][0-9]{0,17}", str(number)):
+        if host.kind not in ("gitlab", "github", "forgejo", "bitbucket") and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,48}-[1-9][0-9]{0,17}", str(number)):
             return str(number)
         raise HostProblem(words.host_missing_field("a valid issue number"))
 

@@ -106,7 +106,7 @@ def test_discovery_remote_matching_and_project_binding() -> None:
     assert adapter.priority == 60
     assert adapter.auth_kind == "token"
     assert adapter.supports_issues is True
-    assert adapter.supports_pull_requests is False
+    assert adapter.supports_pull_requests is True
     assert adapter._url is None and adapter._project is None
 
     assert adapter.matches_remote("git@bitbucket.org:team/app.git")
@@ -190,7 +190,7 @@ def test_keychain_scoping_origin_wipe_and_issue_taint(
             assert bb["auth_kind"] == "token"
             assert bb["cli"] is None
             assert bb["sign_in_command"] is None
-            assert bb["supports_issues"] is True and bb["supports_pull_requests"] is False
+            assert bb["supports_issues"] is True and bb["supports_pull_requests"] is True
             assert not bb["signed_in"]
 
             project = {"path": str(tmp_path)}
@@ -325,13 +325,13 @@ async def test_status_repo_and_user_paths(tmp_path: Path, monkeypatch: pytest.Mo
     )
     assert (await bound.status(str(tmp_path), account="alice")).signed_in is False
 
-    # Shared host_status() does not crash on a bitbucket.org remote while supports_pull_requests is False.
+    # Shared host_status() does not crash on a bitbucket.org remote when signed out.
     monkeypatch.setattr("hypergravity_server.git_work.current_branch", AsyncMock(return_value="main"))
     monkeypatch.setattr("hypergravity_server.git_work._remote_of", AsyncMock(return_value="origin"))
     monkeypatch.setattr("hypergravity_server.git_run.ask", AsyncMock(return_value="git@bitbucket.org:team/app.git"))
-    assert await host_for_folder(str(tmp_path)) is None
+    assert isinstance(await host_for_folder(str(tmp_path)), BitbucketHost)
     shared_status = await host_status(str(tmp_path))
-    assert shared_status.kind is None and shared_status.signed_in is False
+    assert shared_status.kind == "bitbucket" and shared_status.signed_in is False
     set_global_source("hosts_trackers", None)
 
 
@@ -826,3 +826,63 @@ async def test_redirects_errors_and_timeouts_never_leak_token(
     assert _TOKEN not in str(net_info.value)
     assert "couldn’t reach Bitbucket" in str(net_info.value)
     set_global_source("hosts_trackers", None)
+
+
+async def test_cloud_branch_open_and_reuse_without_host_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+    from hypergravity_server import git_work
+
+    def git(*args: str) -> None:
+        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@localhost", *args],
+                       cwd=tmp_path, check=True, capture_output=True)
+
+    git("init", "-b", "main")
+    git("commit", "--allow-empty", "-m", "base")
+    git("checkout", "-b", "fix/retry")
+    git("commit", "--allow-empty", "-m", "fix")
+    git("remote", "add", "origin", "git@bitbucket.org:team/app.git")
+    folder = str(tmp_path)
+    _patch_token_store(monkeypatch)
+    url = "https://bitbucket.org"
+    host_keys.keys.save("bitbucket", _TOKEN, url, "alice")
+    push = AsyncMock()
+    monkeypatch.setattr(git_work, "push", push)
+    created = []
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        assert request.headers["authorization"] == f"Bearer {_TOKEN}"
+        assert request.url.host == "api.bitbucket.org"
+        if request.url.path == _REPO_BASE:
+            return httpx.Response(200, json={"full_name": "team/app"})
+        assert request.url.path == _REPO_BASE + "/pullrequests"
+        if request.method == "GET":
+            assert "fix/retry" in request.url.params["q"]
+            return httpx.Response(200, json={"values": [_pr_payload()] if created else []})
+        assert request.method == "POST"
+        push.assert_awaited_once()
+        created.append(json.loads(request.content))
+        return httpx.Response(201, json=_pr_payload(draft=True))
+
+    _patch_client(monkeypatch, reply)
+    try:
+        assert await git_work.takes_pull_requests(folder)
+        from hypergravity_server.projects import Project
+        from hypergravity_server.work_projects import WorkProjects
+        chosen = Project(tracker_kind="bitbucket", tracker_url=url, tracker_account="alice")
+        assert (await WorkProjects._host(Mock(), folder, chosen)).signed_in
+        status = await host_status(folder, host_url=url, account="alice")
+        assert status.signed_in and status.kind == "bitbucket" and not status.cli
+        with pytest.raises(HostAuthError):
+            await git_work.open_pull_request(folder, "Fix", "Details", draft=False, host_url=url, host_account="bob")
+        push.assert_not_awaited()
+        for _ in range(2):
+            result = await git_work.open_pull_request(folder, "Fix retry loop", "Details", draft=True,
+                                                      host_url=url, host_account="alice")
+            assert result.number == 12 and result.url.endswith("/pull-requests/12")
+        assert created == [{"source": {"branch": {"name": "fix/retry"}}, "destination": {"branch": {"name": "main"}},
+                            "title": "Fix retry loop", "description": "Details", "draft": True}]
+        git("remote", "set-url", "origin", "ssh://git@bitbucket.example.org/team/app")
+        assert not await git_work.takes_pull_requests(folder, host_kind="bitbucket")
+        assert await host_for_folder(folder, host_kind="bitbucket") is None
+    finally:
+        set_global_source("hosts_trackers", None)

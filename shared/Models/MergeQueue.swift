@@ -2,13 +2,14 @@ import Foundation
 
 /// Supported Git hosting services for pull requests, issues, and publishing.
 enum HostKind: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
-    case github, gitlab, forgejo
+    case github, gitlab, forgejo, bitbucket
 
     var displayName: String {
         switch self {
         case .github: return "GitHub"
         case .gitlab: return "GitLab"
         case .forgejo: return "Forgejo"
+        case .bitbucket: return "Bitbucket"
         }
     }
 
@@ -17,12 +18,19 @@ enum HostKind: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
         case .github: return "gh"
         case .gitlab: return "glab"
         case .forgejo: return "tea"
+        case .bitbucket: return ""
         }
     }
 }
 
 /// Host CLI detection and account state from `GET /api/project`.
 struct ProjectHost: Codable, Equatable, Hashable, Sendable {
+    func signInNote(_ service: HostKind) -> String {
+        if service == .bitbucket { return Copy.PullRequest.bitbucketSignIn }
+        let tool = cli.flatMap { $0.isEmpty ? nil : $0 } ?? service.defaultCLI
+        return Copy.PullRequest.notSignedIn(host: service.displayName, command: "\(tool) auth login")
+    }
+
     var kind: HostKind?
     var cli: String?
     var signedIn: Bool

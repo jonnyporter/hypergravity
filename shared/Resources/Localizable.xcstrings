@@ -16850,6 +16850,17 @@
         }
       }
     },
+    "PullRequest.bitbucketSignIn": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add your Bitbucket Cloud token in Trackers on the Mac."
+          }
+        }
+      }
+    },
     "Tools.tooManyToolsCapped": {
       "extractionState": "manual",
       "localizations": {

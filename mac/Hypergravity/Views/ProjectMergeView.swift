@@ -116,8 +116,7 @@ enum ProjectMergePolicy {
 
     static func hostNotSignedInNote(_ host: ProjectHost?) -> String? {
         guard let host, !host.signedIn, let kind = host.kind else { return nil }
-        let cli = host.cli.flatMap { $0.isEmpty ? nil : $0 } ?? kind.defaultCLI
-        return Copy.PullRequest.notSignedIn(host: kind.displayName, command: "\(cli) auth login")
+        return host.signInNote(kind)
     }
 
     static func shouldShowMergeRules(snapshot: ProjectMergeSnapshot?) -> Bool {

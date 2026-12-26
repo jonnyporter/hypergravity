@@ -3178,6 +3178,7 @@ enum Copy {
     }
 
     enum PullRequest {
+        static var bitbucketSignIn: String { tr("PullRequest.bitbucketSignIn", "Add your Bitbucket Cloud token in Trackers on the Mac.") } // words: draft
         // words: draft
         static func tab(_ number: Int) -> String { tr("PullRequest.tab", "PR {1}", "\(number)") }
         // words: draft

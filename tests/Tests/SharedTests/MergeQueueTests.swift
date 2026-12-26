@@ -3,6 +3,12 @@ import Testing
 @testable import Shared
 
 struct MergeQueueTests {
+    @Test func bitbucketUsesTheTrackerToken() throws {
+        let host = try Made.decode(ProjectHost.self, ["kind": "bitbucket", "signed_in": false])
+        #expect(host.kind == .bitbucket)
+        #expect(host.signInNote(.bitbucket) == Copy.PullRequest.bitbucketSignIn)
+    }
+
     @Test func decodesContractMergeQueuePayload() throws {
         let queue = try Made.decode(MergeQueue.self, [
             "batch_id": "b7f1",
@@ -98,7 +104,7 @@ struct MergeQueueTests {
         let invalidHours = try Made.decode(ProjectMergeSnapshot.self, [
             "path": "/Users/sam/harbor-api",
             "auto_trash_hours": 0,
-            "host": ["kind": "bitbucket"],
+            "host": ["kind": "bitbucket-server"],
         ])
         #expect(!invalidHours.hasAutoTrashSetting)
         #expect(invalidHours.autoTrashHours == nil)

@@ -65,10 +65,15 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
             raise HTTPException(status_code=409, detail="This folder no longer exists.") from exc
 
     @app.get("/api/sessions/{session_id}/git", dependencies=look_guards)
-    async def get_git(session: Session, pull_request: bool = False) -> GitState:
+    async def get_git(session: Session, request: Request, pull_request: bool = False) -> GitState:
+        keeper = request.app.state.work
+        cfg = keeper._chosen.of(keeper.project_of(session))
+        url, account = cfg.bitbucket_binding()
         return await tried(
             git_work.state_of(
-                session.workspace_path, with_pull_request=pull_request, copy_of=session.copy_of if session.is_in_copy else None
+                session.workspace_path, with_pull_request=pull_request,
+                host_kind=cfg.host_kind, host_url=url, host_account=account,
+                copy_of=session.copy_of if session.is_in_copy else None
             )
         )
 
@@ -219,6 +224,9 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
             opts = await tried(keeper.git_options(session.id, session.workspace_path, git_work.PUSH_HOOKS))
             if cfg.host_kind:
                 opts["host_kind"] = cfg.host_kind
+            url, account = cfg.bitbucket_binding()
+            if url or account:
+                opts.update(host_url=url, host_account=account)
             made = await tried(
                 git_work.open_pull_request(
                     session.workspace_path, body.title, body.body, draft=body.draft, **opts

@@ -93,7 +93,8 @@ async def host_for_folder(folder: str, *, host_kind: HostKind | None = None) -> 
     if not remote:
         return None
     if host_kind:
-        return _HOSTS[host_kind]
+        host = _HOSTS[host_kind]
+        return None if host_kind == "bitbucket" and not host.matches_remote(remote) else host
     return next((host for host in _HOSTS.values() if host.matches_remote(remote)), None)
 
 
@@ -102,12 +103,16 @@ async def host_status(
     *,
     host_kind: HostKind | None = None,
     account: str | None = None,
+    host_url: str | None = None,
+    bitbucket_account: str | None = None,
 ) -> HostStatus:
     host = await host_for_folder(folder, host_kind=host_kind)
     if host is None:
-        if host_kind is None:
+        if host_kind in (None, "bitbucket"):
             return HostStatus()
         host = host_for_kind(host_kind)
+    if host.kind == "bitbucket":
+        return await host.for_project(host_url, None).status(folder, account=bitbucket_account or account)
     if not await cli_installed(host.cli):
         return HostStatus(kind=host.kind, cli=host.cli, installed=False, signed_in=False)
     return await host.status(folder, account=account)

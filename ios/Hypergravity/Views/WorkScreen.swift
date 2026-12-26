@@ -892,8 +892,7 @@ struct ProjectMergeRulesSection: View {
         guard !host.signedIn, let kind = host.kind else {
             return Copy.MergeQueue.changeOnMac
         }
-        let command = "\(host.cli ?? kind.defaultCLI) auth login"
-        return "\(Copy.PullRequest.notSignedIn(host: kind.displayName, command: command)) \(Copy.MergeQueue.changeOnMac)"
+        return "\(host.signInNote(kind)) \(Copy.MergeQueue.changeOnMac)"
     }
 
     private func readOnlyRow(title: String, value: String, note: String, hasRule: Bool) -> some View {

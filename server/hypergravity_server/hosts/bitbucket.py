@@ -477,14 +477,13 @@ async def _send(
 
 class BitbucketHost(Host):
     priority = 60
-    kind = "bitbucket"  # type: ignore[assignment]
+    kind = "bitbucket"
     cli = ""
     name = "Bitbucket"
     login_command = ""
 
     supports_issues = True
-    # Shared host layer only accepts github/gitlab/forgejo in HostKind and skips binding host_url.
-    supports_pull_requests = False
+    supports_pull_requests = True
     auth_kind = "token"
 
     def __init__(self, *, url: str | None = None, project: str | None = None) -> None:
@@ -686,7 +685,7 @@ class BitbucketHost(Host):
         try:
             token = self._require_token(account)
         except (HostAuthError, HostProblem):
-            return HostStatus(cli=None, installed=True, signed_in=False)
+            return HostStatus(kind=self.kind, cli=None, installed=True, signed_in=False)
         accounts = [account] if account else []
         try:
             repo_url = await self._repo_path(folder)
@@ -699,15 +698,15 @@ class BitbucketHost(Host):
                 except HostNotFound:
                     data = await self._json("GET", f"{self._base()}/user", token=token, action="check Bitbucket sign-in")
                 else:
-                    return HostStatus(cli=None, installed=True, signed_in=True, account=account, accounts=accounts)
+                    return HostStatus(kind=self.kind, cli=None, installed=True, signed_in=True, account=account, accounts=accounts)
             else:
                 data = await self._json("GET", f"{self._base()}/user", token=token, action="check Bitbucket sign-in")
         except (HostAuthError, HostNotFound, HostProblem):
-            return HostStatus(cli=None, installed=True, signed_in=False, accounts=accounts)
+            return HostStatus(kind=self.kind, cli=None, installed=True, signed_in=False, accounts=accounts)
         username = _user(data) if isinstance(data, dict) else ""
         shown = account or username or None
         return HostStatus(
-            cli=None,
+            kind=self.kind, cli=None,
             installed=True,
             signed_in=True,
             account=shown,
@@ -753,6 +752,37 @@ class BitbucketHost(Host):
                 if not data.get("next"):
                     break
         return None
+
+    async def branch_request(
+        self, folder: str, branch: str, account: str | None,
+    ) -> git_work.PullRequest | None:
+        token = self._require_token(account)
+        raw = await self._find_by_branch(await self._repo_path(folder), branch, token)
+        return self._summary(raw) if raw else None
+
+    def _summary(self, raw: Any) -> git_work.PullRequest:
+        if not isinstance(raw, dict) or not (url := _html_link(raw)):
+            raise HostProblem(words.host_invalid_reply(self.name))
+        return git_work.PullRequest(url=url, number=_parse_id(raw.get("id")), state="OPEN",
+                                    title=_clean_text(str(raw.get("title") or ""), single_line=True))
+
+    def check_request(self, title: str, body: str, account: str | None) -> None:
+        token = self._require_token(account)
+        for field, value in (("title", title), ("body", body)):
+            self._refuse_secrets(value, what="pull request", where=field, token=token)
+
+    async def create_request(
+        self, folder: str, branch: str, base: str | None, title: str, body: str, draft: bool,
+        account: str | None,
+    ) -> git_work.PullRequest:
+        self.check_request(title, body, account)
+        payload: dict[str, Any] = {"title": title, "description": body, "draft": draft,
+                                   "source": {"branch": {"name": branch}}}
+        if base:
+            payload["destination"] = {"branch": {"name": base}}
+        raw = await self._json("POST", f"{await self._repo_path(folder)}/pullrequests",
+                               token=self._require_token(account), payload=payload, action="open pull request")
+        return self._summary(raw)
 
     async def view_request(
         self,
