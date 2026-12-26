@@ -199,6 +199,25 @@ async def test_without_git_and_without_commits(office: Office, tmp_path: Path) -
 
 
 @needs_engine
+def test_running_scan_failure_is_not_an_empty_list(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = make_repo(tmp_path / "Äpfel und Birnen")
+    client.post("/api/sessions", json={"workspace_path": str(repo)}).raise_for_status()
+
+    async def cannot_scan(projects: list[str] | None = None) -> None:
+        raise EngineProblem("Could not list running programs.")
+
+    monkeypatch.setattr(client.app.state.work.projects, "running_strict", cannot_scan)
+    failed = client.get("/api/running")
+    assert failed.status_code == 409
+    assert failed.json()["detail"] == "Could not list running programs."
+    picture = client.get("/api/project", params={"path": str(repo)})
+    assert picture.status_code == 200
+    assert picture.json()["running_problem"] == failed.json()["detail"]
+    assert picture.json()["has_git"]
+
+
 def test_the_routes(client: TestClient, tmp_path: Path) -> None:  # noqa: F811
     repo, other = make_repo(tmp_path / "plums"), make_repo(tmp_path / "pears")
     for folder, copy in ((repo, True), (repo, False), (other, False)):

@@ -300,6 +300,7 @@ struct ProjectPicture: Decodable, Equatable, Sendable {
     var lookedAt: String?
     var isComplete = true
     var programs: [ProjectProgram] = []
+    var runningProblem: String?
     var checks: [Check] = []
     var checksByItself = true
     var landsBy: LandsBy = .merge
@@ -312,6 +313,7 @@ struct ProjectPicture: Decodable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case path, name, target, headline, detail, pieces, programs, checks
+        case runningProblem = "running_problem"
         case hasGit = "has_git"
         case moreLanded = "more_landed"
         case lastMerge = "last_merge"
@@ -384,6 +386,7 @@ struct ProjectPicture: Decodable, Equatable, Sendable {
         isLooking = c.kindly(.isLooking) ?? false
         lookedAt = c.kindly(.lookedAt)
         isComplete = c.kindly(.isComplete) ?? true
+        runningProblem = c.kindly(.runningProblem)
         programs = c.kindly(all: .programs)
         checks = c.kindly(all: .checks)
         checksByItself = c.kindly(.checksByItself) ?? true

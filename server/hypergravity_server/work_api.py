@@ -632,7 +632,7 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
 
     @app.get("/api/running", dependencies=look_guards)
     async def get_running(request: Request) -> dict[str, list[Program]]:
-        return {"programs": await request.app.state.work.projects.running()}
+        return {"programs": await tried(request.app.state.work.projects.running_strict())}
 
     @app.post("/api/running/stop", dependencies=all_guards)
     async def stop_program(body: StopRequest, request: Request) -> Stopped:

@@ -153,7 +153,7 @@ struct ProjectPageView<Sections: View, Extras: View>: View {
             }
         let showsGraph = picture.hasGit && (graph.totalGraphPieces > 0 || graph.moreLandedText != nil)
         let showsCleanUp = picture.hasGit && !graph.cleanUpPieces.isEmpty
-        let showsRunning = !picture.programs.isEmpty || !webPages.isEmpty
+        let showsRunning = picture.runningProblem != nil || !picture.programs.isEmpty || !webPages.isEmpty
         let showsLandingPreference = picture.hasGit && picture.takesRequests
         let showsPreferences = showsLandingPreference || !picture.alwaysAllowed.isEmpty
 
@@ -224,7 +224,7 @@ struct ProjectPageView<Sections: View, Extras: View>: View {
             }
 
             if showsRunning {
-                runningSection(programs: picture.programs, webPages: webPages)
+                runningSection(programs: picture.programs, problem: picture.runningProblem, webPages: webPages)
                     .padding(.horizontal, Sized.side)
                     .padding(.top, 28)
             }
@@ -434,11 +434,12 @@ struct ProjectPageView<Sections: View, Extras: View>: View {
 
     // MARK: - Running
 
-    private func runningSection(programs: [ProjectProgram], webPages: [(name: String, url: URL)]) -> some View {
+    private func runningSection(programs: [ProjectProgram], problem: String?, webPages: [(name: String, url: URL)]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            if !programs.isEmpty {
+            if !programs.isEmpty || problem != nil {
                 SectionLabel(Copy.Project.running)
                     .padding(.bottom, 6)
+                if let problem { WorkProblem(text: problem) }
                 ForEach(Array(programs.enumerated()), id: \.element.id) { index, program in
                     programRow(program, hasRule: index > 0)
                 }

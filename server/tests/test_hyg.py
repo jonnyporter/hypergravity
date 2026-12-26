@@ -1523,6 +1523,18 @@ async def test_project_checkpoints_pagination_and_missing_fields(tmp_path: Path)
     assert await work.project(incomplete) == 1
     assert json.loads(output.getvalue()) == failed
 
+    picture = {
+        "is_looking": False, "pieces": [], "name": "Apple", "path": str(folder),
+        "headline": "Everything is in main", "detail": None, "target": "main",
+        "programs": [], "more_landed": 0, "checks": [],
+    }
+    older, old_output = make_desk({"/api/project": picture})
+    assert await work.project(older) == 0
+    assert "Everything is in main" in old_output.getvalue()
+    unavailable, output = make_desk({"/api/project": {**picture, "running_problem": "Scan unavailable"}})
+    assert await work.project(unavailable) == 0
+    assert "Scan unavailable" in output.getvalue()
+
     sixteen = [{"id": f"cp-{i}", "title": f"Snap {i}"} for i in range(16)]
     desk_short, out_short = make_desk({"/api/project/checkpoints": {"checkpoints": sixteen}}, "checkpoints", str(folder))
     assert await work._checkpoints(desk_short) == 0

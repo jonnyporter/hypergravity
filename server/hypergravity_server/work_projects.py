@@ -316,6 +316,7 @@ class ProjectPicture(HostBinding):
     # Not everything could be compared in time.
     is_complete: bool = True
     programs: list[Program] = Field(default_factory=list)
+    running_problem: str | None = None
     web_pages: list[str] = Field(default_factory=list)
     checks: list[ListedCheck] = Field(default_factory=list)
     checks_by_itself: bool = True
@@ -379,8 +380,15 @@ class WorkProjects:
         )
         if tip and self._engine.is_there:
             await self._look_if_needed(root, seen, wait)
-        programs, checks, takes_requests, host, web_pages, t3_cfg = await asyncio.gather(
-            self.running([root]),
+
+        async def running_here() -> tuple[list[Program], str | None]:
+            try:
+                return await self.running_strict([root]), None
+            except EngineProblem as exc:
+                return [], str(exc)
+
+        (programs, problem), checks, takes_requests, host, web_pages, t3_cfg = await asyncio.gather(
+            running_here(),
             self._checks(root),
             takes_pull_requests(root, host_kind=chosen.host_kind),
             self._host(root, chosen),
@@ -394,7 +402,8 @@ class WorkProjects:
         )
         picture = ProjectPicture(
             **chosen.model_dump(include=set(HostBinding.model_fields)),
-            path=root, name=Path(root).name, has_git=has_git is not None, headline=words.NO_GIT_HERE, programs=programs,
+            path=root, name=Path(root).name, has_git=has_git is not None, headline=words.NO_GIT_HERE,
+            programs=programs, running_problem=problem,
             web_pages=web_pages, checks=checks, checks_by_itself=chosen.checks_by_itself, rounds=chosen.rounds, lands_by=chosen.lands_by,
             takes_requests=takes_requests, always_allowed=chosen.always_allowed, default_env_mode=default_env_mode,
             allowed_since={cmd: chosen.allowed_since[cmd] for cmd in chosen.always_allowed if cmd in chosen.allowed_since},
@@ -554,11 +563,11 @@ class WorkProjects:
 
     async def running_strict(self, projects: list[str] | None = None) -> list[Program]:
         """Like `running`, but raises `EngineProblem` when the engine is absent or fails."""
-        if not self._engine.is_there:
-            raise EngineGone(words.NO_ENGINE)
         folders = await self._folders(projects)
         if not folders:
             return []
+        if not self._engine.is_there:
+            raise EngineGone(words.NO_ENGINE)
         answer = await self._engine.ask("running", paths=list(folders), limit=20)
         return self._programs(answer, folders)
 
