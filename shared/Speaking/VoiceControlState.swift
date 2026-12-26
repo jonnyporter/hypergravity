@@ -231,6 +231,11 @@ struct SpeechTranscriptAccumulator: Equatable, Sendable {
         }
     }
 
+    func transcript(for origin: ListeningOrigin) -> String {
+        if origin == .userVoiceAnswer && !volatileSegment.isEmpty { return "" }
+        return combined
+    }
+
     var combined: String {
         var parts = finalizedSegments
         if !volatileSegment.isEmpty {

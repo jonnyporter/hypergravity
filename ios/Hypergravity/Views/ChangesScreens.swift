@@ -89,6 +89,8 @@ struct ChangesScreen: View {
             }
 
             if showsMultiRepo {
+                let files = multi.repos.flatMap(\.files)
+                if !files.isEmpty { readSummary(.init(files: files)) }
                 MultiRepoChangesContent(chat: chat, model: multi, canRestore: canRestore)
             } else {
                 ScrollViewReader { proxy in
@@ -104,6 +106,7 @@ struct ChangesScreen: View {
                                     if supportsStep3, answer.isGitRepo, !answer.files.isEmpty {
                                         reviewSummary(answer, proxy: proxy)
                                     }
+                                    if !answer.files.isEmpty { readSummary(answer) }
                                     fileList(answer, proxy: proxy)
                                     if answer.isGitRepo, canRestore {
                                         Button { navigator.open(.chatRestore(chat)) } label: {
@@ -187,6 +190,17 @@ struct ChangesScreen: View {
         .sheet(item: $confirmingReview) { target in
             ReviewConfirmSheet(chat: chat, target: target)
         }
+    }
+
+    private func readSummary(_ answer: WorkspaceChangesResponse) -> some View {
+        let playback = SpeechPlayback.shared
+        return VStack(alignment: .leading, spacing: 4) {
+            ReadAloudControl(target: .changes(sessionID: chat.session.id), title: Copy.Speaking.readSummary) {
+                playback.toggleChanges(files: VoiceControlsModel.fileChanges(from: answer), sessionID: chat.session.id)
+            }
+            if let error = playback.error { WorkProblem(text: error.message) }
+        }
+        .padding(.horizontal, Space.side)
     }
 
     // MARK: - Heading and notices

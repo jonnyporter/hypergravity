@@ -42,6 +42,10 @@
 	<string>Face ID confirms approvals with something at stake and protects hidden values in .env.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Hypergravity talks to your Mac over your Wi-Fi.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Microphone access stays on this device unless you record an audio clip to send.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Speech recognition turns what you say into text on this device.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>

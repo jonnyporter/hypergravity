@@ -7,6 +7,7 @@ final class NewSessionDraft: ObservableObject, Hashable {
     @Published var source: String?
     @Published var projectWarning: String?
     @Published var folder: String?
+    lazy var voice = VoiceControlsModel()
     @Published var mode: AgentMode = .agent
     /// `nil` follows whatever is ready.
     @Published var worker: Worker?

@@ -929,12 +929,12 @@ enum SpeechScript {
         return cleaned.hasSuffix(".") ? String(cleaned.dropLast()) : cleaned
     }
 
-    private static func spokenCost(_ cost: MorningReport.Cost) -> String? {
+    static func spokenCost(_ cost: MorningReport.Cost) -> String? {
         var parts: [String] = []
-        if let seconds = cost.durationSeconds, seconds > 0 {
-            parts.append("Total time \(spokenDuration(seconds))")
+        if let seconds = cost.durationSeconds, seconds > 0, let rounded = Int(exactly: seconds.rounded()) {
+            parts.append("Total time \(spokenDuration(rounded))")
         }
-        if let usd = cost.estimatedUSD, usd > 0 {
+        if let usd = cost.estimatedUSD, usd.isFinite, usd > 0 {
             let formatted = String(format: "%.2f", usd)
             parts.append("about $\(formatted)")
         } else if cost.localTasks > 0 {
@@ -945,8 +945,7 @@ enum SpeechScript {
         return (line.prefix(1).uppercased() + line.dropFirst()) + "."
     }
 
-    private static func spokenDuration(_ seconds: Double) -> String {
-        let totalSeconds = max(0, Int(seconds.rounded()))
+    private static func spokenDuration(_ totalSeconds: Int) -> String {
         if totalSeconds < 60 { return "under a minute" }
         let totalMinutes = totalSeconds / 60
         let hours = totalMinutes / 60

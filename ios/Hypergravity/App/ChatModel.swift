@@ -13,6 +13,24 @@ final class ChatModel: ObservableObject, Hashable {
     @Published private(set) var session: SessionSummary
     @Published var linkSource: String?
     @Published var draft = ""
+    lazy var voice = VoiceControlsModel()
+    @Published private(set) var sendingDraft = false
+
+    var acceptsAudio: Bool {
+        VoiceComposerPolicy.canRecordAudio(worker: session.worker, agents: appState.agents,
+            models: appState.modelsWork?.rows ?? appState.models, isImportedPhoneSession: session.isImportedPhone)
+    }
+
+    func readLastAnswer() {
+        let playback = SpeechPlayback.shared
+        guard VoiceComposerPolicy.lastReadableMessage(in: socket.messages) != nil else {
+            socket.lastError = Copy.Speaking.nothingToRead
+            return
+        }
+        if !playback.readLastAnswer(for: session.id, fallbackMessages: socket.messages), let error = playback.error {
+            socket.lastError = error.message
+        }
+    }
     @Published var pictures: [String] = []
     /// What was pointed at in Preview and goes along with the next message.
     @Published var pins: [PreviewPin] = []
@@ -1048,44 +1066,54 @@ final class ChatModel: ObservableObject, Hashable {
     // MARK: - Sending
 
     var canSend: Bool {
-        let hasWords = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return (hasWords || !pictures.isEmpty || !pins.isEmpty) && !isAddingPictures
+        !sendingDraft && !voice.isBusy && VoiceComposerPolicy.canSend(
+            draft: draft, pictureCount: pictures.count, pinCount: pins.count, isAddingPictures: isAddingPictures,
+            hasAudioClip: voice.state.attachedClip != nil, acceptsAudio: acceptsAudio, agentID: session.agentID
+        )
     }
 
     func start(with words: String) {
-        guard !isWorking else { return }
+        guard !isWorking, !session.isImportedPhone, !voice.isBusy, !sendingDraft,
+              draft.isEmpty, pictures.isEmpty, pins.isEmpty, voice.state.attachedClip == nil else { return }
         draft = words
         send()
     }
 
-    /// Sends what was typed, and puts it back if it did not arrive.
+    /// Clear only the parts that arrived and have not changed.
     func send(_ steer: SteerMode? = nil) {
         guard canSend else { return }
-        let words = draft, sentPictures = pictures, source = linkSource, sentPins = pins
-        linkSource = nil
-        draft = ""
-        pictures = []
-        pins = []
+        let words = draft, sentPictures = pictures, sentPins = pins
+        let audio = voice.state.attachedClip, source = linkSource
+        if audio != nil, voice.sendRefusalMessage(content: words, images: sentPictures,
+            agentID: session.agentID, acceptsAudio: acceptsAudio) != nil { return }
+        sendingDraft = true
         resetTargetRefresh()
         targetMessageID = nil
         sentCount += 1
         Task {
+            defer { sendingDraft = false }
+            guard !session.isImportedPhone, audio == nil || acceptsAudio else { return }
             let arrived: Bool
             if let steer {
-                arrived = await socket.sendSteer(content: words, mode: steer, images: sentPictures, pins: sentPins)
+                arrived = await socket.sendSteer(content: words, mode: steer, images: sentPictures, pins: sentPins, audio: audio)
             } else {
-                arrived = await socket.sendMessage(content: words, images: sentPictures, pins: sentPins)
+                arrived = await socket.sendMessage(content: words, images: sentPictures, pins: sentPins, audio: audio)
             }
-            if arrived { return }
-            if draft.isEmpty { draft = words; linkSource = source }
-            if pictures.isEmpty { pictures = sentPictures }
-            if pins.isEmpty { pins = sentPins }
+            guard arrived else { return }
+            if draft == words && linkSource == source {
+                draft = ""
+                linkSource = nil
+            }
+            if pictures == sentPictures { pictures = [] }
+            pins.removeAll { sentPins.contains($0) }
+            if voice.state.attachedClip == audio { voice.removeClip() }
         }
     }
 
     /// A message from the queue goes out at once: the Mac knows only how to take it back, so
     /// it is taken back first and then sent.
     func sendNow(_ queued: QueuedSteer) {
+        guard !session.isImportedPhone, queued.canResend else { return }
         Task {
             await socket.cancelSteer(steerID: queued.id)
             // Without the Mac's word that it gave the message back nothing is sent, so it
@@ -1094,10 +1122,14 @@ final class ChatModel: ObservableObject, Hashable {
                 try? await Task.sleep(for: .milliseconds(100))
             }
             guard socket.returnedSteerIDs.contains(queued.id) else { return }
-            let arrived = await socket.sendSteer(content: queued.content, mode: .interrupt, images: queued.imageDataURLs, attachments: queued.attachments)
-            if !arrived, draft.isEmpty {
+            let arrived = await socket.sendSteer(
+                content: queued.content, mode: .interrupt, images: queued.imageDataURLs,
+                attachments: queued.attachments, pins: queued.pins
+            )
+            if !arrived, draft.isEmpty, pictures.isEmpty, pins.isEmpty, voice.state.attachedClip == nil {
                 draft = queued.content
                 pictures = queued.imageDataURLs
+                pins = queued.pins
             }
         }
     }

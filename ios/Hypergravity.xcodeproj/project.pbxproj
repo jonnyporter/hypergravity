@@ -220,8 +220,10 @@
 		AE17F05726C6DD7424C67D5B /* RulesWork.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1CE1E9DC33BE98CFA17E56F /* RulesWork.swift */; };
 		AFA08B020354ACE4DE213F23 /* MergeQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62C63E638F5682874DB15EA9 /* MergeQueue.swift */; };
 		AFD5DA6F7BB44D6C32B523CA /* MultiRepoScreens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 514FD395E2CAC5709F2F56A6 /* MultiRepoScreens.swift */; };
+		B10F97DFC06C66FED4CACC37 /* VoiceBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74FFF2DF1959C40A2DB23C16 /* VoiceBar.swift */; };
 		B1EF9E3087A4E6789F178708 /* mathFonts.bundle in Resources */ = {isa = PBXBuildFile; fileRef = 664768E23946B7166B7D6230 /* mathFonts.bundle */; };
 		B25E8717C776B2BAB6D23E78 /* RunState.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7871666B42D9D719DBD7BC7 /* RunState.swift */; };
+		B2B3F82DD2B69CB87DCAD2D7 /* VoiceComposerPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9230CCC51659882375AD9E3 /* VoiceComposerPolicy.swift */; };
 		B31EAFFEA79C455D0659EC89 /* Newsreader-Italic.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 56C535065DFADBC3C6169BEC /* Newsreader-Italic.ttf */; };
 		B3A1964EA5ADA4A1EB56B6F6 /* VoiceControlState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DD630C6F3133423C6D14CE3 /* VoiceControlState.swift */; };
 		B3B73C716B92A417DBF713CB /* TextChanges.swift in Sources */ = {isa = PBXBuildFile; fileRef = F35D207A5734EC4F7EC89BEA /* TextChanges.swift */; };
@@ -502,6 +504,7 @@
 		72823DBFF6DEDD53576D3EEB /* MTBreakableElement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTBreakableElement.swift; sourceTree = "<group>"; };
 		738496E22EBFB24E7F78B2B0 /* GitWork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitWork.swift; sourceTree = "<group>"; };
 		73E37114CA55E838023F88EF /* PushKeyStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushKeyStore.swift; sourceTree = "<group>"; };
+		74FFF2DF1959C40A2DB23C16 /* VoiceBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceBar.swift; sourceTree = "<group>"; };
 		75E86C4096E15E0C9173EA04 /* MTConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTConfig.swift; sourceTree = "<group>"; };
 		75F0DCC33C87141797078AB1 /* HypergravityWidgetsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HypergravityWidgetsBundle.swift; sourceTree = "<group>"; };
 		778625A9302B312209AE9583 /* AgentWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentWidget.swift; sourceTree = "<group>"; };
@@ -623,6 +626,7 @@
 		D8CC19AF421D8FFEE4EBF313 /* PreviewBrowsing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewBrowsing.swift; sourceTree = "<group>"; };
 		D8D9968DC0CA771413608C19 /* MathParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MathParser.swift; sourceTree = "<group>"; };
 		D919A12DB7E35603770469DD /* WorkersScreens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkersScreens.swift; sourceTree = "<group>"; };
+		D9230CCC51659882375AD9E3 /* VoiceComposerPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceComposerPolicy.swift; sourceTree = "<group>"; };
 		DC7075BE81BC2505100046D5 /* TipJarManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TipJarManager.swift; sourceTree = "<group>"; };
 		DD0C9296FEF5FC1E5DA340DF /* LiveMark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveMark.swift; sourceTree = "<group>"; };
 		DD54260B8ECA697A007C8709 /* ChecksWork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChecksWork.swift; sourceTree = "<group>"; };
@@ -1023,6 +1027,7 @@
 				D3C3B88C243A4E9521F5AE1B /* SpeechInput.swift */,
 				E6C483594587DECA316D092A /* SpeechOutput.swift */,
 				4BC74C773B7FEE30092693A3 /* SpeechScript.swift */,
+				D9230CCC51659882375AD9E3 /* VoiceComposerPolicy.swift */,
 				0C3B59CAEA5D1FF9A71BA12B /* VoiceControlsSession.swift */,
 				5DD630C6F3133423C6D14CE3 /* VoiceControlState.swift */,
 				662EFA77261F0E4F2F2A5ACA /* VoiceDecisionParser.swift */,
@@ -1089,6 +1094,7 @@
 				FF345ED49B29FD970B235105 /* TipScreen.swift */,
 				D2D56FF38EA861F7C17ED770 /* ToolsScreen.swift */,
 				FA3B8F41FE814D3AB557F643 /* TrackersScreen.swift */,
+				74FFF2DF1959C40A2DB23C16 /* VoiceBar.swift */,
 				E21D5DE1A57395340D71D699 /* WhyLineSheet.swift */,
 				1894DB0616A90682B14A375E /* WorkerPicker.swift */,
 				D919A12DB7E35603770469DD /* WorkersScreens.swift */,
@@ -1692,6 +1698,8 @@
 				6298247649EEE6398F11B0E5 /* VTCanvas.swift in Sources */,
 				BB7C7BE8BA9E6CB802EE34AC /* VTGrid.swift in Sources */,
 				8C84EA75C24B2D4C71A671FD /* VTInput.swift in Sources */,
+				B10F97DFC06C66FED4CACC37 /* VoiceBar.swift in Sources */,
+				B2B3F82DD2B69CB87DCAD2D7 /* VoiceComposerPolicy.swift in Sources */,
 				B3A1964EA5ADA4A1EB56B6F6 /* VoiceControlState.swift in Sources */,
 				E54FC8D28410263FA95D97DF /* VoiceControlsSession.swift in Sources */,
 				FEB307E24196360ED1DD54C3 /* VoiceDecisionParser.swift in Sources */,

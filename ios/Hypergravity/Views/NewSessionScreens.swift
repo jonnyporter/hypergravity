@@ -19,18 +19,16 @@ struct NewSessionScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             ScreenHead(title: "New session")
+            VoiceStatusStrip(voice: draft.voice, draft: $draft.prompt, acceptsAudio: acceptsAudio, source: source)
+                .padding(.horizontal, Space.side)
             ScreenPage {
                 VStack(alignment: .leading, spacing: 0) {
                     if let source = draft.source {
                         NoteBox(text: source)
                         if let warning = draft.projectWarning { ProblemText(warning) }
-                        TextField("Message", text: $draft.prompt, axis: .vertical) // words: draft
-                            .lineLimit(2...8).padding(.vertical, 12)
-                            .looksForKeys(in: draft.prompt, keys)
-                        if keys.found != nil {
-                            ProblemText("This draft may contain a key. Check it before sending.") // words: draft
-                        }
+                        promptBox.padding(.vertical, 12)
                         Button(GlanceCopy.linkClear) {
+                            draft.voice.cancelAll()
                             draft.prompt = ""
                             draft.source = nil
                             draft.projectWarning = nil
@@ -83,6 +81,7 @@ struct NewSessionScreen: View {
                     }
                     FreelyChoices(mode: mode, approvesFiles: $draft.approvesEverything, sandbox: $draft.sandbox)
                         .padding(.top, 14)
+                    if draft.source == nil { promptBox.padding(.top, 18) }
                 }
                 .padding(.horizontal, Space.side)
             } bottom: {
@@ -90,11 +89,15 @@ struct NewSessionScreen: View {
                     if let problem { ProblemText(problem) }
                     Button(isStarting ? "Starting" : "Start", action: start)
                         .buttonStyle(.pill())
-                        .disabled(draft.folder == nil || worker == nil || isStarting)
+                        .disabled(!canStart)
                 }
             }
         }
         .screen()
+        .disabled(isStarting)
+        .onChange(of: asksForAuto || navigator.path.last != .newSession(draft)) { _, covered in
+            if covered { draft.voice.cancelAll() }
+        }
         .task { await findFolders() }
         .onChange(of: draft.folder) { _, folder in
             // One from the folder browser takes the first place.
@@ -109,6 +112,36 @@ struct NewSessionScreen: View {
     }
 
     private var worker: Worker? { draft.worker ?? appState.suggestedWorker }
+    private var acceptsAudio: Bool {
+        VoiceComposerPolicy.canRecordAudio(worker: worker, agents: appState.agents, models: currentModels,
+                                           isImportedPhoneSession: false)
+    }
+
+    private var canStart: Bool {
+        draft.folder != nil && worker != nil && !isStarting && !draft.voice.isBusy
+            && !draft.voice.state.isAttachedClipUnsupported(acceptsAudio: acceptsAudio)
+    }
+
+    private var source: DictationSource {
+        .project(path: draft.folder, workspaceName: draft.folder.map(PathWords.name))
+    }
+
+    private var promptBox: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            SectionLabel(Copy.Speaking.firstMessage)
+            TextField(ChoiceWords.prompt(isWorking: false, isWaiting: false), text: $draft.prompt, axis: .vertical)
+                .type(.body).foregroundStyle(HG.ink).lineLimit(1...6).textFieldStyle(.plain)
+                .accessibilityLabel(Copy.Speaking.firstMessage)
+                .looksForKeys(in: draft.prompt, keys)
+            if keys.found != nil {
+                ProblemText("This draft may contain a key. Check it before sending.") // words: draft
+            }
+            VoiceMicControls(voice: draft.voice, draft: $draft.prompt, acceptsAudio: acceptsAudio, source: source)
+        }
+        .padding(14)
+        .background { RoundedRectangle(cornerRadius: 18).fill(HG.raised) }
+    }
+
     private var currentModels: [ModelInfo] { appState.modelsWork?.rows ?? appState.models }
     private var model: ModelInfo? {
         guard let worker, worker.isLocal else { return nil }
@@ -187,8 +220,10 @@ struct NewSessionScreen: View {
     }
 
     private func start() {
-        guard let folder = draft.folder, let worker, !isStarting else { return }
+        guard canStart, let folder = draft.folder, let worker else { return }
         isStarting = true
+        let generation = appState.pairingGeneration
+        let acceptedAtStart = acceptsAudio
         problem = nil
         Task {
             defer { isStarting = false }
@@ -198,10 +233,19 @@ struct NewSessionScreen: View {
                     agentMode: draft.mode, sandboxPolicy: draft.sandbox,
                     contextLength: draft.context, autoApprove: draft.approvesEverything
                 )
-                guard navigator.path.last == .newSession(draft),
+                guard generation == appState.pairingGeneration, navigator.path.last == .newSession(draft),
                       let chat = ChatModel(session: session, appState: appState, tipJar: tipJar) else { return }
                 chat.draft = draft.prompt
                 chat.linkSource = draft.source
+                if let clip = draft.voice.state.attachedClip {
+                    var transfer = VoiceClipHandoff()
+                    transfer.put(clip, for: session.id)
+                    // Keep the unsent clip even if support changed. The chat checks again at Send.
+                    if let audio = transfer.take(for: chat.session.id, acceptsAudio: acceptedAtStart) {
+                        chat.voice.state.attachedClip = audio
+                        draft.voice.removeClip()
+                    }
+                }
                 navigator.replaceTop(with: .chat(chat))
             } catch {
                 problem = appState.message(for: error)

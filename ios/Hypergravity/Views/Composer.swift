@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 /// The commands that can be typed instead of a message.
 enum ChatCommand: String, CaseIterable, Identifiable {
-    case model, diff, mode, stop, term
+    case model, diff, mode, read, stop, term
 
     var id: String { rawValue }
     var word: String { "/" + rawValue }
@@ -14,6 +14,7 @@ enum ChatCommand: String, CaseIterable, Identifiable {
         case .model: return "Switch agent or model"
         case .diff: return "Show changes"
         case .mode: return "Change mode and access"
+        case .read: return Copy.Speaking.readAloud
         case .stop: return "Stop run"
         case .term: return Copy.Terminal.openTermNote
         }
@@ -128,8 +129,14 @@ struct ComposerBar: View {
 
     private var skillsProject: String { chat.session.copyOf ?? chat.session.workspacePath }
 
+    private var source: DictationSource {
+        .session(sessionID: chat.session.id, changedPaths: chat.changesResponse?.files.map(\.path) ?? [],
+                 branch: chat.changesResponse?.branch ?? chat.session.branch, workspaceName: chat.session.workspaceName)
+    }
+
     private var isCommand: Bool {
-        chat.pictures.isEmpty && chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/")
+        chat.voice.state.attachedClip == nil && chat.pictures.isEmpty && chat.pins.isEmpty
+            && chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/")
     }
 
     private var slashItems: [ChatCommand.SlashItem] {
@@ -177,6 +184,8 @@ struct ComposerBar: View {
                     }
                 }
                 VStack(alignment: .leading, spacing: 0) {
+                    VoiceStatusStrip(voice: chat.voice, draft: $chat.draft, acceptsAudio: chat.acceptsAudio,
+                                     source: source, imported: chat.session.isImportedPhone)
                     if !chat.pictures.isEmpty || chat.isAddingPictures { pictures }
                     if !chat.pins.isEmpty {
                         PinLines(pins: chat.pins) { pin in chat.pins.removeAll { $0.id == pin.id } }
@@ -200,6 +209,9 @@ struct ComposerBar: View {
             }
         }
         .looksForKeys(in: chat.draft, keys)
+        .onChange(of: picksPictures || showsReach || pendingTrustAction != nil) { _, covered in
+            if covered { chat.voice.cancelAll() }
+        }
         .task(id: chat.socket.agentState.isActive) {
             PhoneFiles.of(chat.client).runChanged(in: .session(chat.session.id), isWorking: chat.socket.agentState.isActive)
         }
@@ -526,12 +538,16 @@ struct ComposerBar: View {
     private func buttons(_ isFilled: Bool) -> some View {
         // Two answers need the room while it works, and nobody else can take over then.
         let isSteering = chat.isWorking && chat.canSend && !isCommand
+        let mic = VoiceMicControls(voice: chat.voice, draft: $chat.draft, acceptsAudio: chat.acceptsAudio,
+                                   source: source, imported: chat.session.isImportedPhone)
+            .disabled(chat.sendingDraft)
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
                 reach
                 Group { if isSteering { Color.clear.frame(height: 1) } else { who.padding(.leading, 6) } }
                     // So little of a name is enough before the buttons go below.
                     .frame(idealWidth: isSteering ? 4 : 84, maxWidth: .infinity, alignment: .leading)
+                mic
                 sendButtons(isSteering, isFilled)
             }
             VStack(alignment: .leading, spacing: 4) {
@@ -539,11 +555,15 @@ struct ComposerBar: View {
                     reach
                     if !isSteering { who }
                 }
-                HStack(spacing: 8) { sendButtons(isSteering, isFilled) }
+                HStack(spacing: 8) {
+                    mic
+                    sendButtons(isSteering, isFilled)
+                }
             }
             VStack(alignment: .leading, spacing: 4) {
                 reach
                 if !isSteering { who }
+                mic
                 VStack(alignment: .leading, spacing: 8) { sendButtons(isSteering, isFilled) }
             }
         }
@@ -618,6 +638,11 @@ struct ComposerBar: View {
     // MARK: Actions
 
     private func send(_ steer: SteerMode?) {
+        guard !chat.voice.isBusy, !chat.session.isImportedPhone else { return }
+        if chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "/read" {
+            _ = run("/read")
+            return
+        }
         if isCommand, run(chat.draft) { return }
         // A key belongs into a file and not into a conversation, so a message with one waits.
         guard chat.canSend, keys.maySend(chat.draft) else { return }
@@ -635,6 +660,7 @@ struct ComposerBar: View {
             switch command {
             case .model: navigator.open(.chatModels(chat))
             case .diff: navigator.open(.chatChanges(chat))
+            case .read: chat.readLastAnswer()
             case .stop: chat.stop()
             case .term:
                 switch appState.terminalSupport.slashTermOutcome {

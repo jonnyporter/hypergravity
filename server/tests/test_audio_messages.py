@@ -10,7 +10,7 @@ from collections.abc import AsyncIterator
 from functools import partial
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import aiosqlite
 import pytest
@@ -469,8 +469,27 @@ def test_parse_audio_clip_validation_and_caps() -> None:
             parse_audio_clip(bad_payload)
 
 
+@pytest.mark.parametrize("event", ["send_message", "steer"])
+async def test_move_lock_blocks_audio_before_dispatch(event: str) -> None:
+    agent = AsyncMock()
+    agent.keeper = Mock()
+    agent.keeper.move_lock_reason.return_value = "moving"
+    sent: list[dict[str, Any]] = []
+    await dispatch_ws_client_event(
+        session_id="s-1",
+        payload={"type": event, "content": "listen", "audio": _audio_dict()},
+        agent=agent,
+        send_json=_append_async(sent),
+        rights="all",
+    )
+    assert sent == [{"type": "error", "message": "moving"}]
+    agent.handle_user_message.assert_not_awaited()
+    agent.handle_steer.assert_not_awaited()
+
+
 async def test_dispatch_ws_enforces_12mb_cap_and_audio_validation() -> None:
     agent = AsyncMock()
+    agent.keeper = None  # Match a new AgentRunner. The lock check is synchronous.
     sent: list[dict[str, Any]] = []
 
     oversized_cases = [
@@ -1630,6 +1649,36 @@ async def test_handle_steer_audio_invalidated_by_model_switch_keeps_turn_and_pro
         await asyncio.gather(step_task, return_exceptions=True)
 
 
+async def test_slow_model_check_cannot_remove_audio_after_switching_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws_dir = tmp_path / "ws"
+    ws_dir.mkdir()
+    app, _, db = _make_test_app(tmp_path, ws_dir, _AudioMockLM())
+    async with app.router.lifespan_context(app):
+        agent = app.state.agent
+        session = await db.create_session(
+            title="Switch", workspace_path=str(ws_dir), agent_id="local", model_id="text-local"
+        )
+        rt = agent._rt(session.id)
+        queued = QueuedSteer(id="waiting", content="listen", created_at="2026-12-26T00:00:00Z")
+        rt.steer_queue.append(queued)
+        audio = parse_audio_clip(_audio_dict())
+        rt.pending_steer_audio[queued.id] = [audio]
+
+        async def switches_back(current: Any) -> bool:
+            if current.model_id == "audio-local":
+                return True
+            await db.update_session(session.id, model_id="audio-local")
+            await agent.notify_session_updated(session.id, model_or_agent_changed=True)
+            return False
+
+        monkeypatch.setattr(agent, "_session_accepts_audio", switches_back)
+        await agent.notify_session_updated(session.id, model_or_agent_changed=True)
+        assert rt.steer_queue == [queued]
+        assert rt.pending_steer_audio == {queued.id: [audio]}
+
+
 async def test_handle_load_model_drops_unsupported_queued_audio_steers(tmp_path: Path) -> None:
     ws_dir = tmp_path / "ws"
     ws_dir.mkdir()
@@ -1664,6 +1713,9 @@ async def test_handle_load_model_drops_unsupported_queued_audio_steers(tmp_path:
         if task is not None:
             await task
 
+        assert rt.model_revision == 1
+        changed = await db.get_session(sid)
+        assert changed is not None and changed.model_id == "text-local"
         assert any(ev.get("type") == "steer_cancelled" and ev.get("steer_id") == "st-load" for ev in seen)
         assert any(ev.get("type") == "error" and ev.get("message") == words.AUDIO_UNSUPPORTED for ev in seen)
         assert rt.steer_queue == []

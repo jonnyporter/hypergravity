@@ -120,7 +120,9 @@ struct HypergravityApp: App {
             navigator.open(.project(path))
         case let .newPrompt(project, prompt, from):
             let prepared = PreparedPrompt(project: project, prompt: prompt, from: from, paths: knownPaths)
-            if let existing = openDraft, !existing.prompt.isEmpty || existing.folder != nil || existing.worker != nil {
+            if let existing = openDraft, !existing.prompt.isEmpty || existing.folder != nil || existing.worker != nil
+                || existing.voice.isBusy || existing.voice.state.attachedClip != nil {
+                existing.voice.cancelAll()
                 replacement = prepared
             } else {
                 prepare(prepared)

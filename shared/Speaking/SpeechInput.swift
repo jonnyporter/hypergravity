@@ -32,6 +32,8 @@ final class SpeechInput: ObservableObject {
     private var analyzerCancel: (@Sendable () async -> Void)?
     private var analyzerFinalize: (@Sendable () async -> Void)?
     private var transcriptAccumulator = SpeechTranscriptAccumulator()
+    // The recognizer can finish after the microphone closes and activeOrigin clears.
+    private var transcriptOrigin: ListeningOrigin = .userDictateTap
     private var emittedFinal = false
     private var isFinalizingStop = false
     private var ownsAudioSession = false
@@ -84,8 +86,12 @@ final class SpeechInput: ObservableObject {
         return locale.identifier
     }
 
-    nonisolated static func resolvedFinalTranscript(callbackText: String, partialTranscript: String) -> String {
+    nonisolated static func resolvedFinalTranscript(
+        callbackText: String, partialTranscript: String, origin: ListeningOrigin = .userDictateTap,
+        failed: Bool = false
+    ) -> String {
         let trimmed = callbackText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if origin == .userVoiceAnswer && (failed || trimmed.isEmpty) { return "" }
         return trimmed.isEmpty ? partialTranscript : callbackText
     }
 
@@ -133,6 +139,7 @@ final class SpeechInput: ObservableObject {
         partialTranscript = ""
         finalTranscript = ""
         transcriptAccumulator.reset()
+        transcriptOrigin = origin
         emittedFinal = false
         isPreparing = true
         sessionGeneration += 1
@@ -234,7 +241,7 @@ final class SpeechInput: ObservableObject {
             finalizeFallbackTranscriptIfNeeded()
             deactivateAudioSessionIfNeeded()
         } else {
-            // If legacy recognition does not deliver a final callback promptly, emit the partial text.
+            // Only editable drafts can use a partial result on timeout.
             let generation = sessionGeneration
             isFinalizingStop = true
             legacyFallbackTask?.cancel()
@@ -508,8 +515,7 @@ final class SpeechInput: ObservableObject {
                     self.onPartial?(combined)
                 }
                 guard let self, self.sessionGeneration == generation, !Task.isCancelled else { return }
-                let combined = self.transcriptAccumulator.combined
-                self.recordFinalTranscript(combined)
+                self.recordFinalTranscript(self.transcriptAccumulator.transcript(for: origin))
                 self.stopAudioEngine()
                 self.isListening = false
                 self.isFinalizingStop = false
@@ -630,7 +636,8 @@ final class SpeechInput: ObservableObject {
                         self.legacyFallbackTask = nil
                         let resolved = Self.resolvedFinalTranscript(
                             callbackText: text,
-                            partialTranscript: self.partialTranscript
+                            partialTranscript: self.partialTranscript,
+                            origin: origin, failed: hasError
                         )
                         self.recordFinalTranscript(resolved)
                         self.recognitionTask = nil
@@ -658,11 +665,9 @@ final class SpeechInput: ObservableObject {
                     self.bargeInGate.stopListening()
                     self.activeOrigin = nil
                     self.deactivateAudioSessionIfNeeded()
-                    if !self.emittedFinal && !self.partialTranscript.isEmpty {
-                        self.recordFinalTranscript(self.partialTranscript)
-                    } else if !self.emittedFinal {
-                        if wasActive { self.error = .dictationFailed }
-                        self.recordFinalTranscript("")
+                    if !self.emittedFinal {
+                        if wasActive && self.partialTranscript.isEmpty { self.error = .dictationFailed }
+                        self.finalizeFallbackTranscriptIfNeeded()
                     }
                 }
             }
@@ -685,8 +690,9 @@ final class SpeechInput: ObservableObject {
 
     private func finalizeFallbackTranscriptIfNeeded() {
         guard !emittedFinal else { return }
-        let candidate = finalTranscript.isEmpty ? partialTranscript : finalTranscript
-        recordFinalTranscript(candidate)
+        recordFinalTranscript(Self.resolvedFinalTranscript(
+            callbackText: finalTranscript, partialTranscript: partialTranscript, origin: transcriptOrigin
+        ))
     }
 
     private func failActiveAnalyzer(generation: Int, error: VoiceControlError) {

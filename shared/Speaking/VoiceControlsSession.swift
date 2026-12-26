@@ -357,7 +357,7 @@ final class MorningReportAudioModel {
         self.playback = playback ?? .shared
     }
 
-    var canReadAloud: Bool { report != nil }
+    var canReadAloud: Bool { VoiceComposerPolicy.hasMorningReportContent(report) }
     var isReading: Bool { playback.isReading(.morningReport) }
     var isPreparing: Bool { playback.activeTarget == .morningReport && playback.isPreparing }
 
@@ -384,7 +384,7 @@ final class MorningReportAudioModel {
 
     @discardableResult
     func toggleReadAloud() -> Bool {
-        guard let report else { return false }
+        guard canReadAloud, let report else { return false }
         let started = playback.toggleMorningReport(report)
         error = started ? nil : playback.error
         return started
@@ -518,11 +518,7 @@ final class VoiceControlsModel {
     // MARK: - Pure helpers
 
     static func lastAssistantAnswer(in messages: [ChatMessage]) -> String? {
-        for message in messages.reversed() where message.role == .assistant {
-            let trimmed = message.content.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty { return trimmed }
-        }
-        return nil
+        VoiceComposerPolicy.lastReadableMessage(in: messages)?.content.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     static func fileChanges(from changes: WorkspaceChangesResponse?) -> [SpeechScript.FileChange] {
@@ -539,9 +535,9 @@ final class VoiceControlsModel {
         agentID: String,
         acceptsAudio: Bool
     ) -> Bool {
-        guard !isBusy, VoiceControlState.canSend(to: agentID), isConnected else { return false }
-        guard hasTextOrImages || state.attachedClip != nil else { return false }
-        return !state.isAttachedClipUnsupported(acceptsAudio: acceptsAudio)
+        guard !isBusy, isConnected else { return false }
+        return VoiceComposerPolicy.canSend(hasTextOrImages: hasTextOrImages, hasAudioClip: state.attachedClip != nil,
+                                           acceptsAudio: acceptsAudio, agentID: agentID)
     }
 
     func sendRefusalMessage(

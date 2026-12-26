@@ -3895,6 +3895,12 @@ enum Copy {
     // MARK: - Speaking and listening
 
     enum Speaking {
+        static let nothingToRead = "Nothing to read aloud yet." // words: draft
+        static let readAloudHint = "Reads the last answer aloud" // words: draft
+        static let readSummaryHint = "Reads a summary of these changes aloud" // words: draft
+        static let micMode = "Microphone mode" // words: draft
+        static let firstMessage = "First message" // words: draft
+        static let morningReport = "Morning report" // words: draft
         // words: draft
         /// Where: mic button label. Longest: 16.
         static let dictate = "Dictate"

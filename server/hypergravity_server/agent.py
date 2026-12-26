@@ -1697,11 +1697,14 @@ class AgentRunner:
                 s.audio_clips for s in rt.steer_queue
             ):
                 return
+            revision = rt.model_revision
         session = await self.db.get_session(session_id)
         if session is not None and await self._session_accepts_audio(session):
             return
         removed_ids: list[str] = []
         async with rt.lock:
+            if revision != rt.model_revision:
+                return
             kept: list[QueuedSteer] = []
             for steer in rt.steer_queue:
                 if steer.audio_clips or steer.id in rt.pending_steer_audio:
@@ -2622,9 +2625,10 @@ class AgentRunner:
                         context_length=validated.context_length,
                     )
                     if updated is not None:
-                        await self.notify_session_updated(
-                            session_id, model_or_agent_changed=True
-                        )
+                        rt.model_revision += 1
+                # Audio validation takes the same lock and can wait for the model list.
+                if updated is not None:
+                    await self._drop_unsupported_audio_steers(session_id)
                 await _set_load_status("idle", f"Loaded {validated.model_id}")
             except asyncio.CancelledError:
                 raise

@@ -81,6 +81,8 @@ targets:
         NSCameraUsageDescription: "The camera scans the code your Mac shows to pair this phone."
         NSFaceIDUsageDescription: "Face ID confirms approvals with something at stake and protects hidden values in .env."
         NSLocalNetworkUsageDescription: "Hypergravity talks to your Mac over your Wi-Fi."
+        NSMicrophoneUsageDescription: "Microphone access stays on this device unless you record an audio clip to send."
+        NSSpeechRecognitionUsageDescription: "Speech recognition turns what you say into text on this device."
         NSBonjourServices:
           - "_hypergravity._tcp"
         CFBundleURLTypes:

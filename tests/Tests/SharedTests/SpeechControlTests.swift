@@ -578,6 +578,24 @@ struct VoiceControlStateTests {
         #expect(fallbackStop.stoppedToken == third)
     }
 
+    @Test func onlyEditableDraftsCanRecoverPartialSpeech() {
+        for origin in [ListeningOrigin.userDictateTap, .userDictateHold, .userVoiceAnswer] {
+            let partial = SpeechInput.resolvedFinalTranscript(callbackText: "", partialTranscript: "yes", origin: origin)
+            #expect(partial == (origin == .userVoiceAnswer ? "" : "yes"))
+        }
+        #expect(SpeechInput.resolvedFinalTranscript(callbackText: "yes", partialTranscript: "yes",
+                                                     origin: .userVoiceAnswer, failed: true).isEmpty)
+        #expect(SpeechInput.resolvedFinalTranscript(callbackText: "no", partialTranscript: "yes",
+                                                     origin: .userVoiceAnswer) == "no")
+        var segments = SpeechTranscriptAccumulator()
+        segments.record(segment: "yes", isFinal: true)
+        segments.record(segment: "wait", isFinal: false)
+        #expect(segments.transcript(for: .userVoiceAnswer).isEmpty)
+        #expect(segments.transcript(for: .userDictateTap) == "yes wait")
+        segments.record(segment: "wait", isFinal: true)
+        #expect(segments.transcript(for: .userVoiceAnswer) == "yes wait")
+    }
+
     @Test func transcriptAccumulatorKeepsAllFinalizedSegmentsAndVolatileTail() {
         var accumulator = SpeechTranscriptAccumulator()
         accumulator.record(segment: "Fix the", isFinal: false)
@@ -639,6 +657,109 @@ struct VoiceControlStateTests {
         #expect(arbitrator.releaseAction(for: .audioRecorder) == .switchToPlayback)
         #expect(arbitrator.releaseAction(for: .speechOutput) == .deactivate)
     }
+    @Test func pinsCanGoAloneButNeverDropAnUnsupportedClip() {
+        for hasClip in [false, true] {
+            let allowed = VoiceComposerPolicy.canSend(
+                draft: "", pictureCount: 0, pinCount: 1, isAddingPictures: false, hasAudioClip: hasClip,
+                acceptsAudio: false, agentID: "local"
+            )
+            #expect(allowed == !hasClip)
+        }
+    }
+
+    @Test func localAudioRequiresAnExplicitCapabilityOnTheSelectedModel() {
+        let voice = ModelInfo(id: "speech", displayName: "Speech", acceptsAudio: true)
+        let text = ModelInfo(id: "text", displayName: "Text")
+        let models = [text, voice]
+        #expect(VoiceComposerPolicy.canRecordAudio(worker: Worker(modelID: "speech"), agents: [], models: models, isImportedPhoneSession: false))
+        #expect(!VoiceComposerPolicy.canRecordAudio(worker: Worker(modelID: "text"), agents: [], models: models, isImportedPhoneSession: false))
+        #expect(!VoiceComposerPolicy.canRecordAudio(worker: Worker(modelID: "speech"), agents: [], models: models, isImportedPhoneSession: true))
+    }
+
+    @Test func voiceComposerPolicyGuardsAudioWithoutBackendSupportAndBlocksPhoneSends() throws {
+        // Older helpers omitting `accepts_audio` (state before a8-1b) keep audio recording disabled.
+        let legacyModel = try JSONDecoder().decode(
+            AgentInfo.Model.self,
+            from: Data(#"{"id":"sonnet","name":"Sonnet"}"#.utf8)
+        )
+        let audioModel = AgentInfo.Model(id: "voice-1", name: "Voice 1", acceptsAudio: true)
+        let agent = AgentInfo(id: "claude", name: "Claude Code", models: [legacyModel, audioModel], defaultModel: "sonnet")
+
+        #expect(!VoiceComposerPolicy.canRecordAudio(worker: nil, agents: [agent], isImportedPhoneSession: false))
+        #expect(!VoiceComposerPolicy.canRecordAudio(worker: Worker(modelID: "local-1"), agents: [agent], isImportedPhoneSession: false))
+        #expect(!VoiceComposerPolicy.canRecordAudio(worker: Worker(agentID: "claude", modelID: "sonnet"), agents: [agent], isImportedPhoneSession: false))
+        #expect(!VoiceComposerPolicy.canRecordAudio(worker: Worker(agentID: "claude", modelID: "voice-1"), agents: [agent], isImportedPhoneSession: true))
+        #expect(!VoiceComposerPolicy.canRecordAudio(worker: Worker(agentID: "phone", modelID: "apple-foundation"), agents: [agent], isImportedPhoneSession: false))
+        #expect(VoiceComposerPolicy.canRecordAudio(worker: Worker(agentID: "claude", modelID: "voice-1"), agents: [agent], isImportedPhoneSession: false))
+
+        #expect(VoiceComposerPolicy.sendPath(hasAudioClip: false, acceptsAudio: false) == .plain)
+        #expect(VoiceComposerPolicy.sendPath(hasAudioClip: true, acceptsAudio: false) == .blockedUnsupportedAudio)
+        #expect(VoiceComposerPolicy.sendPath(hasAudioClip: true, acceptsAudio: true) == .withAudio)
+
+        #expect(!VoiceComposerPolicy.canSend(draft: "Hi", pictureCount: 1, isAddingPictures: false, hasAudioClip: true, acceptsAudio: true, agentID: "phone"))
+        #expect(!VoiceComposerPolicy.canSend(draft: "Hi", pictureCount: 0, isAddingPictures: false, hasAudioClip: true, acceptsAudio: false, agentID: "claude"))
+        #expect(!VoiceComposerPolicy.canSend(draft: "", pictureCount: 0, isAddingPictures: true, hasAudioClip: true, acceptsAudio: true, agentID: "claude"))
+        #expect(VoiceComposerPolicy.canSend(draft: "", pictureCount: 0, isAddingPictures: false, hasAudioClip: true, acceptsAudio: true, agentID: "claude"))
+        #expect(VoiceComposerPolicy.canSend(draft: "Hi", pictureCount: 0, isAddingPictures: false, hasAudioClip: false, acceptsAudio: false, agentID: "claude"))
+        #expect(!VoiceComposerPolicy.canSend(draft: "   ", pictureCount: 0, isAddingPictures: false, hasAudioClip: false, acceptsAudio: false, agentID: "claude"))
+    }
+
+    @Test func voiceComposerRecoveryReadAloudAndHandoffDecisions() {
+        #expect(VoiceComposerPolicy.missingLocaleActions(supportsInAppDownload: true) == [.downloadLanguage, .openSettings])
+        #expect(VoiceComposerPolicy.missingLocaleActions(supportsInAppDownload: false) == [.openSettings])
+
+        let changed = DictationCleanupReceipt(
+            rawTranscript: "um fix it",
+            cleanedTranscript: "fix it",
+            previousDraft: "Hey",
+            appliedDraft: "Hey fix it"
+        )
+        #expect(VoiceComposerPolicy.canUndoCleanup(receipt: changed, currentDraft: "Hey fix it"))
+        #expect(!VoiceComposerPolicy.canUndoCleanup(receipt: changed, currentDraft: "Hey fix it now"))
+        let unchanged = DictationCleanupReceipt(
+            rawTranscript: "Fix it",
+            cleanedTranscript: "Fix it",
+            previousDraft: "",
+            appliedDraft: "Fix it"
+        )
+        #expect(!VoiceComposerPolicy.canUndoCleanup(receipt: unchanged, currentDraft: "Fix it"))
+
+        let messages = [
+            ChatMessage(id: "u1", sessionID: "s1", role: .user, content: "Check this"),
+            ChatMessage(id: "a1", sessionID: "s1", role: .assistant, content: "First answer."),
+            ChatMessage(id: "a2", sessionID: "s1", role: .assistant, content: "   "),
+            ChatMessage(id: "t1", sessionID: "s1", role: .tool, content: "tool output"),
+        ]
+        #expect(VoiceComposerPolicy.lastReadableMessage(in: messages)?.id == "a1")
+        #expect(VoiceComposerPolicy.lastReadableMessage(in: [messages[0], messages[2]]) == nil)
+
+        let reports: [(SpeechScript.MorningReport?, Bool)] = [
+            (nil, false),
+            (.init(), false),
+            (.init(stopReason: "   "), false),
+            (.init(cost: .init()), false),
+            (.init(cost: .init(durationSeconds: 1e100)), false),
+            (.init(cost: .init(durationSeconds: 1)), true),
+            (.init(stopReason: "Disk low"), true),
+            (.init(ready: [.init(title: "Fix bug")]), true),
+            (.init(cost: .init(localTasks: 1)), true),
+        ]
+        for (report, expected) in reports {
+            let readable = VoiceComposerPolicy.hasMorningReportContent(report)
+            #expect(readable == expected, "Report \(String(describing: report))")
+        }
+
+        var handoff = VoiceClipHandoff()
+        let clip = AudioPayload(id: "h1", rawData: Data(repeating: 7, count: 32), durationSeconds: 1.5)
+        handoff.put(clip, for: "s-new")
+        #expect(handoff.take(for: "s-other", acceptsAudio: true) == nil)
+        #expect(handoff.take(for: "s-new", acceptsAudio: true) == clip)
+        #expect(handoff.take(for: "s-new", acceptsAudio: true) == nil)
+
+        handoff.put(clip, for: "s-no-audio")
+        #expect(handoff.take(for: "s-no-audio", acceptsAudio: false) == nil)
+        #expect(handoff.take(for: "s-no-audio", acceptsAudio: true) == nil)
+    }
 }
 
 struct SpeakingCopyTests {
@@ -692,6 +813,12 @@ struct SpeakingCopyTests {
             Copy.Speaking.importedPhoneNote,
             Copy.Speaking.removeClip,
             Copy.Speaking.removeClipHint,
+            Copy.Speaking.nothingToRead,
+            Copy.Speaking.readAloudHint,
+            Copy.Speaking.readSummaryHint,
+            Copy.Speaking.micMode,
+            Copy.Speaking.firstMessage,
+            Copy.Speaking.morningReport,
             Copy.Decisions.heading,
             Copy.Decisions.empty,
             Copy.Decisions.checking,

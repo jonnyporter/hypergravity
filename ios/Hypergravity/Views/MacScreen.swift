@@ -23,6 +23,7 @@ struct MacScreen: View {
     @State private var isToolsSupported = false
     @State private var toolsGeneration: UInt64 = 0
     @State private var showsTools = false
+    @State private var report = MorningReportAudioModel()
     @State private var workersResponse: WorkersResponse?
     @State private var workersSupport: APIClient.WorkersSupport?
     @State private var isLoadingWorkers = false
@@ -107,6 +108,9 @@ struct MacScreen: View {
                 await appState.refreshLiveSilently()
             }
         }
+        .task(id: "\(watchesLive)-\(appState.pairingGeneration)-\(appState.networkGeneration)") {
+            if watchesLive { await loadReport() }
+        }
         .task(id: agentsTaskID) {
             guard watchesLive else { return }
             await watchAgents()
@@ -121,6 +125,7 @@ struct MacScreen: View {
             _ = await (toolsTask, workersTask, identityTask, placesTask, guestsTask)
         }
         .onChange(of: appState.pairingGeneration) { _, _ in
+            report.setInjectedReport(nil)
             toolsGeneration &+= 1
             toolsSnapshot = nil
             isToolsSupported = false
@@ -252,6 +257,14 @@ struct MacScreen: View {
         ScreenPage {
             VStack(spacing: 0) {
                 memory
+                if report.canReadAloud {
+                    HStack {
+                        Text(Copy.Speaking.morningReport).type(.row).foregroundStyle(HG.ink)
+                        Spacer()
+                        ReadAloudControl(target: .morningReport) { report.toggleReadAloud() }
+                    }.padding(.horizontal, Space.side)
+                    if let error = report.error { WorkProblem(text: error.message) }
+                }
                 ComputersSection(onSelectPlace: openPlace)
                     .padding(.horizontal, Space.side)
                     .padding(.top, 24)
@@ -282,6 +295,7 @@ struct MacScreen: View {
                 await refreshAgentsOnce(again: true)
                 await refreshWorkersOnce()
                 await refreshToolsOnce()
+                await loadReport()
                 _ = await (identityTask, placesTask, guestsTask)
             }
         }
@@ -484,6 +498,11 @@ struct MacScreen: View {
             .padding(.horizontal, Space.side)
             .padding(.top, 20)
         }
+    }
+
+    private func loadReport() async {
+        guard let client = appState.apiClient else { return }
+        await report.load { try? await client.fetchMorningReportSummary() }
     }
 
     private func refreshToolsOnce() async {

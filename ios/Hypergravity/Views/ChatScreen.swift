@@ -209,6 +209,9 @@ struct ChatScreen: View {
         .screen()
         .environment(\.isMacInReach, chat.isInReach)
         .onAppear { chat.open() }
+        .onChange(of: isOnTop && isWritableHere && !showsTip && !showsShareSheet && !showsMoveSheet && navigator.workersSheet == nil) { _, visible in
+            if !visible { chat.voice.cancelAll() }
+        }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .background: cameFromBackground = true
@@ -1249,6 +1252,7 @@ private struct Conversation: View {
                 isAttached: chat.socket.connectionState != .disconnected,
                 completedRefreshKey: chat.completedTargetRefreshKey
             )
+            let lastAnswer = VoiceComposerPolicy.lastReadableMessage(in: chat.socket.messages)?.id
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
@@ -1256,7 +1260,7 @@ private struct Conversation: View {
                             EarlierMessages(count: hidden) { showEarlier() }
                         }
                         ForEach(items.dropFirst(hidden)) { item in
-                            view(for: item)
+                            view(for: item, lastAnswer: lastAnswer)
                                 .id(item.id)
                         }
                         ending
@@ -1364,11 +1368,17 @@ private struct Conversation: View {
     }
 
     @ViewBuilder
-    private func view(for item: TranscriptItem) -> some View {
+    private func view(for item: TranscriptItem, lastAnswer: String?) -> some View {
         switch item {
         case let .message(message):
             if message.role == .assistant {
-                MessageText(text: message.content).equatable()
+                VStack(alignment: .leading, spacing: 2) {
+                    MessageText(text: message.content).equatable()
+                    if lastAnswer == message.id {
+                        ReadAloudControl(target: .answer(sessionID: chat.session.id)) { chat.readLastAnswer() }
+                            .disabled(chat.voice.isBusy)
+                    }
+                }
             } else if message.wasAsked?.isHandOver == true {
                 HandOverMessageRow(
                     message: message,
@@ -1428,6 +1438,7 @@ private struct Conversation: View {
             QueuedMessage(
                 text: queued.content,
                 pictureCount: queued.imageDataURLs.count,
+                audio: queued.audioClips,
                 place: index == 0 ? "Next in queue" : "Number \(index + 1) in queue",
                 isBusy: chat.socket.cancellingSteerIDs.contains(queued.id),
                 onSendNow: { chat.sendNow(queued) },
@@ -1490,6 +1501,8 @@ private struct BlankConversation: View {
                                 LinkRowLabel(title: words, minHeight: 48)
                             }
                             .buttonStyle(.row)
+                            .disabled(chat.session.isImportedPhone || !chat.draft.isEmpty || chat.voice.isBusy
+                                || chat.voice.state.attachedClip != nil || !chat.pictures.isEmpty || !chat.pins.isEmpty)
                         }
                     }
                     Spacer(minLength: 12)

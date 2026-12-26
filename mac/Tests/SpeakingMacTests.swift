@@ -570,6 +570,11 @@ final class SpeakingMacTests: XCTestCase {
         XCTAssertFalse(morning.canReadAloud)
         XCTAssertFalse(morning.toggleReadAloud())
 
+        morning.setInjectedReport(.init())
+        XCTAssertFalse(VoiceComposerPolicy.hasMorningReportContent(.init()))
+        XCTAssertFalse(morning.canReadAloud)
+        XCTAssertFalse(morning.toggleReadAloud())
+
         let report = SpeechScript.MorningReport(
             ready: [.init(title: "Retry backoff", proof: "12 passed")],
             cost: .init(durationSeconds: 300, localTasks: 1)
