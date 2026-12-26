@@ -100,6 +100,10 @@ from .models import (
 from .notifications import Notifications
 from .pairing import identity, new_pairing_code, pairing_places
 from .phone_import import register_phone_import_routes
+from .preview import proof as preview_proof
+from .preview.api import register_preview_routes
+from .preview.browser_tools import browser_commands
+from .preview.simulators import SimulatorConflictError, SimulatorInputError, SimulatorService
 from .projects import Projects
 from .races import Races
 from .relay import Relay
@@ -194,6 +198,12 @@ async def _remove_session_files(
         await forget_snapshots(session.copy_of or session.workspace_path, session.id)
     except (GitProblem, OSError):
         pass  # The session is gone, which is what was asked for.
+    try:
+        await asyncio.to_thread(preview_proof.delete_session, session.id)
+    except ValueError:
+        logger.warning("Skipped proof cleanup for invalid session ID")
+    except OSError:
+        pass  # The session is gone, which is what was asked for.
     return kept, note
 
 
@@ -222,6 +232,8 @@ async def _purge_session(
     if not deleted:
         return None, None
     work.forget(session_id)
+    if (simulators := getattr(app.state, "simulators", None)) is not None:
+        simulators.release_session(session_id)
     await app.state.notifications.on_session_deleted(session_id)
     agent.nets.forget(session_id)
     await app.state.lmstudio.forget(session_id)
@@ -407,11 +419,17 @@ async def dispatch_ws_client_event(
     agent: AgentRunner,
     send_json: Callable[[dict[str, Any]], Awaitable[None]],
     rights: str | None,
+    websocket: Any | None = None,
+    is_phone: bool = False,
 ) -> None:
     """Does what came over the WebSocket of a session."""
     if not isinstance(payload, dict):
         return
     msg_type = payload.get("type")
+    ws_scope = getattr(websocket, "scope", None)
+    caller_is_phone = is_phone or (
+        isinstance(ws_scope, dict) and ("phone" in ws_scope or "guest" in ws_scope)
+    )
 
     async def deny() -> None:
         await send_json({"type": "error", "message": words.INSUFFICIENT_RIGHTS})
@@ -421,6 +439,20 @@ async def dispatch_ws_client_event(
             await deny()
             return
         await send_json({"type": "pong"})
+    elif msg_type == "preview_attached":
+        if caller_is_phone or not has_rights(rights, "mac_only"):
+            await send_json({"type": "error", "message": words.MAC_ONLY})
+            return
+        if websocket is not None:
+            hub = agent.keeper.browser_commands if agent.keeper is not None else browser_commands
+            hub.attach(session_id, websocket)
+    elif msg_type == "preview_detached":
+        if caller_is_phone or not has_rights(rights, "mac_only"):
+            await send_json({"type": "error", "message": words.MAC_ONLY})
+            return
+        if websocket is not None:
+            hub = agent.keeper.browser_commands if agent.keeper is not None else browser_commands
+            hub.detach(session_id, websocket)
     elif msg_type == "send_message":
         if not has_rights(rights, "all"):
             await deny()
@@ -429,15 +461,20 @@ async def dispatch_ws_client_event(
         images = payload.get("images") or []
         if not isinstance(images, list):
             images = []
+        raw_pins = payload.get("pins")
+        if raw_pins is not None and not isinstance(raw_pins, list):
+            await send_json({"type": "error", "message": "Invalid preview pin."})  # words: draft
+            return
         raw_attachments = payload.get("attachments")
-        if raw_attachments is None or raw_attachments == []:
-            await agent.handle_user_message(session_id, content, images)
-        elif not isinstance(raw_attachments, list):
+        if raw_attachments is not None and not isinstance(raw_attachments, list):
             await send_json({"type": "error", "message": "Invalid message attachment."})  # words: draft
-        else:
-            await agent.handle_user_message(
-                session_id, content, images, attachments=raw_attachments
-            )
+            return
+        extra: dict[str, Any] = {}
+        if raw_pins:
+            extra["pins"] = raw_pins
+        if raw_attachments:
+            extra["attachments"] = raw_attachments
+        await agent.handle_user_message(session_id, content, images, **extra)
     elif msg_type == "steer":
         if not has_rights(rights, "all"):
             await deny()
@@ -447,15 +484,20 @@ async def dispatch_ws_client_event(
         images = payload.get("images") or []
         if not isinstance(images, list):
             images = []
+        raw_pins = payload.get("pins")
+        if raw_pins is not None and not isinstance(raw_pins, list):
+            await send_json({"type": "error", "message": "Invalid preview pin."})  # words: draft
+            return
         raw_attachments = payload.get("attachments")
-        if raw_attachments is None or raw_attachments == []:
-            await agent.handle_steer(session_id, content, mode=mode, images=images)
-        elif not isinstance(raw_attachments, list):
+        if raw_attachments is not None and not isinstance(raw_attachments, list):
             await send_json({"type": "error", "message": "Invalid message attachment."})  # words: draft
-        else:
-            await agent.handle_steer(
-                session_id, content, mode=mode, images=images, attachments=raw_attachments
-            )
+            return
+        extra = {}
+        if raw_pins:
+            extra["pins"] = raw_pins
+        if raw_attachments:
+            extra["attachments"] = raw_attachments
+        await agent.handle_steer(session_id, content, mode=mode, images=images, **extra)
     elif msg_type == "cancel_steer":
         if not has_rights(rights, "all"):
             await deny()
@@ -475,7 +517,7 @@ async def dispatch_ws_client_event(
             return
         approval_id = str(payload.get("approval_id") or "")
         decision = str(payload.get("decision") or "")
-        if decision not in ("approve", "reject", "approve_session", "approve_always"):
+        if decision not in ("approve", "reject", "approve_session", "approve_always", "allow_site"):
             await send_json(
                 {
                     "type": "error",
@@ -692,6 +734,8 @@ def create_app(
     enable_wormhole: bool | None = None,
     network: socket.socket | None = None,
     callers: Callers | None = None,
+    mac_app_secret: str | None = None,
+    simulators: SimulatorService | None = None,
 ) -> FastAPI:
     """The helper. What serves it over HTTP must listen on 127.0.0.1 alone. Phones come in through
     `network` and the relay, and only over their own channel (door.py). `callers` sends away
@@ -768,6 +812,21 @@ def create_app(
         app.state.projects = projects
         app.state.work = work
         app.state.steps = steps
+        sim_service = simulators or getattr(app.state, "simulators", None) or SimulatorService()
+        if sim_service._in_use_by is None:
+            def _combined_owners() -> dict[str, str]:
+                owners = dict(sim_service._claims)
+                for sid, rec in work.records.items():
+                    if rec.simulator_udid:
+                        owners[rec.simulator_udid] = sid
+                return owners
+
+            sim_service._in_use_by = _combined_owners
+        for sid, rec in work.records.items():
+            if rec.simulator_udid:
+                with suppress(SimulatorConflictError, SimulatorInputError):
+                    sim_service.claim(rec.simulator_udid, sid)
+        app.state.simulators = sim_service
         app.state.events = events
         app.state.races = races
         app.state.files = files
@@ -879,6 +938,9 @@ def create_app(
     app = FastAPI(title="Hypergravity", version=__version__, lifespan=lifespan, openapi_url=None)
 
     app.state.devices, app.state.before, app.state.callers = devices, before, callers
+    app.state.mac_app_secret = mac_app_secret
+    if simulators is not None:
+        app.state.simulators = simulators
 
     # C02: No wildcard CORS by default; opt-in via HYPERGRAVITY_CORS_ORIGINS.
     cors_origins = get_cors_origins()
@@ -928,6 +990,7 @@ def create_app(
     register_agent_routes(app, require_auth, require_this_mac)
     register_worker_routes(app, require_auth, require_this_mac)
     register_work_routes(app, require_auth)
+    register_preview_routes(app, require_auth, require_this_mac, socket_is_allowed)
     register_file_routes(app, require_auth, socket_is_allowed)
     register_docs_routes(app, require_auth)
     register_model_routes(app, require_auth, require_this_mac)
@@ -1315,6 +1378,8 @@ def create_app(
             if not deleted:
                 raise HTTPException(status_code=404, detail="Session not found")
             work.forget(session_id)
+            if (simulators := getattr(request.app.state, "simulators", None)) is not None:
+                simulators.release_session(session_id)
             await request.app.state.notifications.on_session_deleted(session_id)
             agent.nets.forget(session_id)
             await request.app.state.lmstudio.forget(session_id)
@@ -1604,10 +1669,14 @@ def create_app(
                     agent=agent,
                     send_json=websocket.send_json,
                     rights=caller_rights(websocket),
+                    websocket=websocket,
+                    is_phone="phone" in websocket.scope or "guest" in websocket.scope,
                 )
         except WebSocketDisconnect:
             pass
         finally:
+            hub = agent.keeper.browser_commands if agent.keeper is not None else browser_commands
+            hub.disconnect(session_id, websocket)
             broadcaster.disconnect(session_id, websocket)
             live_sockets.discard(websocket)
 

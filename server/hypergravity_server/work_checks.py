@@ -154,21 +154,27 @@ class WorkChecker:
                     )  # fmt: skip
         record = self._keeper.record_of(session.id)
         found.guard_findings = active_guard_findings(record)
-        if record is not None and record.proof is not None and record.proof.has_proof:
-            has_tracked = bool(record.proof.after_tree or record.proof.recording_tree)
-            unseen_changes = has_tracked and has_unseen_proof_changes(
-                record,
-                unseen_count=len(live.unseen),
-                is_looking=bool(live.is_looking),
-            )
-            current_tree = (
-                None if unseen_changes else await self._current_tree_for_proof(session, record)
-            )
-            summary = proof_summary(session.id, record.proof, current_tree=current_tree)
-            if summary is not None and unseen_changes:
-                summary = summary.model_copy(update={"is_stale": True})
-            found.proof = summary
+        found.proof = await self.proof_for(session)
         return found
+
+    async def proof_for(self, session: SessionSummary) -> ProofSummary | None:
+        record = self._keeper.record_of(session.id)
+        if record is None or record.proof is None or not record.proof.has_proof:
+            return None
+        live = self._keeper.live(session.id)
+        has_tracked = bool(record.proof.after_tree or record.proof.recording_tree)
+        unseen_changes = has_tracked and has_unseen_proof_changes(
+            record,
+            unseen_count=len(live.unseen),
+            is_looking=bool(live.is_looking),
+        )
+        current_tree = (
+            None if unseen_changes else await self._current_tree_for_proof(session, record)
+        )
+        summary = proof_summary(session.id, record.proof, current_tree=current_tree)
+        if summary is not None and unseen_changes:
+            summary = summary.model_copy(update={"is_stale": True})
+        return summary
 
     async def listed_in(self, root: str, folder: str) -> CheckList:
         """What can be run in one of the folders of a project, and how it went there."""

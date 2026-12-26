@@ -177,6 +177,22 @@ _ROUTES = {
     f"DELETE {_SESSION}/land": 404,
     f"POST {_SESSION}/clean-up": 404,
     f"POST {_SESSION}/reset-care": 404,
+    f"GET {_SESSION}/preview": 404,
+    f"POST {_SESSION}/browser/result": _HERE,
+    f"GET {_SESSION}/preview/proxy/{{port}}/{{path:path}}": 404,
+    f"HEAD {_SESSION}/preview/proxy/{{port}}/{{path:path}}": 404,
+    f"OPTIONS {_SESSION}/preview/proxy/{{port}}/{{path:path}}": 404,
+    f"POST {_SESSION}/preview/proxy/{{port}}/{{path:path}}": 404,
+    f"PUT {_SESSION}/preview/proxy/{{port}}/{{path:path}}": 404,
+    f"PATCH {_SESSION}/preview/proxy/{{port}}/{{path:path}}": 404,
+    f"DELETE {_SESSION}/preview/proxy/{{port}}/{{path:path}}": 404,
+    "GET /api/simulators": (200, 503),
+    "POST /api/simulators/boot": 422,
+    "POST /api/simulators/{udid}/tap": 422,
+    "POST /api/preview/sign-in": _HERE,
+    f"GET {_SESSION}/proof": 404,
+    f"POST {_SESSION}/proof": _HERE,
+    f"GET {_SESSION}/proof/{{artifact_id}}": 404,
     f"POST {_SESSION}/messages": 422,
     "GET /api/files/open": 422,
     "GET /api/files/raw": 422,
@@ -203,6 +219,8 @@ _ROUTES = {
     "POST /api/env/kept/{id}/back": 422,
     "POST /api/secrets/{id}": 422,
     "WS /ws/sessions/{session_id}": 4404,
+    "WS /ws/sessions/{session_id}/preview/proxy/{port}/{path:path}": 4404,
+    "WS /ws/sessions/{session_id}/preview/stream": 4404,
     "WS /ws/files": 101,
     "WS /ws/events": 101,
     # Last because taking itself off the list ends the connection.
@@ -250,7 +268,8 @@ async def test_every_route(tmp_path: Path) -> None:
             answer = await network.request("GET" if socket else method, path, headers=bearer | upgrade)
             greeting = path == "/health"
             assert answer.status_code == (200 if greeting else 426), route
-            assert answer.json() == (identity(config) if greeting else {"detail": WORDS}), route
+            if method != "HEAD":
+                assert answer.json() == (identity(config) if greeting else {"detail": WORDS}), route
 
             callers.problem.reset_mock()
             if socket:
@@ -273,14 +292,19 @@ async def test_every_route(tmp_path: Path) -> None:
                     assert (await phone.get(path)).json() == identity(config)
                     continue
                 assert nobody.status_code == 401, route
-                assert (agent.status_code, agent.json()) == (403, {"detail": FROM_AN_AGENT}), route
+                assert agent.status_code == 403, route
+                if method != "HEAD":
+                    assert agent.json() == {"detail": FROM_AN_AGENT}, route
                 if expected is None:
                     with pytest.raises(Left):
                         await phone.request(method, path)
                     assert not book.summary()
                 else:
                     reply = await phone.request(method, path)
-                    assert reply.status == expected, route
+                    if isinstance(expected, tuple):
+                        assert reply.status in expected, route
+                    else:
+                        assert reply.status == expected, route
                     if expected == _HERE:
                         assert reply.json() == {"detail": "This can only be done on your Mac."}, route
             callers.problem.assert_awaited_once_with(*local)

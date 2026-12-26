@@ -2900,6 +2900,10 @@ PORT_REFUSED: Sentence = "Only apps started by this project can open here."
 # words: draft
 PREVIEW_READ_ONLY: Sentence = "This browser action isn’t allowed in Ask or Plan mode."
 
+# Shown when a paired phone tries to fetch a proof captured while signed in.
+# words: draft
+PROOF_MAC_ONLY: Sentence = "Captured while signed in. View it on your Mac."
+
 # Error when an external browser_look is attempted in Ask or Plan mode.
 # words: draft
 EXTERNAL_PREVIEW_READ_ONLY: Sentence = "External sites can’t be opened in Ask or Plan mode."
