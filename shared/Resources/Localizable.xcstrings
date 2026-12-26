@@ -51087,6 +51087,116 @@
           }
         }
       }
+    },
+    "Rules.eventCheckFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A check fails"
+          }
+        }
+      }
+    },
+    "Rules.eventBranchMerged": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A branch is merged"
+          }
+        }
+      }
+    },
+    "Rules.eventLimitReset": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A usage limit resets"
+          }
+        }
+      }
+    },
+    "Rules.eventIssueOpened": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An issue is opened"
+          }
+        }
+      }
+    },
+    "Rules.eventIssueLabeled": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An issue gets a label"
+          }
+        }
+      }
+    },
+    "Rules.eventIssueUpdated": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An issue changes"
+          }
+        }
+      }
+    },
+    "Rules.eventPROpened": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A pull request is opened"
+          }
+        }
+      }
+    },
+    "Rules.eventPRUpdated": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A pull request changes"
+          }
+        }
+      }
+    },
+    "Rules.eventPRCheckFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A pull request check fails"
+          }
+        }
+      }
+    },
+    "Rules.agentOnYourMac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Model on your Mac"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

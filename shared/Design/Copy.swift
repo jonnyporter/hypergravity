@@ -4797,6 +4797,41 @@ enum Copy {
         // words: draft
         static var setUpByHand: String { tr("Rules.setUpByHand", "Set it up by hand") }
         // words: draft
+        static var eventCheckFailed: String { tr("Rules.eventCheckFailed", "A check fails") }
+        // words: draft
+        static var eventBranchMerged: String { tr("Rules.eventBranchMerged", "A branch is merged") }
+        // words: draft
+        static var eventLimitReset: String { tr("Rules.eventLimitReset", "A usage limit resets") }
+        // words: draft
+        static var eventIssueOpened: String { tr("Rules.eventIssueOpened", "An issue is opened") }
+        // words: draft
+        static var eventIssueLabeled: String { tr("Rules.eventIssueLabeled", "An issue gets a label") }
+        // words: draft
+        static var eventIssueUpdated: String { tr("Rules.eventIssueUpdated", "An issue changes") }
+        // words: draft
+        static var eventPROpened: String { tr("Rules.eventPROpened", "A pull request is opened") }
+        // words: draft
+        static var eventPRUpdated: String { tr("Rules.eventPRUpdated", "A pull request changes") }
+        // words: draft
+        static var eventPRCheckFailed: String { tr("Rules.eventPRCheckFailed", "A pull request check fails") }
+        // words: draft
+        static var agentOnYourMac: String { tr("Rules.agentOnYourMac", "Model on your Mac") }
+        /// An event as the helper names it, in words. A newer one keeps its name.
+        static func event(_ name: String) -> String {
+            switch name {
+            case "check_failed": return eventCheckFailed
+            case "branch_merged": return eventBranchMerged
+            case "limit_reset": return eventLimitReset
+            case "issue_opened": return eventIssueOpened
+            case "issue_labeled": return eventIssueLabeled
+            case "issue_updated": return eventIssueUpdated
+            case "pr_opened": return eventPROpened
+            case "pr_updated": return eventPRUpdated
+            case "pr_check_failed": return eventPRCheckFailed
+            default: return name
+            }
+        }
+        // words: draft
         static var missedOnceOption: String { tr("Rules.missedOnceOption", "Run once") }
         // words: draft
         static var missedSkipOption: String { tr("Rules.missedSkipOption", "Skip") }

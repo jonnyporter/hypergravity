@@ -272,7 +272,7 @@ struct RuleEditorView: View {
         VStack(alignment: .leading, spacing: 10) {
             ForEach(Self.localEvents, id: \.self) { event in
                 ChoiceRow(
-                    title: event.rawValue,
+                    title: Copy.Rules.event(event.rawValue),
                     isOn: model.draft.when.event == event.rawValue,
                     hasRule: event != Self.localEvents.first
                 ) {
@@ -290,7 +290,7 @@ struct RuleEditorView: View {
         VStack(alignment: .leading, spacing: 10) {
             ForEach(Self.githubEvents, id: \.self) { event in
                 ChoiceRow(
-                    title: event.rawValue,
+                    title: Copy.Rules.event(event.rawValue),
                     isOn: model.draft.when.events.contains(event.rawValue) || model.draft.when.event == event.rawValue,
                     hasRule: event != Self.githubEvents.first
                 ) {

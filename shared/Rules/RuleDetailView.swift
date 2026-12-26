@@ -90,12 +90,12 @@ struct RuleDetailView: View {
             }
             .buttonStyle(.quiet(HG.muted, .row, alignment: .leading))
             #endif
-            if let name = model.rule?.spec?.name ?? model.rule?.id {
-                Text(name)
+            if let title = title {
+                Text(title)
                     .type(.bar)
                     .foregroundStyle(HG.ink)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if !typeSize.isAccessibilitySize { Spacer(minLength: 8) }
             if let detail = model.rule, model.isSupported {
@@ -340,7 +340,7 @@ struct RuleDetailView: View {
         VStack(alignment: .leading, spacing: 10) {
             partRow(Copy.Rules.partWhen, value: whenSummary(spec.when))
             partRow(Copy.Rules.partWhere, value: whereSummary(spec.place))
-            partRow(Copy.Rules.partWho, value: "\(spec.who.agent), \(spec.who.model)")
+            partRow(Copy.Rules.partWho, value: whoSummary(spec.who))
             partRow(Copy.Rules.partMayDo, value: mayDoSummary(spec.mayDo))
             partRow(
                 Copy.Rules.partStopWhen,
@@ -535,15 +535,21 @@ struct RuleDetailView: View {
         }
     }
 
+    /// The sentence the rule was written as, which says more than its name or its number.
+    private var title: String? {
+        guard let rule = model.rule else { return nil }
+        return [rule.spec?.sentence, rule.spec?.name].compactMap { $0 }.first { !$0.isEmpty } ?? rule.id
+    }
+
     private func whenSummary(_ when: RuleWhen) -> String {
         switch when.kind {
         case .schedule:
             let days = when.days.map(\.shortLabel).joined(separator: ", ")
             return "\(days) \(when.time ?? ""), \(when.zone)"
         case .local:
-            return when.event ?? Copy.Rules.triggerLocal
+            return when.event.map(Copy.Rules.event) ?? Copy.Rules.triggerLocal
         case .github:
-            let list = when.events.isEmpty ? (when.event ?? "") : when.events.joined(separator: ", ")
+            let list = (when.events.isEmpty ? [when.event ?? ""] : when.events).map(Copy.Rules.event).joined(separator: ", ")
             return "\(Copy.Rules.triggerGitHub): \(list)"
         case .webhook:
             return "\(Copy.Rules.triggerWebhook) (\(when.format?.rawValue ?? RuleWebhookFormat.hmacV1.rawValue))"
@@ -555,11 +561,17 @@ struct RuleDetailView: View {
     private func whereSummary(_ place: RuleWhere) -> String {
         let mode = place.session == .same ? Copy.Rules.sessionSame : Copy.Rules.sessionNew
         let copy = place.copy ? Copy.Rules.ownCopyLabel : ""
-        return [place.projectRel, mode, copy].filter { !$0.isEmpty }.joined(separator: ", ")
+        // A point stands for the project itself and says nothing to anybody.
+        return [place.projectRel == "." ? "" : place.projectRel, mode, copy].filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+
+    private func whoSummary(_ who: RuleWho) -> String {
+        let agent = who.agent == "local" ? Copy.Rules.agentOnYourMac : who.agent
+        return who.model == "default" || who.model.isEmpty ? agent : "\(agent), \(who.model)"
     }
 
     private func mayDoSummary(_ mayDo: RuleMayDo) -> String {
-        var parts = [mayDo.mode.rawValue]
+        var parts = [AgentMode(rawValue: mayDo.mode.rawValue)?.label ?? mayDo.mode.rawValue]
         if !mayDo.commands.isEmpty { parts.append(mayDo.commands.joined(separator: ", ")) }
         if !mayDo.paths.isEmpty { parts.append(mayDo.paths.joined(separator: ", ")) }
         return parts.joined(separator: ", ")
