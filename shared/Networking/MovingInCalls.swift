@@ -116,25 +116,13 @@ extension MovingInHelper {
         } catch let error as APIError where error.isOlderHelperRoute {
             return ImportContinueResult(response: nil, isSupported: false, fileMissing: false)
         } catch let error as APIError {
-            if case let .serverError(statusCode, message) = error,
-               statusCode == 404,
-               Self.isSourceFileMissing(message) {
+            if error.isImportFileMissing {
                 return ImportContinueResult(response: nil, isSupported: true, fileMissing: true)
             }
             throw error
         }
     }
 
-    private static func isSourceFileMissing(_ message: String) -> Bool {
-        let lowered = message.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return lowered == "source_file_missing"
-            || lowered.contains("source file")
-            || lowered.contains("original file")
-            || lowered.contains("original conversation file")
-            || lowered.contains("file removed")
-            || lowered.contains("file missing")
-            || lowered.contains("no longer on this mac")
-    }
 
     /// Treats any 404 or 405 from `/api/hosts` as an older helper because that route has no path ID.
     func fetchHostsStatus() async throws -> HostsSnapshotResult {
@@ -312,3 +300,17 @@ extension MovingInHelper where Self: ToolsSender {
 }
 
 extension APIClient: MovingInHelper {}
+
+
+extension APIError {
+    nonisolated var isImportFileMissing: Bool {
+        if case .sourceFileMissing = self { return true }
+        // Older helpers sent a sentence without a code.
+        guard case let .serverError(status, message) = self, status == 404 else { return false }
+        let lowered = message.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return lowered == "source_file_missing" || [
+            "source file", "original file", "original conversation file", "file removed",
+            "file missing", "no longer on this mac"
+        ].contains { lowered.contains($0) }
+    }
+}

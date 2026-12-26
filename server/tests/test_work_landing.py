@@ -1829,3 +1829,34 @@ async def test_failed_combination_halts_before_the_next_item(office: Office) -> 
     assert git(folder_of(third), "rev-parse", "HEAD") == specs[2]["tip"]
     lines = (office.repo / "a.txt").read_text().splitlines()
     assert (lines[1], lines[7], lines[16]) == ("First", "line 8", "line 17")
+
+
+async def test_failed_batch_restores_the_saved_landing_reason(
+    office: Office, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from hypergravity_server import i18n
+    from hypergravity_server.work_landing import BatchConflict
+
+    first = await _batch_worker(office, "First edit", 5)
+    second = await _batch_worker(office, "Second edit", 18)
+    specs = [await _spec_for(office, entry) for entry in (first, second)]
+    record = office.keeper.record_of(first.id)
+    assert record
+    reason = words.kept_moving("main")
+    record.failed_landing(reason, str)
+
+    async def fail_save(batch: Any) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(office.keeper.lander, "_save_batch", fail_save)
+    with pytest.raises(BatchConflict):
+        await office.keeper.lander.start_batch(str(office.repo), "main", specs)
+    assert record.not_landed == reason
+    assert record.landing_reason == i18n.recipe(reason, reason) and record.landing_reason
+
+    # After the refusal is cleared, a failed write must leave both fields clear.
+    record.not_landed = record.landing_reason = None
+    with pytest.raises(GitProblem, match="disk full"):
+        await office.keeper.lander.start_batch(str(office.repo), "main", specs)
+    assert record.not_landed is None and record.landing_reason is None
+    assert record.batch_id is None and not record.landing_pending

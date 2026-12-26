@@ -474,14 +474,25 @@ enum SpeechScript {
             || line.hasPrefix("Binary files ")
             || line.hasPrefix("new file mode")
             || line.hasPrefix("deleted file mode")
-            || line.hasPrefix("old mode ")
-            || line.hasPrefix("new mode ")
+            || isGitHeader(line)
             || line.hasPrefix("similarity index")
             || line.hasPrefix("dissimilarity index ")
             || line.hasPrefix("rename from ")
             || line.hasPrefix("rename to ")
-            || line.hasPrefix("copy from ")
-            || line.hasPrefix("copy to ")
+    }
+
+    // Git extended headers are protocol fields inside a diff.
+    private static func isGitHeader(_ line: String) -> Bool {
+        let fields = line.split(separator: " ", maxSplits: 2)
+        guard fields.count == 3 else { return false }
+        switch (fields[0], fields[1]) {
+        case ("new", "mode"), ("old", "mode"):
+            return fields[2].count == 6 && Int(fields[2], radix: 8) != nil
+        case ("copy", "from"), ("copy", "to"):
+            return true
+        default:
+            return false
+        }
     }
 
     private static func isMarkdownTableRow(_ trimmed: String) -> Bool {

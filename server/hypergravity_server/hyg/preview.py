@@ -57,9 +57,11 @@ def is_fallback_error(exc: HygProblem, *, allow_simulator: bool = False) -> bool
     if isinstance(exc, NeedsYes):
         return False
     message = str(exc)
-    if message in OLD_HELPER_ERRORS:
+    if exc.matches("old_helper", *OLD_HELPER_ERRORS):
         return True
-    if _HTTP_5XX_ERROR_RE.fullmatch(message):
+    if (exc.code == "http_error" and exc.status in (500, 502, 503, 504)) or (
+        exc.status is None and _HTTP_5XX_ERROR_RE.fullmatch(message)
+    ):
         return True
     if allow_simulator and (
         message == texts.NO_SIMULATOR or message.startswith(_SIMULATOR_FALLBACK_PREFIXES)
@@ -167,7 +169,7 @@ async def preview(desk: Desk) -> int:
     try:
         raw_preview = await desk.mac.get(f"/api/sessions/{quoted_id}/preview")
     except HygProblem as exc:
-        if str(exc) in OLD_HELPER_ERRORS:
+        if exc.matches("old_helper", *OLD_HELPER_ERRORS):
             raise HygProblem(hyg_words.PREVIEW_UPDATE_MAC) from exc
         raise
     info = raw_preview if isinstance(raw_preview, dict) else {}
@@ -180,7 +182,7 @@ async def preview(desk: Desk) -> int:
     except HygProblem as exc:
         if not is_fallback_error(exc, allow_simulator=True):
             raise
-        sim_error = hyg_words.PREVIEW_UPDATE_MAC if str(exc) in OLD_HELPER_ERRORS else str(exc)
+        sim_error = hyg_words.PREVIEW_UPDATE_MAC if exc.matches("old_helper", *OLD_HELPER_ERRORS) else str(exc)
     else:
         booted = _normalize_simulators(raw_sims)
 

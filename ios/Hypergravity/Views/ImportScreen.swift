@@ -708,9 +708,7 @@ struct ImportScreen: View {
         } catch let error as APIError where error.isOlderHelperRoute {
             return ImportContinueResult(response: nil, isSupported: false, fileMissing: false)
         } catch let error as APIError {
-            if case let .serverError(statusCode, message) = error,
-               statusCode == 404,
-               MovingInPhoneEntry.isSourceFileMissing(message) {
+            if error.isImportFileMissing {
                 return ImportContinueResult(response: nil, isSupported: true, fileMissing: true)
             }
             throw error

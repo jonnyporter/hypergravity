@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
-from . import copy_setup, git_run, git_work, words
+from . import copy_setup, git_run, git_work, i18n, words
 from .work_cleaner import WorkCleaner
 from .work_why import WorkWhy
 from .agents import LOCAL_AGENT
@@ -159,6 +159,7 @@ class Live:
 
     folder: str = ""
     title: str = ""
+    unnamed: bool = False
     detail: str | None = None
     # Steps that run, with the time they began.
     steps: dict[str, tuple[ToolCallItem, float]] = field(default_factory=dict)
@@ -371,7 +372,8 @@ class WorkKeeper:
     # What the apps get
 
     def _scrub_text(self, session_id: str, text: str) -> str:
-        return without_secrets(str(self._agent.nets.out_of(session_id, text)))
+        clean = without_secrets(str(self._agent.nets.out_of(session_id, text)))
+        return text if clean == text else clean
 
     def work_for(self, session: SessionSummary) -> Work:
         """From what is known already, so it is quick for any number of sessions."""
@@ -381,6 +383,7 @@ class WorkKeeper:
         record = self._records.get(session.id)
         live = self.live(session.id)
         live.title = session.title
+        live.unnamed = session.is_unnamed()
         project_path = self.project_of(session)
         live.project = project_path
         live.sandbox_policy = session.sandbox_policy
@@ -408,7 +411,7 @@ class WorkKeeper:
         now = Now(
             has_engine=self._engine.is_there, is_looking=live.is_looking, unseen=len(live.unseen), detail=live.detail,
             step=next((step for step, _ in reversed(live.steps.values())), None),
-            asks=asks, asks_line=line, is_hook=bool(asks and asks.id in self._hook_folders),
+            asks=asks, asks_line=i18n.label(line) if asks and asks.kind != "question" else line, is_hook=bool(asks and asks.id in self._hook_folders),
             may_always=may_always and session.agent_mode not in ("ask", "plan") and not (record is not None and record.tainted_by) and not self.is_rule_session(session.id),
             may_allow_site=may_allow_site and session.agent_mode not in ("ask", "plan") and not (record is not None and record.tainted_by) and not self.is_rule_session(session.id),
             allow_once=allow_once,
@@ -502,9 +505,14 @@ class WorkKeeper:
             self._later_sessions.discard(session.id)
         record = self._records.get(session.id)
         branch = record.facts.branch if record is not None and record.facts is not None else None
+        run = session.last_run
+        if run and run.detail and run.detail_copy:
+            run = run.model_copy(update={"detail": i18n.render(run.detail_copy, run.detail)})
         return session.model_copy(
             update={
+                "last_run": run,
                 "work": work,
+                "title": session.display_title(),
                 "project_path": self.project_of(session),
                 "branch": branch,
                 "move": self.move_for(session.id),
@@ -593,10 +601,8 @@ class WorkKeeper:
             return None
         self._later_sessions.discard(session_id)
         if self._agent.broadcaster.has_listeners(session_id):
-            work = self.work_for(self._agent.with_status(cleared))
-            await self._agent.broadcaster.broadcast(
-                session_id, {"type": "work_updated", "work": work.model_dump()}
-            )
+            with i18n.locale("en"):
+                await self._broadcast_work(cleared, self.work_for(self._agent.with_status(cleared)))
         return cleared
 
     def _command_digest(self, command: str) -> str:
@@ -1797,6 +1803,7 @@ class WorkKeeper:
         live_ids = {session.id for session in sessions}
         for session in sessions:
             self.live(session.id).title = session.title
+            self.live(session.id).unnamed = session.is_unnamed()
         for id, record in self._records.items():
             if id not in live_ids:
                 self._paused.add(id)
@@ -1837,6 +1844,7 @@ class WorkKeeper:
             existing = self._records.get(session.id)
             if existing is not None and existing.folder == session.workspace_path:
                 live.folder, live.title = existing.folder, session.title
+                live.unnamed = session.is_unnamed()
                 return
             tainted = list(existing.tainted_by) if existing is not None else []
             record = WorkRecord(
@@ -1849,6 +1857,7 @@ class WorkKeeper:
             )
             self._records[session.id] = record
             live.folder, live.title = record.folder, session.title
+            live.unnamed = session.is_unnamed()
             await self.save(session.id)
 
     async def has_no_copy(self, session_id: str, original: str, *, in_trash: bool = False) -> None:
@@ -1991,6 +2000,7 @@ class WorkKeeper:
                 self.checker.drop(session.id)
                 # Whoever writes has read what was there.
                 prev_limit = record.limit
+                record.landing_reason = None
                 record.seen, record.run_files, record.limit, record.guard, record.not_landed = True, 0, None, None, None
                 record.landing_pending = False
                 if effective_asked is None:
@@ -2131,7 +2141,7 @@ class WorkKeeper:
             case "secret_required":
                 secret = event["secret"]
                 asks = WorkAsks(kind="secret", id=secret["id"])
-                line = without_secrets(str(self._agent.nets.out_of(session_id, words.wants_a_key(secret["name"]))))
+                line = self._scrub_text(session_id, words.wants_a_key(secret["name"]))
                 self.live(session_id).asking[asks.id] = (asks, line, False)
                 self.is_news(session_id)
             case "approval_cancelled" | "question_cancelled":
@@ -3458,6 +3468,16 @@ class WorkKeeper:
 
     # Telling and keeping
 
+    async def _broadcast_work(self, session: SessionSummary, work: Work) -> None:
+        broadcaster = self._agent.broadcaster
+        event = {"type": "work_updated", "work": work.model_dump()}
+        if hasattr(broadcaster, "broadcast_work"):
+            await broadcaster.broadcast_work(
+                session.id, event, lambda: self.work_for(self._agent.with_status(session)).model_dump()
+            )
+        else:
+            await broadcaster.broadcast(session.id, event)
+
     def tell(self, session_id: str) -> None:
         """Sends the new state to the apps that have the session open, and notifies push devices."""
         if session_id in self._paused:
@@ -3507,13 +3527,14 @@ class WorkKeeper:
             if live.told is None or work.model_copy(update={"order": 0}) != live.told.model_copy(update={"order": 0}):
                 live.told = work
                 if self._agent.broadcaster.has_listeners(session_id):
-                    await self._agent.broadcaster.broadcast(session_id, {"type": "work_updated", "work": work.model_dump()})
+                    await self._broadcast_work(session, work)
                 if self.notifications is not None:
                     await self.notifications.on_work(session, work)
                 if self.night is not None and self.night.tracks(session_id):
                     await self.night.on_work(session, work)
 
-        self.in_background(tell())
+        with i18n.locale("en"):
+            self.in_background(tell())
 
     def tell_project(self, project: str) -> None:
         """Something was chosen that holds for all of its sessions."""

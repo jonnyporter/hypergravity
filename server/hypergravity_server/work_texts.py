@@ -24,7 +24,7 @@ from .files.hiding import looks_secret, without_secrets
 from .files.net import Nets
 from .git_run import GitProblem, ask, run
 from .git_work import branch_name, current_branch
-from .models import UNNAMED_TITLES, ChatMessage, PlanStep, SessionSummary, title_for
+from .models import ChatMessage, PlanStep, SessionSummary, title_for
 from .words import files_named
 
 if TYPE_CHECKING:
@@ -316,7 +316,7 @@ class WorkTexts:
             self._load_messages(session.id),
         )
         user_notes, assistant_note = _summarize_messages(messages, lambda t: self._scrub(session.id, t))
-        title = "" if session.title in UNNAMED_TITLES else self._scrub(session.id, session.title.strip())
+        title = "" if session.is_unnamed() else self._scrub(session.id, session.title.strip())
         ctx = _DraftContext(
             root=root,
             kind=kind,

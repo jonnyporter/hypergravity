@@ -234,7 +234,7 @@ class WorkLander:
         entry = _Entry(session.id, WorkLanding(step="compare", line=first, at=utc_now()))
         self._lines.setdefault(project, []).append(entry)
         self._keeper.live(session.id).landing = entry.landing
-        record.not_landed, record.landing_pending = None, True
+        record.not_landed, record.landing_reason, record.landing_pending = None, None, True
         try:
             await self._keeper.save(session.id)
         except (OSError, sqlite3.Error) as exc:
@@ -564,6 +564,7 @@ class WorkLander:
                             record.resolve_round,
                             record.resolving_clash,
                             record.not_landed,
+                            record.landing_reason,
                             record.landing_pending,
                         ),
                     )
@@ -579,6 +580,7 @@ class WorkLander:
                 record.resolve_round = 0
                 record.resolving_clash = False
                 record.not_landed = None
+                record.landing_reason = None
                 record.landing_pending = True
                 line.append(entry)
                 self._keeper.live(session.id).landing = entry.landing
@@ -595,6 +597,7 @@ class WorkLander:
                         record.resolve_round,
                         record.resolving_clash,
                         record.not_landed,
+                        record.landing_reason,
                         record.landing_pending,
                     ) = prev
                 for entry, _ in entries:
@@ -1161,7 +1164,7 @@ class WorkLander:
             record.landing_pending = False
         except (_NotLanded, GitProblem) as exc:
             logger.info("Merge stopped for %s (%s)", entry.session_id, type(exc).__name__)
-            record.not_landed = self._keeper._scrub_text(entry.session_id, _reason(exc))
+            record.failed_landing(_reason(exc), lambda text: self._keeper._scrub_text(entry.session_id, text))
             if batch and batch.state == "running" and (entry.landing.step == "prove" or
                     any(i.session_id != entry.session_id and i.state in ("waiting", "resolving") for i in batch.items)):
                 await self._halt_batch(batch, entry.session_id, record.not_landed, "failed")
@@ -1684,6 +1687,7 @@ class WorkLander:
             record.resolving_clash = False
             record.landing_pending = True
             record.not_landed = None
+            record.landing_reason = None
             item.state = "waiting"
             item.step = entry.landing.step
             item.line = entry.landing.line
@@ -1707,7 +1711,7 @@ class WorkLander:
                 record.resolving_clash = False
                 record.batch_id = None
                 record.landing_pending = False
-                record.not_landed = reason
+                record.failed_landing(reason, lambda text: self._keeper._scrub_text(session_id, text))
                 item.state = "cancelled" if batch.cancelled else "failed"
                 if item.state == "failed":
                     item.step = "failed"
@@ -1794,8 +1798,8 @@ class WorkLander:
         record.batch_id = None
         record.landing_pending = False
         if error is not None:
-            error = self._keeper._scrub_text(session_id, error)
-            record.not_landed = error
+            record.failed_landing(error, lambda text: self._keeper._scrub_text(session_id, text))
+            error = record.not_landed
         item.state = "cancelled" if cancelled else "failed"
         if error is not None:
             item.error = error
@@ -2227,6 +2231,8 @@ def _checks_payload(facts: Facts, chosen: list[ChosenCheck]) -> dict[str, Any] |
 
 
 def _reason(problem: Exception) -> str:
+    if isinstance(problem, _NotLanded) and problem.args and isinstance(problem.args[0], str):
+        return problem.args[0]
     match problem:
         case git_merge.InTheWay():
             return words.open_changes_in(problem.files)

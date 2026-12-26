@@ -220,6 +220,7 @@ class CommandResult:
 class ToolExecutionResult:
     output: str
     is_error: bool = False
+    timed_out: bool = False
 
 
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
@@ -2988,7 +2989,7 @@ async def execute_tool_detailed(
             read_only_paths=read_only_paths,
             git_paths=git_paths,
         )
-        return ToolExecutionResult(output=cmd_res.output, is_error=cmd_res.is_error)
+        return ToolExecutionResult(output=cmd_res.output, is_error=cmd_res.is_error, timed_out=cmd_res.timed_out)
     raise ValueError(f"Unknown tool: {tool_name}")
 
 

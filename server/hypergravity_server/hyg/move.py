@@ -3,6 +3,7 @@
 import argparse
 import json
 
+from .. import i18n
 from .commands import DONE, FAILED, Desk
 from .mac import HygProblem
 from .places import describe, resolve
@@ -21,24 +22,24 @@ def add_parser(parser: argparse.ArgumentParser) -> None:
 async def move(desk: Desk) -> int:
     args = desk.args
     if sum(map(bool, [args.destination, args.place, args.fork])) != 1 or (args.fork and args.target_path):
-        raise HygProblem("Choose a computer or use hyg move --fork.")  # words: draft
+        raise HygProblem(i18n.t("hyg.move.move", "Choose a computer or use hyg move --fork."))  # words: draft
     session = await desk.session()
     sid = quote_session_id(session["id"])
     title = single_line(session.get("title") or sid)
     if args.fork:
-        if not await desk.confirm(f"Fork “{title}” here as a separate session?"):  # words: draft
+        if not await desk.confirm(i18n.t("hyg.move.move.2", "Fork “{title}” here as a separate session?", title=title)):  # words: draft
             return FAILED
         result = await desk.mac.post(f"/api/sessions/{sid}/move/reclaim")
     else:
         row = await resolve(desk, args.place or args.destination)
         if row.get("kind") == "this_mac" or row.get("state") != "ready":
-            raise HygProblem("Choose another computer that’s ready.")  # words: draft
+            raise HygProblem(i18n.t("hyg.move.move.1", "Choose another computer that’s ready."))  # words: draft
         body = {"place_id": row["id"]}
         where = describe(row)
         if args.target_path:
             body["target_path"] = args.target_path
             where += " " + single_line(args.target_path)
-        if not await desk.confirm(f"Move “{title}” to {where}? Secrets stay here."):  # words: draft
+        if not await desk.confirm(i18n.t("hyg.move.move.3", "Move “{title}” to {where}? Secrets stay here.", title=title, where=where)):  # words: draft
             return FAILED
         result = await desk.mac.post(f"/api/sessions/{sid}/move", body, limit=300)
     if args.json:
@@ -46,5 +47,5 @@ async def move(desk: Desk) -> int:
     else:
         desk.screen.tell(single_line(result.get("session_id") or sid))
         if missing := result.get("missing_env_keys"):
-            desk.screen.say("Missing environment keys: " + single_line(", ".join(missing)))  # words: draft
+            desk.screen.say(i18n.t("hyg.move.move.4", "Missing environment keys: ") + single_line(", ".join(missing)))  # words: draft
     return DONE

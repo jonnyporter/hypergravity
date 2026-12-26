@@ -1278,7 +1278,7 @@ final class MacToolsStore {
         switch apiError {
         case .notConfigured, .networkError, .relay, .unauthorized, .untrustedServer:
             return true
-        case .invalidURL, .forbidden, .serverError, .refused, .decodingError:
+        case .invalidURL, .forbidden, .serverError, .sourceFileMissing, .refused, .decodingError:
             return false
         }
     }

@@ -17,7 +17,7 @@ from fastapi import Path as PathParam
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, BeforeValidator, Field, StrictBool, field_validator
 
-from . import words
+from . import i18n, words
 from .agents import AGENT_NAMES, LOCAL_AGENT, AgentCatalog
 from .clients import is_this_mac
 from .config import ServerConfig, normalize_worker_settings
@@ -94,10 +94,10 @@ async def _conditional_update_shift(
         sets.append("started_at = COALESCE(started_at, ?)")
         params.append(started_at)
     if clear_stop_reason:
-        sets.append("stop_reason = NULL")
+        sets.extend(("stop_reason = NULL", "stop_reason_json = NULL"))
     elif clean_reason is not None:
-        sets.append("stop_reason = ?")
-        params.append(clean_reason)
+        sets.extend(("stop_reason = ?", "stop_reason_json = ?"))
+        params.extend(i18n.saved_text(stop_reason, clean_reason))
     if ended_at is not None:
         sets.append("ended_at = ?")
         params.append(ended_at)
@@ -309,7 +309,8 @@ def _spawn_shift_task(app: FastAPI, shift_id: str) -> asyncio.Task[None]:
 
     async def _run_shift() -> None:
         try:
-            await runner.start(shift_id)
+            with i18n.locale("en"):
+                await runner.start(shift_id)
         except asyncio.CancelledError:
             raise
         except Exception:

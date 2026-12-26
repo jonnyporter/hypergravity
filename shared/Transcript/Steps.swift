@@ -204,9 +204,8 @@ enum StepWords {
 
         init?(_ tool: ToolCallItem) {
             guard tool.status == .rejected || tool.status == .error else { return nil }
-            // The helper writes a step that was cut off, skipped or not allowed as rejected, like
-            // one that a person said no to. Only its output tells them apart.
-            let output = tool.output ?? ""
+            // Older helpers only sent the tool output.
+            let output = tool.stopReason ?? tool.output ?? ""
             if output.hasPrefix("Interrupted") || output.hasPrefix("Cancelled") {
                 self = .stopped
             } else if output.hasPrefix("Skipped") {
@@ -216,7 +215,7 @@ enum StepWords {
             } else if tool.status == .rejected {
                 self = .denied
             } else {
-                self = output.hasPrefix("Command timed out") ? .timedOut : .failed
+                self = (tool.timedOut ?? output.hasPrefix("Command timed out")) ? .timedOut : .failed
             }
         }
     }

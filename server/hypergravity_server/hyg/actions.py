@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from .. import i18n
+
 import argparse
 import json
 from collections.abc import Awaitable, Callable
@@ -30,14 +32,14 @@ async def _request(call: Awaitable[Any]) -> Any:
     try:
         return await call
     except HygProblem as exc:
-        if str(exc) == _OLD_HELPER:
+        if exc.matches("old_helper", _OLD_HELPER):
             raise HygProblem(hyg_words.UPDATE_FOR_TERMINAL) from exc
         raise
 
 
 def _folder(desk: Desk) -> Path:
     if getattr(desk.args, "folder", None) == "":
-        raise HygProblem('Folder not found: "".')
+        raise HygProblem(i18n.t("hyg.actions._folder", "Folder not found: \"\"."))
     return desk.folder
 
 
@@ -77,10 +79,10 @@ def _running_parts(action: dict[str, Any]) -> list[str]:
         if isinstance(ports, list) and ports and not preview_url:
             clean_ports = ", ".join(str(p) for p in ports if isinstance(p, int) and not isinstance(p, bool))
             if clean_ports:
-                parts.append(f"port {clean_ports}" if len(ports) == 1 else f"ports {clean_ports}")
+                parts.append(i18n.t("hyg.actions._running_parts.1", "port {clean_ports}", clean_ports=clean_ports) if len(ports) == 1 else i18n.t("hyg.actions._running_parts.2", "ports {clean_ports}", clean_ports=clean_ports))
         seconds = running.get("seconds")
         if isinstance(seconds, int) and not isinstance(seconds, bool):
-            parts.append(f"running {span(seconds)}")
+            parts.append(i18n.t("hyg.actions._running_parts", "running {value1}", value1=span(seconds)))
         else:
             parts.append("running")
     else:
@@ -139,7 +141,7 @@ def _find_action(items: list[dict[str, Any]], named: str) -> dict[str, Any]:
             for item in found[:8]
         )
         # words: draft
-        raise HygProblem(f"{count(len(found), 'action')} match. Specify one by its ID:\n{lines}")
+        raise HygProblem(i18n.t("hyg.actions._find_action", "{value1} match. Specify one by its ID:\n{lines}", value1=count(len(found), 'action'), lines=lines))
     raise HygProblem(hyg_words.action_not_found(plain(named.strip(), strict=True)))
 
 
@@ -219,10 +221,10 @@ async def _run_action(desk: Desk, folder: Path, wanted: str) -> int:
             if isinstance(ports, list) and ports and not preview_url:
                 clean_ports = ", ".join(str(p) for p in ports if isinstance(p, int) and not isinstance(p, bool))
                 if clean_ports:
-                    parts.append(f"port {clean_ports}" if len(ports) == 1 else f"ports {clean_ports}")
+                    parts.append(i18n.t("hyg.actions._run_action.1", "port {clean_ports}", clean_ports=clean_ports) if len(ports) == 1 else i18n.t("hyg.actions._run_action.2", "ports {clean_ports}", clean_ports=clean_ports))
             pid = running.get("pid")
             if isinstance(pid, int) and not isinstance(pid, bool):
-                parts.append(f"pid {pid}")
+                parts.append(i18n.t("hyg.actions._run_action", "pid {pid}", pid=pid))
             suffix = f"  {desk.screen.dim(', '.join(parts))}" if parts else ""
             desk.screen.tell(f"{desk.screen.good('●')} {name}{suffix}")
         else:

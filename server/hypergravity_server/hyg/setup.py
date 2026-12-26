@@ -29,7 +29,7 @@ async def _request(call: Awaitable[Any]) -> Any:
     try:
         return await call
     except HygProblem as exc:
-        if str(exc) == _OLD_HELPER:
+        if exc.matches("old_helper", _OLD_HELPER):
             raise HygProblem(hyg_words.UPDATE_FOR_TERMINAL) from exc
         raise
 

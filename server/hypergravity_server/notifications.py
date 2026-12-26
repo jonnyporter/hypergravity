@@ -24,7 +24,7 @@ import httpx
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from pydantic import BaseModel, Field
 
-from . import words
+from . import i18n, words
 from .config import ServerConfig, decode_key
 from .db import Database, utc_now
 from .devices import Devices
@@ -116,6 +116,7 @@ class PushRelay(Protocol):
 
 
 class PushRegistrationRequest(BaseModel):
+    locale: str | None = Field(default=None, max_length=128)
     apns_token: str | None = None
     live_activity_token: str | None = None
     live_activity_start_token: str | None = None
@@ -424,6 +425,7 @@ class Notifications:
             live_activity_start_token=start_token,
             environment=environment,
             level=level,
+            locale=i18n.language(body.locale or (existing or {}).get("locale") or i18n.CURRENT_LOCALE.get()),
         )
         self._devices[device_id] = row
         if "live_activity_token" in fields and live_token is None:
@@ -616,17 +618,6 @@ class Notifications:
                     if stop_reason
                     else None
                 )
-                body = await self._scrub_night_text(
-                    words.night_report_alert(
-                        ready_count,
-                        needs_you_count,
-                        not_done_count,
-                        stop_reason=clean_reason,
-                    ),
-                    project_folders=project_folders,
-                    session_ids=session_ids,
-                    scrub=scrub,
-                )
                 snapshot = await self._snapshot()
                 live_dict = _alert_live(snapshot)
                 send_now = self._clock()
@@ -634,6 +625,18 @@ class Notifications:
                     dev_id = str(row["device_id"])
                     if self.is_mac_active() or self.is_device_active(dev_id):
                         continue
+                    with i18n.locale(row.get("locale")):
+                        body = await self._scrub_night_text(
+                            words.night_report_alert(
+                                ready_count,
+                                needs_you_count,
+                                not_done_count,
+                                stop_reason=i18n.label(clean_reason, i18n.recipe(stop_reason, clean_reason)) if clean_reason else None,
+                            ),
+                            project_folders=project_folders,
+                            session_ids=session_ids,
+                            scrub=scrub,
+                        )
                     slot = self._reserve_device_alert(dev_id, send_now)
                     if slot is None:
                         continue
@@ -863,24 +866,9 @@ class Notifications:
             queued_overflow = False
             should_delete_dedup = True
             try:
-                title = line_of(await self.scrub(session_id, session, session.title), _TITLE_LIMIT)
                 project = await self.scrub(session_id, session, folder_name(session))
-                body = await self.scrub(session_id, session, work.line)
-                asks = work.asks
-                at_stake = asks.at_stake if asks is not None else False
-                fits = bool(asks is not None and asks.fits_banner and body == work.line)
-                may_always = bool(
-                    asks is not None
-                    and asks.kind == "approval"
-                    and any(step.do == "always_allow" for step in work.also)
-                )
                 snapshot = await self._snapshot()
                 live_dict = _alert_live(snapshot)
-                glance_top = await self._build_push_top(
-                    snapshot.top_session,
-                    snapshot.top_work,
-                    known=(session_id, event_id, title, project, body),
-                )
                 glance_limits = collect_limits(
                     self._agent.agents, now=self._wall_clock(), limit=MAX_PUSH_LIMITS
                 )
@@ -888,6 +876,22 @@ class Notifications:
                 send_now = self._clock()
                 for row in eligible:
                     dev_id = str(row["device_id"])
+                    with i18n.locale(row.get("locale")):
+                        title = line_of(await self.scrub(session_id, session, session.display_title()), _TITLE_LIMIT)
+                        shown = self._work.work_for(self._agent.with_status(session))
+                        body = await self.scrub(session_id, session, shown.line)
+                        asks = shown.asks
+                        at_stake = asks.at_stake if asks is not None else False
+                        fits = bool(asks is not None and asks.fits_banner and body == shown.line)
+                        may_always = bool(
+                            asks is not None and asks.kind == "approval"
+                            and any(step.do == "always_allow" for step in shown.also)
+                        )
+                        top = snapshot.top_session
+                        glance_top = await self._build_push_top(
+                            top, self._work.work_for(self._agent.with_status(top)) if top else None,
+                            known=(session_id, event_id, title, project, body),
+                        )
                     async with self._session_lock(session_id):
                         fresh_session = await self._db.get_session(session_id)
                         unresolved = (
@@ -1097,13 +1101,15 @@ class Notifications:
         if need_items:
             covered_items = need_items
             deferred_items = ready_items
-            body = words.many_need_you(len(need_sessions))
+            with i18n.locale(row.get("locale")):
+                body = words.many_need_you(len(need_sessions))
             first_session = sorted(need_sessions)[0]
             why = "summary_needs_you"
         else:
             covered_items = ready_items
             deferred_items = []
-            body = words.many_ready(len(ready_sessions))
+            with i18n.locale(row.get("locale")):
+                body = words.many_ready(len(ready_sessions))
             first_session = sorted(ready_sessions)[0]
             why = "summary_ready"
 
@@ -1217,21 +1223,22 @@ class Notifications:
         session_scope = self._pending_clear_session.get(dev_id, "clear")
         if not candidates or not await self._ensure_push_ready():
             return
-        snapshot = await self._snapshot()
-        live = _alert_live(snapshot)
-        known_top: tuple[str, str | None, str, str | None, str] | None = None
-        if snapshot.top_session is not None and snapshot.top_work is not None:
-            top_id = snapshot.top_session.id
-            top_title = line_of(await self.scrub(top_id, snapshot.top_session, snapshot.top_session.title), _TITLE_LIMIT)
-            top_body = await self.scrub(top_id, snapshot.top_session, snapshot.top_work.line)
-            live["title"] = top_title
-            live["body"] = top_body
-            known_top = (top_id, snapshot.top_work.event_id, top_title, None, top_body)
-        glance_top = await self._build_push_top(
-            snapshot.top_session,
-            snapshot.top_work,
-            known=known_top,
-        )
+        with i18n.locale(row.get("locale")):
+            snapshot = await self._snapshot()
+            live = _alert_live(snapshot)
+            known_top: tuple[str, str | None, str, str | None, str] | None = None
+            if snapshot.top_session is not None and snapshot.top_work is not None:
+                top_id = snapshot.top_session.id
+                top_title = line_of(await self.scrub(top_id, snapshot.top_session, snapshot.top_session.display_title()), _TITLE_LIMIT)
+                top_body = await self.scrub(top_id, snapshot.top_session, snapshot.top_work.line)
+                live["title"] = top_title
+                live["body"] = top_body
+                known_top = (top_id, snapshot.top_work.event_id, top_title, None, top_body)
+            glance_top = await self._build_push_top(
+                snapshot.top_session,
+                snapshot.top_work,
+                known=known_top,
+            )
         glance_limits = collect_limits(
             self._agent.agents, now=self._wall_clock(), limit=MAX_PUSH_LIMITS
         )
@@ -1393,7 +1400,7 @@ class Notifications:
             if project is None:
                 project = await self.scrub(session.id, session, folder_name(session))
         else:
-            title = await self.scrub(session.id, session, session.title)
+            title = await self.scrub(session.id, session, session.display_title())
             project = await self.scrub(session.id, session, folder_name(session))
             line = await self.scrub(session.id, session, work.line)
         return build_top_dict(session, work, title=title, project=project, line=line)

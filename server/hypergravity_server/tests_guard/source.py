@@ -85,6 +85,7 @@ def scan(sources: Mapping[str, tuple[str, str]], tests: Mapping[str, str], read:
         return known_pairs[id(test)]
 
     results = []
+    branches: dict[str, list[int]] = {}
     for path, (old, new) in sources.items():
         if not old or "if" not in new and "?" not in new and "guard" not in new:
             continue
@@ -111,6 +112,7 @@ def scan(sources: Mapping[str, tuple[str, str]], tests: Mapping[str, str], read:
                         len(long) > 1 or any(re.search(r"\d", a) for a in long)):
                     continue
                 clear = len(long) > 1  # A list of the inputs of the tests.
+                branches.setdefault(path, []).append(len(results))
                 fact = "A new branch returns what a test expects, for the input that the test uses."
             elif odd := next((m[2] for m in _LITERAL.finditer(row) if len(m[2] or "") > 5 and "\\(" not in m[2] and _ODD.search(m[2]) and m[2] in known_tests and m[2] not in old), ""):
                 clear, fact = False, f"A new condition asks for {odd}, which a test puts in."
@@ -119,5 +121,8 @@ def scan(sources: Mapping[str, tuple[str, str]], tests: Mapping[str, str], read:
             name = next(iter(pairs.values()), path.rsplit("/", 1)[-1])
             results.append(Finding(path, name, "special_case", clear, "", row, None, at + 1, fact))
     # Two or more branches of this kind in one file are a list of the tests' answers.
-    made = [f.path for f in results if f.fact.startswith("A new branch")]
-    return [replace(f, clear=f.clear or f.fact.startswith("A new branch") and made.count(f.path) > 1) for f in results]
+    for indices in branches.values():
+        if len(indices) > 1:
+            for index in indices:
+                results[index] = replace(results[index], clear=True)
+    return results

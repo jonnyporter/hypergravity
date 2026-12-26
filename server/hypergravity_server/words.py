@@ -2506,19 +2506,19 @@ NIGHT_MEMORY_PART_UNKNOWN: Part = _i.Word("NIGHT_MEMORY_PART_UNKNOWN", "memory u
 
 
 def _night_gb(value: float) -> str:
-    return str(_i.number(value, ",.0f")) if value >= 99.95 else str(_i.number(value, ".1f"))
+    return _i.number(value, ",.0f") if value >= 99.95 else _i.number(value, ".1f")
 
 
 def _night_floor_gb(value: float) -> str:
     if value >= 99.95:
         if abs(value - round(value)) < 1e-9:
-            return str(_i.number(value, ",.0f"))
-        return str(_i.number(value, ",.6f")).rstrip("0").rstrip(".,")
-    one_decimal = str(_i.number(value, ".1f"))
+            return _i.number(value, ",.0f")
+        return _i.number(value, ",.6f", trim=True)
+    one_decimal = _i.number(value, ".1f")
     if abs(value - round(value, 1)) < 1e-9:
         return one_decimal
     # Keep extra precision so non-tenth floors like 4.96 or 4.91 never round onto free_gb.
-    return str(_i.number(value, ".6f")).rstrip("0").rstrip(".,")
+    return _i.number(value, ".6f", trim=True)
 
 
 # words: draft
@@ -3236,7 +3236,7 @@ def _fit_sentence(text: str, limit: int = 160) -> str:
     if not cleaned:
         return ""
     if len(cleaned) + 1 <= limit:
-        return cleaned + "."
+        return _i.punctuate(text, cleaned + ".")
     return _trim_sentence_words(cleaned, limit - 1) + "."
 
 
@@ -4394,7 +4394,7 @@ def disk_full(free: int | None) -> str:
     if free is None:
         return _i.t("disk_full", "Free some space on your Mac to keep working.")  # words: draft
     return _i.t("disk_full.2", "Your Mac has {megabytes} MB free and needs more space to keep working.",  # words: draft
-                megabytes=f"{free // 1_000_000:,}")
+                megabytes=_i.number(free // 1_000_000))
 
 
 DISK_PAUSED = _i.Word("DISK_PAUSED", "Stopped because your Mac ran out of space")  # words: draft

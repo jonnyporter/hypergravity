@@ -75,23 +75,24 @@ class Getting:
         try:
             offers = await self.hub.search(wanted)
         except HubError as exc:
-            return {"models": [], "line": str(exc)}
+            return {"models": [], "line": str(exc), "retryable": True}
         rows = await asyncio.to_thread(self._rows, offers, fit.room_usual())
         line = None
         if not rows:
             line = words.nothing_fits(wanted) if offers else words.nothing_found(wanted)
-        return {"models": rows, "line": line}
+        return {"models": rows, "line": line, "retryable": False}
 
     async def suggested(self) -> dict[str, Any]:
         """The strongest for each use that works well here. Known without asking anybody."""
         rows = await asyncio.to_thread(self._suggest, fit.room_usual())
-        return {"models": rows, "line": None if rows else words.NOTHING_TO_SUGGEST}
+        return {"models": rows, "line": None if rows else words.NOTHING_TO_SUGGEST, "retryable": False}
 
     def _suggest(self, room: fit.Room) -> list[dict[str, Any]]:
         known = read_json(Path(__file__).with_name("suggested.json")).get("models") or []
         chosen: list[tuple[Offer, Variant, str]] = []
+        notes: set[str] = set()
         for item in known:
-            if any(o.title == item["title"] or n == words.SUGGESTED.get(item["note"]) for o, _, n in chosen):
+            if item["note"] in notes or any(o.title == item["title"] for o, _, _ in chosen):
                 continue
             variants = [
                 Variant(v["repo"], "", v["name"], Found.from_dict(v["found"]))
@@ -105,6 +106,7 @@ class Getting:
             best = offer.best(room)
             if best and fit.fits(best.found, fit.USEFUL, room) == "yes":
                 offer.repo = best.repo
+                notes.add(item["note"])
                 chosen.append((offer, best, words.SUGGESTED.get(item["note"], "")))
         return self._rows_of(chosen[:_SUGGEST], room)
 

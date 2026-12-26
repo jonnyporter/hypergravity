@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-from . import words
+from . import i18n, words
 from .hyg.words import plain
 from .models import (
     ClashWith,
@@ -334,6 +334,8 @@ class WorkRecord(BaseModel):
     guard: Guard | None = None
     # Why it did not get into main the last time, in words.
     not_landed: str | None = None
+    landing_reason: dict[str, Any] | None = None
+
     # Written before it joins the queue. Only a known outcome clears it.
     landing_pending: bool = False
     others: list[OtherWork] = Field(default_factory=list)
@@ -376,6 +378,19 @@ class WorkRecord(BaseModel):
     allowed_origins: list[str] = Field(default_factory=list)
     simulator_udid: str | None = None
     proof: ProofRecord | None = None
+
+    def failed_landing(self, reason: str, scrub: Callable[[str], str]) -> None:
+        clean = scrub(reason)
+        self.landing_reason = i18n.recipe(reason, clean)
+        with i18n.locale("en"):
+            self.not_landed = scrub(i18n.render(self.landing_reason, clean))
+
+    def left_out(self) -> bool:
+        if not self.not_landed:
+            return False
+        if self.landing_reason:
+            return self.landing_reason.get("key") == "part_excluded_reason"
+        return " discarded in " in self.not_landed or " left out in " in self.not_landed  # Older records have only the line.
 
     @field_validator("allowed_origins")
     @classmethod
@@ -983,7 +998,7 @@ def _not_landed(record: WorkRecord, facts: dict[str, Any]) -> Work | None:
     has_excluded = any(ids for ids in record.excluded_parts.values())
     also = [_beside(_show_changes_step())] if has_excluded else [_pull_request_step()] if known.takes_requests else []
     return Work(
-        state="needs_you", why="not_landed", line=words.not_landed(known.target, record.not_landed),
+        state="needs_you", why="not_landed", line=words.not_landed(known.target, i18n.label(record.not_landed, record.landing_reason)),
         next=WorkStep(do="land", title=words.TRY_AGAIN), also=also, **facts,
     )  # fmt: skip
 

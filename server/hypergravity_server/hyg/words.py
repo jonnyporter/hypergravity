@@ -79,7 +79,7 @@ def count(number: int, one: str, many: str | None = None) -> str:
 
 
 def number_of_gigabytes(value: float) -> str:
-    return _i.number(value, ",.0f") if value >= 99.95 else _i.number(value, ".1f").removesuffix(".0").removesuffix(",0")
+    return _i.number(value, ",.0f") if value >= 99.95 else _i.number(value, ".1f", trim=True)
 
 
 def gigabytes(value: float) -> str:
@@ -1682,13 +1682,13 @@ def night_total_time(duration: str) -> str:
 def _floor_gigabytes(value: float) -> str:
     if value >= 99.95:
         if abs(value - round(value)) < 1e-9:
-            return str(_i.number(value, ",.0f"))
-        return str(_i.number(value, ",.6f")).rstrip("0").rstrip(".,")
-    one_decimal = str(_i.number(value, ".1f"))
+            return _i.number(value, ",.0f")
+        return _i.number(value, ",.6f", trim=True)
+    one_decimal = _i.number(value, ".1f")
     if abs(value - round(value, 1)) < 1e-9:
         return one_decimal
     # Keep extra precision so non-tenth floors like 4.96 or 4.91 never round onto free_gb.
-    return str(_i.number(value, ".6f")).rstrip("0").rstrip(".,")
+    return _i.number(value, ".6f", trim=True)
 
 
 def night_settings_line(

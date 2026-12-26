@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+from .. import i18n
 from . import words as hyg_words
 from .commands import (
     DONE,
@@ -178,7 +179,7 @@ async def _request(call: Awaitable[Any]) -> Any:
     try:
         return await call
     except HygProblem as exc:
-        if str(exc) == _OLD_HELPER:
+        if exc.matches("old_helper", _OLD_HELPER):
             raise HygProblem(hyg_words.UPDATE_FOR_WORKERS) from exc
         raise
 
@@ -197,18 +198,18 @@ def _is_int(value: Any) -> bool:
 
 def _format_count_short(value: int) -> str:
     if value >= 1_000_000:
-        return f"{value / 1_000_000:.1f}".removesuffix(".0") + "M"
+        return i18n.number(value / 1_000_000, ".1f").removesuffix(".0").removesuffix(",0") + "M"
     if value >= 1_000:
         return f"{value / 1_000:.0f}K"
-    return f"{value:,}"
+    return i18n.number(value)
 
 
 def _format_usd(value: float) -> str:
     if value == 0:
         return "$0"
     if value < 0.01:
-        return f"${value:.4f}"
-    return f"${value:.2f}"
+        return "$" + i18n.number(value, ".4f")
+    return "$" + i18n.number(value, ".2f")
 
 
 def _format_reset_time(raw: Any) -> str:
@@ -250,16 +251,16 @@ def _usage_parts(agent: dict[str, Any]) -> list[str]:
             continue
         left_pct = max(0, min(100, round((1.0 - float(used)) * 100)))
         name = plain(str(entry.get("name") or "limit"), strict=True).lower()
-        piece = f"{left_pct}% of {name} left"
+        piece = i18n.t("hyg.workers._usage_parts", "{left_pct}% of {name} left", left_pct=left_pct, name=name)
         if reset := _format_reset_time(entry.get("resets_at")):
-            piece += f", resets {reset}"
+            piece += i18n.t("hyg.workers._usage_parts.2", ", resets {reset}", reset=reset)
         parts.append(piece)
     outlook = agent.get("outlook") if isinstance(agent.get("outlook"), dict) else None
     if outlook is not None and not parts and _is_num(outlook.get("left")):
         left_pct = max(0, min(100, round(float(outlook["left"]) * 100)))
-        piece = f"{left_pct}% left"
+        piece = i18n.t("hyg.workers._usage_parts.1", "{left_pct}% left", left_pct=left_pct)
         if reset := _format_reset_time(outlook.get("resets_at")):
-            piece += f", resets {reset}"
+            piece += i18n.t("hyg.workers._usage_parts.3", ", resets {reset}", reset=reset)
         parts.append(piece)
     return parts
 
@@ -269,7 +270,7 @@ def _pacing_line(outlook: dict[str, Any] | None) -> str:
         return ""
     used_up = _format_reset_time(outlook.get("used_up_until"))
     if used_up:
-        return f"Limit resets {used_up}"
+        return i18n.t("hyg.workers._pacing_line", "Limit resets {used_up}", used_up=used_up)
     if outlook.get("runs_out_at") is not None:
         return hyg_words.WORKERS_PACING_AHEAD
     left = outlook.get("left")
@@ -290,13 +291,13 @@ def _record_line(record: dict[str, Any] | None, project_name: str | None) -> str
     if not (sessions or landed or undone):
         return hyg_words.WORKERS_NO_RECORD
     lead = f"In {project_name}, " if project_name else ""
-    items = [f"{lead}{landed:,} of {sessions:,} reached main"]
+    items = [i18n.t("hyg.workers._record_line", "{lead}{landed} of {sessions} reached main", lead=lead, landed=i18n.number(landed), sessions=i18n.number(sessions))]
     if _is_int(record.get("median_minutes")):
-        items.append(f"{record['median_minutes']:,} min median")
+        items.append(i18n.t("hyg.workers._record_line.1", "{value1} min median", value1=f"{record['median_minutes']:,}"))
     if _is_int(record.get("median_rounds")):
         items.append(count(record["median_rounds"], "round"))
     if undone:
-        items.append(f"{undone:,} undone")
+        items.append(i18n.t("hyg.workers._record_line.2", "{undone} undone", undone=i18n.number(undone)))
     return ", ".join(items)
 
 
@@ -311,14 +312,14 @@ def _cost_line(agent_id: str, cost: dict[str, Any] | None) -> str | None:
         return None
     parts: list[str] = []
     if tokens_in:
-        parts.append(f"{_format_count_short(tokens_in)} read")
+        parts.append(i18n.t("hyg.workers._cost_line", "{value1} read", value1=_format_count_short(tokens_in)))
         if tokens_cached is not None and tokens_cached > 0:
             pct = max(0, min(100, round(tokens_cached / tokens_in * 100)))
-            parts.append(f"{pct}% cached")
+            parts.append(i18n.t("hyg.workers._cost_line.1", "{pct}% cached", pct=pct))
     if agent_id == "local":
         parts.append("$0")
     elif _is_num(usd):
-        parts.append(f"about {_format_usd(float(usd))} if billed by API")
+        parts.append(i18n.t("hyg.workers._cost_line.2", "about {value1} if billed by API", value1=_format_usd(float(usd))))
     return ", ".join(parts) if parts else None
 
 
@@ -427,9 +428,9 @@ def _race_entry_summary(entry: dict[str, Any], *, kept_id: str | None, rec_id: s
         p = passed if _is_int(passed) else 0
         f = failed if _is_int(failed) else 0
         if f:
-            parts.append(f"{p:,} passed, {f:,} failed")
+            parts.append(i18n.t("hyg.workers._race_entry_summary.1", "{p} passed, {f} failed", p=i18n.number(p), f=i18n.number(f)))
         else:
-            parts.append(f"{p:,} passed")
+            parts.append(i18n.t("hyg.workers._race_entry_summary.2", "{p} passed", p=i18n.number(p)))
     added = entry.get("added")
     removed = entry.get("removed")
     if _is_int(added) or _is_int(removed):
@@ -439,7 +440,7 @@ def _race_entry_summary(entry: dict[str, Any], *, kept_id: str | None, rec_id: s
         parts.append(span(float(seconds)))
     usd = entry.get("estimated_usd")
     if _is_num(usd):
-        parts.append(f"{_format_usd(float(usd))} est.")
+        parts.append(i18n.t("hyg.workers._race_entry_summary", "{value1} est.", value1=_format_usd(float(usd))))
     if entry.get("copy_removed"):
         parts.append(hyg_words.RACE_COPY_REMOVED)
     sid = str(entry.get("session_id") or "")
@@ -453,7 +454,7 @@ def _race_entry_summary(entry: dict[str, Any], *, kept_id: str | None, rec_id: s
 def _print_race(screen: Screen, race_data: dict[str, Any]) -> None:
     race_id = plain(str(race_data.get("id") or ""), strict=True)
     base_commit = plain(str(race_data.get("base_commit") or "")[:8], strict=True)
-    header = screen.bold(race_id) if race_id else screen.bold("Race")
+    header = screen.bold(race_id) if race_id else screen.bold(i18n.t("hyg.workers._print_race", "Race"))
     if base_commit:
         header += f"  {screen.dim(base_commit)}"
     screen.tell(header)
@@ -663,7 +664,7 @@ async def _race_remove_loser(desk: Desk, race_id: str | None, wanted_session: st
             desk.screen.tell(f"{hyg_words.RACE_COPY_REMOVED}.")
         return DONE
     if desk.keyboard is None:
-        raise HygProblem("Needs confirmation in a terminal.")
+        raise HygProblem(i18n.t("hyg.workers._race_remove_loser", "Needs confirmation in a terminal."))
     screen = desk.screen
     kept_entry = next((e for e in entries if e.get("session_id") == kept_id), None)
     kept_sid = plain(short_id({"id": kept_id}), strict=True)
@@ -830,7 +831,7 @@ async def _split_start(desk: Desk) -> int:
     if group.get("state") != "draft":
         raise HygProblem(hyg_words.SPLIT_ALREADY_STARTED)
     if desk.keyboard is None:
-        raise HygProblem("Needs confirmation in a terminal.")
+        raise HygProblem(i18n.t("hyg.workers._split_start", "Needs confirmation in a terminal."))
     raw_parts = group.get("parts")
     part_count = len(raw_parts) if isinstance(raw_parts, list) else 0
     desk.screen.say("\n".join(_group_lines(desk.screen, group)), "asked")

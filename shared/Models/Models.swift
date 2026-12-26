@@ -564,14 +564,16 @@ struct ModelOffer: Codable, Identifiable, Equatable, Sendable {
 }
 
 struct ModelOffersResponse: Codable, Equatable, Sendable {
+    let retryable: Bool?
     let models: [ModelOffer]
     let line: String?
 
     enum CodingKeys: String, CodingKey {
-        case models, line
+        case models, line, retryable
     }
 
-    init(models: [ModelOffer] = [], line: String? = nil) {
+    init(models: [ModelOffer] = [], line: String? = nil, retryable: Bool? = nil) {
+        self.retryable = retryable
         self.models = models
         self.line = line
     }
@@ -579,6 +581,7 @@ struct ModelOffersResponse: Codable, Equatable, Sendable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         models = c.kindly(all: .models)
+        retryable = c.kindly(.retryable)
         line = c.kindly(.line)
     }
 }

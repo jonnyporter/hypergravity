@@ -27,6 +27,7 @@ import aiosqlite
 
 from .disk_space import is_disk_full_error as is_enospc_error
 from . import git_work, words
+from . import i18n
 from .db import Database, utc_now
 from .files import text as texts
 from .files.hiding import Values, _is_worth_it, looks_secret, without_secrets
@@ -37,7 +38,7 @@ from .git_run import GitProblem, ask
 from .models import title_for
 from .night_power import NIGHT_DISK_FLOOR_GB
 from .rules_file import STEP_EFFECTS
-from .rules_store import RulesStore, _cap_result_json, step_idempotency_key
+from .rules_store import RulesStore, _cap_result_json, _history, _journal_labels, step_idempotency_key
 
 T = TypeVar("T")
 
@@ -521,6 +522,7 @@ def _validate_policy(agent_mode: str, sandbox_policy: str) -> tuple[str, str]:
 
 def _shift_from_row(row: aiosqlite.Row) -> dict[str, Any]:
     item = dict(row)
+    i18n.read_text(item, "stop_reason")
     item["only_when_idle"] = bool(item["only_when_idle"])
     item["report_seen"] = bool(item["report_seen"])
     return item
@@ -528,6 +530,8 @@ def _shift_from_row(row: aiosqlite.Row) -> dict[str, Any]:
 
 def _task_from_row(row: aiosqlite.Row) -> dict[str, Any]:
     item = dict(row)
+    i18n.read_text(item, "outcome_reason")
+    i18n.read_text(item, "defer_reason")
     item["auto_approve"] = bool(item["auto_approve"])
     return item
 
@@ -576,15 +580,17 @@ async def _insert_journal_event_conn(
     event_kind: str,
     step_run_id: str | None = None,
     detail_json: str | None = None,
+    source: object = None,
     created_at: str,
 ) -> dict[str, Any]:
     cur = await conn.execute(
         """
         INSERT INTO rule_journal_events (
-            run_id, owner_kind, owner_id, step_run_id, event_kind, detail_json, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            run_id, owner_kind, owner_id, step_run_id, event_kind, detail_json, created_at, labels_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """,
-        (run_id, OWNER_KIND_NIGHT, owner_id, step_run_id, event_kind, detail_json, created_at),
+        (run_id, OWNER_KIND_NIGHT, owner_id, step_run_id, event_kind, detail_json, created_at,
+         _journal_labels(source, detail_json)),
     )
     return {
         "seq": int(cur.lastrowid),
@@ -629,6 +635,15 @@ class NightStore:
             async def _op() -> None:
                 async with self.db._connect() as conn:
                     await conn.executescript(_SCHEMA_SQL)
+                    for table, fields in (
+                        ("night_shifts", ("stop_reason_json",)),
+                        ("night_tasks", ("outcome_reason_json", "defer_reason_json")),
+                    ):
+                        async with conn.execute(f"PRAGMA table_info({table})") as cur:
+                            columns = {row[1] for row in await cur.fetchall()}
+                        for field in fields:
+                            if field not in columns:
+                                await conn.execute(f"ALTER TABLE {table} ADD COLUMN {field} TEXT")
                     await self.db._configure_conn(conn, synchronous="FULL")
                     await conn.commit()
 
@@ -946,7 +961,8 @@ class NightStore:
                 session_ids=session_ids,
             )
             if stop_reason is not None:
-                fields["stop_reason"] = _scrub_opt(stop_reason, values, nets=self.nets, session_ids=sids)
+                clean = _scrub_opt(stop_reason, values, nets=self.nets, session_ids=sids)
+                fields["stop_reason"], fields["stop_reason_json"] = i18n.saved_text(stop_reason, clean)
             if report_json is not None:
                 fields["report_json"] = _serialize_scrubbed_json(
                     report_json, values, nets=self.nets, session_ids=sids
@@ -1029,6 +1045,7 @@ class NightStore:
         )
         clean_source_ref = _scrub_opt(source_ref, values, nets=self.nets, session_ids=sids)
         clean_defer = _scrub_opt(defer_reason, values, nets=self.nets, session_ids=sids)
+        clean_defer, defer_json = i18n.saved_text(defer_reason, clean_defer)
         task_id = f"nt-{uuid.uuid4().hex[:12]}"
         now = utc_now()
 
@@ -1082,11 +1099,11 @@ class NightStore:
                         INSERT INTO night_tasks (
                             id, shift_id, project, title, prompt, source, source_ref,
                             preferred_agent, assigned_agent, agent_mode, sandbox_policy,
-                            auto_approve, fit_state, defer_reason, position, state,
+                            auto_approve, fit_state, defer_reason, defer_reason_json, position, state,
                             session_id, copy_path, base_commit, dispatch_msg_count,
                             run_started_at, pending_kind, pending_text, resumed_count,
                             outcome_reason, cost_usd, created_at, updated_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued',
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued',
                                   NULL, NULL, ?, NULL, NULL, NULL, NULL, 0, NULL, NULL, ?, ?)
                         """,
                         (
@@ -1104,6 +1121,7 @@ class NightStore:
                             int(auto_approve),
                             valid_fit,
                             clean_defer,
+                            defer_json,
                             position,
                             base_commit,
                             now,
@@ -1398,6 +1416,10 @@ class NightStore:
                         str(fields[key]), values, nets=self.nets, session_ids=sids
                     )
 
+        for key in ("outcome_reason", "defer_reason"):
+            if key in fields:
+                fields[key], fields[key + "_json"] = i18n.saved_text(updates[key], fields[key])
+
         fields["updated_at"] = utc_now()
 
         async def _op() -> dict[str, Any] | None:
@@ -1450,6 +1472,7 @@ class NightStore:
                 for tid, copy_path, session_id in await cur.fetchall():
                     existing_meta[str(tid)] = (copy_path, session_id)
 
+        recipes: dict[str, str | None] = {}
         prepared: list[tuple[str, str | None, str, str | None, int, int]] = []
         scrub_cache: dict[tuple[str, str | None, str | None], tuple[Values | None, tuple[str, ...]]] = {}
         for idx, item in enumerate(items):
@@ -1466,6 +1489,7 @@ class NightStore:
             values, sids = scrub_cache[cache_key]
             fit = _validate_choice(str(item.fit), FIT_STATES, "fit_state")
             reason = _scrub_opt(item.reason, values, nets=self.nets, session_ids=sids)
+            reason, recipes[tid] = i18n.saved_text(item.reason, reason)
             prepared.append((tid, item.assigned_agent, fit, reason, int(item.position), idx))
 
         now = utc_now()
@@ -1518,11 +1542,11 @@ class NightStore:
                             cur = await conn.execute(
                                 """
                                 UPDATE night_tasks
-                                SET assigned_agent = ?, fit_state = ?, defer_reason = ?,
+                                SET assigned_agent = ?, fit_state = ?, defer_reason = ?, defer_reason_json = ?,
                                     position = ?, updated_at = ?
                                 WHERE id = ?
                                 """,
-                                (assigned, fit, reason, pos, now, tid),
+                                (assigned, fit, reason, recipes[tid], pos, now, tid),
                             )
                             if cur.rowcount:
                                 updated_ids.append(tid)
@@ -1578,6 +1602,7 @@ class NightStore:
             session_id=session_id or task.get("session_id"),
         )
         clean_summary = _scrub_opt(summary, values, nets=self.nets, session_ids=sids)
+        clean_summary, label = i18n.saved_text(summary, clean_summary)
         detail: Mapping[str, Any] | list[Any] | str = (
             detail_json
             if detail_json is not None
@@ -1619,9 +1644,9 @@ class NightStore:
                         """
                         INSERT INTO rule_runs (
                             run_id, owner_kind, owner_id, rule_id, trigger_kind, slot_key,
-                            session_id, copy_path, state, has_result, summary, tokens_used,
+                            session_id, copy_path, state, has_result, summary, summary_json, tokens_used,
                             started_at, ended_at
-                        ) VALUES (?, ?, ?, NULL, 'night', ?, ?, ?, ?, 0, ?, 0, ?, NULL)
+                        ) VALUES (?, ?, ?, NULL, 'night', ?, ?, ?, ?, 0, ?, ?, 0, ?, NULL)
                         """,
                         (
                             rid,
@@ -1632,6 +1657,7 @@ class NightStore:
                             copy_path,
                             valid_state,
                             clean_summary,
+                            label,
                             stamp,
                         ),
                     )
@@ -1651,6 +1677,7 @@ class NightStore:
                         run_id=rid,
                         owner_id=task_id,
                         event_kind=valid_state,
+                        source=detail,
                         detail_json=clean_detail,
                         created_at=stamp,
                     )
@@ -1658,7 +1685,7 @@ class NightStore:
                         row = await cur.fetchone()
                     await conn.execute("COMMIT")
                     assert row is not None
-                    return dict(row)
+                    return _history(row)
                 except Exception:
                     with suppress(sqlite3.OperationalError):
                         await conn.execute("ROLLBACK")
@@ -1811,7 +1838,8 @@ class NightStore:
             session_id=session_id or task.get("session_id"),
         )
         if summary is not None:
-            updates["summary"] = _scrub_opt(summary, values, nets=self.nets, session_ids=sids)
+            clean = _scrub_opt(summary, values, nets=self.nets, session_ids=sids)
+            updates["summary"], updates["summary_json"] = i18n.saved_text(summary, clean)
         kind = event_kind or updates.get("state") or ("run_updated" if detail_json is not None else None)
         stamp = utc_now()
 
@@ -1833,7 +1861,7 @@ class NightStore:
                     async with conn.execute("SELECT * FROM rule_runs WHERE run_id = ?", (run_id,)) as cur:
                         row = await cur.fetchone()
                     assert row is not None
-                    updated = dict(row)
+                    updated = _history(row)
                     if kind is not None:
                         payload = (
                             detail_json
@@ -1849,6 +1877,7 @@ class NightStore:
                             owner_id=task_id,
                             step_run_id=step_run_id,
                             event_kind=kind,
+                            source=payload,
                             detail_json=clean_detail,
                             created_at=stamp,
                         )
@@ -1936,6 +1965,7 @@ class NightStore:
                         owner_id=task_id,
                         step_run_id=step_run_id,
                         event_kind="step_started",
+                        source=detail_json,
                         detail_json=clean_detail,
                         created_at=stamp,
                     )
@@ -1946,7 +1976,7 @@ class NightStore:
                         row = await cur.fetchone()
                     await conn.execute("COMMIT")
                     assert row is not None
-                    return dict(row)
+                    return _history(row)
                 except Exception:
                     with suppress(sqlite3.OperationalError):
                         await conn.execute("ROLLBACK")
@@ -1999,7 +2029,8 @@ class NightStore:
             )
             updates["result_json"] = _cap_result_json(scrubbed_result)
         if error is not None:
-            updates["error"] = _scrub_opt(error, values, nets=self.nets, session_ids=sids)
+            clean = _scrub_opt(error, values, nets=self.nets, session_ids=sids)
+            updates["error"], updates["error_json"] = i18n.saved_text(error, clean)
         stamp = utc_now()
 
         async def _op() -> dict[str, Any]:
@@ -2021,7 +2052,7 @@ class NightStore:
                     ) as cur:
                         row = await cur.fetchone()
                     assert row is not None
-                    updated = dict(row)
+                    updated = _history(row)
                     if event_kind is not None or state is not None or error is not None:
                         payload = (
                             detail_json
@@ -2041,6 +2072,7 @@ class NightStore:
                             owner_id=task_id,
                             step_run_id=step_run_id,
                             event_kind=event_kind or "step_updated",
+                            source=payload,
                             detail_json=clean_detail,
                             created_at=stamp,
                         )
@@ -2081,6 +2113,13 @@ class NightStore:
         clean_detail = _serialize_scrubbed_json(
             detail_json, values, nets=self.nets, session_ids=sids
         )
+        # Keep only labels whose entire text survived the session scrub.
+        event: Any = clean_detail
+        if isinstance(detail_json, Mapping) and clean_detail:
+            event = json.loads(clean_detail)
+            for key in ("reason", "summary", "error", "last_error"):
+                if i18n.recipe(detail_json.get(key), event.get(key)):
+                    event[key] = detail_json[key]
         try:
             return await self.rules_store.append_journal_event(
                 run_id=run_id,
@@ -2088,7 +2127,7 @@ class NightStore:
                 owner_id=task_id,
                 step_run_id=step_run_id,
                 event_kind=event_kind,
-                detail_json=clean_detail,
+                detail_json=event,
                 created_at=created_at,
                 extra_values=values,
             )

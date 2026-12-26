@@ -68,7 +68,7 @@ enum ConnectionIssue: Equatable, Sendable {
                     onLocalNetwork: hasLocalLink
                 )
             }
-        case .notConfigured, .invalidURL, .forbidden, .serverError, .refused, .decodingError:
+        case .notConfigured, .invalidURL, .forbidden, .serverError, .sourceFileMissing, .refused, .decodingError:
             return nil
         }
     }

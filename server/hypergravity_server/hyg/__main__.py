@@ -13,18 +13,40 @@ from collections.abc import Callable, Sequence
 from typing import cast
 
 from .. import __version__
-from .. import words as texts
+from .. import i18n, words as texts
 from . import commands as c
 from . import computer, tools
 from . import words as hyg_words
-from .mac import HygProblem, Mac
+from .mac import HygProblem, Mac, preferred_language
 from .screen import Keyboard, Screen
 
 # words: draft
 _LOAD_CONTEXT_HELP = "--context 64K, 1M, or auto sets conversation length"
 
 # words: draft
-HELP = """\
+def _finished_help() -> str:
+    return i18n.t(
+        "hyg.help.finished",
+        """\
+Finished work
+  hyg check            run checks, --choose which ones, --list all
+  hyg clash            show both sides where lines clash
+  hyg fix              ask agent to fix failed checks or resolve a clash
+  hyg land             run checks, merge into main, verify every added line
+{land_extra}
+  hyg clean-up         remove the copy once all lines are in main
+  hyg project          show work not yet in main and any missing lines
+{project_extra}
+  hyg running          list programs running in your projects, --stop PORT
+{extra}
+  Commands exit 1 when something needs you, and accept --json.""",
+        land_extra=hyg_words.HELP_WORKERS_LAND, project_extra=hyg_words.HELP_WITH_PROJECT,
+        extra=hyg_words.HELP_EXT,
+    )
+
+
+def _help() -> str:
+    template = """\
 hyg, Hypergravity in Terminal
 
   hyg "fix the failing test"      start a new session in this folder
@@ -119,19 +141,19 @@ This Mac
 Session commands use the last session here, or one named by title or ID from
 hyg ls. Press Ctrl-C to stop a run, or twice to exit. If your message starts
 like a command, run: hyg run "stop the timer when the page closes".
-""".replace(
-    "{finished}",
-    texts.HELP_WITH_FINISHED_WORK.replace(
-        "  hyg land             run checks, merge into main, verify every added line\n",
-        f"  hyg land             run checks, merge into main, verify every added line\n{hyg_words.HELP_WORKERS_LAND}\n",
-        1,
-    ).replace(
-        "missing lines\n", f"missing lines\n{hyg_words.HELP_WITH_PROJECT}\n", 1
-    ).replace(
-        "  Commands exit 1", f"{hyg_words.HELP_EXT}\n  Commands exit 1", 1
-    ),
-).replace("{computer_help}", computer.HELP).replace("{load_context}", _LOAD_CONTEXT_HELP).replace("{files}", hyg_words.HELP_WITH_FILES).replace("{tools}", tools.HELP_WITH_TOOLS).replace("{widgets}", hyg_words.HELP_WITH_WIDGETS).replace("{preview}", hyg_words.HELP_PREVIEW).replace("{rules}", hyg_words.HELP_WITH_RULES).replace("{night}", hyg_words.HELP_WITH_NIGHT).replace("{list_extra}", hyg_words.HELP_LIST_EXTRA).replace("{decisions_help}", hyg_words.HELP_DECISIONS).replace("{link_help}", hyg_words.HELP_LINK).replace("{moving_in}", hyg_words.HELP_WITH_MOVING_IN).replace("{terminal}", hyg_words.HELP_WITH_TERMINAL).replace("{workers_help}", hyg_words.HELP_WITH_WORKERS).replace("{go_extra}", hyg_words.HELP_WORKERS_GO)
+"""
+    return i18n.t(
+        "hyg.help", template,
+        computer_help=i18n.t("hyg.help.computer", computer.HELP),
+        finished=_finished_help(), load_context=i18n.t("hyg.help.context", _LOAD_CONTEXT_HELP), files=hyg_words.HELP_WITH_FILES,
+        tools=i18n.t("hyg.help.tools", tools.HELP_WITH_TOOLS), widgets=hyg_words.HELP_WITH_WIDGETS, preview=hyg_words.HELP_PREVIEW,
+        rules=hyg_words.HELP_WITH_RULES, night=hyg_words.HELP_WITH_NIGHT, list_extra=hyg_words.HELP_LIST_EXTRA,
+        decisions_help=hyg_words.HELP_DECISIONS, link_help=hyg_words.HELP_LINK, moving_in=hyg_words.HELP_WITH_MOVING_IN,
+        terminal=hyg_words.HELP_WITH_TERMINAL, workers_help=hyg_words.HELP_WITH_WORKERS, go_extra=hyg_words.HELP_WORKERS_GO,
+    )
 
+
+HELP = _help()
 
 # These take a message.
 _STARTS = ("run", "ask", "plan")
@@ -171,7 +193,7 @@ def _join_context(args: list[str]) -> list[str]:
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str) -> None:  # type: ignore[override]
         text = f"{message[0].upper()}{message[1:]}".rstrip(".")
-        raise HygProblem(f"{text}. All commands: hyg help.")
+        raise HygProblem(i18n.t("hyg.__main__.error", "{text}. All commands: hyg help.", text=text))
 
 
 def _session_choices(parser: argparse.ArgumentParser) -> None:
@@ -385,10 +407,10 @@ def read(argv: list[str]) -> tuple[str, argparse.Namespace, Action]:
     """The command, what was chosen, and what does it."""
     if argv and argv[0] in ("-P", "--place"):
         if len(argv) < 2:
-            raise HygProblem("Name a computer after --place.")  # words: draft
+            raise HygProblem(i18n.t("hyg.__main__.read", "Name a computer after --place."))  # words: draft
         target = argv[2] if len(argv) > 2 else "places"
         if target not in ("places", "move"):
-            raise HygProblem("Use --place with places or move.")  # words: draft
+            raise HygProblem(i18n.t("hyg.__main__.read.1", "Use --place with places or move."))  # words: draft
         argv = [target, *argv[:2], *argv[3:]]
     if argv:
         argv = [_OTHER_NAMES.get(argv[0], argv[0]), *argv[1:]]
@@ -399,7 +421,7 @@ def read(argv: list[str]) -> tuple[str, argparse.Namespace, Action]:
     if len(argv) == 1 and argv[0].isalpha() and argv[0] not in parsers:
         # One word alone is more likely a slip than a task.
         if near := difflib.get_close_matches(argv[0], parsers, n=1, cutoff=0.7):
-            raise HygProblem(f"Unknown command {argv[0]}. Did you mean hyg {near[0]}? To send it as a message: hyg run {argv[0]}.")
+            raise HygProblem(i18n.t("hyg.__main__.read.2", "Unknown command {value1}. Did you mean hyg {value2}? To send it as a message: hyg run {value3}.", value1=argv[0], value2=near[0], value3=argv[0]))
     is_command = bool(argv) and argv[0] in parsers
     if is_command and argv[0] in _ALSO_TASKS and len(argv) > 1 and not (argv[1].startswith("-") or _IS_ID.fullmatch(argv[1])):
         is_command = False
@@ -465,7 +487,7 @@ def _start(args: argparse.Namespace, command: Action, screen: Screen) -> int:
             return asyncio.run(keys.start(args, screen))
         return asyncio.run(_do(args, cast(c.Command, command), screen))
     except HygProblem as exc:
-        screen.say(screen.bad("hyg: ") + str(exc))
+        screen.say(screen.bad(i18n.t("hyg.__main__._start", "hyg: ")) + str(exc))
         return c.FAILED
     except KeyboardInterrupt:
         screen.say("")
@@ -499,7 +521,7 @@ def talk(first: argparse.Namespace, screen: Screen) -> int:
     with contextlib.suppress(ImportError):
         import readline  # noqa: F401  (arrow keys and earlier lines)
 
-    screen.say(screen.dim("Type a message. /help for commands, /new for a new session, Ctrl-D to exit."))
+    screen.say(screen.dim(i18n.t("hyg.__main__.talk", "Type a message. /help for commands, /new for a new session, Ctrl-D to exit.")))
     session: str | None = None
     parsers = None
 
@@ -527,10 +549,10 @@ def talk(first: argparse.Namespace, screen: Screen) -> int:
         if name in ("quit", "exit"):
             return c.DONE
         if name == "help":
-            screen.say(HELP)
+            screen.say(_help())
         elif name == "new":
             session = None
-            screen.say(screen.dim("The next message starts a new session."))
+            screen.say(screen.dim(i18n.t("hyg.__main__.talk.1", "The next message starts a new session.")))
         elif parsers and name in parsers and name not in (*_STARTS, "go"):
             from . import mcp
 
@@ -541,7 +563,7 @@ def talk(first: argparse.Namespace, screen: Screen) -> int:
                 continue
             if command is mcp.run and not args.skill:
                 # words: draft
-                screen.say("Run hyg mcp from an MCP client, not inside an interactive session. For setup steps: /mcp --skill.")
+                screen.say(i18n.t("hyg.__main__.talk.2", "Run hyg mcp from an MCP client, not inside an interactive session. For setup steps: /mcp --skill."))
                 continue
             if (
                 session
@@ -561,9 +583,14 @@ def talk(first: argparse.Namespace, screen: Screen) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    with i18n.locale("en" if "--json" in argv else preferred_language()):
+        return _main(argv)
+
+
+def _main(argv: list[str]) -> int:
     screen = Screen()
     if argv and argv[0] in ("help", "-h", "--help"):
-        print(HELP, end="")
+        print(_help(), end="")
         return c.DONE
     if argv and argv[0] in ("version", "--version", "-V"):
         print(f"hyg {__version__}")
@@ -574,11 +601,11 @@ def main(argv: list[str] | None = None) -> int:
             piped = c.piped_in()
             if name in _STARTS and not args.text and not piped:
                 if not sys.stdin.isatty() or args.json or args.detach:
-                    raise HygProblem('Include a message: hyg "fix the failing test".')
+                    raise HygProblem(i18n.t("hyg.__main__._main", "Include a message: hyg \"fix the failing test\"."))
                 return talk(args, screen)
             args.text = c.with_piped(args.text, piped)
     except HygProblem as exc:
-        screen.say(screen.bad("hyg: ") + str(exc))
+        screen.say(screen.bad(i18n.t("hyg.__main__._main.1", "hyg: ")) + str(exc))
         return 2
     except KeyboardInterrupt:
         return 130

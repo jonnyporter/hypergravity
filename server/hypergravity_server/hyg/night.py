@@ -12,6 +12,7 @@ from typing import Any
 from urllib.parse import quote
 
 from .. import words as texts
+from .. import i18n
 from . import words as hyg_words
 from .commands import DONE, FAILED, Desk, agent_choice
 from .mac import HygProblem
@@ -170,7 +171,7 @@ async def _request(call: Awaitable[Any]) -> Any:
     try:
         return await call
     except HygProblem as exc:
-        if str(exc) == _OLD_HELPER:
+        if exc.matches("old_helper", _OLD_HELPER):
             raise HygProblem(hyg_words.NIGHT_UPDATE_MAC) from exc
         raise
 
@@ -202,7 +203,7 @@ def _float_or_zero(value: Any) -> float:
 
 
 def _format_hour(hour: int) -> str:
-    if uses_24_hour_clock():
+    if uses_24_hour_clock() or i18n.CURRENT_LOCALE.get() != "en":
         return f"{hour:02d}:00"
     suffix = "AM" if hour < 12 else "PM"
     shown = hour % 12 or 12
@@ -215,17 +216,15 @@ def _format_clock(stamp: str | None) -> str:
     at = moment(stamp)
     if at is None:
         return _single_line(stamp)
-    if uses_24_hour_clock():
-        return f"{at:%H:%M}"
-    return f"{at:%I:%M %p}".removeprefix("0")
+    return i18n.clock(at, uses_24_hour_clock())
 
 
 def _format_cost(amount: float) -> str:
     if amount <= 0:
         return "$0"
     if amount < 0.005:
-        return "less than $0.01"
-    return f"about ${amount:.2f} est."
+        return i18n.t("hyg.night._format_cost", "less than $0.01")
+    return i18n.t("hyg.night.estimate", "about ${amount} est.", amount=i18n.number(amount, ".2f"))
 
 
 def _agent_label(agent_id: str) -> str:
@@ -359,9 +358,9 @@ def _render_status(screen: Screen, payload: dict[str, Any]) -> None:
     if state and state != "draft":
         summary_parts.append(_single_line(state.replace("_", " ").capitalize()))
     if queued_count:
-        summary_parts.append(f"{count(queued_count, 'task')} queued")
+        summary_parts.append(i18n.t("hyg.night._render_status", "{value1} queued", value1=count(queued_count, 'task')))
     if morning_hour:
-        summary_parts.append(f"morning target {_format_hour(morning_hour)}")
+        summary_parts.append(i18n.t("hyg.night._render_status.1", "morning target {value1}", value1=_format_hour(morning_hour)))
     header = screen.bold(hyg_words.NIGHT_TITLE)
     if summary_parts:
         header = f"{header}  {screen.dim(', '.join(summary_parts))}"
@@ -443,8 +442,8 @@ def _render_report(screen: Screen, report: dict[str, Any]) -> None:
         title = f"{title}  {screen.dim(ended_label)}"
     screen.tell(title)
 
-    summary = texts.night_report_alert(len(ready), len(needs_you), len(not_done))
-    screen.tell(summary.removeprefix("Last night: ").capitalize())
+    summary = texts.night_report_alert(len(ready), len(needs_you), len(not_done), heading=False)
+    screen.tell(summary.capitalize())
     if report.get("stop_reason"):
         screen.tell(screen.dim(_single_line(report["stop_reason"])))
 

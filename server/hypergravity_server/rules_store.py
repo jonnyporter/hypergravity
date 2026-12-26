@@ -27,7 +27,7 @@ from typing import Any
 
 import aiosqlite
 
-from . import words
+from . import i18n, words
 from .db import Database, utc_now
 from .files import disk, keeping, spots
 from .files import text as texts
@@ -329,7 +329,7 @@ def write_rule_toml(
     try:
         spot = spots.find(root, rel, follows=False)
     except Refused as exc:
-        if not (exc.status == 404 and exc.detail == words.NO_SUCH_FILE):
+        if not (exc.status == 404 and i18n.has_key(exc.detail, "NO_SUCH_FILE")):
             raise
     else:
         exists = _check_not_symlink(spot)
@@ -356,7 +356,7 @@ def write_rule_toml(
     try:
         disk.make(spot, data)
     except Refused as exc:
-        if exc.status == 400 and exc.detail == words.NAME_IS_TAKEN:
+        if exc.status == 400 and i18n.has_key(exc.detail, "NAME_IS_TAKEN"):
             raise RuleFileConflictError from exc
         raise
     return WrittenFile(path=spot.full, rel_path=spot.path, sha256=rule_hash(data))
@@ -493,7 +493,7 @@ def append_instruction_line(
     try:
         disk.make(spot, new_data)
     except Refused as exc:
-        if exc.status == 400 and exc.detail == words.NAME_IS_TAKEN:
+        if exc.status == 400 and i18n.has_key(exc.detail, "NAME_IS_TAKEN"):
             raise RuleFileConflictError from exc
         raise
     return WrittenFile(path=spot.full, rel_path=spot.path, sha256=rule_hash(new_data))
@@ -703,6 +703,32 @@ class WebhookSecretStore:
 # ------------------------------------------------------------------ shared journal functions
 
 
+def _journal_labels(detail_json: object, detail: str | None) -> str | None:
+    labels = {}
+    if isinstance(detail_json, Mapping) and detail:
+        clean = json.loads(detail)
+        for key in ("reason", "summary", "error", "last_error"):
+            if data := i18n.recipe(detail_json.get(key), clean.get(key)):
+                labels[key] = data
+    return json.dumps(labels) if labels else None
+
+
+def _history(row: aiosqlite.Row) -> dict[str, Any]:
+    item = dict(row)
+    for key in ("summary", "error"):
+        if key + "_json" in item:
+            i18n.read_text(item, key)
+    raw = item.pop("labels_json", None)
+    if raw and item.get("detail_json"):
+        with suppress(ValueError, AttributeError, TypeError):
+            detail = json.loads(item["detail_json"])
+            for key, data in json.loads(raw).items():
+                if isinstance(detail.get(key), str):
+                    detail[key] = i18n.render(data, detail[key])
+            item["detail_json"] = json.dumps(detail, ensure_ascii=False)
+    return item
+
+
 async def load_open_runs(db: Database, owner_kind: str) -> list[dict[str, Any]]:
     """Return non-terminal runs for `owner_kind` with their recorded step rows."""
     kind = _check_owner_kind(owner_kind)
@@ -718,7 +744,7 @@ async def load_open_runs(db: Database, owner_kind: str) -> list[dict[str, Any]]:
             """,
             [kind, *sorted(TERMINAL_RUN_STATES)],
         ) as cur:
-            runs = [dict(row) for row in await cur.fetchall()]
+            runs = [_history(row) for row in await cur.fetchall()]
         if not runs:
             return []
         run_ids = [str(row["run_id"]) for row in runs]
@@ -733,7 +759,7 @@ async def load_open_runs(db: Database, owner_kind: str) -> list[dict[str, Any]]:
         ) as cur:
             steps_by_run: dict[str, list[dict[str, Any]]] = {}
             for row in await cur.fetchall():
-                item = dict(row)
+                item = _history(row)
                 steps_by_run.setdefault(str(item["run_id"]), []).append(item)
     for run in runs:
         run["steps"] = steps_by_run.get(str(run["run_id"]), [])
@@ -756,6 +782,7 @@ async def append_journal_event(
     kind = _check_owner_kind(owner_kind)
     stamp = created_at or utc_now()
     detail = _serialize_scrubbed_json(detail_json, extra_values=extra_values)
+    labels = _journal_labels(detail_json, detail)
 
     async def _op() -> dict[str, Any]:
         async with db._connect(isolation_level=None) as conn:
@@ -766,10 +793,10 @@ async def append_journal_event(
                 cur = await conn.execute(
                     """
                     INSERT INTO rule_journal_events (
-                        run_id, owner_kind, owner_id, step_run_id, event_kind, detail_json, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                        run_id, owner_kind, owner_id, step_run_id, event_kind, detail_json, created_at, labels_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (run_id, kind, owner_id, step_run_id, event_kind, detail, stamp),
+                    (run_id, kind, owner_id, step_run_id, event_kind, detail, stamp, labels),
                 )
                 seq = int(cur.lastrowid)
                 await conn.execute("COMMIT")
@@ -1073,7 +1100,7 @@ class RulesStore:
         kind = _check_owner_kind(owner_kind)
         rid = run_id or uuid.uuid4().hex
         started = started_at or utc_now()
-        clean_summary = _scrub_text(summary, extra_values)
+        clean_summary, label = i18n.saved_text(summary, _scrub_text(summary, extra_values))
 
         async def _op() -> dict[str, Any]:
             async with self.db._connect() as conn:
@@ -1083,9 +1110,9 @@ class RulesStore:
                     """
                     INSERT INTO rule_runs (
                         run_id, owner_kind, owner_id, rule_id, trigger_kind, slot_key,
-                        session_id, copy_path, state, has_result, summary, tokens_used,
+                        session_id, copy_path, state, has_result, summary, summary_json, tokens_used,
                         started_at, ended_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         rid,
@@ -1099,6 +1126,7 @@ class RulesStore:
                         state,
                         int(bool(has_result)),
                         clean_summary,
+                        label,
                         int(tokens_used),
                         started,
                         ended_at,
@@ -1107,7 +1135,7 @@ class RulesStore:
                 await conn.commit()
                 async with conn.execute("SELECT * FROM rule_runs WHERE run_id = ?", (rid,)) as cur:
                     row = await cur.fetchone()
-                return dict(row)
+                return _history(row)
 
         result = await self.db._run_write(_op)
         self._announce_run(result)
@@ -1119,7 +1147,7 @@ class RulesStore:
             await self.db._configure_conn(conn, synchronous="FULL")
             async with conn.execute("SELECT * FROM rule_runs WHERE run_id = ?", (run_id,)) as cur:
                 row = await cur.fetchone()
-        return dict(row) if row is not None else None
+        return _history(row) if row is not None else None
 
     async def update_run(
         self,
@@ -1138,7 +1166,7 @@ class RulesStore:
             elif key == "tokens_used":
                 fields[key] = int(value)
             elif key == "summary":
-                fields[key] = _scrub_text(value, extra_values)
+                fields[key], fields["summary_json"] = i18n.saved_text(value, _scrub_text(value, extra_values))
             else:
                 fields[key] = value
         if not fields:
@@ -1161,7 +1189,7 @@ class RulesStore:
                     async with conn.execute("SELECT * FROM rule_runs WHERE run_id = ?", (run_id,)) as found:
                         row = await found.fetchone()
                     await conn.execute("COMMIT")
-                    return dict(row) if row is not None else None
+                    return _history(row) if row is not None else None
                 except Exception:
                     with suppress(sqlite3.OperationalError):
                         await conn.execute("ROLLBACK")
@@ -1201,7 +1229,7 @@ class RulesStore:
                 f"SELECT * FROM rule_runs {where} ORDER BY started_at DESC, rowid DESC LIMIT ? OFFSET ?",
                 params,
             ) as cur:
-                return [dict(row) for row in await cur.fetchall()]
+                return [_history(row) for row in await cur.fetchall()]
 
     async def load_open_runs(self, owner_kind: str) -> list[dict[str, Any]]:
         return await load_open_runs(self.db, owner_kind)
@@ -1263,7 +1291,7 @@ class RulesStore:
                     "SELECT * FROM rule_step_runs WHERE step_run_id = ?", (sid,)
                 ) as cur:
                     row = await cur.fetchone()
-                return dict(row)
+                return _history(row)
 
         return await self.db._run_write(_op)
 
@@ -1275,7 +1303,7 @@ class RulesStore:
                 "SELECT * FROM rule_step_runs WHERE step_run_id = ?", (step_run_id,)
             ) as cur:
                 row = await cur.fetchone()
-        return dict(row) if row is not None else None
+        return _history(row) if row is not None else None
 
     async def list_steps(self, run_id: str) -> list[dict[str, Any]]:
         async with self.db._connect() as conn:
@@ -1285,7 +1313,7 @@ class RulesStore:
                 "SELECT * FROM rule_step_runs WHERE run_id = ? ORDER BY started_at IS NULL, started_at ASC, rowid ASC",
                 (run_id,),
             ) as cur:
-                return [dict(row) for row in await cur.fetchall()]
+                return [_history(row) for row in await cur.fetchall()]
 
     async def update_step(
         self,
@@ -1314,7 +1342,7 @@ class RulesStore:
                 scrubbed = _serialize_scrubbed_json(value, extra_values=extra_values)
                 fields[key] = _cap_result_json(scrubbed)
             elif key == "error":
-                fields[key] = _scrub_text(value, extra_values)
+                fields[key], fields["error_json"] = i18n.saved_text(value, _scrub_text(value, extra_values))
             else:
                 fields[key] = value
         if not fields:
@@ -1339,7 +1367,7 @@ class RulesStore:
                     ) as found:
                         row = await found.fetchone()
                     await conn.execute("COMMIT")
-                    return dict(row) if row is not None else None
+                    return _history(row) if row is not None else None
                 except Exception:
                     with suppress(sqlite3.OperationalError):
                         await conn.execute("ROLLBACK")
@@ -1401,7 +1429,7 @@ class RulesStore:
                 f"SELECT * FROM rule_journal_events WHERE {' AND '.join(clauses)} ORDER BY seq ASC LIMIT ?",
                 params,
             ) as cur:
-                return [dict(row) for row in await cur.fetchall()]
+                return [_history(row) for row in await cur.fetchall()]
 
     # ------------------------------------------------------------------ webhooks & deliveries
 

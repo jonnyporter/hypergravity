@@ -7,6 +7,7 @@ enum APIError: LocalizedError, Sendable {
     case unauthorized
     case forbidden(String)
     case untrustedServer(String)
+    case sourceFileMissing(String)
     case serverError(statusCode: Int, message: String)
     /// A step the session no longer offers. Where it stands instead comes along.
     case refused(String, Work)
@@ -23,6 +24,8 @@ enum APIError: LocalizedError, Sendable {
             return 403
         case let .serverError(statusCode, _):
             return statusCode
+        case .sourceFileMissing:
+            return 404
         case .refused:
             return 409
         default:
@@ -32,7 +35,7 @@ enum APIError: LocalizedError, Sendable {
 
     var isTerminalAuthOrNotFound: Bool {
         switch self {
-        case .unauthorized, .forbidden, .untrustedServer:
+        case .unauthorized, .forbidden, .untrustedServer, .sourceFileMissing:
             return true
         case let .serverError(statusCode, _):
             return statusCode == 401 || statusCode == 403 || statusCode == 404
@@ -56,6 +59,8 @@ enum APIError: LocalizedError, Sendable {
             return "Something else responded instead of your Mac."
         case let .serverError(statusCode, message):
             return message.isEmpty ? "Your Mac couldn’t do that (\(statusCode))." : message
+        case let .sourceFileMissing(message):
+            return message
         case let .refused(message, _):
             return message.isEmpty ? Copy.Row.changedMeanwhile : message
         case .networkError:
@@ -91,16 +96,18 @@ extension APIError {
 }
 
 private struct FastAPIErrorBody: Decodable {
+    let code: String?
     let detail: String?
     let error: String?
     let message: String?
     /// Where the session stands, when a step was refused.
     let work: Work?
 
-    enum CodingKeys: CodingKey { case detail, error, message, work }
+    enum CodingKeys: CodingKey { case code, detail, error, message, work }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        code = try? c.decode(String.self, forKey: .code)
         let inner = try? c.nestedContainer(keyedBy: CodingKeys.self, forKey: .detail)
         detail = (try? c.decode(String.self, forKey: .detail)) ?? (try? inner?.decode(String.self, forKey: .message))
         error = try? c.decode(String.self, forKey: .error)
@@ -1025,6 +1032,8 @@ actor APIClient {
             return .unauthorized
         case 403:
             return .forbidden(message)
+        case 404 where parsed?.code == "source_file_missing":
+            return .sourceFileMissing(message)
         case 409:
             if let work = parsed?.work { return .refused(message, work) }
             return .serverError(statusCode: status, message: message)
@@ -1068,6 +1077,7 @@ actor APIClient {
     }
 
     func failure(_ statusCode: Int, _ data: Data) -> APIError {
+        if statusCode == 404 { return Self.statusError(statusCode, data) }
         let message = extractErrorMessage(from: data)
         if statusCode == 409, let work = (try? decoder.decode(FastAPIErrorBody.self, from: data))?.work {
             return .refused(message, work)

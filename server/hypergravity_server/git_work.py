@@ -1711,7 +1711,7 @@ async def to_trash(path: str) -> bool:
     try:
         code, _, _ = await _run(command, Path(path).parent, limit=120)
     except GitProblem as exc:
-        if "timed out after " in str(exc):
+        if isinstance(exc.__cause__, TimeoutError):
             raise GitProblem(
                 f"Moving to Trash timed out after {span(120)}."  # words: draft
             ) from exc

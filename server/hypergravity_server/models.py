@@ -16,6 +16,7 @@ from pydantic import (
     model_validator,
 )
 
+from . import i18n
 from .efforts import ReasoningEffort
 
 AGENT_ID_PATTERN = r"^[a-z0-9][a-z0-9_:-]{0,63}$"
@@ -191,6 +192,7 @@ class UserQuestion(BaseModel):
     question: str
     options: list[str] = Field(default_factory=list)
     allow_custom: bool = True
+    purpose: str | None = None
     created_at: str
 
 
@@ -201,6 +203,8 @@ class ToolCallItem(BaseModel):
     status: ToolCallStatus = "running"
     diff_preview: str | None = None
     output: str | None = None
+    timed_out: bool | None = None
+    stop_reason: str | None = None
     approval_id: str | None = None
     question_id: str | None = None
     parent_call_id: str | None = None
@@ -392,6 +396,7 @@ class LastRun(BaseModel):
 
     outcome: RunOutcome
     detail: str | None = None
+    detail_copy: dict[str, Any] | None = Field(default=None, exclude=True)
     started_at: str | None = None
     ended_at: str | None = None
 
@@ -693,6 +698,18 @@ class SessionMove(BaseModel):
 class SessionSummary(BaseModel):
     id: str
     title: str
+    title_key: str | None = Field(default=None, exclude=True)
+
+    def is_unnamed(self) -> bool:
+        if self.title_key is None:
+            return self.title in UNNAMED_TITLES
+        return self.title_key == "new_session"
+
+    def display_title(self) -> str:
+        if self.is_unnamed() and self.title == NEW_SESSION_TITLE:
+            return i18n.t("new_session", NEW_SESSION_TITLE)
+        return self.title
+
     workspace_path: str
     # Who works in it: "local" for a model on this Mac, or another agent such as "claude".
     agent_id: str = "local"

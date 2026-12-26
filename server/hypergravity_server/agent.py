@@ -27,6 +27,7 @@ from fastapi import WebSocket
 from pydantic import BaseModel, ValidationError
 
 from . import conversation, disk_space, guards, instructions, mcp_client, skills, tools_web
+from . import i18n
 from . import words as app_words
 from .agents import AGENT_NAMES, LOCAL_AGENT, AgentCatalog
 from .agents.process import AgentProblem
@@ -61,7 +62,6 @@ from .models import (
     MAX_ATTACHMENT_TITLE_CHARS,
     MAX_MESSAGE_ATTACHMENTS,
     Asked,
-    UNNAMED_TITLES,
     title_for,
     ApprovalRequest,
     AudioClip,
@@ -377,6 +377,8 @@ def in_words(
     if not raw:
         return f"Unexpected error ({type(exc).__name__})."
     if isinstance(exc, (AgentProblem, GitProblem, EngineError, LMStudioError)):
+        if exc.args and isinstance(exc.args[0], (i18n.Phrase, i18n.Word)) and exc.args[0] == raw:
+            return exc.args[0]
         return raw
     if isinstance(exc, FileNotFoundError) and raw == "LM Studio `lms` command not found.":
         return raw
@@ -551,6 +553,7 @@ class _Subscriber:
     ) -> None:
         self.session_id = session_id
         self.ws = ws
+        self.locale = i18n.CURRENT_LOCALE.get()
         self.on_dead = on_dead
         self.queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=maxsize)
         self.closed = False
@@ -620,6 +623,15 @@ class SessionBroadcaster:
         for event in self.on_connect(session_id):
             sub.enqueue(event if self.nets is None else self.nets.out_of(session_id, event))
 
+    def set_locale(self, session_id: str, ws: WebSocket, locale: str) -> None:
+        if sub := self._subscribers.get(session_id, {}).get(ws):
+            sub.locale = i18n.language(locale)
+
+    def initial_work(self, session_id: str, ws: WebSocket, work: dict[str, Any]) -> None:
+        if sub := self._subscribers.get(session_id, {}).get(ws):
+            event = {"type": "work_updated", "work": work}
+            sub.enqueue(event if self.nets is None else self.nets.out_of(session_id, event))
+
     def disconnect(self, session_id: str, ws: WebSocket) -> None:
         subs = self._subscribers.get(session_id)
         if not subs:
@@ -634,14 +646,27 @@ class SessionBroadcaster:
         for told in [event] if self.nets is None else list(self.nets.events(session_id, event)):
             await self._send(session_id, told)
 
-    async def _send(self, session_id: str, event: dict[str, Any]) -> None:
+    async def broadcast_work(
+        self, session_id: str, event: dict[str, Any], render: Callable[[], dict[str, Any]]
+    ) -> None:
+        variants = {}
+        for tag in {sub.locale for sub in self._subscribers.get(session_id, {}).values()} - {"en"}:
+            with i18n.locale(tag):
+                localized = {"type": "work_updated", "work": render()}
+                variants[tag] = localized if self.nets is None else self.nets.out_of(session_id, localized)
+        for told in [event] if self.nets is None else list(self.nets.events(session_id, event)):
+            await self._send(session_id, told, variants if told.get("type") == "work_updated" else None)
+
+    async def _send(
+        self, session_id: str, event: dict[str, Any], variants: dict[str, dict[str, Any]] | None = None
+    ) -> None:
         self.on_event(session_id, event)
         subs = list(self._subscribers.get(session_id, {}).values())
         if not subs:
             return
         dead: list[WebSocket] = []
         for sub in subs:
-            if not sub.enqueue(event):
+            if not sub.enqueue(variants.get(sub.locale, event) if variants else event):
                 dead.append(sub.ws)
         for ws in dead:
             self.disconnect(session_id, ws)
@@ -1035,7 +1060,7 @@ class _AudioRunnerProxy:
         try:
             return await self._runner._drain_steers(session_id, run_id=self._run_id)
         except AgentProblem as exc:
-            if str(exc) == app_words.AUDIO_UNSUPPORTED:
+            if exc.args and i18n.has_key(exc.args[0], "AUDIO_UNSUPPORTED"):
                 self.agents.suppress_recheck()
             raise
 
@@ -3845,7 +3870,7 @@ class AgentRunner:
                     else:
                         rt.active_turn_audio = []
 
-            if asked is None and session.title in UNNAMED_TITLES and content.strip():
+            if asked is None and session.is_unnamed() and content.strip():
                 if not keys_learned or not self.nets.knows(session_id):
                     if self.db.prepare_search is not None:
                         folders = tuple(self._session_folders(session))
@@ -4799,6 +4824,7 @@ class AgentRunner:
                         any_tool_interrupted = True
                         if tc.status in ("pending_approval", "waiting_answer", "running"):
                             tc.status = "rejected"
+                            tc.stop_reason = "Interrupted"
                             tc.output = "Interrupted by user steering."
                             await self.db.update_message(assistant_msg)
                             await self.broadcaster.broadcast(
@@ -4811,6 +4837,7 @@ class AgentRunner:
                             )
                         for rem in assistant_msg.tool_calls[idx + 1 :]:
                             rem.status = "rejected"
+                            rem.stop_reason = "Skipped"
                             rem.output = "Skipped due to user steering interrupt."
                         break
 
@@ -4837,6 +4864,7 @@ class AgentRunner:
                     ):
                         for rem in assistant_msg.tool_calls[idx + 1 :]:
                             rem.status = "rejected"
+                            rem.stop_reason = "Skipped"
                             rem.output = "Skipped due to user steering update."
                         break
 
@@ -4946,6 +4974,7 @@ class AgentRunner:
                 for tc in current_assistant.tool_calls:
                     if tc.status in ("pending_approval", "waiting_answer", "running"):
                         tc.status = "rejected"
+                        tc.stop_reason = "Cancelled" if tripped is None else "Blocked"
                         tc.output = cancel_output
                         updated_tcs.append(tc)
                 await self.db.update_message(current_assistant)
@@ -5052,6 +5081,10 @@ class AgentRunner:
                 await self._stop_guard(session_id, run_id)
 
     async def _run_loop(self, session_id: str, run_id: str) -> None:
+        with i18n.locale("en"):
+            await self._run_in_english(session_id, run_id)
+
+    async def _run_in_english(self, session_id: str, run_id: str) -> None:
         rt = self._rt(session_id)
         session: SessionSummary | None = None
         try:
@@ -6351,6 +6384,7 @@ class AgentRunner:
                 fresh_read_only, fresh_git_paths, fresh_repos = self._repo_security(fresh_session)
                 if fresh_read_only != read_only_paths:
                     tc.status = "rejected"
+                    tc.stop_reason = "Blocked"
                     tc.output = "Blocked: read-only repositories changed before execution."
                     await self.db.update_message(assistant_msg)
                     await self.broadcaster.broadcast(
@@ -6403,6 +6437,7 @@ class AgentRunner:
         await self._wait_pending_taint(session_id)
         if (not approved_by_person or not start_tainted) and _is_taint_gated(tc.name) and self.tainted_by(session_id):
             tc.status = "rejected"
+            tc.stop_reason = "Blocked"
             tc.output = "Blocked: this session read outside content before this step ran."
             await self.db.update_message(assistant_msg)
             await self.broadcaster.broadcast(
@@ -6527,6 +6562,7 @@ class AgentRunner:
                 self.nets.hear(session_id, tc.arguments_json)
 
             tc.status = "error" if exec_res.is_error else "completed"
+            tc.timed_out = exec_res.timed_out
             tc.output = scrub(exec_res.output)
             if note_run is not None and not exec_res.is_error:
                 note_run()

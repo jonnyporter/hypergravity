@@ -1027,6 +1027,22 @@ struct MovingInCopyTests {
 }
 
 struct MovingInPhoneEntryTests {
+    @Test func aMissingSourceHasACodeInAnyLanguage() throws {
+        let data = Data(#"{"code":"source_file_missing","detail":"[file]"}"#.utf8)
+        let failure = APIClient.statusError(404, data)
+        #expect(failure.isImportFileMissing)
+        #expect(failure.errorDescription == "[file]")
+        #expect(!APIClient.statusError(403, data).isImportFileMissing)
+        let response = try JSONDecoder().decode(
+            ModelOffersResponse.self, from: Data(#"{"models":[],"line":"[retry]","retryable":true}"#.utf8)
+        )
+        #expect(response.retryable == true)
+        let tool = try JSONDecoder().decode(
+            ToolCallItem.self, from: Data(#"{"id":"a","name":"run_command","status":"error","timed_out":true}"#.utf8)
+        )
+        #expect(tool.timedOut == true)
+    }
+
     @Test func supportStateGuardsOlderHelpersReconnectAndReset() {
         var imports = MovingInPhoneEntry.ImportsSupportState()
         #expect(!MovingInPhoneEntry.showsImportsEntry(support: imports, isOffline: false))

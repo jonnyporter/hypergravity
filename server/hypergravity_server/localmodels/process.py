@@ -40,6 +40,10 @@ class EngineError(RuntimeError):
     """Something went wrong with a model. The text is for people."""
 
 
+class EngineStopped(EngineError):
+    """The engine process exited unexpectedly."""
+
+
 class LoadCancelled(EngineError):
     """A person stopped the loading."""
 
@@ -175,7 +179,7 @@ class Child:
             self._process.stdin.write(text.encode())
             await self._process.stdin.drain()
         except (BrokenPipeError, ConnectionResetError) as exc:
-            raise EngineError(words.ENGINE_STOPPED) from exc
+            raise EngineStopped(words.ENGINE_STOPPED) from exc
 
     async def wait(self) -> int:
         assert self._process
@@ -389,7 +393,7 @@ class Engine:
         if self._gave_up:
             return EngineError(self._gave_up)
         out = self.child is not None and self.child.ran_out_of_memory()
-        return EngineError(words.OUT_OF_MEMORY if out else words.ENGINE_STOPPED)
+        return EngineError(words.OUT_OF_MEMORY) if out else EngineStopped(words.ENGINE_STOPPED)
 
 
 def reading(kept: int, done: int, total: int, seconds: float) -> StreamEvent:

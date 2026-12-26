@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from .. import i18n
+
 import asyncio
 import contextlib
 import json
@@ -20,7 +22,6 @@ from .words import count, ending_of, lines_changed, moment, one_line, plain, sen
 
 DONE, FAILED, STOPPED = 0, 1, 130
 _LONGEST_DIFF = 80
-_ELSEWHERE = "Waiting for you. Answer in the app or on your phone."
 # Steps that something else on the screen already shows.
 _SHOWN_ELSEWHERE = {"update_plan", "update_focus", "ask_user", "work_list"}
 # What does the steps here that the apps have buttons for.
@@ -144,7 +145,7 @@ class Follower:
                     return await self._finish(live) if is_over else FAILED
         except ConnectionClosed:
             pass
-        raise HygProblem("Lost connection to Hypergravity while working.")
+        raise HygProblem(i18n.t("hyg.follow._listen", "Lost connection to Hypergravity while working."))
 
     async def _tick(self) -> None:
         while True:
@@ -180,7 +181,7 @@ class Follower:
                 self._has_begun = True
                 self._state(event["state"], event.get("detail") or "")
             case "model_load_progress":
-                self._status(f"Loading model, {round(event['progress'] * 100)}%")
+                self._status(i18n.t("hyg.follow._take", "Loading model, {value1}%", value1=round(event['progress'] * 100)))
             case "message_created":
                 self._message(event["message"])
             case "steer_applied":
@@ -242,7 +243,7 @@ class Follower:
         if state == "running_tool" and running:
             words = str(step_of(running[-1]))
         elif state == "loading_model":
-            words = "Loading model"
+            words = i18n.t("hyg.follow._state", "Loading model")
         elif detail and not detail.endswith("...") and state in ("thinking", "streaming"):
             words = one_line(detail)
         else:
@@ -280,7 +281,7 @@ class Follower:
         if self._thoughts and thought:
             self._note("\n".join(self._screen.dim(line) for line in plain(thought).splitlines()), "thought")
         elif seconds >= 3:
-            self._note(self._screen.dim(f"· Thought for {span(round(seconds))}"), "step")
+            self._note(self._screen.dim(i18n.t("hyg.follow._end_thought", "· Thought for {value1}", value1=span(round(seconds)))), "step")
 
     def _step(self, tool: dict[str, Any]) -> None:
         if tool["id"] == self._asked_about and tool["status"] not in _ASKS:
@@ -327,7 +328,7 @@ class Follower:
             return
         for index, (old, new) in enumerate(zip(before, steps, strict=True), 1):
             if new["status"] == "in_progress" and old["status"] != "in_progress":
-                self._note(f"{screen.accent('◐')} {screen.dim(f'{index:,} of {len(steps):,}')} {plain(new['title'])}", "plan")
+                self._note(f"{screen.accent('◐')} {screen.dim(i18n.t("hyg.follow._show_plan", "{index} of {value2}", index=i18n.number(index), value2=i18n.number(len(steps))))} {plain(new['title'])}", "plan")
 
     # -------------------------------------------------------------------- asked
 
@@ -346,7 +347,7 @@ class Follower:
         # Without the terminal nobody can answer here, but the work goes on.
         self._screen.is_asking = False
         if isinstance(problem, (OSError, EOFError)):
-            self._note(_ELSEWHERE, "asked")
+            self._note(i18n.t("hyg.follow._asked", "Waiting for you. Answer in the app or on your phone."), "asked")
         elif self._leave is not None and not self._leave.done():
             self._leave.set_exception(problem)
 
@@ -374,7 +375,7 @@ class Follower:
             self._screen.status(None)
             self._note(text, "asked")
             if not options or self._keyboard is None:
-                return self._note(_ELSEWHERE, "asked")
+                return self._note(i18n.t("hyg.follow._answer.2", "Waiting for you. Answer in the app or on your phone."), "asked")
             answer = computer.decision(await self._key(computer.keys(options)))
             self._answered = True
             return await self._reply(f"/api/approvals/{approval['id']}", {"decision": answer})
@@ -395,13 +396,13 @@ class Follower:
         screen.status(None)
         self._note("\n".join(lines), "asked")
         if self._keyboard is None:
-            return self._note(_ELSEWHERE, "asked")
+            return self._note(i18n.t("hyg.follow._approve", "Waiting for you. Answer in the app or on your phone."), "asked")
         while True:
-            keys = {"y": "yes", "n": "no", "r": "no, say why"}
+            keys = {"y": i18n.t("hyg.key.yes", "yes"), "n": i18n.t("hyg.key.no", "no"), "r": i18n.t("hyg.follow._approve.1", "no, say why")}
             if wish.is_file:
-                keys["a"] = "allow all file changes in this session"
+                keys["a"] = i18n.t("hyg.follow._approve.2", "allow all file changes in this session")
             if rest:
-                keys["v"] = f"view {count(len(rest), 'more line')}"
+                keys["v"] = i18n.t("hyg.follow._approve.3", "view {value1}", value1=count(len(rest), 'more line'))
             key = await self._key(keys)
             if key == "v":
                 self._note("\n".join(rest), "asked")
@@ -421,7 +422,7 @@ class Follower:
                 })
                 return
             if key != "n":
-                return self._note(_ELSEWHERE, "asked")
+                return self._note(i18n.t("hyg.follow._approve", "Waiting for you. Answer in the app or on your phone."), "asked")
         decision = {"y": "approve", "n": "reject", "a": "approve_session"}[key]
         await self._reply(f"/api/approvals/{approval['id']}", {"decision": decision})
 
@@ -436,7 +437,7 @@ class Follower:
 
     async def _say_instead(self, words: str) -> None:
         if self._live is None:
-            return self._note(_ELSEWHERE, "asked")
+            return self._note(i18n.t("hyg.follow._say_instead", "Waiting for you. Answer in the app or on your phone."), "asked")
         await self._live.send(json.dumps({"type": "steer", "content": words, "mode": "interrupt"}))
 
     async def _key(self, keys: dict[str, str]) -> str:
@@ -456,12 +457,12 @@ class Follower:
         screen.status(None)
         self._note("\n".join(lines), "asked")
         if self._keyboard is None:
-            return self._note(_ELSEWHERE, "asked")
-        if question.get("allow_custom") is False and options == [computer.GO_ON]:
+            return self._note(i18n.t("hyg.follow._answer.2", "Waiting for you. Answer in the app or on your phone."), "asked")
+        if computer.is_continue(question):
             await self._key({"1": plain(options[0], strict=True)})
             self._answered = True
             return await self._reply(f"/api/questions/{question['id']}", {"answer": options[0]})
-        hint = "Type a number or your own answer, then press Return." if options else "Type your answer, then press Return."
+        hint = i18n.t("hyg.follow._answer", "Type a number or your own answer, then press Return.") if options else i18n.t("hyg.follow._answer.1", "Type your answer, then press Return.")
         screen.is_asking = True
         self._note(screen.dim(hint), "asked")
         try:
@@ -554,10 +555,11 @@ class Follower:
             return ""
         counts = [lines_changed(file["diff"]) for file in files]
         total = self._screen.counts(sum(c[0] for c in counts), sum(c[1] for c in counts))
-        is_one = len(files) == 1
-        return (
-            f" Uncommitted changes in {count(len(files), 'file')}"
-            f"{', ' + total if total else ''}. View {'it' if is_one else 'them'} with hyg diff."
+        return i18n.tn(
+            "hyg.follow._changes", len(files),
+            {"one": " Uncommitted changes in {files}{summary}. View it with hyg diff.",
+             "other": " Uncommitted changes in {files}{summary}. View them with hyg diff."},
+            files=count(len(files), "file"), summary=", " + total if total else "",
         )
 
 

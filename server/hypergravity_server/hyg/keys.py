@@ -217,9 +217,9 @@ async def keys(desk: Desk) -> int:
     try:
         found = await desk.mac.get("/api/keys")
     except HygProblem as exc:
-        if str(exc) == _OLD_HELPER:
+        if exc.matches("old_helper", _OLD_HELPER):
             return _local(desk.args, desk.screen, hyg_words.KEYS_LOCAL_OLD)
-        if str(exc) in _UNREACHABLE:
+        if exc.code == "offline" or exc.matches("timeout", *_UNREACHABLE):
             return _local(desk.args, desk.screen, hyg_words.KEYS_LOCAL_UNREACHABLE)
         raise
     payload = found if isinstance(found, dict) else {}
@@ -231,7 +231,7 @@ async def start(args: argparse.Namespace, screen: Screen) -> int:
     try:
         mac = await Mac.reach(start=False)
     except HygProblem as exc:
-        if str(exc) == _NOT_RUNNING:
+        if exc.matches("not_running", _NOT_RUNNING):
             return _local(args, screen, hyg_words.KEYS_LOCAL_OFFLINE)
         raise
     async with mac:

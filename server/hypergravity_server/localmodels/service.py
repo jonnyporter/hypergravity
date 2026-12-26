@@ -54,6 +54,7 @@ from .process import (
     ConversationTooLong,
     Engine,
     EngineError,
+    EngineStopped,
     Helper,
     LoadCancelled,
     left_behind,
@@ -850,7 +851,7 @@ class LocalModels(LMStudioClient):
                         except EngineError as exc:
                             # It happens after a Mac was asleep. Nobody has seen anything yet, so
                             # it is loaded again and asked once more.
-                            if str(exc) != words.ENGINE_STOPPED or has_begun or not tries:
+                            if not isinstance(exc, EngineStopped) or has_begun or not tries:
                                 raise
                 # It was unloaded since, or another session has loaded another model.
                 async with aclosing(self._load_as_events(entry.id, context_length)) as steps:  # type: ignore[type-var]

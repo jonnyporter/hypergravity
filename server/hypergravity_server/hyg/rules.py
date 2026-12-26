@@ -15,6 +15,7 @@ from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .. import words as texts
+from .. import i18n
 from . import words as hyg_words
 from .commands import DONE, FAILED, Desk
 from .mac import HygProblem
@@ -154,7 +155,7 @@ async def _request(call: Awaitable[Any]) -> Any:
     try:
         return await call
     except HygProblem as exc:
-        if str(exc) == _OLD_HELPER:
+        if exc.matches("old_helper", _OLD_HELPER):
             raise HygProblem(hyg_words.RULES_UPDATE_MAC) from exc
         raise
 
@@ -280,7 +281,9 @@ def _format_slot(stamp: str, zone_name: str | None) -> str:
         return _single_line(stamp)
     if valid := _valid_zone(zone_name):
         at = at.astimezone(ZoneInfo(valid))
-    clock = f"{at:%H:%M}" if uses_24_hour_clock() else f"{at:%I:%M %p}".removeprefix("0")
+    clock = i18n.clock(at, uses_24_hour_clock())
+    if i18n.CURRENT_LOCALE.get() != "en":
+        return texts.at_a_time(clock, i18n.date(at, False))
     return f"{at:%a %b %-d} at {clock}"
 
 
@@ -297,7 +300,7 @@ def _paused_reason_text(reason: str | None, failures: int = 0) -> str:
         return hyg_words.RULES_GH_MISSING
     if reason == "gh_signed_out":
         return hyg_words.RULES_GH_SIGNED_OUT
-    return f"Paused ({_single_line(reason)})."
+    return i18n.t("hyg.rules._paused_reason_text", "Paused ({value1}).", value1=_single_line(reason))
 
 
 def _spec_from_parts(parts: dict[str, Any]) -> dict[str, Any]:
@@ -311,7 +314,7 @@ def _spec_from_parts(parts: dict[str, Any]) -> dict[str, Any]:
 
 def _format_when(when_data: Any) -> str:
     if not isinstance(when_data, dict):
-        return "Not set"
+        return i18n.t("hyg.rules._format_when", "Not set")
     kind = str(when_data.get("kind") or "")
     if kind == "schedule":
         zone = str(when_data.get("zone") or "UTC")
@@ -321,91 +324,88 @@ def _format_when(when_data: Any) -> str:
         if isinstance(raw_days, list) and raw_days and isinstance(time_text, str):
             days = tuple(str(day) for day in raw_days)
             if days == _WEEKDAYS:
-                day_label = "Weekdays"
+                day_label = i18n.t("hyg.rules._format_when.6", "Weekdays")
             elif days == _ALL_DAYS:
-                day_label = "Daily"
+                day_label = i18n.t("hyg.rules._format_when.14", "Daily")
             else:
                 day_label = ", ".join(_single_line(day).title() for day in days)
-            return f"{day_label} at {_single_line(time_text)} ({_single_line(zone)}), missed: {_single_line(missed)}"
+            return i18n.t("hyg.rules._format_when.2", "{day_label} at {value2} ({value3}), missed: {value4}", day_label=day_label, value2=_single_line(time_text), value3=_single_line(zone), value4=_single_line(missed))
         fields = [
             f"{name}={_single_line(when_data[name])}"
             for name in ("minute", "hour", "dom", "month", "dow")
             if when_data.get(name) is not None
         ]
         cron_text = " ".join(fields) if fields else "schedule"
-        return f"Cron {cron_text} ({_single_line(zone)}), missed: {_single_line(missed)}"
+        return i18n.t("hyg.rules._format_when.1", "Cron {cron_text} ({value2}), missed: {value3}", cron_text=cron_text, value2=_single_line(zone), value3=_single_line(missed))
     if kind == "local":
-        parts = [f"Local event: {_single_line(when_data.get('event') or '')}"]
+        parts = [i18n.t("hyg.rules._format_when.3", "Local event: {value1}", value1=_single_line(when_data.get('event') or ''))]
         if when_data.get("branch"):
-            parts.append(f"branch {_single_line(when_data['branch'])}")
+            parts.append(i18n.t("hyg.rules._format_when.7", "branch {value1}", value1=_single_line(when_data['branch'])))
         if when_data.get("agent"):
-            parts.append(f"agent {_single_line(when_data['agent'])}")
+            parts.append(i18n.t("hyg.rules._format_when.8", "agent {value1}", value1=_single_line(when_data['agent'])))
         return ", ".join(parts)
     if kind == "github":
-        parts = [f"GitHub: {_single_line(when_data.get('event') or '')}"]
+        parts = [i18n.t("hyg.rules._format_when.4", "GitHub: {value1}", value1=_single_line(when_data.get('event') or ''))]
         if when_data.get("interval_seconds") is not None:
-            parts.append(f"every {_int_or_zero(when_data['interval_seconds'])} s")
+            parts.append(i18n.t("hyg.rules._format_when.9", "every {value1} s", value1=_int_or_zero(when_data['interval_seconds'])))
         labels = when_data.get("labels")
         if isinstance(labels, list) and labels:
-            parts.append(f"labels: {', '.join(_single_line(label) for label in labels)}")
+            parts.append(i18n.t("hyg.rules._format_when.10", "labels: {value1}", value1=', '.join((_single_line(label) for label in labels))))
         if when_data.get("author_filter"):
-            parts.append(f"author: {_single_line(when_data['author_filter'])}")
+            parts.append(i18n.t("hyg.rules._format_when.11", "author: {value1}", value1=_single_line(when_data['author_filter'])))
         if when_data.get("branch"):
-            parts.append(f"branch {_single_line(when_data['branch'])}")
+            parts.append(i18n.t("hyg.rules._format_when.12", "branch {value1}", value1=_single_line(when_data['branch'])))
         return ", ".join(parts)
     if kind == "webhook":
-        parts = [f"Web message ({_single_line(when_data.get('scheme') or 'hmac_v1')})"]
+        parts = [i18n.t("hyg.rules._format_when.5", "Web message ({value1})", value1=_single_line(when_data.get('scheme') or 'hmac_v1'))]
         if when_data.get("accept_queued"):
-            parts.append("accept queued")
+            parts.append(i18n.t("hyg.rules._format_when.13", "accept queued"))
         filters = _dict_list(when_data.get("filters"))
         if filters:
             parts.append(count(len(filters), "filter"))
         return ", ".join(parts)
-    return _single_line(kind) or "Not set"
+    return _single_line(kind) or i18n.t("hyg.rules._format_when", "Not set")
 
 
 def _format_where(where_data: Any) -> str:
     if not isinstance(where_data, dict):
-        return "Not set"
+        return i18n.t("hyg.rules._format_where", "Not set")
     place = where_data.get("project_path") or where_data.get("project_rel") or "."
-    session = "same session" if where_data.get("session") == "same" else "new session"
-    copy = "own copy" if where_data.get("copy", True) else "project folder"
+    session = i18n.t("hyg.rules._format_where.1", "same session") if where_data.get("session") == "same" else i18n.t("hyg.rules._format_where.2", "new session")
+    copy = i18n.t("hyg.rules._format_where.3", "own copy") if where_data.get("copy", True) else i18n.t("hyg.rules._format_where.4", "project folder")
     return f"{_single_line(place)}, {session}, {copy}"
 
 
 def _format_who(who_data: Any) -> str:
     if not isinstance(who_data, dict):
-        return "Not set"
+        return i18n.t("hyg.rules._format_who", "Not set")
     parts = [_single_line(who_data.get("agent") or "local")]
     model = who_data.get("model")
     if isinstance(model, str) and model and model != "default":
         parts.append(_single_line(model))
     if who_data.get("effort"):
-        parts.append(f"effort {_single_line(who_data['effort'])}")
+        parts.append(i18n.t("hyg.rules._format_who.1", "effort {value1}", value1=_single_line(who_data['effort'])))
     return ", ".join(parts)
 
 
 def _format_may_do(may_do_data: Any) -> str:
     if not isinstance(may_do_data, dict):
-        return "Not set"
+        return i18n.t("hyg.rules._format_may_do", "Not set")
     parts = [_single_line(may_do_data.get("mode") or "agent")]
     commands = may_do_data.get("commands")
     if isinstance(commands, list) and commands:
-        parts.append(f"commands: {', '.join(_single_line(cmd) for cmd in commands)}")
+        parts.append(i18n.t("hyg.rules._format_may_do.1", "commands: {value1}", value1=', '.join((_single_line(cmd) for cmd in commands))))
     paths = may_do_data.get("paths")
     if isinstance(paths, list) and paths:
-        parts.append(f"paths: {', '.join(_single_line(path) for path in paths)}")
+        parts.append(i18n.t("hyg.rules._format_may_do.2", "paths: {value1}", value1=', '.join((_single_line(path) for path in paths))))
     return ", ".join(parts)
 
 
 def _format_stop(stop_data: Any) -> str:
     if not isinstance(stop_data, dict):
-        return "Not set"
+        return i18n.t("hyg.rules._format_stop.1", "Not set")
     return (
-        f"{_int_or_zero(stop_data.get('max_minutes'))} min, "
-        f"{_int_or_zero(stop_data.get('max_tokens')):,} tokens, "
-        f"{_int_or_zero(stop_data.get('max_runs_per_day'))}/day, "
-        f"{_int_or_zero(stop_data.get('max_consecutive_failures'))} failures"
+        i18n.t("hyg.rules._format_stop", "{value1} min, {value2} tokens, {value3}/day, {value4} failures", value1=_int_or_zero(stop_data.get('max_minutes')), value2=f"{_int_or_zero(stop_data.get('max_tokens')):,}", value3=_int_or_zero(stop_data.get('max_runs_per_day')), value4=_int_or_zero(stop_data.get('max_consecutive_failures')))
     )
 
 
@@ -427,14 +427,14 @@ def _spec_lines(screen: Screen, spec: dict[str, Any]) -> list[str]:
                 for part in (
                     _single_line(step.get("kind") or ""),
                     _single_line(step.get("effect") or ""),
-                    f"when {_single_line(step['when'])}" if step.get("when") not in (None, "", "always") else "",
+                    i18n.t("hyg.rules._spec_lines.1", "when {value1}", value1=_single_line(step['when'])) if step.get("when") not in (None, "", "always") else "",
                 )
                 if part
             )
             detail = ""
             multiline: list[str] = []
             if step.get("action"):
-                detail = f"action: {_single_line(step['action'])}"
+                detail = i18n.t("hyg.rules._spec_lines", "action: {value1}", value1=_single_line(step['action']))
             elif step.get("command"):
                 detail = _single_line(step["command"])
             elif isinstance(step.get("question"), str) and step["question"]:
@@ -648,7 +648,7 @@ def _rule_detail_lines(screen: Screen, rule: dict[str, Any]) -> list[str]:
     if isinstance(rule.get("diff"), str) and rule["diff"].strip():
         lines.extend(f"  {diff_line}" for diff_line in screen.diff(rule["diff"]))
     elif rule.get("file_changed") and isinstance(rule.get("file_content"), str) and rule["file_content"].strip():
-        lines.append(f"  {screen.dim('File content')}")
+        lines.append(f"  {screen.dim(i18n.t("hyg.rules._rule_detail_lines.5", "File content"))}")
         lines.extend(f"  {content_line}" for content_line in _sanitized_block(rule["file_content"]).split("\n"))
     if isinstance(rule.get("spec"), dict):
         lines.extend(_spec_lines(screen, rule["spec"]))
@@ -660,23 +660,23 @@ def _rule_detail_lines(screen: Screen, rule: dict[str, Any]) -> list[str]:
             if rule.get("has_webhook_secret")
             else hyg_words.RULES_HOOK_SECRET_MISSING
         )
-        lines.append(f"  {screen.dim('Web message URL')}  {_single_line(rule['hook_url'])}  {screen.dim(secret_state)}")
+        lines.append(f"  {screen.dim(i18n.t("hyg.rules._rule_detail_lines", "Web message URL"))}  {_single_line(rule['hook_url'])}  {screen.dim(secret_state)}")
     if rule.get("relay_note"):
         lines.append(f"  {screen.dim(_single_line(rule['relay_note']))}")
     if isinstance(rule.get("next_due_at"), str) and rule["next_due_at"]:
         spec = rule.get("spec") if isinstance(rule.get("spec"), dict) else {}
         when_data = spec.get("when") if isinstance(spec.get("when"), dict) else {}
         zone = when_data.get("zone") if isinstance(when_data.get("zone"), str) else None
-        lines.append(f"  {screen.dim('Next run')}  {_format_slot(rule['next_due_at'], zone)}")
+        lines.append(f"  {screen.dim(i18n.t("hyg.rules._rule_detail_lines.1", "Next run"))}  {_format_slot(rule['next_due_at'], zone)}")
     failures = _int_or_zero(rule.get("consecutive_failures"))
     if failures:
-        lines.append(f"  {screen.dim('Consecutive failures')}  {failures}")
+        lines.append(f"  {screen.dim(i18n.t("hyg.rules._rule_detail_lines.2", "Consecutive failures"))}  {failures}")
     if isinstance(rule.get("last_run"), dict):
-        lines.append(f"  {screen.dim('Last run')}  {_run_summary_line(rule['last_run'])}")
+        lines.append(f"  {screen.dim(i18n.t("hyg.rules._rule_detail_lines.3", "Last run"))}  {_run_summary_line(rule['last_run'])}")
     if isinstance(rule.get("active_run"), dict):
         active = rule["active_run"]
         lines.append(
-            f"  {screen.dim('Active run')}  {_single_line(active.get('run_id') or '')}  "
+            f"  {screen.dim(i18n.t("hyg.rules._rule_detail_lines.4", "Active run"))}  {_single_line(active.get('run_id') or '')}  "
             f"{_run_summary_line(active)}"
         )
     for step in _dict_list(rule.get("held_steps")):
@@ -700,7 +700,7 @@ def _held_step_lines(screen: Screen, rule_id: str, step: dict[str, Any]) -> list
     if line := step.get("line"):
         lines.append(_single_line(line))
     if sha:
-        lines.append(f"{screen.dim('Payload SHA-256')}  {sha}")
+        lines.append(f"{screen.dim(i18n.t("hyg.rules._held_step_lines", "Payload SHA-256"))}  {sha}")
     proof = step.get("proof") if isinstance(step.get("proof"), dict) else {}
     raw_proof = proof.get("text")
     if isinstance(raw_proof, str) and raw_proof.strip():
@@ -729,7 +729,7 @@ def _render_run(screen: Screen, rule_id: str, run: dict[str, Any]) -> None:
         return
     meta_parts = [run_id, _single_line(state), trigger]
     if tokens:
-        meta_parts.append(f"{tokens:,} tokens")
+        meta_parts.append(i18n.t("hyg.rules._render_run", "{tokens} tokens", tokens=i18n.number(tokens)))
     meta = ", ".join(part for part in meta_parts if part)
     screen.tell(f"{mark} {summary}  {screen.dim(meta)}")
     for step in _dict_list(run.get("steps")):
@@ -896,7 +896,7 @@ async def _run_rule(desk: Desk, rule_id: str) -> int:
             )
         )
     except HygProblem as exc:
-        if str(exc) == _TIMED_OUT:
+        if exc.matches("timeout", _TIMED_OUT):
             raise HygProblem(hyg_words.rule_timed_out(rule_id)) from exc
         raise
     result = raw_result if isinstance(raw_result, dict) else {}
@@ -917,9 +917,9 @@ async def _prompt_decision(desk: Desk, step: dict[str, Any]) -> tuple[str, str |
     is_uncertain = bool(step.get("is_uncertain")) or step.get("why") == "uncertain"
     if is_uncertain:
         prompt = (
-            f"{screen.accent('m')} {screen.dim('mark done')}  "
-            f"{screen.accent('c')} {screen.dim('cancel run')}  "
-            f"{screen.accent('q')} {screen.dim('quit')}"
+            f"{screen.accent('m')} {screen.dim(i18n.t("hyg.rules._prompt_decision.4", "mark done"))}  "
+            f"{screen.accent('c')} {screen.dim(i18n.t("hyg.rules._prompt_decision.5", "cancel run"))}  "
+            f"{screen.accent('q')} {screen.dim(i18n.t("hyg.rules._prompt_decision.6", "quit"))}"
         )
         screen.say(prompt, "asked")
         screen.is_asking = True
@@ -981,9 +981,9 @@ async def _prompt_decision(desk: Desk, step: dict[str, Any]) -> tuple[str, str |
                     return "allow", raw
                 screen.say(screen.dim(hyg_words.DECISION_QUESTION_INVALID), "asked")
         prompt = (
-            f"{screen.accent('n')} {screen.dim('deny')}  "
-            f"{screen.accent('c')} {screen.dim('cancel run')}  "
-            f"{screen.accent('q')} {screen.dim('quit')}"
+            f"{screen.accent('n')} {screen.dim(i18n.t("hyg.rules._prompt_decision.7", "deny"))}  "
+            f"{screen.accent('c')} {screen.dim(i18n.t("hyg.rules._prompt_decision.8", "cancel run"))}  "
+            f"{screen.accent('q')} {screen.dim(i18n.t("hyg.rules._prompt_decision.9", "quit"))}"
         )
         screen.say(prompt, "asked")
         screen.is_asking = True
@@ -1000,10 +1000,10 @@ async def _prompt_decision(desk: Desk, step: dict[str, Any]) -> tuple[str, str |
         return None
 
     prompt = (
-        f"{screen.accent('y')} {screen.dim('allow')}  "
-        f"{screen.accent('n')} {screen.dim('deny')}  "
-        f"{screen.accent('c')} {screen.dim('cancel run')}  "
-        f"{screen.accent('q')} {screen.dim('quit')}"
+        f"{screen.accent('y')} {screen.dim(i18n.t("hyg.rules._prompt_decision", "allow"))}  "
+        f"{screen.accent('n')} {screen.dim(i18n.t("hyg.rules._prompt_decision.1", "deny"))}  "
+        f"{screen.accent('c')} {screen.dim(i18n.t("hyg.rules._prompt_decision.2", "cancel run"))}  "
+        f"{screen.accent('q')} {screen.dim(i18n.t("hyg.rules._prompt_decision.3", "quit"))}"
     )
     screen.say(prompt, "asked")
     screen.is_asking = True
@@ -1066,7 +1066,7 @@ async def _approve_step(desk: Desk, rule_id: str, step_run_id: str | None) -> in
             )
         )
     except HygProblem as exc:
-        if str(exc) == _TIMED_OUT:
+        if exc.matches("timeout", _TIMED_OUT):
             raise HygProblem(hyg_words.rule_timed_out(rule_id)) from exc
         raise
     result = raw_result if isinstance(raw_result, dict) else {}
@@ -1129,7 +1129,7 @@ def _format_source_date(stamp: Any) -> str:
     at = moment(stamp)
     if at is None:
         return ""
-    return f"{at:%b} {at.day}"
+    return i18n.date(at, False)
 
 
 def _suggestion_lines(screen: Screen, item: dict[str, Any], *, include_hint: bool = True) -> list[str]:

@@ -6794,7 +6794,7 @@ enum AgentManagementSupport {
             case let .serverError(_, message):
                 let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty { return trimmed }
-            case let .forbidden(message), let .refused(message, _):
+            case let .forbidden(message), let .refused(message, _), let .sourceFileMissing(message):
                 let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty { return trimmed }
                 if let description = apiError.errorDescription?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -9772,14 +9772,7 @@ enum MovingInPhoneEntry {
     }
 
     static func isSourceFileMissing(_ message: String) -> Bool {
-        let lowered = message.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return lowered == "source_file_missing"
-            || lowered.contains("source file")
-            || lowered.contains("original file")
-            || lowered.contains("original conversation file")
-            || lowered.contains("file removed")
-            || lowered.contains("file missing")
-            || lowered.contains("no longer on this mac")
+        APIError.serverError(statusCode: 404, message: message).isImportFileMissing
     }
 }
 

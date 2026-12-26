@@ -2139,6 +2139,8 @@ struct ToolCallItem: Codable, Identifiable, Equatable, Sendable {
     var status: ToolCallStatus
     var diffPreview: String?
     var output: String?
+    var timedOut: Bool?
+    var stopReason: String?
     var approvalID: String?
     var questionID: String?
     var parentCallID: String?
@@ -2151,6 +2153,8 @@ struct ToolCallItem: Codable, Identifiable, Equatable, Sendable {
         case status
         case diffPreview = "diff_preview"
         case output
+        case timedOut = "timed_out"
+        case stopReason = "stop_reason"
         case approvalID = "approval_id"
         case questionID = "question_id"
         case parentCallID = "parent_call_id"
@@ -2190,6 +2194,8 @@ struct ToolCallItem: Codable, Identifiable, Equatable, Sendable {
         status = ToolCallStatus(rawValue: statusRaw) ?? .running
         diffPreview = try c.decodeIfPresent(String.self, forKey: .diffPreview)
         output = try c.decodeIfPresent(String.self, forKey: .output)
+        timedOut = c.kindly(.timedOut)
+        stopReason = c.kindly(.stopReason)
         approvalID = try c.decodeIfPresent(String.self, forKey: .approvalID)
         questionID = try c.decodeIfPresent(String.self, forKey: .questionID)
         let rawParent = (c.kindly(.parentCallID) as String?)?.trimmingCharacters(in: .whitespacesAndNewlines)

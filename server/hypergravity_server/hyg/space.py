@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from .. import i18n
+
 import argparse
 import json
 from collections.abc import Awaitable, Callable
@@ -31,14 +33,14 @@ async def _request(call: Awaitable[Any]) -> Any:
     try:
         return await call
     except HygProblem as exc:
-        if str(exc) == _OLD_HELPER:
+        if exc.matches("old_helper", _OLD_HELPER):
             raise HygProblem(hyg_words.UPDATE_FOR_TERMINAL) from exc
         raise
 
 
 def _folder(desk: Desk) -> Path:
     if getattr(desk.args, "folder", None) == "":
-        raise HygProblem('Folder not found: "".')
+        raise HygProblem(i18n.t("hyg.space._folder", "Folder not found: \"\"."))
     return desk.folder
 
 

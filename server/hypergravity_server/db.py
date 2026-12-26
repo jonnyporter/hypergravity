@@ -20,6 +20,7 @@ import aiosqlite
 from pydantic import ValidationError
 
 from . import disk_space, git_run
+from . import i18n
 from .config import get_db_path, is_config_file
 from .conversation import is_secret_path
 from .files import text as texts
@@ -260,6 +261,7 @@ CREATE TABLE IF NOT EXISTS device_push (
     live_activity_start_token TEXT,
     environment TEXT NOT NULL DEFAULT 'production',
     level TEXT NOT NULL DEFAULT 'needs_you',
+    locale TEXT NOT NULL DEFAULT 'en',
     updated_at TEXT NOT NULL
 );
 
@@ -627,6 +629,7 @@ SCHEMA_SQL += _keep_new_fields(
 
 
 _SESSION_MIGRATIONS: list[tuple[str, str]] = [
+    ("title_key", "TEXT"),
     ("agent_mode", "TEXT NOT NULL DEFAULT 'agent'"),
     ("sandbox_policy", "TEXT NOT NULL DEFAULT 'workspace'"),
     ("context_length", "INTEGER NOT NULL DEFAULT 32768"),
@@ -634,6 +637,7 @@ _SESSION_MIGRATIONS: list[tuple[str, str]] = [
     ("current_focus", "TEXT"),
     ("run_outcome", "TEXT"),
     ("run_detail", "TEXT"),
+    ("run_detail_json", "TEXT"),
     ("run_started_at", "TEXT"),
     ("run_ended_at", "TEXT"),
     ("agent_id", "TEXT NOT NULL DEFAULT 'local'"),
@@ -1418,6 +1422,18 @@ class Database:
                 await self._configure_conn(conn)
 
                 # Safely add new columns if upgrading an existing database.
+                for table, column, kind in (
+                    ("device_push", "locale", "TEXT NOT NULL DEFAULT 'en'"),
+                    ("questions", "purpose", "TEXT"),
+                    ("rule_runs", "summary_json", "TEXT"),
+                    ("rule_step_runs", "error_json", "TEXT"),
+                    ("rule_journal_events", "labels_json", "TEXT"),
+                ):
+                    async with conn.execute(f"PRAGMA table_info({table})") as cur:
+                        columns = {row[1] for row in await cur.fetchall()}
+                    if column not in columns:
+                        await conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+
                 async with conn.execute("PRAGMA table_info(sessions)") as cur:
                     cols = {row[1] for row in await cur.fetchall()}
                 for col_name, col_def in _SESSION_MIGRATIONS:
@@ -1529,6 +1545,7 @@ class Database:
         return SessionSummary(
             id=row["id"],
             title=row["title"],
+            title_key=row["title_key"],
             workspace_path=row["workspace_path"],
             agent_id=row["agent_id"] or "local",
             origin_label=row["origin_label"],
@@ -1557,9 +1574,16 @@ class Database:
         outcome = row["run_outcome"]
         if not outcome or outcome == RUNNING:
             return None
+        data = None
+        if row["run_detail_json"]:
+            try:
+                data = json.loads(row["run_detail_json"])
+            except ValueError:
+                pass
         return LastRun(
             outcome=outcome,
             detail=row["run_detail"],
+            detail_copy=data if isinstance(data, dict) else None,
             started_at=row["run_started_at"],
             ended_at=row["run_ended_at"],
         )
@@ -1572,7 +1596,7 @@ class Database:
                 await self._configure_conn(conn)
                 cur = await conn.execute(
                     """
-                    UPDATE sessions SET run_outcome = ?, run_detail = NULL,
+                    UPDATE sessions SET run_outcome = ?, run_detail = NULL, run_detail_json = NULL,
                         run_started_at = ?, run_ended_at = NULL
                     WHERE id = ? AND deleted_at IS NULL
                     """,
@@ -1588,7 +1612,12 @@ class Database:
     ) -> LastRun | None:
         """Notes how a run ended. Returns `None` when no run was under way, so the reason that
         came first stays."""
+        original = detail
         detail = self.without_values(session_id, detail)
+        saved = i18n.recipe(original, detail)
+        if saved and detail:
+            with i18n.locale("en"):
+                detail = self.without_values(session_id, i18n.render(saved, detail))
 
         async def _op() -> LastRun | None:
             async with self._connect() as conn:
@@ -1596,10 +1625,10 @@ class Database:
                 await self._configure_conn(conn)
                 cur = await conn.execute(
                     """
-                    UPDATE sessions SET run_outcome = ?, run_detail = ?, run_ended_at = ?
+                    UPDATE sessions SET run_outcome = ?, run_detail = ?, run_detail_json = ?, run_ended_at = ?
                     WHERE id = ? AND run_outcome = ?
                     """,
-                    (outcome, detail, utc_now(), session_id, RUNNING),
+                    (outcome, detail, json.dumps(saved) if saved else None, utc_now(), session_id, RUNNING),
                 )
                 await conn.commit()
                 if not cur.rowcount:
@@ -1701,6 +1730,7 @@ class Database:
         self,
         *,
         title: str,
+        title_key: str | None = None,
         workspace_path: str,
         model_id: str,
         reasoning_effort: ReasoningEffort = "medium",
@@ -1737,16 +1767,17 @@ class Database:
                     await conn.execute(
                         """
                         INSERT INTO sessions (
-                            id, title, workspace_path, agent_id, copy_of, model_id,
+                            id, title, title_key, workspace_path, agent_id, copy_of, model_id,
                             reasoning_effort, agent_mode, sandbox_policy, context_length,
                             auto_approve, plan_steps_json, current_focus,
                             created_at, updated_at, agent_refs_json,
                             imported_from, imported_summary, imported_source_path
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', NULL, ?, ?, ?, ?, ?, ?)
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', NULL, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             sid,
                             title,
+                            title_key,
                             workspace_path,
                             agent_id,
                             copy_of,
@@ -1936,6 +1967,8 @@ class Database:
                     fields[k] = int(v)
                 else:
                     fields[k] = v
+        if "title" in fields:
+            fields["title_key"] = "custom"
         if self.prepare_search is not None and ("title" in fields or "workspace_path" in fields):
             extra = (str(fields["workspace_path"]),) if "workspace_path" in fields else None
             await self.prepare_search(session_id, extra, replace="workspace_path" in fields)
@@ -3614,8 +3647,8 @@ class Database:
                     """
                     INSERT INTO questions (
                         id, session_id, tool_call_id, question,
-                        options_json, allow_custom, status, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)
+                        options_json, allow_custom, purpose, status, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)
                     """,
                     (
                         req.id,
@@ -3624,6 +3657,7 @@ class Database:
                         kept["question"],
                         json.dumps(kept["options"]),
                         int(req.allow_custom),
+                        req.purpose,
                         req.created_at,
                     ),
                 )
@@ -3784,6 +3818,7 @@ class Database:
                 question=row["question"],
                 options=json.loads(row["options_json"] or "[]"),
                 allow_custom=bool(row["allow_custom"]),
+                purpose=row["purpose"],
                 created_at=row["created_at"],
             )
             for row in rows
@@ -3802,6 +3837,7 @@ class Database:
         live_activity_start_token: str | None,
         environment: str,
         level: str,
+        locale: str = "en",
     ) -> dict[str, Any]:
         now = utc_now()
         row = {
@@ -3811,6 +3847,7 @@ class Database:
             "live_activity_start_token": live_activity_start_token,
             "environment": environment,
             "level": level,
+            "locale": locale,
             "updated_at": now,
         }
 
@@ -3821,14 +3858,15 @@ class Database:
                     """
                     INSERT INTO device_push (
                         device_id, apns_token, live_activity_token,
-                        live_activity_start_token, environment, level, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                        live_activity_start_token, environment, level, locale, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT (device_id) DO UPDATE SET
                         apns_token = excluded.apns_token,
                         live_activity_token = excluded.live_activity_token,
                         live_activity_start_token = excluded.live_activity_start_token,
                         environment = excluded.environment,
                         level = excluded.level,
+                        locale = excluded.locale,
                         updated_at = excluded.updated_at
                     """,
                     (
@@ -3838,6 +3876,7 @@ class Database:
                         live_activity_start_token,
                         environment,
                         level,
+                        locale,
                         now,
                     ),
                 )

@@ -31,7 +31,7 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-from . import git_run, git_work, words
+from . import git_run, git_work, i18n, words
 from .config import decode_key
 from .engine import Engine, EngineProblem
 from .files.hiding import without_secrets
@@ -771,7 +771,8 @@ class RulesTriggers:
 
         async def _guarded() -> None:
             try:
-                await coro
+                with i18n.locale("en"):
+                    await coro
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -1038,7 +1039,7 @@ class RulesTriggers:
         except (RulePausedError, RuleDiskFullError):
             return
         except RuleRunConflictError as exc:
-            if exc.detail != words.RULE_RUNNING and next_iso is not None:
+            if not i18n.has_key(exc.detail, "RULE_RUNNING") and next_iso is not None:
                 await self.store.update_rule_state(rule_id, next_due_at=next_iso)
         except RuleBudgetError:
             if next_iso is not None:
@@ -1190,7 +1191,7 @@ class RulesTriggers:
         except (RulePausedError, RuleDiskFullError):
             return
         except RuleRunConflictError as exc:
-            if exc.detail != words.RULE_RUNNING:
+            if not i18n.has_key(exc.detail, "RULE_RUNNING"):
                 await self.store.update_rule_state(spec.id, last_cursor=new_cursor)
         except RuleBudgetError:
             await self.store.update_rule_state(spec.id, last_cursor=new_cursor)
@@ -1278,7 +1279,7 @@ class RulesTriggers:
         except (RulePausedError, RuleDiskFullError):
             return
         except RuleRunConflictError as exc:
-            if exc.detail != words.RULE_RUNNING:
+            if not i18n.has_key(exc.detail, "RULE_RUNNING"):
                 await self.store.update_rule_state(rule_id, last_cursor=waiting_iso)
         except RuleBudgetError:
             await self.store.update_rule_state(rule_id, last_cursor=waiting_iso)
@@ -2023,7 +2024,7 @@ class RulesTriggers:
         except (RulePausedError, RuleDiskFullError):
             return
         except RuleRunConflictError as exc:
-            if exc.detail != words.RULE_RUNNING and await self._has_run_slot(rule_id, slot_key):
+            if not i18n.has_key(exc.detail, "RULE_RUNNING") and await self._has_run_slot(rule_id, slot_key):
                 await self._delete_pending_ids(all_ids)
         except RuleBudgetError as exc:
             self._batch_defer_until[rule_id] = self._now() + timedelta(seconds=BATCH_DEFER_SECONDS)

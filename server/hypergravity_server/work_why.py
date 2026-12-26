@@ -19,6 +19,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from . import i18n
 from .agents.checks import AGENT_NAMES
 from .config import get_db_path
 from .db import Database
@@ -162,7 +163,7 @@ def _short_day(stamp: str | None) -> str | None:
         parsed = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
     except ValueError:
         return None
-    return f"{parsed.strftime('%b')} {parsed.day}"
+    return i18n.date(parsed, False)
 
 
 def _worker_label(worker: str) -> str:

@@ -78,7 +78,7 @@ async def _request(call: Awaitable[Any]) -> Any:
     try:
         return await call
     except HygProblem as exc:
-        if str(exc) == _OLD_HELPER:
+        if exc.matches("old_helper", _OLD_HELPER):
             raise HygProblem(hyg_words.UPDATE_FOR_IMPORTS) from exc
         raise
 
@@ -216,7 +216,7 @@ async def _continue(desk: Desk, import_id: str) -> int:
     try:
         found = await _request(desk.mac.post(f"/api/imports/{encoded}/continue", body, limit=60))
     except HygProblem as exc:
-        if str(exc) == texts.IMPORT_FILE_MISSING:
+        if exc.code == "source_file_missing" or (exc.code is None and str(exc) == texts.IMPORT_FILE_MISSING.source):
             raise HygProblem(hyg_words.IMPORT_FILE_MISSING_CLI) from exc
         raise
     payload = found if isinstance(found, dict) else {}

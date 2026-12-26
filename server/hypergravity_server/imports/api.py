@@ -94,6 +94,7 @@ def register_import_routes(
                 status_code=404,
                 content={
                     "detail": words.IMPORT_FILE_MISSING,
+                    "code": "source_file_missing",
                     "can_start_with_summary": exc.can_start_with_summary,
                 },
             )

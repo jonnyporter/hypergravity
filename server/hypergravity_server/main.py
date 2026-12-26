@@ -29,11 +29,14 @@ from fastapi import (
 )
 from fastapi.exception_handlers import http_exception_handler
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.datastructures import Headers
+from starlette.types import ASGIApp, Receive, Scope, Send
 from fastapi.requests import HTTPConnection
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ValidationError
 
 from . import __version__, disk_space, words
+from . import i18n
 from .actions_api import register_actions_routes
 from .agent import (
     MAX_WS_FRAME_BYTES,
@@ -555,6 +558,17 @@ def _build_quick_paths(default_workspace: str) -> list[dict[str, str]]:
 
 def _no_folder(path: Path, typed: str) -> str:
     return f"Not a folder: {typed}." if path.exists() else f"Folder doesn’t exist: {typed}."
+
+
+class ReaderLanguage:
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] not in ("http", "websocket"):
+            return await self.app(scope, receive, send)
+        with i18n.locale(Headers(scope=scope).get("accept-language")):
+            await self.app(scope, receive, send)
 
 
 async def dispatch_ws_client_event(
@@ -1374,6 +1388,7 @@ def create_app(
             await mdns.close()
 
     app = FastAPI(title="Hypergravity", version=__version__, lifespan=lifespan, openapi_url=None)
+    app.add_middleware(ReaderLanguage)
 
     @app.exception_handler(HTTPException)
     @app.exception_handler(RuntimeError)
@@ -1384,6 +1399,9 @@ def create_app(
         path = database.db_path if database else None
         if not disk_space.is_disk_full_error(exc, path):
             if isinstance(exc, HTTPException):
+                if isinstance(exc.detail, i18n.Word) and exc.detail.key in {"NOT_OFFERED", "CHECKS_ARE_RUNNING"}:
+                    return JSONResponse({"detail": exc.detail, "code": exc.detail.key.lower()},
+                                        status_code=exc.status_code, headers=exc.headers)
                 return await http_exception_handler(request, exc)
             raise exc
         if database:
@@ -1700,6 +1718,7 @@ def create_app(
             session = await database.create_session(
                 session_id=session_id,
                 title=(body.title or "").strip() or NEW_SESSION_TITLE,
+                title_key="custom" if (body.title or "").strip() else "new_session",
                 workspace_path=folder,
                 copy_of=copy_of,
                 agent_id=body.agent_id,
@@ -2219,9 +2238,18 @@ def create_app(
 
         await websocket.accept()
         broadcaster.connect(session_id, websocket)
+
+        def show_work(current: SessionSummary) -> None:
+            if agent.keeper is not None:
+                work = agent.keeper.work_for(agent.with_status(current))
+                broadcaster.initial_work(session_id, websocket, work.model_dump())
+
         live_sockets: set[WebSocket] = websocket.app.state.live_sockets
         live_sockets.add(websocket)
         try:
+            shown = i18n.CURRENT_LOCALE.get() if "accept-language" in websocket.headers else None
+            if shown:
+                show_work(session)
             while True:
                 raw_text = await websocket.receive_text()
                 try:
@@ -2242,6 +2270,17 @@ def create_app(
                     await websocket.send_json(
                         {"type": "error", "message": words.MESSAGE_INVALID}
                     )
+                    continue
+                if isinstance(payload, dict) and payload.get("type") == "set_locale":
+                    tag = payload.get("locale")
+                    if isinstance(tag, str) and has_rights(caller_rights(websocket), "look"):
+                        chosen = i18n.language(tag)
+                        if chosen != shown:
+                            shown = chosen
+                            i18n.CURRENT_LOCALE.set(chosen)
+                            broadcaster.set_locale(session_id, websocket, chosen)
+                            if current := await database.get_session(session_id):
+                                show_work(current)
                     continue
                 await dispatch_ws_client_event(
                     session_id=session_id,

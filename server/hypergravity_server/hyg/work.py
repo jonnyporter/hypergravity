@@ -5,6 +5,8 @@ States, lines and steps are those of the apps. The helper makes them, and they a
 
 from __future__ import annotations
 
+from .. import i18n
+
 import argparse
 import asyncio
 import contextlib
@@ -155,7 +157,7 @@ async def check(desk: Desk) -> int:
                 await desk.mac.post(path, body, limit=60)
             except HygProblem as problem:
                 # After a run or a choice they begin by themselves, perhaps in this very moment.
-                if body or str(problem) != words.CHECKS_ARE_RUNNING:
+                if body or not problem.matches("checks_are_running", words.CHECKS_ARE_RUNNING):
                     raise
 
         def runs(work: dict[str, Any]) -> bool:
@@ -279,7 +281,7 @@ async def _choose(desk: Desk, checks: list[dict[str, Any]]) -> list[Any]:
 async def why(desk: Desk) -> int:
     file, _, line = desk.args.location.rpartition(":")
     if not file or not line.isdecimal() or int(line) < 1:
-        raise HygProblem("Give a file and line number, like src/app.py:42.")  # words: draft
+        raise HygProblem(i18n.t("hyg.work.why", "Give a file and line number, like src/app.py:42."))  # words: draft
     params = {"path": str(desk.folder), "file": file, "line": line}
     if desk.args.session:
         params["session_id"] = (await desk.session())["id"]
@@ -323,7 +325,7 @@ async def _land_all(desk: Desk) -> int:
     for row in rows:
         desk.screen.say(one_line(row["title"], 60))
     target = project["target"]
-    if not await desk.confirm(f"Merge {len(rows)} into {plain(target)}?"):  # words: draft
+    if not await desk.confirm(i18n.t("hyg.work._land_all", "Merge {value1} into {value2}?", value1=len(rows), value2=plain(target))):  # words: draft
         return FAILED
     sessions = [{"id": row["session_id"], "tip": row["tip"], "tree": row["tree"]} for row in rows]
     made = await desk.mac.post("/api/project/merge-all", {
@@ -451,7 +453,7 @@ async def land(desk: Desk) -> int:
             await desk.mac.post(path + "/land", body, limit=120)
         except HygProblem as problem:
             # The helper has looked at the files as they are now, and their state says why they cannot go in.
-            if repos or str(problem) != words.NOT_OFFERED:
+            if repos or not problem.matches("not_offered", words.NOT_OFFERED):
                 raise
 
     def lands(work: dict[str, Any]) -> bool:
@@ -662,15 +664,15 @@ def _undo_command(before_id: str, undo_paths: list[str], display_root: Path, *, 
 
 def _resolve_folder(raw_folder: str | None) -> Path:
     if raw_folder is not None and not raw_folder:
-        raise HygProblem('Folder not found: "".')
+        raise HygProblem(i18n.t("hyg.work._resolve_folder", "Folder not found: \"\"."))
     shown = plain(raw_folder, strict=True) if raw_folder is not None else "."
     try:
         folder = Path(raw_folder or Path.cwd()).expanduser().resolve()
     except (OSError, RuntimeError) as exc:
-        raise HygProblem(f"Folder not found: {shown}{'' if shown.endswith('.') else '.'}") from exc
+        raise HygProblem(i18n.t("hyg.work._resolve_folder.2", "Folder not found: {shown}{value2}", shown=shown, value2='' if shown.endswith('.') else '.')) from exc
     if not folder.is_dir():
         clean = plain(str(folder), strict=True)
-        raise HygProblem(f"Folder not found: {clean}{'' if clean.endswith('.') else '.'}")
+        raise HygProblem(i18n.t("hyg.work._resolve_folder.1", "Folder not found: {clean}{value2}", clean=clean, value2='' if clean.endswith('.') else '.'))
     return folder
 
 
@@ -773,7 +775,7 @@ async def _restore_checkpoint(desk: Desk, checkpoint_id: str) -> int:
     raw_folder = getattr(args, "folder", None)
     folder = _resolve_folder(raw_folder)
     if desk.keyboard is None:
-        raise HygProblem("Needs confirmation in a terminal.")
+        raise HygProblem(i18n.t("hyg.work._restore_checkpoint", "Needs confirmation in a terminal."))
     toplevel, project_root = _git_roots(folder)
     display_root = project_root or folder
     params = {"path": str(folder)}
@@ -808,9 +810,9 @@ async def _restore_checkpoint(desk: Desk, checkpoint_id: str) -> int:
             return DONE
         rest = render_preview(preview)
         while True:
-            keys = {"y": "yes", "n": "no"}
+            keys = {"y": i18n.t("hyg.key.yes", "yes"), "n": i18n.t("hyg.key.no", "no")}
             if rest:
-                keys["v"] = f"view {count(len(rest), 'more file')}"
+                keys["v"] = i18n.t("hyg.work._restore_checkpoint.1", "view {value1}", value1=count(len(rest), 'more file'))
             prompt = f"{screen.bold(hyg_words.PROJECT_RESTORE_CONFIRM)}  " + "  ".join(
                 f"{screen.accent(key)} {screen.dim(label)}" for key, label in keys.items()
             )
@@ -1126,7 +1128,7 @@ def _print_agreed(screen: Screen, found: dict[str, Any]) -> None:
 
     meta: list[str] = []
     if _is_int(found.get("revision")):
-        meta.append(f"revision {found['revision']}")
+        meta.append(i18n.t("hyg.work._print_agreed", "revision {value1}", value1=found['revision']))
     if stamp := when(found.get("updated_at")):
         meta.append(stamp)
     if meta:
@@ -1326,7 +1328,7 @@ def _print_read_first(screen: Screen, read_first: dict[str, Any]) -> None:
     if folded:
         folded_paths = {str(item["path"]) for item in folded if item.get("path")}
         folded_count = len(folded_paths) if folded_paths else len(folded)
-        screen.tell(screen.dim(f"  {count(folded_count, 'file')} folded"))
+        screen.tell(screen.dim(i18n.t("hyg.work._print_read_first", "  {value1} folded", value1=count(folded_count, 'file'))))
 
 
 def _print_review_notes(screen: Screen, review_data: dict[str, Any]) -> None:

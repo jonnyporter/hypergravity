@@ -31,7 +31,7 @@ def line_of(text: str, longest: int = LONGEST) -> str:
     line = " ".join(plain(text).split())
     line = line if line.endswith("..") else line.removesuffix(".")
     if len(line) <= longest:
-        return line
+        return text if line == text else line
     if line[: longest - 1].count("`") % 2:
         return line[: longest - 2].rstrip() + "…`"
     cut = line[: longest - 1]
@@ -210,7 +210,13 @@ def failure(run: LastRun) -> tuple[str, bool]:
         case "empty":
             return words.WITHOUT_ANSWER, True
     # Keep the underlying reason after program_failed()'s opening sentence.
-    if ". It said: " in detail:
+    if run.detail_copy:
+        values = run.detail_copy.get("values") or {}
+        if run.detail_copy.get("key", "").split(".")[0] == "program_failed":
+            detail = values.get("cleaned") or values.get("_trim_words") or detail
+        else:
+            detail = i18n.render(run.detail_copy, detail)
+    elif ". It said: " in detail:  # Earlier helpers kept only the sentence.
         _, _, said = detail.partition(". It said: ")
         if said:
             detail = said

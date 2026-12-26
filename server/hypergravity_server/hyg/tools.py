@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from .. import i18n
+
 import argparse
 import json
 import re
@@ -146,7 +148,7 @@ def _check_url_credentials(raw: str) -> None:
     try:
         parts = urlsplit(url)
     except ValueError as exc:
-        raise HygProblem("That web address isn’t valid.") from exc  # words: draft
+        raise HygProblem(i18n.t("hyg.tools._check_url_credentials", "That web address isn’t valid.")) from exc  # words: draft
     if parts.username is not None or parts.password is not None:
         raise HygProblem(_URL_CREDENTIALS)
 
@@ -167,22 +169,22 @@ def check_tools_args(args: argparse.Namespace) -> None:
     if what == ["servers", "add"]:
         has_http, has_stdio = _transport_flags(args)
         if args.transport == "http" and has_stdio:
-            raise HygProblem("Options for local command servers can’t be used with --transport http.")  # words: draft
+            raise HygProblem(i18n.t("hyg.tools.check_tools_args", "Options for local command servers can’t be used with --transport http."))  # words: draft
         if args.transport == "stdio" and has_http:
-            raise HygProblem("Options for HTTP servers can’t be used with --transport stdio.")  # words: draft
+            raise HygProblem(i18n.t("hyg.tools.check_tools_args.1", "Options for HTTP servers can’t be used with --transport stdio."))  # words: draft
         if args.transport is None and has_http and has_stdio:
-            raise HygProblem("Choose either HTTP options or local command options, not both.")  # words: draft
+            raise HygProblem(i18n.t("hyg.tools.check_tools_args.2", "Choose either HTTP options or local command options, not both."))  # words: draft
         if args.auth is None and args.header_name is not None and args.client_id is not None:
-            raise HygProblem("Choose --auth oauth or --auth header when combining --header and --client-id.")  # words: draft
+            raise HygProblem(i18n.t("hyg.tools.check_tools_args.3", "Choose --auth oauth or --auth header when combining --header and --client-id."))  # words: draft
         if args.timeout is not None and not (_MIN_TIMEOUT <= args.timeout <= _MAX_TIMEOUT):
-            raise HygProblem(f"Timeout must be between {_MIN_TIMEOUT} and {_MAX_TIMEOUT} seconds.")  # words: draft
+            raise HygProblem(i18n.t("hyg.tools.check_tools_args.4", "Timeout must be between {_MIN_TIMEOUT} and {_MAX_TIMEOUT} seconds.", _MIN_TIMEOUT=_MIN_TIMEOUT, _MAX_TIMEOUT=_MAX_TIMEOUT))  # words: draft
         return
     if len(what) >= 2 and what[0] == "servers" and what[1] in _SERVER_ACTIONS:
         if _has_add_flags(args):
             raise HygProblem(_TOOLS_USAGE)
         if not " ".join(what[2:]).strip():
             action = what[1]
-            raise HygProblem(f"Name the server to {action}: hyg tools servers {action} ID.")  # words: draft
+            raise HygProblem(i18n.t("hyg.tools.check_tools_args.5", "Name the server to {action}: hyg tools servers {action_1} ID.", action=action, action_1=action))  # words: draft
         return
     raise HygProblem(_TOOLS_USAGE)
 
@@ -191,7 +193,7 @@ async def _request(call: Awaitable[Any]) -> Any:
     try:
         return await call
     except HygProblem as exc:
-        if str(exc) == _OLD_HELPER:
+        if exc.matches("old_helper", _OLD_HELPER):
             raise HygProblem(texts.UPDATE_FOR_TOOLS) from exc
         raise
 
@@ -247,13 +249,13 @@ def _server_summary(servers: list[dict[str, Any]]) -> str:
     too_many = sum(1 for s in servers if s.get("state") == "too_many_tools")
     parts: list[str] = []
     if active:
-        parts.append(f"{active:,} ready")  # words: draft
+        parts.append(i18n.t("hyg.tools._server_summary", "{active} ready", active=f'{active:,}'))  # words: draft
     if sign_in:
-        parts.append(f"{sign_in:,} needing sign-in")  # words: draft
+        parts.append(i18n.t("hyg.tools._server_summary.1", "{sign_in} needing sign-in", sign_in=f'{sign_in:,}'))  # words: draft
     if failed:
-        parts.append(f"{failed:,} failed")  # words: draft
+        parts.append(i18n.t("hyg.tools._server_summary.2", "{failed} failed", failed=f'{failed:,}'))  # words: draft
     if too_many:
-        parts.append(f"{too_many:,} with too many tools")  # words: draft
+        parts.append(i18n.t("hyg.tools._server_summary.3", "{too_many} with too many tools", too_many=f'{too_many:,}'))  # words: draft
     return ", ".join(parts) if parts else count(len(servers), "server")
 
 
@@ -266,11 +268,11 @@ def _skills_summary(skills: list[dict[str, Any]]) -> str:
     shadowed = sum(1 for s in skills if s.get("shadowed_by") and not s.get("is_hidden") and s.get("enabled") is not False)
     parts = [f"{on:,} on"]  # words: draft
     if hidden:
-        parts.append(f"{hidden:,} hidden")  # words: draft
+        parts.append(i18n.t("hyg.tools._skills_summary", "{hidden} hidden", hidden=f'{hidden:,}'))  # words: draft
     if off:
-        parts.append(f"{off:,} off")  # words: draft
+        parts.append(i18n.t("hyg.tools._skills_summary.1", "{off} off", off=f'{off:,}'))  # words: draft
     if shadowed:
-        parts.append(f"{shadowed:,} shadowed")  # words: draft
+        parts.append(i18n.t("hyg.tools._skills_summary.2", "{shadowed} shadowed", shadowed=f'{shadowed:,}'))  # words: draft
     return ", ".join(parts)
 
 
@@ -334,7 +336,7 @@ def _print_skills(screen: Screen, skills: list[dict[str, Any]], folders: list[di
                 parts.append("shadowed")  # words: draft
             detail = screen.dim(", ".join(parts))
             if skill.get("has_unseen"):
-                detail += f", {screen.bad('contains invisible characters')}"  # words: draft
+                detail += f", {screen.bad(i18n.t("hyg.tools._print_skills", "contains invisible characters"))}"  # words: draft
             screen.tell(f"{mark} {name:<{room}}  {detail}")
             if desc := skill.get("description"):
                 screen.tell(f"    {screen.dim(one_line(plain(str(desc), strict=True), max(20, screen.width - 6)))}")
@@ -347,14 +349,14 @@ def _folders_line(folders: list[dict[str, Any]]) -> str:
     if not names:
         return ""
     if len(names) == 1:
-        return f"Checked {names[0]}."  # words: draft
+        return i18n.t("hyg.tools._folders_line.1", "Checked {value1}.", value1=names[0])  # words: draft
     if len(names) == 2:
-        return f"Checked {names[0]} and {names[1]}."  # words: draft
-    return f"Checked {names[0]}, {names[1]}, and {len(names) - 2:,} more."  # words: draft
+        return i18n.t("hyg.tools._folders_line.2", "Checked {value1} and {value2}.", value1=names[0], value2=names[1])  # words: draft
+    return i18n.t("hyg.tools._folders_line", "Checked {value1}, {value2}, and {value3} more.", value1=names[0], value2=names[1], value3=f'{len(names) - 2:,}')  # words: draft
 
 
 def _print_web(screen: Screen, web: dict[str, Any]) -> None:
-    screen.tell(screen.bold("Web access"))  # words: draft
+    screen.tell(screen.bold(i18n.t("hyg.tools._print_web", "Web access")))  # words: draft
     state = "On" if web.get("enabled") else "Off"
     provider = str(web.get("provider") or "duckduckgo")
     provider_label = _WEB_PROVIDERS.get(provider, plain(provider, strict=True).replace("_", " ").capitalize())
@@ -367,11 +369,11 @@ def _print_web(screen: Screen, web: dict[str, Any]) -> None:
     allowed = web.get("allowed_domains") if isinstance(web.get("allowed_domains"), list) else []
     if allowed:
         shown = ", ".join(plain(str(d), strict=True) for d in allowed)
-        screen.tell(screen.dim(f"  Allowed domains: {shown}"))  # words: draft
+        screen.tell(screen.dim(i18n.t("hyg.tools._print_web.1", "  Allowed domains: {shown}", shown=shown)))  # words: draft
     blocked = web.get("blocked_domains") if isinstance(web.get("blocked_domains"), list) else []
     if blocked:
         shown = ", ".join(plain(str(d), strict=True) for d in blocked)
-        screen.tell(screen.dim(f"  Blocked domains: {shown}"))  # words: draft
+        screen.tell(screen.dim(i18n.t("hyg.tools._print_web.2", "  Blocked domains: {shown}", shown=shown)))  # words: draft
 
 
 def _heading(screen: Screen, title: str, trailing: str) -> str:
@@ -434,13 +436,13 @@ def _find_server(servers: list[dict[str, Any]], named: str) -> dict[str, Any]:
     found = found or [s for s in with_id if str(s.get("name") or "").lower() == lower]
     found = found or [s for s in with_id if lower in str(s.get("name") or "").lower() or lower in s["id"].lower()]
     if not found:
-        raise HygProblem(f"No MCP server matches “{plain(wanted, strict=True)}”. List all with hyg tools servers.")  # words: draft
+        raise HygProblem(i18n.t("hyg.tools._find_server", "No MCP server matches “{value1}”. List all with hyg tools servers.", value1=plain(wanted, strict=True)))  # words: draft
     if len(found) > 1:
         lines = "\n".join(
             f"  {plain(str(s['id']), strict=True)}  {plain(str(s.get('name') or s['id']), strict=True)}"
             for s in found[:8]
         )
-        raise HygProblem(f"{count(len(found), 'server')} match. Specify one by its ID:\n{lines}")  # words: draft
+        raise HygProblem(i18n.t("hyg.tools._find_server.1", "{value1} match. Specify one by its ID:\n{lines}", value1=count(len(found), 'server'), lines=lines))  # words: draft
     return found[0]
 
 
@@ -482,13 +484,13 @@ async def _add_server(desk: Desk) -> int:
         else await _ask_required(desk, "Server name?", "Enter a server name.")  # words: draft
     )
     if not name:
-        raise HygProblem("Enter a server name.")  # words: draft
+        raise HygProblem(i18n.t("hyg.tools._add_server", "Enter a server name."))  # words: draft
 
     transport = args.transport or ("http" if has_http else "stdio" if has_stdio else None)
     if transport is None:
         transport = (await _ask_optional(desk, "Transport (http or stdio)?", "http")).lower()  # words: draft
     if transport not in ("http", "stdio"):
-        raise HygProblem("Choose http or stdio.")  # words: draft
+        raise HygProblem(i18n.t("hyg.tools._add_server.1", "Choose http or stdio."))  # words: draft
 
     has_endpoint = args.url is not None if transport == "http" else args.command is not None
     # Skip optional prompts only when both name and endpoint were passed on the command line.
@@ -502,7 +504,7 @@ async def _add_server(desk: Desk) -> int:
             else await _ask_required(desk, "Server address (https://...)?", "Enter a server address.")  # words: draft
         )
         if not url:
-            raise HygProblem("Enter a server address.")  # words: draft
+            raise HygProblem(i18n.t("hyg.tools._add_server.3", "Enter a server address."))  # words: draft
         _check_url_credentials(url)
         body["url"] = url
         auth = args.auth
@@ -519,17 +521,17 @@ async def _add_server(desk: Desk) -> int:
                 else (await _ask_optional(desk, "Sign-in (none, oauth, or header)?", default_auth)).lower()  # words: draft
             )
         if auth not in ("none", "oauth", "header"):
-            raise HygProblem("Choose none, oauth, or header.")  # words: draft
+            raise HygProblem(i18n.t("hyg.tools._add_server.4", "Choose none, oauth, or header."))  # words: draft
         body["auth_kind"] = auth
         if args.header_name is not None:
             header = _check_header_name(args.header_name)
             if auth == "header" and not header:
-                raise HygProblem("Enter a header name.")  # words: draft
+                raise HygProblem(i18n.t("hyg.tools._add_server.7", "Enter a header name."))  # words: draft
             body["header_name"] = header
         elif auth == "header":
             header = _check_header_name(await _ask_required(desk, "Header name?", "Enter a header name."))  # words: draft
             if not header:
-                raise HygProblem("Enter a header name.")  # words: draft
+                raise HygProblem(i18n.t("hyg.tools._add_server.10", "Enter a header name."))  # words: draft
             body["header_name"] = header
         if args.client_id is not None:
             if args.client_id.strip():
@@ -544,7 +546,7 @@ async def _add_server(desk: Desk) -> int:
             else await _ask_required(desk, "Command?", "Enter a command.")  # words: draft
         )
         if not command:
-            raise HygProblem("Enter a command.")  # words: draft
+            raise HygProblem(i18n.t("hyg.tools._add_server.5", "Enter a command."))  # words: draft
         body["command"] = command
         if args.server_args is not None:
             body["args"] = list(args.server_args)
@@ -553,7 +555,7 @@ async def _add_server(desk: Desk) -> int:
             try:
                 body["args"] = shlex.split(raw_args) if raw_args else []
             except ValueError as exc:
-                raise HygProblem("Couldn’t parse arguments. Check your quotes.") from exc  # words: draft
+                raise HygProblem(i18n.t("hyg.tools._add_server.11", "Couldn’t parse arguments. Check your quotes.")) from exc  # words: draft
         if args.env_keys is not None:
             body["env_keys"] = list(args.env_keys)
         elif not skip_optional:
@@ -573,7 +575,7 @@ async def _add_server(desk: Desk) -> int:
             else (await _ask_optional(desk, "Scope (global or project)?", default_scope)).lower()  # words: draft
         )
     if scope not in ("global", "project"):
-        raise HygProblem("Choose global or project.")  # words: draft
+        raise HygProblem(i18n.t("hyg.tools._add_server.2", "Choose global or project."))  # words: draft
     body["scope"] = scope
     if scope == "project":
         body["projects"] = [str(project_folder or desk.folder)]
@@ -587,11 +589,11 @@ async def _add_server(desk: Desk) -> int:
         desk.screen.say(f"  {plain(preview, strict=True)}", "asked")
         if body.get("env_keys"):
             env_shown = ", ".join(plain(k, strict=True) for k in body["env_keys"])
-            desk.screen.say(desk.screen.dim(f"  Environment keys: {env_shown}"), "asked")  # words: draft
-        question = f"Add and start {shown_name}?"  # words: draft
+            desk.screen.say(desk.screen.dim(i18n.t("hyg.tools._add_server.8", "  Environment keys: {env_shown}", env_shown=env_shown)), "asked")  # words: draft
+        question = i18n.t("hyg.tools._add_server.12", "Add and start {shown_name}?", shown_name=shown_name)  # words: draft
     else:
         desk.screen.say(f"  {plain(body['url'], strict=True)}", "asked")
-        question = f"Add and connect to {shown_name}?"  # words: draft
+        question = i18n.t("hyg.tools._add_server.13", "Add and connect to {shown_name}?", shown_name=shown_name)  # words: draft
     if not await desk.confirm(question):
         desk.screen.say(desk.screen.dim(_NOTHING_CHANGED))
         return FAILED
@@ -603,9 +605,9 @@ async def _add_server(desk: Desk) -> int:
     shown = created if isinstance(created, dict) else body
     _print_servers(desk.screen, [shown])
     if shown.get("auth_kind") == "oauth":
-        desk.screen.say(desk.screen.dim("Sign in from This Mac, Tools in Hypergravity to finish connecting."))  # words: draft
+        desk.screen.say(desk.screen.dim(i18n.t("hyg.tools._add_server.6", "Sign in from This Mac, Tools in Hypergravity to finish connecting.")))  # words: draft
     elif shown.get("auth_kind") in ("header", "env") or shown.get("env_keys"):
-        desk.screen.say(desk.screen.dim("Add keys under This Mac, Tools in Hypergravity."))  # words: draft
+        desk.screen.say(desk.screen.dim(i18n.t("hyg.tools._add_server.9", "Add keys under This Mac, Tools in Hypergravity.")))  # words: draft
     return DONE
 
 
@@ -626,7 +628,7 @@ async def _remove_server(desk: Desk, target: str) -> int:
         raise HygProblem(_REMOVE_NEEDS_TERMINAL)
     shown_name = plain(str(server.get("name") or server["id"]), strict=True)
     desk.screen.say(desk.screen.dim(_REMOVE_NOTE), "asked")
-    if not await desk.confirm(f"Remove {shown_name} server?"):  # words: draft
+    if not await desk.confirm(i18n.t("hyg.tools._remove_server.1", "Remove {shown_name} server?", shown_name=shown_name)):  # words: draft
         desk.screen.say(desk.screen.dim(_NOTHING_CHANGED))
         return FAILED
     encoded = quote(str(server["id"]), safe="")
@@ -634,7 +636,7 @@ async def _remove_server(desk: Desk, target: str) -> int:
     if desk.args.json:
         _json(desk, deleted)
         return DONE
-    desk.screen.tell(f"Removed {shown_name} server.")  # words: draft
+    desk.screen.tell(i18n.t("hyg.tools._remove_server", "Removed {shown_name} server.", shown_name=shown_name))  # words: draft
     return DONE
 
 

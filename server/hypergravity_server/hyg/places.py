@@ -4,6 +4,7 @@ import argparse
 import json
 from typing import Any
 
+from .. import i18n
 from .commands import DONE, FAILED, Desk
 from .mac import HygProblem
 from .preview import quote_session_id, single_line
@@ -22,7 +23,7 @@ async def resolve(desk: Desk, name: str) -> dict[str, Any]:
     exact = [row for row in rows if row.get("id") == name]
     matches = exact or [row for row in rows if str(row.get("name")).casefold() == name.casefold()]
     if len(matches) != 1 or not matches[0].get("id"):
-        raise HygProblem("Choose one computer by ID from hyg places.")  # words: draft
+        raise HygProblem(i18n.t("hyg.places.resolve", "Choose one computer by ID from hyg places."))  # words: draft
     return matches[0]
 
 
@@ -35,7 +36,7 @@ def describe(row: dict[str, Any]) -> str:
 async def places(desk: Desk) -> int:
     args = desk.args
     if args.place and (args.ssh or args.install):
-        raise HygProblem("Choose one computer at a time.")  # words: draft
+        raise HygProblem(i18n.t("hyg.places.places", "Choose one computer at a time."))  # words: draft
     if args.ssh:
         result = await desk.mac.post("/api/places/ssh", {"host": args.ssh})
     elif args.install or args.place:
@@ -43,9 +44,9 @@ async def places(desk: Desk) -> int:
         pid = quote_session_id(row["id"])
         if args.install:
             if row.get("kind") != "ssh":
-                raise HygProblem("Choose an SSH computer.")  # words: draft
+                raise HygProblem(i18n.t("hyg.places.places.1", "Choose an SSH computer."))  # words: draft
             # words: draft
-            if not await desk.confirm(f"Install Hypergravity on {describe(row)}? Uses about 45 MB of disk space at ~/.hypergravity/remote."):
+            if not await desk.confirm(i18n.t("hyg.places.places.2", "Install Hypergravity on {value1}? Uses about 45 MB of disk space at ~/.hypergravity/remote.", value1=describe(row))):
                 return FAILED
             result = await desk.mac.post(f"/api/places/{pid}/install", {"confirmed": True}, limit=180)
         else:

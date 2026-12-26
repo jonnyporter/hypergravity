@@ -29,7 +29,6 @@ from .files.hiding import has_secret
 from .files.net import combine_values, get_global_values
 from .git_run import GitProblem, ask, do, run
 from .git_work import _HOST_CLI, _host_of, _plain_remote, _remote_of, current_branch, project_of, takes_pull_requests
-from .models import NEW_SESSION_TITLE
 from .project_config import read_t3_config
 from .outcomes import load_project_values
 from . import host_keys
@@ -742,8 +741,9 @@ class WorkProjects:
                 and record.facts.target == answer["target"]
                 else []
             )
-            title = self._keeper.live(session).title if session else ""
-            if not title or title == NEW_SESSION_TITLE:
+            live = self._keeper.live(session) if session else None
+            title = live.title if live and not live.unnamed else ""
+            if not title:
                 title = entry.get("title") or _title(entry, answer["target"])
             titles[entry["id"]] = title
             is_over = entry["stage"] == "landed" and entry["id"].startswith(("worktree:", "branch:")) and entry.get("folder") != root

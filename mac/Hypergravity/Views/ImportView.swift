@@ -116,9 +116,7 @@ extension APIClient: ImportClient {
         } catch let error as APIError where error.isOlderHelperRoute {
             return ImportContinueResult(response: nil, isSupported: false, fileMissing: false)
         } catch let error as APIError {
-            if case let .serverError(statusCode, message) = error,
-               statusCode == 404,
-               ImportModel.isSourceFileMissing(message) {
+            if error.isImportFileMissing {
                 return ImportContinueResult(response: nil, isSupported: true, fileMissing: true)
             }
             throw error
@@ -732,16 +730,6 @@ final class ImportModel {
         return Copy.MovingIn.importSourceError(status.displayName)
     }
 
-    nonisolated static func isSourceFileMissing(_ message: String) -> Bool {
-        let lowered = message.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return lowered == "source_file_missing"
-            || lowered.contains("source file")
-            || lowered.contains("original file")
-            || lowered.contains("original conversation file")
-            || lowered.contains("file removed")
-            || lowered.contains("file missing")
-            || lowered.contains("no longer on this mac")
-    }
 
     private func watchExistingScan() {
         scanGeneration &+= 1
@@ -906,7 +894,7 @@ final class ImportModel {
     private nonisolated static func isTerminalPollError(_ error: Error) -> Bool {
         guard let api = error as? APIError else { return false }
         switch api {
-        case .unauthorized, .forbidden, .untrustedServer, .decodingError, .notConfigured, .invalidURL:
+        case .unauthorized, .forbidden, .untrustedServer, .decodingError, .notConfigured, .invalidURL, .sourceFileMissing:
             return true
         case let .serverError(statusCode, _):
             return (400..<500).contains(statusCode) && statusCode != 408 && statusCode != 429

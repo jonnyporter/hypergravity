@@ -14,7 +14,7 @@ from fastapi import Path as PathParam
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
-from . import words
+from . import i18n, words
 from .agents import LOCAL_AGENT
 from .clients import is_this_mac
 from .conversation import is_secret_path, normalize_comment_path
@@ -283,14 +283,17 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
             require_rights(request, "all")
         steps: WorkSteps = request.app.state.steps
         problem: str | None = None
+        codes: dict[str, str] = {}
         try:
             await steps.do(session, body, rights=caller_rights(request))
         except StepRefused as exc:
             problem = str(exc)
+            if exc.args and i18n.has_key(exc.args[0], "NOT_OFFERED"):
+                codes["code"] = "not_offered"
         work = (await as_it_is_now(session, request)).work
         assert work is not None
         if problem is not None:
-            return JSONResponse(status_code=409, content={"detail": problem, "work": work.model_dump()})
+            return JSONResponse(status_code=409, content={"detail": problem, "work": work.model_dump(), **codes})
         return work
 
     @app.get("/api/sessions/{session_id}/agreed", dependencies=look_guards)
@@ -481,6 +484,8 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
                 checker.drop(session.id)
                 await checker.start(session)
         except CheckProblem as exc:
+            if exc.args and i18n.has_key(exc.args[0], "CHECKS_ARE_RUNNING"):
+                raise HTTPException(409, exc.args[0]) from exc
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return await _checks(session, request)
 

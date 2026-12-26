@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Annotated, Any
 
 from pydantic import BaseModel, Field, StrictBool
 
-from . import git_work, words
+from . import git_work, i18n, words
 from .agents import AGENT_NAMES, LOCAL_AGENT
 from .agents.run import _after_clean_tries
 from .db import _delete_search_row, utc_now
@@ -403,6 +403,7 @@ class WorkSteps:
         record = self._keeper.record_of(session.id)
         prev_limit = record.limit if record is not None else None
         prev_guard = record.guard if record is not None else None
+        prev_reason = record.landing_reason if record is not None else None
         prev_not_landed = record.not_landed if record is not None else None
         prev_landing_pending = record.landing_pending if record is not None else False
         prev_run_files = record.run_files if record is not None else 0
@@ -421,16 +422,17 @@ class WorkSteps:
         else:
             target_model = await self._default_model_of(target_agent)
 
-        step = step_of_plan(session.plan_steps)
         if clean or record is None or not record.failed_tries:
             kept_attempts = 0
         else:
             messages = await self._agent.db.list_messages(session.id)
             kept_attempts = len(_after_clean_tries(record.failed_tries, messages))
 
-        handover_text = words.hand_over_message(target_name, step, kept_attempts, clean=clean)
-        if auto and prev_limit is not None:
-            handover_text = f"{words.limit_used_up(prev_limit.name)}. {handover_text}"
+        with i18n.locale("en"):
+            step = step_of_plan(session.plan_steps)
+            handover_text = words.hand_over_message(target_name, step, kept_attempts, clean=clean)
+            if auto and prev_limit is not None:
+                handover_text = f"{words.limit_used_up(prev_limit.name)}. {handover_text}"
         asked = Asked(do="hand_over", auto=auto, clean=clean)
         handover = WorkHandover(
             from_agent=prev_agent_id,
@@ -498,6 +500,7 @@ class WorkSteps:
                 ):
                     record.limit = prev_limit
                     record.guard = prev_guard
+                    record.landing_reason = prev_reason
                     record.not_landed = prev_not_landed
                     record.landing_pending = prev_landing_pending
                     record.run_files = prev_run_files

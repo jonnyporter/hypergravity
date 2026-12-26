@@ -8,6 +8,7 @@ import shlex
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
+from .. import i18n
 from ..computer.tools import COMPUTER_TOOLS
 from ..computer.words import GO_ON
 from .mac import HygProblem
@@ -49,7 +50,7 @@ def _line(value: Any) -> str:
 
 def _path(value: str) -> str:
     if not value.strip() or value in (".", ".."):
-        raise HygProblem("Give a name or ID.")  # words: draft
+        raise HygProblem(i18n.t("hyg.computer.name", "Give a name or ID."))  # words: draft
     return quote(value, safe="")
 
 
@@ -107,6 +108,15 @@ def decision(key: str) -> str:
     return next(name for name, letter in _KEYS.items() if letter == key)
 
 
+def is_continue(item: dict[str, Any]) -> bool:
+    options = item.get("options") or []
+    if item.get("allow_custom") is not False or len(options) != 1:
+        return False
+    if item.get("purpose") is None:
+        return options == [GO_ON]
+    return item["purpose"] == "computer_continue"
+
+
 def _pending(detail: dict[str, Any]) -> dict[str, tuple[str, dict[str, str]]]:
     found = {
         item["id"]: question(item) for item in detail.get("pending_approvals") or []
@@ -118,7 +128,7 @@ def _pending(detail: dict[str, Any]) -> dict[str, tuple[str, dict[str, str]]]:
     }
     for item in detail.get("pending_questions") or []:
         options = item.get("options") or []
-        if item.get("tool_call_id") in calls and item.get("allow_custom") is False and options == [GO_ON]:
+        if item.get("tool_call_id") in calls and is_continue(item):
             found[item["id"]] = (_line(item["question"]), {"go-on": options[0]})
     return found
 
@@ -126,11 +136,11 @@ def _pending(detail: dict[str, Any]) -> dict[str, tuple[str, dict[str, str]]]:
 async def computer(desk: Desk) -> int:
     args, mac, tell = desk.args, desk.mac, desk.screen.tell
     if args.project and not args.allow:
-        raise HygProblem("Use --project with --allow APP_ID.")  # words: draft
+        raise HygProblem(i18n.t("hyg.computer.project", "Use --project with --allow APP_ID."))  # words: draft
     if args.last is not None and not 0 <= args.last <= 2000:
-        raise HygProblem("Use --last with a number from 0 to 2000.")  # words: draft
+        raise HygProblem(i18n.t("hyg.computer.last", "Use --last with a number from 0 to 2000."))  # words: draft
     if args.session and (args.apps is not None or args.ask):
-        raise HygProblem("Use --apps or --ask without a session.")  # words: draft
+        raise HygProblem(i18n.t("hyg.computer.session", "Use --apps or --ask without a session."))  # words: draft
     if args.apps is not None:
         data = await mac.get("/api/computer/apps", params={"search": args.apps})
         for app in data.get("apps") or []:
@@ -147,9 +157,9 @@ async def computer(desk: Desk) -> int:
             data = await mac.post("/api/computer/permissions", {"ask": args.ask})
         else:
             data = await mac.get("/api/computer")
-        tell(_line(data.get("text")) or ("Available" if data.get("is_there") else "Unavailable"))  # words: draft
+        tell(_line(data.get("text")) or (i18n.t("hyg.computer.available", "Available") if data.get("is_there") else i18n.t("hyg.computer.unavailable", "Unavailable")))  # words: draft
         for entry in data.get("permissions") or []:
-            state = "allowed" if entry.get("is_given") else "needed" if entry.get("is_needed") else "optional"  # words: draft
+            state = i18n.t("hyg.computer.allowed", "allowed") if entry.get("is_given") else i18n.t("hyg.computer.needed", "needed") if entry.get("is_needed") else i18n.t("hyg.computer.optional", "optional")  # words: draft
             tell(f"{_line(entry.get('title') or entry['name'])}  {state}")
             if not entry.get("is_given") and entry.get("text"):
                 tell(_line(entry["text"]))
@@ -171,7 +181,7 @@ async def computer(desk: Desk) -> int:
             which, answer = args.answer or (args.go_on, "go-on")
             options = pending.get(which, ("", {}))[1]
             if answer not in options or (answer == "go-on") != (args.go_on is not None):
-                raise HygProblem(_BAD_ANSWER)
+                raise HygProblem(i18n.t("hyg.computer.bad_answer", _BAD_ANSWER))
             if args.answer:
                 await mac.post(f"/api/approvals/{_path(which)}", {"decision": answer})
             else:
@@ -180,10 +190,10 @@ async def computer(desk: Desk) -> int:
             return 0
         data = await mac.get(path, params={"last": args.last if args.last is not None else 200})
 
-    state = "On" if data.get("is_on") else "Off"  # words: draft
+    state = i18n.t("hyg.computer.on", "On") if data.get("is_on") else i18n.t("hyg.computer.off", "Off")  # words: draft
     tell(f"{sid}  {state}")
     if data.get("is_there") is False:
-        tell("Work in apps is unavailable on this Mac.")  # words: draft
+        tell(i18n.t("hyg.computer.unavailable_here", "Work in apps is unavailable on this Mac."))  # words: draft
     if data.get("now"):
         tell(_line(data["now"]))
     for grant in data.get("allowed") or []:

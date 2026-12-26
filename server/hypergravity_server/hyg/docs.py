@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from .. import i18n
+
 import argparse
 import asyncio
 import contextlib
@@ -101,7 +103,7 @@ async def _request(call: Awaitable[Any]) -> Any:
     try:
         return await call
     except HygProblem as exc:
-        if str(exc) == _OLD_HELPER:
+        if exc.matches("old_helper", _OLD_HELPER):
             raise HygProblem(hyg_words.UPDATE_FOR_DOCS) from exc
         raise
 
@@ -304,7 +306,7 @@ async def _info(desk: Desk, raw_file: str) -> int:
     sheets = (doc_meta or {}).get("sheets")
     if kind == "table" and isinstance(sheets, list) and len(sheets) > 1:
         names = ", ".join(plain(str(name), strict=True) for name in sheets)
-        screen.tell(screen.dim(f"Sheets: {names}"))
+        screen.tell(screen.dim(i18n.t("hyg.docs._info", "Sheets: {names}", names=names)))
     return DONE
 
 
@@ -342,21 +344,21 @@ async def _read_table(
     raw_total = data.get("total_rows")
     total_rows = raw_total if isinstance(raw_total, int) and not isinstance(raw_total, bool) else len(rows)
     is_complete = bool(data.get("is_complete", True))
-    total_label = f"{total_rows:,}" if is_complete else f"{total_rows:,}+"
+    total_label = i18n.number(total_rows) if is_complete else f"{total_rows:,}+"
     meta: list[str] = []
     if sheet and (len(sheets) > 1 or sheet != Path(opened_path).name):
         meta.append(plain(sheet, strict=True))
     if rows:
         shown_end = row_start + len(rows) - 1
-        meta.append(f"rows {row_start:,} to {shown_end:,} of {total_label}")
+        meta.append(i18n.t("hyg.docs._read_table.2", "rows {row_start} to {shown_end} of {total_label}", row_start=i18n.number(row_start), shown_end=i18n.number(shown_end), total_label=total_label))
     elif total_rows == 0:
-        meta.append("0 data rows" if headers else "0 rows")
+        meta.append(i18n.t("hyg.docs._read_table.4", "0 data rows") if headers else i18n.t("hyg.docs._read_table.5", "0 rows"))
     else:
-        meta.append(f"row {row_start:,} of {total_label}")
+        meta.append(i18n.t("hyg.docs._read_table.3", "row {row_start} of {total_label}", row_start=i18n.number(row_start), total_label=total_label))
     screen.tell(f"{screen.bold(plain(opened_path, strict=True))}  {screen.dim(', '.join(meta))}")
     if len(sheets) > 1:
         names = ", ".join(plain(str(name), strict=True) for name in sheets)
-        screen.tell(screen.dim(f"Sheets: {names}"))
+        screen.tell(screen.dim(i18n.t("hyg.docs._read_table", "Sheets: {names}", names=names)))
     if headers:
         screen.tell("row\t" + "\t".join(_cell_text(cell) for cell in headers))
     if rows:
@@ -369,7 +371,7 @@ async def _read_table(
             next_end = next_start + limit - 1
             if is_complete:
                 next_end = min(next_end, total_rows)
-            screen.tell(screen.dim(f"Next: --rows {next_start}:{next_end}"))
+            screen.tell(screen.dim(i18n.t("hyg.docs._read_table.1", "Next: --rows {next_start}:{next_end}", next_start=next_start, next_end=next_end)))
     elif total_rows == 0 and not headers:
         screen.tell(hyg_words.DOC_SHEET_EMPTY)
     elif total_rows > 0:

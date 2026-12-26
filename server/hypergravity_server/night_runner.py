@@ -249,7 +249,7 @@ class NightRunner:
             async with self.db._connect() as conn:
                 await self.db._configure_conn(conn, synchronous="FULL")
                 await conn.execute(
-                    "UPDATE night_shifts SET stop_reason = NULL, updated_at = ? WHERE id = ?",
+                    "UPDATE night_shifts SET stop_reason = NULL, stop_reason_json = NULL, updated_at = ? WHERE id = ?",
                     (utc_now(), shift_id),
                 )
                 await conn.commit()

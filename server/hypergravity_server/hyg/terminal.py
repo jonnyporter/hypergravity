@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from .. import i18n
+
 import argparse
 import asyncio
 import base64
@@ -56,7 +58,7 @@ async def _request(call: Awaitable[Any]) -> Any:
     try:
         return await call
     except HygProblem as exc:
-        if str(exc) == _OLD_HELPER:
+        if exc.matches("old_helper", _OLD_HELPER):
             raise HygProblem(hyg_words.UPDATE_FOR_TERMINAL) from exc
         raise
 
@@ -126,7 +128,7 @@ def _find_terminal(items: list[dict[str, Any]], named: str) -> dict[str, Any]:
             for item in found[:8]
         )
         # words: draft
-        raise HygProblem(f"{count(len(found), 'terminal')} match. Specify one by its ID:\n{lines}")
+        raise HygProblem(i18n.t("hyg.terminal._find_terminal", "{value1} match. Specify one by its ID:\n{lines}", value1=count(len(found), 'terminal'), lines=lines))
     return found[0]
 
 
@@ -145,12 +147,12 @@ def _print_list(screen: Screen, items: list[dict[str, Any]]) -> None:
         else:
             raw_exit = item.get("exit_code")
             if isinstance(raw_exit, int) and not isinstance(raw_exit, bool):
-                parts.append(f"exited ({raw_exit})")
+                parts.append(i18n.t("hyg.terminal._print_list.1", "exited ({raw_exit})", raw_exit=raw_exit))
             else:
                 parts.append("exited")
         port = item.get("port")
         if isinstance(port, int) and not isinstance(port, bool):
-            parts.append(f"port {port}")
+            parts.append(i18n.t("hyg.terminal._print_list", "port {port}", port=port))
         cwd = item.get("cwd")
         if isinstance(cwd, str) and cwd:
             parts.append(short_path(cwd))

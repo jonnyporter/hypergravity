@@ -17,7 +17,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from . import words
+from . import i18n, words
 from .db import Database, utc_now
 from .files.hiding import Values
 from .files.net import Nets, combine_values, get_global_values
@@ -236,7 +236,7 @@ def _proof_for(record: WorkRecord | None, project: Project | None) -> str:
         parts.append(words.NIGHT_HAS_CLASH)
     else:
         parts.append(words.NIGHT_NO_CLASH)
-    return ", ".join(parts)
+    return i18n.joined(parts)
 
 
 async def build_morning_report(
@@ -296,7 +296,15 @@ async def build_morning_report(
         session_ids,
     )
 
-    clean_stop_reason = scrub(str(shift["stop_reason"])) if shift.get("stop_reason") else None
+    labels: dict[str, Any] = {}
+
+    def remember(key: str, text: str) -> str:
+        clean = scrub(text)
+        if data := i18n.recipe(text, clean):
+            labels[key] = data
+        return clean
+
+    clean_stop_reason = remember("stop", shift["stop_reason"]) if shift.get("stop_reason") else None
     ready: list[ReadyReportItem] = []
     needs_you: list[NeedsYouReportItem] = []
     not_done: list[NotDoneReportItem] = []
@@ -314,7 +322,7 @@ async def build_morning_report(
         project = str(task.get("project") or "")
 
         if state == "ready":
-            proof = scrub(_proof_for(work_by_session.get(sid) if sid else None, projects_by_path.get(project)))
+            proof = remember(task_id, _proof_for(work_by_session.get(sid) if sid else None, projects_by_path.get(project)))
             ready.append(ReadyReportItem(task_id=task_id, session_id=sid, title=title, proof=proof))
         elif state == "needs_you":
             raw_question = task.get("pending_text") or task.get("outcome_reason") or words.NIGHT_NEEDS_REVIEW
@@ -324,7 +332,7 @@ async def build_morning_report(
                     task_id=task_id,
                     session_id=sid,
                     title=title,
-                    question=scrub(str(raw_question)),
+                    question=remember(task_id, raw_question),
                     why=why,
                 )
             )
@@ -340,7 +348,7 @@ async def build_morning_report(
                     task_id=task_id,
                     session_id=sid,
                     title=title,
-                    reason=scrub(str(raw_reason)),
+                    reason=remember(task_id, raw_reason),
                 )
             )
 
@@ -403,7 +411,7 @@ async def build_morning_report(
     if persist:
         await store.update_shift(
             shift_id,
-            report_json=report.model_dump(),
+            report_json={**report.model_dump(), "_labels": labels},
             extra_values=combined,
             project_folders=clean_folders,
         )
@@ -430,5 +438,21 @@ async def load_morning_report(
             data = json.loads(str(raw))
             if isinstance(data, dict):
                 data["is_unread"] = not bool(shift.get("report_seen"))
-                return NightReport.model_validate(data)
+                report = NightReport.model_validate(data)
+                labels = data.get("_labels", {})
+                if not isinstance(labels, dict):
+                    labels = {}
+                if report.stop_reason:
+                    report.stop_reason = i18n.label(report.stop_reason, labels.get("stop"))
+                for done in report.ready:
+                    saved = labels.get(done.task_id)
+                    if saved:
+                        done.proof = i18n.render(saved, done.proof)
+                    else:
+                        done.proof = i18n.listed(i18n.label(part) for part in done.proof.split(", "))
+                for pending in report.needs_you:
+                    pending.question = i18n.render(labels.get(pending.task_id), pending.question)
+                for task in report.not_done:
+                    task.reason = i18n.label(task.reason, labels.get(task.task_id))
+                return report
     return await build_morning_report(store, str(shift["id"]), nets=nets, persist=False)

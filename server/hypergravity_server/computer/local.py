@@ -84,6 +84,7 @@ class _AskInConversation:
             question=text,
             options=[button],
             allow_custom=False,
+            purpose="computer_continue",
             created_at=utc_now(),
         )
         answer = await runner.wait_for_answer(question, self._run_id)

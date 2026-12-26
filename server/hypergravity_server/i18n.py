@@ -91,13 +91,20 @@ def plural(n: int | float, lang: str | None = None) -> str:
     return "one" if n == 1 else "other"
 
 
-def number(value: int | float, spec: str = ",") -> str:
+def number(value: int | float, spec: str = ",", *, trim: bool = False) -> str:
     text = format(value, spec)
+    if trim and "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return _decimal(text)
+
+
+def _decimal(text: str) -> str:
+    source = text
     lang = CURRENT_LOCALE.get()
     if lang in ("de", "es", "pt-BR", "fr", "pl", "ru", "sv"):
         group = "." if lang in ("de", "es", "pt-BR") else "\u202f" if lang == "fr" else "\u00a0"
-        return text.translate(str.maketrans({",": group, ".": ","}))
-    return text
+        text = text.translate(str.maketrans({",": group, ".": ","}))
+    return Phrase(text, "_decimal", {"source": source})
 
 
 def clock(at: datetime, military: bool = False) -> str:
@@ -145,9 +152,26 @@ def _render(default: str, translated: object, values: dict[str, Any]) -> str:
     return default.format_map(values) if values else default
 
 
+class Phrase(str):
+    """A rendered label can carry its inputs as far as a storage boundary."""
+
+    key: str
+    values: dict[str, Any]
+    amount: int | float | None
+
+    def __new__(cls, text: str, key: str, values: dict[str, Any], amount: int | float | None = None) -> Phrase:
+        item = super().__new__(cls, text)
+        item.key, item.values, item.amount = key, values, amount
+        return item
+
+    def __getnewargs__(self) -> tuple[str, str, dict[str, Any], int | float | None]:
+        return str(self), self.key, self.values, self.amount
+
+
 def t(key: str, default: str, /, **values: Any) -> str:
     lang = CURRENT_LOCALE.get()
-    return _render(default, catalog(lang).get(key) if lang != "en" else None, values)
+    text = _render(default, catalog(lang).get(key) if lang != "en" else None, values)
+    return Phrase(text, key, values)
 
 
 def tn(key: str, n: int | float, forms: dict[str, str], /, **values: Any) -> str:
@@ -156,7 +180,7 @@ def tn(key: str, n: int | float, forms: dict[str, str], /, **values: Any) -> str
     entries = catalog(lang).get(key) if lang != "en" else None
     translated = entries.get(plural(n)) if isinstance(entries, dict) else None
     values.setdefault("n", number(n))
-    return _render(default, translated, values)
+    return Phrase(_render(default, translated, values), key, values, n)
 
 
 def count(n: int, one: str, many: str | None = None) -> str:
@@ -181,6 +205,10 @@ class Word(str):
 
     def __call__(self) -> str:
         return t(self.key, self.source)
+
+
+def has_key(value: object, key: str) -> bool:
+    return isinstance(value, (Word, Phrase)) and value.key == key
 
 
 def constants(namespace: dict[str, Any]) -> Callable[[str], Any]:
@@ -209,10 +237,112 @@ def constants(namespace: dict[str, Any]) -> Callable[[str], Any]:
     return lookup
 
 
+def punctuate(text: str, sentence: str) -> str:
+    if isinstance(text, Phrase) and str(text).rstrip(".") + "." == sentence:
+        return Phrase(sentence, "_sentence", {"text": text})
+    return sentence
+
+
+def joined(parts: list[str]) -> str:
+    return Phrase(listed(parts), "_list", dict(enumerate(parts)))
+
+
+def recipe(text: str | None, clean: str | None) -> dict[str, Any] | None:
+    """Only retain inputs that survived redaction in their entirety."""
+    if text != clean:
+        return None
+    if isinstance(text, Word):
+        return {"key": text.key}
+    if not isinstance(text, Phrase):
+        return None
+    if text.key == "_decimal":
+        return {"number": text.values["source"]}
+    if text.key == "_sentence":
+        inner = text.values["text"]
+        data = recipe(inner, inner)
+        return {"sentence": data} if data else None
+    if text.key == "_list":
+        parts = [recipe(value, value) for value in text.values.values()]
+        return {"parts": parts} if all(parts) else None
+    inputs = {}
+    for name, value in text.values.items():
+        if name == "n" and text.amount is not None:
+            continue
+        if str(value) not in text:
+            return None
+        inputs[name] = recipe(value, value) or str(value)
+    return {"key": text.key, "values": inputs, "amount": text.amount}
+
+
+def render(data: dict[str, Any] | None, fallback: str) -> str:
+    """Use only named catalog entries, never a template from storage."""
+    if not data:
+        return fallback
+    try:
+        if "number" in data:
+            return _decimal(data["number"])
+        if "sentence" in data:
+            text = render(data["sentence"], fallback)
+            return punctuate(text, text.rstrip(".") + ".")
+        if "parts" in data:
+            return joined([render(part, "") for part in data["parts"]])
+        key = data["key"]
+        original = catalog("en")[key]
+        values = {k: render(v, "") if isinstance(v, dict) else v for k, v in data.get("values", {}).items()}
+        if isinstance(original, dict):
+            return tn(key, data["amount"], original, **values)
+        if fields(original) != values.keys():
+            return fallback
+        return t(key, original, **values)
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError, RecursionError):
+        return fallback
+
+
+@cache
+def _old_labels() -> dict[str, str]:
+    return {text: key for key, text in catalog("en").items()
+            if isinstance(text, str) and "{" not in text and not key.startswith(("hyg.", "day.", "month."))}
+
+
+def label(text: str, data: dict[str, Any] | None = None) -> str:
+    """Only for helper-owned fields. Never use on a message, title or user input."""
+    if data:
+        return render(data, text)
+    if isinstance(text, Word):
+        return text()
+    if isinstance(text, Phrase):
+        return render(recipe(text, text), text)
+    if CURRENT_LOCALE.get() != "en" and (key := _old_labels().get(text)):
+        return t(key, text)
+    return text
+
+
+def saved_text(raw: str | None, clean: str | None) -> tuple[str | None, str | None]:
+    data = recipe(raw, clean)
+    if not data or not clean:
+        return clean, None
+    with locale("en"):
+        return render(data, clean), json.dumps(data, ensure_ascii=False)
+
+
+def read_text(item: dict[str, Any], field: str) -> None:
+    raw = item.pop(field + "_json", None)
+    if not item.get(field):
+        return
+    try:
+        item[field] = label(item[field], json.loads(raw) if raw else None)
+    except (TypeError, ValueError):
+        return
+
+
+def categories(lang: str) -> set[str]:
+    return {plural(i, lang) for i in (0, 1, 2, 5, 1_000_000)} | {"other"}
+
+
 def issues(lang: str, data: dict[str, Any], kinds: dict[str, str]) -> Iterator[str]:
     baseline = data.get("_source", {})
     english_text = catalog("en")
-    required = {plural(i, lang) for i in (0, 1, 2, 5, 1_000_000)} | {"other"}
+    required = categories(lang)
     for key, original in english_text.items():
         if lang != "en":
             if not isinstance(baseline, dict) or key not in baseline:
@@ -269,7 +399,11 @@ def main() -> int:
     args = parser.parse_args()
     if args.start:
         source = catalog("en")
-        print(json.dumps({**source, "_source": source}, ensure_ascii=False, indent=2))
+        entries = {
+            key: {form: value.get(form, value["other"]) for form in sorted(categories(args.start))}
+            if isinstance(value, dict) else value for key, value in source.items()
+        }
+        print(json.dumps({**entries, "_source": source}, ensure_ascii=False, indent=2))
         return 0
     kinds = dict(words.__annotations__)
     kinds.update({name: value.__annotations__.get("return") for name, value in vars(words).items()

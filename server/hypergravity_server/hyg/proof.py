@@ -25,7 +25,7 @@ async def _fetch_proof(desk: Desk, quoted_id: str) -> dict[str, Any]:
     try:
         raw_proof = await desk.mac.get(f"/api/sessions/{quoted_id}/proof")
     except HygProblem as exc:
-        if str(exc) in OLD_HELPER_ERRORS:
+        if exc.matches("old_helper", *OLD_HELPER_ERRORS):
             raise HygProblem(hyg_words.PREVIEW_UPDATE_MAC) from exc
         raise
     return raw_proof if isinstance(raw_proof, dict) else {}
@@ -108,7 +108,7 @@ async def proof(desk: Desk) -> int:
         except HygProblem as exc:
             if not is_fallback_error(exc):
                 raise
-            changes_error = hyg_words.PREVIEW_UPDATE_MAC if str(exc) in OLD_HELPER_ERRORS else str(exc)
+            changes_error = hyg_words.PREVIEW_UPDATE_MAC if exc.matches("old_helper", *OLD_HELPER_ERRORS) else str(exc)
         else:
             if isinstance(raw_changes, dict):
                 changes_is_git = raw_changes.get("is_git_repo") is True

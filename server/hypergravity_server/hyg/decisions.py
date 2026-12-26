@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from .. import i18n
+
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -327,7 +329,7 @@ def _plan_of(item: dict[str, Any]) -> _Plan:
 
 def _render_item(screen: Screen, item: dict[str, Any], plan: _Plan, index: int, total: int) -> None:
     if total > 1:
-        screen.tell(screen.dim(f"{index} of {total}"))
+        screen.tell(screen.dim(i18n.t("hyg.decisions._render_item", "{index} of {total}", index=index, total=total)))
     raw_project = _raw_str(item.get("project"))
     project = _single_line(raw_project) if raw_project.strip(" \t\n") else ""
     header = f"{screen.bold(plan.title)}  {screen.dim(project)}" if project else screen.bold(plan.title)
@@ -369,7 +371,7 @@ def _render_item(screen: Screen, item: dict[str, Any], plan: _Plan, index: int, 
         reason = _single_line(plan.defer_reason)
         notice = (
             reason
-            if hyg_words.DECISION_OPEN_IN_APP.lower() in reason.lower()
+            if getattr(plan.defer_reason, "key", None) == "hyg.DECISION_MUST_REVIEW"
             else f"{reason}  {hyg_words.DECISION_OPEN_IN_APP}"
         )
         screen.tell(screen.bad(notice))
@@ -381,7 +383,7 @@ async def _send_target(desk: Desk, target: _Target) -> bool:
     except HygProblem as exc:
         message = (
             hyg_words.DECISION_RULE_UPDATE_MAC
-            if target.is_rule and str(exc) == _OLD_HELPER
+            if target.is_rule and exc.matches("old_helper", _OLD_HELPER)
             else plain(str(exc))
         )
         desk.screen.say(desk.screen.bad(message), "asked")

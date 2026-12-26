@@ -10,9 +10,9 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, tzinfo
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
-from . import words
+from . import i18n, words
 from .agents.checks import AGENT_NAMES
 from .models import AgentMode
 from .pacing import Pacer, Piece
@@ -67,6 +67,13 @@ class PlanItem(BaseModel):
     auto_approve: bool = True
     fit: Literal["fits", "waits"]
     reason: str
+
+    @field_validator("reason", mode="wrap")
+    @classmethod
+    def _keep_label(cls, value: object, handler: Any) -> str:
+        clean = handler(value)
+        return value if isinstance(value, str) and value == clean else clean
+
     estimated_minutes: float
     estimated_limit_share: float | None = None
     remaining_share: float | None = None
@@ -222,7 +229,7 @@ def _share_cost(window: _WindowBudget, estimate: TaskEstimate) -> float:
 
 
 def _clock_label(dt: datetime) -> str:
-    return f"{dt:%I:%M %p}".removeprefix("0")
+    return i18n.clock(dt)
 
 
 def _format_reset(until_ts: float | None, local_now: datetime, tz: tzinfo | None) -> str | None:
@@ -239,9 +246,9 @@ def _format_reset(until_ts: float | None, local_now: datetime, tz: tzinfo | None
     elif days == 1:
         day = words.TOMORROW
     elif days < 7:
-        day = f"{at:%A}"
+        day = i18n.date(at, True)
     else:
-        day = f"{at:%b} {at.day}"
+        day = i18n.date(at, False)
     return words.at_a_time(time_part, day)
 
 

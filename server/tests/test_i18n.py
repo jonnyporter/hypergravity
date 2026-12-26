@@ -17,7 +17,7 @@ from test_work import IS_ACTIVE, _texts, record, session
 def test_the_english_catalog_matches_the_source() -> None:
     catalog = i18n.catalog("en")
     assert not list(i18n.issues("en", catalog, {}))
-    seen = set()
+    seen = {"new_session"}
     for module in (words, cli):
         tree = ast.parse(Path(module.__file__).read_text())
         for node in ast.walk(tree):
@@ -48,6 +48,20 @@ def test_the_english_catalog_matches_the_source() -> None:
                     continue
                 if literal.value != "Command timed out":
                     assert not re.search(r"[a-zA-Z] [a-zA-Z]", literal.value), (node.name, literal.value)
+    for path in Path(cli.__file__).parent.glob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.Call) and ast.unparse(node.func) == "i18n.tn":
+                key = ast.literal_eval(node.args[0])
+                assert catalog[key] == ast.literal_eval(node.args[2])
+                seen.add(key)
+            if isinstance(node, ast.Call) and ast.unparse(node.func) == "i18n.t":
+                key = ast.literal_eval(node.args[0])
+                if isinstance(node.args[1], ast.Constant):
+                    assert catalog[key] == ast.literal_eval(node.args[1])
+                else:
+                    assert key in {"hyg.help", "hyg.help.tools", "hyg.help.context", "hyg.help.computer", "hyg.computer.bad_answer"}
+                assert i18n.fields(catalog[key]) == {arg.arg for arg in node.keywords}
+                seen.add(key)
     assert all(k in seen or k.startswith(("count.", "day.", "month.")) for k in catalog)
 
 
