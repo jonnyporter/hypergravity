@@ -864,5 +864,25 @@ import Testing
         #expect(afterNameEscape.dropFirst(3).first?.stringValue == "localhost")
         #expect(page.env.isEdited)
     }
+
+    @Test func theFilesOfProjectsFurtherDownStandApart() throws {
+        let json = #"""
+        {"files": [{"path": "shop/.env", "project": "shop", "is_ignored": true}, {"path": "game/.env", "project": "game", "is_ignored": false}],
+         "missing": [{"name": "KEY", "into": "game/.env", "why": "code", "project": "game"}]}
+        """#
+        let place = try JSONDecoder().decode(EnvPlace.self, from: Data(json.utf8))
+        // The folder has none itself. So there is an empty one to write into, and nothing of the others is open.
+        #expect(place.own().map(\.path) == [".env"])
+        #expect(place.own().allSatisfy { $0.isIgnored && !$0.isInGit })
+        #expect(place.ofProjects.map(\.path) == ["shop/.env", "game/.env"])
+        // Opened by its name, it is shown whoever it belongs to.
+        #expect(place.own(only: "game/.env").map(\.isIgnored) == [false])
+    }
+
+    @Test func aProjectShowsAllItsFiles() throws {
+        let json = #"{"files": [{"path": ".env"}, {"path": "web/.env"}], "missing": [{"name": "KEY", "into": "api/.env", "why": "example"}]}"#
+        let place = try JSONDecoder().decode(EnvPlace.self, from: Data(json.utf8))
+        #expect(place.own().map(\.path) == [".env", "web/.env", "api/.env"])
+        #expect(place.ofProjects.isEmpty)
+    }
 }
-#endif

@@ -851,6 +851,9 @@ enum Copy {
         /// Where: beside that, where the value will stand. When: no name is typed yet. True: many lines
         /// with names and values can be pasted there at once. Longest: 20.
         static let orLines = "or paste .env lines"
+        /// Where: a small heading above closed rows, each with the path of a file. When: the folder of the
+        /// session isn't a project itself but holds some, and they have files of their own. Longest: 34.
+        static let ofProjects = "Project .env files in this folder"
         /// Where: beside "As text", above the rows. When: names have no value yet. Longest: 14.
         static func missing(_ count: Int) -> String { "\(count) missing" }
         /// Where: the quiet word beside the name of the file. When: a value was saved in the project,

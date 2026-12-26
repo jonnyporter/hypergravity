@@ -13,6 +13,20 @@ struct EnvPlace: Equatable, Sendable {
     var isSearching = false
 
     var isEmpty: Bool { files.isEmpty && missing.isEmpty && !canMake }
+
+    /// What belongs to the folder itself, also files that only miss names. And one is always there to
+    /// write the first name into. With `only` it is that file, whoever it belongs to.
+    func own(only: String? = nil) -> [EnvFile] {
+        var found = files.filter { only == nil ? $0.project == nil : $0.path == only }
+        for name in missing where (only == nil ? name.project == nil : name.into == only) && !found.contains(where: { $0.path == name.into }) {
+            found.append(EnvFile(path: name.into))
+        }
+        if found.isEmpty, !canMake { found = [EnvFile(path: only ?? ".env")] }
+        return found
+    }
+
+    /// A folder can hold many projects. Their files stay closed until somebody wants one.
+    var ofProjects: [EnvFile] { files.filter { $0.project != nil } }
 }
 
 struct EnvFile: Equatable, Identifiable, Sendable {
@@ -25,6 +39,8 @@ struct EnvFile: Equatable, Identifiable, Sendable {
     var names: [EnvName] = []
     /// Lines that are neither a name with its value nor a comment.
     var oddLines: [Int] = []
+    /// The folder of the project it belongs to, when that is one further down.
+    var project: String?
 
     var id: String { path }
 
@@ -78,6 +94,8 @@ struct MissingName: Equatable, Identifiable, Sendable {
     var note: String?
     /// Who has a value for it: the project, or a session.
     var from: String?
+    /// The folder of the project that needs it, when that is one further down.
+    var project: String?
 
     var id: String { into + "\n" + name }
 }
@@ -162,7 +180,7 @@ extension EnvPlace: Decodable {
 }
 
 extension EnvFile: Decodable {
-    private enum Key: String, CodingKey { case path, names, problem, canWrite = "can_write", isIgnored = "is_ignored", isInGit = "is_in_git", oddLines = "odd_lines" }
+    private enum Key: String, CodingKey { case path, names, problem, project, canWrite = "can_write", isIgnored = "is_ignored", isInGit = "is_in_git", oddLines = "odd_lines" }
 
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: Key.self)
@@ -173,6 +191,7 @@ extension EnvFile: Decodable {
         canWrite = try box.decodeIfPresent(Bool.self, forKey: .canWrite) ?? true
         problem = try box.decodeIfPresent(String.self, forKey: .problem)
         oddLines = try box.decodeIfPresent([Int].self, forKey: .oddLines) ?? []
+        project = try box.decodeIfPresent(String.self, forKey: .project)
     }
 }
 
@@ -197,7 +216,7 @@ extension EnvName: Decodable {
 }
 
 extension MissingName: Decodable {
-    private enum Key: String, CodingKey { case name, into, why, path, line, note, from }
+    private enum Key: String, CodingKey { case name, into, why, path, line, note, from, project }
 
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: Key.self)
@@ -207,6 +226,7 @@ extension MissingName: Decodable {
         path = try box.decodeIfPresent(String.self, forKey: .path)
         line = try box.decodeIfPresent(Int.self, forKey: .line)
         from = try box.decodeIfPresent(String.self, forKey: .from)
+        project = try box.decodeIfPresent(String.self, forKey: .project)
         note = try box.decodeIfPresent(String.self, forKey: .note).flatMap { $0.isEmpty ? nil : $0 }
     }
 }

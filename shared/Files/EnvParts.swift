@@ -16,8 +16,14 @@ struct EnvSections: View {
         VStack(alignment: .leading, spacing: 0) {
             if let place = env.env {
                 if place.canMake, only == nil, let example = place.example { MakeEnv(example: example) { env.make() } }
-                ForEach(sections(place)) { file in
+                ForEach(place.own(only: only)) { file in
                     EnvSection(env: env, file: file, missing: place.missing.filter { $0.into == file.path }, hasTitle: only == nil, width: width, onText: onText)
+                }
+                if only == nil, !place.ofProjects.isEmpty {
+                    SectionLabel(Copy.Env.ofProjects).padding(.horizontal, Sized.side).padding(.top, 22).padding(.bottom, 6)
+                    ForEach(place.ofProjects) { file in
+                        ProjectFile(env: env, file: file, missing: place.missing.filter { $0.into == file.path }, width: width, onText: onText)
+                    }
                 }
                 if !env.kept.isEmpty { KeptValues(env: env) }
                 Text(Copy.Env.programs)
@@ -29,16 +35,6 @@ struct EnvSections: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    /// Also files that only miss names. And one is always there to write the first name into.
-    private func sections(_ place: EnvPlace) -> [EnvFile] {
-        var files = place.files.filter { only == nil || $0.path == only }
-        for missing in place.missing where (only == nil || missing.into == only) && !files.contains(where: { $0.path == missing.into }) {
-            files.append(EnvFile(path: missing.into))
-        }
-        if files.isEmpty, !place.canMake { files = [EnvFile(path: only ?? ".env")] }
-        return files
     }
 }
 
@@ -85,6 +81,47 @@ private struct MakeEnv: View {
 
 // MARK: - One file
 
+private extension EnvFile {
+    /// What to say when its values get into Git, or are there.
+    var aboutGit: String? { isInGit ? Copy.Env.inGit : isIgnored ? nil : Copy.Env.goesToGit }
+}
+
+/// The file of a project further down, as a closed row. Nobody asked for it by opening the folder above.
+private struct ProjectFile: View {
+    let env: EnvWork
+    let file: EnvFile
+    let missing: [MissingName]
+    let width: CGFloat
+    let onText: (String, Int?) -> Void
+
+    @State private var isOpen = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button { isOpen.toggle() } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 14) {
+                        Text(verbatim: file.path).type(Sized.mono).foregroundStyle(HG.ink).lineLimit(1).truncationMode(.head)
+                        Spacer(minLength: 0)
+                        if !isOpen, !missing.isEmpty { Text(Copy.Env.missing(missing.count)).type(Sized.note).foregroundStyle(HG.dim).fixedSize() }
+                        Chevron(direction: isOpen ? .up : .down, width: 7, lineWidth: 1.4).foregroundStyle(HG.dim)
+                    }
+                    if !isOpen, let words = file.aboutGit {
+                        Text(words).type(Sized.note).foregroundStyle(HG.bad).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.horizontal, Sized.side)
+                .frame(minHeight: Sized.rowHeight + 10)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.row)
+            .accessibilityElement(children: .combine)
+            .accessibilityValue(isOpen ? Copy.Files.isOpen : Copy.Files.isClosed)
+            if isOpen { EnvSection(env: env, file: file, missing: missing, hasTitle: false, width: width, onText: onText) } else { Rule() }
+        }
+    }
+}
+
 private struct EnvSection: View {
     let env: EnvWork
     let file: EnvFile
@@ -118,7 +155,7 @@ private struct EnvSection: View {
             .padding(.horizontal, Sized.side)
             .frame(minHeight: Sized.rowHeight + 10)
             if let problem = file.problem { warning(problem) }
-            if file.isInGit { warning(Copy.Env.inGit) } else if !file.isIgnored { warning(Copy.Env.goesToGit) }
+            if let words = file.aboutGit { warning(words) }
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(file.rows) { EnvRow(env: env, row: $0, nameWidth: nameWidth) }
                 // A name that was filled in comes to the end of the file, which is right above. So
