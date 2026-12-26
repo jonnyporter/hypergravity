@@ -29,7 +29,7 @@ import texts  # noqa: E402
 from answer import Answer  # noqa: E402
 from gpu import GPUWatch  # noqa: E402
 from lmstudio import LMStudio, SomebodyWorks  # noqa: E402
-from tests import all_tests  # noqa: E402
+from bench_cases import all_tests  # noqa: E402
 
 _RUN_NAME = re.compile(r"[A-Za-z0-9]{1,12}")
 

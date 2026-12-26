@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import texts
 from answer import Answer
-from tests import Messages, Result, Tested, result, user
+from bench_cases import Messages, Result, Tested, result, user
 
 from hypergravity_server.agent import build_system_prompt
 from hypergravity_server.tools import TOOL_DEFINITIONS as TOOLS
