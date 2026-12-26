@@ -19,7 +19,7 @@ from .hosts.base import (
 )
 from .local_api import require_this_mac
 from .models import SessionSummary
-from .rights import allow
+from .rights import allow, caller_rights, has_rights
 from .work_api import ProjectFolder, _checked_project
 from .work_requests import SessionRequestDetail
 from .work_texts import Draft, DraftRequest, WorkTexts
@@ -93,11 +93,11 @@ def register_project_routes(app: FastAPI, require_auth: Callable[..., Any]) -> N
     change = [Depends(require_auth), allow("all")]
     here = [Depends(require_auth), Depends(require_this_mac), allow("mac_only")]
 
-    @app.post("/api/sessions/{session_id}/git/draft", dependencies=change)
-    async def draft(session: Session, body: DraftRequest) -> Draft:
+    @app.post("/api/sessions/{session_id}/git/draft", dependencies=look)
+    async def draft(session: Session, body: DraftRequest, request: Request) -> Draft:
         state = app.state
         writer = WorkTexts(state.db, state.lmstudio, state.agent.agents, state.agent.nets, state.projects)
-        return await _ask(writer.draft(session, body.kind))
+        return await _ask(writer.draft(session, body.kind, git_only=not has_rights(caller_rights(request), "all")))
 
     @app.get("/api/sessions/{session_id}/request", dependencies=look)
     async def request_detail(session: Session) -> dict[str, Any]:

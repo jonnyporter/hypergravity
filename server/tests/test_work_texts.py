@@ -189,6 +189,8 @@ async def test_drafts_with_local_model_first(tmp_path: Path) -> None:
     )
     drafter = WorkTexts(lmstudio=lm, agents=agents, nets=Nets())  # type: ignore[arg-type]
     before = _snapshot(repo)
+    preview = await drafter.draft(_session(repo), "commit", git_only=True)
+    assert preview.source == "git" and not lm.prompts and not agents.calls
     draft = await drafter.draft(_session(repo), "commit")
     assert draft.source == "local"
     assert draft.title == "Add rate limits"

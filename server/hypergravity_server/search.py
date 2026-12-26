@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import Depends, FastAPI, Query, Request, Response
 
 from .db import Database
+from .rights import allow
 from .files import env
 from .files import text as texts
 from .files.hiding import Values, looks_secret, without_secrets
@@ -812,7 +813,7 @@ class SearchIndex:
 
 
 def register_search_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
-    @app.get("/api/sessions/search", dependencies=[Depends(require_auth)])
+    @app.get("/api/sessions/search", dependencies=[Depends(require_auth), allow("look")])
     async def search_sessions(
         request: Request,
         response: Response,

@@ -43,7 +43,7 @@ from .races import (
     RaceNotFound,
     RemoveLoserRequest,
 )
-from .rights import DO_ANSWER_STEPS, allow, caller_rights, require_rights, writable_session
+from .rights import DO_ANSWER_STEPS, allow, caller_rights, has_rights, require_rights, writable_session
 from .work_checkpoints import (
     Checkpoint,
     CheckpointConflict,
@@ -583,7 +583,7 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
         except GitProblem as exc:
             raise HTTPException(409, str(exc)) from exc
 
-    @app.delete("/api/project/merge-all", dependencies=all_guards)
+    @app.delete("/api/project/merge-all", dependencies=answer_guards)
     async def cancel_batch(
         path: ProjectFolder, batch_id: Annotated[str, Query(min_length=1, max_length=100)], request: Request
     ) -> dict[str, list[str]]:
@@ -666,7 +666,7 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
         except RaceConflict as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
-    @app.post("/api/groups/propose", dependencies=all_guards, response_model=GroupSummary)
+    @app.post("/api/groups/propose", dependencies=look_guards, response_model=GroupSummary)
     async def propose_group(body: ProposeGroupRequest, request: Request) -> GroupSummary:
         source_session: SessionSummary | None = None
         if body.session_id is not None:
@@ -681,7 +681,10 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
         project = await _checked_project(raw_project, request)
         groups = await _groups_of(request)
         try:
-            return await groups.propose(body, project=project, source_session=source_session)
+            return await groups.propose(
+                body, project=project, source_session=source_session,
+                save=has_rights(caller_rights(request), "all"),
+            )
         except GroupConflict as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 

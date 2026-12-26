@@ -18,6 +18,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from . import words
 from .clients import is_this_mac
 from .db import Database
+from .rights import allow
 from .hyg.words import plain
 from .localmodels import drives
 from .localmodels.find import (
@@ -1266,7 +1267,7 @@ def _starters_for(kind: FolderKind, has_checks: bool, open_files: int) -> list[d
 
 
 def register_first_start_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
-    guards = [Depends(require_auth)]
+    guards = [Depends(require_auth), allow("look")]
 
     @app.get("/api/workspaces/suggested", dependencies=guards)
     async def suggested_workspaces(request: Request) -> dict[str, Any]:

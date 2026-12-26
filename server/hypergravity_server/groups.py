@@ -1106,6 +1106,7 @@ class Groups:
         *,
         project: str | None = None,
         source_session: SessionSummary | None = None,
+        save: bool = True,
     ) -> GroupSummary:
         await self._ensure_schema()
         raw_steps: list[DraftPartInput]
@@ -1161,6 +1162,8 @@ class Groups:
             parts=parts,
         )
         _scrub_group(row, values)
+        if not save:
+            return row.to_model()
         await self._insert_group(row)
         model = row.to_model()
         self._cache(model)

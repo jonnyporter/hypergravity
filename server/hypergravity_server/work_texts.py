@@ -262,7 +262,7 @@ class WorkTexts:
         self._nets = nets
         self._projects = projects
 
-    async def draft(self, session: SessionSummary, kind: DraftKind) -> Draft:
+    async def draft(self, session: SessionSummary, kind: DraftKind, *, git_only: bool = False) -> Draft:
         """Produces an editable commit, branch, or pull request draft without modifying Git."""
         folder = session.workspace_path
         if not folder or not Path(folder).is_dir():
@@ -277,6 +277,8 @@ class WorkTexts:
             learn_style(root, branch_style=configured_style, session_id=session.id, nets=self._nets),
             self._gather_context(session, root, kind),
         )
+        if git_only:
+            return self._draft_from_git(session.id, kind, style, ctx)
         system, prompt = _build_prompt(style, ctx)
         if local := await self._draft_local(system, prompt):
             if parsed := self._finalize(session.id, kind, local, "local", style, ctx):

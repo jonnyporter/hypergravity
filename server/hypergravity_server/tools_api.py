@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from . import words
 from .clients import is_this_mac
-from .rights import writable_session
+from .rights import allow, writable_session
 from .git_api import Session
 from .models import Work
 from .projects import Project
@@ -162,13 +162,15 @@ async def _prune_allowed_tools(request: Request, server_id: str, tool_names: lis
 
 def register_tools_routes(app: FastAPI, require_auth: Guard, require_this_mac: Guard) -> None:
     guards = [Depends(require_auth)]
-    only_here = [Depends(require_auth), Depends(require_this_mac)]
+    view = [*guards, allow("look")]
+    change = [*guards, allow("all")]
+    only_here = [*guards, Depends(require_this_mac), allow("mac_only")]
 
     def store(request: Request) -> ToolsStore:
         found: ToolsStore = request.app.state.tools
         return found
 
-    @app.get("/api/tools", dependencies=guards)
+    @app.get("/api/tools", dependencies=view)
     async def get_tools(
         request: Request,
         response: Response,
@@ -178,7 +180,7 @@ def register_tools_routes(app: FastAPI, require_auth: Guard, require_this_mac: G
         checked = await _checked_project(request, project)
         return await store(request).snapshot(checked)
 
-    @app.patch("/api/tools/web", dependencies=guards)
+    @app.patch("/api/tools/web", dependencies=change)
     async def patch_web(body: WebPatchRequest, request: Request) -> dict[str, Any]:
         try:
             return await store(request).update_web(
@@ -193,7 +195,7 @@ def register_tools_routes(app: FastAPI, require_auth: Guard, require_this_mac: G
         except ToolsError as exc:
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
-    @app.post("/api/tools/web/secret", dependencies=guards)
+    @app.post("/api/tools/web/secret", dependencies=change)
     async def set_web_secret(request: Request) -> JSONResponse:
         parsed = await _parse_secret_body(request, WebSecretRequest)
         if isinstance(parsed, JSONResponse):
@@ -204,7 +206,7 @@ def register_tools_routes(app: FastAPI, require_auth: Guard, require_this_mac: G
             return _no_store_error(exc.status_code, str(exc))
         return JSONResponse(status_code=200, content=result, headers=_NO_STORE)
 
-    @app.get("/api/tools/servers/{id}", dependencies=guards)
+    @app.get("/api/tools/servers/{id}", dependencies=view)
     async def get_server(id: str, request: Request) -> JSONResponse:
         try:
             result = await store(request).server_view(id, detail=True)
@@ -212,7 +214,7 @@ def register_tools_routes(app: FastAPI, require_auth: Guard, require_this_mac: G
             return _no_store_error(exc.status_code, str(exc))
         return JSONResponse(status_code=200, content=result, headers=_NO_STORE)
 
-    @app.post("/api/tools/servers", dependencies=guards, status_code=201)
+    @app.post("/api/tools/servers", dependencies=change, status_code=201)
     async def create_server(body: ServerCreateRequest, request: Request) -> dict[str, Any]:
         try:
             return await store(request).create_server(
@@ -235,7 +237,7 @@ def register_tools_routes(app: FastAPI, require_auth: Guard, require_this_mac: G
         except ToolsError as exc:
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
-    @app.patch("/api/tools/servers/{id}", dependencies=guards)
+    @app.patch("/api/tools/servers/{id}", dependencies=change)
     async def patch_server(id: str, body: ServerPatchRequest, request: Request) -> dict[str, Any]:
         policies = (
             {name: patch.model_dump(exclude_none=True) for name, patch in body.tool_policies.items()}
@@ -272,7 +274,7 @@ def register_tools_routes(app: FastAPI, require_auth: Guard, require_this_mac: G
                 await _prune_allowed_tools(request, id, pruned)
         return view
 
-    @app.delete("/api/tools/servers/{id}", dependencies=guards)
+    @app.delete("/api/tools/servers/{id}", dependencies=change)
     async def delete_server(id: str, request: Request) -> dict[str, bool]:
         tools = store(request)
         try:
@@ -283,21 +285,21 @@ def register_tools_routes(app: FastAPI, require_auth: Guard, require_this_mac: G
             await _prune_allowed_tools(request, id, None)
         return {"deleted": True}
 
-    @app.post("/api/tools/servers/{id}/stop", dependencies=guards)
+    @app.post("/api/tools/servers/{id}/stop", dependencies=[*guards, allow("answer")])
     async def stop_server(id: str, request: Request) -> dict[str, Any]:
         try:
             return await store(request).stop_server(id)
         except ToolsError as exc:
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
-    @app.post("/api/tools/servers/{id}/retry", dependencies=guards)
+    @app.post("/api/tools/servers/{id}/retry", dependencies=change)
     async def retry_server(id: str, request: Request) -> dict[str, Any]:
         try:
             return await store(request).retry_server(id)
         except ToolsError as exc:
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
-    @app.post("/api/tools/servers/{id}/secret", dependencies=guards)
+    @app.post("/api/tools/servers/{id}/secret", dependencies=change)
     async def set_server_secret(id: str, request: Request) -> JSONResponse:
         parsed = await _parse_secret_body(request, ServerSecretRequest)
         if isinstance(parsed, JSONResponse):
@@ -329,7 +331,7 @@ def register_tools_routes(app: FastAPI, require_auth: Guard, require_this_mac: G
         except ToolsError as exc:
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
-    @app.get("/api/tools/skills/{id}", dependencies=guards)
+    @app.get("/api/tools/skills/{id}", dependencies=view)
     async def get_skill(
         id: str,
         request: Request,
@@ -342,7 +344,7 @@ def register_tools_routes(app: FastAPI, require_auth: Guard, require_this_mac: G
         except ToolsError as exc:
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
-    @app.patch("/api/tools/skills/{id}", dependencies=guards)
+    @app.patch("/api/tools/skills/{id}", dependencies=change)
     async def patch_skill(
         id: str,
         body: SkillPatchRequest,
@@ -391,7 +393,7 @@ def register_tools_routes(app: FastAPI, require_auth: Guard, require_this_mac: G
         await shown.wait()
         return {"status": "shown"}
 
-    @app.post("/api/sessions/{session_id}/reset-care", dependencies=[*guards, Depends(writable_session)], response_model=Work)
+    @app.post("/api/sessions/{session_id}/reset-care", dependencies=[*change, Depends(writable_session)], response_model=Work)
     async def reset_care(session: Session, request: Request) -> Work:
         await request.app.state.work.reset_care(session.id)
         work = (await as_it_is_now(session, request)).work

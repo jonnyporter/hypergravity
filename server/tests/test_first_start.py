@@ -10,10 +10,12 @@ import socket
 import struct
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import pytest
+from fastapi import FastAPI
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from hypergravity_server import first_start, main as main_module, words
@@ -122,9 +124,10 @@ async def _mac_get(
 
 
 async def _phone_get(
-    app: ASGIApp, url: str, *, params: dict[str, str] | None = None
+    app: FastAPI, url: str, *, params: dict[str, str] | None = None, device: str = "phone-test"
 ) -> httpx.Response:
-    transport = httpx.ASGITransport(app=_as_phone(app), client=("192.168.1.40", 50002))
+    app.state.config.devices.setdefault("phone-test", {"kind": "phone", "rights": "look"})
+    transport = httpx.ASGITransport(app=_as_phone(app, device), client=("192.168.1.40", 50002))
     async with httpx.AsyncClient(transport=transport, base_url="http://192.168.1.10") as client:
         return await client.get(url, params=params)
 
@@ -494,6 +497,9 @@ async def test_phone_starters_allowlist(
             workspace_path=str(desktop_session),
             model_id="default",
         )
+
+        unknown = await _phone_get(app, "/api/workspaces/starters", params={"path": str(depth1)}, device="unknown")
+        assert unknown.status_code == 403 and unknown.json()["detail"] == words.INSUFFICIENT_RIGHTS
 
         # Allowed: 0-session depth-1 and depth-2 dev folders, plus existing session root.
         for allowed in (depth1, depth2, desktop_session):
@@ -1251,7 +1257,8 @@ async def test_drive_unavailable_single_retry_and_case_insensitive_silent(
         at_calls.append(os.fspath(path))
         return orig_at(path, patience)
 
-    monkeypatch.setattr(drives, "at", tracked_at)
+    # Observe the starters module alone. Model discovery also probes drives during startup.
+    monkeypatch.setattr(first_start, "drives", SimpleNamespace(**{**vars(drives), "at": tracked_at}))
     app = create_app(config=cfg, enable_mdns=False, enable_wormhole=False)
     async with app.router.lifespan_context(app):
         res = await _mac_get(app, cfg, "/api/workspaces/starters", params={"path": "/Volumes/ext/proj"})

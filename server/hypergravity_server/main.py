@@ -140,6 +140,7 @@ from .rights import (
     has_rights,
     require_rights,
     token_matches,
+    verify_route_scopes,
 )
 from .rule_learn import scan_and_offer
 from .rules_api import held_rule_decisions, register_rules_routes, visible_suggestions
@@ -2222,4 +2223,5 @@ def create_app(
             broadcaster.disconnect(session_id, websocket)
             live_sockets.discard(websocket)
 
+    verify_route_scopes(app)
     return app

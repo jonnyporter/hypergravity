@@ -132,7 +132,7 @@ def register_worker_routes(
     app: FastAPI, require_auth: Guard, require_this_mac: Guard
 ) -> None:
     guards = [Depends(require_auth)]
-    only_here = [Depends(require_auth), Depends(require_this_mac)]
+    only_here = [Depends(require_auth), Depends(require_this_mac), allow("mac_only")]
     settings_lock = asyncio.Lock()
 
     @app.get("/api/workers", dependencies=[*guards, allow("look")])

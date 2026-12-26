@@ -45,6 +45,41 @@ from tests.test_server import MockLMStudioClient
 _TOKEN = "t" * 32
 
 _EXPECTED_SCOPES: dict[str, str] = {
+    "GET /api/sessions/search": "look",
+    "GET /api/workspaces/suggested": "look",
+    "GET /api/workspaces/starters": "look",
+    "GET /api/workers": "look",
+    "GET /api/workers/runs": "look",
+    "PATCH /api/workers/settings": "mac_only",
+    "GET /api/tools": "look",
+    "PATCH /api/tools/web": "all",
+    "POST /api/tools/web/secret": "all",
+    "GET /api/tools/servers/{id}": "look",
+    "POST /api/tools/servers": "all",
+    "PATCH /api/tools/servers/{id}": "all",
+    "DELETE /api/tools/servers/{id}": "all",
+    "POST /api/tools/servers/{id}/stop": "answer",
+    "POST /api/tools/servers/{id}/retry": "all",
+    "POST /api/tools/servers/{id}/secret": "all",
+    "POST /api/tools/servers/{id}/sign-in": "mac_only",
+    "DELETE /api/tools/servers/{id}/sign-in": "mac_only",
+    "GET /api/tools/skills/{id}": "look",
+    "PATCH /api/tools/skills/{id}": "all",
+    "POST /api/tools/skills/{id}/reveal": "mac_only",
+    "POST /api/tools/skill-folders": "mac_only",
+    "DELETE /api/tools/skill-folders": "mac_only",
+    "POST /api/sessions/{session_id}/reset-care": "all",
+    "POST /api/sessions/{session_id}/git/draft": "look",
+    "GET /api/project/merge-all": "look",
+    "POST /api/project/merge-all": "all",
+    "DELETE /api/project/merge-all": "answer",
+    "POST /api/groups/propose": "look",
+    "POST /api/groups": "all",
+    "GET /api/groups": "look",
+    "GET /api/groups/{group_id}": "look",
+    "PATCH /api/groups/{group_id}": "all",
+    "POST /api/groups/{group_id}/start": "all",
+    "POST /api/groups/{group_id}/land": "all",
     # main.py
     "GET /health": "public",
     "GET /api/pairing": "mac_only",
@@ -363,6 +398,37 @@ def test_verify_route_scopes_and_existing_routes(tmp_path: Path) -> None:
     for key, expected in _EXPECTED_SCOPES.items():
         assert key in actual, f"Missing route {key}"
         assert actual[key] == [expected], f"{key}: expected [{expected}], got {actual[key]}"
+
+
+def test_startup_rejects_undeclared_routes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def unguarded(app: FastAPI, *_: Any) -> None:
+        app.add_api_route("/unmarked", lambda: None)
+        app.add_api_websocket_route("/ws/unmarked", lambda: None)
+
+    monkeypatch.setattr("hypergravity_server.main.register_search_routes", unguarded)
+    with pytest.raises(RuntimeError, match="GET /unmarked") as failure:
+        create_app(config=ServerConfig(token=_TOKEN, default_workspace=str(tmp_path)),
+                   enable_mdns=False, enable_wormhole=False)
+    assert "WS /ws/unmarked" in str(failure.value)
+
+
+async def test_viewer_can_preview_but_cannot_save_a_group(tmp_path: Path) -> None:
+    from office import make_repo
+
+    project = make_repo(tmp_path / "project")
+    async with _running_helper(tmp_path) as (_, mac, port):
+        session = (await mac.post("/api/sessions", json={"workspace_path": str(project)})).json()["id"]
+        _, viewer = await _pair_with(mac, port, rights="look")
+        try:
+            draft = await viewer.request("POST", f"/api/sessions/{session}/git/draft", json={"kind": "commit"})
+            assert draft.status == 200 and draft.json()["source"] == "git"
+            proposed = await viewer.request("POST", "/api/groups/propose", json={
+                "project": str(project), "plan_steps": [{"title": "Read a.txt"}, {"title": "Read b.txt"}],
+            })
+            assert proposed.status == 200 and proposed.json()["state"] == "draft"
+            assert (await mac.get("/api/groups/" + proposed.json()["id"])).status_code == 404
+        finally:
+            await viewer.leave()
 
 
 def test_guest_scope_http_and_ws() -> None:
@@ -839,6 +905,10 @@ async def test_route_enforcement_for_look_and_answer(tmp_path: Path) -> None:
                 ("PATCH", f"/api/sessions/{session}", {"title": "New"}),
                 ("DELETE", f"/api/sessions/{session}", None),
                 ("GET", "/api/workspaces", None),
+                ("POST", "/api/tools/servers/missing/stop", None),
+                ("PATCH", "/api/tools/web", {}),
+                ("POST", f"/api/sessions/{session}/reset-care", None),
+                ("DELETE", "/api/project/merge-all", None),
                 ("POST", "/api/approvals/missing", {"decision": "approve"}),
                 ("POST", "/api/questions/missing", {"answer": "yes"}),
                 ("POST", f"/api/sessions/{session}/do", {"do": "allow", "asks": "a1"}),
@@ -854,6 +924,12 @@ async def test_route_enforcement_for_look_and_answer(tmp_path: Path) -> None:
                 ("GET", "/api/devices", None),
             ):
                 assert (await look.request(method, path, json=body)).status == 403, f"look {method} {path}"
+
+            assert (await look.get("/api/tools")).status == 200
+            assert (await answer.request("POST", "/api/tools/servers/missing/stop")).status == 404
+            assert (await answer.request("POST", "/api/tools/servers/missing/retry")).status == 403
+            assert (await full.request("PATCH", "/api/workers/settings", json={})).status == 403
+            assert (await full.request("POST", "/api/tools/servers/missing/sign-in")).status == 403
 
             # Answer can handle single-shot approvals, questions, allow/refuse/stop, and rejecting bring_in.
             assert (await answer.request("POST", "/api/presence", json={"active": True})).status == 200
