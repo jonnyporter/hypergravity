@@ -332,7 +332,7 @@ class NightRunner:
             return
         folders = [p for p in (copy_path, project) if p and os.path.isdir(p)]
         if folders:
-            await self.agent.nets.begin(session_id, *folders)
+            await self.store.watch_session(session_id, folders, self.agent.nets)
 
     async def _task_cost_usd(self, session_id: str | None) -> float | None:
         if not session_id:

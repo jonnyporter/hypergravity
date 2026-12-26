@@ -25,7 +25,6 @@ from .night_store import (
     NightNotFoundError,
     NightStore,
     _scrub_text_with,
-    load_project_values,
 )
 from .projects import Project
 from .work import WorkRecord
@@ -276,9 +275,9 @@ async def build_morning_report(
                 if p and os.path.isdir(str(p))
             ]
             if task_folders:
-                await effective_nets.begin(str(sid), *task_folders)
+                await store.watch_session(str(sid), task_folders, effective_nets)
 
-    project_values = await load_project_values(*clean_folders) if clean_folders else None
+    project_values = await store.project_values(clean_folders)
     combined = combine_values(
         project_values,
         *_collect_net_values(effective_nets, session_ids),

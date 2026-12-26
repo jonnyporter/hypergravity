@@ -1107,3 +1107,44 @@ def test_night_plan_words_follow_voice_rules() -> None:
         assert "--" not in text
         assert "!" not in text
         assert "'" not in text
+
+
+async def test_shift_scrubbing_reuses_unchanged_folders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from hypergravity_server import git_run
+
+    repo = _init_git_repo(tmp_path / "project")
+    nested = repo / "nested"
+    nested.mkdir()
+    key = repo / ".env"
+    old, rotated, added = "violet-secret-482613", "orange-secret-593724", "indigo-secret-610245"
+    key.write_text(f"API_KEY={old}\n")
+    nets = Nets()
+    _, _, store = await _make_store(tmp_path, nets=nets)
+    task = await store.add_task(project=str(repo), prompt="Check")
+    await store.update_task(task["id"], session_id="sid", pending_text="Wait")
+    shift = task["shift_id"]
+    await store.update_shift(shift, stop_reason="Paused")
+
+    calls = 0
+    start = git_run.start
+
+    async def counted(*args: Any, **kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        return await start(*args, **kwargs)
+
+    monkeypatch.setattr(git_run, "start", counted)
+    nets.hear("sid", {"path": ".env", "content": "OTHER_KEY=heard-secret-924681\n"})
+    saved = await store.update_shift(shift, stop_reason=f"{old} heard-secret-924681")
+    assert saved and old not in saved["stop_reason"] and "heard-secret-924681" not in saved["stop_reason"]
+    assert calls == 0
+
+    before = key.stat()
+    key.write_text(f"API_KEY={rotated}\n")
+    os.utime(key, ns=(before.st_atime_ns, before.st_mtime_ns))
+    saved = await store.update_shift(shift, stop_reason=rotated)
+    assert saved and rotated not in saved["stop_reason"]
+    key.unlink()
+    (nested / ".env.local").write_text(f"NEXT_KEY={added}\n")
+    saved = await store.update_shift(shift, stop_reason=f"{old} {rotated} {added}")
+    assert saved and all(value not in saved["stop_reason"] for value in (old, rotated, added))

@@ -259,6 +259,49 @@ def _scan_dir_secrets(values: Values, seen: set[str], folders: Sequence[str]) ->
             continue
 
 
+# A directory changes when a file is added, replaced or removed. Editing a
+# file in place only changes the file itself, even deep inside a project.
+_Marks = dict[str, tuple[int, int, int, int, int]]
+
+
+def _mark(path: str) -> tuple[int, int, int, int, int]:
+    info = os.stat(path)
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _unchanged(marks: _Marks) -> bool:
+    try:
+        return bool(marks) and all(_mark(path) == stamp for path, stamp in marks.items())
+    except OSError:
+        return False
+
+
+def _marks(root: str) -> _Marks:
+    # Cache only complete scans of project roots. Subfolders may inherit
+    # secrets from a parent, and a non-project may even be the home folder.
+    if not os.path.exists(os.path.join(root, ".git")) or Path.home().resolve().is_relative_to(root):
+        return {}
+    marks: _Marks = {}
+    pending = [root]
+    try:
+        while pending:
+            folder = pending.pop()
+            marks[folder] = _mark(folder)
+            with os.scandir(folder) as entries:
+                for item in entries:
+                    if item.name == ".git":
+                        continue
+                    if item.is_dir(follow_symlinks=False):
+                        pending.append(item.path)
+                    elif looks_secret(item.name) or item.name == ".gitignore":
+                        marks[item.path] = _mark(item.path)
+                    if len(marks) + len(pending) > 4096:
+                        return {}
+    except OSError:
+        return {}
+    return marks
+
+
 async def load_project_values(*folders: str | None) -> Values:
     """Freshly load secret values from project key files via `files_with_keys`."""
     values = Values()
@@ -569,6 +612,9 @@ class NightStore:
         self.nets = nets
         self._ready_for: str | None = None
         self._schema_lock = asyncio.Lock()
+        self._values_lock = asyncio.Lock()
+        self._values: dict[str, tuple[_Marks, Values]] = {}
+        self._watching: dict[str, tuple[str, ...]] = {}
 
     async def ensure_schema(self) -> None:
         """Lazily initialize `night_shifts` and `night_tasks` through `Database._run_write()`."""
@@ -597,6 +643,37 @@ class NightStore:
                     await self.rules_store.set_globals(disk_paused=True)
             raise
 
+    async def project_values(self, folders: Sequence[str]) -> Values:
+        """Share folder scans across journal writes, never session or global state."""
+        values = Values()
+        async with self._values_lock:
+            for folder in folders:
+                marks, known = self._values.get(folder, ({}, Values()))
+                if not await asyncio.to_thread(_unchanged, marks):
+                    marks = await asyncio.to_thread(_marks, folder)
+                    fresh = await load_project_values(folder)
+                    known.merge(fresh)
+                    # Keep the marks from before discovery. A concurrent change
+                    # must still trigger a fresh scan on the next write.
+                    if folder not in self._values and len(self._values) >= 64:
+                        del self._values[next(iter(self._values))]
+                    self._values[folder] = marks, known
+                    # A new nested key file needs a new watch and Git exclusion.
+                    for sid, watched in list(self._watching.items()):
+                        if folder in watched:
+                            del self._watching[sid]
+                values.merge(known)
+        return values
+
+    async def watch_session(self, sid: str, folders: Sequence[str], nets: Nets) -> None:
+        if nets is self.nets and self._watching.get(sid) == tuple(folders) and nets.knows(sid):
+            return
+        await nets.begin(sid, *folders)
+        if nets is self.nets:
+            if sid not in self._watching and len(self._watching) >= 128:
+                del self._watching[next(iter(self._watching))]
+            self._watching[sid] = tuple(folders)
+
     async def _scrub_values(
         self,
         folders: Sequence[str | None],
@@ -607,10 +684,11 @@ class NightStore:
     ) -> tuple[Values | None, tuple[str, ...]]:
         clean_folders = list(dict.fromkeys(os.path.realpath(f) for f in folders if f and os.path.isdir(f)))
         all_sids = tuple(dict.fromkeys(str(s) for s in (session_id, *session_ids) if s))
-        if self.nets is not None and clean_folders:
-            for sid in all_sids:
-                await self.nets.begin(sid, *clean_folders)
-        project_values = await load_project_values(*clean_folders) if clean_folders else None
+        # A report needs the union of all values. Registering every copy with
+        # every session would scan the entire shift once per task.
+        project_values = await self.project_values(clean_folders)
+        if self.nets is not None and session_id and clean_folders:
+            await self.watch_session(session_id, clean_folders, self.nets)
         net_values: list[Values] = []
         if self.nets is not None and all_sids:
             net_map = getattr(self.nets, "_of", None)
