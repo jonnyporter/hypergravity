@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 /// Exit codes the helper uses when it does not want to run (server/hypergravity_server/lifecycle.py).
 enum HelperExit {
@@ -46,11 +47,13 @@ struct BundledHelper: HelperLaunching {
         process.executableURL = executable
         process.arguments = arguments + ["--app-owned", "--port", String(port)] + (savePort ? ["--save-port"] : [])
         process.environment = await environment()
+        process.environment?["HYPERGRAVITY_APP_PIPE"] = "1"
         process.currentDirectoryURL = HelperFiles.homeFolder()
         let log = HelperLog.open(files.log)
         process.standardOutput = log ?? FileHandle.nullDevice
         process.standardError = log ?? FileHandle.nullDevice
-        return try HelperProcess(process)
+        let secret = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0).base64EncodedString() }
+        return try HelperProcess(process, appSecret: secret)
     }
 }
 
@@ -63,8 +66,13 @@ final class HelperProcess: RunningHelper, @unchecked Sendable {
 
     var pid: pid_t { process.processIdentifier }
 
-    init(_ process: Process) throws {
+    let appSecret: String?
+
+    init(_ process: Process, appSecret: String? = nil) throws {
         self.process = process
+        self.appSecret = appSecret
+        // The only payload on the owner pipe. Older helpers discard it and watch for EOF.
+        if let appSecret { try input.fileHandleForWriting.write(contentsOf: Data((appSecret + "\n").utf8)) }
         process.standardInput = input
         let exit = exit
         process.terminationHandler = { exit.set($0.terminationStatus) }

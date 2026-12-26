@@ -566,6 +566,7 @@ enum PreviewPointerScript {
             if (label && label.trim()) { return label.trim().slice(0, 240); }
             var tag = (el.tagName || "").toLowerCase();
             if (tag === "img") { return ((el.getAttribute("alt") || "").trim()).slice(0, 240); }
+            if (tag === "textarea" || el.isContentEditable) { return ""; }
             if (tag === "input") {
               var type = (el.getAttribute("type") || "").toLowerCase();
               if (type === "submit" || type === "button" || type === "reset") {
@@ -719,6 +720,11 @@ enum PreviewPointerScript {
             ev.preventDefault();
             ev.stopPropagation();
             if (ev.stopImmediatePropagation) { ev.stopImmediatePropagation(); }
+            pin(target);
+          }
+
+          function pin(target) {
+            if (!target || target === overlay || target.nodeType !== 1) { return; }
             var r = target.getBoundingClientRect();
             var hint = sourceHintOf(target);
             post({
@@ -846,6 +852,11 @@ enum PreviewPointerScript {
           }
 
           window.__hgPreview = {
+            pointAt: function(x, y) {
+              const el = document.elementFromPoint(x, y);
+              if (!el || el === overlay || (hovered && hovered !== el)) { return; }
+              pin(el);
+            },
             setPointing: function(on) {
               isPointing = Boolean(on);
               if (!active()) { hideOverlay(); }

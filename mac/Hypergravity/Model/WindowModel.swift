@@ -32,7 +32,7 @@ final class WindowModel {
     }
 
     enum Side: String, CaseIterable, Sendable {
-        case changes, checks, files, env, plan
+        case changes, checks, preview, files, env, plan
         /// These two have a tab only while they are open. Something else leads there.
         case clash, main
         /// Shown when a session has a pull request, or while it is open.
@@ -55,7 +55,7 @@ final class WindowModel {
             case .checks: return .checks
             case .clash: return .clash
             case .main: return .main
-            case .files, .env, .plan, .request, .race: return nil
+            case .preview, .files, .env, .plan, .request, .race: return nil
             }
         }
 
@@ -64,6 +64,7 @@ final class WindowModel {
         func title(_ branch: String? = nil, requestNumber: Int? = nil) -> String {
             switch self {
             case .changes: return "Changes"
+            case .preview: return Copy.Preview.title
             case .checks: return Copy.Checks.name
             case .files: return "Files"
             case .env: return Copy.Env.title
@@ -76,7 +77,7 @@ final class WindowModel {
         }
 
         /// The tabs of the panel. Plan, checks, race, and pull request tabs only appear when available.
-        static func tabs(open: Side, hasPlan: Bool, hasChecks: Bool, hasRequest: Bool = false, hasRace: Bool = false) -> [Side] {
+        static func tabs(open: Side, hasPlan: Bool, hasChecks: Bool, hasRequest: Bool = false, hasRace: Bool = false, hasPreview: Bool = false) -> [Side] {
             var order: [Side] = []
             if hasRequest || open == .request {
                 order.append(.request)
@@ -85,6 +86,8 @@ final class WindowModel {
                 switch side {
                 case .changes, .files, .env:
                     order.append(side)
+                case .preview:
+                    if hasPreview || open == side { order.append(side) }
                 case .checks:
                     if hasChecks || open == side { order.append(side) }
                 case .plan:

@@ -14,6 +14,18 @@ struct ProjectView: View {
         let isFolderMissing: Bool
     }
 
+    private func openPage(_ url: URL) {
+        guard let host = url.host, ConnectionConfig.isLoopbackHost(host),
+              let session = app.sessions.first(where: { $0.effectiveProjectPath == path }),
+              let conversation = app.conversation(session.id) else {
+            Outside.open(url)
+            return
+        }
+        conversation.previewURL = url.absoluteString
+        window.show(session.id)
+        window.open(.preview)
+    }
+
     var body: some View {
         let _ = app.connectionGeneration
         let work = app.projectWork(for: path)
@@ -119,9 +131,7 @@ struct ProjectView: View {
                 onOpenCheckpoint: { checkpoint in
                     window.projectSide = .checkpoint(checkpoint)
                 },
-                onOpenURL: { url in
-                    Outside.open(url)
-                },
+                onOpenURL: openPage,
                 onBack: {
                     window.startNew()
                 },
@@ -143,7 +153,7 @@ struct ProjectView: View {
                 .id(app.connectionGeneration)
             } projectExtras: {
                 if work.capabilities.projects, !work.isFolderMissing, let extras, extras.hasVisibleContent {
-                    ProjectExtrasView(extras: extras, isReadOnly: notice != nil)
+                    ProjectExtrasView(extras: extras, isReadOnly: notice != nil, openPage: openPage)
                 }
             }
             .id(ObjectIdentifier(work))
@@ -324,6 +334,7 @@ struct ProjectSidePanel: View {
 private struct ProjectExtrasView: View {
     @Bindable var extras: ProjectExtrasWork
     let isReadOnly: Bool
+    let openPage: (URL) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 28) {
@@ -344,9 +355,7 @@ private struct ProjectExtrasView: View {
                             onStop: { action, force in
                                 _ = extras.triggerStop(action, force: force)
                             },
-                            onOpenURL: { url in
-                                Outside.open(url)
-                            },
+                            onOpenURL: openPage,
                             onAdd: {
                                 extras.openAddForm()
                             },

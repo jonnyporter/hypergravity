@@ -87,6 +87,7 @@ struct PreviewWebView: NSViewRepresentable {
         private var controller: PreviewController
         private weak var webView: WKWebView?
         private var flagsMonitor: Any?
+        private var consumedPress = false
         private var activeRuleList: WKContentRuleList?
         private var isCompilingRules = false
         private var rulesReady = false
@@ -132,16 +133,38 @@ struct PreviewWebView: NSViewRepresentable {
 
         private func installFlagsMonitor() {
             removeFlagsMonitor()
-            flagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
-                let isOption = event.modifierFlags.contains(.option)
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    if self.controller.isOptionHeld != isOption {
-                        self.controller.isOptionHeld = isOption
-                    }
-                }
-                return event
+            flagsMonitor = NSEvent.addLocalMonitorForEvents(
+                matching: [.flagsChanged, .leftMouseDown, .leftMouseUp, .leftMouseDragged]
+            ) { [weak self] event in
+                MainActor.assumeIsolated { self?.filter(event) == true } ? nil : event
             }
+        }
+
+        // Intercept the press before any page, including an embedded frame, can act on it.
+        private func filter(_ event: NSEvent) -> Bool {
+            let option = event.modifierFlags.contains(.option)
+            if event.type == .flagsChanged {
+                controller.isOptionHeld = option
+                return false
+            }
+            if event.type == .leftMouseUp {
+                defer { consumedPress = false }
+                return consumedPress
+            }
+            if event.type == .leftMouseDragged { return consumedPress }
+            consumedPress = false
+            guard option || controller.isPointing, let webView, let window = webView.window,
+                  event.window === window, let content = window.contentView,
+                  let hit = content.hitTest(content.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow),
+                  hit === webView || hit.isDescendant(of: webView) else { return false }
+            consumedPress = true
+            let point = webView.convert(event.locationInWindow, from: nil)
+            let y = webView.isFlipped ? point.y : webView.bounds.height - point.y
+            let scale = webView.pageZoom
+            webView.callAsyncJavaScript("window.__hgPreview?.pointAt(x, y)",
+                arguments: ["x": point.x / scale, "y": y / scale], in: nil,
+                in: PreviewWebView.world, completionHandler: nil)
+            return true
         }
 
         private func removeFlagsMonitor() {

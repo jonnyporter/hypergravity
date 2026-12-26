@@ -365,6 +365,8 @@ async def test_handle_steer_and_drain_steers_scrub_and_preserve_pins(
         assert len(queued["steer"]["pins"]) == 1
         assert SECRET not in json.dumps(queued["steer"]["pins"])
         assert queued["steer"]["pins"][0]["image_data_url"] == JPEG_CROP
+        restored = runner.get_queued_steers(session.id)[0].model_dump()
+        assert restored["pins"] == queued["steer"]["pins"]
 
         # Invalid pin on steer sends error without raw values and does not queue.
         queue_len = len(rt.steer_queue)

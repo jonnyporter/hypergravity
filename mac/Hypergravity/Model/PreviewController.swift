@@ -2061,3 +2061,17 @@ final class PreviewController {
         return mutable as Data
     }
 }
+
+extension ProofMediaLoader {
+    static func mac(client: APIClient, sessionID: String) -> Self {
+        Self { path in
+            let prefix = try PreviewPath.proof(sessionID: sessionID) + "/"
+            guard path.hasPrefix(prefix), ProofMedia.isValidArtifactPath(path) else {
+                throw ProofMedia.MediaError.invalidFormat
+            }
+            let url = try await client.downloadFile(path: path, maxBytes: Int64(ProofMedia.maxMediaBytes))
+            defer { PreviewTempFile.remove(url) }
+            return try Data(contentsOf: url)
+        }
+    }
+}

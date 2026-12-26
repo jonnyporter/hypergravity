@@ -856,6 +856,7 @@ struct QueuedSteer: Codable, Identifiable, Equatable, Sendable {
     let mode: SteerMode
     var imageDataURLs: [String]
     let createdAt: String
+    var pins: [PreviewPin] = []
     var attachments: [MessageAttachment] = []
 
     enum CodingKeys: String, CodingKey {
@@ -864,7 +865,7 @@ struct QueuedSteer: Codable, Identifiable, Equatable, Sendable {
         case mode
         case imageDataURLs = "image_data_urls"
         case createdAt = "created_at"
-        case attachments
+        case pins, attachments
     }
 
     init(
@@ -891,6 +892,7 @@ struct QueuedSteer: Codable, Identifiable, Equatable, Sendable {
         mode = SteerMode(rawValue: rawMode) ?? .queue
         imageDataURLs = try c.decodeIfPresent([String].self, forKey: .imageDataURLs) ?? []
         createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt) ?? ""
+        pins = Array(c.kindly(all: .pins).prefix(PreviewPin.maxPerMessage))
         attachments = MessageAttachment.capped(c.kindly(all: .attachments))
     }
 }

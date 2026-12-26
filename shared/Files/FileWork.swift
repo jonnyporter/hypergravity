@@ -57,6 +57,7 @@ final class FileWork: Identifiable {
     @ObservationIgnored private let drafts: FileDrafts?
     @ObservationIgnored private let look: () -> CodeLook
     /// Told after a new version is known, so that the helper hears what is on the screen.
+    @ObservationIgnored var onSave: () -> Void = {}
     @ObservationIgnored var onVersion: () -> Void = {}
     /// Told after lines were put back or let go.
     @ObservationIgnored var onDropped: () -> Void = {}
@@ -255,9 +256,11 @@ final class FileWork: Identifiable {
     private func take(_ answer: SaveAnswer, _ sent: String, _ at: Int) async {
         switch answer {
         case .saved(let version, let marks):
+            onSave()
             (base, self.version, savedEdits, baseIsOurs) = (sent, version, at, false)
             finish(marks)
         case .merged(let changes, let version, let marks, _):
+            onSave()
             let disk = Lines.join(Lines.applying(changes, to: Lines.split(sent)))
             // From here on both have had what was sent. The version stays the old one until their
             // changes are in the text too, or saving would throw them out.
@@ -599,6 +602,12 @@ private extension JSONEncoder {
 /// here for a while, with what can be taken back.
 @MainActor @Observable
 final class OpenFiles {
+    struct Save: Equatable {
+        let place: FilePlace
+        let id = UUID()
+    }
+    private(set) var lastSave: Save?
+
     @ObservationIgnored let service: any FilesService
     @ObservationIgnored private let drafts: FileDrafts?
     @ObservationIgnored private let look: (FileKey) -> CodeLook
@@ -647,6 +656,7 @@ final class OpenFiles {
         }
         // Keys are never written to a second place, also not to be safe.
         let work = FileWork(key, asText: asText, service: service, drafts: asText ? nil : drafts, pause: pause) { [look] in look(key) }
+        work.onSave = { [weak self] in self?.lastSave = Save(place: key.place) }
         work.onVersion = { [weak self] in self?.tellWatched() }
         work.onDropped = { [weak self] in self?.lookForDropped(in: key.place) }
         works.append(work)

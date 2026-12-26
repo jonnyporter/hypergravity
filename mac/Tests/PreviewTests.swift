@@ -1,4 +1,5 @@
 import XCTest
+import JavaScriptCore
 import WebKit
 
 @MainActor
@@ -260,6 +261,50 @@ final class PreviewTests: XCTestCase {
     }
 
     // MARK: - Pointer script, pins, and sensitive field redaction
+
+    func testPageCannotForgeAPinOrChangeTheTargetAfterLook() throws {
+        let context = try XCTUnwrap(JSContext())
+        context.exceptionHandler = { _, error in XCTFail(error?.toString() ?? "Script error") }
+        context.evaluateScript("""
+            function Navigator() {} function Document() {}
+            var window = this, document = {addEventListener(){}}, seen = [], events = {}, clicks = 0;
+            var location = {href:"https://example.org/", origin:"https://example.org"};
+            var webkit = {messageHandlers: {hgPreview: {postMessage(m){seen.push(m)}}}};
+            function addEventListener(name, callback) {events[name] = callback}
+            var target = { tagName:"button",nodeType:1, isConnected:true, innerText:"Open", id:"button",
+                getAttribute(){return null}, click(){clicks++},
+                getBoundingClientRect(){return {width:5,height:3,left:2,top:2}} };
+            document.querySelectorAll = function(){return [target]};
+            document.elementFromPoint = function(){return target};
+            """)
+        context.evaluateScript(PreviewPointerScript.restrictPage)
+        context.evaluateScript(PreviewPointerScript.source(accentHex: "#9297ff"))
+        context.evaluateScript("""
+            __hgPreview.setPointing(true);
+            events.click({isTrusted:false,target});
+            if(seen.length) throw Error("forged pin");
+            __hgPreview.pointAt(2,3);
+            if(seen.length!==1 || seen[0].text!=="Open" || clicks) throw Error("point did not isolate the click");
+            let ref = __hgPreview.execute("browser_look",{}).payload.elements[0].ref;
+            __hgPreview.execute("browser_click",{target:ref});
+            if(clicks!==1) throw Error("valid click failed");
+            target.innerText="Changed";
+            __hgPreview.execute("browser_click",{target:ref});
+            __hgPreview.execute("browser_click",{target:"#button"});
+            if(clicks!==1) throw Error("stale reference");
+            """)
+    }
+
+    func testProofLoaderRejectsOtherSessionsBeforeAnyDownload() async {
+        let api = APIClient(config: ConnectionConfig(macName: "Mac", lanURL: "http://127.0.0.1:9", token: "test"))
+        let loader = ProofMediaLoader.mac(client: api, sessionID: "only")
+        for path in ["/api/sessions/other/proof/abc", "/api/sessions/only/proof/..", "/api/sessions/only/proof/abc?extra"] {
+            do {
+                _ = try await loader.fetch(path)
+                XCTFail("Unrelated path accepted")
+            } catch { XCTAssertEqual(error as? ProofMedia.MediaError, .invalidFormat) }
+        }
+    }
 
     func testPointerScriptParsesPinsAndRedactsSensitiveFields() throws {
         let script = PreviewPointerScript.source(accentHex: "#9297ff")
@@ -577,6 +622,43 @@ final class PreviewTests: XCTestCase {
         XCTAssertNil(controller.draftPins.first?.imageDataURL)
         controller.mode = .app
         XCTAssertNil(controller.simulatorImage)
+    }
+
+    func testPreviewOpensOncePerNewPortAndKeepsTabs() {
+        let client = APIClient(config: ConnectionConfig(macName: "Mac", lanURL: "http://127.0.0.1:9", token: "test"))
+        let conversation = Conversation(id: "s", client: client, startedAt: nil)
+        XCTAssertNil(conversation.newPreviewPort(.init()))
+        let info = PreviewInfo(port: 5173, projectPorts: [5173])
+        XCTAssertEqual(conversation.newPreviewPort(info), 5173)
+        XCTAssertNil(conversation.newPreviewPort(info))
+        XCTAssertEqual(conversation.newPreviewPort(.init(port: 5173, projectPorts: [5173, 3000])), 3000)
+        XCTAssertNil(conversation.newPreviewPort(info))
+        XCTAssertEqual(WindowModel.Side.tabs(open: .preview, hasPlan: false, hasChecks: true, hasPreview: true),
+                       [.changes, .checks, .preview, .files, .env])
+        XCTAssertTrue(WindowModel.Side.tabs(open: .checks, hasPlan: false, hasChecks: false).contains(.checks))
+        XCTAssertEqual(AppCommand.preview.shortcut.key, "7")
+        XCTAssertEqual(AppCommand.preview.shortcut.modifiers, [.command, .option])
+    }
+
+    func testQueuedMessageRetainsPinsForSendNow() throws {
+        let raw = #"{"id":"s","content":"Change","pins":[{"id":"pin_1","kind":"dom","label":"Save"}]}"#
+        let steer = try JSONDecoder().decode(QueuedSteer.self, from: Data(raw.utf8))
+        XCTAssertEqual(steer.pins.first?.label, "Save")
+        let old = try JSONDecoder().decode(QueuedSteer.self, from: Data(#"{"id":"s"}"#.utf8))
+        XCTAssertTrue(old.pins.isEmpty)
+    }
+
+    func testUnsentPinsStayInTheConversation() async {
+        let client = APIClient(config: ConnectionConfig(macName: "Mac", lanURL: "http://127.0.0.1:9", token: "test"))
+        let conversation = Conversation(id: "s", client: client, startedAt: nil)
+        for i in 0...8 { conversation.addPin(PreviewPin(id: "pin_\(i)", kind: .dom, label: "Save")) }
+        XCTAssertEqual(conversation.pins.count, 8)
+        XCTAssertTrue(conversation.hasDraft)
+        let original = conversation.pins
+        conversation.draft = "Move these"
+        await conversation.send()
+        XCTAssertEqual(conversation.draft, "Move these")
+        XCTAssertEqual(conversation.pins, original)
     }
 
     func testAttachAndDetachWireAndClearSocketHandler() async {

@@ -36,6 +36,37 @@ final class AppModel {
     private(set) var supportsProjects = true
     private(set) var hasLoadedProjects = false
     /// Incremented whenever `client` is created or reconnected so views drop stale per-project state.
+    @ObservationIgnored private var previewGeneration = -1
+    @ObservationIgnored private var syncedProjects: Set<String> = []
+
+    private func syncPreviewStores() {
+        guard let client, let secret = supervisor.previewSecret else { return }
+        let generation = connectionGeneration
+        if previewGeneration != generation {
+            previewGeneration = generation
+            syncedProjects.removeAll()
+        }
+        let pending = sessions.filter { syncedProjects.insert($0.effectiveProjectPath).inserted }
+        guard !pending.isEmpty else { return }
+        Task {
+            let transport = LivePreviewMacAppClient(apiClient: client, macAppSecret: secret)
+            for session in pending {
+                guard generation == connectionGeneration else { return }
+                let path = session.effectiveProjectPath
+                do {
+                    let status = try await client.fetchPreviewStatus(sessionID: session.id)
+                    guard generation == connectionGeneration, status.isSupported else { return }
+                    _ = await PreviewController.syncOnStartup(
+                        projectPath: path, sessionID: session.id, projectPorts: Set(status.value?.projectPorts ?? []),
+                        dataStore: WebKitPreviewDataStore(projectPath: path), macAppClient: transport
+                    )
+                } catch {
+                    if generation == connectionGeneration { syncedProjects.remove(path) }
+                }
+            }
+        }
+    }
+
     private(set) var connectionGeneration = 0
     private(set) var externalMCP: ExternalMCPState?
     private(set) var isLoadingExternalMCP = false
@@ -569,6 +600,7 @@ final class AppModel {
             .filter { !deleting.contains($0.id) }
             .map { changes[$0.id]?.applied(to: $0) ?? $0 }
         if sessions != shown { sessions = shown }
+        syncPreviewStores()
         keepPlaces(shown)
         let sorted = SessionGroups(shown, kept: kept, order: preferences.listOrder)
         if groups != sorted { groups = sorted }

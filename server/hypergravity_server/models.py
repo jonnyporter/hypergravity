@@ -175,6 +175,7 @@ class QueuedSteer(BaseModel):
     image_data_urls: list[str] = Field(default_factory=list)
     audio_clips: list[AudioClip] = Field(default_factory=list)
     created_at: str
+    pins: list[PreviewPin] = Field(default_factory=list, max_length=8)
     attachments: list[MessageAttachment] = Field(default_factory=list)
 
     @field_validator("attachments")

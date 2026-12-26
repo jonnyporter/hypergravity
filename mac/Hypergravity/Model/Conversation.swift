@@ -28,6 +28,24 @@ final class Conversation: Identifiable {
     /// What is in the message box. It stays when another session is chosen.
     var draft = ""
     var pictures: [String] = []
+    var pins: [PreviewPin] = []
+    private(set) var sendingPins = 0
+    @ObservationIgnored private var shownPorts: Set<Int> = []
+
+    var previewInfo: PreviewInfo?
+    var previewURL: String?
+
+    func newPreviewPort(_ info: PreviewInfo) -> Int? {
+        let ports = info.projectPorts.filter { (1...65535).contains($0) }
+        let first = ports.first { !shownPorts.contains($0) }
+        let selected = info.port.flatMap { ports.contains($0) && !shownPorts.contains($0) ? $0 : nil }
+        shownPorts.formUnion(ports)
+        return selected ?? first
+    }
+
+    func addPin(_ pin: PreviewPin) {
+        if pins.count + sendingPins < PreviewPin.maxPerMessage { pins.append(pin) }
+    }
 
     /// How long finished steps took, where it was seen here.
     private(set) var seconds: [String: Double] = [:]
@@ -76,7 +94,7 @@ final class Conversation: Identifiable {
     }
 
     var hasDraft: Bool {
-        !pictures.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !pins.isEmpty || !pictures.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var effectiveReview: ChangeReview? {
@@ -93,17 +111,22 @@ final class Conversation: Identifiable {
         guard hasDraft else { return }
         let text = draft
         let images = pictures
+        let sentPins = pins
+        sendingPins += sentPins.count
+        defer { sendingPins -= sentPins.count }
+        pins = []
         draft = ""
         pictures = []
         let didSend: Bool
         if socket.agentState.canSteer {
-            didSend = await socket.sendSteer(content: text, mode: now ? .interrupt : .queue, images: images)
+            didSend = await socket.sendSteer(content: text, mode: now ? .interrupt : .queue, images: images, pins: sentPins)
         } else {
-            didSend = await socket.sendMessage(content: text, images: images)
+            didSend = await socket.sendMessage(content: text, images: images, pins: sentPins)
         }
         guard didSend else {
             if draft.isEmpty { draft = text }
             if pictures.isEmpty { pictures = images }
+            pins = Array((sentPins + pins).prefix(PreviewPin.maxPerMessage))
             return
         }
         lastRemovedComment = nil
@@ -112,10 +135,21 @@ final class Conversation: Identifiable {
 
     /// Moves a message that waits in line to the front.
     func sendNow(_ steer: QueuedSteer) async {
+        guard !socket.cancellingSteerIDs.contains(steer.id), socket.queuedSteers.contains(steer) else { return }
         await socket.cancelSteer(steerID: steer.id)
-        let didSend = await socket.sendSteer(content: steer.content, mode: .interrupt, images: steer.imageDataURLs, attachments: steer.attachments)
+        // The worker may have taken it just before cancellation. Never send it twice.
+        for _ in 0..<50 where socket.cancellingSteerIDs.contains(steer.id) {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        guard socket.returnedSteerIDs.contains(steer.id) else { return }
+        let didSend = await socket.sendSteer(
+            content: steer.content, mode: .interrupt, images: steer.imageDataURLs,
+            attachments: steer.attachments, pins: steer.pins
+        )
         if !didSend {
             if draft.isEmpty { draft = steer.content }
+            if pictures.isEmpty { pictures = steer.imageDataURLs }
+            for pin in steer.pins { addPin(pin) }
             return
         }
         lastRemovedComment = nil

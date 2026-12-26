@@ -224,6 +224,19 @@ private struct PreviewPageContent<Proof: View>: View {
         return content
             .onAppear { handleAppear() }
             .onDisappear { Task { await controller.detach() } }
+            .onChange(of: conversation.previewInfo) { _, info in
+                controller.acceptStatus(info)
+            }
+            .onChange(of: conversation.previewURL) { _, _ in
+                controller.acceptStatus(conversation.previewInfo)
+                openRequestedPage()
+            }
+            .onChange(of: app.files?.lastSave) { _, save in
+                guard let save, save.place == .session(session.id) ||
+                    (session.copyOf == nil && save.place == .project(session.effectiveProjectPath)) else { return }
+                controller.noteFileChanged(source: .manual)
+                Task { await conversation.loadChanges() }
+            }
             .onChange(of: tree) { old, new in handleTreeChange(old: old, new: new) }
             .onChange(of: socket.messages) { _, messages in handleMessagesChange(messages) }
             .onChange(of: helperPort) { _, port in
@@ -247,7 +260,16 @@ private struct PreviewPageContent<Proof: View>: View {
         controller.updateCurrentTree(conversation.changes?.tree)
         controller.updateAccentHex(PreviewPointerScript.accentHex(from: ColorStore.shared.palette.accent))
         lastCompletedWriteCount = completedWriteCount(in: socket.messages)
-        Task { await controller.attach(socket: socket) }
+        Task {
+            await controller.attach(socket: socket)
+            openRequestedPage()
+        }
+    }
+
+    private func openRequestedPage() {
+        guard let url = conversation.previewURL else { return }
+        conversation.previewURL = nil
+        controller.navigate(to: url)
     }
 
     private func handleTreeChange(old: String?, new: String?) {

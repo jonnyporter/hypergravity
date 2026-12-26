@@ -49,18 +49,20 @@ struct SidePanel: View {
         let shown = WindowModel.Side.tabs(
             open: open,
             hasPlan: !Standing.plan(session, socket).isEmpty || now.work?.group != nil,
-            hasChecks: now.work?.checks != nil,
+            hasChecks: now.work?.checks != nil || now.work?.proof?.hasProof == true,
             hasRequest: requestNumber != nil,
-            hasRace: now.work?.race != nil
+            hasRace: now.work?.race != nil, hasPreview: true
         )
-        return HStack(spacing: 18) {
-            ForEach(shown, id: \.self) { side in
-                Button { window.open(side) } label: {
-                    // A branch can have a very long name.
-                    Text(side.title(now.work?.main?.branch, requestNumber: requestNumber)).lineLimit(1).truncationMode(.middle)
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 18) {
+                ForEach(shown, id: \.self) { side in
+                    Button { window.open(side) } label: {
+                        Text(side.title(now.work?.main?.branch, requestNumber: requestNumber))
+                            .lineLimit(1).truncationMode(.middle).frame(maxWidth: 200)
+                    }
+                    .buttonStyle(.macQuiet(open == side ? HG.ink : HG.muted, .macRow))
+                    .accessibilityAddTraits(open == side ? .isSelected : [])
                 }
-                .buttonStyle(.macQuiet(open == side ? HG.ink : HG.muted, .macRow))
-                .accessibilityAddTraits(open == side ? .isSelected : [])
             }
         }
     }
@@ -72,6 +74,7 @@ struct SidePanel: View {
         let isQuiet = !covers && now.row?.filled != nil
         let elsewhere = covers ? [] : now.row?.actions ?? []
         let take: (Work.Step) -> Void = { window.take($0, now, in: conversation, app) }
+        let media = app.client.map { ProofMediaLoader.mac(client: $0, sessionID: session.id) }
         switch window.side ?? .changes {
         case .changes:
             if now.work?.isMultiRepo == true, let client = app.client {
@@ -113,8 +116,31 @@ struct SidePanel: View {
                 )
                 .id(session.id)
             }
+        case .preview:
+            PreviewPage(
+                proofContent: { controller in
+                    ProofView(
+                        proof: controller.proof, status: now.work?.proof,
+                        checksHasProof: now.work?.checks?.hasProof ?? false,
+                        checksProofStale: now.work?.checks?.proofStale ?? false,
+                        isStandalone: true, isUnsupported: controller.isProofUnsupported,
+                        isBusy: controller.isCapturingProof || controller.isRecording,
+                        problem: controller.proofProblem, isQuiet: isQuiet,
+                        loadMedia: media,
+                        onSaveBefore: { Task { await controller.captureProof(kind: .before) } },
+                        onCapture: { Task { await controller.captureProof(kind: .after) } }
+                    )
+                },
+                conversation: conversation, socket: socket, session: session, isQuiet: isQuiet,
+                macAppSecret: app.supervisor.previewSecret,
+                onAddPin: { conversation.addPin($0) }, pinsCount: conversation.pins.count + conversation.sendingPins
+            )
+            .id(session.id)
         case .checks:
-            if now.work?.isMultiRepo == true, let client = app.client {
+            if now.work?.checks == nil, let status = now.work?.proof, status.hasProof, let client = app.client {
+                PreviewProofPage(client: client, sessionID: session.id, status: status, media: media)
+                    .id(session.id)
+            } else if now.work?.isMultiRepo == true, let client = app.client {
                 MultiRepoChecksView(
                     model: MultiRepoChecksModel(sessionID: session.id, client: client),
                     checks: conversation.checks,
@@ -128,14 +154,14 @@ struct SidePanel: View {
                 ) {
                     ChecksView(
                         checks: conversation.checks, work: now.work, project: session.workspaceName, path: session.copyOf ?? session.workspacePath,
-                        isQuiet: isQuiet, elsewhere: elsewhere, running: steps.running, onStep: take
+                        isQuiet: isQuiet, elsewhere: elsewhere, running: steps.running, loadProofMedia: media, onStep: take
                     )
                 }
                 .id(session.id)
             } else {
                 ChecksView(
                     checks: conversation.checks, work: now.work, project: session.workspaceName, path: session.copyOf ?? session.workspacePath,
-                    isQuiet: isQuiet, elsewhere: elsewhere, running: steps.running, onStep: take
+                    isQuiet: isQuiet, elsewhere: elsewhere, running: steps.running, loadProofMedia: media, onStep: take
                 )
             }
         case .clash:
@@ -1415,5 +1441,29 @@ private struct PlanPage: View {
             .padding(20)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+}
+
+private struct PreviewProofPage: View {
+    let client: APIClient
+    let sessionID: String
+    let status: ProofStatus
+    let media: ProofMediaLoader?
+    @State private var proof: ProofSummary?
+    @State private var problem: String?
+    @State private var unsupported = false
+
+    var body: some View {
+        ProofView(proof: proof, status: status, isStandalone: true,
+                  isUnsupported: unsupported, problem: problem, loadMedia: media)
+            .task(id: status) {
+                do {
+                    let result = try await client.fetchProofStatus(sessionID: sessionID)
+                    guard !Task.isCancelled else { return }
+                    proof = result.value
+                    unsupported = !result.isSupported
+                    problem = nil
+                } catch { if !error.isCancellation { problem = error.localizedDescription } }
+            }
     }
 }

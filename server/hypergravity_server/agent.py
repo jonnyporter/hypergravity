@@ -1059,7 +1059,7 @@ class _SessionRuntime:
     model_revision: int = 0
     in_flight_commit: asyncio.Task[Any] | None = None
     steer_queue: list[QueuedSteer] = field(default_factory=list)
-    # Held beside steer_queue because QueuedSteer has no pins field in models.py.
+    # Include the scrubbed pins in both live events and queue snapshots.
     steer_pins: dict[str, list[PreviewPin]] = field(default_factory=dict)
     pending_steer_audio: dict[str, list[AudioPayload]] = field(default_factory=dict)
     pending_audio: dict[str, list[AudioPayload]] = field(default_factory=dict)
@@ -1661,7 +1661,10 @@ class AgentRunner:
         rt = self._runtimes.get(session_id)
         if rt is None:
             return []
-        return list(rt.steer_queue)
+        return [
+            item.model_copy(update={"pins": list(rt.steer_pins.get(item.id, []))})
+            for item in rt.steer_queue
+        ]
 
     def _has_queued_steers(self, session_id: str) -> bool:
         rt = self._runtimes.get(session_id)

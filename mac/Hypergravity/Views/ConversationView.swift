@@ -97,6 +97,27 @@ struct ConversationView: View {
             await conversation.loadChanges()
             await conversation.agreed.look()
         }
+        .task(id: isInFront && scenePhase == .active ? session.id + String(app.connectionGeneration) : nil) {
+            guard isInFront, scenePhase == .active, let client = app.client else { return }
+            while !Task.isCancelled {
+                do {
+                    let status = try await client.fetchPreviewStatus(sessionID: session.id)
+                    guard status.isSupported, !Task.isCancelled, window.sessionID == session.id else { return }
+                    if let info = status.value {
+                        conversation.previewInfo = info
+                        if window.openApproval == nil, let port = conversation.newPreviewPort(info), conversation.previewURL == nil {
+                            if let url = info.url, URL(string: url)?.port == port {
+                                conversation.previewURL = url
+                            } else {
+                                conversation.previewURL = "http://127.0.0.1:\(port)/"
+                            }
+                            window.open(.preview)
+                        }
+                    }
+                } catch { if error.isCancellation { return } }
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
         .task(id: look) {
             guard look.isDue else { return }
             try? await Task.sleep(for: WorkSteps.glance)
@@ -686,6 +707,7 @@ struct ConversationView: View {
             folder: session.workspacePath,
             seesPictures: session.worker.seesPictures(models: app.models),
             focusRequest: window.focusRequest,
+            pins: $conversation.pins,
             onSend: { send(now: false) }
         ) {
             ModeChoice(

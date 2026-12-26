@@ -43,8 +43,8 @@ extension Desk {
         case .archive:
             guard let session, app.supportsOrganization else { return false }
             return session.isArchived || ListRowActions.canArchive(session)
-        case .rename, .delete, .showInFinder, .openTerminal, .terminal, .changes, .files, .env: return session != nil
-        case .checks: return standing?.work?.checks != nil
+        case .rename, .delete, .showInFinder, .openTerminal, .terminal, .preview, .changes, .files, .env: return session != nil
+        case .checks: return standing?.work?.checks != nil || standing?.work?.proof?.hasProof == true || current?.side == .checks
         case .plan: return session != nil
         case .copyDiff: return conversation?.changes?.files.isEmpty == false
         case .stop: return conversation?.socket.agentState.isActive == true || standing?.work?.offers(.stop) != nil
@@ -64,6 +64,7 @@ extension Desk {
         case .pin: return session?.pinned == true ? Copy.List.unpin : Copy.List.pin
         case .archive: return session?.isArchived == true ? Copy.List.unarchive : Copy.List.archive
         case .changes: return toggle(isOpen(.changes))
+        case .preview: return toggle(isOpen(.preview))
         case .checks: return toggle(isOpen(.checks))
         case .plan: return toggle(isOpen(.plan))
         case .files: return toggle(isOpen(.files))
@@ -95,6 +96,7 @@ extension Desk {
         case .sidebar: current?.showsSidebar.toggle()
         case .listOrder: app.toggleListOrder()
         case .changes: current?.toggle(.changes)
+        case .preview: current?.toggle(.preview)
         case .checks: current?.toggle(.checks)
         case .plan: current?.toggle(.plan)
         case .files: current?.toggle(.files)

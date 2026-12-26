@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import io
 import os
 import signal
@@ -284,6 +285,19 @@ async def _serve_stdio(
                 loop.remove_signal_handler(signal.SIGTERM)
 
 
+def _app_secret(app_owned: bool) -> str | None:
+    """Read the one fixed-size line written before launch. Never pass it to children."""
+    if os.environ.pop("HYPERGRAVITY_APP_PIPE", None) != "1" or not app_owned:
+        return None
+    try:
+        line = os.read(sys.stdin.fileno(), 45)
+        if len(line) == 45 and line.endswith(b"\n") and len(base64.b64decode(line[:-1], validate=True)) == 32:
+            return line[:-1].decode("ascii")
+    except (OSError, ValueError):
+        pass
+    return None
+
+
 def _serve(
     cfg: ServerConfig,
     local: socket.socket,
@@ -300,7 +314,8 @@ def _serve(
 
     allow_many_connections()
     app = create_app(
-        config=cfg, network=network, callers=Callers.when_possible(cfg.port, started_by_app=args.app_owned)
+        config=cfg, network=network, callers=Callers.when_possible(cfg.port, started_by_app=args.app_owned),
+        mac_app_secret=_app_secret(args.app_owned),
     )
     app.state.started_by = STARTED_BY_APP if args.app_owned else STARTED_BY_TERMINAL
     server = uvicorn.Server(

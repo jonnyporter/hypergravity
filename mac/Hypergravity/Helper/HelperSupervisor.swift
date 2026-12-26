@@ -47,6 +47,11 @@ final class HelperSupervisor {
     /// How often a helper went away that was not asked to. What it did then was cut off.
     private(set) var losses = 0
 
+    var previewSecret: String? {
+        guard running?.owner == .app else { return nil }
+        return (own as? HelperProcess)?.appSecret
+    }
+
     var running: Running? {
         if case let .running(running) = state { return running }
         return nil

@@ -16,6 +16,7 @@ struct MessageBox<Choices: View, Actions: View>: View {
     var attachments: Binding<[MessageAttachment]>? = nil
     /// Optional injected controller; defaults to an owned instance when `attachments` is set.
     var windowCapture: WindowCapture? = nil
+    var pins: Binding<[PreviewPin]>? = nil
     let onSend: () -> Void
     @ViewBuilder let choices: Choices
     @ViewBuilder let actions: Actions
@@ -33,6 +34,12 @@ struct MessageBox<Choices: View, Actions: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if let pins, !pins.wrappedValue.isEmpty {
+                PinLines(pins: pins.wrappedValue, showsRules: true) { pin in
+                    pins.wrappedValue.removeAll { $0.id == pin.id }
+                }
+                .padding(.bottom, 8)
+            }
             if !pictures.isEmpty { pictureRow.padding(.bottom, 12) }
             if let attachments, !attachments.wrappedValue.isEmpty {
                 attachmentRow(attachments).padding(.bottom, 12)

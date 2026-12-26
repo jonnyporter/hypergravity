@@ -83,6 +83,8 @@ final class RealHelperTests: XCTestCase {
         first.start(newPort: port)
         try await wait(for: "running") { first.running != nil }
         XCTAssertEqual(first.running?.owner, .app)
+        let secret = try XCTUnwrap(first.previewSecret)
+        XCTAssertEqual(Data(base64Encoded: secret)?.count, 32)
 
         // The app talks to it with what the settings file says.
         let settings = try XCTUnwrap(first.readSettings())
@@ -96,6 +98,7 @@ final class RealHelperTests: XCTestCase {
         second.start()
         try await wait(for: "attached") { second.running != nil }
         XCTAssertEqual(second.running?.owner, .other)
+        XCTAssertNil(second.previewSecret)
         await second.stop()
         XCTAssertTrue(HelperProbe.isListening(port))
 
@@ -108,6 +111,7 @@ final class RealHelperTests: XCTestCase {
         }
         XCTAssertEqual(first.running?.port, port)
         XCTAssertEqual(first.readSettings(), settings)
+        XCTAssertTrue(first.previewSecret != nil && first.previewSecret != secret)
 
         let last = try XCTUnwrap(HelperLock.read(from: files.lock)).pid
         await first.stop()
