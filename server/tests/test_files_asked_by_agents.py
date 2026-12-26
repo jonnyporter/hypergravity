@@ -91,7 +91,8 @@ async def test_all_agents_can_ask_for_a_key(
 
     assert key_desk.notes("key_answer") == ["It is in .env now."]
     expected_tools = ["ask_person", "ask_for_key"] if agent == "claude" else ["ask_for_key"]
-    assert key_desk.notes("mcp_tools") == [expected_tools]
+    listed, = key_desk.notes("mcp_tools")
+    assert [name for name in listed if name in {"ask_person", "ask_for_key"}] == expected_tools
     if agent in ("claude", "codex"):
         # Pre-approval config prevents any permission or elicitation round-trip.
         assert key_desk.notes("answer") == []

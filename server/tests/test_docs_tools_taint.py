@@ -167,9 +167,9 @@ async def _parse_sse(response: httpx.Response) -> dict[str, Any]:
 
 def test_tool_definitions_count_order_validation_and_atem() -> None:
     names = [item["function"]["name"] for item in tools.TOOL_DEFINITIONS]
-    assert len(names) == 30
-    assert names[-2:] == ["read_document", "write_document"]
-    assert len(tools.ALL_TOOLS) == 30
+    documents = ["read_document", "write_document"]
+    assert [name for name in names if name in documents] == documents
+    assert set(names) == tools.ALL_TOOLS
     assert "read_document" in tools.READ_ONLY_TOOLS
     assert "read_document" not in tools.APPROVAL_REQUIRED_TOOLS
     assert "write_document" in tools.APPROVAL_REQUIRED_TOOLS

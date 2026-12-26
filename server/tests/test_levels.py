@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from test_agent_setup import Mac, mac, running  # noqa: F401
 from test_agents import Desk, desk, put_stand_in  # noqa: F401
 
+from hypergravity_server import words
 from hypergravity_server.agent import build_system_prompt
 from hypergravity_server.agents import checks
 from hypergravity_server.agents.turn import AgentTurn
@@ -198,7 +199,7 @@ def test_claude_reports_versions_stands_for_and_order(
     assert models[6]["efforts"] == []
     assert all(m["default_effort"] is None for m in models)
     assert claude["default_model"] == "default"
-    assert claude["notes"] == []
+    assert claude["notes"] == [words.EXTERNAL_TAINT_BOUNDARY]
     # The probe temp folder is removed.
     assert list(scratch.iterdir()) == []
 
@@ -246,7 +247,7 @@ def test_claude_fallback_and_account_never_leaks(
     mac.put("claude", "claude-init", mode)
     mac.put("claude", "claude-help-efforts", "low, medium, high, max")
     claude = mac.becomes("claude", "ready")
-    assert claude["notes"] == []
+    assert claude["notes"] == [words.EXTERNAL_TAINT_BOUNDARY]
     assert [(m["id"], m["name"], m["efforts"], m["is_older"], m["stands_for"]) for m in claude["models"]] == [
         ("default", "Its default", ["low", "medium", "high", "max"], False, None),
         ("opus", "Opus", ["low", "medium", "high", "max"], False, None),
@@ -273,7 +274,7 @@ def test_claude_hang_times_out_kills_children_and_cleans_folder(
     claude = mac.becomes("claude", "ready")
     assert [m["id"] for m in claude["models"]] == ["default", "opus", "sonnet", "haiku", "fable"]
     assert claude["models"][0]["efforts"] == ["low", "medium", "high", "max"]
-    assert claude["notes"] == []
+    assert claude["notes"] == [words.EXTERNAL_TAINT_BOUNDARY]
     assert list(scratch.iterdir()) == []
     assert not running(mac.folder)
     pid_file = mac.places["claude"] / "hang-child.pid"

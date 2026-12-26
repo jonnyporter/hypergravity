@@ -173,7 +173,7 @@ async def _query_rows(db: Database, sql: str, params: tuple[Any, ...] = ()) -> l
             return [dict(row) for row in await cur.fetchall()]
 
 
-def test_scopes_and_missing_rule_learn_guards(
+def test_scopes_and_separate_rule_suggestion_guards(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _configure_env(tmp_path, monkeypatch)
@@ -202,11 +202,15 @@ def test_scopes_and_missing_rule_learn_guards(
     }
     assert found_scopes == expected_scopes
 
-    route_paths = {getattr(route, "path", "") for route in app.routes}
-    assert not any(path.startswith("/api/rules/suggestions") for path in route_paths)
+    assert {
+        method: route_scopes(route)
+        for route in app.routes if getattr(route, "path", "") == "/api/rules/suggestions"
+        for method in route.methods
+    } == {"GET": ["look"], "POST": ["mac_only"]}
 
     with TestClient(app, client=_LOCAL) as client:
         client.headers.update(_HEADERS)
+        assert client.get("/api/rules/suggestions").json() == {"suggestions": []}
         night = client.get("/api/night")
         assert night.status_code == 200
         body = night.json()

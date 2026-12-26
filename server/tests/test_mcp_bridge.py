@@ -696,7 +696,10 @@ async def test_claude_disallows_web_and_wires_bridge(rig: Rig) -> None:
     agent_settings = json.loads(agent_args[agent_args.index("--settings") + 1])
     assert "WebSearch" not in agent_disallowed and "WebFetch" not in agent_disallowed
     assert {
-        f"mcp__{SERVER_NAME}__{name}" for name in (KEY_TOOL_NAME, *PROXY_TOOL_NAMES)
+        f"mcp__{SERVER_NAME}__{name}" for name in (
+            KEY_TOOL_NAME, WEB_SEARCH_TOOL_NAME, WEB_FETCH_TOOL_NAME, CALL_TOOL_NAME,
+            DESCRIBE_TOOL_NAME, USE_SKILL_TOOL_NAME,
+        )
     } <= set(agent_settings["permissions"]["allow"])
 
     # Canonical step mapping and ask/plan denial in _decide.

@@ -141,31 +141,10 @@ def _approval(
     )
 
 
-def test_tool_definitions_append_ten_preview_tools_for_28_total() -> None:
+def test_tool_definitions_include_preview_tools_in_order() -> None:
     names = [entry["function"]["name"] for entry in tools.TOOL_DEFINITIONS]
-    assert len(names) == 28
-    assert names[:18] == [
-        "list_dir",
-        "find_files",
-        "read_file",
-        "search_files",
-        "git_status",
-        "git_diff",
-        "update_plan",
-        "update_focus",
-        "ask_user",
-        "ask_for_key",
-        "edit_file",
-        "write_file",
-        "run_command",
-        "web_search",
-        "web_fetch",
-        "describe_tool",
-        "call_tool",
-        "use_skill",
-    ]
-    assert names[18:24] == list(BROWSER_TOOL_NAMES)
-    assert names[24:28] == list(SIMULATOR_TOOL_NAMES)
+    expected = [*BROWSER_TOOL_NAMES, *SIMULATOR_TOOL_NAMES]
+    assert [name for name in names if name in expected] == expected
     assert set(names) == tools.ALL_TOOLS
     assert {"browser_click", "browser_type", "simulator_tap", "simulator_type"} <= tools.APPROVAL_REQUIRED_TOOLS
     assert {
@@ -176,8 +155,7 @@ def test_tool_definitions_append_ten_preview_tools_for_28_total() -> None:
         "simulator_look",
         "simulator_screenshot",
     } <= _ONLY_LOOKS
-    assert len(PROXY_TOOL_NAMES) == 15
-    assert PROXY_TOOL_NAMES[-10:] == PREVIEW_TOOL_NAMES
+    assert [name for name in PROXY_TOOL_NAMES if name in expected] == expected
 
 
 async def test_permission_bridge_lists_and_proxies_preview_tools() -> None:
@@ -189,8 +167,7 @@ async def test_permission_bridge_lists_and_proxies_preview_tools() -> None:
 
     bridge = PermissionBridge(proxy_tool=proxy)
     listed = [item["name"] for item in bridge._tools()]
-    assert len(listed) == 15
-    assert listed[-10:] == list(PREVIEW_TOOL_NAMES)
+    assert [name for name in listed if name in PREVIEW_TOOL_NAMES] == list(PREVIEW_TOOL_NAMES)
 
     bad = await bridge._call_tool({"name": "simulator_tap", "arguments": {"x": 2.0, "y": 0.5}})
     assert bad["error"]["code"] == -32602

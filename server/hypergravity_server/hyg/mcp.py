@@ -91,6 +91,8 @@ Never put access keys in your setup file or prompts.
   Hypergravity and wait for the answer.
 - `bring_in(path, message=None)`: Ask the person to approve merging an existing
   session copy into its target branch.
+- `update_widget(slot, form, title, ...)`: Show a metric, progress, list or
+  status in one of six widgets. Leave secrets out of all fields.
 
 ## Boundaries
 

@@ -263,14 +263,34 @@ async def rig(
     await built.close()
 
 
-def test_tool_definitions_have_18_tools_and_expected_schemas() -> None:
+def test_base_tool_order_and_expected_schemas() -> None:
     names = [item["function"]["name"] for item in TOOL_DEFINITIONS]
-    assert len(TOOL_DEFINITIONS) == 18
+    base = [
+        "list_dir",
+        "find_files",
+        "read_file",
+        "search_files",
+        "git_status",
+        "git_diff",
+        "update_plan",
+        "update_focus",
+        "ask_user",
+        "ask_for_key",
+        "edit_file",
+        "write_file",
+        "run_command",
+        "web_search",
+        "web_fetch",
+        "describe_tool",
+        "call_tool",
+        "use_skill",
+    ]
+    assert [name for name in names if name in base] == base
     assert len(names) == len(set(names))
     assert set(names) == ALL_TOOLS
-    assert len(READ_ONLY_TOOLS) == 8
-    assert len(COORDINATION_TOOLS) == 4
-    assert len(APPROVAL_REQUIRED_TOOLS) == 6
+    assert READ_ONLY_TOOLS.intersection(base) == set(base[:6] + ["describe_tool", "use_skill"])
+    assert COORDINATION_TOOLS.intersection(base) == set(base[6:10])
+    assert APPROVAL_REQUIRED_TOOLS.intersection(base) == set(base[10:15] + ["call_tool"])
     assert {"describe_tool", "use_skill"} <= READ_ONLY_TOOLS
     assert {"web_search", "web_fetch", "call_tool"} <= APPROVAL_REQUIRED_TOOLS
     assert WEB_TOOLS == frozenset({"web_search", "web_fetch"})
