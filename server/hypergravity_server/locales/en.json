@@ -2219,6 +2219,7 @@
   "sure.merge": "Merge into {branch}?",
   "sure.push": "Push {commits}",
   "sure.question": "{action} “{target}”?",
+  "sure.remove_merge": "This takes the merged work out of {branch}.",
   "sure.undo": "Use Undo merge before {branch} changes or is pushed. Its folder must be clean.",
   "sure.undo.allow_app": "You can take this permission back in the session.",
   "sure.undo.always": "You can remove this permission in the project.",

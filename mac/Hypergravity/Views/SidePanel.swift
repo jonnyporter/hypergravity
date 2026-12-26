@@ -103,7 +103,7 @@ struct SidePanel: View {
                     onRefreshChanges: { Task { await conversation.loadChanges() } }
                 ) {
                     ChangesPage(
-                        conversation: conversation, git: conversation.git, session: session, leftOut: now.work?.changes?.leftOut,
+                        conversation: conversation, git: conversation.git, session: session, work: now.work, leftOut: now.work?.changes?.leftOut,
                         isQuiet: isQuiet, width: width, widest: widest, onWidth: onWidth
                     )
                     .id(session.id)
@@ -111,7 +111,7 @@ struct SidePanel: View {
                 .id(session.id)
             } else {
                 ChangesPage(
-                    conversation: conversation, git: conversation.git, session: session, leftOut: now.work?.changes?.leftOut,
+                    conversation: conversation, git: conversation.git, session: session, work: now.work, leftOut: now.work?.changes?.leftOut,
                     isQuiet: isQuiet, width: width, widest: widest, onWidth: onWidth
                 )
                 .id(session.id)
@@ -201,7 +201,9 @@ struct SidePanel: View {
                     .id(session.id)
                 } else {
                     MainView(
-                        main: conversation.main, work: work, path: session.copyOf ?? session.workspacePath, isOwnCopy: session.isInCopy,
+                        main: conversation.main, work: work, sessionID: session.id,
+                        onUndo: { socket.take($0); Task { await conversation.loadChanges() } },
+                        path: session.copyOf ?? session.workspacePath, isOwnCopy: session.isInCopy,
                         isQuiet: isQuiet, elsewhere: elsewhere, running: steps.running, onStep: take
                     )
                 }
@@ -309,6 +311,7 @@ struct ChangesPage: View {
     let conversation: Conversation
     @ObservedObject var git: GitWork
     let session: SessionSummary
+    let work: Work?
     let leftOut: Work.Changes.LeftOut?
     /// The filled button of the window stands somewhere else.
     let isQuiet: Bool
@@ -412,15 +415,27 @@ struct ChangesPage: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             @Bindable var window = window
-            GitBox(
-                git: git, title: session.title, hasChanges: conversation.changes?.files.isEmpty == false,
-                isQuiet: isQuiet, form: $window.gitForm,
-                onDone: { Task { await conversation.loadChanges() } },
-                onOpenRequest: { window.openRequestTab() },
-                draftClient: app.client,
-                sessionID: session.id
-            )
-            .id(session.id)
+            VStack {
+                if work?.singleUndo != nil {
+                    SingleUndoButton(main: conversation.main, work: work, sessionID: session.id) { updated in
+                        conversation.socket.take(updated)
+                        Task {
+                            await conversation.loadChanges()
+                            await git.look()
+                        }
+                    }
+                    .disabled(git.isBusy)
+                }
+                GitBox(
+                    git: git, title: session.title, hasChanges: conversation.changes?.files.isEmpty == false,
+                    isQuiet: isQuiet, form: $window.gitForm,
+                    onDone: { Task { await conversation.loadChanges() } },
+                    onOpenRequest: { window.openRequestTab() },
+                    draftClient: app.client,
+                    sessionID: session.id
+                )
+                .id(session.id)
+            }
         }
         .popover(item: activeWhyLine) { target in
             if let client = app.client {

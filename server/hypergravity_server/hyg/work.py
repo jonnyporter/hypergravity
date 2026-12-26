@@ -410,12 +410,19 @@ async def land(desk: Desk) -> int:
     body: dict[str, Any] = {"message": desk.args.message}
     if desk.args.undo:
         tips = {r["id"]: r["target_tip"] for r in repos if r.get("landing_state") == "merged" and r.get("target_tip")}
+        single = work.get("undo_tips") if not repos else None
+        if single and not desk.args.only_safe:
+            tips = single
+            for branch, tip in tips.items():
+                desk.screen.say(f"{one_line(branch)}  {plain(tip[:9])}")
         if not tips or not work.get("landing_id") or desk.args.message:
             raise HygProblem(words.NOT_OFFERED)
         for r in repos:
             if r["id"] in tips:
                 desk.screen.say(one_line(r["name"]))
         prompt = i18n.t("hyg.review.safe", "Undo the safe parts of this merge?") if desk.args.only_safe else i18n.t("hyg.review.undo", "Undo this merge in these repositories?")  # words: draft
+        if single:
+            prompt = words.SURE_ACTIONS["undo_merge"]
         if not await desk.review(prompt):
             return FAILED
         result = await desk.mac.post(path + "/undo-merge", {

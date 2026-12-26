@@ -157,6 +157,7 @@ class _SendStatus:
 class Live:
     """What is only true while the helper runs."""
 
+    undoable: str | None = None
     folder: str = ""
     title: str = ""
     unnamed: bool = False
@@ -443,6 +444,10 @@ class WorkKeeper:
                 state="needs_you", why="rule_step", line=words.RULE_REVIEW_STEP,
                 order=order_of("needs_you", "approval", session.updated_at),
             )
+        if record and not multi and (last := record.single_landing) and live.undoable == last.id:
+            if work.main and work.main.state == "in_main" and not live.landing:
+                work.landing_id = last.id
+                work.undo_tips = {last.branch: last.merge}
         if multi:
             work.landing_id = record.landing_id
             by_id = {r.id: r for r in record.repos}
@@ -3095,6 +3100,8 @@ class WorkKeeper:
             except EngineProblem as exc:
                 logger.info("The folder of %s was not looked at: %s", session_id, exc)
                 answer, facts, live.is_stale = {}, None, True
+            last = record.single_landing
+            live.undoable = last.id if last and await self.lander.can_undo(record, facts) else None
             live.looked_at, live.look_took = time.monotonic(), time.monotonic() - began
             facts_before_guard = record.facts
         try:

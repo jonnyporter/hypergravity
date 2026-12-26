@@ -5,6 +5,8 @@ import SwiftUI
 struct MainView: View {
     @ObservedObject var main: MainWork
     let work: Work
+    let sessionID: String
+    let onUndo: (Work) -> Void
     /// The project's folder, and whether the work has a copy of its own.
     let path: String
     var isOwnCopy = false
@@ -33,8 +35,9 @@ struct MainView: View {
             }
         } foot: {
             VStack(alignment: .leading, spacing: 12) {
-                if let problem = main.problem { WorkProblem(text: problem) }
-                buttons
+                SingleUndoButton(main: main, work: work, sessionID: sessionID, onUndo: onUndo)
+                    .disabled(running != nil)
+                buttons.disabled(main.isUndoing)
             }
         }
         .task(id: work.main) { await main.look(work.main, project: path) }
@@ -147,6 +150,27 @@ struct MainView: View {
 
     private func button(_ step: Work.Step) -> some View {
         Button(step.title) { onStep(step) }
+    }
+}
+
+struct SingleUndoButton: View {
+    @ObservedObject var main: MainWork
+    let work: Work?
+    let sessionID: String
+    let onUndo: (Work) -> Void
+
+    var body: some View {
+        if let problem = main.problem { WorkProblem(text: problem) }
+        if let request = work?.singleUndo {
+            Button(Copy.Multi.undoMerge) {
+                Task {
+                    if let updated = await main.undo(request, sessionID: sessionID) {
+                        onUndo(updated)
+                    }
+                }
+            }
+            .disabled(main.isUndoing)
+        }
     }
 }
 

@@ -3,6 +3,21 @@ import Testing
 @testable import Shared
 
 struct WorkTests {
+    @Test func undoOnlyTheMergeOfferedForThisBranch() throws {
+        var work = try Made.work("done", "in_main", "Merged", [
+            "main": ["branch": "main", "state": "in_main"],
+            "landing_id": "last", "undo_tips": ["main": "tip"]
+        ])
+        let request = try #require(work.singleUndo)
+        #expect(request == UndoMergeRequest(landingID: "last", expectedTips: ["main": "tip"]))
+        let body = try JSONEncoder().encode(request)
+        #expect(Sure.draft(method: "POST", path: "/api/sessions/a/undo-merge", body: body)?.action == Copy.Sure.undoMerge)
+        work.undoTips = ["other": "tip"]
+        #expect(work.singleUndo == nil)
+        work.undoTips = nil
+        #expect(work.singleUndo == nil)
+    }
+
     @Test func speakOnlyNewQuestionsAndCheckResults() throws {
         let writing = try Made.work("working", "writing", "Writing")
         let checking = try Made.work("working", "checking", "Checking")

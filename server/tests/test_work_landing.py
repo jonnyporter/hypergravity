@@ -1884,3 +1884,86 @@ async def test_failed_batch_restores_the_saved_landing_reason(
         await office.keeper.lander.start_batch(str(office.repo), "main", specs)
     assert record.not_landed is None and record.landing_reason is None
     assert record.batch_id is None and not record.landing_pending
+
+
+@pytest.mark.parametrize("change", ["dirty", "moved", "pushed", "wrong", "unchecked", "none"])
+async def test_undo_last_merge(office: Office, change: str) -> None:
+    repo = office.repo
+    session = await worker(office)
+    if change == "unchecked":
+        git(repo, "switch", "-c", "other")
+    before = git(repo, "rev-parse", "main")
+    work = await lands(office, session)
+    tip = git(repo, "rev-parse", "main")
+    assert work.landing_id and work.undo_tips == {"main": tip}, work
+    tips = dict(work.undo_tips)
+    if change == "dirty":
+        (repo / "new").write_text("mine")
+    if change == "moved":
+        git(repo, "commit", "--allow-empty", "-m", "Next")
+    if change == "pushed":
+        git(repo, "update-ref", "refs/remotes/origin/main", tip)
+    if change == "wrong":
+        tips["main"] = before
+    undo = office.keeper.lander.undo
+    if change in {"none", "unchecked"}:
+        await undo(session, work.landing_id, tips, False)
+        assert git(repo, "rev-parse", "main") == before
+        assert git(repo, "status", "--porcelain") == ""
+        assert "Rate limits" in (folder_of(session) / "a.txt").read_text()
+        assert office.keeper.work_for(session).why != "lost"
+    current = git(repo, "rev-parse", "main")
+    with pytest.raises(GitProblem):
+        await undo(session, work.landing_id, tips, False)
+    assert git(repo, "rev-parse", "main") == current
+    if change == "dirty":
+        assert (repo / "new").read_text() == "mine"
+    if change != "wrong":
+        assert not office.keeper.work_for(session).undo_tips
+
+
+@needs_engine
+@pytest.mark.parametrize("route", ["/land", "/git/bring-back"])
+def test_one_merge_confirmation(client: TestClient, tmp_path: Path, route: str) -> None:
+    import time
+    from test_sure import CURRENT, see, yes
+
+    repo = make_repo(tmp_path / "plums")
+    before = git(repo, "rev-parse", "main")
+    session = client.post("/api/sessions", json={"workspace_path": str(repo), "own_copy": True}).json()
+    path = f"/api/sessions/{session['id']}"
+    copy = Path(session["workspace_path"])
+    put(copy, 5, "New lines")
+    db = client.app.state.db
+    assert client.portal.call(db.begin_run, session["id"], session["created_at"])
+    assert client.portal.call(db.end_run, session["id"], "completed")
+    git(copy, "commit", "-am", "Change")
+    land = path + route
+    first = see(client, "POST", land, {})
+    assert first["reversible"] and first["undo"] == words.sure_undo_merge("main")
+    assert git(repo, "rev-parse", "main") == before
+    reply = client.post(land, headers=yes(first), json={})
+    assert reply.is_success, reply.text
+    for _ in range(200):
+        work = client.get(path).json()["session"]["work"]
+        if work.get("undo_tips"):
+            break
+        time.sleep(0.05)
+    tip = git(repo, "rev-parse", "main")
+    assert work["undo_tips"] == {"main": tip}, work
+    undo = path + "/undo-merge"
+    body = {"landing_id": work["landing_id"], "expected_tips": work["undo_tips"]}
+    assert client.post(undo, json=body, headers=CURRENT).status_code == 409
+    view = see(client, "POST", undo, body)
+    assert view["warning"] == words.sure_remove_merge("main") and not view["reversible"]
+    assert git(repo, "rev-parse", "main") == tip
+    (repo / "mine").write_text("keep")
+    changed = client.post(undo, json=body, headers=yes(view))
+    assert changed.status_code == 409 and changed.json()["sure"]["warning"]
+    assert git(repo, "rev-parse", "main") == tip
+    (repo / "mine").unlink()
+    view = see(client, "POST", undo, body)
+    done = client.post(undo, json=body, headers=yes(view))
+    assert done.is_success and done.json()["phase"] == "rolled_back", done.text
+    assert git(repo, "rev-parse", "main") == before
+    assert not done.json()["work"]["undo_tips"]

@@ -91,6 +91,16 @@ struct CommitScreen: View {
                             )
                             .padding(.top, 12)
                         }
+                        if chat.work?.singleUndo != nil {
+                            SingleUndoButton(main: chat.main, work: chat.work, sessionID: chat.session.id) { updated in
+                                chat.socket.take(updated)
+                                Task {
+                                    _ = await chat.refreshChanges()
+                                    await git.look()
+                                }
+                            }
+                            .disabled(git.isBusy)
+                        }
                         if let state = git.state {
                             page(state)
                         } else {

@@ -59,7 +59,7 @@ async def checked(
     try:
         return await operation
     except (GitProblem, EngineProblem, OSError) as exc:
-        if record := keeper.record_of(session.id):
+        if (record := keeper.record_of(session.id)) and len(record.repos) >= 2:
             await keeper.refresh_repos(session.id, record)
         detail = keeper._scrub_text(session.id, str(exc)) if isinstance(exc, GitProblem) else words.COULD_NOT_LOOK
         return JSONResponse(status_code=409, content={"detail": detail, "work": keeper.work_for(session).model_dump()})
@@ -81,6 +81,15 @@ def register_multi_routes(app: FastAPI, require_auth: Callable[..., Any]) -> Non
     @app.post("/api/sessions/{session_id}/undo-merge", dependencies=guards)
     async def undo_merge(session: Session, body: Undo, request: Request) -> Any:
         keeper = request.app.state.work
+        record = keeper.record_of(session.id)
+        if record and len(record.repos) < 2:
+            failure = await checked(keeper, session, keeper.lander.undo(
+                session, body.landing_id, body.expected_tips, body.only_safe
+            ))
+            if failure is not None:
+                return failure
+            return {"reverted": list(body.expected_tips), "phase": "rolled_back",
+                    "work": keeper.work_for(session), "skipped": {}}
         failure = await checked(keeper, session, keeper.multi.undo(
             session, body.landing_id, body.expected_tips, body.only_safe
         ))

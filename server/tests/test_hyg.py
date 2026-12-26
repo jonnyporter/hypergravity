@@ -1623,3 +1623,16 @@ def test_project_all_names_every_lost_line(home: Home) -> None:
         assert f"Größe {i}.txt" in shown.stdout, shown.stdout
         assert f"missing {i}" in shown.stdout
         assert f"Drop size {i}" in shown.stdout
+
+
+def test_undo_single_merge(home: Home) -> None:
+    folder = home.folder("one")
+    assert home.hyg(folder, "--copy", "--edits", "[write new.txt]").returncode == 0
+    copy = Path(home.last()["workspace_path"])
+    assert home.hyg(folder, "land", "--yes").returncode == 0
+    assert home.hyg(folder, "land", "--undo").returncode == 3
+    assert (folder / "new.txt").exists()
+    result = home.hyg(folder, "land", "--undo", "--yes")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not (folder / "new.txt").exists()
+    assert (copy / "new.txt").exists()

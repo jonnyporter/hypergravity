@@ -1767,6 +1767,7 @@ async def bring_back(
     folder: str,
     original: str,
     *,
+    receipt: str | None = None,
     approved_hooks: Mapping[str, str] | None = None,
     skip_hooks: bool = False,
 ) -> str:
@@ -1790,7 +1791,8 @@ async def bring_back(
     if not hook_args:
         await check_incoming_hooks(original, state.branch, MERGE_HOOKS, approved_hooks=approved_hooks)
     code, out, err = await _run(
-        ["git", *hook_args, "merge", "--no-edit", "--no-overwrite-ignore", state.branch], original, limit=600
+        ["git", *hook_args, "merge", "--no-edit", "--no-overwrite-ignore", state.branch], original, limit=600,
+        env={"GIT_REFLOG_ACTION": receipt} if receipt else None,
     )
     if code == 0:
         return state.original_branch

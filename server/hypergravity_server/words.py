@@ -4557,6 +4557,10 @@ def sure_merge(branch: str) -> str:
     return _i.t("sure.merge", "Merge into {branch}?", branch=branch)  # words: draft
 
 
+def sure_remove_merge(branch: str) -> str:
+    return _i.t("sure.remove_merge", "This takes the merged work out of {branch}.", branch=branch)  # words: draft
+
+
 def sure_undo_merge(branch: str) -> str:
     return _i.t("sure.undo", "Use Undo merge before {branch} changes or is pushed. Its folder must be clean.", branch=branch)  # words: draft
 

@@ -5,7 +5,24 @@ import Foundation
 final class MainWork: ObservableObject {
     @Published private(set) var piece: WorkPiece?
     @Published private(set) var problem: String?
+    @Published private(set) var isUndoing = false
     private let client: APIClient
+
+    func undo(_ request: UndoMergeRequest, sessionID: String) async -> Work? {
+        guard !isUndoing else { return nil }
+        isUndoing = true
+        problem = nil
+        defer { isUndoing = false }
+        do {
+            let answer = try await client.undoMerge(sessionID: sessionID, request)
+            asked = nil
+            piece = nil
+            return answer.work
+        } catch {
+            if !error.isCancellation { problem = error.localizedDescription }
+            return nil
+        }
+    }
     private var asked: Work.Main?
 
     init(client: APIClient) { self.client = client }

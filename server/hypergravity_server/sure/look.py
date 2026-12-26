@@ -149,6 +149,10 @@ async def _session(request: Request, view: View, sid: str) -> None:
     work = keeper.work_for(session)
     facts = keeper.facts_of(sid)
     view.seen.append((work.checks, work.main, work.changes, work.clash, work.request, work.repos, work.landing_id))
+    if view.kind == "undo_merge" and work.undo_tips and work.main:
+        for branch, tip in work.undo_tips.items():
+            view.facts.append(f"{_short(branch)}  {tip[:9]}")
+        view.warning = words.sure_remove_merge(_short(work.main.branch))
     if work.request:
         view.facts.append(_short(work.request.url.split("?")[0]))
     if view.kind == "push" and view.step and work.main:
@@ -191,6 +195,10 @@ async def _session(request: Request, view: View, sid: str) -> None:
         if view.kind == "merge":
             view.undo, view.reversible = words.sure_undo_merge(view.branch or "main"), True
     else:
+        if (view.kind == "merge" and view.undo == words.SURE_REVERT and facts and facts.target
+                and facts.target_tip and not facts.is_on_target and not facts.is_in_main
+                and await keeper.lander.clean_target(session.workspace_path, facts.target)):
+            view.undo, view.reversible = words.sure_undo_merge(facts.target), True
         await _tree(session.workspace_path, view, record.target if record and record.target else "")
         if view.kind in {"merge", "merge_all"} and sid not in view.approved:
             view.approved[sid] = (None, None, None, None)
@@ -304,6 +312,13 @@ async def look(
             view.facts.append(_short(state.work._scrub_text(sid, asked["summary"])))
     if sid:
         await _session(request, view, sid)
+        if route.endswith("/git/bring-back"):
+            session = await state.db.get_session(sid)
+            if session and session.copy_of:
+                original = await git_work.current_branch(session.copy_of)
+                if original != view.branch or not await git_work.tip_of(session.copy_of, "HEAD@{0}"):
+                    view.undo, view.reversible = words.SURE_REVERT, False
+                view.branch = original or view.branch
         if kind == "comment":
             for comment in await state.db.list_line_comments(sid):
                 if comment.id == path["cid"]:

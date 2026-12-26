@@ -274,7 +274,9 @@ struct WorkScreen: View {
                         )
                     } else {
                         MainView(
-                            main: chat.main, work: work, path: path, isOwnCopy: session.isInCopy, isQuiet: showsHook, running: chat.steps.running,
+                            main: chat.main, work: work, sessionID: session.id,
+                            onUndo: { chat.socket.take($0); Task { await chat.refreshChanges() } },
+                            path: path, isOwnCopy: session.isInCopy, isQuiet: showsHook, running: chat.steps.running,
                             onAsk: { navigator.ask(ChoiceWords.aboutLost(work.main?.branch ?? "main"), in: chat) }, onStep: take
                         )
                     }

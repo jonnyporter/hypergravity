@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field
 
-from . import git_merge, git_run, git_work, words
+from . import git_merge, git_multi, git_run, git_work, words
 from .agents import AGENT_NAMES
 from .db import utc_now
 from .engine import EngineProblem
@@ -34,7 +34,7 @@ from .models import Asked, SessionSummary, SolvedPlace, WorkLanding
 from .projects import ChosenCheck, Projects
 from .tests_guard import compare
 from .tools import WorkspaceSecurityError, command_profile
-from .work import GOES_TO_ITS_END, CheckResult, Facts, WorkRecord, said_by, active_guard_findings
+from .work import GOES_TO_ITS_END, CheckResult, Facts, SingleLanding, WorkRecord, said_by, active_guard_findings
 from .work_checks import _read_tree_blobs
 
 if TYPE_CHECKING:
@@ -929,6 +929,60 @@ class WorkLander:
                 if temp_dir is not None:
                     await _cleanup_temp_worktree(canonical, temp_dir)
 
+    @staticmethod
+    async def clean_target(root: str, branch: str) -> bool:
+        place = await git_merge._folder_on(root, branch)
+        return place is None or (
+            not await git_merge._is_busy(place)
+            and await ask(place, "symbolic-ref", "HEAD") == f"refs/heads/{branch}"
+            and await ask(place, "status", "--porcelain", "-z") == ""
+        )
+
+    async def can_undo(self, record: WorkRecord, facts: Facts | None) -> bool:
+        last = record.single_landing
+        if (not last or not facts or not facts.is_in_main or facts.tip != last.source
+                or facts.target != last.branch or facts.target_tip != last.merge or facts.open_files):
+            return False
+        root = record.root or record.folder
+        try:
+            if not await self.clean_target(root, last.branch):
+                return False
+            remote = await ask(root, "for-each-ref", "--count=1", "--format=%(refname)",
+                               "--contains", last.merge, "refs/remotes/")
+            return remote == "" and await git_work.tip_of(root, f"refs/heads/{last.branch}") == last.merge
+        except (GitProblem, OSError):
+            return False
+
+    async def undo(self, session: SessionSummary, landing_id: str, tips: dict[str, str], only_safe: bool) -> None:
+        sid = session.id
+        project = self._keeper.project_of(session)
+        async with self._turn_lock(project):
+            if self._keeper.checkpoints.is_restoring(project):
+                raise GitProblem(words.RESTORE_IN_PROGRESS)
+            record = self._keeper.record_of(sid)
+            if (not record or len(record.repos) >= 2 or only_safe or self._entry(sid)
+                    or self._keeper.is_paused(sid) or self._agent.is_running(sid)
+                    or self._keeper.live(sid).checking or record.excluded_parts):
+                raise GitProblem(words.NOT_OFFERED)
+            last = record.single_landing
+            if not last or last.id != landing_id or tips != {last.branch: last.merge}:
+                raise GitProblem(words.NOT_OFFERED)
+            root = record.root or record.folder
+            facts = await self._keeper.look(sid)
+            if record.single_landing != last or self._keeper.live(sid).undoable != last.id:
+                raise GitProblem(words.SURE_MOVED)
+            manifest = await git_multi.build_manifest(root, last.before, last.merge)
+            if (record is not self._keeper.record_of(sid) or record.single_landing != last
+                    or self._keeper.move_lock_reason(sid) or not await self.can_undo(record, facts)):
+                raise GitProblem(words.SURE_MOVED)
+            await git_multi.revert_moved(root, last.branch, last.before, last.merge, manifest)
+            record.single_landing = record.proven = None
+            record.seen = False
+            await self._keeper.save(sid)
+            await self._keeper.look(sid)
+            self._keeper.tell(sid)
+            self._keeper.is_news(sid)
+
     # Its own copy, before and after
 
     async def clean_up(self, session: SessionSummary, *, always_trash: bool = False) -> None:
@@ -1410,7 +1464,11 @@ class WorkLander:
             put_kwargs = await self._keeper.git_options(id, place, git_work.MERGE_HOOKS) if place else {}
             self._say(entry, "merge", words.merges_into(branch))
             try:
-                await git_merge.put_into(root, branch, facts.target_tip, checked.tip, **put_kwargs)
+                merge = await git_merge.put_into(root, branch, facts.target_tip, checked.tip, **put_kwargs)
+                record.single_landing = SingleLanding(
+                    id=uuid.uuid4().hex, branch=branch, before=facts.target_tip, merge=merge, source=checked.tip
+                )
+                await self._keeper.save(id)
             except git_merge.Moved:
                 continue
             except git_merge.Clash as clash:

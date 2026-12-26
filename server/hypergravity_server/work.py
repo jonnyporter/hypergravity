@@ -312,6 +312,14 @@ class RepoRecord(BaseModel):
         return self.facts is not None and self.facts.is_in_main
 
 
+class SingleLanding(BaseModel):
+    id: str
+    branch: str
+    before: str
+    merge: str
+    source: str
+
+
 class WorkRecord(BaseModel):
     """What the helper keeps about the work of a session. A session from before there were
     records has none, and counts as read."""
@@ -375,6 +383,7 @@ class WorkRecord(BaseModel):
     tainted_by: list[str] = Field(default_factory=list)
     # Per-repository records for multi-repository sessions; empty for single-repo sessions.
     repos: list[RepoRecord] = Field(default_factory=list)
+    single_landing: SingleLanding | None = None
     # Active or latest `multi_landings` row id for multi-repository sessions.
     landing_id: str | None = None
     # Per-repository files changed by hand since the last message, keyed by `RepoRecord.id`.

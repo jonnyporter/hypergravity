@@ -14,7 +14,7 @@ The helper gives the facts for a write. Send `X-Hypergravity-Sure: 1` on **every
 {"required":true,"code":"opaque","title":"Merge into main?","action":"Merge","facts":["Fix spacing","Calendar into main on this Mac","2 files, 7 lines added, 1 removed"],"checks":{"state":"passed","text":"3 checks passed","at":"2026-12-26T12:00:00Z"},"warning":null,"undo":"You can undo this until main changes again.","reversible":true,"destructive":false}
 ```
 
-For display in columns the preview can also contain an ordered `tasks` list and an `afterwards` line. A task has `id`, `title` and `project`. Optional fields are `branch`, `files`, `added`, `removed`, `summary` and `multi`. The flat facts still work on their own. Show the changes for that task without closing the question. Undo merge in the app requires a multi-repository landing on unchanged, clean, unpushed targets. A single local merge can be reverted with Git. It has no Return shortcut.
+For display in columns the preview can also contain an ordered `tasks` list and an `afterwards` line. A task has `id`, `title` and `project`. Optional fields are `branch`, `files`, `added`, `removed`, `summary` and `multi`. The flat facts still work on their own. Show the changes for that task without closing the question. Undo merge requires an unchanged, clean, unpushed target. For a session in one repository the helper includes `landing_id` and `undo_tips` (target branch to merge commit) in Work while Undo is available. Send these as `landing_id` and `expected_tips` to the same undo-merge route as for several repositories. For a direct merge, the helper checks its own entry in the Git reflog. Without proof, or when merging into a different branch, use Git.
 
 The first model Trash call with confirmed=false returns the size and shared owners. Only confirmed=true can move files. Clearing a tracker token also needs review.
 
@@ -35,7 +35,7 @@ The table records the starting points on the common branch. “Some” means tha
 | Merge a group or accept a merge from another agent | Group detail, external requests, hyg | Some | Ask with the parts or session |
 | Merge several repositories | MultiRepoViews, MultiRepoScreens, hyg | Yes | Ask with messages and selections |
 | Merge all ready | ProjectMergeView, project, hyg | Yes | Ask with the exact list, order and target |
-| Undo the last merge | Multi-repository work | Yes | Ask with the target tips |
+| Undo the last merge | Work on both, hyg land --undo | Yes | Ask with the target tips |
 | Commit on the shared target branch | Work and Git on both, hyg | No | Ask, skip a branch of its own |
 | Push, commit and push | GitBox, CommitScreen, Work, hyg | No | Ask with the destination |
 | Push all | Multi-repository work, hyg | Yes | Ask with the selected repositories |

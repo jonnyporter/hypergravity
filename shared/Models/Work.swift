@@ -54,6 +54,14 @@ struct Work: Codable, Equatable, Hashable, Sendable {
     /// Per-repository status for multi-repository projects; `nil` for single-repository projects.
     var repos: [WorkRepo]? = nil
     var landingID: String? = nil
+    var undoTips: [String: String]? = nil
+
+    var singleUndo: UndoMergeRequest? {
+        guard !isMultiRepo, main?.state == .inMain, let branch = main?.branch,
+              let landingID, !landingID.isEmpty, let undoTips, undoTips.count == 1,
+              let tip = undoTips[branch], !tip.isEmpty else { return nil }
+        return UndoMergeRequest(landingID: landingID, expectedTips: undoTips)
+    }
     /// Files changed by hand since the last message. The next message takes them along.
     var byHand: [String] = []
     /// Stable identifier for deduplicating and clearing notifications across devices.
@@ -454,6 +462,7 @@ extension Work {
         case state, why, line, next, also, order, asks, changes, checks, clash, main, request, limit, landing
         case `guard`, handover, race, group, repos
         case landingID = "landing_id"
+        case undoTips = "undo_tips"
         case isSeen = "seen"
         case byHand = "by_hand"
         case eventID = "event_id"
@@ -483,6 +492,7 @@ extension Work {
         race = c.kindly(.race)
         group = c.kindly(.group)
         landingID = c.kindly(.landingID)
+        undoTips = c.kindly(.undoTips)
         if c.contains(.repos), (try? c.decodeNil(forKey: .repos)) != true,
            let rawRepos: [Kindly<WorkRepo>] = c.kindly(.repos) {
             let decoded = rawRepos.compactMap(\.value)

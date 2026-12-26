@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import uuid
 from collections.abc import Callable, Coroutine
 from contextlib import nullcontext
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 
-from . import git_multi, git_work, words
+from . import git_run, git_multi, git_work, words
 from .git_work import GitProblem, GitState, PullRequest, Restore
 from .models import (
     BranchRequest,
@@ -21,6 +22,7 @@ from .models import (
 )
 from .rights import allow
 from .sure import recheck
+from .work import SingleLanding
 from .work_review import part_keys_for_excluded, shift_excluded_after_commit
 
 logger = logging.getLogger(__name__)
@@ -174,8 +176,24 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
             if session.copy_of is None or not session.is_in_copy:
                 raise HTTPException(status_code=409, detail="This session doesn’t have a copy.")
             opts = await tried(request.app.state.work.git_options(session.id, session.copy_of, git_work.MERGE_HOOKS))
-            into = await tried(git_work.bring_back(session.workspace_path, session.copy_of, **opts))
-            request.app.state.work.look_soon(session.id)
+            keeper = request.app.state.work
+            async with keeper.lander._turn_lock(session.copy_of):
+                await recheck(request)
+                source = await git_work.tip_of(session.workspace_path, "HEAD")
+                before = await git_work.tip_of(session.copy_of, "HEAD")
+                receipt = uuid.uuid4().hex
+                note = f"merge {receipt}"
+                into = await tried(git_work.bring_back(session.workspace_path, session.copy_of, receipt=note, **opts))
+                # A native merge may fast-forward. Only claim the exact move recorded by this call.
+                if record and source and before:
+                    log = await git_run.ask(session.copy_of, "reflog", "show", "-2", "--format=%H %gs", f"refs/heads/{into}")
+                    rows = (log or "").splitlines()
+                    if len(rows) == 2 and rows[1].startswith(before + " ") and rows[0].partition(" ")[2].startswith(note):
+                        record.single_landing = SingleLanding(
+                            id=receipt, branch=into, before=before, merge=rows[0].split()[0], source=source
+                        )
+                        await keeper.save(session.id)
+            keeper.look_soon(session.id)
             return {"into": into}
 
     @app.post("/api/sessions/{session_id}/git/branch", dependencies=all_guards)

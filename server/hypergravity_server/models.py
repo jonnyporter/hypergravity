@@ -667,6 +667,8 @@ class Work(BaseModel):
     repos: list[WorkRepo] | None = None
     landing_id: str | None = None
 
+    undo_tips: dict[str, str] | None = None
+
     @field_validator("repos")
     @classmethod
     def _single_repo_is_none(cls, value: list[WorkRepo] | None) -> list[WorkRepo] | None:
