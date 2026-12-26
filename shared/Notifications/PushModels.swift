@@ -36,6 +36,10 @@ struct PushPayload: Codable, Equatable, Hashable, Sendable {
     var live: LiveState?
     /// Work state when sent by newer helpers (`needs_you`, `ready`, `working`, `done`).
     var state: String?
+    /// Optional top session snapshot carried on encrypted pushes for widget updates.
+    var top: GlanceTopSession?
+    /// Optional plan limits (using `agent_id`) carried on encrypted pushes for widget updates.
+    var limits: [WidgetLimit]?
 
     enum CodingKeys: String, CodingKey {
         case v
@@ -55,6 +59,8 @@ struct PushPayload: Codable, Equatable, Hashable, Sendable {
         case dismissIDs = "dismiss_ids"
         case live
         case state
+        case top
+        case limits
     }
 
     init(
@@ -74,7 +80,9 @@ struct PushPayload: Codable, Equatable, Hashable, Sendable {
         quiet: Bool = false,
         dismissIDs: [String] = [],
         live: LiveState? = nil,
-        state: String? = nil
+        state: String? = nil,
+        top: GlanceTopSession? = nil,
+        limits: [WidgetLimit]? = nil
     ) {
         self.v = v
         self.kind = kind
@@ -93,6 +101,8 @@ struct PushPayload: Codable, Equatable, Hashable, Sendable {
         self.dismissIDs = dismissIDs
         self.live = live
         self.state = state
+        self.top = top
+        self.limits = limits
     }
 
     init(from decoder: Decoder) throws {
@@ -114,5 +124,16 @@ struct PushPayload: Codable, Equatable, Hashable, Sendable {
         dismissIDs = (try? c.decodeIfPresent([String].self, forKey: .dismissIDs)) ?? []
         live = try? c.decodeIfPresent(LiveState.self, forKey: .live)
         state = try? c.decodeIfPresent(String.self, forKey: .state)
+        top = try? c.decodeIfPresent(GlanceTopSession.self, forKey: .top)
+        if let rawLimits = try? c.decodeIfPresent([LossyWidgetLimit].self, forKey: .limits) {
+            let decoded = rawLimits.compactMap(\.value)
+            if rawLimits.isEmpty || !decoded.isEmpty {
+                limits = Array(decoded.prefix(GlanceSnapshot.maxLimits))
+            } else {
+                limits = nil
+            }
+        } else {
+            limits = nil
+        }
     }
 }
