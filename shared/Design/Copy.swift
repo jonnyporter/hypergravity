@@ -3574,6 +3574,216 @@ enum Copy {
         }
     }
 
+    // MARK: - Rules
+
+    enum Rules {
+        // words: draft
+        static let title = "Rules"
+        // words: draft
+        static let back = "Rules"
+        // words: draft
+        static let newRule = "New rule"
+        // words: draft
+        static let editRule = "Edit rule"
+        // words: draft
+        static let previewRule = "Preview rule"
+        // words: draft
+        static let allRules = "All rules"
+        // words: draft
+        static let stoppedBanner = "All rules are stopped."
+        // words: draft
+        static func summary(_ on: Int, _ waiting: Int, pausedAll: Bool = false) -> String {
+            if pausedAll { return "All stopped" }
+            if on <= 0 && waiting <= 0 { return "None on" }
+            var parts: [String] = []
+            if on > 0 { parts.append("\(CountWords.number(on)) on") }
+            if waiting > 0 { parts.append("\(CountWords.number(waiting)) waiting") }
+            return parts.joined(separator: ", ")
+        }
+        // words: draft
+        static let empty = "No rules yet. Describe a recurring task in one sentence."
+        // words: draft
+        static let loading = "Loading rules"
+        // words: draft
+        static let readingSentence = "Reading sentence"
+        // words: draft
+        static let searchPlaceholder = "Search rules"
+        // words: draft
+        static let noMatch = "No matching rules."
+        // words: draft
+        static func showAll(_ count: Int) -> String { "Show all \(CountWords.number(count))" }
+        // words: draft
+        static let showFewer = "Show fewer"
+        // words: draft
+        static let waitingSection = "Waiting for you"
+        // words: draft
+        static let suggestionsSection = "Suggestions"
+        // words: draft
+        static let activeSection = "Active"
+        // words: draft
+        static let pausedSection = "Paused"
+        // words: draft
+        static let editorPrompt = "Describe the rule in one sentence"
+        // words: draft
+        static let partWhen = "When"
+        // words: draft
+        static let partWhere = "Where"
+        // words: draft
+        static let partWho = "Who"
+        // words: draft
+        static let partMayDo = "May do"
+        // words: draft
+        static let partStopWhen = "Stop when"
+        // words: draft
+        static func lastThree(_ text: String) -> String { "Would have run: \(text)" }
+        // words: draft
+        static let dstGapNote = "Clocks skip this time in spring, so it runs at the next valid time."
+        // words: draft
+        static let dstFoldNote = "Clocks repeat this time in fall, so it runs once on the first occurrence."
+        // words: draft
+        static let limitsNote = "Works in its own copy. Asks before merging, pushing, publishing, sending, buying, deleting, or changing rules."
+        // words: draft
+        static let turnOn = "Turn on rule"
+        // words: draft
+        static let saveChanges = "Save changes"
+        // words: draft
+        static let runNow = "Run now"
+        // words: draft
+        static let openFile = "Open file"
+        // words: draft
+        static let openProject = "Open project"
+        // words: draft
+        static let reviewChange = "Review change"
+        // words: draft
+        static let history = "History"
+        // words: draft
+        static let noHistory = "No runs yet."
+        // words: draft
+        static let allow = "Allow"
+        // words: draft
+        static let deny = "Deny"
+        // words: draft
+        static let markDone = "Mark done"
+        // words: draft
+        static let cancelRun = "Cancel run"
+        // words: draft
+        static let cancel = "Cancel"
+        // words: draft
+        static let tryAgain = "Try again"
+        // words: draft
+        static let deleteRule = "Delete rule"
+        // words: draft
+        static let rotateSecret = "Rotate secret"
+        // words: draft
+        static let review = "Review"
+        // words: draft
+        static let dismiss = "Dismiss"
+        // words: draft
+        static let notNow = "Not now"
+        // words: draft
+        static let neverForThis = "Never for this"
+        // words: draft
+        static let addRule = "Add rule"
+        // words: draft
+        static let saveToAgents = "Save to AGENTS.md"
+        // words: draft
+        static let quietNone = "Nothing to do"
+        // words: draft
+        static let missedSkipped = "Skipped while Mac slept"
+        // words: draft
+        static let missedOnce = "Missed time while asleep, ran once"
+        // words: draft
+        static let failedThree = "Failed 3 times, stopped."
+        // words: draft
+        static let fileChanged = "Rule file changed. Review it before turning back on."
+        // words: draft
+        static let diskLow = "Paused until more disk space is free."
+        // words: draft
+        static let uncertain = "Check whether this finished before running it again."
+        // words: draft
+        static let relayMissing = "Update the relay to receive web messages."
+        // words: draft
+        static let macOnlyHook = "Create or rotate web message secrets on your Mac."
+        // words: draft
+        static let externalBudget = "This agent reports usage after each turn, not mid-turn."
+        // words: draft
+        static let updateMac = "Update Hypergravity on your Mac to manage rules."
+        // words: draft
+        static let finishOnMac = "Finish on your Mac."
+        // words: draft
+        static let fileNotFound = "Rule file not found."
+        // words: draft
+        static func heldFor(_ duration: String) -> String { "Held \(duration)" }
+        // words: draft
+        static func sessionsCount(_ count: Int) -> String { CountWords.number(count, "session", "sessions") }
+        // words: draft
+        static func moreEvents(_ count: Int) -> String { "and \(CountWords.number(count, "more event", "more events"))" }
+        // words: draft
+        static func offerHeading(_ project: String) -> String { "Suggested rule for \(project)" }
+        // words: draft
+        static func addToFile(_ fileName: String) -> String { "Add to \(fileName):" }
+        // words: draft
+        static func fromSources(_ text: String) -> String { "From: \(text)" }
+        // words: draft
+        static func deleteAsk(_ name: String) -> String { "Delete “\(name)”?" }
+        // words: draft
+        static let deleteNote = "Keeps the rule file unless you choose to remove it."
+        // words: draft
+        static let agentRefused = "Agents can suggest rules, not create, change, or start them."
+        // words: draft
+        static let keyUnavailable = "Can’t save web message secret because the Mac Keychain key is unavailable."
+        // words: draft
+        static let budgetMinutesError = "Time limit must be between 1 and 120 minutes."
+        // words: draft
+        static let budgetWorkError = "Work budget must be between 1,000 and 500,000."
+        // words: draft
+        static let budgetRunsError = "Runs per day must be between 1 and 48."
+        // words: draft
+        static let budgetFailuresError = "Failure stop limit must be between 1 and 3."
+        // words: draft
+        static let nameRequiredError = "Enter a rule name."
+        // words: draft
+        static let slugInvalidError = "Use lowercase letters, digits, and hyphens."
+        // words: draft
+        static let zoneInvalidError = "Choose a valid time zone."
+        // words: draft
+        static let cronInvalidError = "Enter valid schedule fields."
+        // words: draft
+        static let timeInvalidError = "Use a 24-hour time such as 08:00."
+        // words: draft
+        static let timeRequiredError = "Choose a run time."
+        // words: draft
+        static let daysRequiredError = "Choose at least one day."
+        // words: draft
+        static let localEventInvalidError = "Choose a valid local event."
+        // words: draft
+        static let githubEventInvalidError = "Choose at least one GitHub event."
+        // words: draft
+        static let intervalInvalidError = "Polling interval must be between 60 and 3,600 seconds."
+        // words: draft
+        static let webhookFormatInvalidError = "Choose a supported web message format."
+        // words: draft
+        static let filtersLimitError = "Use at most 10 message filters."
+        // words: draft
+        static let filterInvalidError = "Each message filter needs a key, match rule, and value."
+        // words: draft
+        static let triggerInvalidError = "Choose a supported trigger."
+        // words: draft
+        static let mayDoInvalidError = "Choose Ask, Plan, or Agent mode."
+        // words: draft
+        static let stepsLimitError = "Use at most 20 steps per rule."
+        // words: draft
+        static let stepsRequiredError = "Add at least one step."
+        // words: draft
+        static let stepIDError = "Each step needs a unique ID."
+        // words: draft
+        static let stepKindError = "Each step needs a supported type, effect, and run rule."
+        // words: draft
+        static let stepContentError = "Fill in the required command, question, or gated action for each step."
+        // words: draft
+        static let stepTimingError = "Step retries and timeout must be valid."
+    }
+
     // MARK: - Standalone iPhone conversations
 
     enum PhoneLocal {
