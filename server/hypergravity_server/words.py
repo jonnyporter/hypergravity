@@ -1857,3 +1857,22 @@ UPDATE_FOR_TOOLS: Sentence = "Update Hypergravity on your Mac to manage web, too
 # words: draft
 def server_did_not_start(name: str) -> Sentence:
     return f"{name} couldn’t start. Other servers still work."
+
+
+# ------------------------------------------------------------- project actions
+
+# `t3.json` exists and cannot be parsed as a valid object with a `scripts` list.
+# words: draft
+BAD_T3_JSON: Sentence = "t3.json couldn’t be read. Fix it before adding an action."
+
+# `t3.json` already contains the maximum of 50 scripts.
+# words: draft
+TOO_MANY_ACTIONS: Sentence = "t3.json already has 50 actions. Remove one before adding another."
+
+# An action preview URL is not a valid http:// or https:// address.
+# words: draft
+BAD_PREVIEW_URL: Sentence = "Enter a valid http:// or https:// preview URL."
+
+# An action name or command is empty or invalid.
+# words: draft
+BAD_ACTION_FIELDS: Sentence = "Enter a name and command for the action."
