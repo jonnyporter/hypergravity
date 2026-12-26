@@ -296,6 +296,7 @@ def without_secrets(text: str) -> str:
     def instead(found: re.Match[str]) -> str:
         return found[0][: -len(found[2])] + "..." if _is_worth_it(found[1] or "", found[2]) else found[0]
 
+    text = re.sub(r"hg_widget_[A-Za-z0-9_-]{43}", "...", text)
     text = _IN_JSON.sub(instead_json, text)
     text = _QUOTED_WITH_A_NAME.sub(instead_quoted, text)
     text = _MAYBE_WITH_A_NAME.sub(instead, text)

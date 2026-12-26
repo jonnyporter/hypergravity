@@ -139,6 +139,7 @@ from .places.tunnels import TunnelManager
 from .projects import Projects
 from .races import Races
 from .relay import Relay
+from .rights import is_widget_update
 from .rights import (
     MAC_VERIFIED_SCOPE_KEY,
     SINGLE_SHOT_APPROVAL_DECISIONS,
@@ -1089,6 +1090,7 @@ def create_app(
         app.state.broadcaster = broadcaster
         app.state.approvals = approvals
         app.state.questions = questions
+        agent.widget_port = cfg.port
         app.state.agent = agent
         app.state.projects = projects
         app.state.work = work
@@ -1462,6 +1464,12 @@ def create_app(
         if connection.scope.get(MAC_VERIFIED_SCOPE_KEY):
             return
         token = extract_bearer(connection.headers.get("authorization"))
+        if (token and token.startswith("hg_widget_") and connection.client
+                and connection.client.host == "127.0.0.1" and is_widget_update(connection)):
+            sid = connection.app.state.agent.widget_session(token)
+            if sid:
+                connection.scope["widget_session"] = sid
+                return
         if not token_matches(token, connection.app.state.config.token):
             raise HTTPException(status_code=401, detail="Unauthorized")
         if callers and (problem := await callers.problem(*(connection.client or ("", 0)))):

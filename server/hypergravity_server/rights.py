@@ -149,12 +149,19 @@ async def _verify_ws_loopback(websocket: WebSocket) -> None:
     scope[MAC_VERIFIED_SCOPE_KEY] = True
 
 
+def is_widget_update(connection: HTTPConnection) -> bool:
+    return (connection.scope.get("method") == "PUT"
+            and getattr(connection.scope.get("route"), "path", None) == "/api/widgets/{slot}")
+
+
 def allow(scope: str) -> Any:
     """FastAPI dependency that declares and enforces a route's required scope."""
     if scope not in VALID_SCOPES:
         raise ValueError(f"Unknown route scope: {scope!r}")
 
     async def _check_scope(connection: HTTPConnection) -> None:
+        if scope == "all" and connection.scope.get("widget_session") and is_widget_update(connection):
+            return
         if scope == PUBLIC:
             return
         is_ws = isinstance(connection, WebSocket)

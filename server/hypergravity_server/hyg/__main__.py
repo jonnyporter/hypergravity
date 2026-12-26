@@ -7,6 +7,7 @@ import asyncio
 import contextlib
 import difflib
 import io
+import os
 import re
 import shlex
 import sys
@@ -481,7 +482,17 @@ def _read(argv: list[str]) -> tuple[str, argparse.Namespace, Action]:
 async def _do(args: argparse.Namespace, command: c.Command, screen: Screen) -> int:
     keyboard = Keyboard.find() if screen.err.isatty() else None
     try:
-        async with await Mac.reach(say=screen.status) as mac:
+        from . import widget
+
+        key = os.environ.get("HYPERGRAVITY_WIDGET_TOKEN")
+        if key and command is widget.widget:
+            port = os.environ.get("HYPERGRAVITY_WIDGET_PORT", "")
+            if args.what[:1] != ["set"] or not re.fullmatch(r"[0-9]{1,5}", port) or not 0 < int(port) <= 65535:
+                raise HygProblem(texts.WIDGET_BAD_FORM)
+            client = Mac(f"http://127.0.0.1:{port}", key)
+        else:
+            client = await Mac.reach(say=screen.status)
+        async with client as mac:
             screen.status(None)
             # Keep a script's refusal to one line, including commands with local previews.
             if keyboard or getattr(args, "yes", False) or getattr(args, "operation", "") in (

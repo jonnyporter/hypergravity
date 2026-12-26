@@ -787,6 +787,8 @@ class AgentCatalog:
         if current is not known or current.place is None:
             raise AgentProblem(words.AGENT_NOT_AVAILABLE)
         program, env = current.place.program, self._env_for(current, path)
+        if isinstance(turn, AgentTurn):
+            env.update(await turn.widget_environment())
 
         generation = current.generation
 

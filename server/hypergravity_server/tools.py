@@ -2707,6 +2707,7 @@ async def run_command_detailed(
     is_rule_run: bool = False,
     read_only_paths: Sequence[str | Path] = (),
     git_paths: Sequence[str | Path] = (),
+    widget_env: dict[str, str] | None = None,
 ) -> CommandResult:
     root = resolve_workspace_path(workspace_path, ".")
     if not command or not command.strip():
@@ -2714,6 +2715,8 @@ async def run_command_detailed(
 
     timeout = max(1, min(300, int(timeout_seconds)))
     env = _build_sanitized_env()
+    if widget_env and not is_rule_run:
+        env.update(widget_env)
 
     profile = command_profile(
         sandbox_policy,
@@ -2920,6 +2923,7 @@ async def execute_tool_detailed(
     read_only_paths: Sequence[str | Path] = (),
     git_paths: Sequence[str | Path] = (),
     repos: Sequence[Any] | None = None,
+    widget_env: dict[str, str] | None = None,
 ) -> ToolExecutionResult:
     validated = validate_tool_arguments(tool_name, arguments)
     if tool_name == "list_dir":
@@ -3016,6 +3020,7 @@ async def execute_tool_detailed(
     if tool_name == "run_command":
         cmd_res = await run_command_detailed(
             workspace_path,
+            widget_env=widget_env,
             command=validated["command"],
             timeout_seconds=validated["timeout_seconds"],
             on_output_delta=on_output_delta,

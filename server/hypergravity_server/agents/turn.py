@@ -1824,6 +1824,9 @@ class AgentTurn:
             )
         )
 
+    async def widget_environment(self) -> dict[str, str]:
+        return await self._runner.widget_environment(self.session.id, self._run_id)
+
     def preview_ready(self) -> bool:
         return self._runner.preview_ready(self.session.id)
 

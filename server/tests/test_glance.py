@@ -1038,3 +1038,62 @@ async def test_push_scrub_catches_new_env_within_debounce_and_stale_event_id(
         finally:
             await notif.close()
             await work.close()
+
+
+async def test_agent_child_widget_key_only_updates_during_its_run(tmp_path: Path) -> None:
+    import os
+    import sys
+    import uvicorn
+    from hypergravity_server.agents.turn import AgentTurn
+
+    listener = free_socket()
+    config = load_or_create_config()
+    config.port = listener.getsockname()[1]
+    config.default_workspace = str(tmp_path)
+    app = create_app(config=config, db=Database(get_db_path()), lmstudio=MockLMStudioClient(),
+                     enable_mdns=False, enable_wormhole=False)
+    server = uvicorn.Server(uvicorn.Config(app, log_level="critical", access_log=False))
+    task = asyncio.create_task(server.serve(sockets=[listener]))
+    try:
+        async with asyncio.timeout(15):
+            while not server.started:
+                if task.done():
+                    await task
+                await asyncio.sleep(0.01)
+        runner = app.state.agent
+        session = await app.state.db.create_session(title="Widgets", workspace_path=str(tmp_path), model_id="m")
+        sid = session.id
+        await runner.nets.begin(sid, str(tmp_path))
+        rt = runner._rt(sid)
+        rt.active_run_id = "turn"
+        env = await AgentTurn(runner, session, "turn").widget_environment()
+        key = env["HYPERGRAVITY_WIDGET_TOKEN"]
+        assert key != config.token and key not in runner.nets.out_of(sid, f"output {key}")
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable, "-m", "hypergravity_server.hyg", "widget", "set", "progress",
+            "--form", "metric", "--title", "Checks", "--value", "42", "--by", "Someone", "--json",
+            env={**os.environ, **env, "HOME": str(tmp_path)}, cwd=tmp_path,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+        out, err = await asyncio.wait_for(proc.communicate(), 20)
+        assert proc.returncode == 0, err
+        assert json.loads(out)["by"] == session.agent_id
+        async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{config.port}", trust_env=False,
+                                     headers={"Authorization": f"Bearer {key}"}) as client:
+            path = "/api/widgets/progress"
+            form = {"form": "metric", "title": "Result", "value": "42"}
+            assert (await client.get("/api/widgets")).status_code == 401
+            assert (await client.delete(path)).status_code == 401
+            assert (await client.get("/api/sessions")).status_code == 401
+            for extra in ({"session_id": "other"}, {"project": "/"}):
+                assert (await client.put(path, json=form | extra)).status_code == 403
+            rt.stopping_run_id = "turn"
+            assert (await client.put(path, json=form)).status_code == 401
+            rt.active_run_id = "next"
+            assert (await client.put(path, json=form)).status_code == 401
+            runner.mark_rule_session(sid)
+            assert not await runner.widget_environment(sid, "next")
+        rt.active_run_id = None
+    finally:
+        server.should_exit = True
+        await task

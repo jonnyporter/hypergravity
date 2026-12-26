@@ -936,6 +936,10 @@ class Nets:
         if (net := self._of.get(session_id)) is not None and isinstance(arguments, dict):
             net.hear(arguments)
 
+    def remember_widget_key(self, session_id: str, key: str) -> None:
+        if net := self._of.get(session_id):
+            net.values.remember("HYPERGRAVITY_WIDGET_TOKEN", key)
+
     def knows(self, session_id: str) -> bool:
         return session_id in self._of
 

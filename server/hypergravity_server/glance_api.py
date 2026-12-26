@@ -142,6 +142,16 @@ def register_glance_routes(app: FastAPI, require_auth: Guard) -> None:
         state = request.app.state
         scrubber: WidgetScrubber = state.glance_scrubber
         caller_by, default_by = _caller_by(request)
+        if sid := request.scope.get("widget_session"):
+            session = await state.db.get_session(sid)
+            if not session or not isinstance(data, dict) or data.get("session_id", sid) != sid:
+                return _error(403, words.NO_KNOWN_PROJECT)
+            if "project" in data:
+                project = data["project"]
+                if not isinstance(project, str) or project not in (session.workspace_path, state.work.project_of(session)):
+                    return _error(403, words.NO_KNOWN_PROJECT)
+            data["session_id"] = sid
+            caller_by = session.agent_id
 
         async def check_project(path: str) -> str:
             return await _check_remote_project(request, path)

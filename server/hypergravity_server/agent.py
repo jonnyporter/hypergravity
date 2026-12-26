@@ -12,6 +12,7 @@ import logging
 import math
 import os
 import re
+import secrets
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Sequence
@@ -1079,6 +1080,8 @@ class _RunUsage:
 class _SessionRuntime:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     active_run_id: str | None = None
+    widget_run: str | None = None
+    widget_key: str = field(default="", repr=False)
     active_task: asyncio.Task[None] | None = None
     stopping_run_id: str | None = None
     active_step_task: asyncio.Task[Any] | None = None
@@ -1210,6 +1213,7 @@ class AgentRunner:
         self.questions = questions or QuestionManager()
         # Set by the server. Without it nobody works in other apps.
         self.computer: Computer | None = None
+        self.widget_port = 0
         self._runtimes: dict[str, _SessionRuntime] = {}
         self._disk_inputs: dict[str, Callable[[], Awaitable[None]]] = {}
         self._load_tasks: dict[str, asyncio.Task[None]] = {}
@@ -1636,6 +1640,27 @@ class AgentRunner:
         )
         if end_task is not None:
             await asyncio.shield(end_task)
+
+    async def widget_environment(self, session_id: str, run_id: str) -> dict[str, str]:
+        if not self.widget_port or not run_id or not self.nets.knows(session_id) or await self.is_rule_session(session_id):
+            return {}
+        rt = self._runtimes.get(session_id)
+        if not rt or rt.active_run_id != run_id or rt.stopping_run_id == run_id:
+            return {}
+        if rt.widget_run != run_id:
+            rt.widget_key = "hg_widget_" + secrets.token_urlsafe(32)
+            rt.widget_run = run_id
+        self.nets.remember_widget_key(session_id, rt.widget_key)
+        return {"HYPERGRAVITY_WIDGET_TOKEN": rt.widget_key, "HYPERGRAVITY_WIDGET_PORT": str(self.widget_port)}
+
+    def widget_session(self, key: str) -> str | None:
+        if not key.startswith("hg_widget_") or not key.isascii():
+            return None
+        for sid, rt in self._runtimes.items():
+            if (rt.active_run_id and rt.active_run_id == rt.widget_run != rt.stopping_run_id
+                    and sid not in self._rule_sessions and secrets.compare_digest(rt.widget_key, key)):
+                return sid
+        return None
 
     def _rt(self, session_id: str) -> _SessionRuntime:
         rt = self._runtimes.get(session_id)
@@ -6677,6 +6702,8 @@ class AgentRunner:
                     pinned_workspace,
                     tc.name,
                     arguments,
+                    widget_env=await self.widget_environment(session_id, run_id)
+                    if tc.name == "run_command" and not is_rule else None,
                     on_output_delta=_on_output_delta if tc.name == "run_command" else None,
                     sandbox_policy=exec_sandbox_policy,
                     # Where nobody looked at the command, less is possible.
