@@ -174,6 +174,7 @@ class WorkKeeper:
         self._watched: list[str] = []
         self._comparing: set[str] = set()
         self._paused: set[str] = set()
+        self._rule_sessions: set[str] = set()
         self._later_sessions: set[str] = set()
         self._watch_later: asyncio.Task[None] | None = None
         # Per-process key for raw command matching so scrubbed secrets never collide in memory.
@@ -262,7 +263,7 @@ class WorkKeeper:
             has_engine=self._engine.is_there, is_looking=live.is_looking, unseen=len(live.unseen), detail=live.detail,
             step=next((step for step, _ in reversed(live.steps.values())), None),
             asks=asks, asks_line=line,
-            may_always=may_always and session.agent_mode not in ("ask", "plan") and not (record is not None and record.tainted_by),
+            may_always=may_always and session.agent_mode not in ("ask", "plan") and not (record is not None and record.tainted_by) and not self.is_rule_session(session.id),
             same_count=same_count,
             checks=project.checks, checking=live.checking, checks_were_stopped=live.checks_were_stopped,
             rounds=project.rounds,
@@ -445,12 +446,12 @@ class WorkKeeper:
         *,
         include_tainted_source: bool = False,
     ) -> list[str]:
-        if not project or key is None or (not include_tainted_source and self.is_tainted(session_id)):
+        if not project or key is None or (not include_tainted_source and (self.is_tainted(session_id) or self.is_rule_session(session_id))):
             return []
         digest, sandbox_policy = key
         found: list[str] = []
         for other_id, other_live in self._lives.items():
-            if other_id == session_id or other_id in self._paused or self.is_tainted(other_id):
+            if other_id == session_id or other_id in self._paused or self.is_tainted(other_id) or self.is_rule_session(other_id):
                 continue
             if self._project_of_id(other_id) != project:
                 continue
@@ -750,6 +751,27 @@ class WorkKeeper:
             await self.save(session_id)
             self.tell(session_id)
 
+    def mark_rule_session(self, session_id: str) -> None:
+        """Records a session as owned by a rule so bypasses and bundling stay disabled."""
+        self._rule_sessions.add(session_id)
+
+    def is_rule_session(self, session_id: str) -> bool:
+        return session_id in self._rule_sessions
+
+    async def is_rule_session_async(self, session_id: str) -> bool:
+        if session_id in self._rule_sessions:
+            return True
+        async with self._db._connect() as conn:
+            await self._db._configure_conn(conn, synchronous="FULL")
+            async with conn.execute(
+                "SELECT 1 FROM rule_runs WHERE owner_kind = 'rule' AND session_id = ? LIMIT 1",
+                (session_id,),
+            ) as cur:
+                found = await cur.fetchone() is not None
+        if found:
+            self._rule_sessions.add(session_id)
+        return found
+
     async def approval_block_reason(
         self,
         approval_id: str,
@@ -757,7 +779,7 @@ class WorkKeeper:
         *,
         expected_session_id: str | None = None,
     ) -> str | None:
-        """Refuses direct approvals for web calls in Ask/Plan or Always here while tainted or read-only."""
+        """Refuses direct approvals for web calls in Ask/Plan or Always here while tainted, read-only, or in a rule run."""
         if decision not in ("approve", "approve_session", "approve_always"):
             return None
         record = await self._db.get_approval(approval_id)
@@ -769,6 +791,8 @@ class WorkKeeper:
         session = await self._db.get_session(session_id)
         if session is None:
             return None
+        if decision in ("approve_session", "approve_always") and await self.is_rule_session_async(session_id):
+            return words.NOT_OFFERED
         if session.agent_mode in ("ask", "plan") and record["tool_name"] in _WEB_TOOLS:
             return words.WEB_READ_ONLY
         if decision == "approve_always" and (
@@ -778,13 +802,13 @@ class WorkKeeper:
         return None
 
     def _may_always(self, session_id: str, approval: ApprovalRequest) -> bool:
-        if self.is_tainted(session_id):
+        if self.is_tainted(session_id) or self.is_rule_session(session_id):
             return False
         # Only run_command is offered until agent.py:resolve_approval supports call_tool schema binding in 3a.
         return approval.tool_name == "run_command" and bool(approval.command)
 
     def is_always_allowed(self, session: SessionSummary, command: str) -> bool:
-        if self.is_tainted(session.id):
+        if self.is_tainted(session.id) or self.is_rule_session(session.id):
             return False
         return command in self._chosen.of(self.project_of(session)).always_allowed
 
@@ -800,6 +824,7 @@ class WorkKeeper:
             or not tool_name.strip()
             or not schema_hash.strip()
             or self.is_tainted(session.id)
+            or self.is_rule_session(session.id)
         ):
             return False
         entry = AllowedTool(server_id=server_id, tool_name=tool_name, schema_hash=schema_hash)
@@ -807,10 +832,15 @@ class WorkKeeper:
 
     async def always_allow(self, session_id: str, command: str) -> None:
         """Exactly this command, in every session of the project. Those that ask about it now hear it too."""
-        if self.is_tainted(session_id):
+        if self.is_tainted(session_id) or await self.is_rule_session_async(session_id):
             return
         session = await self._db.get_session(session_id)
-        if session is None or session.agent_mode in ("ask", "plan") or self.is_tainted(session_id):
+        if (
+            session is None
+            or session.agent_mode in ("ask", "plan")
+            or self.is_tainted(session_id)
+            or await self.is_rule_session_async(session_id)
+        ):
             return
         project = self.project_of(session)
 
@@ -829,7 +859,7 @@ class WorkKeeper:
         if own_resolved:
             resolved_by_session[session_id] = own_resolved
         for approval_id, other_id in await self._db.approvals_for_command(command):
-            if self.is_tainted(other_id):
+            if self.is_tainted(other_id) or await self.is_rule_session_async(other_id):
                 continue
             other = await self._db.get_session(other_id)
             if other is not None and other.agent_mode not in ("ask", "plan") and self.project_of(other) == project:
@@ -854,10 +884,16 @@ class WorkKeeper:
             or not tool_name.strip()
             or not schema_hash.strip()
             or self.is_tainted(session_id)
+            or await self.is_rule_session_async(session_id)
         ):
             return
         session = await self._db.get_session(session_id)
-        if session is None or session.agent_mode in ("ask", "plan") or self.is_tainted(session_id):
+        if (
+            session is None
+            or session.agent_mode in ("ask", "plan")
+            or self.is_tainted(session_id)
+            or await self.is_rule_session_async(session_id)
+        ):
             return
         project = self.project_of(session)
         entry = AllowedTool(server_id=server_id, tool_name=tool_name, schema_hash=schema_hash)
@@ -883,7 +919,7 @@ class WorkKeeper:
         if own_resolved:
             resolved_by_session[session_id] = own_resolved
         for approval_id, other_id in await self._db.approvals_for_mcp_tool(server_id, tool_name):
-            if self.is_tainted(other_id):
+            if self.is_tainted(other_id) or await self.is_rule_session_async(other_id):
                 continue
             other = await self._db.get_session(other_id)
             if other is None or other.agent_mode in ("ask", "plan") or self.project_of(other) != project:
@@ -946,6 +982,12 @@ class WorkKeeper:
 
     async def start(self) -> None:
         self._records = {id: WorkRecord.model_validate_json(data) for id, data in (await self._db.load_work()).items()}
+        async with self._db._connect() as conn:
+            await self._db._configure_conn(conn, synchronous="FULL")
+            async with conn.execute(
+                "SELECT DISTINCT session_id FROM rule_runs WHERE owner_kind = 'rule' AND session_id IS NOT NULL"
+            ) as cur:
+                self._rule_sessions = {str(row[0]) for row in await cur.fetchall()}
         sessions = await self._db.list_sessions()
         live_ids = {session.id for session in sessions}
         for session in sessions:
@@ -1042,6 +1084,7 @@ class WorkKeeper:
     def forget(self, session_id: str) -> None:
         project = self._project_of_id(session_id)
         self._paused.discard(session_id)
+        self._rule_sessions.discard(session_id)
         self._later_sessions.discard(session_id)
         self.lander.drop(session_id)
         self.checker.drop(session_id)
@@ -1306,13 +1349,17 @@ class WorkKeeper:
         asks = WorkAsks(kind="approval", id=approval.id)
         if not self._is_open(asks):
             return
+        is_rule = await self.is_rule_session_async(session_id)
+        if session_id in self._paused or not self._is_open(asks):
+            return
         line = ""
         has_line = False
         line_tainted: list[str] = []
         session_loaded = session is not None
         while True:
             tainted = self.tainted_by(session_id)
-            if not session_loaded and not tainted and bundleable:
+            is_rule = is_rule or self.is_rule_session(session_id)
+            if not session_loaded and not tainted and bundleable and not is_rule:
                 session = await self._db.get_session(session_id)
                 session_loaded = True
                 if session_id in self._paused or not self._is_open(asks):
@@ -1328,12 +1375,12 @@ class WorkKeeper:
                     return
                 continue
             break
-        # Update asking and asking_commands together without yielding once tainted, line, and session match.
+        # Update asking and asking_commands together without yielding once tainted, rule, line, and session match.
         line = line_of(self._scrub_text(session_id, line))
         asks = WorkAsks(
             kind="approval",
             id=approval.id,
-            at_stake=bool(tainted) or is_at_stake(approval, folder),
+            at_stake=bool(tainted) or is_rule or is_at_stake(approval, folder),
             fits_banner=fits_banner(approval, line),
         )
         live = self.live(session_id)
@@ -1341,7 +1388,7 @@ class WorkKeeper:
         live.asking[asks.id] = (asks, line, self._may_always(session_id, approval))
         digest = (
             self.bundle_digest(approval.id, session_id, approval.command)
-            if not tainted and bundleable
+            if not tainted and bundleable and not is_rule and can_bundle_approval(approval.tool_name, approval.command, approval.sandboxed)
             else None
         )
         if digest is not None and session is not None:

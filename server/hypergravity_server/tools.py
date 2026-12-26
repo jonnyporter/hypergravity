@@ -1891,6 +1891,28 @@ def starts_programs(path: str, folder: str | Path) -> bool:
     return any(part.lower() in _SETS_THINGS_IN_MOTION for part in (*written.parts, *real.parts))
 
 
+def is_rule_protected_path(path: str, folder: str | Path) -> bool:
+    """Whether a path targets rule definitions or project instruction files (AGENTS.md / CLAUDE.md)."""
+    if not path or not str(path).strip():
+        return True
+    root = Path(folder).resolve()
+    try:
+        written = Path(os.path.normpath(root / path)).relative_to(root)
+        real = (root / path).resolve().relative_to(root)
+    except (OSError, ValueError):
+        return True
+    for rel in (written, real):
+        parts = [part.lower() for part in rel.parts]
+        if not parts:
+            continue
+        if parts[-1] in ("agents.md", "claude.md", ".hypergravity"):
+            return True
+        for idx in range(len(parts) - 1):
+            if parts[idx] == ".hypergravity" and parts[idx + 1] == "rules":
+                return True
+    return False
+
+
 def _quoted(path: str | Path) -> str:
     return '"' + str(path).replace("\\", "\\\\").replace('"', '\\"') + '"'
 
@@ -1918,26 +1940,89 @@ def _git_rules(folder: str) -> str:
     )
 
 
+def _rule_sandbox_rules(folder: str) -> str:
+    """Deny rule/AGENTS.md writes, outbound network, and CLI credential reads during rule runs."""
+    from .git_work import copies_folder
+
+    ws = Path(folder).resolve()
+    homes = dict.fromkeys((Path.home().resolve(), Path.home()))
+    write_denies = [
+        f"(literal {_quoted(ws / '.hypergravity')})",
+        f"(literal {_quoted(ws / '.hypergravity' / 'rules')})",
+        f"(subpath {_quoted(ws / '.hypergravity' / 'rules')})",
+        f"(literal {_quoted(ws / 'AGENTS.md')})",
+        f"(literal {_quoted(ws / 'CLAUDE.md')})",
+        r'(regex #"/[Aa][Gg][Ee][Nn][Tt][Ss]\.[Mm][Dd]$")',
+        r'(regex #"/[Cc][Ll][Aa][Uu][Dd][Ee]\.[Mm][Dd]$")',
+        r'(regex #"/\.[Hh][Yy][Pp][Ee][Rr][Gg][Rr][Aa][Vv][Ii][Tt][Yy]/[Rr][Uu][Ll][Ee][Ss](/|$)")',
+    ]
+    cred_denies: list[str] = []
+    for base in homes:
+        cred_denies.append(f"(subpath {_quoted(base / '.config' / 'gh')})")
+        cred_denies.append(f"(subpath {_quoted(base / '.ssh')})")
+        cred_denies.append(f"(literal {_quoted(base / '.netrc')})")
+        cred_denies.append(f"(literal {_quoted(base / '.git-credentials')})")
+        for name in sorted(_SETS_THINGS_IN_MOTION - {".git"}):
+            target = base / name
+            kind = "literal" if name == ".mcp.json" else "subpath"
+            cred_denies.append(f"({kind} {_quoted(target)})")
+    cred_denies = list(dict.fromkeys(cred_denies))
+    rules = (
+        "(deny file-write*\n"
+        + "\n".join(f"    {entry}" for entry in write_denies)
+        + ")\n"
+        "(deny network*)\n"
+        "(deny file-read*\n"
+        + "\n".join(f"    {entry}" for entry in cred_denies)
+        + ")\n"
+    )
+    # Keep ~/.hypergravity (config, DB, secrets, other worktrees) denied while allowing this rule's own copy.
+    copies_root = copies_folder().resolve()
+    if ws != copies_root and ws.is_relative_to(copies_root):
+        rules += f"(allow file-read* (subpath {_quoted(ws)}))\n" + _key_rules()
+    return rules
+
+
 def _build_sandbox_profile(
     workspace_path: str | Path,
     policy: str = "workspace",
     *,
     is_alone: bool = False,
+    is_rule_run: bool = False,
 ) -> str:
+    ws_resolved = str(Path(workspace_path).expanduser().resolve())
+    if is_rule_run:
+        # Rule runs never get unrestricted access.
+        if policy == "read_only":
+            return _write_only_here([]) + _rule_sandbox_rules(ws_resolved)
+        return (
+            _write_only_here([f"(subpath {_quoted(ws_resolved)})", *_shared_places()])
+            + _git_rules(ws_resolved)
+            + _rule_sandbox_rules(ws_resolved)
+        )
     if policy == "unrestricted":
         return _key_only_profile()
     if policy == "read_only":
         return _write_only_here([])
 
-    ws_resolved = str(Path(workspace_path).expanduser().resolve())
     return _write_only_here([f"(subpath {_quoted(ws_resolved)})", *_shared_places()]) + (
         _git_rules(ws_resolved) if is_alone else ""
     )
 
 
-def command_profile(policy: str, workspace: Path | None = None, *, is_alone: bool = False) -> str | None:
+def command_profile(
+    policy: str,
+    workspace: Path | None = None,
+    *,
+    is_alone: bool = False,
+    is_rule_run: bool = False,
+) -> str | None:
     """A check runs in the engine's copy. Other commands run in their workspace."""
+    if is_rule_run and workspace is None:
+        raise ValueError("is_rule_run requires a workspace path.")
     if sys.platform != "darwin":
+        if is_rule_run:
+            raise WorkspaceSecurityError("This Mac can’t sandbox rule commands, so the command didn’t run.")  # words: draft
         return None
     try:
         settings = get_config_path().stat()
@@ -1950,10 +2035,18 @@ def command_profile(policy: str, workspace: Path | None = None, *, is_alone: boo
     # Rules for its name cannot cover a second hard link.
     if settings and (settings.st_nlink > 1 or not _probe_sandbox_exec()):
         raise WorkspaceSecurityError("This Mac can’t protect its pairing key, so the command didn’t run.")
-    if not is_shell_sandbox_enabled(policy):
+    effective_policy = "workspace" if is_rule_run and policy == "unrestricted" else policy
+    if not is_shell_sandbox_enabled(effective_policy):
+        if is_rule_run:
+            raise WorkspaceSecurityError("This Mac can’t sandbox rule commands, so the command didn’t run.")  # words: draft
         return _key_only_profile() if settings else None
     if workspace is not None:
-        return _build_sandbox_profile(workspace, policy, is_alone=is_alone)
+        return _build_sandbox_profile(
+            workspace,
+            effective_policy,
+            is_alone=is_alone,
+            is_rule_run=is_rule_run,
+        )
     return check_sandbox_profile()
 
 
@@ -2102,6 +2195,7 @@ async def run_command_detailed(
     on_output_delta: OutputDeltaCallback | None = None,
     sandbox_policy: str = "workspace",
     is_alone: bool = False,
+    is_rule_run: bool = False,
 ) -> CommandResult:
     root = resolve_workspace_path(workspace_path, ".")
     if not command or not command.strip():
@@ -2110,7 +2204,12 @@ async def run_command_detailed(
     timeout = max(1, min(300, int(timeout_seconds)))
     env = _build_sanitized_env()
 
-    profile = command_profile(sandbox_policy, root, is_alone=is_alone)
+    profile = command_profile(
+        sandbox_policy,
+        root,
+        is_alone=is_alone,
+        is_rule_run=is_rule_run,
+    )
     if profile is not None:
         exec_args = [
             "/usr/bin/sandbox-exec",
@@ -2289,6 +2388,7 @@ async def execute_tool_detailed(
     is_cancelled: Callable[[], bool] | None = None,
     sandbox_policy: str = "workspace",
     is_alone: bool = False,
+    is_rule_run: bool = False,
     guard_settings: GuardSettings | None = None,
 ) -> ToolExecutionResult:
     validated = validate_tool_arguments(tool_name, arguments)
@@ -2355,6 +2455,7 @@ async def execute_tool_detailed(
             on_output_delta=on_output_delta,
             sandbox_policy=sandbox_policy,
             is_alone=is_alone,
+            is_rule_run=is_rule_run,
         )
         return ToolExecutionResult(output=cmd_res.output, is_error=cmd_res.is_error)
     raise ValueError(f"Unknown tool: {tool_name}")

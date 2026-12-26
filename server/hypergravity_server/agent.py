@@ -27,7 +27,7 @@ from . import words as app_words
 from .agents import AGENT_NAMES, LOCAL_AGENT, AgentCatalog
 from .agents.process import AgentProblem
 from .agents.run import run_agent
-from .agents.turn import is_taint_gated
+from .agents.turn import Ending, is_taint_gated
 from .db import Database, utc_now
 from .drafts import DraftFollower
 from .files import env
@@ -78,6 +78,7 @@ from .tools import (
     ToolExecutionResult,
     build_tool_preview,
     execute_tool_detailed,
+    is_rule_protected_path,
     starts_programs,
     text_of_file,
     truncate_output,
@@ -759,6 +760,8 @@ class _SessionRuntime:
     run_tokens_cached: int = 0
     run_tokens_out: int = 0
     run_saw_usage: bool = False
+    last_run_tokens: int = 0
+    last_run_saw_usage: bool = False
 
 
 def _invalid_pin_message(exc: ValidationError) -> str:
@@ -852,6 +855,7 @@ class AgentRunner:
         self._load_tasks: dict[str, asyncio.Task[None]] = {}
         self._vision_cache: dict[str, bool] = {}
         self._closing: set[asyncio.Task[None]] = set()
+        self._rule_sessions: set[str] = set()
         # Takes notes on what each session changes, when there is one.
         self.keeper: WorkKeeper | None = None
         # Keeps encrypted snapshots of files with keys before each run, when there is one.
@@ -994,6 +998,12 @@ class AgentRunner:
             (rt.run_tokens_in, rt.run_tokens_cached, rt.run_tokens_out)
             if rt.run_saw_usage
             else (None, None, None)
+        )
+        rt.last_run_saw_usage = rt.run_saw_usage
+        rt.last_run_tokens = (
+            max(0, int(rt.run_tokens_in)) + max(0, int(rt.run_tokens_out))
+            if rt.run_saw_usage
+            else 0
         )
         rt.run_tokens_in = 0
         rt.run_tokens_cached = 0
@@ -1359,9 +1369,14 @@ class AgentRunner:
         grant_saved = False
         cancelled_claimed = False
         refusal: ResolveOutcome | None = None
+        is_rule = await self.is_rule_session(session_id)
+        if decision in ("approve_always", "approve_session") and is_rule:
+            return ResolveOutcome("invalid", app_words.NOT_OFFERED)
         rt = self._rt(session_id)
         async with rt.lock:
             if decision == "approve_always" and self.tainted_by(session_id):
+                return ResolveOutcome("invalid", app_words.NOT_OFFERED)
+            if decision in ("approve_always", "approve_session") and await self.is_rule_session(session_id):
                 return ResolveOutcome("invalid", app_words.NOT_OFFERED)
             has_live, waiter_run_id = self.approvals.has_live_waiter(
                 approval_id, session_id=session_id
@@ -1557,7 +1572,11 @@ class AgentRunner:
         if own_resolved:
             resolved_by_session[source_session_id] = own_resolved
         for approval_id, other_id in await self.db.approvals_for_mcp_tool(server_id, tool_name):
-            if other_id == source_session_id or self.keeper.is_tainted(other_id):
+            if (
+                other_id == source_session_id
+                or self.keeper.is_tainted(other_id)
+                or await self.is_rule_session(other_id)
+            ):
                 continue
             other = await self.db.get_session(other_id)
             if (
@@ -1590,9 +1609,38 @@ class AgentRunner:
             for sid, event_ids in resolved_by_session.items():
                 await self.keeper.notifications.on_events_resolved(event_ids, session_id=sid)
 
+    def mark_rule_session(self, session_id: str) -> None:
+        """Marks a session as owned by a rule so auto/always_allow bypasses never apply."""
+        self._rule_sessions.add(session_id)
+        if self.keeper is not None:
+            self.keeper.mark_rule_session(session_id)
+
+    async def is_rule_session(self, session_id: str) -> bool:
+        if session_id in self._rule_sessions:
+            return True
+        if self.keeper is not None:
+            if await self.keeper.is_rule_session_async(session_id):
+                self._rule_sessions.add(session_id)
+                return True
+            return False
+        async with self.db._connect() as conn:
+            await self.db._configure_conn(conn, synchronous="FULL")
+            async with conn.execute(
+                "SELECT 1 FROM rule_runs WHERE owner_kind = 'rule' AND session_id = ? LIMIT 1",
+                (session_id,),
+            ) as cur:
+                found = await cur.fetchone() is not None
+        if found:
+            self._rule_sessions.add(session_id)
+        return found
+
     def is_always_allowed(self, session: SessionSummary, command: str | None) -> bool:
         """Whether a person said once that this project may run exactly this command."""
-        if self.tainted_by(session.id):
+        if (
+            session.id in self._rule_sessions
+            or (self.keeper is not None and self.keeper.is_rule_session(session.id))
+            or self.tainted_by(session.id)
+        ):
             return False
         asked = self.nets.out_of(session.id, command or "")  # As it stood in the question.
         return bool(asked) and self.keeper is not None and self.keeper.is_always_allowed(session, asked)
@@ -2341,6 +2389,8 @@ class AgentRunner:
             rt.run_tokens_cached = 0
             rt.run_tokens_out = 0
             rt.run_saw_usage = False
+            rt.last_run_tokens = 0
+            rt.last_run_saw_usage = False
 
         try:
             session = await self.db.get_session(session_id)
@@ -2821,6 +2871,16 @@ class AgentRunner:
 
         try:
             result = await step_task
+            if isinstance(result, Ending) and (
+                result.tokens_in is not None
+                or result.tokens_cached is not None
+                or result.tokens_out is not None
+            ):
+                # Capture external CLI usage before finish_run closes the run and clears live counters.
+                rt.run_tokens_in += max(0, int(result.tokens_in or 0))
+                rt.run_tokens_cached += max(0, int(result.tokens_cached or 0))
+                rt.run_tokens_out += max(0, int(result.tokens_out or 0))
+                rt.run_saw_usage = True
             return False, result
         except asyncio.CancelledError:
             async with rt.lock:
@@ -4084,15 +4144,24 @@ class AgentRunner:
         approved_by_person = False
         start_tainted = False
 
-        # Mutating / execution tools: enforce agent_mode, policy revision, and approval gates.
+        # Mutating / execution tools: enforce agent_mode, policy revision, rule gates, and approval gates.
         await self._wait_pending_taint(session_id)
         tainted = self.tainted_by(session_id)
-        if tc.name in APPROVAL_REQUIRED_TOOLS or (bool(tainted) and is_taint_gated(tc.name)):
+        is_rule = await self.is_rule_session(session_id)
+        exec_sandbox_policy = pinned_sandbox_policy
+        if (
+            tc.name in APPROVAL_REQUIRED_TOOLS
+            or (bool(tainted) and is_taint_gated(tc.name))
+            or (is_rule and is_taint_gated(tc.name))
+        ):
             session = await self.db.get_session(session_id)
             if session is None:
                 return
             pinned_workspace = session.workspace_path
             pinned_sandbox_policy = session.sandbox_policy
+            exec_sandbox_policy = (
+                "workspace" if is_rule and pinned_sandbox_policy == "unrestricted" else pinned_sandbox_policy
+            )
 
             if session.agent_mode in ("ask", "plan"):
                 if tc.name in WEB_TOOLS:
@@ -4145,7 +4214,7 @@ class AgentRunner:
                     pinned_workspace,
                     tc.name,
                     arguments,
-                    sandbox_policy=pinned_sandbox_policy,
+                    sandbox_policy=exec_sandbox_policy,
                 )
             except Exception as exc:
                 await self._emit_tool_validation_error(
@@ -4197,17 +4266,20 @@ class AgentRunner:
             start_tainted = bool(tainted)
             approval_policy_rev = rt.policy_revision
             taint_gated = start_tainted and is_taint_gated(tc.name)
+            touches_protected = tc.name in ("edit_file", "write_file") and is_rule_protected_path(
+                str(arguments.get("path") or ""), pinned_workspace
+            )
 
             # C01: In `agent` mode, `auto_approve` only auto-approves file edits;
             # `run_command` always requires per-command approval unless in `auto` mode.
             # What could start programs later on is always asked about, as long as there are limits.
-            # Reading outside text forces fresh approval for taint-gated tools even in `auto`.
+            # Rule sessions, protected rule/AGENTS.md writes, and tainted calls always ask.
             is_touchy = (
                 tc.name in ("edit_file", "write_file")
                 and session.sandbox_policy != "unrestricted"
                 and starts_programs(str(arguments.get("path") or ""), pinned_workspace)
             )
-            if taint_gated:
+            if taint_gated or is_rule or touches_protected:
                 requires_approval = True
             elif tc.name == "call_tool":
                 assert mcp_target is not None
@@ -4432,6 +4504,20 @@ class AgentRunner:
                     )
                     return
 
+                if is_rule and decision != "approve":
+                    tc.status = "rejected"
+                    tc.output = app_words.NOT_OFFERED
+                    await self.db.update_message(assistant_msg)
+                    await self.broadcaster.broadcast(
+                        session_id,
+                        {
+                            "type": "tool_call_updated",
+                            "message_id": assistant_msg.id,
+                            "tool_call": tc.model_dump(),
+                        },
+                    )
+                    return
+
                 # Re-verify session policy, workspace, and taint state after approval wait (H04).
                 fresh_session = await self.db.get_session(session_id)
                 await self._wait_pending_taint(session_id)
@@ -4646,9 +4732,10 @@ class AgentRunner:
                     tc.name,
                     arguments,
                     on_output_delta=_on_output_delta if tc.name == "run_command" else None,
-                    sandbox_policy=pinned_sandbox_policy,
+                    sandbox_policy=exec_sandbox_policy,
                     # Where nobody looked at the command, less is possible.
-                    is_alone=session.agent_mode == "auto",
+                    is_alone=session.agent_mode == "auto" or is_rule,
+                    is_rule_run=is_rule,
                 )
                 await _flush_output_delta()
 

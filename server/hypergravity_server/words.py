@@ -3478,3 +3478,78 @@ RULE_TARGET_CHANGED: Sentence = "This file changed elsewhere. Review it before s
 # A session already has 12 running PTY terminals.
 # words: draft
 TOO_MANY_TERMINALS: Sentence = "At most 12 terminals can run in one session. Close one first."
+
+# Shown when a rule run finishes with no findings, changes, or holds.
+# words: draft
+RULE_QUIET_NONE: Line = "Nothing to do"
+
+# Shown when a rule stops automatically after hitting its consecutive failure limit.
+# words: draft
+RULE_FAILED_THREE: Sentence = "Failed 3 times, stopped."
+
+# Shown when a rule TOML file on disk no longer matches the approved hash.
+# words: draft
+RULE_FILE_CHANGED: Sentence = "Rule file changed. Review it before turning back on."
+
+# Shown when rules pause globally due to low disk space or ENOSPC.
+# words: draft
+RULE_DISK_LOW: Sentence = "Paused until more disk space is free."
+
+# Shown when an external_once step was interrupted and cannot be retried safely.
+# words: draft
+RULE_UNCERTAIN: Sentence = "Check whether this finished before running it again."
+
+# Shown when a local_copy step cannot restore from a checkpoint after restart.
+# words: draft
+RULE_RESTART_MID_STEP: Sentence = "Stopped mid-step after restart."
+
+# Shown when a rule uses an external CLI whose token usage arrives per turn.
+# words: draft
+RULE_EXTERNAL_BUDGET: Sentence = "This agent reports usage after each turn, not mid-turn."
+
+# Shown when a rule tries to edit files or run commands in a folder without Git.
+# words: draft
+RULE_NON_GIT_ASK_ONLY: Sentence = "Projects without Git only allow read-only ask rules."
+
+# Shown when the global rules kill switch is enabled.
+# words: draft
+RULE_PAUSED_ALL: Sentence = "All rules are stopped."
+
+# Shown when a rule hits its daily run cap.
+# words: draft
+RULE_DAILY_BUDGET: Sentence = "Reached today’s run limit for this rule."
+
+# Shown when a rule run exceeds its max_minutes wall-clock budget.
+# words: draft
+RULE_TIME_BUDGET: Sentence = "Stopped at the time limit for this rule."
+
+# Shown when a rule run exceeds its max_tokens budget.
+# words: draft
+RULE_TOKEN_BUDGET: Sentence = "Stopped at the token limit for this rule."
+
+# Shown when a second run is requested while the same rule is already running.
+# words: draft
+RULE_RUNNING: Sentence = "This rule is already running."
+
+# Shown when approving or denying a step whose state or payload hash changed.
+# words: draft
+RULE_DECISION_CONFLICT: Sentence = "This step or its preview changed. Review it again."
+
+# Shown when macOS Seatbelt cannot sandbox a rule command.
+# words: draft
+RULE_SANDBOX_UNAVAILABLE: Sentence = "This Mac can’t sandbox rule commands, so the command didn’t run."
+
+
+# Shown when a rule stops after a configured consecutive failure count.
+# words: draft
+def rule_failed_stop(failures: int) -> Sentence:
+    if failures == 3:
+        return RULE_FAILED_THREE
+    return f"Failed {count(failures, 'time')}, stopped."
+
+
+# Shown when a rule edits its own definition or project instructions.
+# words: draft
+def rule_protected_change(path: str) -> Line:
+    name = Path(path).name or path
+    return f"Change protected file {name}"

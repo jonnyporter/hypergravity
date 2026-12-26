@@ -38,7 +38,7 @@ from ..models import (
     UserQuestion,
 )
 from ..skills import SkillSecurityError, SkillSummary, discover_skills, use_skill
-from ..tools import MAX_OUTPUT_CHARS, starts_programs, truncate_output
+from ..tools import MAX_OUTPUT_CHARS, is_rule_protected_path, starts_programs, truncate_output
 from ..work_agreed import AgreedMissing, WorkAgreed
 from ..work import clean_taint_source
 from .bridge import redact_secrets
@@ -476,8 +476,10 @@ class AgentTurn:
         tainted = self._runner.tainted_by(session.id)
         start_tainted = bool(tainted)
         taint_gated = start_tainted and is_taint_gated(tool.name, command=command)
-        # Check taint before the auto + unrestricted early return so tainted calls always ask.
-        if not taint_gated and not always_ask:
+        is_rule = await self._runner.is_rule_session(session.id)
+        touches_protected = is_change and self._is_rule_protected(tool)
+        # Check taint, always-ask, rule-session, and protected-path gates before bypasses.
+        if not taint_gated and not always_ask and not is_rule and not touches_protected:
             # Alone it may do everything only where nothing holds it back. Otherwise the agent
             # has settled by itself what is safe, and what it still asks about goes to the person.
             if session.agent_mode == "auto" and session.sandbox_policy == "unrestricted":
@@ -490,7 +492,8 @@ class AgentTurn:
                 return True
 
         # Escape invisible/bidi chars and collapse newlines before storing or broadcasting.
-        summary = " ".join(plain(why or _in_short(tool), strict=True).split())
+        raw_summary = why or (self._protected_summary(tool) if touches_protected else _in_short(tool))
+        summary = " ".join(plain(raw_summary, strict=True).split())
         if tainted:
             source = clean_taint_source(self._runner.nets.out_of(session.id, tainted[0]))
             if source:
@@ -552,12 +555,17 @@ class AgentTurn:
         finally:
             runner.approvals.cleanup(approval.id)
         if decision in ("approve", "approve_session", "approve_always"):
+            if is_rule and decision != "approve":
+                await self.refuse_step(id, words.NOT_OFFERED)
+                return False
             fresh_session = await self.session_now()
             await runner._wait_pending_taint(session.id)
             fresh_tainted = runner.tainted_by(session.id)
             tainted_meanwhile = not start_tainted and bool(fresh_tainted)
+            became_rule = not is_rule and await runner.is_rule_session(session.id)
             if (
-                fresh_session.agent_mode in ("ask", "plan")
+                became_rule
+                or fresh_session.agent_mode in ("ask", "plan")
                 or (fresh_session.sandbox_policy == "read_only" and is_change)
                 or fresh_session.workspace_path != session.workspace_path
                 or fresh_session.sandbox_policy != session.sandbox_policy
@@ -1317,7 +1325,34 @@ class AgentTurn:
         """In the folder of the session, and nothing that could start programs later on."""
         given = json.loads(tool.arguments_json)
         paths = [given.get("path"), *(given.get("others") or [])]
-        return all(path and not starts_programs(str(path), self.folder) for path in paths)
+        return all(
+            path and not starts_programs(str(path), self.folder) and not is_rule_protected_path(str(path), self.folder)
+            for path in paths
+        )
+
+    def _is_rule_protected(self, tool: ToolCallItem) -> bool:
+        try:
+            given = json.loads(tool.arguments_json or "{}")
+        except ValueError:
+            return True
+        if not isinstance(given, dict):
+            return True
+        paths = [path for path in (given.get("path"), *(given.get("others") or [])) if path is not None]
+        if not paths:
+            return True
+        return any(is_rule_protected_path(str(path), self.folder) for path in paths)
+
+    def _protected_summary(self, tool: ToolCallItem) -> str:
+        try:
+            given = json.loads(tool.arguments_json or "{}")
+        except ValueError:
+            return _in_short(tool)
+        if not isinstance(given, dict):
+            return _in_short(tool)
+        for raw in (given.get("path"), *(given.get("others") or [])):
+            if raw is not None and is_rule_protected_path(str(raw), self.folder):
+                return words.rule_protected_change(str(raw))
+        return _in_short(tool)
 
     # The end
 
