@@ -62,7 +62,7 @@ struct Sidebar: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     scrollProbe
-                    if let summary = app.rulesSummary {
+                    if let summary = app.rulesSummary, rulesOnTop(summary) {
                         Button { window.showRules() } label: {
                             HStack {
                                 Text(Copy.Rules.title)
@@ -600,11 +600,18 @@ struct Sidebar: View {
         .accessibilityElement(children: .contain)
     }
 
+    /// With no rule on and none waiting, Rules is a way to a page like the two beside it.
+    private func rulesOnTop(_ summary: String) -> Bool { summary != Copy.Rules.summary(0, 0) }
+
     private var foot: some View {
         HStack {
             Button("Search") { window.isSearching = true }
                 .help("Search and open a session (\(AppCommand.search.keys))")
             Spacer(minLength: 8)
+            if let summary = app.rulesSummary, !rulesOnTop(summary) {
+                Button(Copy.Rules.title) { window.showRules() }
+                Spacer(minLength: 8)
+            }
             PhoneButton()
         }
         .buttonStyle(.macQuiet())
@@ -1563,17 +1570,31 @@ struct SessionActionControls: View {
         let alsoHasStop = visibleAlso.contains { $0.action == .stop }
         let showsExtraStop = plan.showsStop && !nextIsStop && !alsoHasStop && (isHovered || busyLabel == Copy.List.stopping || typeSize.isAccessibilitySize)
         if visibleNext != nil || !visibleAlso.isEmpty || showsExtraStop {
-            FlowRow(spacing: 8, lineSpacing: 6) {
-                if let next = visibleNext {
-                    stepButton(next, isPrimary: true, isBusy: isBusy)
+            if typeSize.isAccessibilitySize || visibleNext == nil {
+                FlowRow(spacing: 8, lineSpacing: 6) {
+                    workButtons(visibleNext, visibleAlso, stop: showsExtraStop, isBusy: isBusy)
                 }
-                ForEach(visibleAlso) { step in
-                    stepButton(step, isPrimary: false, isBusy: isBusy)
-                }
-                if showsExtraStop {
-                    stopButton(isBusy: isBusy)
+            } else {
+                // The others stay in the right click and in the session.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { workButtons(visibleNext, visibleAlso, stop: showsExtraStop, isBusy: isBusy) }
+                    HStack(spacing: 8) { workButtons(visibleNext, [], stop: showsExtraStop, isBusy: isBusy) }
+                    HStack(spacing: 8) { workButtons(visibleNext, [], stop: false, isBusy: isBusy) }
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func workButtons(_ next: Work.Step?, _ also: [Work.Step], stop: Bool, isBusy: Bool) -> some View {
+        if let next {
+            stepButton(next, isPrimary: true, isBusy: isBusy)
+        }
+        ForEach(also) { step in
+            stepButton(step, isPrimary: false, isBusy: isBusy)
+        }
+        if stop {
+            stopButton(isBusy: isBusy)
         }
     }
 
@@ -1827,18 +1848,12 @@ struct SessionTime: View {
                     Text(DurationFormatter.clock(since: start, now: context.date))
                 }
             } else {
-                Text(Self.short(session.updatedAt))
+                Text(TimestampFormatter.short(session.updatedAt))
             }
         }
         .type(.macMono)
         .foregroundStyle(color)
         .fixedSize()
-    }
-
-    /// "14:20", or "2:20p" where the clock has twelve hours. The list is narrow.
-    private static func short(_ raw: String) -> String {
-        guard let date = TimestampFormatter.parse(raw), Calendar.current.isDateInToday(date) else { return TimestampFormatter.short(raw) }
-        return date.formatted(.dateTime.hour(.defaultDigits(amPM: .narrow)).minute()).filter { !$0.isWhitespace }
     }
 }
 

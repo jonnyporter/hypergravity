@@ -39,11 +39,9 @@ struct EnvPage: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onAppear {
             env.load()
-            if let window, !window.hasChosenWidth { window.wantedWidth = 560 }
         }
         .onDisappear {
             env.hide()
-            window?.wantedWidth = nil
         }
         .background { EnvWatch(env: env, files: files) }
     }

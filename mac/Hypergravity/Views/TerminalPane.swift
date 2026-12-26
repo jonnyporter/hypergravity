@@ -66,13 +66,15 @@ final class MacTerminal {
                 return
             }
             drawer.tabs.replace(with: list.terminals)
+            // The view tells its size with the first layout; a shell must not start before it.
+            for _ in 0..<20 where room == .zero { try await Task.sleep(for: .milliseconds(25)) }
             if let target {
                 guard list.terminals.contains(where: { $0.id == target }) else {
                     drawer.problem = Copy.Terminal.empty
                     return
                 }
                 select(target)
-            } else if list.terminals.isEmpty {
+            } else if !list.terminals.contains(where: \.isLive) {
                 drawer.tabs.add(try await api.createTerminal(request(session)))
             }
         } catch { if !Task.isCancelled { drawer.problem = error.localizedDescription } }

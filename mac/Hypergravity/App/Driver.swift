@@ -96,6 +96,7 @@ final class Driver {
             case "model": desk.current?.showMac(.model(words.count > 1 ? words[1] : desk.app.models.first?.id ?? ""))
             default: desk.current?.showMac()
             }
+        case "rules": desk.current?.showRules(tab: rest == "night" ? .night : rest == "week" ? .week : .active)
         case "import": desk.current?.isImporting = rest != "off"
         case "alone": if let id = desk.current?.sessionID { desk.openAlone(id) }
         case "do":

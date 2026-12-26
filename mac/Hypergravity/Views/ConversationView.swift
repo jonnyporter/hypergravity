@@ -457,7 +457,8 @@ struct ConversationView: View {
                             visibleStepCount: visibleSteps,
                             handover: now.work?.handover,
                             latestHandOverID: latestHandOverID,
-                            agents: app.agents
+                            agents: app.agents,
+                            isLastAnswer: item.id == lastAnswerID
                         )
                         .id(item.id)
                     }
@@ -735,8 +736,8 @@ struct ConversationView: View {
         )
     }
 
-    private var lastAssistantAnswer: String? {
-        VoiceControlsModel.lastAssistantAnswer(in: socket.messages)
+    private var lastAnswerID: String? {
+        socket.messages.last { $0.role == .assistant && !$0.content.isEmpty }?.id
     }
 
     private var isSteering: Bool { isWorking && conversation.hasDraft }
@@ -745,28 +746,12 @@ struct ConversationView: View {
         @Bindable var conversation = conversation
         // There is one filled button on the page, and the next step comes first.
         let isFilled = now.row?.filled == nil
-        let target = MacSpeechPlayback.Target.answer(sessionID: session.id)
-        let isReading = MacSpeechPlayback.shared.isReading(target)
-        let isPreparingVoice = MacSpeechPlayback.shared.activeTarget == target && MacSpeechPlayback.shared.isPreparing
         let canSendNow = !conversation.sendingDraft && voice.canSend(
             hasTextOrImages: conversation.hasDraft,
             isConnected: socket.connectionState.isConnected,
             agentID: session.agentID,
             acceptsAudio: acceptsAudio
         )
-        let readAction: (() -> Void)? = (lastAssistantAnswer != nil || isReading || isPreparingVoice)
-            ? {
-                speechError = nil
-                guard let text = lastAssistantAnswer else {
-                    MacSpeechPlayback.shared.stop()
-                    return
-                }
-                let started = MacSpeechPlayback.shared.toggleAnswer(text, sessionID: session.id)
-                if !started, let error = MacSpeechPlayback.shared.error {
-                    speechError = error.message
-                }
-            }
-            : nil
         return MessageBox(
             prompt: ChoiceWords.prompt(isWorking: isWorking, isWaiting: now.approval != nil || now.question != nil),
             text: $conversation.draft,
@@ -779,9 +764,6 @@ struct ConversationView: View {
             voiceSource: dictationSource,
             acceptsAudio: acceptsAudio,
             isImportedPhoneSession: session.isImportedPhone,
-            readAloudAction: readAction,
-            isReadingAloud: isReading,
-            isPreparingVoice: isPreparingVoice,
             onSend: { send(now: false) }
         ) {
             ModeChoice(
@@ -812,6 +794,7 @@ struct ConversationView: View {
                     } : nil
                 ) { change(SessionChanges(worker: $0)) }
                 SessionFolder(session: session) { change(SessionChanges(folder: $0)) }
+                    .layoutPriority(-1)
             }
         } actions: {
             if isSteering {
@@ -1470,6 +1453,36 @@ struct OpeningSession: View {
     }
 }
 
+/// Reads the last answer. It shows under the pointer, and stays while it reads.
+private struct AnswerVoice: View {
+    let text: String
+    let sessionID: String
+
+    @State private var isOver = false
+    @State private var problem: String?
+
+    var body: some View {
+        let target = MacSpeechPlayback.Target.answer(sessionID: sessionID)
+        let isReading = MacSpeechPlayback.shared.isReading(target)
+        let isPreparing = MacSpeechPlayback.shared.activeTarget == target && MacSpeechPlayback.shared.isPreparing
+        VStack(alignment: .leading, spacing: 4) {
+            ReadAloudButton(title: Copy.Speaking.readAloud, isReading: isReading, isPreparing: isPreparing) {
+                problem = nil
+                if !MacSpeechPlayback.shared.toggleAnswer(text, sessionID: sessionID) {
+                    problem = MacSpeechPlayback.shared.error?.message
+                }
+            }
+            .opacity(isOver || isReading || isPreparing ? 1 : 0)
+            if let problem {
+                ProblemLine(text: problem) { self.problem = nil }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .onHover { isOver = $0 }
+    }
+}
+
 /// A message or what was done. Compared by value, so that only the last one is drawn again
 /// while it writes.
 private struct TranscriptItemView: View {
@@ -1482,12 +1495,16 @@ private struct TranscriptItemView: View {
     var handover: Work.Handover? = nil
     var latestHandOverID: String? = nil
     var agents: [AgentInfo] = []
+    var isLastAnswer = false
 
     var body: some View {
         switch item {
         case let .message(message) where message.role == .assistant:
-            MessageText(text: message.content)
-                .equatable()
+            VStack(alignment: .leading, spacing: 4) {
+                MessageText(text: message.content)
+                    .equatable()
+                if isLastAnswer { AnswerVoice(text: message.content, sessionID: sessionID) }
+            }
                 .contextMenu {
                     Button("Copy answer") { Clipboard.copy(message.content) }
                     Button(Copy.Speaking.readAloud) {

@@ -11,24 +11,33 @@ struct GuestShareSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(session.title).type(.macBar).lineLimit(1)
-            Text(Copy.Places.guestPrivacyNote).type(.macBody)
+            Text(session.title).type(.macBar).foregroundStyle(HG.ink).lineLimit(1)
+            Text(Copy.Places.guestPrivacyNote)
+                .type(.macBody)
+                .foregroundStyle(HG.muted)
+                .fixedSize(horizontal: false, vertical: true)
             if let created {
-                Text(verbatim: created.url).textSelection(.enabled).privacySensitive().type(.macNote)
+                Text(verbatim: created.url)
+                    .textSelection(.enabled)
+                    .privacySensitive()
+                    .type(.macMonoSmall)
+                    .foregroundStyle(HG.ink)
+                    .fixedSize(horizontal: false, vertical: true)
                 Button("Copy link") { // words: draft
                     let board = NSPasteboard.general
                     board.clearContents()
                     board.setString(created.url, forType: .string)
                     board.setString("", forType: .init("org.nspasteboard.ConcealedType"))
                 }
+                .buttonStyle(.macQuiet(HG.accentText, .macRow))
             } else {
-                Picker(Copy.Places.share, selection: $ttl) {
-                    ForEach(GuestTTL.allCases) { Text($0.label).tag($0) }
-                }.pickerStyle(.segmented).labelsHidden()
+                SegmentRow(label: Copy.Places.share, options: GuestTTL.allCases, selection: $ttl) { $0.label }
             }
             if let problem { ProblemLine(text: problem) { self.problem = nil } }
             HStack {
-                Button("Close") { dismiss() }.keyboardShortcut(.cancelAction) // words: draft
+                Button("Close") { dismiss() } // words: draft
+                    .buttonStyle(.macPill(isFilled: false))
+                    .keyboardShortcut(.cancelAction)
                 Spacer()
                 Button(created == nil ? Copy.Places.createLink : Copy.Places.revoke) {
                     guard let client = app.client else { return }
@@ -45,10 +54,16 @@ struct GuestShareSheet: View {
                             }
                         } catch { problem = error.localizedDescription }
                     }
-                }.keyboardShortcut(.defaultAction).disabled(!app.isConnected)
+                }
+                .buttonStyle(.macPill())
+                .keyboardShortcut(.defaultAction)
+                .disabled(!app.isConnected)
             }.disabled(busy)
         }
-        .padding(28).frame(width: 440).interactiveDismissDisabled(busy)
+        .padding(26)
+        .frame(width: 420, alignment: .leading)
+        .background(HG.raised)
+        .interactiveDismissDisabled(busy)
     }
 }
 
@@ -120,6 +135,10 @@ struct SessionPlacesMenu: View {
                         }.disabled(destinations.isEmpty || session.isActive)
                     }
                 }
+                // Set like the names beside it, not as a button of the system.
+                .menuStyle(.button)
+                .buttonStyle(.macQuiet())
+                .menuIndicator(.hidden)
                 .fixedSize()
                 .disabled(moving || !app.isConnected)
             }

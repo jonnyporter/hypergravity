@@ -29,9 +29,6 @@ struct MessageBox<Choices: View, Actions: View>: View {
     var acceptsAudio = false
     var isImportedPhoneSession = false
     var showAudioModePicker = true
-    var readAloudAction: (() -> Void)? = nil
-    var isReadingAloud = false
-    var isPreparingVoice = false
     let onSend: () -> Void
     @ViewBuilder let choices: Choices
     @ViewBuilder let actions: Actions
@@ -214,14 +211,6 @@ struct MessageBox<Choices: View, Actions: View>: View {
     private var footerActions: some View {
         HStack(spacing: 10) {
             if let attachments { captureButton(attachments) }
-            if let readAloudAction {
-                ReadAloudButton(
-                    title: Copy.Speaking.readAloud,
-                    isReading: isReadingAloud,
-                    isPreparing: isPreparingVoice,
-                    action: readAloudAction
-                )
-            }
             if let voice {
                 VoiceMicControl(
                     voice: voice,

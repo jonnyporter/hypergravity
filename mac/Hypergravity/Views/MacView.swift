@@ -543,10 +543,12 @@ private struct MacOverview: View {
                     if isExpanded, let cost = workerEntry?.cost {
                         Text(cost.line(isLocal: false))
                     }
-                    ForEach(Array(agent.notes.enumerated()), id: \.offset) { _, note in
-                        Text.marked(note, code: Sized.mono, HG.muted)
+                    if isExpanded {
+                        ForEach(Array(agent.notes.enumerated()), id: \.offset) { _, note in
+                            Text.marked(note, code: Sized.mono, HG.muted)
+                        }
                     }
-                    if (workerEntry?.usage.count ?? 0) > 1 || workerEntry?.cost != nil {
+                    if (workerEntry?.usage.count ?? 0) > 1 || workerEntry?.cost != nil || !agent.notes.isEmpty {
                         Button {
                             if isExpanded { expandedWorkerIDs.remove(agent.id) } else { expandedWorkerIDs.insert(agent.id) }
                         } label: {
@@ -571,8 +573,18 @@ private struct MacOverview: View {
                     ForEach(Array(agent.usage.enumerated()), id: \.offset) { _, usage in
                         Text(usage.words())
                     }
-                    ForEach(Array(agent.notes.enumerated()), id: \.offset) { _, note in
-                        Text.marked(note, code: Sized.mono, HG.muted)
+                    if !agent.notes.isEmpty {
+                        Button {
+                            if isExpanded { expandedWorkerIDs.remove(agent.id) } else { expandedWorkerIDs.insert(agent.id) }
+                        } label: {
+                            Text(isExpanded ? "Show less" : "Show details") // words: draft
+                        }
+                        .buttonStyle(.macQuiet(HG.dim, .macNote, height: 20))
+                        if isExpanded {
+                            ForEach(Array(agent.notes.enumerated()), id: \.offset) { _, note in
+                                Text.marked(note, code: Sized.mono, HG.muted)
+                            }
+                        }
                     }
                 }
                 .type(.macNote)

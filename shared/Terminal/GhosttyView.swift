@@ -117,11 +117,12 @@ final class VTDisplay: ObservableObject {
         guard let config, let layout else { return }
         guard !drawing else { requested = true; return }
         drawing = true
-        let data = config.output, offset = config.outputOffset, visible = cursorOn
+        let data = config.output, offset = config.outputOffset, visible = cursorOn, typing = config.isEditable
         worker.queue.async { [weak self, worker] in
             worker.update(data, offset: offset, layout: layout)
             let frame = worker.grid?.snapshot() ?? VTFrame()
-            let image = worker.canvas?.draw(frame, bounds: layout.bounds, cursorOn: visible || !frame.blink)
+            // Output of a shell that has ended gets no cursor, which would say one can type.
+            let image = worker.canvas?.draw(frame, bounds: layout.bounds, cursorOn: typing && (visible || !frame.blink))
             let text = frame.text
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }

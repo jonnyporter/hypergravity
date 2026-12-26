@@ -107,8 +107,12 @@ struct TerminalTab: Codable, Equatable, Hashable, Identifiable, Sendable {
     }
 
     func displayTitle(limit: Int = maxTitleLength) -> String {
-        let base = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        return Self.truncateTitle(base.isEmpty ? "shell" : base, limit: limit)
+        var base = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        // An id as a title tells nobody anything; the folder does.
+        if base.isEmpty || (base.count >= 8 && id.hasPrefix(base)) {
+            base = cwd.split(separator: "/").last.map(String.init) ?? "shell"
+        }
+        return Self.truncateTitle(base, limit: limit)
     }
 
     func tabLabel(index: Int? = nil, limit: Int = maxTitleLength) -> String {
