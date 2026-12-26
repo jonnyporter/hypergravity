@@ -25,6 +25,7 @@ from .bridge import (
     KEY_TOOL_NAME,
     SERVER_NAME,
     READ_ONLY_PROXIES,
+    PREVIEW_TOOL_NAMES,
     READ_DOCUMENT_TOOL_NAME,
     SUGGEST_RULE_TOOL_NAME,
     USE_SKILL_TOOL_NAME,
@@ -48,7 +49,7 @@ _KEY_TIMEOUT_SECONDS = 3600
 
 _PLAN_STATUS = {"pending": "pending", "inProgress": "in_progress", "completed": "done"}
 _GATED_PROXY_TOOLS = frozenset({WEB_SEARCH_TOOL_NAME, WEB_FETCH_TOOL_NAME, CALL_TOOL_NAME})
-_CODEX_AUTO_MCP_TOOLS = frozenset({KEY_TOOL_NAME, *READ_ONLY_PROXIES})
+_CODEX_AUTO_MCP_TOOLS = frozenset({KEY_TOOL_NAME, *READ_ONLY_PROXIES, *PREVIEW_TOOL_NAMES})
 _ELICIT_MESSAGE_RE = re.compile(rf"Allow\s+{re.escape(SERVER_NAME)}/([A-Za-z0-9_.-]+)\??")
 _ELICIT_REF_RE = re.compile(rf"{re.escape(SERVER_NAME)}/([A-Za-z0-9_.-]+)")
 _LOOK_ONLY = {
@@ -94,6 +95,7 @@ class Codex:
         self._efforts_of = efforts_of
         self._bridge = PermissionBridge(
             ask_for_key=lambda name, why: self._turn.ask_for_key(name, why),
+            preview_ready=lambda: isinstance(self._turn, AgentTurn) and self._turn.preview_ready(),
             proxy_tool=lambda name, args: self._turn.call_proxy_tool(name, args),
             computer=turn if isinstance(turn, AgentTurn) else None,
             scrub=lambda text: self._turn.scrub_text(text),
@@ -260,6 +262,7 @@ class Codex:
                         "tools": {
                             name: {"approval_mode": "approve"}
                             for name in (KEY_TOOL_NAME, *READ_ONLY_PROXIES,
+                                         *(PREVIEW_TOOL_NAMES if self._bridge.preview_on() else ()),
                                          *sorted(COMPUTER_TOOLS if self._bridge.apps_on() else ()))
                         },
                     }
@@ -485,7 +488,7 @@ class Codex:
             return None
         place = item.get("server") or item.get("namespace") or ""
         tool = item.get("tool")
-        if place != SERVER_NAME or not isinstance(tool, str) or tool not in _GATED_PROXY_TOOLS | COMPUTER_TOOLS | {READ_DOCUMENT_TOOL_NAME}:
+        if place != SERVER_NAME or not isinstance(tool, str) or tool not in _GATED_PROXY_TOOLS | COMPUTER_TOOLS | {READ_DOCUMENT_TOOL_NAME, *PREVIEW_TOOL_NAMES}:
             return None
         if tool in COMPUTER_TOOLS and any(item.get(k) not in (None, SERVER_NAME) for k in ("server", "namespace")):
             return None

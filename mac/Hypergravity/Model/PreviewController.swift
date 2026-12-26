@@ -9,6 +9,7 @@ import ImageIO
 import Observation
 import UniformTypeIdentifiers
 import WebKit
+import Vision
 
 // MARK: - Navigation allowlist and WebKit content rules
 
@@ -1034,6 +1035,9 @@ final class PreviewController {
         didSet { if mode != oldValue { simulatorImage = nil } }
     }
     var simulatorImage: NSImage?
+    var simulatorDeviceID: String?
+    private var singleVisit: String?
+    private var pageIdentity = UUID()
 
     func pinSimulator(_ point: CGPoint) {
         guard (externalPinCountProvider?() ?? draftPins.count) < PreviewPin.maxPerMessage else {
@@ -1193,7 +1197,7 @@ final class PreviewController {
         }
         return PreviewNavigationPolicy(
             projectPorts: ports,
-            allowedOrigins: Set(previewInfo?.allowedOrigins ?? []),
+            allowedOrigins: Set(previewInfo?.allowedOrigins ?? []).union([singleVisit].compactMap { $0 }),
             signInAllowedOrigins: signInAllowedOrigins,
             helperPort: helperPort,
             lmStudioPort: lmStudioPort,
@@ -1462,6 +1466,7 @@ final class PreviewController {
     func goForward() { bridge?.goForward() }
 
     func noteNavigationStarted() {
+        pageIdentity = UUID()
         isLoading = true
         reloadNote = nil
     }
@@ -1943,6 +1948,33 @@ final class PreviewController {
             guard known == confirmedSignInOrigins, localCookieOrigins.isSubset(of: confirmedSignInOrigins),
                   isAttached, !Task.isCancelled else { return refused }
         }
+        if command.tool == "preview_context" {
+            return (true, .object([
+                "mode": .string(mode == .app ? "app" : "simulator"),
+                "origin": Self.origin(of: currentURL).map(JSONValue.string) ?? .null,
+                "udid": simulatorDeviceID.map(JSONValue.string) ?? .null,
+                "page": currentURL.map { _ in JSONValue.string(pageIdentity.uuidString) } ?? .null
+            ]))
+        }
+        if command.tool == "simulator_look" || command.tool == "simulator_screenshot" {
+            guard mode == .simulator, let device = simulatorDeviceID,
+                  command.args["udid"]?.stringValue == device,
+                  let frame = simulatorImage?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return refused }
+            let lines = await Task.detached {
+                let request = VNRecognizeTextRequest()
+                request.recognitionLevel = .fast
+                try? VNImageRequestHandler(cgImage: frame).perform([request])
+                return request.results?.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n") ?? ""
+            }.value
+            guard isAttached, mode == .simulator, simulatorDeviceID == device else { return refused }
+            return (true, .object(["text": .string(String(lines.prefix(8000))),
+                                   "width": .int(frame.width), "height": .int(frame.height)]))
+        }
+        guard mode == .app else { return refused }
+        if let page = command.args["page"]?.stringValue, page != pageIdentity.uuidString { return refused }
+        if isAttached && ["browser_console", "browser_network"].contains(command.tool) {
+            guard let origin = command.origin, origin == Self.origin(of: currentURL) else { return refused }
+        }
         switch command.tool {
         case "browser_console":
             if proofHadSignIn { return refused }
@@ -1956,6 +1988,9 @@ final class PreviewController {
             return (true, .object(["entries": .array(stripped)]))
 
         case "browser_look":
+            defer {
+                if singleVisit != nil { singleVisit = nil; refreshContentRules() }
+            }
             guard let bridge else {
                 return (false, .object(["error": .string(Copy.Preview.openMacView)]))
             }
@@ -1965,6 +2000,11 @@ final class PreviewController {
                 size = preset
             }
             if let rawURL = command.args["url"]?.stringValue, !rawURL.isEmpty {
+                if isAttached, let expected = command.origin, expected.hasPrefix("https://"),
+                   Self.origin(of: rawURL) == expected, command.args["approvedVisit"] == .bool(true) {
+                    singleVisit = expected
+                    refreshContentRules()
+                }
                 guard navigationPolicy.allowsNavigation(to: rawURL) else {
                     return (false, .object(["error": .string(Copy.Preview.portRefused)]))
                 }

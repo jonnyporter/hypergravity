@@ -11,6 +11,8 @@ from typing import Any
 import httpx
 import pytest
 from test_agents import Desk, desk, put_stand_in  # noqa: F401
+from unittest.mock import patch
+from hypergravity_server.preview.browser_tools import PREVIEW_TOOL_NAMES
 from test_work_taint import Rig, rig  # noqa: F401
 
 from hypergravity_server import words
@@ -662,7 +664,10 @@ async def test_claude_disallows_web_and_wires_bridge(rig: Rig) -> None:
     claude = ClaudeCode("claude", {}, turn, None)
     await claude.open()
     try:
-        _, listed = await _call_mcp(claude._bridge, "tools/list")
+        _, offline = await _call_mcp(claude._bridge, "tools/list")
+        assert not set(PREVIEW_TOOL_NAMES).intersection(t["name"] for t in offline["result"]["tools"])
+        with patch.object(turn, "preview_ready", return_value=True):
+            _, listed = await _call_mcp(claude._bridge, "tools/list")
         assert [t["name"] for t in listed["result"]["tools"]] == [
             TOOL_NAME,
             KEY_TOOL_NAME,
@@ -734,7 +739,10 @@ async def test_codex_narrows_elicitation_auto_accept_and_maps_proxy_tools(rig: R
     codex = Codex("codex", {}, turn, "codex-1")
     await codex._bridge.start()
     try:
-        _, listed = await _call_mcp(codex._bridge, "tools/list")
+        _, offline = await _call_mcp(codex._bridge, "tools/list")
+        assert not set(PREVIEW_TOOL_NAMES).intersection(t["name"] for t in offline["result"]["tools"])
+        with patch.object(turn, "preview_ready", return_value=True):
+            _, listed = await _call_mcp(codex._bridge, "tools/list")
         assert [t["name"] for t in listed["result"]["tools"]] == [KEY_TOOL_NAME, *PROXY_TOOL_NAMES]
 
         tools_cfg = codex._mcp_configs()[0]["mcp_servers"][SERVER_NAME]["tools"]
@@ -814,7 +822,10 @@ async def test_acp_maps_verified_proxy_tools_and_blocks_spoofing(rig: Rig, tmp_p
     acp = AcpAgent(["agy", "acp"], "Antigravity", "Sign in", {}, turn, "agy-1")
     await acp._bridge.start()
     try:
-        _, listed = await _call_mcp(acp._bridge, "tools/list")
+        _, offline = await _call_mcp(acp._bridge, "tools/list")
+        assert not set(PREVIEW_TOOL_NAMES).intersection(t["name"] for t in offline["result"]["tools"])
+        with patch.object(turn, "preview_ready", return_value=True):
+            _, listed = await _call_mcp(acp._bridge, "tools/list")
         assert [t["name"] for t in listed["result"]["tools"]] == [KEY_TOOL_NAME, *PROXY_TOOL_NAMES]
 
         options = [

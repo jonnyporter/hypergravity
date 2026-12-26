@@ -125,6 +125,7 @@ class PermissionBridge:
         ask_for_key: KeyAsker | None = None,
         proxy_tool: ProxyHandler | None = None,
         computer: AgentTurn | None = None,
+        preview_ready: Callable[[], bool] | None = None,
         scrub: Scrubber | None = None,
         authorization: str | None = None,
         check_caller: CallerCheck | None = None,
@@ -136,6 +137,7 @@ class PermissionBridge:
         self._ask_for_key = ask_for_key
         self._proxy_tool = proxy_tool
         self._computer = computer
+        self._preview_ready = preview_ready or (computer.preview_ready if computer else None)
         self._scrub = scrub
         self._check_caller = check_caller
         self._server_name = server_name
@@ -333,6 +335,9 @@ class PermissionBridge:
             work.cancel()
             await asyncio.gather(work, return_exceptions=True)
 
+    def preview_on(self) -> bool:
+        return self._preview_ready is None or self._preview_ready()
+
     def apps_on(self) -> bool:
         return self._computer is not None and self._computer.apps_on()
 
@@ -389,7 +394,8 @@ class PermissionBridge:
                 }
             )
         if self._proxy_tool is not None:
-            tools.extend(_proxy_tool_definitions())
+            tools.extend(item for item in _proxy_tool_definitions()
+                         if item["name"] not in PREVIEW_TOOL_NAMES or self.preview_on())
         if self.apps_on():
             for definition in DEFINITIONS:
                 tool = definition["function"]

@@ -2448,6 +2448,7 @@ enum ClientEvent: Encodable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
+        case previewRPC = "preview_rpc"
         case locale
         case type
         case content
@@ -2508,6 +2509,7 @@ enum ClientEvent: Encodable, Sendable {
             try c.encode(contextLength, forKey: .contextLength)
         case .previewAttached:
             try c.encode("preview_attached", forKey: .type)
+            try c.encode(true, forKey: .previewRPC)
         case .previewDetached:
             try c.encode("preview_detached", forKey: .type)
         case .stopGeneration:

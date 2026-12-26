@@ -1347,3 +1347,83 @@ async def test_preview_prefers_running_project_action(tmp_path: Path, monkeypatc
         await launch(url)
         program.started_at = "2026-12-26T00:03:00Z"
         assert (await mac.get(endpoint)).json()["url"] == fallback
+
+
+async def test_agent_preview_requires_verified_mac_and_taints_loopback(tmp_path, monkeypatch):
+    from hypergravity_server.agents.bridge import PermissionBridge
+    from hypergravity_server.agents.turn import AgentTurn
+
+    async with _upstream_app() as port, _helper(tmp_path, monkeypatch) as (app, mac, _, _token):
+        project = (tmp_path / "site").resolve()
+        sid = await _create_session(mac, project)
+        agent = app.state.agent
+        session = await agent.db.get_session(sid)
+        turn = AgentTurn(agent, session, "run")
+        bridge = PermissionBridge(proxy_tool=turn.call_proxy_tool, computer=turn)
+        origin = f"http://127.0.0.1:{port}"
+        app.state.work.projects = FakeProjects([_program(str(project), port, sid)])
+
+        def advertised():
+            return "browser_look" in [t["function"]["name"] for t in agent._definitions(session, False)]
+
+        assert not advertised()
+        assert not any(t["name"] == "browser_look" for t in bridge._tools())
+        assert await turn.call_proxy_tool("browser_look", {}) == (words.OPEN_MAC_VIEW, True)
+
+        class Driver:
+            scope = {}
+            simulator = False
+            async def send_json(self, event):
+                payload = {"mode": "app", "origin": origin}
+                if self.simulator:
+                    payload = {"mode": "simulator", "udid": SIM_UDID_1}
+                    if event["tool"] == "simulator_look":
+                        assert event["args"]["udid"] == SIM_UDID_1
+                        payload = {"text": "Welcome"}
+                elif event["tool"] != "preview_context":
+                    assert event["origin"] == origin
+                    async with httpx.AsyncClient(trust_env=False) as client:
+                        payload = (await client.get(origin + "/hello")).json()
+                res = await mac.post(f"/api/sessions/{sid}/browser/result", headers={MAC_APP_HEADER: MAC_SECRET},
+                                     json={"request_id": event["request_id"], "ok": True, "payload": payload})
+                assert res.status_code == 200
+
+        driver = Driver()
+        driver.app = app
+        hub = app.state.work.browser_commands
+        hub.attach(sid, driver)
+        assert not advertised()
+        await hub.verify(sid, driver)
+        assert advertised()
+        assert any(t["name"] == "browser_look" for t in bridge._tools())
+        assert not hub.driver("other")
+        output, failed = await turn.call_proxy_tool("browser_look", {})
+        assert not failed and "GET" in output
+        assert agent.tainted_by(sid)
+        from hypergravity_server.models import ChatMessage, ToolCallItem
+        from hypergravity_server.db import utc_now
+
+        tc = ToolCallItem(id="local", name="browser_look", arguments_json="{}")
+        msg = ChatMessage(id="local-msg", role="assistant", session_id=sid, tool_calls=[tc], created_at=utc_now())
+        await agent.db.add_message(msg)
+        await agent._execute_single_tool_call(session_id=sid, run_id="run", assistant_msg=msg, tc=tc)
+        assert tc.status == "completed" and "GET" in tc.output
+        assert (await turn.call_proxy_tool("browser_look", {"url": "http://localhost:1"}))[1]
+        task = asyncio.create_task(turn.call_proxy_tool("browser_click", {"target": "e1"}))
+        async with asyncio.timeout(5):
+            while not (pending := await agent.db.list_pending_approvals(sid)):
+                if task.done():
+                    pytest.fail(str(task.result()))
+                await asyncio.sleep(0.02)
+        assert (await agent.resolve_approval(pending[0].id, "reject", expected_session_id=sid)).ok
+        assert (await task)[1]
+        driver.simulator = True
+        service = app.state.simulators = FakeSimulatorService()
+        service.claim(SIM_UDID_1, "other")
+        assert (await turn.call_proxy_tool("simulator_look", {}))[1]
+        service.release_session("other")
+        output, failed = await turn.call_proxy_tool("simulator_look", {})
+        assert not failed and "Welcome" in output
+        assert (await turn.call_proxy_tool("browser_look", {}))[1]
+        hub.detach(sid, driver)
+        assert not advertised()

@@ -19,7 +19,7 @@ from ..files.hiding import Values, hidden
 from ..files.rules import FOR_AGENTS
 from ..lmstudio import AccumulatedToolCall, AnswerReader, StreamEvent, assemble_tool_calls
 from ..models import ChatMessage, Instructions, SessionSummary
-from ..tools import TOOL_DEFINITIONS
+from ..tools import PREVIEW_TOOLS, TOOL_DEFINITIONS
 from .checks import EndpointProtocol
 from .endpoint_url import EndpointURLError, endpoint_api_url
 from .keychain import KeychainError, KeychainStore
@@ -1007,6 +1007,7 @@ async def stream_endpoint_turn(
     history: list[ChatMessage],
     *,
     scrubber: SecretScrubber,
+    preview_ready: bool = False,
     nudge: bool = False,
     agreed: Agreed | None = None,
     project_instructions: Instructions | None = None,
@@ -1057,6 +1058,9 @@ async def stream_endpoint_turn(
             reader = AnthropicAnswerReader(source=endpoint.name)
         else:
             raise AgentProblem(words.ENDPOINT_NOT_CONFIGURED)
+        if not preview_ready:
+            body["tools"] = [spec for spec in body["tools"]
+                             if spec.get("function", spec).get("name") not in PREVIEW_TOOLS]
     except EndpointURLError as exc:
         raise AgentProblem(str(exc)) from None
 
@@ -1111,6 +1115,7 @@ async def run_remote_api(
                 fresh_session,
                 history,
                 scrubber=scrubber,
+                preview_ready=runner.preview_ready(fresh_session.id),
                 nudge=nudge,
                 agreed=agreed,
                 project_instructions=project_instructions,

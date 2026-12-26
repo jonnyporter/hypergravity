@@ -28,6 +28,7 @@ from .bridge import (
     KEY_TOOL_NAME,
     SERVER_NAME,
     READ_ONLY_PROXIES,
+    PREVIEW_TOOL_NAMES,
     READ_DOCUMENT_TOOL_NAME,
     SUGGEST_RULE_TOOL_NAME,
     TOOL_NAME,
@@ -51,7 +52,8 @@ _HIDDEN = {"ToolSearch", "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "T
            "EnterPlanMode", "ExitPlanMode", "AskUserQuestion"}
 _GATED_PROXY_TOOLS = (WEB_SEARCH_TOOL_NAME, WEB_FETCH_TOOL_NAME, CALL_TOOL_NAME)
 _MCP_COMPUTER = frozenset(f"mcp__{SERVER_NAME}__{name}" for name in COMPUTER_TOOLS)
-_MCP_READ_ONLY_PROXY = frozenset(f"mcp__{SERVER_NAME}__{name}" for name in READ_ONLY_PROXIES)
+_MCP_READ_ONLY_PROXY = frozenset(f"mcp__{SERVER_NAME}__{name}" for name in READ_ONLY_PROXIES + PREVIEW_TOOL_NAMES)
+_MCP_PREVIEW = frozenset(f"mcp__{SERVER_NAME}__{name}" for name in PREVIEW_TOOL_NAMES)
 _MCP_GATED_PROXY = frozenset(f"mcp__{SERVER_NAME}__{name}" for name in _GATED_PROXY_TOOLS)
 _LOOK_ONLY = "This session may only look at things. Say what you would do instead."
 # So many seconds a question waits for the words before it.
@@ -81,6 +83,7 @@ class ClaudeCode:
         self._bridge = PermissionBridge(
             self._decide,
             ask_for_key=lambda name, why: self._turn.ask_for_key(name, why),
+            preview_ready=lambda: isinstance(self._turn, AgentTurn) and self._turn.preview_ready(),
             proxy_tool=lambda name, args: self._turn.call_proxy_tool(name, args),
             computer=turn if isinstance(turn, AgentTurn) else None,
             scrub=lambda text: self._turn.scrub_text(text),
@@ -152,6 +155,8 @@ class ClaudeCode:
             f"mcp__{SERVER_NAME}__{KEY_TOOL_NAME}",
             *(f"mcp__{SERVER_NAME}__{name}" for name in READ_ONLY_PROXIES),
         ]
+        if self._bridge.preview_on():
+            allow_mcp.extend(sorted(_MCP_PREVIEW))
         if self._bridge.apps_on():
             allow_mcp.extend(sorted(_MCP_COMPUTER))
         # Let web/tool calls go straight to PermissionBridge so approval runs once, outside ask/plan.
@@ -555,7 +560,7 @@ class ClaudeCode:
                 return
         if name in _HIDDEN:
             return
-        if name in _MCP_GATED_PROXY or name in _MCP_COMPUTER or name == f"mcp__{SERVER_NAME}__{READ_DOCUMENT_TOOL_NAME}":
+        if name in _MCP_GATED_PROXY or name in _MCP_PREVIEW or name in _MCP_COMPUTER or name == f"mcp__{SERVER_NAME}__{READ_DOCUMENT_TOOL_NAME}":
             self._proxy_steps.add(id)
             return
         if self._turn.has_step(id) and self._turn.parent_of(id) != parent_call_id:

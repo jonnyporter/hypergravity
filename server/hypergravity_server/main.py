@@ -623,7 +623,8 @@ async def dispatch_ws_client_event(
             return
         if websocket is not None:
             hub = agent.keeper.browser_commands if agent.keeper is not None else browser_commands
-            hub.attach(session_id, websocket)
+            if hub.attach(session_id, websocket) and payload.get("preview_rpc") is True:
+                asyncio.create_task(hub.verify(session_id, websocket))
     elif msg_type == "preview_detached":
         if caller_is_phone or not has_rights(rights, "mac_only"):
             await send_json({"type": "error", "message": words.MAC_ONLY})

@@ -1824,6 +1824,9 @@ class AgentTurn:
             )
         )
 
+    def preview_ready(self) -> bool:
+        return self._runner.preview_ready(self.session.id)
+
     def apps_on(self) -> bool:
         runner = self._runner
         return bool(
@@ -1879,6 +1882,18 @@ class AgentTurn:
 
     async def call_proxy_tool(self, name: str, arguments: dict[str, Any]) -> tuple[str, bool]:
         """Execute a PermissionBridge tool with taint tracking and secret scrubbing."""
+        from ..preview.browser_tools import PREVIEW_TOOL_NAMES
+        if name in PREVIEW_TOOL_NAMES:
+            from ..preview.dispatch import dispatch
+            if not self.preview_ready():
+                return words.OPEN_MAC_VIEW, True
+            step_id = "preview_" + uuid.uuid4().hex
+            await self.step(step_id, name, arguments)
+            message, tool = self._steps[step_id]
+            output, error = await dispatch(self._runner, await self.session_now(), self._run_id,
+                                           message, tool, arguments)
+            await self.end_step(step_id, output=output, worked=not error)
+            return output, error
         if name == "suggest_rule":
             await self._ensure_nets()
             result = await self._runner.suggest_rule(await self.session_now(), arguments, self.scrub_text)

@@ -25,6 +25,8 @@ from .bridge import (
     KEY_TOOL_NAME,
     SERVER_NAME,
     READ_ONLY_PROXIES,
+    PREVIEW_TOOL_NAMES,
+    bridge_preview_tool_definitions,
     READ_DOCUMENT_TOOL_NAME,
     SUGGEST_RULE_TOOL_NAME,
     USE_SKILL_TOOL_NAME,
@@ -51,6 +53,7 @@ _PLAN_STATUS = {"pending": "pending", "in_progress": "in_progress", "completed":
 _ENDINGS = {"max_tokens": "cut_off", "max_turn_requests": "turn_limit", "cancelled": "stopped"}
 _OUR_MCP_ALLOWED_KEYS: dict[str, frozenset[str]] = {
     **APP_INPUTS,
+    **{spec["name"]: frozenset(spec["inputSchema"]["properties"]) for spec in bridge_preview_tool_definitions()},
     KEY_TOOL_NAME: frozenset({"name", "why"}),
     WEB_SEARCH_TOOL_NAME: frozenset({"query"}),
     WEB_FETCH_TOOL_NAME: frozenset({"url"}),
@@ -114,6 +117,7 @@ class AcpAgent:
         self._session_id = ref
         self._bridge = PermissionBridge(
             ask_for_key=lambda name, why: self._turn.ask_for_key(name, why, who=self._name),
+            preview_ready=lambda: isinstance(self._turn, AgentTurn) and self._turn.preview_ready(),
             proxy_tool=lambda name, args: self._turn.call_proxy_tool(name, args),
             computer=turn if isinstance(turn, AgentTurn) and apps else None,
             scrub=lambda text: self._turn.scrub_text(text),
@@ -431,7 +435,7 @@ class AcpAgent:
         known = self._steps.setdefault(id, {})
         known.update({k: v for k, v in update.items() if v is not None})
         matched, verified_server = self._match_our_mcp_tool(known)
-        if id in self._proxy_steps or (verified_server and matched in _GATED_PROXY_TOOLS | COMPUTER_TOOLS | {READ_DOCUMENT_TOOL_NAME}):
+        if id in self._proxy_steps or (verified_server and matched in _GATED_PROXY_TOOLS | COMPUTER_TOOLS | {READ_DOCUMENT_TOOL_NAME, *PREVIEW_TOOL_NAMES}):
             self._proxy_steps.add(id)
             if known.get("status") in ("completed", "failed"):
                 self._proxy_steps.discard(id)
@@ -659,7 +663,7 @@ class AcpAgent:
         if matched in COMPUTER_TOOLS:
             allowed = verified_server and self._bridge.apps_on()
         elif (
-            (matched in READ_ONLY_PROXIES and verified_server)
+            (matched in READ_ONLY_PROXIES + PREVIEW_TOOL_NAMES and verified_server)
             or matched == KEY_TOOL_NAME
         ):
             allowed = True

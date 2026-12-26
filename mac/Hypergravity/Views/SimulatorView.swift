@@ -91,6 +91,7 @@ struct SimulatorView: View {
         .task { await refresh() }
         .task(id: "\(selected ?? ""):\(screenAccess):\(restart)") {
             controller.simulatorImage = nil
+            controller.simulatorDeviceID = device?.udid
             lastPoint = nil
             text = ""
             guard let device else { return }

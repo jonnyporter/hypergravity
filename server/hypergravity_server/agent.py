@@ -91,6 +91,7 @@ from .tools import (
     TOOL_DEFINITIONS,
     WEB_TOOLS,
     FilePreimageMismatchError,
+    PREVIEW_TOOLS,
     ToolExecutionResult,
     WorkspaceSecurityError,
     build_tool_preview,
@@ -4458,14 +4459,21 @@ class AgentRunner:
 
     async def _tools_for(self, session: SessionSummary) -> list[dict[str, Any]]:
         if self.computer is None or not self.computer.is_on(session.id):
-            return TOOL_DEFINITIONS
+            return self._definitions(session, False)
         can_see = await self._is_model_vision_capable(session.model_id)
         return self._definitions(session, can_see)
 
     def _definitions(self, session: SessionSummary, can_see: bool) -> list[dict[str, Any]]:
-        if self.computer is None:
-            return TOOL_DEFINITIONS
-        return TOOL_DEFINITIONS + self.computer.definitions(session.id, can_see=can_see)
+        definitions = TOOL_DEFINITIONS
+        if not self.preview_ready(session.id):
+            definitions = [item for item in definitions if item["function"]["name"] not in PREVIEW_TOOLS]
+        if self.computer is None or not self.computer.is_on(session.id):
+            return definitions
+        return definitions + self.computer.definitions(session.id, can_see=can_see)
+
+    def preview_ready(self, sid: str) -> bool:
+        hub = getattr(self.keeper, "browser_commands", None)
+        return hub is not None and hub.driver(sid) is not None
 
     async def _stream_llm_step(
         self,
@@ -5993,7 +6001,7 @@ class AgentRunner:
         is_rule = await self.is_rule_session(session_id)
         exec_sandbox_policy = pinned_sandbox_policy
         if (
-            tc.name in APPROVAL_REQUIRED_TOOLS
+            tc.name in APPROVAL_REQUIRED_TOOLS - PREVIEW_TOOLS
             or (bool(tainted) and _is_taint_gated(tc.name))
             or (is_rule and is_taint_gated(tc.name))
         ):
@@ -6624,7 +6632,11 @@ class AgentRunner:
         guard_cfg = self.guard_settings()
         emptied_guard: Guard | None = None
         try:
-            if tc.name in _META_TOOLS:
+            if tc.name in PREVIEW_TOOLS:
+                from .preview.dispatch import dispatch
+                output, failed = await dispatch(self, session, run_id, assistant_msg, tc, arguments)
+                exec_res = ToolExecutionResult(output=output, is_error=failed)
+            elif tc.name in _META_TOOLS:
                 exec_res = await self._execute_meta_tool(
                     session,
                     tc.name,

@@ -499,6 +499,12 @@ final class PreviewTests: XCTestCase {
         controller.bindBridge(bridge)
         await controller.loadPreviewAndProof()
 
+        let context = await controller.executeBrowserCommand(.init(requestID: "context", tool: "preview_context"))
+        XCTAssertTrue(context.ok)
+        guard case let .object(fields) = context.payload else { return XCTFail("Missing Preview context") }
+        XCTAssertEqual(fields["mode"], .string("app"))
+        XCTAssertEqual(fields["origin"], .string("http://127.0.0.1:5173"))
+
         for i in 1...250 {
             controller.consoleBuffer.append(PreviewConsoleEntry(level: "error", text: "err \(i)"))
             controller.networkBuffer.append(PreviewNetworkEntry(

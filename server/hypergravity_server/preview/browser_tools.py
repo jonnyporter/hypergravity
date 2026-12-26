@@ -994,6 +994,20 @@ class BrowserCommandHub:
         self._mac_sockets: dict[str, list[Any]] = {}
         self._pending: dict[str, dict[str, _PendingCommand]] = {}
         self._cancel_epoch: dict[str, int] = {}
+        self._drivers: dict[str, Any] = {}
+
+    def driver(self, session_id: str) -> Any:
+        return self._drivers.get(session_id)
+
+    async def verify(self, session_id: str, ws: Any) -> None:
+        # Only the app with the in-memory launch secret can answer via /browser/result.
+        try:
+            ok, data = await self.send(session_id, "preview_context", {}, socket=ws)
+        except BrowserCommandError:
+            return
+        if (ok and isinstance(data, dict) and data.get("mode") in ("app", "simulator")
+                and ws in self._mac_sockets.get(session_id, ())):
+            self._drivers[session_id] = ws
 
     def attach(self, session_id: str, ws: Any) -> bool:
         """Register an attached Mac Preview socket. Phone and guest sockets are rejected."""
@@ -1006,6 +1020,8 @@ class BrowserCommandHub:
 
     def detach(self, session_id: str, ws: Any | None = None) -> int:
         """Detach a Mac Preview socket (or all sockets for `session_id`) and cancel its pending RPCs."""
+        if ws is None or self.driver(session_id) is ws:
+            self._drivers.pop(session_id, None)
         if ws is None:
             self._mac_sockets.pop(session_id, None)
             return self.cancel_session(session_id)
@@ -1051,6 +1067,7 @@ class BrowserCommandHub:
         total = 0
         for session_id in list(self._pending):
             total += self.cancel_session(session_id)
+        self._drivers.clear()
         self._mac_sockets.clear()
         return total
 
@@ -1088,10 +1105,11 @@ class BrowserCommandHub:
         *,
         origin: str | None = None,
         timeout: float | None = None,
+        socket: Any = None,
         send_fn: Callable[[Any, dict[str, Any]], Awaitable[None]] | None = None,
     ) -> tuple[bool, Any]:
         """Send `browser_command` to one attached Mac Preview socket and await its result."""
-        candidates = [ws for ws in self._mac_sockets.get(session_id, ()) if _is_mac_socket(ws)]
+        candidates = [ws for ws in self._mac_sockets.get(session_id, ()) if _is_mac_socket(ws) and (socket is None or socket is ws)]
         if not candidates:
             raise BrowserUnavailableError(words.OPEN_MAC_VIEW)
         sender = send_fn or _default_send
@@ -1237,6 +1255,8 @@ class PreviewToolRunner:
         raw_arguments: dict[str, Any],
         *,
         target_info: Mapping[str, Any] | None = None,
+        socket: Any = None,
+        page: str | None = None,
         send_fn: Callable[[Any, dict[str, Any]], Awaitable[None]] | None = None,
     ) -> tuple[str, bool]:
         try:
@@ -1325,12 +1345,21 @@ class PreviewToolRunner:
                 except Exception as exc:
                     return self._scrub_text(session_id, cap_text(str(exc))), True
 
+        if socket is not None:
+            arguments = dict(arguments)
+            if tool_name in SIMULATOR_TOOL_NAMES and self._simulator_udid:
+                arguments["udid"] = self._simulator_udid(session_id)
+            if tool_name == BROWSER_LOOK_TOOL_NAME and policy.origin and policy.origin.startswith("https://"):
+                arguments["approvedVisit"] = True
+            if page:
+                arguments["page"] = page
         try:
             ok, payload = await self._commands.send(
                 session_id,
                 tool_name,
                 arguments,
                 origin=policy.origin,
+                socket=socket,
                 send_fn=send_fn,
             )
         except BrowserCommandError as exc:
