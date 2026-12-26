@@ -39,7 +39,8 @@ from .drafts import DraftFollower
 from .files import env
 from .files.hiding import Values, without_secrets
 from .files.net import Nets, scrub_image_data_url
-from .work_agreed import _fresh_values, _merge_net_values
+from .work_agreed import _merge_net_values
+from .git_multi import take_multi_snapshot
 from .git_work import GitProblem, name_copy, take_snapshot
 from .guards import FileEmptiedError, GuardSettings, SessionGuard
 from .lmstudio import DEFAULT_CONTEXT, AccumulatedToolCall, LMStudioClient, LMStudioError, StreamEvent
@@ -2603,13 +2604,78 @@ class AgentRunner:
             await self._note_files(session, applied[-1].id, begins_run=False)
         return applied
 
+    def _session_repos(self, session: SessionSummary) -> list[Any]:
+        record = self.keeper.record_of(session.id) if self.keeper is not None else None
+        raw = getattr(record, "repos", None) if record is not None else None
+        return list(raw) if raw else []
+
+    def _session_folders(
+        self, session: SessionSummary, *, include_read_only: bool = True
+    ) -> list[str]:
+        folders: list[str] = []
+        for folder in (session.workspace_path, session.copy_of):
+            if folder:
+                folders.append(folder)
+        for repo in self._session_repos(session):
+            if not include_read_only and getattr(repo, "read_only", False):
+                continue
+            for folder in (getattr(repo, "folder", None), getattr(repo, "path", None)):
+                if folder:
+                    folders.append(str(folder))
+        return list(dict.fromkeys(folders))
+
+    def _session_read_only_folders(self, session: SessionSummary) -> list[str]:
+        folders: list[str] = []
+        for repo in self._session_repos(session):
+            if not getattr(repo, "read_only", False):
+                continue
+            for folder in (getattr(repo, "folder", None), getattr(repo, "path", None)):
+                if folder:
+                    folders.append(str(folder))
+        return list(dict.fromkeys(folders))
+
+    def _repo_security(
+        self, session: SessionSummary
+    ) -> tuple[tuple[str, ...], tuple[str, ...], list[Any] | None]:
+        repos = self._session_repos(session)
+        if not repos:
+            return (), (), None
+        read_only: list[str] = []
+        git_paths: list[str] = []
+        for repo in repos:
+            rel_path = str(getattr(repo, "rel_path", "") or "")
+            repo_path = str(getattr(repo, "path", "") or "")
+            repo_folder = str(getattr(repo, "folder", "") or "")
+            if getattr(repo, "read_only", False):
+                if repo_path:
+                    read_only.append(repo_path)
+                if repo_folder:
+                    read_only.append(repo_folder)
+                if rel_path and rel_path != "." and session.workspace_path:
+                    read_only.append(os.path.join(session.workspace_path, rel_path))
+                continue
+            if getattr(repo, "kind", "git") in ("git", "submodule"):
+                for base in (repo_folder, repo_path):
+                    if not base:
+                        continue
+                    git_paths.append(os.path.join(base, ".git"))
+                    modules = os.path.join(base, ".git", "modules")
+                    if os.path.lexists(modules):
+                        git_paths.append(modules)
+        return (
+            tuple(dict.fromkeys(read_only)),
+            tuple(dict.fromkeys(git_paths)),
+            repos if len(repos) >= 2 else None,
+        )
+
     async def _learn_keys(self, session: SessionSummary) -> bool:
         try:
-            async with asyncio.timeout(MAX_SNAPSHOT_SECONDS):
+            repos = self._session_repos(session)
+            budget = min(60.0, MAX_SNAPSHOT_SECONDS * max(1, len(repos)))
+            async with asyncio.timeout(budget):
                 record = self.keeper.record_of(session.id) if self.keeper is not None else None
                 candidates = (
-                    session.workspace_path,
-                    session.copy_of,
+                    *self._session_folders(session, include_read_only=False),
                     record.project if record is not None else None,
                 )
                 folders = tuple(
@@ -2617,9 +2683,14 @@ class AgentRunner:
                         folder for folder in candidates if folder and os.path.isdir(folder)
                     )
                 )
-                if not folders:
+                ro_folders = tuple(
+                    folder
+                    for folder in self._session_read_only_folders(session)
+                    if os.path.isdir(folder)
+                )
+                if not folders and not ro_folders:
                     return False
-                await self.nets.begin(session.id, *folders)
+                await self.nets.begin(session.id, *folders, read_only_folders=ro_folders)
             return True
         except Exception as exc:
             logger.info("Could not read files with keys before message: %s", type(exc).__name__)
@@ -2638,28 +2709,42 @@ class AgentRunner:
         changes can be told from others."""
 
         is_noted = False
+        repos = self._session_repos(session)
 
         async def snapshot() -> None:
             nonlocal is_noted
-            async with asyncio.timeout(MAX_SNAPSHOT_SECONDS):
-                is_noted = await take_snapshot(session.workspace_path, session.id, message_id) is not None
+            if len(repos) >= 2:
+                writable_count = sum(1 for repo in repos if not getattr(repo, "read_only", False))
+                budget = min(60.0, MAX_SNAPSHOT_SECONDS * max(1, writable_count))
+                async with asyncio.timeout(budget):
+                    taken = await take_multi_snapshot(repos, session.id, message_id)
+                    is_noted = bool(taken) and all(sha is not None for sha in taken.values())
+            else:
+                async with asyncio.timeout(MAX_SNAPSHOT_SECONDS):
+                    is_noted = await take_snapshot(session.workspace_path, session.id, message_id) is not None
 
         async def learn_keys() -> None:
-            async with asyncio.timeout(MAX_SNAPSHOT_SECONDS):
-                folders = [folder for folder in (session.workspace_path, session.copy_of) if folder]
-                await self.nets.begin(session.id, *folders)
+            folders = self._session_folders(session, include_read_only=False)
+            ro_folders = self._session_read_only_folders(session)
+            budget = min(60.0, MAX_SNAPSHOT_SECONDS * max(1, len(repos)))
+            async with asyncio.timeout(budget):
+                await self.nets.begin(session.id, *folders, read_only_folders=ro_folders)
 
         async def keep_keys() -> None:
             if self.losses is None or not begins_run:
                 return
             current = run_id or self._rt(session.id).active_run_id or message_id
             async with asyncio.timeout(MAX_SNAPSHOT_SECONDS):
-                folders = [folder for folder in (session.workspace_path, session.copy_of) if folder]
+                folders = self._session_folders(session, include_read_only=False)
                 await self.losses.before(session.id, current, *folders)
 
-        notes = [snapshot(), keep_keys()]
+        # Run learn_keys before snapshot so keep_out_of_git finishes updating info/exclude before `git add`.
         if not keys_learned:
-            notes.append(learn_keys())
+            try:
+                await learn_keys()
+            except Exception as problem:
+                logger.info("The files as they are were not noted: %s", problem)
+        notes = [snapshot(), keep_keys()]
         if self.keeper is not None:
             notes.append(self.keeper.before_message(session, begins_run=begins_run))
         for problem in await asyncio.gather(*notes, return_exceptions=True):
@@ -2711,24 +2796,34 @@ class AgentRunner:
     ) -> Values | None:
         """Initializes and refreshes secret values; returns None when scanning fails."""
         record = self.keeper.record_of(session.id) if self.keeper is not None else None
-        candidates = (session.workspace_path, session.copy_of, record.project if record else None)
+        candidates = (
+            *self._session_folders(session, include_read_only=False),
+            record.project if record else None,
+        )
         folders = tuple(
             dict.fromkeys(folder for folder in candidates if folder and os.path.isdir(folder))
         )
-        if not folders:
+        ro_folders = tuple(
+            folder
+            for folder in self._session_read_only_folders(session)
+            if os.path.isdir(folder)
+        )
+        if not folders and not ro_folders:
             merged = Values()
             _merge_net_values(merged, self.nets, session.id)
             return merged
+        repos = self._session_repos(session)
+        budget = min(60.0, MAX_SNAPSHOT_SECONDS * max(1, len(repos)))
         if not skip_begin or not self.nets.knows(session.id):
             try:
-                async with asyncio.timeout(MAX_SNAPSHOT_SECONDS):
-                    await self.nets.begin(session.id, *folders)
+                async with asyncio.timeout(budget):
+                    await self.nets.begin(session.id, *folders, read_only_folders=ro_folders)
             except Exception as exc:
                 logger.info("Could not refresh secret net before message: %s", type(exc).__name__)
                 return None
         try:
-            async with asyncio.timeout(MAX_SNAPSHOT_SECONDS):
-                merged = await _fresh_values(folders)
+            async with asyncio.timeout(budget):
+                merged = await self.nets.fresh_values(folders, read_only_folders=ro_folders)
         except Exception as exc:
             logger.info("Could not scan secret files before message: %s", type(exc).__name__)
             return None
@@ -2842,7 +2937,7 @@ class AgentRunner:
             scrub_comment: Callable[[str], str] | None = None
             if asked is None and await self.db.list_line_comments(session_id):
                 record = self.keeper.record_of(session_id) if self.keeper is not None else None
-                known_folders = {folder for folder in (session.workspace_path, session.copy_of) if folder}
+                known_folders = set(self._session_folders(session, include_read_only=False))
                 skip_begin = keys_learned and (
                     record is None or not record.project or record.project in known_folders
                 )
@@ -2934,9 +3029,7 @@ class AgentRunner:
             if session.title in UNNAMED_TITLES and content.strip():
                 if not keys_learned or not self.nets.knows(session_id):
                     if self.db.prepare_search is not None:
-                        folders = tuple(
-                            p for p in (session.workspace_path, session.copy_of) if p
-                        )
+                        folders = tuple(self._session_folders(session))
                         try:
                             await self.db.prepare_search(session_id, folders)
                         except Exception as exc:
@@ -4686,6 +4779,7 @@ class AgentRunner:
         pinned_server_fingerprint: str | None = None
         pinned_workspace = session.workspace_path
         pinned_sandbox_policy = session.sandbox_policy
+        read_only_paths, git_paths, repos = self._repo_security(session)
         approved_by_person = False
         start_tainted = False
 
@@ -4704,6 +4798,7 @@ class AgentRunner:
                 return
             pinned_workspace = session.workspace_path
             pinned_sandbox_policy = session.sandbox_policy
+            read_only_paths, git_paths, repos = self._repo_security(session)
             exec_sandbox_policy = (
                 "workspace" if is_rule and pinned_sandbox_policy == "unrestricted" else pinned_sandbox_policy
             )
@@ -4761,6 +4856,8 @@ class AgentRunner:
                     tc.name,
                     arguments,
                     sandbox_policy=exec_sandbox_policy,
+                    read_only_paths=read_only_paths,
+
                     guard_settings=guard_cfg,
                 )
             except FileEmptiedError as exc:
@@ -4789,15 +4886,19 @@ class AgentRunner:
             session = await self.db.get_session(session_id)
             if session is None:
                 return
+            fresh_read_only, fresh_git_paths, fresh_repos = self._repo_security(session)
             if (
                 rt.session_policy_revision != start_session_policy_rev
                 or session.agent_mode in ("ask", "plan")
                 or session.workspace_path != pinned_workspace
                 or session.sandbox_policy != pinned_sandbox_policy
+                or fresh_read_only != read_only_paths
             ):
                 tc.status = "rejected"
                 tc.output = (
-                    "Blocked: session mode, workspace, or sandbox policy changed before execution."
+                    "Blocked: read-only repositories changed before execution."
+                    if fresh_read_only != read_only_paths
+                    else "Blocked: session mode, workspace, or sandbox policy changed before execution."
                 )
                 await self.db.update_message(assistant_msg)
                 await self.broadcaster.broadcast(
@@ -4817,6 +4918,7 @@ class AgentRunner:
                     },
                 )
                 return
+            git_paths, repos = fresh_git_paths, fresh_repos
 
             # Capture taint and policy revision together right before checking or waiting.
             await self._wait_pending_taint(session_id)
@@ -5169,6 +5271,22 @@ class AgentRunner:
                         return
 
                 session = fresh_session
+                fresh_read_only, fresh_git_paths, fresh_repos = self._repo_security(fresh_session)
+                if fresh_read_only != read_only_paths:
+                    tc.status = "rejected"
+                    tc.output = "Blocked: read-only repositories changed before execution."
+                    await self.db.update_message(assistant_msg)
+                    await self.broadcaster.broadcast(
+                        session_id,
+                        {
+                            "type": "tool_call_updated",
+                            "message_id": assistant_msg.id,
+                            "tool_call": tc.model_dump(),
+                        },
+                    )
+                    return
+                git_paths, repos = fresh_git_paths, fresh_repos
+
                 tc.status = "running"
                 await self.db.update_message(assistant_msg)
                 await self.broadcaster.broadcast(
@@ -5220,6 +5338,11 @@ class AgentRunner:
             )
             return
 
+        command_watch = (
+            self.nets.watch_command(session_id, arguments, cwd=pinned_workspace)
+            if tc.name == "run_command"
+            else None
+        )
         delta_scrubber = (
             delta_scrubber_factory()
             if delta_scrubber_factory is not None and tc.name == "run_command"
@@ -5228,6 +5351,8 @@ class AgentRunner:
 
         async def _on_output_delta(delta: str) -> None:
             self.note_guard_activity(session_id)
+            if command_watch is not None:
+                command_watch.check()
             if delta_scrubber is not None:
                 safe_delta = delta_scrubber.feed(delta)
                 if not safe_delta:
@@ -5245,6 +5370,9 @@ class AgentRunner:
             )
 
         async def _flush_output_delta() -> None:
+            if command_watch is not None:
+                command_watch.check()
+                await asyncio.to_thread(self.nets.look, session_id, now=True)
             if delta_scrubber is None:
                 return
             if tail := delta_scrubber.flush():
@@ -5282,6 +5410,7 @@ class AgentRunner:
                     mutation_plan=mutation_plan,
                     is_cancelled=_is_cancelled,
                     guard_settings=guard_cfg,
+                    read_only_paths=read_only_paths,
                 )
                 commit_task = asyncio.create_task(commit_coro)
                 rt.in_flight_commit = commit_task
@@ -5307,8 +5436,15 @@ class AgentRunner:
                     is_alone=session.agent_mode == "auto" or is_rule,
                     is_rule_run=is_rule,
                     guard_settings=guard_cfg,
+                    read_only_paths=read_only_paths,
+                    git_paths=git_paths,
+                    repos=repos,
                 )
                 await _flush_output_delta()
+
+            if tc.name in APPROVAL_REQUIRED_TOOLS and command_watch is None:
+                # Pick up secret files created or modified mid-run before scrubbing output.
+                self.nets.hear(session_id, tc.arguments_json)
 
             tc.status = "error" if exec_res.is_error else "completed"
             tc.output = scrub(exec_res.output)

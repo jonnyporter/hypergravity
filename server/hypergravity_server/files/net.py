@@ -10,23 +10,46 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import stat
 import threading
 import time
+import unicodedata
 from collections import OrderedDict
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
+from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
+from ..config import get_config_path
 from ..git_run import ask
+from ..git_work import TOOL_FOLDERS
 from ..preview.store import _is_valid_image_data_url
 from . import text as texts
-from .hiding import Stream, Values, looks_secret
-from .where import LARGEST, files_with_keys, keep_out_of_git
+from .hiding import COULD_HOLD_KEYS, Stream, Values, looks_like_env, looks_secret
+from .where import (
+    LARGEST,
+    _MOST_WALKED,
+    _WALKS,
+    Kept,
+    files_with_keys,
+    keep_out_of_git,
+    listed,
+    made_from,
+    projects_of,
+    walk,
+)
 
 # So often it looks whether a file is another one now.
 _EVERY = 0.5
-_MOST_FOLDERS = 40
 _WHERE_NAMES_STAND = 4000
+_PATH_KEYS = frozenset({"path", "file", "rel_path"})
+_QUOTED_RES = (
+    re.compile(r'"([^"\n]+)"'),
+    re.compile(r"'([^'\n]+)'"),
+    re.compile(r"`([^`\n]+)`"),
+)
+_TOKEN_SPLIT_RE = re.compile(r"[\s><|;&()=,:\"'`]+")
 # A file that is only in the cloud. Reading it would load it.
 _IS_ELSEWHERE = 0x40000000
 # After these there is no more of the text that came before.
@@ -317,6 +340,206 @@ def _out_of(values: Values, thing: Any, key: str = "") -> Any:
     return [_out_of(values, one, key) for one in thing] if isinstance(thing, list) else thing
 
 
+def _under_any_prefix(real_path: str, prefixes: Sequence[str]) -> bool:
+    for base in prefixes:
+        if real_path == base or real_path.startswith(base.rstrip(os.sep) + os.sep):
+            return True
+    return False
+
+
+def _is_under_any(path: str, roots: set[str]) -> bool:
+    if not roots:
+        return False
+    target = Path(path)
+    return any(target == Path(base) or target.is_relative_to(Path(base)) for base in roots)
+
+
+def _walk_skipping(root: str, skip_roots: set[str]) -> list[str]:
+    """Walks a folder without entering `TOOL_FOLDERS`, `.git`, or any directory under `skip_roots`."""
+    real_root = os.path.realpath(root)
+    skip_prefixes = tuple(sorted(skip_roots))
+    found: list[str] = []
+    until = time.monotonic() + _WALKS
+    for folder, folders, names in os.walk(real_root, followlinks=False):
+        next_folders: list[str] = []
+        for name in sorted(folders):
+            if name in TOOL_FOLDERS or name == ".git":
+                continue
+            child = os.path.join(folder, name)
+            if os.path.islink(child):
+                continue
+            if skip_prefixes and _under_any_prefix(os.path.realpath(child), skip_prefixes):
+                continue
+            next_folders.append(name)
+        folders[:] = next_folders
+        inside = os.path.relpath(folder, real_root)
+        here = "" if inside == "." else inside
+        found += [os.path.join(here, name) for name in sorted(names) if name != ".DS_Store"]
+        if len(found) > _MOST_WALKED or time.monotonic() > until:
+            break
+    return found[:_MOST_WALKED]
+
+
+def _walk_secret_dirs_skipping(real_root: str, dirs: list[str], skip_roots: set[str]) -> list[str]:
+    skip_prefixes = tuple(sorted(skip_roots))
+    found: list[str] = []
+    seen = 0
+    until = time.monotonic() + _WALKS
+    for rel_dir in dirs:
+        base = os.path.join(real_root, rel_dir)
+        if not os.path.isdir(base) or os.path.islink(base):
+            continue
+        if skip_prefixes and _under_any_prefix(os.path.realpath(base), skip_prefixes):
+            continue
+        for folder, folders, names in os.walk(base, followlinks=False):
+            next_folders: list[str] = []
+            for name in sorted(folders):
+                if name in TOOL_FOLDERS or name == ".git":
+                    continue
+                child = os.path.join(folder, name)
+                if os.path.islink(child):
+                    continue
+                if skip_prefixes and _under_any_prefix(os.path.realpath(child), skip_prefixes):
+                    continue
+                next_folders.append(name)
+            folders[:] = next_folders
+            inside = os.path.relpath(folder, real_root)
+            here = "" if inside == "." else inside
+            for name in sorted(names):
+                seen += 1
+                if name == ".DS_Store":
+                    continue
+                rel = unicodedata.normalize("NFC", os.path.join(here, name))
+                if looks_secret(rel):
+                    found.append(rel)
+                if seen > _MOST_WALKED or time.monotonic() > until:
+                    return found
+    return found
+
+
+def _filter_kept_skipping(real_root: str, kept: Kept, skip_roots: set[str]) -> Kept:
+    if not skip_roots:
+        return kept
+    skip_prefixes = tuple(sorted(skip_roots))
+
+    def keep_path(rel: str) -> bool:
+        return not _under_any_prefix(os.path.realpath(os.path.join(real_root, rel)), skip_prefixes)
+
+    return replace(
+        kept,
+        in_git=[path for path in kept.in_git if keep_path(path)],
+        left_out=[path for path in kept.left_out if keep_path(path)],
+        open=[path for path in kept.open if keep_path(path)],
+        examples=[path for path in kept.examples if keep_path(path)],
+    )
+
+
+def _learn_file_into(values: Values, path: str, label: str) -> None:
+    try:
+        found = os.stat(path)
+        if found.st_size > LARGEST or not stat.S_ISREG(found.st_mode):
+            return
+        if getattr(found, "st_flags", 0) & _IS_ELSEWHERE:
+            return
+        with open(path, "rb") as file:
+            data = file.read(LARGEST)
+        values.learn(label, texts.read(data)[0])
+    except (OSError, texts.NotText):
+        return
+
+
+def _learn_all_into(
+    values: Values,
+    env_files: list[tuple[str, str]],
+    scan_dirs: list[str],
+    seen_paths: set[str],
+) -> None:
+    for full, rel in env_files:
+        _learn_file_into(values, full, rel)
+    for folder in scan_dirs:
+        try:
+            with os.scandir(folder) as entries:
+                paths = [(entry.path, entry.name) for entry in entries if looks_secret(entry.name)]
+        except OSError:
+            continue
+        for path, name in paths:
+            real = os.path.realpath(path)
+            if real in seen_paths:
+                continue
+            seen_paths.add(real)
+            _learn_file_into(values, real, name)
+
+
+class _CommandSecretWatch:
+    """Checks only candidate secret paths extracted once from a command's arguments."""
+
+    def __init__(
+        self,
+        net: _Net | None,
+        candidates: tuple[str, ...],
+        allowed_bases: tuple[str, ...],
+        real_config: str,
+    ) -> None:
+        self._net = net
+        self._candidates = candidates
+        self._allowed_bases = allowed_bases
+        self._real_config = real_config
+
+    def check(self) -> None:
+        net = self._net
+        if net is None or not self._candidates:
+            return
+        for candidate in self._candidates:
+            if not os.path.isfile(candidate):
+                continue
+            try:
+                real = os.path.realpath(candidate)
+            except OSError:
+                continue
+            if real == self._real_config or not _under_any_prefix(real, self._allowed_bases):
+                continue
+            net._learn(real)
+            net.folders.add(os.path.dirname(real))
+
+
+async def _secret_paths_for_root(real_root: str, has_git: bool, ro_real: set[str]) -> list[str]:
+    if not has_git:
+        found = await asyncio.to_thread(_walk_skipping, real_root, ro_real)
+        return sorted(
+            {unicodedata.normalize("NFC", path) for path in found if looks_secret(path)},
+            key=lambda path: (path.count("/"), path),
+        )
+    in_git, new, ignored = await asyncio.gather(
+        listed(real_root, "--cached", "--", *COULD_HOLD_KEYS),
+        listed(real_root, "--others", "--exclude-standard", "--", *COULD_HOLD_KEYS),
+        listed(real_root, "--others", "--ignored", "--exclude-standard", "--directory"),
+    )
+    skip_prefixes = tuple(sorted(ro_real))
+    direct = [
+        unicodedata.normalize("NFC", path)
+        for group in (in_git or (), new or (), ignored or ())
+        for path in group
+        if path
+        and not path.endswith("/")
+        and looks_secret(path)
+        and not (skip_prefixes and _under_any_prefix(os.path.realpath(os.path.join(real_root, path)), skip_prefixes))
+    ]
+    ignored_dirs = [
+        path.rstrip("/")
+        for path in (ignored or ())
+        if path.endswith("/")
+        and path.rstrip("/")
+        and not any(part in TOOL_FOLDERS or part == ".git" for part in Path(path.rstrip("/")).parts)
+        and not (
+            skip_prefixes
+            and _under_any_prefix(os.path.realpath(os.path.join(real_root, path.rstrip("/"))), skip_prefixes)
+        )
+    ]
+    if ignored_dirs:
+        direct.extend(await asyncio.to_thread(_walk_secret_dirs_skipping, real_root, ignored_dirs, ro_real))
+    return sorted(set(direct), key=lambda path: (path.count("/"), path))
+
+
 class _Net:
     def __init__(self) -> None:
         self.values = Values()
@@ -344,7 +567,7 @@ class _Net:
         if not now and time.monotonic() - self._looked < _EVERY:
             return
         self._looked = time.monotonic()
-        for folder in self.folders:
+        for folder in list(self.folders):
             try:
                 paths = [entry.path for entry in os.scandir(folder) if looks_secret(entry.name)]
             except OSError:
@@ -367,13 +590,63 @@ class _Net:
         except (OSError, texts.NotText):
             return  # Nothing that a program would print as a text.
 
-    def hear(self, given: dict[str, Any]) -> None:
+    def learn_path(self, path: str) -> None:
+        """Learns a secret-named file under any tracked folder and keeps watching its directory."""
+        if not path or "\0" in path or not looks_secret(path):
+            return
+        try:
+            real_config = os.path.realpath(get_config_path())
+        except OSError:
+            real_config = ""
+        real_folders = [os.path.realpath(folder) for folder in list(self.folders) if folder]
+        candidates: list[str] = []
+        if os.path.isabs(path):
+            real = os.path.realpath(path)
+            if any(Path(real).is_relative_to(Path(base)) for base in real_folders):
+                candidates.append(real)
+        else:
+            for base in real_folders:
+                real = os.path.realpath(os.path.join(base, path))
+                if Path(real).is_relative_to(Path(base)) and os.path.isfile(real):
+                    candidates.append(real)
+        for real in dict.fromkeys(candidates):
+            if real == real_config or not os.path.isfile(real):
+                continue
+            self._learn(real)
+            self.folders.add(os.path.dirname(real))
+
+    def _secret_tokens(self, value: str) -> list[str]:
+        head = value[:_WHERE_NAMES_STAND]
+        candidates: list[str] = []
+        for pattern in _QUOTED_RES:
+            for match in pattern.finditer(head):
+                inner = match.group(1).strip()
+                candidates.append(inner)
+                if "=" in inner:
+                    candidates.append(inner.rsplit("=", 1)[-1].strip())
+        candidates.extend(_TOKEN_SPLIT_RE.split(head))
+        return [token for token in candidates if token and looks_secret(token)]
+
+    def _secret_candidates(self, given: dict[str, Any]) -> tuple[list[str], list[str]]:
         said = [one for one in given.values() if isinstance(one, str)]
-        # The name of a file stands at the beginning, also in a command that writes a long one.
-        words = (word.strip("\"'`") for one in said for word in one[:_WHERE_NAMES_STAND].split())
-        if path := next((word for word in words if looks_secret(word)), None):
+        found: list[str] = []
+        for key, value in given.items():
+            if not isinstance(value, str):
+                continue
+            if key in _PATH_KEYS:
+                whole = value.strip().strip("\"'`")
+                if looks_secret(whole):
+                    found.append(whole)
+            # The name of a file stands at the beginning, also in a command that writes a long one.
+            found.extend(self._secret_tokens(value))
+        return list(dict.fromkeys(found)), said
+
+    def hear(self, given: dict[str, Any]) -> None:
+        found, said = self._secret_candidates(given)
+        for path in found:
             for one in said:
                 self.values.learn(path, one)
+            self.learn_path(path)
 
     def out_of(self, thing: Any, key: str = "") -> Any:
         return _out_of(self.values, thing, key)
@@ -420,8 +693,16 @@ class Nets:
                 break
             self._fallback.pop(oldest_id)
 
-    async def begin(self, session_id: str, *folders: str) -> None:
-        """Before an agent hears a message. The folder of the session comes first, then the one of its project."""
+    async def begin(
+        self,
+        session_id: str,
+        *folders: str,
+        read_only_folders: Sequence[str] = (),
+    ) -> None:
+        """Before an agent hears a message. The folder of the session comes first, then the one of its project.
+
+        `read_only_folders` are walked directly without invoking Git or modifying `.git/info/exclude`.
+        """
         entry = self._begin_locks.get(session_id)
         if entry is None:
             entry = [asyncio.Lock(), 0, False]
@@ -433,15 +714,78 @@ class Nets:
                 existing = self._of.get(session_id)
                 net = _Net() if existing is None else existing
                 net.sync(self._shared_values())
-                net.folders |= set(folders)
+                clean_ro = [folder for folder in dict.fromkeys(read_only_folders) if folder]
+                ro_real = {os.path.realpath(folder) for folder in clean_ro}
+                clean_folders = [
+                    folder
+                    for folder in dict.fromkeys(folders)
+                    if folder and not _is_under_any(os.path.realpath(folder), ro_real)
+                ]
+                clean_folders_real = {os.path.realpath(folder) for folder in clean_folders}
+                net.folders |= set(clean_folders) | set(clean_ro)
                 net.look(now=True)
-                for folder in folders:
-                    root = await ask(folder, "rev-parse", "--show-toplevel") or folder
-                    kept = await files_with_keys(root)
-                    within = [os.path.dirname(os.path.join(root, path)) for path in kept.paths]
-                    net.folders |= {root, *within[:_MOST_FOLDERS]}
+                seen_roots: set[str] = set()
+                for folder in clean_folders:
+                    git_top = await ask(folder, "rev-parse", "--show-toplevel")
+                    root = git_top or folder
+                    real_root = os.path.realpath(root)
+                    if real_root in seen_roots or _is_under_any(real_root, ro_real):
+                        continue
+                    seen_roots.add(real_root)
+                    ro_inside = any(_is_under_any(ro, {real_root}) for ro in ro_real)
+                    if git_top is None and ro_inside:
+                        # Avoid files_with_keys() on an enclosing non-Git wrapper because it invokes Git in child repos.
+                        found = await asyncio.to_thread(_walk_skipping, real_root, ro_real)
+                        secret_rels = [
+                            unicodedata.normalize("NFC", path)
+                            for path in found
+                            if looks_secret(path) or looks_like_env(path)
+                        ]
+                        within = [os.path.dirname(os.path.join(real_root, path)) for path in secret_rels]
+                        net.folders |= {real_root, *within}
+                        named = [path for path in secret_rels if looks_like_env(path) or made_from(path) is not None]
+                        for child_rel in sorted(set(projects_of(real_root, named).values())):
+                            child_abs = os.path.join(real_root, child_rel)
+                            child_real = os.path.realpath(child_abs)
+                            if (
+                                child_real in seen_roots
+                                or child_real in clean_folders_real
+                                or _is_under_any(child_real, ro_real)
+                            ):
+                                continue
+                            seen_roots.add(child_real)
+                            child_kept = await files_with_keys(child_real)
+                            child_paths = {*child_kept.in_git, *child_kept.left_out, *child_kept.open}
+                            net.folders |= {
+                                child_real,
+                                *(os.path.dirname(os.path.join(child_real, path)) for path in child_paths),
+                            }
+                            try:
+                                await keep_out_of_git(child_real, child_kept)
+                            except OSError:
+                                pass
+                        continue
+                    kept = _filter_kept_skipping(real_root, await files_with_keys(root), ro_real)
+                    all_paths = {*kept.in_git, *kept.left_out, *kept.open}
+                    within = [os.path.dirname(os.path.join(root, path)) for path in all_paths]
+                    net.folders |= {root, *within}
                     # An agent that takes everything along in a commit must not take these.
-                    await keep_out_of_git(root, kept)
+                    try:
+                        await keep_out_of_git(root, kept)
+                    except OSError:
+                        pass
+                for folder in clean_ro:
+                    real_ro = os.path.realpath(folder)
+                    if real_ro in seen_roots:
+                        continue
+                    seen_roots.add(real_ro)
+                    found = await asyncio.to_thread(walk, folder)
+                    within = [
+                        os.path.dirname(os.path.join(folder, path))
+                        for path in found
+                        if looks_secret(path)
+                    ]
+                    net.folders |= {folder, *within}
                 net.look(now=True)
                 if entry[2]:
                     return
@@ -456,6 +800,132 @@ class Nets:
             entry[1] -= 1
             if entry[1] == 0 and self._begin_locks.get(session_id) is entry:
                 del self._begin_locks[session_id]
+
+    def look(self, session_id: str, *, now: bool = False) -> None:
+        if (net := self._of.get(session_id)) is not None:
+            net.look(now=now)
+
+    def learn_path(self, session_id: str, path: str) -> None:
+        """Learns a secret-named file touched mid-run under any child repo."""
+        if (net := self._of.get(session_id)) is not None:
+            net.learn_path(path)
+
+    def watch_command(
+        self,
+        session_id: str,
+        given: dict[str, Any] | str,
+        *,
+        cwd: str | Path | None = None,
+    ) -> _CommandSecretWatch:
+        """Prepares a lightweight per-chunk watcher for secret paths named in command arguments."""
+        net = self._of.get(session_id)
+        if net is None:
+            return _CommandSecretWatch(None, (), (), "")
+        try:
+            arguments = json.loads(given) if isinstance(given, str) else given
+        except ValueError:
+            return _CommandSecretWatch(None, (), (), "")
+        if not isinstance(arguments, dict):
+            return _CommandSecretWatch(None, (), (), "")
+        found, said = net._secret_candidates(arguments)
+        for path in found:
+            for one in said:
+                net.values.learn(path, one)
+        if not found:
+            return _CommandSecretWatch(net, (), (), "")
+        try:
+            real_config = os.path.realpath(get_config_path())
+        except OSError:
+            real_config = ""
+        real_folders = tuple(dict.fromkeys(os.path.realpath(folder) for folder in list(net.folders) if folder))
+        real_cwd = os.path.realpath(str(cwd)) if cwd is not None else None
+        candidates: list[str] = []
+        for raw_path in found:
+            if os.path.isabs(raw_path):
+                candidates.append(raw_path)
+            elif real_cwd is not None:
+                candidates.append(os.path.join(real_cwd, raw_path))
+            else:
+                candidates.extend(os.path.join(base, raw_path) for base in real_folders)
+        watch = _CommandSecretWatch(net, tuple(dict.fromkeys(candidates)), real_folders, real_config)
+        watch.check()
+        return watch
+
+    async def fresh_values(
+        self,
+        folders: Sequence[str],
+        *,
+        read_only_folders: Sequence[str] = (),
+    ) -> Values:
+        """Loads fresh secret values across all folders without a folder cap or Git on read-only repos."""
+        values = Values()
+        clean_ro = [folder for folder in dict.fromkeys(read_only_folders) if folder and os.path.isdir(folder)]
+        ro_real = {os.path.realpath(folder) for folder in clean_ro}
+        clean_folders = [
+            folder
+            for folder in dict.fromkeys(folders)
+            if folder and os.path.isdir(folder) and not _is_under_any(os.path.realpath(folder), ro_real)
+        ]
+        seen_roots: set[str] = set()
+        seen_dirs: set[str] = set()
+        seen_paths: set[str] = set()
+        scan_dirs: list[str] = []
+        env_files: list[tuple[str, str]] = []
+
+        def record_dir(path: str) -> None:
+            if path and path not in seen_dirs:
+                seen_dirs.add(path)
+                scan_dirs.append(path)
+
+        def record_file(real_base: str, rel: str) -> None:
+            full = os.path.realpath(os.path.join(real_base, rel))
+            if full not in seen_paths:
+                seen_paths.add(full)
+                env_files.append((full, rel))
+            record_dir(os.path.dirname(full))
+
+        for folder in clean_folders:
+            real_folder = os.path.realpath(folder)
+            record_dir(real_folder)
+            git_top = await ask(folder, "rev-parse", "--show-toplevel")
+            root = git_top or folder
+            real_root = os.path.realpath(root)
+            if real_root in seen_roots or _is_under_any(real_root, ro_real):
+                continue
+            seen_roots.add(real_root)
+            record_dir(real_root)
+            has_git = git_top is not None
+            ro_inside = any(_is_under_any(ro, {real_root}) for ro in ro_real)
+            if not has_git and ro_inside:
+                found = await asyncio.to_thread(_walk_skipping, real_root, ro_real)
+                for path in sorted(
+                    {unicodedata.normalize("NFC", item) for item in found if looks_secret(item) or looks_like_env(item)},
+                    key=lambda item: (item.count("/"), item),
+                ):
+                    record_file(real_root, path)
+                continue
+            kept = _filter_kept_skipping(real_root, await files_with_keys(real_root), ro_real)
+            secret_paths = await _secret_paths_for_root(real_root, kept.has_git, ro_real)
+            all_rels = dict.fromkeys((*kept.in_git, *kept.left_out, *kept.open, *secret_paths))
+            for rel in all_rels:
+                record_file(real_root, rel)
+
+        for folder in clean_ro:
+            real_ro = os.path.realpath(folder)
+            if real_ro in seen_roots:
+                continue
+            seen_roots.add(real_ro)
+            record_dir(real_ro)
+            found = await asyncio.to_thread(walk, real_ro)
+            for path in sorted(
+                {unicodedata.normalize("NFC", item) for item in found if looks_secret(item)},
+                key=lambda item: (item.count("/"), item),
+            ):
+                record_file(real_ro, path)
+
+        if env_files or scan_dirs:
+            await asyncio.to_thread(_learn_all_into, values, env_files, scan_dirs, seen_paths)
+        return values
 
     def hear(self, session_id: str, given: dict[str, Any] | str) -> None:
         """What somebody is about to do. What they write into a file with keys is a value from now on."""

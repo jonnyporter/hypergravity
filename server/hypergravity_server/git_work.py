@@ -15,7 +15,7 @@ import shutil
 import stat
 import struct
 import tempfile
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Collection, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -1605,7 +1605,16 @@ def _same_file(here: Path, there: Path) -> bool:
         return not b.read(1)
 
 
+def _holds_git(folder: Path) -> bool:
+    return any(
+        ".git" in dirnames or ".git" in filenames
+        for _, dirnames, filenames in os.walk(folder, followlinks=False)
+    )
+
+
 def _is_made_again(folder: Path) -> bool:
+    if _holds_git(folder):
+        return False
     if folder.name in TOOL_FOLDERS or (folder / "CACHEDIR.TAG").is_file():
         return True
     if not any((folder.parent / file).is_file() for file in _BUILT_FROM.get(folder.name, ())):
@@ -1645,12 +1654,23 @@ def _only_here(root: Path, project: Path, ignored: list[str]) -> tuple[str | Non
     return found, made
 
 
-async def holds_repositories(folder: str) -> bool:
+def _is_ignored_repo_path(path: str, ignore: Collection[str]) -> bool:
+    if not ignore:
+        return False
+    clean = path.rstrip("/")
+    return any(clean == item or clean.startswith(item + "/") for item in ignore)
+
+
+async def holds_repositories(folder: str, *, ignore: Collection[str] = ()) -> bool:
     """Even a clean repository inside of it can have branches and files that are nowhere else."""
+    clean_ignore = {item.rstrip("/") for item in ignore if item}
     entries = await _do(folder, "ls-files", "--stage", "-z")
     for entry in entries.split("\0"):
         if entry.startswith("160000 "):
-            place = Path(folder) / entry.split("\t", 1)[1]
+            rel = entry.split("\t", 1)[1]
+            if rel.rstrip("/") in clean_ignore:
+                continue
+            place = Path(folder) / rel
             if place.is_symlink() or (place.is_dir() and any(place.iterdir())):
                 return True
     return False
@@ -1779,13 +1799,13 @@ async def name_copy(folder: str, session_id: str, title: str) -> None:
             await _ask(folder, "branch", "--move", old, f"{_BRANCHES}/{name}-{short}")
 
 
-async def why_keep_copy(folder: str) -> str | None:
+async def why_keep_copy(folder: str, *, ignore: Collection[str] = ()) -> str | None:
     """What would be lost with the copy, or `None` if nothing would."""
     if not Path(folder).is_dir():
         return None
     if await _ask(folder, "status", "--porcelain") != "":
         return "it has uncommitted changes"
-    if await holds_repositories(await _do(folder, "rev-parse", "--show-toplevel")):
+    if await holds_repositories(await _do(folder, "rev-parse", "--show-toplevel"), ignore=ignore):
         # words: draft
         return "it contains another Git repository"
     branch = await _ask(folder, "symbolic-ref", "--short", "HEAD")
@@ -1805,41 +1825,74 @@ class Removed(BaseModel):
     in_trash: bool = False
 
 
-async def _ignored_only_here(root: str, common: str) -> tuple[str | None, list[Path]]:
+async def _original_of(common: str, original: str | None = None) -> Path:
+    """Finds the original working tree of a common git dir (including submodule `.git/modules`)."""
+    if original is not None:
+        return Path(original)
+    common_path = Path(common)
+    if common_path.name == ".git":
+        return common_path.parent
+    worktree = await _ask(common, f"--git-dir={common}", "config", "--get", "core.worktree")
+    if worktree:
+        candidate = Path(worktree)
+        return (candidate if candidate.is_absolute() else common_path / candidate).resolve()
+    return common_path.parent
+
+
+async def _ignored_only_here(
+    root: str,
+    common: str,
+    *,
+    original: str | None = None,
+    ignore: Collection[str] = (),
+) -> tuple[str | None, list[Path]]:
     code, ignored, err = await _run(
         ["git", "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"], root
     )
     if code or err:
         raise GitProblem(in_words(err))
-    return await asyncio.to_thread(
-        _only_here, Path(root), Path(common).parent, list(filter(None, ignored.split("\0")))
-    )
+    clean_ignore = {item.rstrip("/") for item in ignore if item}
+    paths = [path for path in filter(None, ignored.split("\0")) if not _is_ignored_repo_path(path, clean_ignore)]
+    project_path = await _original_of(common, original)
+    return await asyncio.to_thread(_only_here, Path(root), project_path, paths)
 
 
-async def only_in_copy(folder: str) -> str | None:
+async def only_in_copy(
+    folder: str,
+    *,
+    original: str | None = None,
+    ignore: Collection[str] = (),
+) -> str | None:
     """The first ignored file that exists only in this copy, without moving or removing anything."""
     if not is_our_copy(folder) or not Path(folder).is_dir():
         return None
     root = await _do(folder, "rev-parse", "--show-toplevel")
     common = await _do(folder, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    only_there, _ = await _ignored_only_here(root, common)
+    only_there, _ = await _ignored_only_here(root, common, original=original, ignore=ignore)
     return only_there
 
 
-async def remove_copy(folder: str, *, has_landed: bool = False, always_trash: bool = False) -> Removed | None:
+async def remove_copy(
+    folder: str,
+    *,
+    has_landed: bool = False,
+    always_trash: bool = False,
+    original: str | None = None,
+    ignore: Collection[str] = (),
+) -> Removed | None:
     """Only if nothing is lost with it, otherwise `None`. The branch stays when it has commits of its
     own, also when what is in them was merged in another way. With `always_trash`, moves the copy to
     the Trash (after removing tool caches) even when no ignored-only file is present."""
     if not is_our_copy(folder) or not Path(folder).is_dir():
         return None
-    if not has_landed and await why_keep_copy(folder):
+    if not has_landed and await why_keep_copy(folder, ignore=ignore):
         return None
     root = await _do(folder, "rev-parse", "--show-toplevel")
     branch = await _ask(folder, "symbolic-ref", "--short", "HEAD")
     common = await _do(folder, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    if await holds_repositories(root):
+    if await holds_repositories(root, ignore=ignore):
         return None
-    only_there, made = await _ignored_only_here(root, common)
+    only_there, made = await _ignored_only_here(root, common, original=original, ignore=ignore)
     move_to_trash = always_trash or only_there is not None
     if move_to_trash:
         if await _ask(root, "status", "--porcelain", "--ignore-submodules=none") != "":
@@ -1850,10 +1903,10 @@ async def remove_copy(folder: str, *, has_landed: bool = False, always_trash: bo
             return None
     # Without force, so git itself refuses if something was written in the meantime. If the folder is in the
     # Trash already, this only takes the entry out of the list of folders.
-    if await _ask(common, "worktree", "remove", root) is None and not move_to_trash:
+    if await _ask(common, f"--git-dir={common}", "worktree", "remove", root) is None and not move_to_trash:
         return None
     if branch and branch.startswith(f"{_BRANCHES}/"):
-        await _ask(common, "branch", "--delete", branch)
+        await _ask(common, f"--git-dir={common}", "branch", "--delete", branch)
     return Removed(only_there=only_there, in_trash=move_to_trash)
 
 
@@ -1935,10 +1988,24 @@ async def _take_snapshot(folder: str, session_id: str, name: str) -> str:
             "GIT_COMMITTER_NAME": "Hypergravity", "GIT_COMMITTER_EMAIL": "hypergravity@localhost",
         }  # fmt: skip
         places = [".", *(f":(exclude,literal){path}" for path in left_out)]
-        await _do(
-            folder, "add", "--all", "--pathspec-from-file=-", "--pathspec-file-nul",
-            given="\0".join(places), env=env, limit=20,
-        )  # fmt: skip
+        try:
+            await _do(
+                folder, "add", "--all", "--pathspec-from-file=-", "--pathspec-file-nul",
+                given="\0".join(places), env=env, limit=20,
+            )  # fmt: skip
+        except GitProblem as exc:
+            # Another session can add a file to info/exclude between `_left_out` and `git add`.
+            if not left_out or "ignored by one of your .gitignore files" not in str(exc):
+                raise
+            refreshed = await _left_out(folder)
+            if refreshed == left_out:
+                raise
+            left_out = refreshed
+            places = [".", *(f":(exclude,literal){path}" for path in left_out)]
+            await _do(
+                folder, "add", "--all", "--pathspec-from-file=-", "--pathspec-file-nul",
+                given="\0".join(places), env=env, limit=20,
+            )  # fmt: skip
         tree = await _do(folder, "write-tree", env=env)
         if is_ours:
             await asyncio.to_thread(shutil.move, index, real)
@@ -2056,8 +2123,8 @@ async def look_back(folder: str, session_id: str, name: str) -> Restore:
         return (await _look_back(folder, session_id, name))[0]
 
 
-async def go_back(folder: str, session_id: str, name: str) -> Restore:
-    """Puts the files of the folder back as they were. Commits and branches stay as they are."""
+async def _apply_restore(folder: str, found: Restore, then: str) -> None:
+    """Removes added files and restores modified/deleted files from `then` without touching branches."""
     root = Path(folder).resolve()
 
     def remove(files: list[RestoredFile]) -> None:
@@ -2074,15 +2141,20 @@ async def go_back(folder: str, session_id: str, name: str) -> Restore:
                     break
                 parent.rmdir()
 
+    # What goes away goes first: a folder can be where a file has to be again.
+    await asyncio.to_thread(remove, found.files)
+    if back := [file.path for file in found.files if file.change == "back"]:
+        await _do(
+            folder, "restore", f"--source={then}", "--worktree", "--pathspec-from-file=-",
+            "--pathspec-file-nul", given="\0".join(f":(literal){path}" for path in back), limit=120,
+        )  # fmt: skip
+
+
+async def go_back(folder: str, session_id: str, name: str) -> Restore:
+    """Puts the files of the folder back as they were. Commits and branches stay as they are."""
     async with _going_back(folder):
         found, then, now = await _look_back(folder, session_id, name)
         # First of all the way back from here, whatever happens next.
         await _do(folder, "update-ref", f"{_SNAPSHOTS}/{session_id}/undo", now)
-        # What goes away goes first: a folder can be where a file has to be again.
-        await asyncio.to_thread(remove, found.files)
-        if back := [file.path for file in found.files if file.change == "back"]:
-            await _do(
-                folder, "restore", f"--source={then}", "--worktree", "--pathspec-from-file=-",
-                "--pathspec-file-nul", given="\0".join(f":(literal){path}" for path in back), limit=120,
-            )  # fmt: skip
+        await _apply_restore(folder, found, then)
     return found

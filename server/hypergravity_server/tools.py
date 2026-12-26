@@ -17,7 +17,8 @@ import subprocess
 import stat
 import sys
 import threading
-from collections.abc import Awaitable, Callable, Mapping
+import unicodedata
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -1422,7 +1423,40 @@ async def _get_git_branch(ws_root: Path) -> str | None:
     return branch
 
 
-async def git_status(workspace_path: str | Path) -> str:
+def _multi_repo_entries(repos: Sequence[Any] | None) -> list[Any]:
+    return list(repos) if repos is not None and len(repos) >= 2 else []
+
+
+def _repo_dir_inside(ws_root: Path, repo: Any) -> Path | None:
+    folder = getattr(repo, "folder", None) or ""
+    rel_path = getattr(repo, "rel_path", None) or ""
+    if folder:
+        try:
+            candidate = Path(str(folder)).expanduser().resolve()
+            if candidate.is_relative_to(ws_root) and candidate.is_dir():
+                return candidate
+        except OSError:
+            pass
+    if rel_path:
+        try:
+            candidate = resolve_workspace_path(ws_root, str(rel_path))
+            if candidate.is_dir():
+                return candidate
+        except (WorkspaceSecurityError, OSError):
+            return None
+    return None
+
+
+def _repo_label(repo: Any) -> str:
+    name = str(getattr(repo, "name", "") or "").strip()
+    rel_path = str(getattr(repo, "rel_path", "") or "").strip()
+    repo_id = str(getattr(repo, "id", "") or "").strip()
+    if name and rel_path and name != rel_path and rel_path != ".":
+        return f"{name} ({rel_path})"
+    return name or rel_path or repo_id
+
+
+async def _git_status_one(workspace_path: str | Path) -> str:
     ctx = await _resolve_git_context(workspace_path)
     if ctx is None:
         return "Not a git repository."
@@ -1449,7 +1483,34 @@ async def git_status(workspace_path: str | Path) -> str:
     return truncate_output("\n".join(lines))
 
 
-async def git_diff(workspace_path: str | Path, path: str = "") -> str:
+async def git_status(
+    workspace_path: str | Path,
+    *,
+    repos: Sequence[Any] | None = None,
+) -> str:
+    multi = _multi_repo_entries(repos)
+    if not multi:
+        return await _git_status_one(workspace_path)
+    ws_root = resolve_workspace_path(workspace_path, ".")
+    sections: list[str] = []
+    for repo in multi:
+        kind = getattr(repo, "kind", "git")
+        if kind == "plain":
+            continue
+        label = _repo_label(repo)
+        if getattr(repo, "read_only", False):
+            sections.append(f"=== {label} (read only) ===")
+            continue
+        repo_dir = _repo_dir_inside(ws_root, repo)
+        if repo_dir is None:
+            continue
+        sections.append(f"=== {label} ===\n{await _git_status_one(repo_dir)}")
+    if not sections:
+        return "Not a git repository."
+    return truncate_output("\n\n".join(sections))
+
+
+async def _git_diff_one(workspace_path: str | Path, path: str = "") -> str:
     ctx = await _resolve_git_context(workspace_path)
     if ctx is None:
         return "Not a git repository."
@@ -1479,6 +1540,47 @@ async def git_diff(workspace_path: str | Path, path: str = "") -> str:
     if not out.strip():
         return "(no diff)"
     return truncate_output(out)
+
+
+async def git_diff(
+    workspace_path: str | Path,
+    path: str = "",
+    *,
+    repos: Sequence[Any] | None = None,
+) -> str:
+    multi = _multi_repo_entries(repos)
+    if not multi:
+        return await _git_diff_one(workspace_path, path)
+    ws_root = resolve_workspace_path(workspace_path, ".")
+    if path and path.strip():
+        resolved = resolve_workspace_path(ws_root, path.strip())
+        matches: list[tuple[int, Any, Path]] = []
+        for repo in multi:
+            repo_dir = _repo_dir_inside(ws_root, repo)
+            if repo_dir is not None and (resolved == repo_dir or resolved.is_relative_to(repo_dir)):
+                matches.append((len(repo_dir.parts), repo, repo_dir))
+        if matches:
+            _, repo, repo_dir = max(matches, key=lambda item: item[0])
+            if getattr(repo, "kind", "git") == "plain":
+                return "(no diff)"
+            if getattr(repo, "read_only", False):
+                return f"Repository '{_repo_label(repo)}' is read only."
+            sub_path = resolved.relative_to(repo_dir).as_posix() or "."
+            return await _git_diff_one(repo_dir, sub_path)
+        return await _git_diff_one(ws_root, path)
+    sections: list[str] = []
+    for repo in multi:
+        if getattr(repo, "kind", "git") == "plain" or getattr(repo, "read_only", False):
+            continue
+        repo_dir = _repo_dir_inside(ws_root, repo)
+        if repo_dir is None:
+            continue
+        diff = await _git_diff_one(repo_dir, "")
+        if diff != "(no diff)":
+            sections.append(f"=== {_repo_label(repo)} ===\n{diff}")
+    if not sections:
+        return "(no diff)"
+    return truncate_output("\n\n".join(sections))
 
 
 async def _diff_by_name(ctx: _GitContext, rel_path: str, revision: str | None) -> str:
@@ -1676,6 +1778,27 @@ def _change_by_name(path: str, raw: bytes, change: Callable[[str], str]) -> tupl
     return before, after, texts.write(made, shape or texts.Shape(), text)
 
 
+def _path_key(path: str | Path) -> str:
+    normalized = os.path.realpath(str(Path(path).expanduser()))
+    if sys.platform == "darwin":
+        return unicodedata.normalize("NFD", normalized).casefold()
+    return normalized
+
+
+def _reject_read_only_path(
+    target: Path, read_only_paths: Sequence[str | Path], label: str
+) -> None:
+    if not read_only_paths:
+        return
+    target_key = Path(_path_key(target))
+    for ro in read_only_paths:
+        if not str(ro).strip():
+            continue
+        ro_key = Path(_path_key(ro))
+        if target_key == ro_key or target_key.is_relative_to(ro_key):
+            raise WorkspaceSecurityError(f"Path '{label}' is read only.")
+
+
 def preview_edit_file(
     workspace_path: str | Path,
     path: str,
@@ -1683,14 +1806,18 @@ def preview_edit_file(
     new_text: str,
     *,
     guard_settings: GuardSettings | None = None,
+    read_only_paths: Sequence[str | Path] = (),
 ) -> ToolPreview:
     root = Path(workspace_path).expanduser().resolve()
     if not old_text:
         raise ValueError("old_text must not be empty")
 
+    target = resolve_workspace_path(root, path)
+    _reject_read_only_path(target, read_only_paths, path)
     raw_bytes, rel = _read_bounded_workspace_file(
         root, path, max_bytes=MAX_FILE_READ_BYTES * 4, reject_binary=True
     )
+    _reject_read_only_path(root / rel, read_only_paths, rel)
 
     def edit(text: str) -> str:
         if old_text not in text:
@@ -1725,11 +1852,13 @@ def preview_write_file(
     content: str,
     *,
     guard_settings: GuardSettings | None = None,
+    read_only_paths: Sequence[str | Path] = (),
 ) -> ToolPreview:
     root = Path(workspace_path).expanduser().resolve()
     target = resolve_workspace_path(root, path)
     _verify_parent_inside_workspace(root, target)
     rel = target.relative_to(root).as_posix()
+    _reject_read_only_path(target, read_only_paths, rel)
     proposed_bytes = content.encode("utf-8")
 
     if target.exists() or target.is_symlink():
@@ -1829,9 +1958,15 @@ def edit_file(
     new_text: str,
     *,
     guard_settings: GuardSettings | None = None,
+    read_only_paths: Sequence[str | Path] = (),
 ) -> str:
     preview = preview_edit_file(
-        workspace_path, path, old_text, new_text, guard_settings=guard_settings
+        workspace_path,
+        path,
+        old_text,
+        new_text,
+        guard_settings=guard_settings,
+        read_only_paths=read_only_paths,
     )
     assert preview.mutation_plan is not None
     return commit_file_mutation(preview.mutation_plan, guard_settings=guard_settings)
@@ -1843,9 +1978,14 @@ def write_file(
     content: str,
     *,
     guard_settings: GuardSettings | None = None,
+    read_only_paths: Sequence[str | Path] = (),
 ) -> str:
     preview = preview_write_file(
-        workspace_path, path, content, guard_settings=guard_settings
+        workspace_path,
+        path,
+        content,
+        guard_settings=guard_settings,
+        read_only_paths=read_only_paths,
     )
     assert preview.mutation_plan is not None
     return commit_file_mutation(preview.mutation_plan, guard_settings=guard_settings)
@@ -1969,6 +2109,148 @@ def _key_only_profile() -> str:
     return "(version 1)\n(allow default)\n" + _key_rules()
 
 
+_MAX_SANDBOX_SCAN_DIRS = 5000
+
+
+def _both_paths(path: str | Path) -> list[str]:
+    raw = str(path)
+    if not raw.strip():
+        return []
+    expanded = os.path.abspath(os.path.expanduser(raw))
+    real = os.path.realpath(expanded)
+    return [item for item in dict.fromkeys((expanded, real)) if item and item != "/"]
+
+
+def _read_only_rules(read_only_paths: Sequence[str | Path]) -> str:
+    rules = [
+        f"    (subpath {_quoted(item)})"
+        for path in read_only_paths
+        for item in _both_paths(path)
+    ]
+    if not rules:
+        return ""
+    return "(deny file-write*\n" + "\n".join(dict.fromkeys(rules)) + ")\n"
+
+
+def _resolve_git_pointer_path(base_dir: Path, pointer_file: Path) -> Path | None:
+    try:
+        st = os.lstat(pointer_file)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > 4096:
+            return None
+        with open(pointer_file, "rb") as fh:
+            raw = fh.read(4097)
+        if len(raw) > 4096 or b"\0" in raw:
+            return None
+        first = raw.decode("utf-8").splitlines()[:1]
+    except (OSError, UnicodeDecodeError):
+        return None
+    if not first or not first[0].startswith("gitdir:"):
+        return None
+    target = first[0][len("gitdir:") :].strip()
+    if not target:
+        return None
+    joined = Path(target) if os.path.isabs(target) else base_dir / target
+    return Path(os.path.realpath(joined))
+
+
+def _record_git_entry(
+    dot_git: Path,
+    base_dir: Path,
+    literals: list[str],
+    subpaths: list[str],
+    *,
+    is_root: bool = False,
+) -> None:
+    if not os.path.lexists(dot_git):
+        return
+    try:
+        st = os.lstat(dot_git)
+    except OSError:
+        literals.extend(_both_paths(dot_git))
+        return
+    git_dir: Path | None = None
+    if stat.S_ISDIR(st.st_mode):
+        if not is_root:
+            subpaths.extend(_both_paths(dot_git))
+        git_dir = Path(os.path.realpath(dot_git))
+    elif stat.S_ISLNK(st.st_mode):
+        literals.extend(_both_paths(dot_git))
+        target = Path(os.path.realpath(dot_git))
+        if target.is_dir():
+            subpaths.extend(_both_paths(target))
+            git_dir = target
+    elif stat.S_ISREG(st.st_mode):
+        if not is_root:
+            literals.extend(_both_paths(dot_git))
+        git_dir = _resolve_git_pointer_path(base_dir, dot_git)
+        if git_dir is not None:
+            subpaths.extend(_both_paths(git_dir))
+    if git_dir is None:
+        return
+    modules = git_dir / "modules"
+    if os.path.lexists(modules):
+        subpaths.extend(_both_paths(modules))
+    commondir_file = git_dir / "commondir"
+    if os.path.isfile(commondir_file) and not os.path.islink(commondir_file):
+        try:
+            raw_common = commondir_file.read_text("utf-8").splitlines()
+        except (OSError, UnicodeDecodeError):
+            raw_common = []
+        if len(raw_common) == 1 and raw_common[0].strip() and "\0" not in raw_common[0]:
+            raw = raw_common[0].strip()
+            common_dir = Path(os.path.realpath(Path(raw) if os.path.isabs(raw) else git_dir / raw))
+            common_modules = common_dir / "modules"
+            if os.path.lexists(common_modules):
+                subpaths.extend(_both_paths(common_modules))
+            hooks = common_dir / "hooks"
+            if os.path.lexists(hooks):
+                subpaths.extend(_both_paths(hooks))
+            for name in ("config", "config.worktree"):
+                cfg = common_dir / name
+                if os.path.lexists(cfg):
+                    literals.extend(_both_paths(cfg))
+
+
+def _collect_git_deny_paths(
+    ws_resolved: str,
+    extra_git_paths: Sequence[str | Path] = (),
+) -> tuple[list[str], list[str]]:
+    literals: list[str] = []
+    subpaths: list[str] = []
+    ws_path = Path(ws_resolved)
+    _record_git_entry(ws_path / ".git", ws_path, literals, subpaths, is_root=True)
+    scanned = 0
+    if ws_path.is_dir():
+        for dirpath, dirnames, filenames in os.walk(ws_path, followlinks=False):
+            scanned += 1
+            if scanned > _MAX_SANDBOX_SCAN_DIRS:
+                break
+            current = Path(dirpath)
+            if current != ws_path and (".git" in dirnames or ".git" in filenames):
+                _record_git_entry(current / ".git", current, literals, subpaths, is_root=False)
+            dirnames[:] = sorted(
+                name
+                for name in dirnames
+                if name not in SKIP_DIRS and not os.path.islink(os.path.join(dirpath, name))
+            )
+    for extra in extra_git_paths:
+        if not str(extra).strip():
+            continue
+        extra_path = Path(os.path.abspath(os.path.expanduser(str(extra))))
+        if extra_path.name == ".git":
+            _record_git_entry(extra_path, extra_path.parent, literals, subpaths, is_root=False)
+        elif os.path.islink(extra_path):
+            literals.extend(_both_paths(extra_path))
+            target = Path(os.path.realpath(extra_path))
+            if target.is_dir():
+                subpaths.extend(_both_paths(target))
+        elif os.path.isfile(extra_path):
+            literals.extend(_both_paths(extra_path))
+        else:
+            subpaths.extend(_both_paths(extra_path))
+    return list(dict.fromkeys(literals)), list(dict.fromkeys(subpaths))
+
+
 def _git_rules(folder: str) -> str:
     """Hooks and settings of git start programs outside of this sandbox later on."""
     git = Path(folder) / ".git"
@@ -2024,31 +2306,47 @@ def _rule_sandbox_rules(folder: str) -> str:
     return rules
 
 
+def _git_deny_rules(folder: str, extra_git_paths: Sequence[str | Path] = ()) -> str:
+    base = _git_rules(folder)
+    literals, subpaths = _collect_git_deny_paths(folder, extra_git_paths)
+    if not literals and not subpaths:
+        return base
+    lines = [
+        *(f"    (literal {_quoted(path)})" for path in literals),
+        *(f"    (subpath {_quoted(path)})" for path in subpaths),
+    ]
+    return base + "(deny file-write*\n" + "\n".join(lines) + ")\n"
+
+
 def _build_sandbox_profile(
     workspace_path: str | Path,
     policy: str = "workspace",
     *,
     is_alone: bool = False,
     is_rule_run: bool = False,
+    read_only_paths: Sequence[str | Path] = (),
+    git_paths: Sequence[str | Path] = (),
 ) -> str:
     ws_resolved = str(Path(workspace_path).expanduser().resolve())
+    ro = _read_only_rules(read_only_paths)
     if is_rule_run:
         # Rule runs never get unrestricted access.
         if policy == "read_only":
             return _write_only_here([]) + _rule_sandbox_rules(ws_resolved)
+        git = _git_deny_rules(ws_resolved, git_paths) if is_alone else _git_rules(ws_resolved)
         return (
             _write_only_here([f"(subpath {_quoted(ws_resolved)})", *_shared_places()])
-            + _git_rules(ws_resolved)
+            + ro
+            + git
             + _rule_sandbox_rules(ws_resolved)
         )
     if policy == "unrestricted":
-        return _key_only_profile()
+        return _key_only_profile() + ro
     if policy == "read_only":
         return _write_only_here([])
 
-    return _write_only_here([f"(subpath {_quoted(ws_resolved)})", *_shared_places()]) + (
-        _git_rules(ws_resolved) if is_alone else ""
-    )
+    git = _git_deny_rules(ws_resolved, git_paths) if is_alone else ""
+    return _write_only_here([f"(subpath {_quoted(ws_resolved)})", *_shared_places()]) + ro + git
 
 
 def command_profile(
@@ -2057,6 +2355,8 @@ def command_profile(
     *,
     is_alone: bool = False,
     is_rule_run: bool = False,
+    read_only_paths: Sequence[str | Path] = (),
+    git_paths: Sequence[str | Path] = (),
 ) -> str | None:
     """A check runs in the engine's copy. Other commands run in their workspace."""
     if is_rule_run and workspace is None:
@@ -2080,6 +2380,18 @@ def command_profile(
     if not is_shell_sandbox_enabled(effective_policy):
         if is_rule_run:
             raise WorkspaceSecurityError("This Mac can’t sandbox rule commands, so the command didn’t run.")  # words: draft
+        if read_only_paths:
+            if is_shell_sandbox_enabled("workspace"):
+                return _build_sandbox_profile(
+                    workspace or Path("."),
+                    effective_policy,
+                    is_alone=is_alone,
+                    read_only_paths=read_only_paths,
+                    git_paths=git_paths,
+                )
+            raise WorkspaceSecurityError(
+                "This Mac can’t protect read-only repositories, so the command didn’t run."  # words: draft
+            )
         return _key_only_profile() if settings else None
     if workspace is not None:
         return _build_sandbox_profile(
@@ -2087,6 +2399,8 @@ def command_profile(
             effective_policy,
             is_alone=is_alone,
             is_rule_run=is_rule_run,
+            read_only_paths=read_only_paths,
+            git_paths=git_paths,
         )
     return check_sandbox_profile()
 
@@ -2237,6 +2551,8 @@ async def run_command_detailed(
     sandbox_policy: str = "workspace",
     is_alone: bool = False,
     is_rule_run: bool = False,
+    read_only_paths: Sequence[str | Path] = (),
+    git_paths: Sequence[str | Path] = (),
 ) -> CommandResult:
     root = resolve_workspace_path(workspace_path, ".")
     if not command or not command.strip():
@@ -2250,6 +2566,8 @@ async def run_command_detailed(
         root,
         is_alone=is_alone,
         is_rule_run=is_rule_run,
+        read_only_paths=read_only_paths,
+        git_paths=git_paths,
     )
     if profile is not None:
         exec_args = [
@@ -2384,6 +2702,7 @@ def build_tool_preview(
     sandbox_policy: str = "workspace",
     *,
     guard_settings: GuardSettings | None = None,
+    read_only_paths: Sequence[str | Path] = (),
 ) -> ToolPreview:
     validated = validate_tool_arguments(tool_name, arguments)
     if tool_name == "edit_file":
@@ -2393,6 +2712,7 @@ def build_tool_preview(
             old_text=validated["old_text"],
             new_text=validated["new_text"],
             guard_settings=guard_settings,
+            read_only_paths=read_only_paths,
         )
     if tool_name == "write_file":
         return preview_write_file(
@@ -2400,6 +2720,7 @@ def build_tool_preview(
             path=validated["path"],
             content=validated["content"],
             guard_settings=guard_settings,
+            read_only_paths=read_only_paths,
         )
     if tool_name == "run_command":
         return preview_run_command(
@@ -2440,6 +2761,9 @@ async def execute_tool_detailed(
     is_alone: bool = False,
     is_rule_run: bool = False,
     guard_settings: GuardSettings | None = None,
+    read_only_paths: Sequence[str | Path] = (),
+    git_paths: Sequence[str | Path] = (),
+    repos: Sequence[Any] | None = None,
 ) -> ToolExecutionResult:
     validated = validate_tool_arguments(tool_name, arguments)
     if tool_name == "list_dir":
@@ -2494,13 +2818,18 @@ async def execute_tool_detailed(
         )
         return ToolExecutionResult(output=out, is_error=False)
     if tool_name == "git_status":
-        out = await git_status(workspace_path)
+        out = await git_status(workspace_path, repos=repos)
         return ToolExecutionResult(output=out, is_error=False)
     if tool_name == "git_diff":
-        out = await git_diff(workspace_path, path=validated["path"])
+        out = await git_diff(workspace_path, path=validated["path"], repos=repos)
         return ToolExecutionResult(output=out, is_error=False)
     if tool_name in ("edit_file", "write_file"):
         if mutation_plan is not None:
+            _reject_read_only_path(
+                Path(mutation_plan.workspace_root) / mutation_plan.rel_path,
+                read_only_paths,
+                mutation_plan.rel_path,
+            )
             out = await asyncio.to_thread(
                 commit_file_mutation,
                 mutation_plan,
@@ -2516,6 +2845,7 @@ async def execute_tool_detailed(
                 validated["old_text"],
                 validated["new_text"],
                 guard_settings=guard_settings,
+                read_only_paths=read_only_paths,
             )
             return ToolExecutionResult(output=out, is_error=False)
         out = await asyncio.to_thread(
@@ -2524,6 +2854,7 @@ async def execute_tool_detailed(
             validated["path"],
             validated["content"],
             guard_settings=guard_settings,
+            read_only_paths=read_only_paths,
         )
         return ToolExecutionResult(output=out, is_error=False)
     if tool_name == "run_command":
@@ -2535,6 +2866,8 @@ async def execute_tool_detailed(
             sandbox_policy=sandbox_policy,
             is_alone=is_alone,
             is_rule_run=is_rule_run,
+            read_only_paths=read_only_paths,
+            git_paths=git_paths,
         )
         return ToolExecutionResult(output=cmd_res.output, is_error=cmd_res.is_error)
     raise ValueError(f"Unknown tool: {tool_name}")
