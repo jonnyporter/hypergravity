@@ -571,6 +571,7 @@
   "check_took_too_long": "{check} timed out",
   "check_was_stopped": "{check} stopped",
   "checks_failed": "{failed} of {count} failed",
+  "checked_files_only": "{result}, secret file changes excluded",
   "checks_passed": "{count} passed",
   "checks_tool": "Checking tool {tool}",
   "checks_tool.2": "Checking tool",

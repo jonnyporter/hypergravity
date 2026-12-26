@@ -152,6 +152,10 @@ def check_passed(check: str) -> Line:
     return _i.t("check_passed", "{check} passed", check=check)
 
 
+def checked_files_only(result: str) -> Line:
+    return _i.t("checked_files_only", "{result}, secret file changes excluded", result=_fit_short(result, 29))  # words: draft
+
+
 # Added to the two lines above when Git can merge it into main as it is.
 def and_no_clash(passed: Line) -> Line:
     return _i.t("and_no_clash", "{passed}, no clash", passed=passed)

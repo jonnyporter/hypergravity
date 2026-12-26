@@ -311,6 +311,7 @@ enum Copy {
     // MARK: - The page Checks
 
     enum Checks {
+        static var secretChanges: String { tr("Checks.secretChanges", "Changes to secret files don’t mark this result as old.") } // words: draft
         /// Where: the name of the page, on the iPhone at its top, on the Mac as a tab. Longest: 12.
         static var name: String { tr("Checks.name", "Checks") }
         /// Where: the page of the Mac app's settings that lists all keys. Longest: 40.

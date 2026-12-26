@@ -52,6 +52,7 @@ struct CheckTests {
 
     @Test func aResultCountsForWhatWasChecked() {
         let good = words([check("ruff", .passed), check("pytest", .passed, passed: 34)])
+        #expect(good.note?.hasSuffix(Copy.Checks.secretChanges) == true)
         #expect(good.stage == .passed && good.title == Copy.Checks.numbers(passed: 34, failed: 0))
         #expect(good.firstFailure == nil)
         let bad = words([check("ruff", .passed), check("pytest", .failed, passed: 32, failed: 2, first: "assert 1 == 2")])

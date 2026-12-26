@@ -1471,8 +1471,11 @@ async def _git_bytes(
 
 def _shown(check: ChosenCheck, result: CheckResult, output: str | None, *, is_old: bool) -> ListedResult:
     is_blocked = result.state == "blocked"
+    line = said_by(check, result)
+    if result.state == "passed":
+        line = words.checked_files_only(line)
     return ListedResult(
-        state="failed" if is_blocked else result.state, line=said_by(check, result), is_old=is_old or result.state == "old",
+        state="failed" if is_blocked else result.state, line=line, is_old=is_old or result.state == "old",
         passed=result.passed, failed=result.failed, skipped=result.skipped, seconds=result.seconds,
         at=result.ended_at or result.started_at or None, first_failure=result.first_failure, where=result.where,
         failures=result.failures or [], reason=result.reason or ("no_start" if is_blocked else None),

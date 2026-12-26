@@ -16861,6 +16861,17 @@
         }
       }
     },
+    "Checks.secretChanges": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changes to secret files don’t mark this result as old."
+          }
+        }
+      }
+    },
     "Tools.tooManyToolsCapped": {
       "extractionState": "manual",
       "localizations": {

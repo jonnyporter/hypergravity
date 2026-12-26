@@ -221,6 +221,9 @@ struct ChecksWords: Equatable, Sendable {
         let seconds = results.compactMap(\.seconds).reduce(0, +)
         let time = last.map { seconds > 0 ? Copy.Row.ended($0, after: DurationFormatter.short(seconds: seconds)) : $0 }
         note = [Self.place(results.first?.place, isOver: true), time.map { "\($0)." }].compactMap { $0 }.joined(separator: " ")
+        if stage == .passed {
+            note = [note, Copy.Checks.secretChanges].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
+        }
         firstFailure = chosen.lazy.compactMap { check in
             guard check.result?.state == .failed, let text = check.result?.firstFailure, !text.isEmpty else { return nil }
             return (check.name, text)

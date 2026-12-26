@@ -269,6 +269,8 @@ def test_the_routes(tmp_path: Path, client: TestClient) -> None:  # noqa: F811
         time.sleep(0.05)
     results = {check["name"]: check["result"] for check in answer["checks"]}
     assert (results["make test"]["state"], results["make test"]["passed"], results["make test"]["is_old"]) == ("passed", 2, False)
+    assert results["make test"]["line"] == words.checked_files_only(words.checks_passed(2))
+    assert "secret file changes excluded" in results["make test"]["line"]
     assert "2 passed" in results["make test"]["output"] and results["make test"]["at"]
     assert (results["Lint"]["state"], results["Lint"]["line"]) == ("failed", words.check_failed("Lint", 0))
     assert client.delete(checks).status_code == 200
