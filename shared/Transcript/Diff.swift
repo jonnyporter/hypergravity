@@ -66,6 +66,19 @@ struct DiffLine: Identifiable, Equatable, Sendable {
 
 /// A stretch of changed lines with the lines around it.
 struct DiffPlace: Identifiable, Equatable, Sendable {
+    /// A preview needs only its visible rows, including gaps between places.
+    static func rows(_ places: some Sequence<DiffPlace>, limit: Int?) -> [DiffLine?] {
+        let maximum = limit ?? Int.max
+        guard maximum > 0 else { return [] }
+        var rows: [DiffLine?] = []
+        for place in places {
+            if !rows.isEmpty { rows.append(nil) }
+            for line in place.lines.prefix(maximum - rows.count) { rows.append(line) }
+            if rows.count == maximum { break }
+        }
+        return rows
+    }
+
     let id: Int
     var lines: [DiffLine]
     var header: String = ""
@@ -574,17 +587,6 @@ struct DiffLines: View {
         return !partBindings.isEmpty || !comments.isEmpty || hasEditorHere || partActions?.onCreateComment != nil
     }
 
-    private var rows: [DiffLine?] {
-        var rows: [DiffLine?] = []
-        for place in places {
-            // An empty row stands for the lines left out between two places.
-            if !rows.isEmpty { rows.append(nil) }
-            rows += place.lines
-        }
-        if let limit, rows.count > limit { rows = Array(rows.prefix(limit)) }
-        return rows
-    }
-
     var body: some View {
         Group {
             if hasInteractiveContent {
@@ -609,7 +611,7 @@ struct DiffLines: View {
     }
 
     private var compactBody: some View {
-        let rows = rows
+        let rows = DiffPlace.rows(places, limit: limit)
         let blocks = stride(from: 0, to: rows.count, by: DiffRowLayout.blockSize).map {
             Block(id: $0, lines: rows[$0..<min($0 + DiffRowLayout.blockSize, rows.count)])
         }

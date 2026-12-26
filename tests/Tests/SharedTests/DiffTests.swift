@@ -3,6 +3,24 @@ import Testing
 @testable import Shared
 
 struct DiffTests {
+    @Test func aShortPreviewStopsReadingAtItsLastRow() {
+        let line = DiffLine(id: 0, kind: .added, text: "hello", number: 1)
+        var reads = 0
+        let places = (0..<400).lazy.map { id in
+            reads += 1
+            return DiffPlace(id: id, lines: Array(repeating: line, count: 150))
+        }
+        #expect(DiffPlace.rows(places, limit: 0).isEmpty)
+        #expect(reads == 0)
+        #expect(DiffPlace.rows(places, limit: 14).count == 14)
+        #expect(reads == 1)
+        let preview = DiffPlace.rows(places, limit: 151)
+        #expect(preview.count == 151)
+        #expect(preview[150] == nil)
+        #expect(reads == 3)
+        #expect(DiffPlace.rows(places, limit: nil).count == 60_399)
+    }
+
     @Test func historyUsesOnlyLinesStillInTheFile() {
         let rows: [DiffLine?] = [
             DiffLine(id: 1, kind: .removed, text: "old", number: 3),
