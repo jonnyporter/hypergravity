@@ -202,6 +202,8 @@ class PhoneClient:
             stream.can_send.set()
 
     def open(self, kind: bytes, data: bytes) -> Stream:
+        if self.ended.is_set():
+            raise Left(1006)
         self.last += 1
         stream = self.streams[self.last] = Stream(self, self.last)
         self.put(kind, self.last, data)

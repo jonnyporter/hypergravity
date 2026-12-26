@@ -17,7 +17,7 @@ from urllib.parse import unquote
 from starlette.types import ASGIApp, Message, Scope
 
 from .devices import Devices, Guest, NotKnown
-from .noise import MAX_PACKET, TAG, Channel
+from .noise import MAX_PACKET, TAG, Channel, NoiseError
 
 logger = logging.getLogger("hypergravity.channel")
 
@@ -316,9 +316,11 @@ class Phone:
         self._heard = self._loop.time()
         try:
             self._take(packet)
-        except Exception:
-            # What a stranger sends is not worth a line. From a phone of this Mac it is.
-            logger.log(logging.WARNING if self.is_known else logging.DEBUG, "Ended a line", exc_info=True)
+        except Exception as exc:
+            # What a stranger sends is not worth a line. From a phone of this Mac it is, and where it
+            # happened as well, unless the packet was only cut or changed on its way.
+            level = logging.WARNING if self.is_known else logging.DEBUG
+            logger.log(level, "Ended a line: %s", exc, exc_info=not isinstance(exc, NoiseError))
             self.end()
 
     def _take(self, packet: bytes) -> None:
