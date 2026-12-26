@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from hypergravity_server.conversation import as_told
+from hypergravity_server.conversation import as_told, beginnings
 from hypergravity_server.lmstudio import StreamEvent
 from hypergravity_server.localmodels import mlx, process, words
 from hypergravity_server.localmodels.find import Found
@@ -144,6 +144,22 @@ async def test_a_second_session_of_a_project(engine: Callable[..., Any]) -> None
         await ask(one, user(f"{asks}\n\nHello"))
         events = await ask(one, user(f"{asks}\n\nAgain"), name="two")
         assert events[-2].figures["read"] < 20 < 300 < events[-2].figures["kept"]
+
+
+async def test_a_new_session_without_room_for_others(engine: Callable[..., Any]) -> None:
+    """The way the app does it, see `_read_beginnings` in `service.py`: what was read for the
+    beginning is left at once, so it goes first. But the answer that comes begins with it."""
+    asks = as_told(Instructions(files=["AGENTS.md"], text="- Test all of it.\n- No tabs.\n" * 20))
+    asked = [SYSTEM, user(f"{asks}\n\nHello")]
+    async with engine() as one:
+        one._room = 50
+        for n, beginning in enumerate(beginnings(asked)):
+            async for _ in one.read_ahead(beginning, TOOLS, f"beginning {n}"):
+                pass
+            one.let_go(f"beginning {n}")
+        events = await ask(one, asked[1])
+        assert events[-2].figures["read"] < 20 < 300 < events[-2].figures["kept"]
+        assert set(one._held) == {"one"} and not one._left
 
 
 async def test_a_program_that_says_nothing(engine: Callable[..., Any], monkeypatch: pytest.MonkeyPatch) -> None:

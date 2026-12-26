@@ -131,6 +131,7 @@ class MlxEngine(Engine):
                 if not isinstance(event, dict):
                     continue
                 self._held = event.get("held", self._held)
+                self._left.intersection_update(self._held)
                 if (queue := self._orders.get(event.get("id", 0))) is not None:
                     queue.put_nowait(event)
         finally:
@@ -225,11 +226,11 @@ class MlxEngine(Engine):
         conversation: str,
         effort: str = "",
     ) -> AsyncIterator[StreamEvent]:
-        await self._make_room(conversation, tokens_about(messages, tools))
         calls: list[dict[str, str]] = []
         end: Event = {}
         order = self._order(
-            "answer", conversation, **self._to_read(messages, tools, effort), temperature=temperature,
+            "answer", conversation, **self._to_read(messages, tools, effort),
+            **self._what_may_go(conversation, tokens_about(messages, tools)), temperature=temperature,
             seed=secrets.randbits(30), longest=self.longest_answer, guess=self.guesses,
         )
         async with order as events:
@@ -272,8 +273,11 @@ class MlxEngine(Engine):
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None,
         conversation: str, effort: str = "",
     ) -> AsyncGenerator[StreamEvent, None]:
-        await self._make_room(conversation, tokens_about(messages, tools))
-        async with self._order("ahead", conversation, **self._to_read(messages, tools, effort)) as events:
+        order = self._order(
+            "ahead", conversation, **self._to_read(messages, tools, effort),
+            **self._what_may_go(conversation, tokens_about(messages, tools)),
+        )
+        async with order as events:
             async for event in events:
                 if event["event"] == "reading":
                     yield reading(event["kept"], event["done"], event["total"], event["seconds"])
@@ -288,8 +292,16 @@ class MlxEngine(Engine):
 
     # --- What it holds ---
 
+    def _what_may_go(self, coming: str, tokens: int) -> Event:
+        """What nobody needs goes when its room is needed, and the longest unused goes first. The
+        program sees to that itself, because only there it turns out where this conversation begins:
+        what it begins with was often read just before, and must not go and be read again."""
+        self._left.discard(coming)
+        self._left.update(self.gives_up_for(coming, tokens))
+        return {"spare": [name for name in self._held if name in self._left], "room": self._room_beside(coming, tokens)}
+
     async def _make_room(self, coming: str, tokens: int = 0, *, need_bytes: int = 0) -> None:
-        """What nobody needs goes when its room is needed, and the longest unused goes first."""
+        """The same, before something is read from the disk."""
         self._left.discard(coming)
         self._left.update(self.gives_up_for(coming, tokens, need_bytes=need_bytes))
         room = self._room_beside(coming, tokens, need_bytes=need_bytes)

@@ -165,6 +165,45 @@ def test_what_a_project_asks_for_is_read_once(sums_up: bool) -> None:
 
 
 @pytest.mark.parametrize("sums_up", [False, True])
+def test_what_it_begins_with_goes_on_as_this_conversation(sums_up: bool) -> None:
+    """There is no room for others, so the beginning that was read just before has to go. It used to
+    be thrown away first, and then all of it was read once more."""
+    asks = as_told(Instructions(files=["AGENTS.md"], text="- Test all of it.\n- No tabs.\n" * 9)) + "\n\n"
+    asked = [SYSTEM, {"role": "user", "content": f"{asks}Is all well?"}]
+    bench, spare = Bench(helpful, sums_up=sums_up), []
+    for n, beginning in enumerate(beginnings(asked)):
+        events = bench.do({
+            "do": "ahead", "messages": beginning, "tools": TOOLS, "conversation": f"beginning {n}",
+            "spare": spare, "room": 0,
+        })
+        spare = [f"beginning {n}"]
+        assert set(events[-1]["held"]) == set(spare)
+    assert bench.brain.reads[-1] == bench.count(asks)
+    events = bench.answer(asked, spare=spare, room=0)
+    assert bench.brain.reads[-1] == bench.count(f"Is all well?<|im_end|>\n{BEGIN}")
+    assert set(events[-1]["held"]) == {"one"}
+    # It is a whole conversation of its own, and goes on like one that never had to make room.
+    other = Bench(helpful, sums_up=sums_up)
+    other.answer(asked)
+    asked += [message_of(events), {"role": "user", "content": "Good"}]
+    assert message_of(bench.answer(asked, spare=["beginning 1"], room=0)) == message_of(other.answer(asked))
+    assert bench.brain.reads[-1] == other.brain.reads[-1]
+
+
+def test_only_as_many_go_as_have_to() -> None:
+    bench = Bench(helpful)
+    for name in ("old", "middle", "new"):
+        bench.answer([SYSTEM, {"role": "user", "content": f"This is the {name} one"}], conversation=name)
+    held = bench.answer([SYSTEM, {"role": "user", "content": "Hello"}])[-1]["held"]
+    room = held["old"] + held["middle"] + held["new"]
+    ask = [SYSTEM, {"role": "user", "content": "Hello again"}]
+    assert set(bench.answer(ask, spare=["old", "middle", "new"], room=room)[-1]["held"]) == {"old", "middle", "new", "one"}
+    assert set(bench.answer(ask, spare=["old", "middle", "new"], room=room - 1)[-1]["held"]) == {"middle", "new", "one"}
+    # What the person still needs stays, also when there is too little room, and what is gone already does no harm.
+    assert set(bench.answer(ask, spare=["old", "middle"], room=0)[-1]["held"]) == {"new", "one"}
+
+
+@pytest.mark.parametrize("sums_up", [False, True])
 def test_reading_ahead(sums_up: bool) -> None:
     bench = Bench(helpful, sums_up=sums_up)
     messages = [SYSTEM, {"role": "user", "content": "Is all well?"}]

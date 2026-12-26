@@ -316,7 +316,7 @@ class Worker:
                     return Piece(piece.tokens, text[at:end], piece.said)
             return None
 
-        talk = self._kept.open(order["conversation"], text, cuts, find)
+        talk = self._kept.open(order["conversation"], text, cuts, find, order.get("spare", ()), order.get("room"))
         return Opened(talk, talk.tokens, _in_tokens(talk.pieces, cuts), begun)
 
     def _text(self, order: Order, messages: list[Message], answer: bool = False) -> str:

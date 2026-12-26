@@ -85,35 +85,56 @@ class Kept:
     def open(
         self, name: str, text: str, cuts: Iterable[int] = (),
         find: Callable[[Piece, int], Piece | None] = lambda piece, at: None,
+        spare: Iterable[str] = (), room: float | None = None,
     ) -> Talk:
         """The conversation with this name, back at the last place that agrees with this text.
 
-        At least the last token is still to be read. For `find` see `fit`.
+        At least the last token is still to be read. For `find` see `fit`. Nobody needs the `spare`
+        ones any more. They go when all others take more than `room`, the first one first. What this
+        conversation begins with doesn't get lost with them: it goes on as this conversation.
         """
         best: tuple[int, Any, Talk | None, list[Piece]] = (0, None, None, [])
         own = self.talks.pop(name, None)
+        going = self._too_many(spare, room)
         for talk in [own, *self.talks.values()]:
             if talk is None or not talk.pieces or talk is not own and not _alike(talk, text):
                 continue
             pieces = fit(talk.pieces, text, self._encode, cuts, find)
             tokens = [token for piece in pieces for token in piece.tokens]
             same = min(shared(talk.tokens, tokens), len(tokens) - 1)
-            at, mark = talk.reach(same, as_copy=talk is not own)
+            at, mark = talk.reach(same, as_copy=talk is not own and talk.name not in going)
             if at > best[0]:
                 best = (at, mark, talk, pieces)
             if talk is own and at == same:
                 break
         at, mark, source, pieces = best
+        for gone in going:
+            del self.talks[gone]
         if source is None:
             talk, pieces = Talk(name, self._fresh()), fit([], text, self._encode, cuts)
         elif source is own:
             talk = own
+            talk.go_back(at, mark)
+        elif source.name in going:
+            talk = Talk(name, source.state, marks=source.marks)
             talk.go_back(at, mark)
         else:
             talk = Talk(name, source.state.branch(mark, at), marks=[m for m in source.marks if m.length <= at])
         talk.pieces = pieces
         self.talks[name] = talk
         return talk
+
+    def _too_many(self, spare: Iterable[str], room: float | None) -> list[str]:
+        """Which of these have to go, until what is left takes no more than `room`."""
+        going: list[str] = []
+        taken = sum(self.sizes().values())
+        for name in spare:
+            if room is None or taken <= room:
+                break
+            if name in self.talks:
+                taken -= self.talks[name].bytes
+                going.append(name)
+        return going
 
 
 def _alike(talk: Talk, text: str) -> bool:
