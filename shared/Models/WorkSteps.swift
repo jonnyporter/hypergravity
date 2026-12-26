@@ -35,12 +35,56 @@ final class WorkSteps: ObservableObject {
         case .showClash: return .work(.clash)
         case .showLost: return .work(.main)
         case .goBack: return .goBack
-        case .pullRequest: return .pullRequest
-        case .openRequest:
-            guard let url = work?.request.flatMap({ URL(string: $0.url) }), url.scheme == "https" else { return .pullRequest }
-            return .web(url)
+        case .pullRequest, .openRequest: return .pullRequest
         default: return nil
         }
+    }
+
+    /// Returns a validated `https` URL from a raw string, or `nil` for other schemes or empty hosts.
+    nonisolated static func safeHTTPSURL(_ raw: String?) -> URL? {
+        guard let raw,
+              let url = URL(string: raw),
+              url.scheme?.lowercased() == "https",
+              let host = url.host,
+              !host.isEmpty else {
+            return nil
+        }
+        return url
+    }
+
+    /// Returns the validated `https` URL for opening a session's pull request outside the app.
+    nonisolated static func safeRequestURL(in work: Work?) -> URL? {
+        safeHTTPSURL(work?.request?.url)
+    }
+
+    /// Routing decision for an approval action when the request guards a Git hook.
+    enum HookActionPlan: Equatable, Sendable {
+        case sendStep(hookSHA256: String)
+        case sendApproval(ApprovalDecision)
+        case rejectMissingHash
+    }
+
+    /// Returns `nil` for non-hook approvals. Hook approvals with a hash route through `StepRequest`
+    /// so `hook_sha256` travels on the wire; denying still works even if a hash is missing.
+    nonisolated static func hookPlan(for step: Work.Action, approval: ApprovalRequest) -> HookActionPlan? {
+        guard approval.isHook else { return nil }
+        if let hash = approval.trimmedHookSHA256 {
+            return .sendStep(hookSHA256: hash)
+        }
+        if step == .refuse {
+            return .sendApproval(.reject)
+        }
+        return .rejectMissingHash
+    }
+
+    /// Keeps an approval open when a 409's refreshed `Work` still asks for that exact approval ID.
+    nonisolated static func shouldRemoveApproval(_ approvalID: String, afterRefusal work: Work) -> Bool {
+        !(work.reason == .approval && work.asks?.id == approvalID)
+    }
+
+    /// Matches `SessionSocket.updateToolCallStatusAfterDecision` for hook step outcomes.
+    nonisolated static func resolvedToolStatus(for step: Work.Action) -> ToolCallStatus {
+        step == .refuse ? .rejected : .running
     }
 
     /// Returns whether it was done. If not, the reason stands where problems of the session do.
@@ -56,7 +100,19 @@ final class WorkSteps: ObservableObject {
         defer { running = nil }
         switch step {
         case .allow, .refuse, .alwaysAllow:
-            guard let approval, let decision = step.decision else { return false }
+            guard let approval else { return false }
+            if let plan = Self.hookPlan(for: step, approval: approval) {
+                switch plan {
+                case let .sendStep(hash):
+                    return await carryOutHook(step, work: work, approval: approval, hookSHA256: hash)
+                case let .sendApproval(decision):
+                    return await socket.sendApproval(approvalID: approval.id, decision: decision)
+                case .rejectMissingHash:
+                    socket.lastError = Copy.Hook.missingHash
+                    return false
+                }
+            }
+            guard let decision = step.decision else { return false }
             return await socket.sendApproval(approvalID: approval.id, decision: decision)
         case .stop where socket.agentState.isActive:
             await socket.stopGeneration()
@@ -66,6 +122,50 @@ final class WorkSteps: ObservableObject {
             let shown = step == .stop ? nil : work
             if work != nil, let isDone = await socket.carryOut(step, shown: shown, message: message) { return isDone }
             return await runTheOldWay(step, message)
+        }
+    }
+
+    private func carryOutHook(_ step: Work.Action, work: Work?, approval: ApprovalRequest, hookSHA256: String) async -> Bool {
+        guard !socket.submittingApprovalIDs.contains(approval.id) else { return false }
+        do {
+            let new = try await client.carryOut(
+                step,
+                sessionID: socket.sessionID,
+                shown: work,
+                message: nil,
+                hookSHA256: hookSHA256,
+                asksID: approval.id
+            )
+            socket.pendingApprovals.removeAll { $0.id == approval.id }
+            let newStatus = Self.resolvedToolStatus(for: step)
+            for msgIdx in socket.messages.indices {
+                for callIdx in socket.messages[msgIdx].toolCalls.indices
+                where socket.messages[msgIdx].toolCalls[callIdx].approvalID == approval.id {
+                    socket.messages[msgIdx].toolCalls[callIdx].status = newStatus
+                }
+            }
+            socket.onPendingApprovalsChanged?(!socket.pendingApprovals.isEmpty)
+            if let new { socket.take(new) }
+            socket.putAwayNotice()
+            return true
+        } catch {
+            guard !error.isCancellation else { return false }
+            if case let .refused(reason, new)? = error as? APIError {
+                if Self.shouldRemoveApproval(approval.id, afterRefusal: new) {
+                    socket.pendingApprovals.removeAll { $0.id == approval.id }
+                    socket.onPendingApprovalsChanged?(!socket.pendingApprovals.isEmpty)
+                }
+                socket.take(new)
+                socket.lastError = reason.isEmpty ? Copy.Row.changedMeanwhile : reason
+            } else if (error as? APIError)?.statusCode == 409 {
+                socket.pendingApprovals.removeAll { $0.id == approval.id }
+                socket.onPendingApprovalsChanged?(!socket.pendingApprovals.isEmpty)
+                socket.lastError = error.localizedDescription
+                await socket.reloadHistory()
+            } else {
+                socket.lastError = error.localizedDescription
+            }
+            return false
         }
     }
 

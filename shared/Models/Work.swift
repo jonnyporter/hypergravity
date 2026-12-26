@@ -310,6 +310,10 @@ struct Work: Codable, Equatable, Hashable, Sendable {
             case check, merge, prove
         }
 
+        /// Step name sent while a session waits behind another in the merge queue.
+        /// Kept outside `Step` because `MainWork.swift` switches exhaustively on it.
+        static let waitStep = "wait"
+
         let step: String
         var line: String
         /// Its place in the line of those that want into the same branch. 1 is its turn.
@@ -317,6 +321,7 @@ struct Work: Codable, Equatable, Hashable, Sendable {
         var at: String?
 
         var known: Step? { Step(rawValue: step) }
+        var isWaiting: Bool { step == Self.waitStep || place > 1 }
     }
 }
 

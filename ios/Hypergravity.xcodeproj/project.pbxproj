@@ -66,6 +66,7 @@
 		52DE5390E0E37BF232062EF4 /* SessionSocket.swift in Sources */ = {isa = PBXBuildFile; fileRef = A22389D84B3BEFE54A46B452 /* SessionSocket.swift */; };
 		53087E27F7D0DADAC42C89B1 /* FileParts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D7DBCD5B0F02D23BF881E72 /* FileParts.swift */; };
 		53FD195D1241554705A3AC41 /* ModelsWork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19EB4304F31000B152C0BDD0 /* ModelsWork.swift */; };
+		54DE3A85A6D38B1F387A55ED /* MergeQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = D23D5A85465C345EAD998526 /* MergeQueue.swift */; };
 		54E84711739F5EDAEA879552 /* CommitScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = A66ED524852B4C0643C24734 /* CommitScreen.swift */; };
 		5533F2C8151F7D8B537D5D9A /* PhoneKeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17DD4AEE196BBE21B382F5D /* PhoneKeys.swift */; };
 		573B2AB0B753C7747E9804CF /* FirstStartCalls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34D82CB93627CB9888B8B85E /* FirstStartCalls.swift */; };
@@ -73,6 +74,7 @@
 		5A23B170576FAD1F0C33068A /* ProjectModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 893A13D9540D71A53AD9E1A9 /* ProjectModels.swift */; };
 		5BF34F1279EDE2912F5464EB /* CodeView+iOS.swift in Sources */ = {isa = PBXBuildFile; fileRef = 018B692760F32254BF2466B2 /* CodeView+iOS.swift */; };
 		5DCF56F581C8EF1792CB41EB /* ByHand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41E7FABBF2653D04B3755F2F /* ByHand.swift */; };
+		5E21D9EA86A993D412891084 /* LineOrigin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 181F879497BC37E9F4004C23 /* LineOrigin.swift */; };
 		5E932A221B9FA2D8E3BA43D6 /* EnvParts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97D028EF7E6C0FFB99DC9C10 /* EnvParts.swift */; };
 		5EE86921A7196AD9D75AE1E2 /* NotificationCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12B9CBB266D8D8F674A32DFB /* NotificationCopy.swift */; };
 		5F9D6E45752149D3BF719744 /* DecisionScreens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03562E161BFD8002CCFBC4BE /* DecisionScreens.swift */; };
@@ -84,6 +86,7 @@
 		6B2F31914319C8E101B3A1BB /* ChangesScreens.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4B8CA662BF0A3816D691795 /* ChangesScreens.swift */; };
 		6B8C83B28C7842E3FC1C27D3 /* FactLine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D422A07131732A57EEE2B4F /* FactLine.swift */; };
 		6F8D5B4E51E7E3F10EC64517 /* KeyNotice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DD7A9A8DA057C05DC370B18 /* KeyNotice.swift */; };
+		711090D752BCF44050BE85F3 /* PullRequestWork.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA0978062B8F92DA20A3CF1C /* PullRequestWork.swift */; };
 		714D78857C09F21F3415278B /* PairScreens.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4BD472110515D121FE87800 /* PairScreens.swift */; };
 		73F651C39F989AEB1ADFEDC4 /* TipScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF345ED49B29FD970B235105 /* TipScreen.swift */; };
 		7484F66343290FFFF6DFDD87 /* PushModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 674B23FA4BBCE1541528F872 /* PushModels.swift */; };
@@ -234,6 +237,7 @@
 		11051019D70983C8F168AFC4 /* WorkFacts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkFacts.swift; sourceTree = "<group>"; };
 		12B9CBB266D8D8F674A32DFB /* NotificationCopy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationCopy.swift; sourceTree = "<group>"; };
 		16CF24A7C0270FA05307BE02 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
+		181F879497BC37E9F4004C23 /* LineOrigin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LineOrigin.swift; sourceTree = "<group>"; };
 		1894DB0616A90682B14A375E /* WorkerPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkerPicker.swift; sourceTree = "<group>"; };
 		18DF839A26C476144248D8D2 /* ChecksWork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChecksWork.swift; sourceTree = "<group>"; };
 		19EB4304F31000B152C0BDD0 /* ModelsWork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelsWork.swift; sourceTree = "<group>"; };
@@ -354,8 +358,10 @@
 		CE293E241F02228FAD5DFD7F /* BottomSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BottomSheet.swift; sourceTree = "<group>"; };
 		CE51CEC71476A8A2710D8441 /* ProjectsScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectsScreen.swift; sourceTree = "<group>"; };
 		D1F7326A741B06CCCF1388B8 /* Turning.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Turning.swift; sourceTree = "<group>"; };
+		D23D5A85465C345EAD998526 /* MergeQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MergeQueue.swift; sourceTree = "<group>"; };
 		D44103C8109A772EF8F79CD7 /* ModelParts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelParts.swift; sourceTree = "<group>"; };
 		D5FAF6435783958CEF165A7D /* RunState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunState.swift; sourceTree = "<group>"; };
+		DA0978062B8F92DA20A3CF1C /* PullRequestWork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PullRequestWork.swift; sourceTree = "<group>"; };
 		DC7075BE81BC2505100046D5 /* TipJarManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TipJarManager.swift; sourceTree = "<group>"; };
 		DD0C9296FEF5FC1E5DA340DF /* LiveMark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveMark.swift; sourceTree = "<group>"; };
 		DF146D4CADCC0769B38BFEF2 /* LineStarts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LineStarts.swift; sourceTree = "<group>"; };
@@ -594,8 +600,10 @@
 				1E751E7EEF9CC6D9FD49810D /* ContextScale.swift */,
 				B7A945C6ED7EF50FF5307834 /* FirstStart.swift */,
 				68A7178C77BD9950C0EE0701 /* GitWork.swift */,
+				181F879497BC37E9F4004C23 /* LineOrigin.swift */,
 				72AA93296F94E362E6F0E622 /* ListFreeze.swift */,
 				904346023C41BB9C213F7D31 /* MainWork.swift */,
+				D23D5A85465C345EAD998526 /* MergeQueue.swift */,
 				FEFCEEB979FAF29AE9106FDA /* Models.swift */,
 				19EB4304F31000B152C0BDD0 /* ModelsWork.swift */,
 				F2BC129BDD0293A5531A0238 /* PartWork.swift */,
@@ -603,6 +611,7 @@
 				893A13D9540D71A53AD9E1A9 /* ProjectModels.swift */,
 				BB1DC5056BA17DC9C84CDFB2 /* ProjectWork.swift */,
 				5F9D244E806EBD9331EA21AF /* ProtocolModels.swift */,
+				DA0978062B8F92DA20A3CF1C /* PullRequestWork.swift */,
 				99AEC55CBA9B69C721DC1090 /* ReviewWork.swift */,
 				3442A920218C616C579FE5E9 /* SessionGroups.swift */,
 				24BAB954AC759839036CD9D4 /* ToolsWork.swift */,
@@ -928,6 +937,7 @@
 				B37BFC5A535DBDA0C3448EA8 /* KeyFinder.swift in Sources */,
 				6F8D5B4E51E7E3F10EC64517 /* KeyNotice.swift in Sources */,
 				817EE8B7B28DDE0F44EAB5A9 /* LineChange.swift in Sources */,
+				5E21D9EA86A993D412891084 /* LineOrigin.swift in Sources */,
 				C14BADD0B129BAAAD104DE09 /* LineStarts.swift in Sources */,
 				3FA626DFAFB218B9F75CCEB6 /* Lines.swift in Sources */,
 				9D525D70E1B08EA0C3644078 /* ListFreeze.swift in Sources */,
@@ -944,6 +954,7 @@
 				3C670DAFDD251EEFEF648988 /* MainWork.swift in Sources */,
 				4D749B849C116C8AE1F36F2C /* Marks.swift in Sources */,
 				3647B6B7C32C1DAD5A6A2FFB /* MemoryRing.swift in Sources */,
+				54DE3A85A6D38B1F387A55ED /* MergeQueue.swift in Sources */,
 				BB67BF95F9AF7CFFCC8B623B /* MessageText.swift in Sources */,
 				46797A8D78C99CCEEB0B64F7 /* ModelCalls.swift in Sources */,
 				DC98EA7BBBB08F24E68F73E3 /* ModelParts.swift in Sources */,
@@ -977,6 +988,7 @@
 				A03200BD9D1F4B823F3EC2D1 /* ProjectWork.swift in Sources */,
 				CD5A7D91D1A3B034B12C66F0 /* ProjectsScreen.swift in Sources */,
 				31870F31F22BE9E7377EE53F /* ProtocolModels.swift in Sources */,
+				711090D752BCF44050BE85F3 /* PullRequestWork.swift in Sources */,
 				1038B59D5438D8D78093EA75 /* PushBox.swift in Sources */,
 				9AC9C6A00BDD7C2892610C08 /* PushCalls.swift in Sources */,
 				37E116723818CD91C55EA7DD /* PushDelegate.swift in Sources */,

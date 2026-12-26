@@ -496,7 +496,40 @@ struct PendingWork: Decodable, Equatable, Sendable {
 
 // MARK: - Asking
 
-extension APIClient: AgreedHelper, ChecksHelper {
+/// Payload for `POST /api/sessions/{id}/do` (`StepRequest`).
+struct StepRequestBody: Encodable, Equatable, Sendable {
+    let `do`: String
+    let why: String?
+    /// The approval it is about, so that a yes is for that one and no other.
+    let asks: String?
+    let message: String?
+    let alsoAsks: [String]?
+    let hookSHA256: String?
+
+    enum CodingKeys: String, CodingKey {
+        case `do`, why, asks, message
+        case alsoAsks = "also_asks"
+        case hookSHA256 = "hook_sha256"
+    }
+
+    init(
+        step: Work.Action,
+        work: Work?,
+        message: String? = nil,
+        hookSHA256: String? = nil,
+        asksID: String? = nil,
+        alsoAsks: [String] = []
+    ) {
+        self.do = step.rawValue
+        self.why = work?.why
+        self.asks = asksID ?? work?.asks?.id
+        self.message = message
+        self.alsoAsks = alsoAsks.isEmpty ? nil : alsoAsks
+        self.hookSHA256 = hookSHA256
+    }
+}
+
+extension APIClient: AgreedHelper, ChecksHelper, MergeQueueHelper, PullRequestHelper, WhyLineHelper {
     /// Everything that waits for an answer, over all sessions.
     func fetchPending() async throws -> PendingWork {
         try await send(method: "GET", path: "/api/pending", timeout: 15)
@@ -540,7 +573,7 @@ extension APIClient: AgreedHelper, ChecksHelper {
         shown work: Work?,
         message: String? = nil
     ) async throws -> Work? {
-        try await carryOut(step, sessionID: sessionID, shown: work, message: message, alsoAsks: [])
+        try await carryOut(step, sessionID: sessionID, shown: work, message: message, alsoAsks: [], hookSHA256: nil, asksID: nil)
     }
 
     /// Same as above, sending matching same-project approval IDs alongside `allow`.
@@ -551,27 +584,39 @@ extension APIClient: AgreedHelper, ChecksHelper {
         message: String? = nil,
         alsoAsks: [String]
     ) async throws -> Work? {
-        struct Body: Encodable {
-            let `do`: String
-            let why: String?
-            /// The approval it is about, so that a yes is for that one and no other.
-            let asks: String?
-            let message: String?
-            let alsoAsks: [String]?
+        try await carryOut(step, sessionID: sessionID, shown: work, message: message, alsoAsks: alsoAsks, hookSHA256: nil, asksID: nil)
+    }
 
-            enum CodingKeys: String, CodingKey {
-                case `do`, why, asks, message
-                case alsoAsks = "also_asks"
-            }
-        }
+    /// Carries out a step bound to an exact Git hook SHA-256 hash when approving a hook.
+    func carryOut(
+        _ step: Work.Action,
+        sessionID: String,
+        shown work: Work?,
+        message: String? = nil,
+        hookSHA256: String?,
+        asksID: String? = nil
+    ) async throws -> Work? {
+        try await carryOut(step, sessionID: sessionID, shown: work, message: message, alsoAsks: [], hookSHA256: hookSHA256, asksID: asksID)
+    }
+
+    private func carryOut(
+        _ step: Work.Action,
+        sessionID: String,
+        shown work: Work?,
+        message: String?,
+        alsoAsks: [String],
+        hookSHA256: String?,
+        asksID: String?
+    ) async throws -> Work? {
         let answer: WorkAnswer = try await send(
             method: "POST", path: "/api/sessions/\(sessionID)/do",
-            body: Body(
-                do: step.rawValue,
-                why: work?.why,
-                asks: work?.asks?.id,
+            body: StepRequestBody(
+                step: step,
+                work: work,
                 message: message,
-                alsoAsks: alsoAsks.isEmpty ? nil : alsoAsks
+                hookSHA256: hookSHA256,
+                asksID: asksID,
+                alsoAsks: alsoAsks
             ),
             timeout: 900
         )
@@ -758,5 +803,128 @@ extension APIClient: AgreedHelper, ChecksHelper {
             method: "PUT", path: "/api/sessions/\(sessionID)/fine",
             body: Body(path: path, contentHash: contentHash, fine: fine), timeout: 20
         )
+    }
+
+    // MARK: - Merge queue, pull requests, issues, and line origin
+
+    func fetchProjectMerge(path: String) async throws -> ProjectMergeSnapshot {
+        try await send(
+            method: "GET", path: "/api/project",
+            queryItems: [URLQueryItem(name: "path", value: path)], timeout: 30
+        )
+    }
+
+    func changeProjectMergeRules(_ change: ProjectMergeRulesChange, path: String) async throws -> ProjectMergeSnapshot {
+        try change.validate()
+        return try await send(
+            method: "PATCH", path: "/api/project",
+            queryItems: [URLQueryItem(name: "path", value: path)], body: change, timeout: 30
+        )
+    }
+
+    func startMergeAll(_ request: MergeAllRequest) async throws -> MergeAllResponse {
+        let (status, data) = try await sendStatus(
+            method: "POST", path: "/api/project/merge-all", body: request, timeout: 60
+        )
+        if status == 409 {
+            let refusal = (try? JSONDecoder().decode(MergeAllRefusal.self, from: data)) ?? MergeAllRefusal()
+            throw MergeAllError.refused(refusal)
+        }
+        guard (200...299).contains(status) else { throw failure(status, data) }
+        do {
+            return try JSONDecoder().decode(MergeAllResponse.self, from: data)
+        } catch {
+            throw APIError.decodingError(error.localizedDescription)
+        }
+    }
+
+    func cancelMergeAll(path: String, batchID: String) async throws -> CancelMergeResponse {
+        try await send(
+            method: "DELETE", path: "/api/project/merge-all",
+            queryItems: [URLQueryItem(name: "path", value: path), URLQueryItem(name: "batch_id", value: batchID)],
+            timeout: 30
+        )
+    }
+
+    func publishProject(_ request: PublishProjectRequest) async throws -> PublishProjectResponse {
+        try await send(method: "POST", path: "/api/project/publish", body: request, timeout: 60)
+    }
+
+    func draftGitText(sessionID: String, kind: TextDraft.Kind) async throws -> TextDraft {
+        struct Body: Encodable { let kind: TextDraft.Kind }
+        let path = "/api/sessions/\(try ProjectPath.segment(sessionID))/git/draft"
+        return try await send(method: "POST", path: path, body: Body(kind: kind), timeout: 60)
+    }
+
+    func fetchPullRequest(sessionID: String) async throws -> PullRequestDetail {
+        let path = "/api/sessions/\(try ProjectPath.segment(sessionID))/request"
+        return try await send(method: "GET", path: path, timeout: 30)
+    }
+
+    func performPullRequestAction(sessionID: String, action: PullRequestAction, body: PullRequestActionBody) async throws -> PullRequestDetail {
+        let path = "/api/sessions/\(try ProjectPath.segment(sessionID))/request/\(action.rawValue)"
+        return try await send(method: "POST", path: path, body: body, timeout: 60)
+    }
+
+    func fetchProjectRequests(path: String, view: RequestView, page: Int = 1) async throws -> PullRequestListResponse {
+        try await send(
+            method: "GET", path: "/api/project/requests",
+            queryItems: [
+                URLQueryItem(name: "path", value: path),
+                URLQueryItem(name: "view", value: view.rawValue),
+                URLQueryItem(name: "page", value: "\(max(1, page))"),
+            ],
+            timeout: 30
+        )
+    }
+
+    func openPullRequestSession(path: String, number: Int, ownCopy: Bool = true) async throws -> OpenRequestResponse {
+        struct Body: Encodable {
+            let path: String
+            let number: Int
+            let ownCopy: Bool
+            enum CodingKeys: String, CodingKey {
+                case path, number
+                case ownCopy = "own_copy"
+            }
+        }
+        return try await send(
+            method: "POST", path: "/api/requests/open",
+            body: Body(path: path, number: number, ownCopy: ownCopy), timeout: 60
+        )
+    }
+
+    func fetchProjectIssues(path: String, query: String = "", state: String = "open", page: Int = 1) async throws -> IssueListResponse {
+        try await send(
+            method: "GET", path: "/api/project/issues",
+            queryItems: [
+                URLQueryItem(name: "path", value: path),
+                URLQueryItem(name: "q", value: query),
+                URLQueryItem(name: "state", value: state),
+                URLQueryItem(name: "page", value: "\(max(1, page))"),
+            ],
+            timeout: 30
+        )
+    }
+
+    func createProjectIssue(_ draft: IssueDraft) async throws -> ProjectIssue {
+        try await send(method: "POST", path: "/api/project/issues", body: draft, timeout: 30)
+    }
+
+    func updateProjectIssue(number: Int, _ change: IssueChange) async throws -> ProjectIssue {
+        guard number > 0 else { throw APIError.invalidURL("issues/\(number)") }
+        return try await send(method: "PATCH", path: "/api/project/issues/\(number)", body: change, timeout: 30)
+    }
+
+    func fetchWhyLine(path: String, file: String, line: Int, sessionID: String? = nil) async throws -> WhyLine {
+        var query = [
+            URLQueryItem(name: "path", value: path),
+            URLQueryItem(name: "file", value: file),
+            URLQueryItem(name: "line", value: "\(max(1, line))"),
+        ]
+        if let sessionID, !sessionID.isEmpty {
+            query.append(URLQueryItem(name: "session_id", value: sessionID))
+        }
+        return try await send(method: "GET", path: "/api/project/why-line", queryItems: query, timeout: 30)
     }
 }

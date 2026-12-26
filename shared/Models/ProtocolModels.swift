@@ -776,6 +776,8 @@ enum ApprovalDecision: String, Codable, Sendable {
     case approveSession = "approve_session"
     /// The same command, in this project, from now on.
     case approveAlways = "approve_always"
+    /// The same Git hook file hash, in this project, from now on.
+    case approveHook = "approve_hook"
 }
 
 enum SteerMode: String, Codable, Sendable {
@@ -1910,7 +1912,20 @@ struct ApprovalRequest: Codable, Identifiable, Equatable, Sendable {
     /// Whether the command will run inside the Mac's sandbox. `nil` from older servers and for
     /// tools that are not shell commands.
     let sandboxed: Bool?
+    /// Git hook metadata when the approval guards a hook script.
+    let hookName: String?
+    let hookSummary: String?
+    let hookSHA256: String?
     let createdAt: String
+
+    var trimmedHookSHA256: String? {
+        guard let trimmed = hookSHA256?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+    var hasHookSHA256: Bool { trimmedHookSHA256 != nil }
+    var isHook: Bool { !(hookName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "").isEmpty || hasHookSHA256 }
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -1922,7 +1937,57 @@ struct ApprovalRequest: Codable, Identifiable, Equatable, Sendable {
         case diffPreview = "diff_preview"
         case command
         case sandboxed
+        case hookName = "hook_name"
+        case hookSummary = "hook_summary"
+        case hookSHA256 = "hook_sha256"
         case createdAt = "created_at"
+    }
+
+    init(
+        id: String,
+        sessionID: String,
+        toolCallID: String,
+        toolName: String,
+        summary: String,
+        argumentsJSON: String,
+        diffPreview: String? = nil,
+        command: String? = nil,
+        sandboxed: Bool? = nil,
+        hookName: String? = nil,
+        hookSummary: String? = nil,
+        hookSHA256: String? = nil,
+        createdAt: String = ""
+    ) {
+        self.id = id
+        self.sessionID = sessionID
+        self.toolCallID = toolCallID
+        self.toolName = toolName
+        self.summary = summary
+        self.argumentsJSON = argumentsJSON
+        self.diffPreview = diffPreview
+        self.command = command
+        self.sandboxed = sandboxed
+        self.hookName = hookName
+        self.hookSummary = hookSummary
+        self.hookSHA256 = hookSHA256
+        self.createdAt = createdAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        sessionID = try c.decode(String.self, forKey: .sessionID)
+        toolCallID = try c.decode(String.self, forKey: .toolCallID)
+        toolName = try c.decode(String.self, forKey: .toolName)
+        summary = c.kindly(.summary) ?? ""
+        argumentsJSON = c.kindly(.argumentsJSON) ?? "{}"
+        diffPreview = c.kindly(.diffPreview)
+        command = c.kindly(.command)
+        sandboxed = c.kindly(.sandboxed)
+        hookName = c.kindly(.hookName)
+        hookSummary = c.kindly(.hookSummary)
+        hookSHA256 = c.kindly(.hookSHA256)
+        createdAt = c.kindly(.createdAt) ?? ""
     }
 }
 

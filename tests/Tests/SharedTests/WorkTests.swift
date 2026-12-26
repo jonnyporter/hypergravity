@@ -94,15 +94,21 @@ struct WorkTests {
         #expect(place(.answer) == .answer)
         #expect(place(.goBack) == .goBack)
         #expect(place(.pullRequest) == .pullRequest)
-        #expect(place(.openRequest, Made.work("request_ready")) == .web(URL(string: "https://github.com/sam/fieldnotes/pull/214")!))
+        #expect(place(.openRequest, Made.work("request_ready")) == .pullRequest)
         for action in [Work.Action.allow, .refuse, .alwaysAllow, .stop, .goOn, .retry, .switch, .wait, .check, .commit, .push, .land, .cleanUp, .fixChecks, .fixClash] {
             #expect(place(action) == nil)
         }
     }
 
     @Test func onlySafeAddressesAreOpened() throws {
-        let work = try Made.work("ready", "request_open", "", ["request": ["number": 1, "url": "file:///etc/passwd"]])
-        #expect(WorkSteps.place(of: Work.Step(.openRequest, ""), in: work) == .pullRequest)
+        let safe = Made.work("request_ready")
+        #expect(WorkSteps.safeRequestURL(in: safe) == URL(string: "https://github.com/sam/fieldnotes/pull/214")!)
+        let file = try Made.work("ready", "request_open", "", ["request": ["number": 1, "url": "file:///etc/passwd"]])
+        #expect(WorkSteps.safeRequestURL(in: file) == nil)
+        #expect(WorkSteps.place(of: Work.Step(.openRequest, ""), in: file) == .pullRequest)
+        #expect(WorkSteps.safeHTTPSURL("http://example.com/pr/1") == nil)
+        #expect(WorkSteps.safeHTTPSURL("https://") == nil)
+        #expect(WorkSteps.safeHTTPSURL("javascript:alert(1)") == nil)
     }
 
     @Test func aFixTakesTheConversationOn() {

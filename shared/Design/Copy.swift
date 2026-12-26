@@ -2351,4 +2351,166 @@ enum Copy {
         // words: draft
         static let roundsNote = "Sends failed checks back to the agent up to this many times."
     }
+
+    // MARK: - Merge queue, hooks, pull requests, issues, and line origin
+
+    enum MergeQueue {
+        // words: draft
+        static func mergeAll(_ count: Int, branch: String = "main") -> String {
+            count == 1 ? "Merge into \(branch)" : "Merge all \(CountWords.number(count))"
+        }
+        // words: draft
+        static func confirmTitle(_ count: Int, branch: String = "main") -> String {
+            count == 1 ? "Merge 1 session into \(branch)?" : "Merge \(CountWords.number(count)) sessions into \(branch)?"
+        }
+        // words: draft
+        static func confirmNote(branch: String = "main") -> String {
+            "Merges in order, runs checks, and verifies lines in \(branch)."
+        }
+        // words: draft
+        static let autoResolve = "Ask agents to resolve clashes"
+        // words: draft
+        static let autoResolveNote = "Sends both versions and both goals, up to 2 rounds."
+        // words: draft
+        static func confirmButton(_ count: Int) -> String { "Merge \(CountWords.number(count))" }
+        // words: draft
+        static let heading = "Merge queue"
+        // words: draft
+        static func waitingFor(_ title: String) -> String { "Waiting for \(title)" }
+        // words: draft
+        static func resolvingClash(round: Int, of total: Int = 2) -> String {
+            "Resolving clash, round \(CountWords.number(round)) of \(CountWords.number(total))"
+        }
+        // words: draft
+        static func stackedOn(_ title: String) -> String { "Stacked on \(title)" }
+        // words: draft
+        static let cancel = "Cancel"
+        // words: draft
+        static func haltedLost(_ lines: Int, branch: String = "main") -> String {
+            "Merge queue stopped because \(CountWords.lines(lines)) \(lines == 1 ? "is" : "are") missing from \(branch)."
+        }
+        // words: draft
+        static func trashIn(hours: Int) -> String { "Trash in \(CountWords.number(hours)) h" }
+        // words: draft
+        static func trashedAfterDay(branch: String = "main") -> String {
+            "Moved copy to Trash after 1 day in \(branch)"
+        }
+        // words: draft
+        static let autoTrashRule = "Move verified copies to Trash"
+        // words: draft
+        static let stripNamesRule = "Leave agent names out of commits"
+        // words: draft
+        static func fetchRule(branch: String = "main") -> String {
+            "Fetch \(branch) before starting or merging"
+        }
+        // words: draft
+        static let hostAccountRule = "Account for this project"
+        // words: draft
+        static let changeOnMac = "Change on your Mac."
+    }
+
+    enum Hook {
+        // words: draft
+        static func runs(_ name: String, _ summary: String) -> String {
+            "Hook \(name) runs `\(summary)`"
+        }
+        // words: draft
+        static let trust = "Trust hook"
+        // words: draft
+        static let changed = "This hook changed since you allowed it."
+        // words: draft
+        static let missingHash = "This hook approval is missing its file hash, so it wasn’t allowed."
+        // words: draft
+        static let show = "Show hook"
+    }
+
+    enum PullRequest {
+        // words: draft
+        static func tab(_ number: Int) -> String { "PR \(number)" }
+        // words: draft
+        static func checksFailed(_ count: Int, number: Int) -> String {
+            "\(CountWords.number(count, "check", "checks")) failed on pull request \(number)"
+        }
+        // words: draft
+        static func unresolvedComments(_ count: Int, number: Int) -> String {
+            "\(CountWords.number(count, "unresolved comment", "unresolved comments")) on pull request \(number)"
+        }
+        // words: draft
+        static let wakeToggle = "Wake agent on failures"
+        // words: draft
+        static let wakeNote = "Edits and checks locally. Never pushes or replies alone."
+        // words: draft
+        static let merge = "Merge pull request"
+        // words: draft
+        static let squash = "Squash and merge"
+        // words: draft
+        static let enableAutoMerge = "Enable auto-merge"
+        // words: draft
+        static let disableAutoMerge = "Disable auto-merge"
+        // words: draft
+        static let markReady = "Mark ready"
+        // words: draft
+        static let close = "Close"
+        // words: draft
+        static let reopen = "Reopen"
+        // words: draft
+        static let postReply = "Post reply"
+        // words: draft
+        static let pushUpdate = "Push update"
+        // words: draft
+        static func retargetTo(_ branch: String) -> String { "Retarget to \(branch)" }
+        // words: draft
+        static let filterMine = "Mine"
+        // words: draft
+        static let filterReview = "Needs review"
+        // words: draft
+        static let filterOpen = "All open"
+        // words: draft
+        static let empty = "No open pull requests"
+        // words: draft
+        static func openOn(_ host: String) -> String { "Open on \(host)" }
+        // words: draft
+        static func notSignedIn(host: String, command: String) -> String {
+            "Not signed in to \(host). Run `\(command)` in Terminal."
+        }
+        // words: draft
+        static let draftLabel = "Suggested text, edit before sending"
+    }
+
+    enum Issues {
+        // words: draft
+        static let heading = "Issues"
+        // words: draft
+        static let empty = "No open issues"
+        // words: draft
+        static let startSession = "Start session"
+        // words: draft
+        static let taintedNote = "Read outside content, asks before commands or sending."
+    }
+
+    enum WhyLine {
+        // words: draft
+        static let menuItem = "Why is this line here?"
+        // words: draft
+        static let heading = "Why is this line here?"
+        // words: draft
+        static let checking = "Checking history"
+        // words: draft
+        static let missing = "Not committed yet"
+        // words: draft
+        static let openMessage = "Open message"
+        // words: draft
+        static func outside(author: String?, date: String?) -> String {
+            if let author, !author.isEmpty, let date, !date.isEmpty {
+                return "Committed by \(author) on \(date), outside Hypergravity"
+            }
+            if let author, !author.isEmpty {
+                return "Committed by \(author), outside Hypergravity"
+            }
+            if let date, !date.isEmpty {
+                return "Committed on \(date), outside Hypergravity"
+            }
+            return "Committed outside Hypergravity"
+        }
+    }
 }
