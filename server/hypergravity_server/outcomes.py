@@ -109,6 +109,8 @@ class AgentRecord(BaseModel):
     sessions: int = 0
     landed: int = 0
     median_minutes: int | None = None
+    median_five_hour_share: float | None = None
+    median_weekly_share: float | None = None
     median_rounds: int | None = None
     undone: int = 0
 
@@ -374,6 +376,11 @@ class Outcomes:
         async def _op() -> None:
             async with self._db._connect() as conn:
                 await conn.executescript(_SCHEMA_SQL)
+                async with conn.execute("PRAGMA table_info(session_outcomes)") as cur:
+                    columns = {row[1] for row in await cur.fetchall()}
+                for column in ("five_hour_share", "weekly_share"):
+                    if column not in columns:
+                        await conn.execute(f"ALTER TABLE session_outcomes ADD COLUMN {column} REAL")
                 await self._db._configure_conn(conn)
                 await conn.commit()
 
@@ -515,6 +522,8 @@ class Outcomes:
         tokens_in: int | None = None,
         tokens_cached: int | None = None,
         tokens_out: int | None = None,
+        five_hour_share: float | None = None,
+        weekly_share: float | None = None,
         extra_folders: Sequence[str] = (),
     ) -> None:
         """Finalize a run's outcome, duration, and cost in `session_outcomes`."""
@@ -641,6 +650,12 @@ class Outcomes:
                                 run_id,
                             ),
                         )
+                    if five_hour_share is not None or weekly_share is not None:
+                        await conn.execute(
+                            "UPDATE session_outcomes SET five_hour_share = COALESCE(?, five_hour_share), "
+                            "weekly_share = COALESCE(?, weekly_share) WHERE run_id = ?",
+                            (five_hour_share, weekly_share, run_id),
+                        )
                     await conn.execute("COMMIT")
                 except Exception:
                     await conn.execute("ROLLBACK")
@@ -751,7 +766,7 @@ class Outcomes:
             conn.row_factory = aiosqlite.Row
             await self._db._configure_conn(conn)
             async with conn.execute(
-                f"SELECT session_id, outcome, duration_seconds, landed, reverted FROM session_outcomes {where}",
+                f"SELECT session_id, outcome, duration_seconds, landed, reverted, five_hour_share, weekly_share FROM session_outcomes {where}",
                 params,
             ) as cur:
                 rows = await cur.fetchall()
@@ -783,7 +798,17 @@ class Outcomes:
             if durations:
                 minutes_list.append(sum(durations) / 60.0)
 
+        def median_share(column: str) -> float | None:
+            totals = [
+                sum(row[column] for row in group)
+                for group in runs_by_session.values()
+                if all(row[column] is not None for row in group)
+            ]
+            return statistics.median(totals) if totals else None
+
         return AgentRecord(
+            median_five_hour_share=median_share("five_hour_share"),
+            median_weekly_share=median_share("weekly_share"),
             sessions=len(runs_by_session),
             landed=len(landed_ids),
             median_minutes=int(round(statistics.median(minutes_list))) if minutes_list else None,
@@ -872,7 +897,7 @@ class Outcomes:
             await self._db._configure_conn(conn)
             async with conn.execute(
                 """
-                SELECT agent_id, tokens_in, tokens_cached, tokens_out, estimated_usd, duration_seconds
+                SELECT agent_id, tokens_in, tokens_cached, tokens_out, estimated_usd, duration_seconds, five_hour_share
                 FROM session_outcomes
                 WHERE session_id = ? AND outcome != 'reverted'
                 """,
@@ -908,6 +933,10 @@ class Outcomes:
             "tokens_out": total_out,
             "estimated_usd": 0.0 if all_local else (round(usd_total, 4) if any_usd else None),
             "seconds": round(seconds, 3) if any_seconds else None,
+            "limit_share": (
+                sum(row["five_hour_share"] for row in rows)
+                if rows and all(row["five_hour_share"] is not None for row in rows) else None
+            ),
         }
 
     async def list_runs(

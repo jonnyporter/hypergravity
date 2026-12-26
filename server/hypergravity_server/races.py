@@ -476,11 +476,6 @@ def _row_to_entry(row: aiosqlite.Row) -> _EntryRow:
     )
 
 
-def _limit_share_for(session_id: str, stored: float | None) -> float | None:
-    # Connect to 5-hour pacing once l5-1 lands.
-    return stored
-
-
 class Races:
     """Manages race creation, comparison metrics, winner selection, and loser removal."""
 
@@ -988,7 +983,7 @@ class Races:
         cost = await self._agent.outcomes.session_cost(entry.session_id)
         if cost["estimated_usd"] is not None:
             entry.estimated_usd = cost["estimated_usd"]
-        entry.limit_share = _limit_share_for(entry.session_id, entry.limit_share)
+        entry.limit_share = cost["limit_share"]
         return entry.metrics() != before, outcome
 
     async def _delete_race(self, race_id: str) -> None:

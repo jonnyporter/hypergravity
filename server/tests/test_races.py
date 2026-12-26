@@ -258,7 +258,7 @@ def test_recommendation_and_metrics_with_guarded_cost_and_limit_share(
     assert data["recommended_session_id"] == s1
     assert data["why_recommended"] == "Passed all 34 checks with fewer changed lines."
     for entry in data["entries"]:
-        # Guarded until l5-3 (outcomes.py) and l5-1 (5-hour pacing) land.
+        # No usage has been reported for these runs.
         assert entry["estimated_usd"] is None
         assert entry["limit_share"] is None
 
@@ -289,6 +289,14 @@ def test_keep_and_remove_loser_order_failure_and_metrics_preservation(
     assert client.portal is not None
     assert client.portal.call(git_work.take_snapshot, str(copy2), s2, "m1")
 
+    async def record_loser() -> None:
+        await app.state.agent.outcomes.finish_run(
+            session_id=s2, run_id="loser", agent_id=created["entries"][1]["agent_id"],
+            model_id="claude-sonnet-4", project_path=str(repo), outcome="completed",
+            tokens_in=5000, tokens_out=200, five_hour_share=0.04,
+        )
+
+    client.portal.call(record_loser)
     # Seed a LastRun before keep() so elapsed seconds freeze at decision time.
     with sqlite3.connect(app.state.db.db_path) as conn:
         conn.execute(
@@ -360,7 +368,8 @@ def test_keep_and_remove_loser_order_failure_and_metrics_preservation(
     assert loser_entry["files"] == 1
     assert loser_entry["seconds"] == 125.0
 
-    # Session stays archived in DB (never deleted). session_outcomes check activates once l5-3 lands.
+    assert loser_entry["limit_share"] == 0.04
+    # Archiving a copy preserves its recorded usage.
     with sqlite3.connect(app.state.db.db_path) as conn:
         archived_at, deleted_at, ws_path = conn.execute(
             "SELECT archived_at, deleted_at, workspace_path FROM sessions WHERE id = ?", (s2,)
@@ -368,13 +377,11 @@ def test_keep_and_remove_loser_order_failure_and_metrics_preservation(
         assert archived_at is not None
         assert deleted_at is None
         assert ws_path == str(repo)
-        has_outcomes = conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_outcomes'"
-        ).fetchone()
-        if has_outcomes is not None:
-            # Guarded until l5-3 lands.
-            fk_rows = conn.execute("PRAGMA foreign_key_list(session_outcomes)").fetchall()
-            assert not any(row[2] == "sessions" and row[6].upper() == "CASCADE" for row in fk_rows)
+        assert conn.execute(
+            "SELECT tokens_in, five_hour_share FROM session_outcomes WHERE session_id = ?", (s2,)
+        ).fetchone() == (5000, 0.04)
+        fk_rows = conn.execute("PRAGMA foreign_key_list(session_outcomes)").fetchall()
+        assert not any(row[2] == "sessions" and row[6].upper() == "CASCADE" for row in fk_rows)
 
 
 def test_remove_loser_trashes_ignored_only_copy_and_refuses_dirty(

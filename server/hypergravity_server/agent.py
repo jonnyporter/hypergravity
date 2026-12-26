@@ -1034,6 +1034,13 @@ class _AudioRunnerProxy:
             raise
 
 
+@dataclass(frozen=True)
+class _RunUsage:
+    tokens: tuple[int | None, int | None, int | None] = (None, None, None)
+    five_hours: float | None = None
+    week: float | None = None
+
+
 @dataclass
 class _SessionRuntime:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -1071,6 +1078,7 @@ class _SessionRuntime:
     guard_agent_id: str | None = None
     guard_limit_dirty: bool = False
     guard_baseline: dict[str, FileEntry] = field(default_factory=dict)
+    initial_limits: dict[tuple[str, float], float] = field(default_factory=dict)
     guard_limit_baselines: dict[str, float] = field(default_factory=dict)
     guard_tripped: Guard | None = None
     guard_trip_run_id: str | None = None
@@ -1210,6 +1218,17 @@ class AgentRunner:
         record = self.keeper.record_of(session_id)
         return bool(record is not None and record.can_go_back)
 
+    def _measured_limits(self, agent_id: str) -> dict[tuple[str, float], float]:
+        pacer = getattr(self.agents, "pacer", None)
+        if pacer is None:
+            return {}
+        now = time.time()
+        return {
+            (reading["name"], reading["resets_at"]): float(reading["used"])
+            for reading in pacer.readings(agent_id, now)
+            if reading["resets_at"] and reading["name"] in ("5 hours", "Week")
+        }
+
     def limit_windows_of(self, agent_id: str) -> dict[str, float]:
         """Current subscription utilization keyed by quota window name."""
         known_map = getattr(self.agents, "_known", None)
@@ -1280,6 +1299,7 @@ class AgentRunner:
         rt.guard_run_id = run_id
         rt.guard_agent_id = session.agent_id
         rt.guard_limit_dirty = False
+        rt.initial_limits = self._measured_limits(session.agent_id) if session.agent_id != LOCAL_AGENT else {}
         rt.guard_baseline = baseline
         rt.guard_limit_baselines = (
             self.limit_windows_of(session.agent_id) if session.agent_id != LOCAL_AGENT else {}
@@ -1292,6 +1312,8 @@ class AgentRunner:
                     and other.guard_run_id is not None
                     and other.guard_agent_id == session.agent_id
                 ):
+                    other.initial_limits.clear()
+                    rt.initial_limits.clear()
                     other.guard_limit_dirty = True
                     rt.guard_limit_dirty = True
         rt.guard_tripped = None
@@ -1325,6 +1347,7 @@ class AgentRunner:
             rt.guard_limit_dirty = False
             rt.guard_baseline = {}
             rt.guard_limit_baselines = {}
+            rt.initial_limits.clear()
             if stopped_agent_id and stopped_agent_id != LOCAL_AGENT:
                 for sid, other in self._runtimes.items():
                     if (
@@ -1740,7 +1763,7 @@ class AgentRunner:
                 {"type": "secret_cancelled", "id": sid},
             )
 
-    def _take_run_usage(self, session_id: str) -> tuple[int | None, int | None, int | None]:
+    def _take_run_usage(self, session_id: str) -> _RunUsage:
         rt = self._rt(session_id)
         usage = (
             (rt.run_tokens_in, rt.run_tokens_cached, rt.run_tokens_out)
@@ -1757,7 +1780,14 @@ class AgentRunner:
         rt.run_tokens_cached = 0
         rt.run_tokens_out = 0
         rt.run_saw_usage = False
-        return usage
+        changes: dict[str, float] = {}
+        if rt.guard_agent_id and rt.initial_limits:
+            for window, value in self._measured_limits(rt.guard_agent_id).items():
+                before = rt.initial_limits.get(window)
+                if before is not None and value > before:
+                    changes[window[0]] = round(value - before, 8)
+            rt.initial_limits.clear()
+        return _RunUsage(usage, changes.get("5 hours"), changes.get("Week"))
 
     async def _close_run(
         self,
@@ -1766,10 +1796,10 @@ class AgentRunner:
         detail: str | None = None,
         *,
         run_id: str | None = None,
-    ) -> tuple[LastRun | None, str | None, tuple[int | None, int | None, int | None]]:
+    ) -> tuple[LastRun | None, str | None, _RunUsage]:
         active_run_id = run_id or self._rt(session_id).active_run_id
         run = await self.db.end_run(session_id, outcome, detail)
-        usage = self._take_run_usage(session_id) if run is not None else (None, None, None)
+        usage = self._take_run_usage(session_id) if run is not None else _RunUsage()
         return run, active_run_id, usage
 
     def _spawn_end_run(
@@ -1777,7 +1807,7 @@ class AgentRunner:
         session_id: str,
         run: LastRun | None,
         active_run_id: str | None,
-        usage: tuple[int | None, int | None, int | None],
+        usage: _RunUsage,
     ) -> asyncio.Task[None] | None:
         if run is None:
             return None
@@ -1801,7 +1831,7 @@ class AgentRunner:
         session_id: str,
         run: LastRun | None,
         active_run_id: str | None,
-        usage: tuple[int | None, int | None, int | None],
+        usage: _RunUsage,
     ) -> None:
         if run is None:
             return
@@ -1831,9 +1861,9 @@ class AgentRunner:
         session_id: str,
         run_id: str,
         run: LastRun,
-        usage: tuple[int | None, int | None, int | None],
+        usage: _RunUsage,
     ) -> None:
-        tokens_in, tokens_cached, tokens_out = usage
+        tokens_in, tokens_cached, tokens_out = usage.tokens
         try:
             session = await self.db.get_session(session_id, include_deleted=True)
             if session is None:
@@ -1860,6 +1890,7 @@ class AgentRunner:
                     tokens_in=tokens_in,
                     tokens_cached=tokens_cached,
                     tokens_out=tokens_out,
+                    five_hour_share=usage.five_hours, weekly_share=usage.week,
                     extra_folders=extra,
                 )
         except Exception as exc:
@@ -4573,7 +4604,7 @@ class AgentRunner:
                     should_continue = False
                     run: LastRun | None = None
                     active_run_id: str | None = None
-                    usage: tuple[int | None, int | None, int | None] = (None, None, None)
+                    usage: _RunUsage = _RunUsage()
                     async with rt.lock:
                         if rt.steer_queue:
                             should_continue = True
@@ -4734,7 +4765,7 @@ class AgentRunner:
                 if turn + 1 >= max_turns:
                     run = None
                     active_run_id = None
-                    usage = (None, None, None)
+                    usage = _RunUsage()
                     async with rt.lock:
                         has_steers = bool(rt.steer_queue)
                         if has_steers and max_turns < MAX_TOOL_TURNS + MAX_STEER_EXTENSION_TURNS:

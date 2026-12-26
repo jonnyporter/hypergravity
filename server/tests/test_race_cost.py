@@ -21,7 +21,11 @@ def test_compare_recorded_cost(client: TestClient, repo: Path, monkeypatch: pyte
         await ledger.finish_run(
             session_id=claude["session_id"], run_id="first", agent_id="claude", model_id="claude-sonnet-4",
             project_path=str(repo), tokens_in=5000, tokens_out=300, outcome="completed",
+            five_hour_share=0.06, weekly_share=0.015,
         )
+        record = await ledger.record_for("claude")
+        assert record.median_five_hour_share == 0.06
+        assert record.median_weekly_share == 0.015
         return (await ledger.session_cost(claude["session_id"]))["estimated_usd"]
 
     assert client.portal is not None
@@ -30,3 +34,5 @@ def test_compare_recorded_cost(client: TestClient, repo: Path, monkeypatch: pyte
     comparison = client.get(f"/api/races/{race['id']}").json()
     by_agent = {e["agent_id"]: e["estimated_usd"] for e in comparison["entries"]}
     assert by_agent == {"claude": cost, "codex": None}
+    shares = {e["agent_id"]: e["limit_share"] for e in comparison["entries"]}
+    assert shares == {"claude": 0.06, "codex": None}

@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import subprocess
+import time
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -1542,3 +1543,43 @@ async def test_mixed_agent_cost_and_model_reset(tmp_path: Path) -> None:
     assert listed2.runs[0].agent_id == "codex"
     assert listed2.runs[0].model_id == "default"
     assert listed2.runs[0].estimated_usd is None
+
+
+async def test_limit_usage_excludes_resets_and_overlapping_runs(tmp_path: Path) -> None:
+    db, runner = await _make_runner(tmp_path)
+    now = time.time()
+
+    def report(used: float, reset: int = 3600) -> None:
+        runner.agents.pacer.saw("claude", [
+            {"name": "5 hours", "used": used, "resets_at": now + reset},
+            {"name": "Week", "used": used / 2, "resets_at": now + 86400},
+        ], now)
+
+    try:
+        a, b = [
+            await db.create_session(title=name, workspace_path=str(tmp_path), agent_id="claude", model_id="default")
+            for name in ("A", "B")
+        ]
+        report(0.1)
+        await runner._start_guard(a, "first")
+        report(0.2)
+        usage = runner._take_run_usage(a.id)
+        assert (usage.five_hours, usage.week) == (0.1, 0.05)
+        await runner._stop_guard(a.id, "first")
+
+        await runner._start_guard(a, "reset")
+        report(0.3, 7200)
+        usage = runner._take_run_usage(a.id)
+        assert (usage.five_hours, usage.week) == (None, 0.05)
+        await runner._stop_guard(a.id, "reset")
+
+        await runner._start_guard(a, "a")
+        await runner._start_guard(b, "b")
+        report(0.4, 7200)
+        assert runner._take_run_usage(b.id).week is None
+        await runner._stop_guard(b.id, "b")
+        report(0.5, 7200)
+        assert runner._take_run_usage(a.id).five_hours is None
+        await runner._stop_guard(a.id, "a")
+    finally:
+        await runner.shutdown()
