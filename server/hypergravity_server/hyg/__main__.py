@@ -72,7 +72,8 @@ Changes
   hyg pr --list        list open pull requests, --show for the current one
   hyg issue [WORDS]    search issues in this project
   hyg why FILE:LINE    see where a line came from
-  hyg land --all       merge ready tasks in order, --no-resolve to leave clashes
+  hyg land --all       merge ready tasks in order
+                       --no-resolve to leave clashes
   hyg back             restore files to before a message, --undo
 
 {finished}

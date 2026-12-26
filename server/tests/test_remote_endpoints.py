@@ -1492,8 +1492,13 @@ async def test_remote_api_sends_agreed_state_and_project_instructions(
         async def made_ready(self, session: SessionSummary) -> SessionSummary:
             return session
 
+    from hypergravity_server.work_keeper import Live
+
     class _FakeKeeper:
         lander = _FakeLander()
+
+        def live(self, session_id: str) -> Live:
+            return Live()
 
         def record_of(self, session_id: str) -> Any:
             return SimpleNamespace(project=str(harness.folder), agreed=agreed, can_go_back=False)

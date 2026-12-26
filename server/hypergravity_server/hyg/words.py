@@ -1590,7 +1590,8 @@ Night shift
   hyg night rm ID        remove a queued task
   hyg night plan         preview order, agent fits, and do-not-touch list
   hyg night reorder ID   set queued task order (one or more IDs)
-  hyg night settings     view or edit --morning, --disk-floor, --only-when-idle
+  hyg night settings     view or edit --morning, --disk-floor,
+                         --only-when-idle
   hyg night start        confirm plan and start the night shift
   hyg night pause|stop   pause or stop the active shift
   hyg night report [ID]  read the morning report, --seen marks it read
