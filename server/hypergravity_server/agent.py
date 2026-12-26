@@ -3775,6 +3775,11 @@ class AgentRunner:
 
             # Learn `.env` values before db.add_message so search indexing and session titles scrub them.
             keys_learned = await self._learn_keys(session)
+            if asked is not None and asked.do == "hand_over" and not keys_learned:
+                # This message was assembled from earlier work. The caller rolls
+                # back the switch when the replacement run never starts.
+                await self.finish_run(session_id, run_id, "error", app_words.hand_over_failed(session.agent_id))
+                return
             fresh_values: Values | None = None
             pins_scan_failed = not keys_learned
             attach_comments = False

@@ -809,3 +809,16 @@ async def test_antigravity_keeps_rules_when_interrupted_before_first_prompt(
     lines = [json.loads(line) for line in desk.notes_file.read_text().splitlines()]
     prompts = [line["params"]["prompt"][0]["text"] for line in lines if line.get("method") == "session/prompt"]
     assert len(prompts) == 1 and rules.FOR_AGENTS in prompts[0] and prompts[0].endswith("\nagain")
+
+
+async def test_failed_secret_scan_stops_handover_before_storage(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    from unittest.mock import AsyncMock
+    from hypergravity_server.models import Asked
+
+    session = await desk.session("claude")
+    monkeypatch.setattr(desk.runner, "_learn_keys", AsyncMock(return_value=False))
+    await desk.runner.handle_user_message(session.id, "Hand over", asked=Asked(do="hand_over"))
+    assert not await desk.messages(session)
+    assert not desk.runner.is_running(session.id)
+    assert not desk.notes("prompt")
+    assert desk.event("message_created") is None
