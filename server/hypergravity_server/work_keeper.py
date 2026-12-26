@@ -88,6 +88,7 @@ from .work import (
     ReadFolded,
     ReadPlace,
     ReadTouch,
+    RepoRecord,
     WorkRecord,
     active_guard_findings,
     can_bundle_approval,
@@ -98,6 +99,7 @@ from .work_checkpoints import WorkCheckpoints
 from .work_checks import WorkChecker
 from .work_clashes import WorkClashes
 from .work_details import Guard, Limit, fits_banner, is_at_stake, limit_of, line_of, moment, question_of, stake_of
+from .work_multi_lander import WorkMultiLander, writable
 from .work_landing import WorkLander
 from .work_projects import StopRequest, WorkProjects
 from .work_requests import WorkRequests
@@ -272,6 +274,7 @@ class WorkKeeper:
         self.cleaner = WorkCleaner(agent, projects, self, lock_for=self.step_lock)
         self._hook_folders: dict[str, tuple[str, str]] = {}
         self.lander = WorkLander(agent, projects, self)
+        self.multi = WorkMultiLander(self)
         self.projects = WorkProjects(agent, engine, projects, self)
         self.requests = WorkRequests(agent, self)
         self.external_mcp = ExternalMcpServer(agent, engine, self)
@@ -411,7 +414,25 @@ class WorkKeeper:
             ),
             helpers=self._helpers(session) if record is not None and record.limit is not None else [],
         )  # fmt: skip
+        multi = record and len(record.repos) >= 2
+        latest = self.multi.latest.get(session.id) if multi else None
+        if multi:
+            from .multi_state import RepoNow
+
+            now.multi_landing = latest.summary() if latest else None
+            now.repo_now = {
+                r.id: RepoNow(checks=self._chosen.of(r.path).checks, is_looking=live.is_looking)
+                for r in record.repos
+            }
         work = work_of(session, record, now, scrub=lambda text: self._scrub_text(session.id, text))
+        if multi:
+            work.landing_id = record.landing_id
+            by_id = {r.id: r for r in record.repos}
+            for row in work.repos or []:
+                if facts := by_id[row.id].facts:
+                    row.tip, row.tree, row.target_tip = facts.tip, facts.tree, facts.target_tip
+                if latest:
+                    row.landing_state = latest.states.get(row.id)
         if (
             work.why == "limit"
             and work.next is not None
@@ -1756,12 +1777,14 @@ class WorkKeeper:
             if session.later_until is not None:
                 self.note_later(session)
         self._watch()
+        await self.multi.recover()
         await self.lander.load_batches()
         self.requests.begin()
         await self.external_mcp.start()
         self.cleaner.start()
 
     async def close(self) -> None:
+        await self.multi.close()
         await self.cleaner.close()
         self.browser_commands.close()
         await self.external_mcp.close()
@@ -2908,6 +2931,29 @@ class WorkKeeper:
         live.is_looking = live.is_looking or record.facts is None
         self.in_background(self._look_now(session_id))
 
+    async def repo_facts(self, repo: RepoRecord) -> Facts:
+        async with self.turn(repo.path):
+            answer = await self._engine.ask("facts", path=repo.folder, target=repo.target, **{"from": repo.start})
+        facts = _facts_in(answer)
+        if not facts.is_repo or repo.target and facts.target != repo.target:
+            raise GitProblem(words.NOT_OFFERED)
+        return facts
+
+    async def refresh_repos(self, sid: str, record: WorkRecord) -> None:
+        async def refresh(repo: RepoRecord) -> None:
+            try:
+                repo.facts = await self.repo_facts(repo)
+            except (EngineProblem, GitProblem):
+                repo.facts = None
+
+        live = self.live(sid)
+        live.is_stale = False
+        await asyncio.gather(*(refresh(repo) for repo in writable(record)))
+        live.is_looking = False
+        live.looked_at = time.monotonic()
+        await self.save(sid)
+        self.tell(sid)
+
     async def _look_now(
         self,
         session_id: str,
@@ -2919,6 +2965,9 @@ class WorkKeeper:
         if session_id in self._paused:
             return None
         live, record = self.live(session_id), self._records[session_id]
+        if len(record.repos) >= 2:
+            await self.refresh_repos(session_id, record)
+            return None
         async with self.turn(record.project or record.folder):
             if session_id in self._paused:
                 return None
@@ -3273,7 +3322,7 @@ class WorkKeeper:
         for id, record in self._records.items():
             if id in self._paused or not _has_work(record):
                 continue
-            if folder == record.folder:
+            if folder == record.folder or any(folder in (r.folder, r.path) for r in record.repos):
                 self._is_stale(id)
             elif folder == record.project and record.facts is not None:
                 others.append(id)
@@ -3323,6 +3372,8 @@ class WorkKeeper:
                 continue
             if _is_open_work(record):
                 folders.update(filter(None, (record.folder, record.project)))
+                for repo in record.repos:
+                    folders.update(filter(None, (repo.path, repo.folder)))
             elif _has_work(record) and record.project:
                 # Nothing happens in its own folder any more, but a merge can still drop its lines from main.
                 folders.add(record.project)

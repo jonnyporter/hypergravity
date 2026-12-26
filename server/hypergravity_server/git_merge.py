@@ -296,12 +296,20 @@ async def put_into(
     return both
 
 
-async def _move_to(folder: str, commit: str, *, hook_args: Sequence[str] = _NO_HOOKS) -> None:
+async def _move_to(
+    folder: str, commit: str, *, hook_args: Sequence[str] = _NO_HOOKS,
+    expected_tip: str | None = None, expected_ref: str | None = None,
+) -> None:
     """To a commit that has all there is, with its files. Once begun, it goes to its end."""
     before = await tip_of(folder, "HEAD")
     root = Path(await do(folder, "rev-parse", "--show-toplevel"))
     paths = [path for path in (await do(root, "diff", "--name-only", "--no-renames", "-z", "HEAD", commit)).split("\0") if path]
     states = await asyncio.to_thread(lambda: {path: _state(root / path) for path in paths})
+    if expected_tip is not None and (
+        before != expected_tip or await ask(folder, "symbolic-ref", "-q", "HEAD") != expected_ref
+        or await tip_of(folder, "HEAD") != expected_tip
+    ):
+        raise Moved
     command = ["git", *hook_args, "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--quiet", commit]
     # What Git says is read below, so it has to be English.
     moving = asyncio.ensure_future(run(command, folder, limit=600, env={"LANGUAGE": "en"}))

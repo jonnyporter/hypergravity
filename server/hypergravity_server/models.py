@@ -565,6 +565,7 @@ class WorkLanding(BaseModel):
 
     step: str
     line: str
+    landing_id: str | None = None
     # 1 is its turn.
     place: int = 1
     at: str | None = None
@@ -597,6 +598,10 @@ class WorkRepo(BaseModel):
     request: WorkRequest | None = None
     push_state: str | None = None
     push_error: str | None = None
+    tip: str | None = None
+    tree: str | None = None
+    target_tip: str | None = None
+    landing_state: str | None = None
     parent_repo_id: str | None = None
 
 
@@ -640,6 +645,7 @@ class Work(BaseModel):
     event_id: str | None = None
     # Always `None` for 0 or 1 repository so single-repo payloads stay unchanged.
     repos: list[WorkRepo] | None = None
+    landing_id: str | None = None
 
     @field_validator("repos")
     @classmethod

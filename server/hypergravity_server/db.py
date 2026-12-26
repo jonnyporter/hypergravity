@@ -3415,10 +3415,12 @@ class Database:
     ) -> None:
         stamp = updated_at or utc_now()
         cleaned = self.without_values(session_id, state_json, "state_json")
+        if cleaned != state_json:
+            raise ValueError("The merge record contains private data.")
 
         async def _op() -> None:
             async with self._connect() as conn:
-                await self._configure_conn(conn)
+                await self._configure_conn(conn, synchronous="FULL")
                 await conn.execute(
                     """
                     INSERT INTO multi_landings (

@@ -270,7 +270,7 @@ def proof_state_of(
             return "looking", PROOF_RANK["looking"]
         key = "not_landed" if not_landed else "open"
         return key, PROOF_RANK[key]
-    if facts.landed.state == "lost":
+    if facts.landed.state == "lost" or facts.landed.missing:
         return "lost", PROOF_RANK["lost"]
     if facts.open_files > 0 or _is_unpushed_on_target(repo, facts):
         return "open", PROOF_RANK["open"]
@@ -840,7 +840,8 @@ def _landing_outcome(
 ) -> Work | None:
     landing = now.multi_landing
     is_pushing = landing is not None and landing.phase == "pushing"
-    if agg_main is not None and agg_main.state == "in_main" and not is_pushing:
+    if (agg_main is not None and agg_main.state == "in_main" and not is_pushing
+            and (not landing or landing.phase != "partial")):
         if not any(repo.push_state in _REFUSED_PUSH_STATES for repo in git_repos):
             return None
         landing = None
@@ -1179,10 +1180,10 @@ def multi_work_of(
         )
     if checking_work := _checking_work(git_repos, now, given):
         return checking_work
-    if session.last_run is None and session.message_count:
+    if session.last_run is None and session.message_count and not now.multi_landing:
         return Work(state="done", why="answered", line=words.ANSWERED, repos=work_repos)
     has_by_hand = bool(record.by_hand or record.repo_by_hand)
-    if session.last_run is None and not (has_by_hand and agg_changes is not None and agg_changes.files):
+    if session.last_run is None and not now.multi_landing and not (has_by_hand and agg_changes is not None and agg_changes.files):
         return Work(state="done", why="new", line=words.NOTHING_ASKED, repos=work_repos)
 
     outcome = session.last_run.outcome if session.last_run else "completed"

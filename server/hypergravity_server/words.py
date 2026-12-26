@@ -4354,3 +4354,12 @@ def move_blocked_by_secrets(paths: list[str]) -> Sentence:
 
 # words: draft
 MOVE_HISTORY_SECRET: Sentence = "A possible secret in the project history blocked the move."
+
+
+def multi_progress(step: str, name: str) -> str:
+    action = {
+        "commit": "Committing", "compare": "Comparing", "take_in": "Taking in changes",  # words: draft
+        "check": "Checking", "prepare_merges": "Preparing", "apply_local": "Merging",  # words: draft
+        "prove": "Verifying lines",  # words: draft
+    }[step]
+    return f"{action} {name}".strip()[:60]

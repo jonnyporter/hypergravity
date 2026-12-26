@@ -171,7 +171,8 @@ class WorkLander:
         self._origins_override = origins
         # The ones that wait in each project, behind the one whose turn it is.
         self._lines: dict[str, list[_Entry]] = {}
-        self._turns: dict[str, asyncio.Lock] = {}
+        self.repo_locks: dict[str, asyncio.Lock] = {}
+        self._turns = self.repo_locks
         self._batches: dict[str, _Batch] = {}
         self._batch_starts: dict[str, asyncio.Lock] = {}
 
@@ -728,7 +729,7 @@ class WorkLander:
         for known, entries in self._lines.items():
             if entries and os.path.realpath(known) == canonical:
                 return True
-        for known, lock in self._turns.items():
+        for known, lock in self.repo_locks.items():
             if lock.locked() and os.path.realpath(known) == canonical:
                 return True
         return False
@@ -749,11 +750,11 @@ class WorkLander:
 
     def _turn_lock(self, project: str) -> asyncio.Lock:
         canonical = os.path.realpath(project)
-        for known, lock in self._turns.items():
+        for known, lock in self.repo_locks.items():
             if os.path.realpath(known) == canonical:
                 return lock
         lock = asyncio.Lock()
-        self._turns[canonical] = lock
+        self.repo_locks[canonical] = lock
         return lock
 
     async def _is_blocked_by_group(self, session_id: str) -> bool:
