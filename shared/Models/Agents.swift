@@ -37,7 +37,7 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
         var displayName: String {
             switch self {
             case .openai: return "OpenAI"
-            case .anthropic: return "Anthropic"
+            case .anthropic: return Copy.Screen.labelAnthropic
             }
         }
     }
@@ -153,8 +153,8 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
             let date = Date(timeIntervalSince1970: resetsAt)
             guard date > now else { return words }
             let time = calendar.isDate(date, inSameDayAs: now)
-                ? "at " + date.formatted(date: .omitted, time: .shortened)
-                : "on " + date.formatted(.dateTime.weekday(.wide))
+                ? Copy.Screen.labelAt(date.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(AppLanguage.locale)))
+                : Copy.Screen.labelOn3(date.formatted(.dateTime.weekday(.wide).locale(AppLanguage.locale)))
             words += ", resets \(time)"
             return words
         }
@@ -383,15 +383,15 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
     var problem: String? {
         switch state {
         case .ready: return nil
-        case .checking: return "Checking \(displayName)"
+        case .checking: return Copy.Screen.labelChecking("\(displayName)")
         case .missing, .signedOut, .tooOld, .problem:
             if let detail, !detail.isEmpty { return detail }
         }
         switch state {
-        case .missing: return "\(displayName) isn’t installed on your Mac."
-        case .signedOut: return "\(displayName) isn’t signed in on your Mac."
-        case .tooOld: return "\(displayName) is too old for Hypergravity. Update it on your Mac."
-        default: return "\(displayName) isn’t responding."
+        case .missing: return Copy.Screen.labelIsnTInstalledOnYourMac("\(displayName)")
+        case .signedOut: return Copy.Screen.labelIsnTSignedInOnYourMac("\(displayName)")
+        case .tooOld: return Copy.Screen.labelIsTooOldForHypergravityUpdateIt("\(displayName)")
+        default: return Copy.Screen.labelIsnTResponding("\(displayName)")
         }
     }
 
@@ -451,11 +451,11 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
         switch id {
         case "claude": return "Claude Code"
         case "codex": return "Codex"
-        case "antigravity": return "Antigravity"
+        case "antigravity": return Copy.Screen.labelAntigravity
         case "opencode": return "OpenCode"
-        case "kiro": return "Kiro"
-        case "copilot": return "GitHub Copilot"
-        case "grok": return "Grok Build"
+        case "kiro": return Copy.Screen.labelKiro
+        case "copilot": return Copy.Screen.labelGithubCopilot
+        case "grok": return Copy.Screen.labelGrokBuild
         case "phone": return "iPhone"
         default: return id
         }
@@ -876,7 +876,7 @@ struct GitState: Codable, Equatable, Sendable {
     /// "2 commits are only on your Mac."
     var unpushedWords: String? {
         guard remote != nil, unpushed > 0 else { return nil }
-        return "\(CountWords.commits(unpushed)) \(unpushed == 1 ? "is" : "are") only on your Mac."
+        return Copy.Screen.labelOnlyOnYourMac(unpushed, "\(CountWords.commits(unpushed))")
     }
 }
 
@@ -901,10 +901,10 @@ struct Restore: Codable, Equatable, Sendable {
         let removed = files.filter(\.isRemoved).count
         let back = files.count - removed
         switch (back, removed) {
-        case (0, 0): return "Files already match that point. Nothing to restore."
-        case (_, 0): return "Restores \(CountWords.files(back))."
-        case (0, _): return "Removes \(CountWords.files(removed)) that \(removed == 1 ? "was" : "were") created later."
-        default: return "Restores \(CountWords.files(back)) and removes \(CountWords.number(removed)) that \(removed == 1 ? "was" : "were") created later."
+        case (0, 0): return Copy.Screen.labelFilesAlreadyMatchThatPointNothingTo
+        case (_, 0): return Copy.Screen.labelRestores("\(CountWords.files(back))")
+        case (0, _): return Copy.Screen.labelRemovesThatCreatedLater(removed, "\(CountWords.files(removed))")
+        default: return Copy.Screen.labelRestoresAndRemovesThatCreatedLater(removed, "\(CountWords.files(back))", "\(CountWords.number(removed))")
         }
     }
 
@@ -915,9 +915,9 @@ struct Restore: Codable, Equatable, Sendable {
         let removed = files.filter(\.isRemoved).count
         let back = files.count - removed
         switch (back, removed) {
-        case (_, 0): return "Restore \(CountWords.files(back))"
-        case (0, _): return "Remove \(CountWords.files(removed))"
-        default: return "Restore \(CountWords.number(back)), remove \(CountWords.number(removed))"
+        case (_, 0): return Copy.Screen.labelRestore2("\(CountWords.files(back))")
+        case (0, _): return Copy.Screen.labelRemove2("\(CountWords.files(removed))")
+        default: return Copy.Screen.labelRestoreRemove("\(CountWords.number(back))", "\(CountWords.number(removed))")
         }
     }
 }

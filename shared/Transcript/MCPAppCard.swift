@@ -178,7 +178,7 @@ enum MCPAppDialogRouting {
 enum MCPAppCardState {
     static let collapsedHeight: CGFloat = 480
     static let expandedHeight: CGFloat = 720
-    static let unmountedButtonTitle = Copy.Docs.showPreview
+    static var unmountedButtonTitle: String { Copy.Docs.showPreview }
 
     static func height(isExpanded: Bool) -> CGFloat {
         isExpanded ? expandedHeight : collapsedHeight

@@ -629,7 +629,7 @@ struct InlineMediaView: View {
                 .frame(maxWidth: 640, maxHeight: 420, alignment: .leading)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
                 .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(HG.rule, lineWidth: 1) }
-                .accessibilityLabel(alt.isEmpty ? "Image" : alt)
+                .accessibilityLabel(alt.isEmpty ? Copy.Screen.labelImage2 : alt)
         } else {
             Text(Copy.Docs.couldNotOpenFile)
                 .type(.label)

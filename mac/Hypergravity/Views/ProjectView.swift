@@ -242,7 +242,7 @@ struct ProjectSidePanel: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer(minLength: 0)
-                CloseButton(label: covers ? Copy.Project.back : "Close panel") {
+                CloseButton(label: covers ? Copy.Project.back : Copy.Screen.labelClosePanel) {
                     Self.close(work: work, side: side, window: window)
                 }
                 .disabled(isRestoringCurrent)
@@ -297,7 +297,7 @@ struct ProjectSidePanel: View {
         .frame(maxHeight: .infinity, alignment: .top)
         .background(HG.background)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Side panel")
+        .accessibilityLabel(Copy.Screen.labelSidePanel)
         .onChange(of: app.sessions, initial: true) { _, updated in
             work.syncSessions(updated)
         }
@@ -423,8 +423,8 @@ private struct AddActionForm: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            field(label: Copy.Actions.nameField, placeholder: "Dev", text: $extras.actionDraft.name, isMono: false)
-            field(label: Copy.Actions.commandField, placeholder: "pnpm dev", text: $extras.actionDraft.command, isMono: true)
+            field(label: Copy.Actions.nameField, placeholder: Copy.Screen.labelDev, text: $extras.actionDraft.name, isMono: false)
+            field(label: Copy.Actions.commandField, placeholder: Copy.Screen.labelPnpmDev, text: $extras.actionDraft.command, isMono: true)
             field(
                 label: Copy.Actions.previewURLField,
                 placeholder: Copy.Actions.previewURLPlaceholder,

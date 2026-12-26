@@ -77,25 +77,27 @@ enum NotificationDecrypter {
         return base.appendingPathComponent("glance.snapshot.lock")
     }()
 
-    static let fallback = DecryptedNotification(
-        didDecrypt: false,
-        title: NotificationCopy.appName,
-        subtitle: nil,
-        body: NotificationCopy.fallbackBody,
-        category: .plain,
-        hasSound: false,
-        badge: nil,
-        threadIdentifier: nil,
-        eventID: nil,
-        sessionID: nil,
-        asksID: nil,
-        why: nil,
-        state: nil,
-        atStake: nil,
-        fitsBanner: nil,
-        dismissIDs: [],
-        payload: nil
-    )
+    static var fallback: DecryptedNotification {
+        DecryptedNotification(
+            didDecrypt: false,
+            title: NotificationCopy.appName,
+            subtitle: nil,
+            body: NotificationCopy.fallbackBody,
+            category: .plain,
+            hasSound: false,
+            badge: nil,
+            threadIdentifier: nil,
+            eventID: nil,
+            sessionID: nil,
+            asksID: nil,
+            why: nil,
+            state: nil,
+            atStake: nil,
+            fitsBanner: nil,
+            dismissIDs: [],
+            payload: nil
+        )
+    }
 
     static func decrypt(userInfo: [AnyHashable: Any], keys: PhoneKeys?) -> DecryptedNotification {
         guard let box = userInfo[boxKey] as? String, !box.isEmpty, let keys else {

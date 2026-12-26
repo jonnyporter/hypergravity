@@ -38,7 +38,7 @@ struct LimitsWidget: Widget {
         StaticConfiguration(kind: Self.kind, provider: LimitsWidgetTimelineProvider()) { entry in
             LimitsWidgetView(entry: entry)
         }
-        .configurationDisplayName(GlanceCopy.limitsTitle)
+        .configurationDisplayName("Limits") // words: draft
         .description("Check remaining plan limits and reset times.") // words: draft
         #if os(macOS)
         .supportedFamilies([.systemSmall, .systemMedium])

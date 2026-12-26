@@ -367,7 +367,7 @@ enum Transcript {
             if let task = trimmedNonEmpty(helper.parsedArguments["task"] as? String) {
                 return StepWords.shortCommand(task)
             }
-            return "Other agent" // words: draft
+            return Copy.Screen.labelOtherAgent // words: draft
         }
 
         var result: [TranscriptSubAgent] = []

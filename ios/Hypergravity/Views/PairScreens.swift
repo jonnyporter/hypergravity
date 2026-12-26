@@ -35,14 +35,14 @@ struct PairScreen: View {
     /// What the app is, or why a phone that was paired has to scan the code once more.
     private var lead: String {
         if appState.macBefore == nil {
-            return "Run agents and models on your Mac, where your projects and conversations live."
+            return Copy.Screen.labelRunAgentsAndModelsOnYourMac
         }
         if appState.isMacBeforeOld {
             // words: draft
-            return "The connection to your Mac is encrypted now. Update Hypergravity on your Mac, then scan its code once."
+            return Copy.Screen.labelTheConnectionToYourMacIsEncrypted
         }
         // words: draft
-        return "The connection to your Mac is encrypted now. Scan the code on your Mac once."
+        return Copy.Screen.labelTheConnectionToYourMacIsEncrypted2
     }
 
     /// The ring's place on the board: its middle at a third of the screen.
@@ -66,7 +66,7 @@ struct PairScreen: View {
 
     private var words: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Hypergravity")
+            Text(Copy.Screen.labelHypergravity)
                 .type(.brandLarge)
                 .foregroundStyle(HG.ink)
                 .lineLimit(1)
@@ -88,9 +88,9 @@ struct PairScreen: View {
                     .padding(.bottom, 12)
             }
             VStack(spacing: 12) {
-                Button("Scan pairing code") { navigator.open(.pairAgain) }
+                Button(Copy.Screen.labelScanPairingCode) { navigator.open(.pairAgain) }
                     .buttonStyle(.pill())
-                Button("Paste pairing link") { navigator.open(.byHand) }
+                Button(Copy.Screen.labelPastePairingLink) { navigator.open(.byHand) }
                     .buttonStyle(.pill(.outlined))
             }
             Text("\(PermissionHint.iosCamera.text) \(PermissionHint.iosLocalNetwork.text)")
@@ -132,24 +132,24 @@ struct ManualScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScreenHead(title: appState.isPaired ? "Address" : "Pair manually")  // words: draft
+            ScreenHead(title: appState.isPaired ? Copy.Screen.labelAddress : Copy.Screen.labelPairManually)  // words: draft
             ScreenPage {
                 VStack(alignment: .leading, spacing: 20) {
                     VStack(alignment: .leading, spacing: 16) {
-                        Text("Paste the pairing link from your Mac to fill the fields.")
+                        Text(Copy.Screen.labelPasteThePairingLinkFromYourMac2)
                             .type(.body)
                             .foregroundStyle(HG.muted)
-                        Button("Paste link", action: paste)
+                        Button(Copy.Screen.labelPasteLink, action: paste)
                             .buttonStyle(.pill(height: 48, fillsWidth: false))
                             .disabled(pairing.isLooking)
                     }
-                    line("Wi-Fi address", text: $pairing.address, example: "192.168.1.24:8765", field: .address)
+                    line(Copy.Screen.labelWiFiAddress, text: $pairing.address, example: "192.168.1.24:8765", field: .address)
                     if showsRelay || !pairing.relay.isEmpty || !pairing.room.isEmpty {
-                        line("Relay", text: $pairing.relay, example: "https://oovra-relay.pages.dev", field: .relay)
-                        line("Relay room", text: $pairing.room, example: "", field: .room)
+                        line(Copy.Screen.labelRelay, text: $pairing.relay, example: "https://oovra-relay.pages.dev", field: .relay)
+                        line(Copy.Screen.labelRelayRoom, text: $pairing.room, example: "", field: .room)
                     }
                     if !appState.isPaired {
-                        (Text("Without the Mac app, run in Terminal:\n") + Text.code("./start-hypergravity.sh"))
+                        (Text(Copy.Screen.labelWithoutTheMacAppRunInTerminal) + Text.code("./start-hypergravity.sh"))
                             .type(.label)
                             .foregroundStyle(HG.dim)
                     }
@@ -160,7 +160,7 @@ struct ManualScreen: View {
             } bottom: {
                 VStack(spacing: 16) {
                     status
-                    Button("Connect") {
+                    Button(Copy.Screen.labelConnect) {
                         focus = nil
                         // Without an address only the relay is left, so its fields have to be there.
                         if pairing.address.trimmingCharacters(in: .whitespaces).isEmpty { showsRelay = true }
@@ -184,7 +184,7 @@ struct ManualScreen: View {
         if pairing.isLooking {
             HStack(spacing: 12) {
                 StatusMark(kind: .working, size: 18)
-                Text("Connecting to your Mac").type(.small).foregroundStyle(HG.muted)
+                Text(Copy.Screen.labelConnectingToYourMac).type(.small).foregroundStyle(HG.muted)
                 Spacer(minLength: 0)
             }
             .accessibilityElement(children: .combine)

@@ -1246,10 +1246,15 @@ enum NightEvent: Decodable, Equatable, Sendable {
 // MARK: - Formatting
 
 enum NightFormatting {
-    private static let posix = Locale(identifier: "en_US_POSIX")
 
     static func morningHour(_ hour: Int) -> String {
         let clamped = min(max(hour, 0), 23)
+        if AppLanguage.current != "en" {
+            let formatter = DateFormatter()
+            formatter.timeZone = TimeZone(secondsFromGMT: 0)
+            AppLanguage.format(formatter, english: "h:mm a", template: "jmm")
+            return formatter.string(from: Date(timeIntervalSince1970: Double(clamped * 3600)))
+        }
         let period = clamped >= 12 ? "PM" : "AM"
         let hour12 = clamped % 12 == 0 ? 12 : clamped % 12
         return "\(hour12):00 \(period)"
@@ -1260,20 +1265,19 @@ enum NightFormatting {
             return morningHour(fallbackHour)
         }
         let formatter = DateFormatter()
-        formatter.locale = posix
         formatter.timeZone = extractTimeZone(from: iso) ?? .current
-        formatter.dateFormat = "h:mm a"
+        AppLanguage.format(formatter, english: "h:mm a", template: "jmm")
         return formatter.string(from: date)
     }
 
     static func duration(seconds: Double) -> String {
         let clamped = min(max(0, finiteNonNegative(seconds) ?? 0).rounded(), Double(Int.max / 2))
         let total = Int(clamped)
-        if total < 60 { return "\(total) s" }
+        if total < 60 { return Copy.Screen.labelS("\(total)") }
         let hours = total / 3600
         let minutes = (total % 3600) / 60
-        if hours == 0 { return "\(minutes) min" }
-        if minutes == 0 { return "\(hours) h" }
+        if hours == 0 { return Copy.Screen.labelMin("\(minutes)") }
+        if minutes == 0 { return Copy.Screen.labelH("\(hours)") }
         return String(format: "%d h %02d min", locale: CountWords.english, hours, minutes)
     }
 

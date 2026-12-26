@@ -29,7 +29,7 @@ final class StatusItem {
         }
         let item = item ?? make()
         let waits = waitingCount > 0
-        let label = waits ? Copy.List.menuBarNeedYou(waitingCount) : "Hypergravity"
+        let label = waits ? Copy.List.menuBarNeedYou(waitingCount) : Copy.Screen.labelHypergravity
         let image = MenuBarMark.image(isWaiting: waits)
         image.accessibilityDescription = label
         item.button?.image = image
@@ -43,7 +43,7 @@ final class StatusItem {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.target = self
         item.button?.action = #selector(toggle)
-        item.button?.toolTip = "Hypergravity"
+        item.button?.toolTip = Copy.Screen.labelHypergravity
         self.item = item
         return item
     }

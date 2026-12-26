@@ -393,9 +393,9 @@ struct WorkerRunsSheetView: View {
         var parts: [String] = []
         if let project = run.project, !project.isEmpty { parts.append(PathWords.name(project)) }
         if let outcome = run.outcome, !outcome.isEmpty { parts.append(Copy.Workers.stageLabel(outcome)) }
-        if let minutes = run.minutes { parts.append("\(Int(max(0, minutes).rounded())) min") }
-        if let rounds = run.rounds, rounds > 0 { parts.append(CountWords.number(rounds, "round", "rounds")) }
-        if let usd = run.estimatedUSD { parts.append("\(WorkerFormatting.usd(usd)) est.") }
+        if let minutes = run.minutes { parts.append(Copy.Screen.labelMin("\(Int(max(0, minutes).rounded()))")) }
+        if let rounds = run.rounds, rounds > 0 { parts.append(trPlural("CountWords.round", rounds, "{1} round", "{1} rounds", CountWords.number(rounds))) }
+        if let usd = run.estimatedUSD { parts.append(Copy.Screen.labelEst("\(WorkerFormatting.usd(usd))")) }
         if let at = run.at, !at.isEmpty { parts.append(TimestampFormatter.short(at)) }
         return parts.joined(separator: ", ")
     }
@@ -881,11 +881,11 @@ struct StartRaceSheetView: View {
                     } else if !isGitRepo {
                         NoteBox(text: Copy.Workers.raceNeedsGit)
                     } else if workersSupport == .unavailable {
-                        ProblemText(problem ?? "Your Mac isn’t responding.") // words: draft
+                        ProblemText(problem ?? Copy.Screen.labelYourMacIsnTResponding) // words: draft
                     } else if isProbing && workersSupport == nil {
                         HStack(spacing: 12) {
                             TurningArc(size: 14, lineWidth: 1.8)
-                            Text("Checking your Mac") // words: draft
+                            Text(Copy.Screen.labelCheckingYourMac) // words: draft
                                 .type(.small)
                                 .foregroundStyle(HG.muted)
                         }
@@ -908,7 +908,7 @@ struct StartRaceSheetView: View {
                                 .foregroundStyle(HG.muted)
                         }
                         VStack(alignment: .leading, spacing: 6) {
-                            SectionLabel("Task") // words: draft
+                            SectionLabel(Copy.Screen.labelTask) // words: draft
                             TextField("", text: $prompt, prompt: Text(Copy.Workers.racePromptPlaceholder).foregroundStyle(HG.dim), axis: .vertical)
                                 .type(.body)
                                 .foregroundStyle(HG.ink)
@@ -973,7 +973,7 @@ struct StartRaceSheetView: View {
               token == probeGeneration else { return }
         workersSupport = result
         if result == .unavailable {
-            problem = "Your Mac isn’t responding."
+            problem = Copy.Screen.labelYourMacIsnTResponding
         }
     }
 
@@ -1178,7 +1178,7 @@ struct SplitPlanSheetView: View {
             if support == .unsupported {
                 isUnsupported = true
             } else {
-                problem = "Your Mac isn’t responding."
+                problem = Copy.Screen.labelYourMacIsnTResponding
             }
             return
         }
@@ -1336,7 +1336,7 @@ struct GroupDetailView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 4)
                 }
-                Text(group.integrationBranch.map { "\($0), target \(group.displayTarget)" } ?? group.displayTarget)
+                Text(group.integrationBranch.map { Copy.Screen.labelTarget("\($0)", "\(group.displayTarget)") } ?? group.displayTarget)
                     .type(.monoSmall)
                     .foregroundStyle(HG.dim)
                     .lineLimit(1)
@@ -1390,14 +1390,14 @@ struct GroupDetailView: View {
                     .type(.label)
                     .foregroundStyle(HG.muted)
                 if !part.touches.isEmpty {
-                    Text("\(Copy.Workers.touchesLabel): \(part.touches.joined(separator: ", "))")
+                    Text(Copy.Transcript.labeled(Copy.Workers.touchesLabel, part.touches.joined(separator: ", ")))
                         .type(.monoSmall)
                         .foregroundStyle(HG.dim)
                         .lineLimit(2)
                         .truncationMode(.middle)
                 }
                 if !deps.isEmpty {
-                    Text("\(Copy.Workers.afterLabel): \(deps.joined(separator: ", "))")
+                    Text(Copy.Transcript.labeled(Copy.Workers.afterLabel, deps.joined(separator: ", ")))
                         .type(.label)
                         .foregroundStyle(HG.dim)
                         .lineLimit(2)

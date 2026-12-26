@@ -53,13 +53,13 @@ struct ScanScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScreenHead(title: "Scan code") {
+            ScreenHead(title: Copy.Screen.labelScanCode) {
                 if isShowingCamera && hasTorch {
-                    Button(isTorchOn ? "Light off" : "Light on") {
+                    Button(isTorchOn ? Copy.Screen.labelLightOff : Copy.Screen.labelLightOn) {
                         isTorchOn.toggle()
                     }
                     .buttonStyle(.quiet(isTorchOn ? HG.ink : HG.muted, .label, alignment: .trailing))
-                    .accessibilityHint(isTorchOn ? "Turns the camera light off" : "Turns the camera light on")
+                    .accessibilityHint(isTorchOn ? Copy.Screen.labelTurnsTheCameraLightOff : Copy.Screen.labelTurnsTheCameraLightOn)
                 }
             }
 
@@ -155,7 +155,7 @@ struct ScanScreen: View {
 
         return VStack(spacing: 10) {
             if !hasCameraHardware {
-                Text("No camera available on this device.")
+                Text(Copy.Screen.labelNoCameraAvailableOnThisDevice)
                     .type(.lead)
                     .foregroundStyle(HG.ink)
                     .multilineTextAlignment(.center)
@@ -170,7 +170,7 @@ struct ScanScreen: View {
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             } else if cameraPermissionDenied {
-                Text("Camera access is off for Hypergravity.")
+                Text(Copy.Screen.labelCameraAccessIsOffForHypergravity)
                     .type(.lead)
                     .foregroundStyle(HG.ink)
                     .multilineTextAlignment(.center)
@@ -180,7 +180,7 @@ struct ScanScreen: View {
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
 
-                Button("Open Settings") {
+                Button(Copy.Screen.labelOpenSettings) {
                     if let url = URL(string: UIApplication.openSettingsURLString) {
                         openURL(url)
                     }
@@ -190,7 +190,7 @@ struct ScanScreen: View {
             } else if isLooking {
                 HStack(spacing: 12) {
                     StatusMark(kind: .working, size: 18)
-                    Text("Connecting to your Mac").type(.lead).foregroundStyle(HG.ink)
+                    Text(Copy.Screen.labelConnectingToYourMac).type(.lead).foregroundStyle(HG.ink)
                 }
                 .accessibilityElement(children: .combine)
                 Text(PermissionHint.iosLocalNetwork.text)
@@ -205,7 +205,7 @@ struct ScanScreen: View {
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                Text("Point your camera at the pairing code.")
+                Text(Copy.Screen.labelPointYourCameraAtThePairingCode)
                     .type(.lead)
                     .foregroundStyle(HG.ink)
                     .multilineTextAlignment(.center)
@@ -228,7 +228,7 @@ struct ScanScreen: View {
     }
 
     private var pasteButton: some View {
-        Button("Paste pairing link", action: onPaste)
+        Button(Copy.Screen.labelPastePairingLink, action: onPaste)
             .buttonStyle(.pill(.outlined))
     }
 

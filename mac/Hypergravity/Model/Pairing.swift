@@ -134,9 +134,9 @@ struct PairedPhone: Decodable, Equatable, Identifiable, Sendable {
 
     var place: String {
         switch route {
-        case "tailscale": return "Via Tailscale"
-        case "relay": return "Via relay"
-        default: return "Same network"
+        case "tailscale": return Copy.Screen.labelViaTailscale
+        case "relay": return Copy.Screen.labelViaRelay
+        default: return Copy.Screen.labelSameNetwork
         }
     }
 }

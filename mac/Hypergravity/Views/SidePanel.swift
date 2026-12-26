@@ -40,7 +40,7 @@ struct SidePanel: View {
         .frame(maxHeight: .infinity, alignment: .top)
         .background(HG.background)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Side panel")
+        .accessibilityLabel(Copy.Screen.labelSidePanel)
     }
 
     private func tabs(_ now: Standing) -> some View {
@@ -280,7 +280,7 @@ struct SidePanel: View {
         TopBar(isLeading: covers) {
             content()
             Spacer(minLength: 0)
-            CloseButton(label: covers ? "Back to conversation" : "Close panel") { window.closeSide() }
+            CloseButton(label: covers ? Copy.Screen.labelBackToConversation : Copy.Screen.labelClosePanel) { window.closeSide() }
         }
     }
 }
@@ -702,7 +702,7 @@ struct ChangesPage: View {
                         if changes.isGitRepo {
                             if count > 0 {
                                 Button(Copy.Multi.askAboutChanges) { ask() }
-                                Button("Copy changes") { Clipboard.copy(changes.files.map(\.diff).joined(separator: "\n")) }
+                                Button(Copy.Screen.labelCopyChanges) { Clipboard.copy(changes.files.map(\.diff).joined(separator: "\n")) }
                             }
                         }
                         if showsSpaceToggle {
@@ -713,15 +713,15 @@ struct ChangesPage: View {
                         }
                         if changes.isGitRepo, count > 0, widest >= Self.splitWidth {
                             let shows = isSplit && width >= Self.splitWidth
-                            Button(shows ? "Single column" : "Side by side") {
+                            Button(shows ? Copy.Screen.labelSingleColumn : Copy.Screen.labelSideBySide) {
                                 isSplit = !shows
                                 if !shows, width < Self.splitWidth { onWidth(Self.splitWidth) }
                             }
                         }
                         if changes.isGitRepo {
                             Divider()
-                            Button("Restore") { window.ask = .restore(session.id, before: nil) }
-                                .help("Restore files to how they were before a message")
+                            Button(Copy.Screen.labelRestore) { window.ask = .restore(session.id, before: nil) }
+                                .help(Copy.Screen.labelRestoreFilesToHowTheyWereBefore)
                         }
                     }
                 }
@@ -1091,10 +1091,10 @@ struct ChangesPage: View {
     }
 
     private func title(_ changes: WorkspaceChangesResponse) -> String {
-        guard changes.isGitRepo else { return "No Git here" }
-        guard changes.files.isEmpty else { return "\(CountWords.files(changes.files.count)) changed" }
+        guard changes.isGitRepo else { return Copy.Screen.labelNoGitHere }
+        guard changes.files.isEmpty else { return Copy.Screen.labelChanged("\(CountWords.files(changes.files.count))") }
         if conversation.ignoreSpace { return Copy.Changes.onlyWhitespace }
-        return ahead == nil ? "No changes" : "All changes committed"
+        return ahead == nil ? Copy.Screen.labelNoChanges : Copy.Screen.labelAllChangesCommitted
     }
 
     /// Commits that are here and nowhere further.
@@ -1107,21 +1107,21 @@ struct ChangesPage: View {
 
     private func note(_ changes: WorkspaceChangesResponse) -> String {
         guard changes.isGitRepo else {
-            return "This folder isn’t tracked by Git, so changes can’t be compared here. Every change is in the conversation."
+            return Copy.Screen.labelThisFolderIsnTTrackedByGit
         }
-        let branch = changes.branch.map { " on \($0)" } ?? ""
+        let branch = changes.branch.map { Copy.Screen.labelOn("\($0)") } ?? ""
         if changes.files.isEmpty {
             if conversation.ignoreSpace { return Copy.Changes.onlyWhitespaceNote }
             if let ahead {
-                return "\(CountWords.commits(ahead.count))\(branch) \(ahead.count == 1 ? "is" : "are") not in \(ahead.of) yet."
+                return Copy.Screen.labelNotInYet(ahead.count, "\(CountWords.commits(ahead.count))", "\(branch)", "\(ahead.of)")
             }
         }
-        guard let totals = conversation.changeTotals else { return "All changes\(branch) are committed." }
-        return "Uncommitted changes\(branch). \(CountWords.changes(added: totals.added, removed: totals.removed))."
+        guard let totals = conversation.changeTotals else { return Copy.Screen.labelAllChangesAreCommitted2("\(branch)") }
+        return Copy.Screen.labelUncommittedChanges2("\(branch)", "\(CountWords.changes(added: totals.added, removed: totals.removed))")
     }
 
     private func ask() {
-        if conversation.draft.isEmpty { conversation.draft = "Review the changes in this folder and explain each one. Do not edit files." }
+        if conversation.draft.isEmpty { conversation.draft = Copy.Screen.labelReviewTheChangesInThisFolderAnd }
         if width >= 0, window.hasSide { window.focus() }
     }
 }
@@ -1232,7 +1232,7 @@ struct ChangedFile: View {
                 }
                 .buttonStyle(.row)
                 .accessibilityElement(children: .combine)
-                .accessibilityHint(isOpen ? "Hides changes" : "Shows changes")
+                .accessibilityHint(isOpen ? Copy.Screen.labelHidesChanges : Copy.Screen.labelShowsChanges)
                 .contextMenu { actions(diff) }
 
                 if canMarkFine, !isOpen {
@@ -1248,7 +1248,7 @@ struct ChangedFile: View {
                 if !reviewNotes.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
                         ForEach(reviewNotes) { note in
-                            Text(verbatim: note.line.map { "Line \($0): \(note.text)" } ?? note.text)
+                            Text(verbatim: note.line.map { Copy.Screen.labelLine("\($0)", "\(note.text)") } ?? note.text)
                                 .type(Sized.note)
                                 .foregroundStyle(HG.muted)
                                 .opacity(isReviewStale ? 0.6 : 1)
@@ -1278,7 +1278,7 @@ struct ChangedFile: View {
                 }
 
                 if diff.isEmpty, file.docLines.isEmpty {
-                    Text("No line changes to show for this file.")
+                    Text(Copy.Screen.labelNoLineChangesToShowForThis)
                         .type(.macNote)
                         .foregroundStyle(HG.muted)
                         .padding(.horizontal, 20)
@@ -1400,7 +1400,7 @@ struct ChangedFile: View {
                 .disabled(!isInReach || isLoadingChanges || isFineInFlight)
         }
         if !isDeleted {
-            Button("Open", action: onWhole)
+            Button(Copy.Screen.labelOpen, action: onWhole)
         }
     }
 
@@ -1412,9 +1412,9 @@ struct ChangedFile: View {
                 Button(Copy.WhyLine.menuItem) { onWhyLine(file.path, line) }
             }
             Button(Copy.Files.openOutside) { Outside.openInEditor(path) }
-            Button("Show in Finder") { Outside.showInFinder(path) }
+            Button(Copy.Screen.labelShowInFinder) { Outside.showInFinder(path) }
         }
-        if !diff.isEmpty { Button("Copy changes") { Clipboard.copy(file.diff) } }
+        if !diff.isEmpty { Button(Copy.Screen.labelCopyChanges) { Clipboard.copy(file.diff) } }
     }
 
     private func preferredWhyLine(_ diff: FileDiff) -> Int? {
@@ -1451,7 +1451,7 @@ private struct PlanPage: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
                     if let count = progress.count {
-                        Text("Step \(count)").type(.macRow).foregroundStyle(HG.muted).padding(.top, 6)
+                        Text(Copy.Screen.labelStep2("\(count)")).type(.macRow).foregroundStyle(HG.muted).padding(.top, 6)
                     }
                     VStack(alignment: .leading, spacing: 2) {
                         ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
@@ -1467,8 +1467,8 @@ private struct PlanPage: View {
                     }
                     .padding(.top, 16)
                 } else if groupRef == nil {
-                    Text("No plan yet").type(.macTitle).foregroundStyle(HG.ink)
-                    Text("The agent writes a plan for longer work, or when you choose Plan.")
+                    Text(Copy.Screen.labelNoPlanYet).type(.macTitle).foregroundStyle(HG.ink)
+                    Text(Copy.Screen.labelTheAgentWritesAPlanForLonger)
                         .type(.macRow)
                         .foregroundStyle(HG.muted)
                         .padding(.top, 6)

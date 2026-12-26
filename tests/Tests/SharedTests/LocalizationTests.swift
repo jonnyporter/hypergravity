@@ -39,6 +39,24 @@ final class LocalizationTests: XCTestCase {
         }
     }
 
+    func testSentencesAndModelPrompts() {
+        XCTAssertEqual(Copy.Space.clearAsk("4 GB", 1), "Clear 4 GB from 1 copy?")
+        XCTAssertEqual(Copy.Docs.archiveItems(shown: 1, total: 2), "1 of 2 items")
+        let prompt = Copy.FirstStart.starterUncommittedPrompt(1234)
+        let translations = [
+            "Space.clearAsk.few": "{2} copies, {1}?",
+            "CountWords.uncommitted_change.many": "test {1}",
+            "Main.openNote.both": "{3}: {2}, {1}",
+            "CountWords.file.few": "{1} files",
+            "CountWords.commit.one": "{1} commit",
+        ]
+        AppLanguage.$override.withValue(("pl", translations)) {
+            XCTAssertEqual(Copy.Space.clearAsk("4 GB", 2), "2 copies, 4 GB?")
+            XCTAssertEqual(Copy.Main.openNote(commits: 1, files: 2, "main"), "main: 2 files, 1 commit")
+            XCTAssertEqual(Copy.FirstStart.starterUncommittedPrompt(1234), prompt)
+        }
+    }
+
     func testIntegerPlurals() {
         for (tag, forms) in [
             ("pl", ["many", "one", "few", "many", "many", "few"]),

@@ -98,158 +98,158 @@ enum Copy {
     enum List {
         /// Where: the heading of the first group. When: these sessions cannot go on without a
         /// person: an approval, a question, failed checks, a clash, a used up limit. Longest: 24.
-        static let needsYou = "Needs you"
+        static var needsYou: String { tr("List.needsYou", "Needs you") }
 
         /// Where: a heading. When: these are finished and wait to be read, checked or merged.
         /// Longest: 24.
-        static let ready = "Ready"
+        static var ready: String { tr("List.ready", "Ready") }
 
         /// Where: a heading. When: something is under way in these. Longest: 24.
-        static let working = "Working"
+        static var working: String { tr("List.working", "Working") }
 
         /// Where: a heading. When: nothing is left to do in these. Longest: 24.
-        static let done = "Done"
+        static var done: String { tr("List.done", "Done") }
 
         /// Where: plain words below the newest few of `done`. Shows the rest. Longest: 24.
-        static func all(_ count: Int) -> String { "Show all \(CountWords.number(count))" }
+        static func all(_ count: Int) -> String { tr("List.all", "Show all {1}", "\(CountWords.number(count))") }
 
         /// Where: the same place, once all are shown. Longest: 24.
-        static let fewer = "Show fewer"
+        static var fewer: String { tr("List.fewer", "Show fewer") }
 
         /// Where: the title beside the black hole at the top of the Mac app's list. Below it stand
         /// the model and the free memory. Longest: 16.
-        static let thisMac = "This Mac"
+        static var thisMac: String { tr("List.thisMac", "This Mac") }
 
         /// Where: the same on the iPhone. `kind` is "MacBook", "Mac mini" or "Mac". Longest
         /// without the kind: 10.
-        static func yourMac(_ kind: String) -> String { "Your \(kind)" }
+        static func yourMac(_ kind: String) -> String { tr("List.yourMac", "Your {1}", "\(kind)") }
 
         /// Where: beside the black hole on the iPhone, the third line below the name of the Mac and
         /// "LM Studio is not open". Longest: 40.
-        static let opensLMStudio = "Open it on your Mac to use its models."
+        static var opensLMStudio: String { tr("List.opensLMStudio", "Open it on your Mac to use its models.") }
 
         /// Where: the same line, below "No model loaded". When: the Mac does not tell how much
         /// memory is free. Longest: 40.
-        static let loadsOne = "Your Mac loads a model when you start."
+        static var loadsOne: String { tr("List.loadsOne", "Your Mac loads a model when you start.") }
 
         /// Where: below a title. When: a question is open and its words are not known on this
         /// device yet. Longest: 40.
-        static let asks = "Waiting for your answer"
+        static var asks: String { tr("List.asks", "Waiting for your answer") }
 
         // words: draft
         /// Where: list order toggle. Longest: 14 each.
-        static let byState = "By state"
+        static var byState: String { tr("List.byState", "By state") }
         // words: draft
-        static let byProject = "By project"
+        static var byProject: String { tr("List.byProject", "By project") }
         // words: draft
         /// Where: group headings and disclosure footers. Longest: 14 each.
-        static let pinned = "Pinned"
+        static var pinned: String { tr("List.pinned", "Pinned") }
         // words: draft
-        static let later = "Later"
+        static var later: String { tr("List.later", "Later") }
         // words: draft
-        static let archived = "Archived"
+        static var archived: String { tr("List.archived", "Archived") }
         // words: draft
         /// Where: disclosure footers showing hidden counts. Longest: 20 each.
-        static func laterCount(_ count: Int) -> String { "Later, \(CountWords.number(count))" }
+        static func laterCount(_ count: Int) -> String { tr("List.laterCount", "Later, {1}", "\(CountWords.number(count))") }
         // words: draft
-        static func archivedCount(_ count: Int) -> String { "Archived, \(CountWords.number(count))" }
+        static func archivedCount(_ count: Int) -> String { tr("List.archivedCount", "Archived, {1}", "\(CountWords.number(count))") }
         // words: draft
         /// Where: inline batch approval button. Longest: 14.
-        static func allowAll(_ count: Int) -> String { "Allow all \(CountWords.number(count))" }
+        static func allowAll(_ count: Int) -> String { tr("List.allowAll", "Allow all {1}", "\(CountWords.number(count))") }
         // words: draft
         /// Where: note above inline batch approval button. Longest: 56 each.
-        static func sameCommandOne(_ title: String) -> String { "Same command in \(title)" }
+        static func sameCommandOne(_ title: String) -> String { tr("List.sameCommandOne", "Same command in {1}", "\(title)") }
         // words: draft
         static func sameCommandMany(_ count: Int) -> String {
-            "Same command in \(CountWords.number(count, "other session", "other sessions"))"
+            trPlural("List.sameCommandMany", count, "Same command in {1} other session", "Same command in {1} other sessions", "\(CountWords.number(count))")
         }
         // words: draft
         /// Where: inline question controls in a session row. Longest: 20 each.
-        static let otherOption = "Other…"
+        static var otherOption: String { tr("List.otherOption", "Other…") }
         // words: draft
-        static let typeAnswer = "Type an answer"
+        static var typeAnswer: String { tr("List.typeAnswer", "Type an answer") }
         // words: draft
-        static let sendAnswer = "Send"
+        static var sendAnswer: String { tr("List.sendAnswer", "Send") }
         // words: draft
         /// Where: busy labels for inline row buttons. Longest: 12 each.
-        static let allowing = "Allowing"
+        static var allowing: String { tr("List.allowing", "Allowing") }
         // words: draft
-        static let sending = "Sending"
+        static var sending: String { tr("List.sending", "Sending") }
         // words: draft
-        static let stopping = "Stopping"
+        static var stopping: String { tr("List.stopping", "Stopping") }
         // words: draft
         /// Where: session row menu and swipe actions. Longest: 12 each.
-        static let pin = "Pin"
+        static var pin: String { tr("List.pin", "Pin") }
         // words: draft
-        static let unpin = "Unpin"
+        static var unpin: String { tr("List.unpin", "Unpin") }
         // words: draft
-        static let archive = "Archive"
+        static var archive: String { tr("List.archive", "Archive") }
         // words: draft
-        static let unarchive = "Unarchive"
+        static var unarchive: String { tr("List.unarchive", "Unarchive") }
         // words: draft
         /// Where: Later preset menu. Longest: 28 each.
-        static let laterOneHour = "In 1 hour"
+        static var laterOneHour: String { tr("List.laterOneHour", "In 1 hour") }
         // words: draft
-        static let laterToday = "Later today, 6:00 PM"
+        static var laterToday: String { tr("List.laterToday", "Later today, 6:00 PM") }
         // words: draft
-        static let laterTomorrow = "Tomorrow, 9:00 AM"
+        static var laterTomorrow: String { tr("List.laterTomorrow", "Tomorrow, 9:00 AM") }
         // words: draft
-        static let laterMonday = "Next Monday, 9:00 AM"
+        static var laterMonday: String { tr("List.laterMonday", "Next Monday, 9:00 AM") }
         // words: draft
-        static let laterUntilNeedsYou = "Until it needs you"
+        static var laterUntilNeedsYou: String { tr("List.laterUntilNeedsYou", "Until it needs you") }
         // words: draft
         /// Where: expanded Later rows. Longest: 24 each.
-        static func untilTime(_ time: String) -> String { "Until \(time)" }
+        static func untilTime(_ time: String) -> String { tr("List.untilTime", "Until {1}", "\(time)") }
         // words: draft
-        static let untilNeedsYou = "Until it needs you"
+        static var untilNeedsYou: String { tr("List.untilNeedsYou", "Until it needs you") }
         // words: draft
-        static let bringBack = "Bring back"
+        static var bringBack: String { tr("List.bringBack", "Bring back") }
         // words: draft
         /// Where: 6-second undo strip at the bottom of the list. Longest: 48.
-        static func undidMove(_ verb: String, _ title: String) -> String { "\(verb) “\(title)”" }
+        static func undidMove(_ verb: String, _ title: String) -> String { tr("List.undidMove", "{1} “{2}”", "\(verb)", "\(title)") }
         // words: draft
-        static let archivedVerb = "Archived"
+        static var archivedVerb: String { tr("List.archivedVerb", "Archived") }
         // words: draft
-        static let unarchivedVerb = "Unarchived"
+        static var unarchivedVerb: String { tr("List.unarchivedVerb", "Unarchived") }
         // words: draft
-        static let laterVerb = "Put aside"
+        static var laterVerb: String { tr("List.laterVerb", "Put aside") }
         // words: draft
-        static let broughtBackVerb = "Brought back"
+        static var broughtBackVerb: String { tr("List.broughtBackVerb", "Brought back") }
         // words: draft
-        static let pinnedVerb = "Pinned"
+        static var pinnedVerb: String { tr("List.pinnedVerb", "Pinned") }
         // words: draft
-        static let unpinnedVerb = "Unpinned"
+        static var unpinnedVerb: String { tr("List.unpinnedVerb", "Unpinned") }
         // words: draft
-        static let deletedVerb = "Deleted"
+        static var deletedVerb: String { tr("List.deletedVerb", "Deleted") }
         // words: draft
-        static let undo = "Undo"
+        static var undo: String { tr("List.undo", "Undo") }
         // words: draft
-        static let undoing = "Undoing"
+        static var undoing: String { tr("List.undoing", "Undoing") }
         // words: draft
         /// Where: fixed header line shown while list order is frozen. Longest: 24 each.
-        static func updatesPending(_ count: Int) -> String { CountWords.number(count, "update", "updates") }
+        static func updatesPending(_ count: Int) -> String { trPlural("CountWords.update", count, "{1} update", "{1} updates", CountWords.number(count)) }
         // words: draft
-        static let reorder = "Reorder"
+        static var reorder: String { tr("List.reorder", "Reorder") }
         // words: draft
         /// Where: search field and empty states. Longest: 48 each.
-        static let searchPlaceholder = "Search sessions, branches, messages"
+        static var searchPlaceholder: String { tr("List.searchPlaceholder", "Search sessions, branches, messages") }
         // words: draft
-        static let searchEmpty = "No sessions yet."
+        static var searchEmpty: String { tr("List.searchEmpty", "No sessions yet.") }
         // words: draft
-        static let searchNoMatch = "No matching sessions"
+        static var searchNoMatch: String { tr("List.searchNoMatch", "No matching sessions") }
         // words: draft
         /// Where: search status notices. Longest: 110 each.
-        static let searchIndexing = "Indexing older messages. More results appear shortly."
+        static var searchIndexing: String { tr("List.searchIndexing", "Indexing older messages. More results appear shortly.") }
         // words: draft
-        static let searchLocalOnly = "Searching titles and folders only. Update Hypergravity on your Mac for full search."
+        static var searchLocalOnly: String { tr("List.searchLocalOnly", "Searching titles and folders only. Update Hypergravity on your Mac for full search.") }
         // words: draft
         /// Where: menu bar tooltip when sessions wait. Longest: 36.
         static func menuBarNeedYou(_ count: Int) -> String {
-            count == 1 ? "Hypergravity, 1 session needs you" : "Hypergravity, \(CountWords.number(count)) sessions need you"
+            trPlural("List.menuBarNeedYou", count, "Hypergravity, {1} session needs you", "Hypergravity, {1} sessions need you", "\(CountWords.number(count))")
         }
         // words: draft
         /// Where: error line when undoing fails. Longest: 40.
-        static let couldNotUndo = "Couldn’t undo that action."
+        static var couldNotUndo: String { tr("List.couldNotUndo", "Couldn’t undo that action.") }
     }
 
     // MARK: - The facts under the title
@@ -260,202 +260,201 @@ enum Copy {
     /// names of branches and sessions not counted.
     enum Fact {
         /// No checks are chosen for this project.
-        static let noChecks = "no checks"
+        static var noChecks: String { tr("Fact.noChecks", "no checks") }
         /// The project is being searched for commands that check it.
-        static let looksForChecks = "looking for checks"
+        static var looksForChecks: String { tr("Fact.looksForChecks", "looking for checks") }
         /// Checks of another project run first.
-        static let checksWait = "checks waiting"
-        static let checksRun = "running checks"
+        static var checksWait: String { tr("Fact.checksWait", "checks waiting") }
+        static var checksRun: String { tr("Fact.checksRun", "running checks") }
         /// There is no result, or files changed after the last one.
-        static let notChecked = "not checked"
-        static let checksStopped = "checks stopped"
-        static func passed(_ count: Int) -> String { "\(CountWords.number(count)) passed" }
+        static var notChecked: String { tr("Fact.notChecked", "not checked") }
+        static var checksStopped: String { tr("Fact.checksStopped", "checks stopped") }
+        static func passed(_ count: Int) -> String { tr("Fact.passed", "{1} passed", "\(CountWords.number(count))") }
         /// The output did not say how many.
-        static let checksPassed = "checks passed"
-        static func failed(_ count: Int) -> String { "\(CountWords.number(count)) failed" }
-        static let checksFailed = "checks failed"
+        static var checksPassed: String { tr("Fact.checksPassed", "checks passed") }
+        static func failed(_ count: Int) -> String { tr("Fact.failed", "{1} failed", "\(CountWords.number(count))") }
+        static var checksFailed: String { tr("Fact.checksFailed", "checks failed") }
         // words: draft
-        static func guardBlocked(_ count: Int) -> String { "\(CountWords.number(count)) blocked" }
+        static func guardBlocked(_ count: Int) -> String { tr("Fact.guardBlocked", "{1} blocked", "\(CountWords.number(count))") }
         /// Nobody else changed the same lines, neither in the main branch nor in other work.
-        static let noClash = "no clash"
-        static let looksForClashes = "checking clashes"
+        static var noClash: String { tr("Fact.noClash", "no clash") }
+        static var looksForClashes: String { tr("Fact.looksForClashes", "checking clashes") }
         /// The same lines were changed there too. `name` is a branch, or a session's title that is
         /// cut after about 24 letters.
-        static func clash(_ name: String) -> String { "clash with \(name)" }
-        static let someClash = "clash"
+        static func clash(_ name: String) -> String { tr("Fact.clash", "clash with {1}", "\(name)") }
+        static var someClash: String { tr("Fact.someClash", "clash") }
         /// The same file was changed there too, but other lines. Git can join that by itself.
-        static func sameFile(_ name: String) -> String { "same file as \(name)" }
-        static let someFile = "same file"
+        static func sameFile(_ name: String) -> String { tr("Fact.sameFile", "same file as {1}", "\(name)") }
+        static var someFile: String { tr("Fact.someFile", "same file") }
         /// The work is not in the branch it belongs into.
-        static func notIn(_ branch: String) -> String { "not in \(branch)" }
+        static func notIn(_ branch: String) -> String { tr("Fact.notIn", "not in {1}", "\(branch)") }
         /// Every line of it was found there.
-        static func isIn(_ branch: String) -> String { "in \(branch)" }
+        static func isIn(_ branch: String) -> String { tr("Fact.isIn", "in {1}", "\(branch)") }
         /// It was merged, but these lines are not there any more.
-        static func lost(_ count: Int) -> String { "\(CountWords.lines(count)) missing" }
+        static func lost(_ count: Int) -> String { tr("Fact.lost", "{1} missing", "\(CountWords.lines(count))") }
         /// It was merged, but it is not certain that these lines arrived.
-        static func notFound(_ count: Int) -> String { "\(CountWords.lines(count)) not found" }
-        static func looksIn(_ branch: String) -> String { "verifying in \(branch)" }
+        static func notFound(_ count: Int) -> String { tr("Fact.notFound", "{1} not found", "\(CountWords.lines(count))") }
+        static func looksIn(_ branch: String) -> String { tr("Fact.looksIn", "verifying in {1}", "\(branch)") }
         /// Several of these are being found out at once, right after something has changed. It
         /// stands for a second or less.
-        static let looksAtTheRest = "checking the rest"
+        static var looksAtTheRest: String { tr("Fact.looksAtTheRest", "checking the rest") }
 
         /// Where: VoiceOver only. The name of the whole line, then what a tap on each fact does.
         /// Longest each: 60.
-        static let all = "Session summary"
-        static let opensChanges = "Shows changed files"
-        static let opensChecks = "Shows checks"
-        static let opensClash = "Shows both versions"
-        static let opensMain = "Shows merge status"
+        static var all: String { tr("Fact.all", "Session summary") }
+        static var opensChanges: String { tr("Fact.opensChanges", "Shows changed files") }
+        static var opensChecks: String { tr("Fact.opensChecks", "Shows checks") }
+        static var opensClash: String { tr("Fact.opensClash", "Shows both versions") }
+        static var opensMain: String { tr("Fact.opensMain", "Shows merge status") }
     }
 
     // MARK: - The page Checks
 
     enum Checks {
         /// Where: the name of the page, on the iPhone at its top, on the Mac as a tab. Longest: 12.
-        static let name = "Checks"
+        static var name: String { tr("Checks.name", "Checks") }
         /// Where: the page of the Mac app's settings that lists all keys. Longest: 40.
-        static let key = "Show or hide checks"
+        static var key: String { tr("Checks.key", "Show or hide checks") }
 
         /// Where: the large title of the page, one of the following. Longest each: 48.
         /// When: the project is being searched for commands that check it.
-        static let looking = "Looking for checks"
+        static var looking: String { tr("Checks.looking", "Looking for checks") }
         /// When: nothing was found.
-        static let nothing = "No checks found"
+        static var nothing: String { tr("Checks.nothing", "No checks found") }
         /// When: some were found, but nobody has said yet which of them may run.
-        static let choose = "No checks chosen"
+        static var choose: String { tr("Checks.choose", "No checks chosen") }
         /// When: the person changes a choice made earlier.
-        static let chooseAgain = "Choose checks to run"
+        static var chooseAgain: String { tr("Checks.chooseAgain", "Choose checks to run") }
         /// When: some are chosen, and there is no result for this work.
-        static let notRun = "Not checked yet"
+        static var notRun: String { tr("Checks.notRun", "Not checked yet") }
         /// When: there is a result, but files were changed after it.
-        static let old = "Not checked since last change"
+        static var old: String { tr("Checks.old", "Not checked since last change") }
         /// When: checks of other work run first.
-        static let waiting = "Waiting for other checks"
+        static var waiting: String { tr("Checks.waiting", "Waiting for other checks") }
         /// When: they run. `name` is a command such as "pytest". Longest without the name: 12.
-        static func running(_ name: String) -> String { "Running \(name)" }
-        static let runningSome = "Running checks"
+        static func running(_ name: String) -> String { tr("Checks.running", "Running {1}", "\(name)") }
+        static var runningSome: String { tr("Checks.runningSome", "Running checks") }
         /// When: a person stopped them.
-        static let stopped = "Checks stopped"
+        static var stopped: String { tr("Checks.stopped", "Checks stopped") }
         /// When: they are over, with numbers from the output.
         static func numbers(passed: Int, failed: Int) -> String {
-            let (good, bad) = ("\(CountWords.number(passed)) passed", "\(CountWords.number(failed)) failed")
+            let (good, bad) = (tr("Checks.numbers", "{1} passed", "\(CountWords.number(passed))"), tr("Checks.numbers.2", "{1} failed", "\(CountWords.number(failed))"))
             if failed == 0 { return good }
-            return passed == 0 ? bad : "\(bad), \(good)"
+            return passed == 0 ? bad : tr("Checks.numbers.3", "{1}, {2}", "\(bad)", "\(good)")
         }
         /// When: they are over, and the output has no numbers.
-        static func passed(_ name: String) -> String { "\(name) passed" }
-        static func allPassed(_ count: Int) -> String { "All \(CountWords.number(count)) passed" }
-        static func failed(_ name: String) -> String { "\(name) failed" }
-        static func someFailed(_ failed: Int, of count: Int) -> String { "\(failed) of \(count) checks failed" }
+        static func passed(_ name: String) -> String { tr("Checks.passed", "{1} passed", "\(name)") }
+        static func allPassed(_ count: Int) -> String { tr("Checks.allPassed", "All {1} passed", "\(CountWords.number(count))") }
+        static func failed(_ name: String) -> String { tr("Checks.failed", "{1} failed", "\(name)") }
+        static func someFailed(_ failed: Int, of count: Int) -> String { tr("Checks.someFailed", "{1} of {2} checks failed", "\(failed)", "\(count)") }
         // words: draft
-        static func blocked(_ count: Int) -> String { "\(CountWords.number(count, "check", "checks")) blocked" }
+        static func blocked(_ count: Int) -> String { trPlural("Checks.blocked", count, "{1} check blocked", "{1} checks blocked", "\(CountWords.number(count))") }
         // words: draft
-        static let guardBlockedLabel = "Blocked"
+        static var guardBlockedLabel: String { tr("Checks.guardBlockedLabel", "Blocked") }
         // words: draft
-        static let guardWarningLabel = "Warning"
+        static var guardWarningLabel: String { tr("Checks.guardWarningLabel", "Warning") }
         // words: draft
-        static let guardWarnings = "Test warnings"
+        static var guardWarnings: String { tr("Checks.guardWarnings", "Test warnings") }
         // words: draft
-        static let guardBefore = "Before"
+        static var guardBefore: String { tr("Checks.guardBefore", "Before") }
         // words: draft
-        static let guardAfter = "After"
+        static var guardAfter: String { tr("Checks.guardAfter", "After") }
         // words: draft
-        static func guardBeforeLine(_ line: Int) -> String { "Before, line \(CountWords.number(line))" }
+        static func guardBeforeLine(_ line: Int) -> String { tr("Checks.guardBeforeLine", "Before, line {1}", "\(CountWords.number(line))") }
         // words: draft
-        static func guardAfterLine(_ line: Int) -> String { "After, line \(CountWords.number(line))" }
+        static func guardAfterLine(_ line: Int) -> String { tr("Checks.guardAfterLine", "After, line {1}", "\(CountWords.number(line))") }
         // words: draft
-        static func showMoreFindings(_ count: Int) -> String { "Show \(CountWords.number(count)) more" }
+        static func showMoreFindings(_ count: Int) -> String { tr("Checks.showMoreFindings", "Show {1} more", "\(CountWords.number(count))") }
 
         /// Where: one or two sentences below the title. Longest each: 220.
         /// When: nothing was found. Says what checks are and that the project's files name none.
         static func nothingNote(_ project: String) -> String {
-            "Checks are commands that test or build \(project). None were found in its files. Enter a command below."
+            tr("Checks.nothingNote", "Checks are commands that test or build {1}. None were found in its files. Enter a command below.", "\(project)")
         }
         /// When: choosing for the first time. It has to say that these are commands of the
         /// project that run its code on the Mac, and that one chooses once for the whole project.
         static func chooseNote(_ project: String) -> String {
-            "These commands from \(project) run its code on your Mac to verify changes. "
-                + "Choose which ones Hypergravity can run. You only choose once for the whole project."
+            tr("Checks.chooseNote", "These commands from {1} run its code on your Mac to verify changes. Choose which ones Hypergravity can run. You only choose once for the whole project.", "\(project)")
         }
         /// When: changing the choice.
-        static func chooseAgainNote(_ project: String) -> String { "Applies to all sessions in \(project)." }
+        static func chooseAgainNote(_ project: String) -> String { tr("Checks.chooseAgainNote", "Applies to all sessions in {1}.", "\(project)") }
         /// When: chosen, never run for this work.
         static func notRunNote(_ names: [String], _ project: String) -> String {
-            names.count == 1 ? "\(names[0]) is chosen for \(project)." : "\(names.count) checks are chosen for \(project)."
+            names.count == 1 ? tr("Checks.notRunNote", "{1} is chosen for {2}.", "\(names[0])", "\(project)") : tr("Checks.notRunNote.2", "{1} checks are chosen for {2}.", "\(names.count)", "\(project)")
         }
         /// When: the result is out of date. `sum` is what came out ("34 passed"), `time` is when.
-        static func oldNote(_ sum: String, _ time: String?) -> String { "Last result: \(sum)\(time.map { ", \($0)" } ?? "")." }
+        static func oldNote(_ sum: String, _ time: String?) -> String { tr("Checks.oldNote", "Last result: {1}{2}.", "\(sum)", "\(time.map { ", \($0)" } ?? "")") }
         /// When: waiting. Why only one runs at a time.
-        static let waitingNote = "Checks run one project at a time to keep your Mac responsive."
+        static var waitingNote: String { tr("Checks.waitingNote", "Checks run one project at a time to keep your Mac responsive.") }
         /// When: running in a thrown-away copy that holds exactly the files of this work, so
         /// nothing else can influence the result.
-        static let inCopy = "Running in a clean copy of these files."
+        static var inCopy: String { tr("Checks.inCopy", "Running in a clean copy of these files.") }
         /// When: running in the folder itself, because the project needs more than its files.
-        static let inFolder = "Running in this folder."
+        static var inFolder: String { tr("Checks.inFolder", "Running in this folder.") }
         /// When: the same two, after it is over.
-        static let wasInCopy = "Ran in a clean copy of these files."
-        static let wasInFolder = "Ran in this folder."
+        static var wasInCopy: String { tr("Checks.wasInCopy", "Ran in a clean copy of these files.") }
+        static var wasInFolder: String { tr("Checks.wasInFolder", "Ran in this folder.") }
 
         /// Where: a small heading above the first lines of the first failure. Longest: 50.
-        static let firstFailure = "First failure"
+        static var firstFailure: String { tr("Checks.firstFailure", "First failure") }
         /// When: several checks ran. `name` is the one that failed first.
-        static func firstFailure(in name: String) -> String { "First failure in \(name)" }
+        static func firstFailure(in name: String) -> String { tr("Checks.firstFailure.2", "First failure in {1}", "\(name)") }
 
         /// Where: at the right end of the row of one check, before the seconds. Longest each: 14.
-        static func rowPassed(_ count: Int) -> String { count > 0 ? "\(CountWords.number(count)) passed" : "passed" }
-        static func rowFailed(_ count: Int) -> String { count > 0 ? "\(CountWords.number(count)) failed" : "failed" }
-        static let rowStopped = "stopped"
+        static func rowPassed(_ count: Int) -> String { count > 0 ? tr("Checks.rowPassed", "{1} passed", "\(CountWords.number(count))") : tr("Checks.rowPassed.2", "passed") }
+        static func rowFailed(_ count: Int) -> String { count > 0 ? tr("Checks.rowFailed", "{1} failed", "\(CountWords.number(count))") : tr("Checks.rowFailed.2", "failed") }
+        static var rowStopped: String { tr("Checks.rowStopped", "stopped") }
 
         /// Where: below the names of the tests that failed, when there are more than eight.
         /// Longest: 20.
-        static func moreFailed(_ count: Int) -> String { "and \(CountWords.number(count)) more" }
+        static func moreFailed(_ count: Int) -> String { tr("Checks.moreFailed", "and {1} more", "\(CountWords.number(count))") }
 
         /// Where: plain words below a check. Opens and closes what it printed. `lines` is "142
         /// lines". Longest: 36.
-        static func showOutput(_ lines: String) -> String { "Show output, \(lines)" }
-        static let hideOutput = "Hide output"
+        static func showOutput(_ lines: String) -> String { tr("Checks.showOutput", "Show output, {1}", "\(lines)") }
+        static var hideOutput: String { tr("Checks.hideOutput", "Hide output") }
 
         /// Where: a switch below the checks, with a line below it. When on, the chosen checks run
         /// by themselves after every run that changed files. Longest: 40, the lines 70.
-        static let byItself = "Run checks after every change"
-        static let byItselfOn = "Checks run after an agent changes files."
-        static let byItselfOff = "Checks run only when you start them."
+        static var byItself: String { tr("Checks.byItself", "Run checks after every change") }
+        static var byItselfOn: String { tr("Checks.byItselfOn", "Checks run after an agent changes files.") }
+        static var byItselfOff: String { tr("Checks.byItselfOff", "Checks run only when you start them.") }
 
         /// Where: plain words at the end of the page. Leads to the list of all checks. `more` is
         /// how many are not chosen. Longest: 36.
-        static func chooseOthers(_ more: Int) -> String { more > 0 ? "Choose checks, \(more) more available" : "Choose checks" }
+        static func chooseOthers(_ more: Int) -> String { more > 0 ? tr("Checks.chooseOthers", "Choose checks, {1} more available", "\(more)") : tr("Checks.chooseOthers.2", "Choose checks") }
 
         /// Where: a small heading above a field for a command, below the checks that were found, or
         /// alone where nothing was found. What is typed there runs together with the ticked ones.
         /// Longest: 50.
-        static let own = "Custom command"
+        static var own: String { tr("Checks.own", "Custom command") }
 
         /// Where: at the start of a command that does not run at the top of the project but in
         /// one of its folders. Longest without the folder: 6.
-        static func command(_ command: String, in folder: String) -> String { "\(command), in \(folder)" }
+        static func command(_ command: String, in folder: String) -> String { tr("Checks.command", "{1}, in {2}", "\(command)", "\(folder)") }
 
         /// Where: the box with what a running check prints. When: it has printed nothing so far.
         /// Longest: 40.
-        static let printsNothing = "No output yet"
+        static var printsNothing: String { tr("Checks.printsNothing", "No output yet") }
         /// Where: VoiceOver only, the name of that box. Longest: 40.
-        static let output = "Check output"
+        static var output: String { tr("Checks.output", "Check output") }
         /// Where: a small button over the box. When: someone has scrolled up while it runs. Leads
         /// back to the newest line. Longest: 20.
-        static let toEnd = "Jump to latest"
+        static var toEnd: String { tr("Checks.toEnd", "Jump to latest") }
 
         /// Where: the button at the bottom of the page. Longest each: 14.
         /// Saves the ticked checks for the whole project and runs them.
-        static let useThese = "Save and run"
+        static var useThese: String { tr("Checks.useThese", "Save and run") }
         /// The same, when nothing was found and a command was typed.
-        static let useOwn = "Save and run"
+        static var useOwn: String { tr("Checks.useOwn", "Save and run") }
         /// The same, when none is ticked any more: from now on none run.
-        static let useNone = "Disable checks"
-        static let cancel = "Cancel"
-        static let run = "Run checks"
-        static let runAgain = "Run again"
-        static let stop = "Stop"
+        static var useNone: String { tr("Checks.useNone", "Disable checks") }
+        static var cancel: String { tr("Checks.cancel", "Cancel") }
+        static var run: String { tr("Checks.run", "Run checks") }
+        static var runAgain: String { tr("Checks.runAgain", "Run again") }
+        static var stop: String { tr("Checks.stop", "Stop") }
         /// When nothing was found.
-        static let lookAgain = "Search again"
+        static var lookAgain: String { tr("Checks.lookAgain", "Search again") }
     }
 
     // MARK: - The page about the main branch
@@ -468,113 +467,118 @@ enum Copy {
 
         /// Where: the large title of the page, one of the following. Longest each: 48.
         /// When: it is being merged right now.
-        static func landing(_ branch: String) -> String { "Merging into \(branch)" }
+        static func landing(_ branch: String) -> String { tr("Main.landing", "Merging into {1}", "\(branch)") }
         /// When: nobody has merged it yet, or merging stopped before anything was changed.
-        static func open(_ branch: String) -> String { "Not merged into \(branch)" }
+        static func open(_ branch: String) -> String { tr("Main.open", "Not merged into {1}", "\(branch)") }
         /// When: it was merged, and every line that it added was found there.
         static func isIn(_ lines: Int, _ branch: String) -> String {
             // The Mac says the same for one line, or when it does not know how many.
-            lines > 1 ? "All \(CountWords.lines(lines)) in \(branch)" : "Merged into \(branch)"
+            lines > 1 ? tr("Main.isIn", "All {1} in {2}", "\(CountWords.lines(lines))", "\(branch)") : tr("Main.isIn.2", "Merged into {1}", "\(branch)")
         }
         /// When: it was merged, but these lines are not there. Something went wrong.
-        static func lost(_ lines: Int, _ branch: String) -> String { "\(CountWords.lines(lines)) missing from \(branch)" }
+        static func lost(_ lines: Int, _ branch: String) -> String { tr("Main.lost", "{1} missing from {2}", "\(CountWords.lines(lines))", "\(branch)") }
         /// When: it was merged, but the files were changed so much afterwards that some lines
         /// cannot be followed. That may be fine.
-        static func unclear(_ lines: Int, _ branch: String) -> String { "\(CountWords.lines(lines)) not found in \(branch)" }
+        static func unclear(_ lines: Int, _ branch: String) -> String { tr("Main.unclear", "{1} not found in {2}", "\(CountWords.lines(lines))", "\(branch)") }
         /// When: it was merged a moment ago, and every line is being looked for.
-        static func looking(_ branch: String) -> String { "Verifying lines in \(branch)" }
+        static func looking(_ branch: String) -> String { tr("Main.looking", "Verifying lines in {1}", "\(branch)") }
 
         /// Where: one or two sentences below the title. Longest each: 200.
         /// When: merging stopped, and the reason stands above this in one sentence of the Mac.
         /// Nothing was lost and nothing is half done.
-        static func unchangedNote(_ branch: String) -> String { "\(branch) is unchanged." }
+        static func unchangedNote(_ branch: String) -> String { tr("Main.unchangedNote", "{1} is unchanged.", "\(branch)") }
         /// When: not merged yet. `commits` and `files` that are not committed would go there.
         static func openNote(commits: Int, files: Int, _ branch: String) -> String {
-            let parts = [commits > 0 ? CountWords.commits(commits) : nil, files > 0 ? "uncommitted changes in \(CountWords.files(files))" : nil]
-            let what = parts.compactMap { $0 }.joined(separator: " and ")
-            return what.isEmpty ? "" : "\(what.prefix(1).uppercased() + what.dropFirst()) will merge into \(branch)."
+            if commits > 0, files > 0 {
+                return tr("Main.openNote.both", "{1} and uncommitted changes in {2} will merge into {3}.",
+                          CountWords.commits(commits), CountWords.files(files), branch)
+            }
+            if commits > 0 {
+                return tr("Main.openNote.commits", "{1} will merge into {2}.", CountWords.commits(commits), branch)
+            }
+            guard files > 0 else { return "" }
+            return tr("Main.openNote.files", "Uncommitted changes in {1} will merge into {2}.", CountWords.files(files), branch)
         }
         /// When: the same, and the branch has commits that this work does not know yet.
         static func behindNote(_ commits: Int, _ branch: String) -> String {
-            "\(branch) has \(CountWords.number(commits, "new commit", "new commits")). When you merge into \(branch), "
-                + "\(commits == 1 ? "that commit is" : "those commits are") merged into this copy first."
+            trPlural("Main.behindNote", commits, "{1} has {2}. When you merge into {3}, that commit is merged into this copy first.", "{1} has {2}. When you merge into {3}, those commits are merged into this copy first.", "\(branch)", "\(trPlural("CountWords.new_commit", commits, "{1} new commit", "{1} new commits", CountWords.number(commits)))", "\(branch)")
         }
         /// When: lines are missing. `lines` says how many.
         static func lostNote(_ lines: Int) -> String {
-            lines == 1 ? "This line was part of this session and is no longer there."
-                : "These lines were part of this session and are no longer there."
+            lines == 1 ? tr("Main.lostNote", "This line was part of this session and is no longer there.")
+                : tr("Main.lostNote.2", "These lines were part of this session and are no longer there.")
         }
         /// The same, when the lines and the commits that took them out follow below.
         static func lostNoteWithLines(_ lines: Int) -> String {
-            lines == 1 ? "This line was part of this session and is no longer there. The commit that removed it is listed below."
-                : "These lines were part of this session and are no longer there. Commits that removed them are listed below."
+            lines == 1 ? tr("Main.lostNoteWithLines", "This line was part of this session and is no longer there. The commit that removed it is listed below.")
+                : tr("Main.lostNoteWithLines.2", "These lines were part of this session and are no longer there. Commits that removed them are listed below.")
         }
         /// When: some lines were not found.
         static func unclearNote(_ lines: Int) -> String {
-            lines == 1 ? "Later commits changed the file too much to tell whether this missing line matters. Review the file to be sure."
-                : "Later commits changed these files too much to tell whether these missing lines matter. Review the files to be sure."
+            lines == 1 ? tr("Main.unclearNote", "Later commits changed the file too much to tell whether this missing line matters. Review the file to be sure.")
+                : tr("Main.unclearNote.2", "Later commits changed these files too much to tell whether these missing lines matter. Review the files to be sure.")
         }
 
         /// Where: a small heading above the steps. When: not merged yet. The steps say what the
         /// button will do. Longest: 40.
-        static let stepsAhead = "Merge steps"
+        static var stepsAhead: String { tr("Main.stepsAhead", "Merge steps") }
 
         /// Where: the steps of merging, one below the other, each with a mark: done, under way,
         /// still to come. They are read both before ("what it will do") and while it runs.
         /// Longest each: 44.
         /// Commits what is not committed yet.
-        static let commit = "Commit uncommitted changes"
+        static var commit: String { tr("Main.commit", "Commit uncommitted changes") }
         /// Looks whether the branch has changed the same lines in the meantime.
-        static func compare(_ branch: String) -> String { "Check for changes in \(branch)" }
+        static func compare(_ branch: String) -> String { tr("Main.compare", "Check for changes in {1}", "\(branch)") }
         /// Joins what is new there with this work, in this work's own copy.
-        static let takeIn = "Merge new changes into this copy"
+        static var takeIn: String { tr("Main.takeIn", "Merge new changes into this copy") }
         /// Runs the chosen checks on the result, before anything is changed in the branch.
-        static let check = "Run checks"
-        static func merge(_ branch: String) -> String { "Merge into \(branch)" }
+        static var check: String { tr("Main.check", "Run checks") }
+        static func merge(_ branch: String) -> String { tr("Main.merge", "Merge into {1}", "\(branch)") }
         /// Looks whether every line that this work added is really there afterwards.
-        static func prove(_ branch: String) -> String { "Verify lines in \(branch)" }
+        static func prove(_ branch: String) -> String { tr("Main.prove", "Verify lines in {1}", "\(branch)") }
 
         /// Where: at the left of short facts, with the value at the right. When: merged.
         /// Longest each: 14, the values 40.
-        static let merged = "Merged"
-        static let checked = "Checked"
-        static let leftOver = "Remaining"
+        static var merged: String { tr("Main.merged", "Merged") }
+        static var checked: String { tr("Main.checked", "Checked") }
+        static var leftOver: String { tr("Main.leftOver", "Remaining") }
         /// When: someone has changed some of its lines in main since then, on purpose. The value is
         /// "3 lines".
-        static let changedLater = "Changed later"
+        static var changedLater: String { tr("Main.changedLater", "Changed later") }
         /// The value of `checked`.
-        static func checkedValue(_ passed: Int) -> String { passed > 0 ? "\(CountWords.number(passed)) passed" : "Passed" }
+        static func checkedValue(_ passed: Int) -> String { passed > 0 ? tr("Main.checkedValue", "{1} passed", "\(CountWords.number(passed))") : tr("Main.checkedValue.2", "Passed") }
         /// The value of `leftOver`. The work had a folder of its own, a copy of the project. It is
         /// still on the disk, and nothing in it is missing in the branch.
-        static let copyLeft = "Session copy on disk, nothing missing"
+        static var copyLeft: String { tr("Main.copyLeft", "Session copy on disk, nothing missing") }
         /// The same, after the copy was removed.
-        static let nothingLeft = "None"
+        static var nothingLeft: String { tr("Main.nothingLeft", "None") }
 
         /// Where: a small heading above the commits of this work. Longest: 30.
-        static let commits = "Commits"
+        static var commits: String { tr("Main.commits", "Commits") }
 
         /// Where: a small line above lines that did not arrive. `path` is a file.
-        static func place(_ path: String, line: Int?) -> String { line.map { "\(path), line \($0)" } ?? path }
+        static func place(_ path: String, line: Int?) -> String { line.map { tr("Main.place", "{1}, line {2}", "\(path)", "\($0)") } ?? path }
         /// Where: a small line below them. When: it is known which commit dropped them. `title` is
         /// the commit's, `author` a name or nothing, `time` such as "1:41 PM". Longest without
         /// these: 20.
         static func takenOut(_ title: String, author: String?, time: String?) -> String {
-            let by = [author.map { "by \($0)" }, time].compactMap { $0 }.joined(separator: ", ")
-            return "Removed in “\(title)”\(by.isEmpty ? "" : ", \(by)")"
+            let by = [author.map { tr("Main.takenOut", "by {1}", "\($0)") }, time].compactMap { $0 }.joined(separator: ", ")
+            return tr("Main.takenOut.2", "Removed in “{1}”{2}", "\(title)", "\(by.isEmpty ? "" : ", \(by)")")
         }
         /// The other way round: this work had deleted the lines, and they are there again.
         static func broughtBack(_ title: String, author: String?, time: String?) -> String {
-            let by = [author.map { "by \($0)" }, time].compactMap { $0 }.joined(separator: ", ")
-            return "Added back in “\(title)”\(by.isEmpty ? "" : ", \(by)")"
+            let by = [author.map { tr("Main.broughtBack", "by {1}", "\($0)") }, time].compactMap { $0 }.joined(separator: ", ")
+            return tr("Main.broughtBack.2", "Added back in “{1}”{2}", "\(title)", "\(by.isEmpty ? "" : ", \(by)")")
         }
         /// The same, when nobody knows with which commit. Longest: 60.
         static func isBack(_ lines: Int) -> String {
-            lines == 1 ? "This session removed this line, but it is back." : "This session removed these lines, but they are back."
+            lines == 1 ? tr("Main.isBack", "This session removed this line, but it is back.") : tr("Main.isBack.2", "This session removed these lines, but they are back.")
         }
         /// Where: below the lines. When: there are more at this place than can be shown. Longest: 24.
-        static func more(_ count: Int) -> String { "and \(CountWords.number(count, "more line", "more lines"))" }
+        static func more(_ count: Int) -> String { trPlural("Main.more", count, "and {1} more line", "and {1} more lines", "\(CountWords.number(count))") }
         /// Where: in place of the lines. When: the Mac could not say which ones. Longest: 80.
-        static let linesUnknown = "Couldn’t tell which lines are missing."
+        static var linesUnknown: String { tr("Main.linesUnknown", "Couldn’t tell which lines are missing.") }
     }
 
     // MARK: - The page about a clash
@@ -582,60 +586,60 @@ enum Copy {
     enum Clash {
         /// Where: the name of the page, on the iPhone at its top, on the Mac as a tab. Two sides
         /// have changed the same lines. Longest: 12.
-        static let name = "Clash"
+        static var name: String { tr("Clash.name", "Clash") }
 
         /// Where: the large title of the page, one of the following. Longest each: 48, names of
         /// files not counted. When: both sides are being fetched.
-        static let looking = "Comparing both versions"
+        static var looking: String { tr("Clash.looking", "Comparing both versions") }
         /// When: by now there is none any more, for example because the other side has changed.
-        static let gone = "No clashes remaining"
+        static var gone: String { tr("Clash.gone", "No clashes remaining") }
         /// When: the same lines were changed in one or more places of one file.
-        static func places(_ count: Int, in file: String) -> String { "\(CountWords.number(count, "place", "places")) in \(file)" }
+        static func places(_ count: Int, in file: String) -> String { trPlural("Clash.places", count, "{1} place in {2}", "{1} places in {2}", "\(CountWords.number(count))", "\(file)") }
         /// When: in several files.
-        static func places(_ count: Int, files: Int) -> String { "\(CountWords.number(count, "place", "places")) in \(CountWords.files(files))" }
+        static func places(_ count: Int, files: Int) -> String { trPlural("Clash.places.2", count, "{1} place in {2}", "{1} places in {2}", "\(CountWords.number(count))", "\(CountWords.files(files))") }
         /// When: only whole files clash, see `wholeNote`.
-        static func whole(_ file: String) -> String { "\(file) clashes as a whole" }
-        static func whole(_ count: Int) -> String { "\(CountWords.files(count)) clash as a whole" }
+        static func whole(_ file: String) -> String { tr("Clash.whole", "{1} clashes as a whole", "\(file)") }
+        static func whole(_ count: Int) -> String { tr("Clash.whole.2", "{1} clash as a whole", "\(CountWords.files(count))") }
         /// When: both.
-        static func both(_ places: String, _ whole: String) -> String { "\(places), and \(whole)" }
+        static func both(_ places: String, _ whole: String) -> String { tr("Clash.both", "{1}, and {2}", "\(places)", "\(whole)") }
         /// When: both changed the same file, but different lines. That is no clash, Git joins it
         /// by itself. `file` is a name, or "3 files".
-        static func sameFile(_ file: String) -> String { "Both changed \(file)" }
+        static func sameFile(_ file: String) -> String { tr("Clash.sameFile", "Both changed {1}", "\(file)") }
         /// Where: the sentence below that title. Longest: 160.
-        static let sameFileNote = "Different lines were changed, so Git can merge both automatically."
+        static var sameFileNote: String { tr("Clash.sameFileNote", "Different lines were changed, so Git can merge both automatically.") }
 
         /// Where: small labels above the lines of a place, one below the other: what both started
         /// from, then this session's lines below its name, then the other side's below its name.
         /// Longest: 20.
-        static let before = "Before"
+        static var before: String { tr("Clash.before", "Before") }
         /// Where: in place of the lines of one side. When: it deleted them. Longest: 40.
-        static let removed = "Lines removed"
+        static var removed: String { tr("Clash.removed", "Lines removed") }
         /// When: it has the lines as they were before. Longest: 40.
-        static let unchanged = "Unchanged"
+        static var unchanged: String { tr("Clash.unchanged", "Unchanged") }
         /// Where: in place of the lines below `before`. When: there was nothing at this place, and
         /// both sides put something there. Longest: 60.
-        static let bothAdded = "Both sides added lines here."
+        static var bothAdded: String { tr("Clash.bothAdded", "Both sides added lines here.") }
         /// Where: below the path of a file. When: it cannot be shown line by line: one side deleted
         /// it and the other changed it, or it is a picture or the like that both changed.
         /// Longest: 90.
-        static let wholeNote = "Changes to this file can’t be compared line by line."
+        static var wholeNote: String { tr("Clash.wholeNote", "Changes to this file can’t be compared line by line.") }
         /// Where: the label of the other side. When: its work is in the main branch already.
         /// Longest without the names: 6.
-        static func label(_ title: String, in branch: String) -> String { "\(title), in \(branch)" }
+        static func label(_ title: String, in branch: String) -> String { tr("Clash.label", "{1}, in {2}", "\(title)", "\(branch)") }
         /// Where: the same. When: its name is not known. Longest: 30.
-        static let someone = "Other changes"
+        static var someone: String { tr("Clash.someone", "Other changes") }
 
         /// Where: the sentence below the title. When: the clash is with the main branch, and the
         /// button "Resolve clash" stands on the screen. Says what that button does: the agent of this
         /// session gets both versions and what each of them wanted, takes in what is new in the
         /// branch, and changes the lines so that both work. Longest: 180.
         static func fixNote(_ branch: String) -> String {
-            "The agent merges new changes from \(branch), reviews both versions and their intent, and edits the lines so both work."
+            tr("Clash.fixNote", "The agent merges new changes from {1}, reviews both versions and their intent, and edits the lines so both work.", "\(branch)")
         }
         /// When: the clash is with work that is not in the main branch either. Nobody has to do
         /// anything now: whoever is merged second has to take the other's lines in. Longest: 180.
         static func laterNote(_ branch: String) -> String {
-            "No action needed now. Whichever merges into \(branch) second brings in the other’s changes."
+            tr("Clash.laterNote", "No action needed now. Whichever merges into {1} second brings in the other’s changes.", "\(branch)")
         }
 
         /// Where: words side by side, one for each other side, when there is more than one. `name`
@@ -643,7 +647,7 @@ enum Copy {
         static func side(_ name: String) -> String { name }
 
         /// Where: VoiceOver only, the name of these words. Longest: 40.
-        static let sides = "Clashes with"
+        static var sides: String { tr("Clash.sides", "Clashes with") }
     }
 
     // MARK: - The title of a session
@@ -653,7 +657,7 @@ enum Copy {
         /// When: it works in a second folder of its own, with its own branch, so nothing it does
         /// touches the person's files before it is merged. `place` is what stands before it, for
         /// example "fieldnotes, Codex". Longest without `place`: 20.
-        static func inOwnCopy(_ place: String) -> String { "\(place), in its own copy" }
+        static func inOwnCopy(_ place: String) -> String { tr("Head.inOwnCopy", "{1}, in its own copy", "\(place)") }
     }
 
     // MARK: - The message box
@@ -664,34 +668,34 @@ enum Copy {
     /// what it asks for first, so that nobody has to try it out. Longest each: 80.
     enum Freely {
         /// The stop "Ask".
-        static let ask = "Reads and answers. Makes no changes."
+        static var ask: String { tr("Freely.ask", "Reads and answers. Makes no changes.") }
         /// The stop "Plan".
-        static let plan = "Reads and proposes a plan first. Makes no changes."
+        static var plan: String { tr("Freely.plan", "Reads and proposes a plan first. Makes no changes.") }
         /// The stop "Agent".
-        static let agent = "Works on your project. Asks before editing files or running commands."
+        static var agent: String { tr("Freely.agent", "Works on your project. Asks before editing files or running commands.") }
         /// The stop "Agent", with `asksForFiles` turned off.
-        static let agentWithFiles = "Edits files without asking. Asks before running commands."
+        static var agentWithFiles: String { tr("Freely.agentWithFiles", "Edits files without asking. Asks before running commands.") }
         /// The stop "Auto". Choosing it leads to a question of its own.
-        static let auto = "Edits files and runs commands without asking."
+        static var auto: String { tr("Freely.auto", "Edits files and runs commands without asking.") }
 
         /// Where: a switch below that line, on for every new session. When: only the stop "Agent"
         /// uses it. While it is off, files are changed without a question, and commands are still
         /// asked for. Longest: 34.
-        static let asksForFiles = "Ask before editing files"
+        static var asksForFiles: String { tr("Freely.asksForFiles", "Ask before editing files") }
         /// Where: under the switch. When: another stop than "Agent" is chosen, so the switch rests.
         /// Longest: 60.
-        static let asksForFilesRests = "Only applies in Agent mode."
+        static var asksForFilesRests: String { tr("Freely.asksForFilesRests", "Only applies in Agent mode.") }
     }
 
     enum Box {
         /// Where: VoiceOver only, for the small drawing of a picture in the box on the iPhone. It
         /// opens the photo library. Longest: 30.
-        static let addPicture = "Add image"
+        static var addPicture: String { tr("Box.addPicture", "Add image") }
         /// Where: the same drawing. When: a picture is being made smaller for sending. Longest: 40.
-        static let addingPicture = "Adding image"
+        static var addingPicture: String { tr("Box.addingPicture", "Adding image") }
         /// Where: VoiceOver only, for the choice of who works, in the box. What is chosen is read
         /// after it, a model or an agent. Longest: 20.
-        static let worker = "Agent or model"
+        static var worker: String { tr("Box.worker", "Agent or model") }
     }
 
     // MARK: - The list of changes
@@ -700,140 +704,140 @@ enum Copy {
         /// Where: under the name of a file in the list of changes. When: several sessions, or a
         /// person, work in the same folder, and this file was not changed by this session. `how`
         /// is "Changed", "New" or "Deleted". Longest without `how`: 30.
-        static func byOthers(_ how: String) -> String { "\(how), outside this session" }
+        static func byOthers(_ how: String) -> String { tr("Changes.byOthers", "{1}, outside this session", "\(how)") }
 
         /// Where: VoiceOver only, for one line of a file, where the eye sees green or red. `line` is
         /// the code itself. Longest without `line`: 20.
-        static func added(_ line: String) -> String { "Added: \(line)" }
-        static func removed(_ line: String) -> String { "Removed: \(line)" }
+        static func added(_ line: String) -> String { tr("Changes.added", "Added: {1}", "\(line)") }
+        static func removed(_ line: String) -> String { tr("Changes.removed", "Removed: {1}", "\(line)") }
 
         /// Where: a quiet line under the title of the list. When: there are thousands of new files
         /// or very large ones that Git does not know, for example in `node_modules`. They are only
         /// counted, are not in the list, and no commit takes them. Longest: 120.
         static func leftOut(_ files: Int, _ places: [String]) -> String {
-            let count = CountWords.number(files, "new file", "new files")
-            return "\(count)\(places.first.map { " in \($0)" } ?? "") \(files == 1 ? "is" : "are") excluded from this list and from commits."
+            let count = trPlural("CountWords.new_file", files, "{1} new file", "{1} new files", CountWords.number(files))
+            return trPlural("Changes.leftOut", files, "{1}{2} is excluded from this list and from commits.", "{1}{2} are excluded from this list and from commits.", "\(count)", "\(places.first.map { " in \($0)" } ?? "")")
         }
 
         // words: draft
-        static let checking = "Checking changes and tests"
+        static var checking: String { tr("Changes.checking", "Checking changes and tests") }
         // words: draft
-        static let hideSpaces = "Hide spaces"
+        static var hideSpaces: String { tr("Changes.hideSpaces", "Hide spaces") }
         // words: draft
-        static let showSpaces = "Show spaces"
+        static var showSpaces: String { tr("Changes.showSpaces", "Show spaces") }
         // words: draft
-        static let find = "Find"
+        static var find: String { tr("Changes.find", "Find") }
         // words: draft
-        static let noMatches = "No matches"
+        static var noMatches: String { tr("Changes.noMatches", "No matches") }
         // words: draft
-        static let comment = "Comment"
+        static var comment: String { tr("Changes.comment", "Comment") }
         // words: draft
-        static func commentCount(_ count: Int) -> String { CountWords.number(count, "line comment", "line comments") }
+        static func commentCount(_ count: Int) -> String { trPlural("CountWords.line_comment", count, "{1} line comment", "{1} line comments", CountWords.number(count)) }
         // words: draft
-        static let takeBack = "Discard section"
+        static var takeBack: String { tr("Changes.takeBack", "Discard section") }
         // words: draft
-        static func takeBackAsk(_ file: String) -> String { "Discard this section of \(file)?" }
+        static func takeBackAsk(_ file: String) -> String { tr("Changes.takeBackAsk", "Discard this section of {1}?", "\(file)") }
         // words: draft
-        static let takeBackNote = "Discards these uncommitted changes. A backup is saved first so you can undo."
+        static var takeBackNote: String { tr("Changes.takeBackNote", "Discards these uncommitted changes. A backup is saved first so you can undo.") }
         // words: draft
-        static let partChanged = "This section changed on disk. Reload changes before discarding it."
+        static var partChanged: String { tr("Changes.partChanged", "This section changed on disk. Reload changes before discarding it.") }
         // words: draft
-        static let undoPart = "Undo"
+        static var undoPart: String { tr("Changes.undoPart", "Undo") }
         // words: draft
-        static let include = "Include"
+        static var include: String { tr("Changes.include", "Include") }
         // words: draft
-        static let leaveOut = "Leave out"
+        static var leaveOut: String { tr("Changes.leaveOut", "Leave out") }
         // words: draft
-        static let fine = "Mark reviewed"
+        static var fine: String { tr("Changes.fine", "Mark reviewed") }
         // words: draft
         /// Where: a file or section that was marked.
-        static let isFine = "Reviewed"
+        static var isFine: String { tr("Changes.isFine", "Reviewed") }
         // words: draft
-        static let unmark = "Mark unreviewed"
+        static var unmark: String { tr("Changes.unmark", "Mark unreviewed") }
         // words: draft
-        static let leftOutPart = "Left out"
+        static var leftOutPart: String { tr("Changes.leftOutPart", "Left out") }
         // words: draft
-        static let commentPlaceholder = "Write a comment for the next message"
+        static var commentPlaceholder: String { tr("Changes.commentPlaceholder", "Write a comment for the next message") }
         // words: draft
-        static func commentOnLine(_ line: Int) -> String { "Comment on line \(CountWords.number(line))" }
+        static func commentOnLine(_ line: Int) -> String { tr("Changes.commentOnLine", "Comment on line {1}", "\(CountWords.number(line))") }
         // words: draft
-        static let commentSave = "Save"
+        static var commentSave: String { tr("Changes.commentSave", "Save") }
         // words: draft
-        static let commentCancel = "Cancel"
+        static var commentCancel: String { tr("Changes.commentCancel", "Cancel") }
         // words: draft
-        static let commentRemove = "Remove"
+        static var commentRemove: String { tr("Changes.commentRemove", "Remove") }
         // words: draft
-        static let commentSaving = "Saving"
+        static var commentSaving: String { tr("Changes.commentSaving", "Saving") }
         // words: draft
-        static let commentEditHint = "Edits or removes comment"
+        static var commentEditHint: String { tr("Changes.commentEditHint", "Edits or removes comment") }
         // words: draft
-        static let commentRemoved = "Comment removed"
+        static var commentRemoved: String { tr("Changes.commentRemoved", "Comment removed") }
         // words: draft
-        static let takeBackDone = "Section discarded"
+        static var takeBackDone: String { tr("Changes.takeBackDone", "Section discarded") }
         // words: draft
-        static let takeBackWorking = "Discarding section"
+        static var takeBackWorking: String { tr("Changes.takeBackWorking", "Discarding section") }
         // words: draft
-        static let takeBackFailed = "Couldn’t discard section."
+        static var takeBackFailed: String { tr("Changes.takeBackFailed", "Couldn’t discard section.") }
         // words: draft
-        static let takeBackUndone = "Section restored"
+        static var takeBackUndone: String { tr("Changes.takeBackUndone", "Section restored") }
         // words: draft
-        static let undoingPart = "Undoing"
+        static var undoingPart: String { tr("Changes.undoingPart", "Undoing") }
         // words: draft
-        static let notFineChanged = "File changed since it was marked reviewed."
+        static var notFineChanged: String { tr("Changes.notFineChanged", "File changed since it was marked reviewed.") }
         // words: draft
-        static func asOf(_ time: String) -> String { "As of \(time)" }
+        static func asOf(_ time: String) -> String { tr("Changes.asOf", "As of {1}", "\(time)") }
         // words: draft
-        static let connection = "Connection"
+        static var connection: String { tr("Changes.connection", "Connection") }
         // words: draft
-        static let tryAgain = "Try again"
+        static var tryAgain: String { tr("Changes.tryAgain", "Try again") }
         // words: draft
-        static let close = "Close"
+        static var close: String { tr("Changes.close", "Close") }
         // words: draft
-        static let done = "Done"
+        static var done: String { tr("Changes.done", "Done") }
         // words: draft
-        static let pendingCommentsHint = "Opens changes at the first commented line"
+        static var pendingCommentsHint: String { tr("Changes.pendingCommentsHint", "Opens changes at the first commented line") }
         // words: draft
-        static let closeFind = "Close find"
+        static var closeFind: String { tr("Changes.closeFind", "Close find") }
         // words: draft
-        static let dismiss = "Dismiss"
+        static var dismiss: String { tr("Changes.dismiss", "Dismiss") }
         // words: draft
-        static let takeBackDoneNote = "Those uncommitted changes were discarded. You can still undo this."
+        static var takeBackDoneNote: String { tr("Changes.takeBackDoneNote", "Those uncommitted changes were discarded. You can still undo this.") }
         // words: draft
-        static let takeBackDoneNoteNoUndo = "Those uncommitted changes were discarded."
+        static var takeBackDoneNoteNoUndo: String { tr("Changes.takeBackDoneNoteNoUndo", "Those uncommitted changes were discarded.") }
         // words: draft
-        static let takeBackUndoneNote = "That section is back as it was."
+        static var takeBackUndoneNote: String { tr("Changes.takeBackUndoneNote", "That section is back as it was.") }
         // words: draft
-        static let sentCommentReadOnly = "Sent comments can’t be edited or removed."
+        static var sentCommentReadOnly: String { tr("Changes.sentCommentReadOnly", "Sent comments can’t be edited or removed.") }
         // words: draft
-        static let findPlaceholder = "Find in changes"
+        static var findPlaceholder: String { tr("Changes.findPlaceholder", "Find in changes") }
         // words: draft
-        static func partUndone(_ file: String) -> String { "Discarded a section of \(file)." }
+        static func partUndone(_ file: String) -> String { tr("Changes.partUndone", "Discarded a section of {1}.", "\(file)") }
         // words: draft
         static func guardRemoved(_ count: Int) -> String {
-            count == 1 ? "1 check changed" : "\(CountWords.number(count)) checks changed"
+            trPlural("Changes.guardRemoved", count, "{1} check changed", "{1} checks changed", "\(CountWords.number(count))")
         }
         // words: draft
-        static func fineNote(_ how: String) -> String { "Reviewed, \(how)" }
+        static func fineNote(_ how: String) -> String { tr("Changes.fineNote", "Reviewed, {1}", "\(how)") }
         // words: draft
-        static let bucketBlocked = "Blocked"
+        static var bucketBlocked: String { tr("Changes.bucketBlocked", "Blocked") }
         // words: draft
-        static let bucketFlagged = "Read first"
+        static var bucketFlagged: String { tr("Changes.bucketFlagged", "Read first") }
         // words: draft
-        static let bucketOther = "Other changes"
+        static var bucketOther: String { tr("Changes.bucketOther", "Other changes") }
         // words: draft
-        static let bucketFine = "Reviewed"
+        static var bucketFine: String { tr("Changes.bucketFine", "Reviewed") }
         // words: draft
-        static let bucketFolded = "Folded"
+        static var bucketFolded: String { tr("Changes.bucketFolded", "Folded") }
         // words: draft
-        static let reviewNotes = "Review notes"
+        static var reviewNotes: String { tr("Changes.reviewNotes", "Review notes") }
         // words: draft
-        static let placesToRead = "Places to read first"
+        static var placesToRead: String { tr("Changes.placesToRead", "Places to read first") }
         // words: draft
-        static let guardFindings = "Test issues"
+        static var guardFindings: String { tr("Changes.guardFindings", "Test issues") }
         // words: draft
-        static let onlyWhitespace = "Whitespace changes hidden"
+        static var onlyWhitespace: String { tr("Changes.onlyWhitespace", "Whitespace changes hidden") }
         // words: draft
-        static let onlyWhitespaceNote = "Turn on Show spaces to view whitespace-only edits."
+        static var onlyWhitespaceNote: String { tr("Changes.onlyWhitespaceNote", "Turn on Show spaces to view whitespace-only edits.") }
     }
 
     // MARK: - Commit and pull request
@@ -844,19 +848,19 @@ enum Copy {
         /// to open a pull request while there are changes that are not committed. A pull request
         /// can only hold commits, so they have to be committed first, and the form for the pull
         /// request comes right after. Longest: 120.
-        static let commitFirst = "Pull requests only include commits. Commit your changes first to continue."
+        static var commitFirst: String { tr("Git.commitFirst", "Pull requests only include commits. Commit your changes first to continue.") }
         /// Where: above a field for the name of a new branch. When: someone wants to open a pull
         /// request, but the work is on the main branch itself. After this the form goes on.
         /// Longest: 120.
-        static func branchFirst(_ branch: String) -> String { "This session is on \(branch). A pull request needs its own branch." }
+        static func branchFirst(_ branch: String) -> String { tr("Git.branchFirst", "This session is on {1}. A pull request needs its own branch.", "\(branch)") }
         /// Where: instead of the form. When: the project is not on GitHub, or the program that
         /// talks to GitHub is missing or not signed in. Longest: 120.
-        static let noGitHub = "Pull requests require a project on GitHub with the gh command installed and signed in."
+        static var noGitHub: String { tr("Git.noGitHub", "Pull requests require a project on GitHub with the gh command installed and signed in.") }
         /// Where: instead of the form. When: there is no commit yet that main does not have.
         /// Longest: 80.
-        static let nothingToAsk = "No new commits for a pull request yet."
+        static var nothingToAsk: String { tr("Git.nothingToAsk", "No new commits for a pull request yet.") }
         /// Where: plain words that put the form away. Longest: 14.
-        static let notNow = "Cancel"
+        static var notNow: String { tr("Git.notNow", "Cancel") }
     }
 
     // MARK: - What the app asked for the person
@@ -867,40 +871,40 @@ enum Copy {
     enum Asked {
         /// When: the button was "Fix them". The agent got the names of the failed checks and what
         /// they printed.
-        static let fixChecks = "Asked agent to fix failed checks"
+        static var fixChecks: String { tr("Asked.fixChecks", "Asked agent to fix failed checks") }
         // words: draft
         static func fixChecksAuto(round: Int, of total: Int) -> String {
-            "Asked agent to fix failed checks, round \(CountWords.number(round)) of \(CountWords.number(total))"
+            tr("Asked.fixChecksAuto", "Asked agent to fix failed checks, round {1} of {2}", "\(CountWords.number(round))", "\(CountWords.number(total))")
         }
         /// When: the button was "Sort it out". The agent got both versions of the lines. `branch` is
         /// usually "main".
-        static func fixClash(_ branch: String) -> String { "Asked agent to resolve the clash with \(branch)" }
+        static func fixClash(_ branch: String) -> String { tr("Asked.fixClash", "Asked agent to resolve the clash with {1}", "\(branch)") }
         /// When: the button was "Continue" or "Try again", after the last run had ended too early.
-        static let goOn = "Asked agent to continue"
+        static var goOn: String { tr("Asked.goOn", "Asked agent to continue") }
         // words: draft
-        static let handOver = "Handed over to another agent"
-        static let afterLimit = "Limit reached. Handed over to another agent" // words: draft
+        static var handOver: String { tr("Asked.handOver", "Handed over to another agent") }
+        static var afterLimit: String { tr("Asked.afterLimit", "Limit reached. Handed over to another agent") } // words: draft
         // words: draft
-        static let handOverClean = "Started clean, kept agreed goal"
+        static var handOverClean: String { tr("Asked.handOverClean", "Started clean, kept agreed goal") }
         // words: draft
         static func handOver(to agent: String, step: String?, keptAttempts: Int) -> String {
-            let place = step.flatMap { $0.isEmpty ? nil : " at \($0)" } ?? ""
+            let place = step.flatMap { $0.isEmpty ? nil : tr("Asked.handOver.2", " at {1}", "\($0)") } ?? ""
             if keptAttempts > 0 {
-                let tries = CountWords.number(keptAttempts, "failed attempt", "failed attempts")
-                return "Handed over to \(agent)\(place), kept goal and \(tries)" // words: draft
+                let tries = trPlural("CountWords.failed_attempt", keptAttempts, "{1} failed attempt", "{1} failed attempts", CountWords.number(keptAttempts))
+                return tr("Asked.handOver.3", "Handed over to {1}{2}, kept goal and {3}", "\(agent)", "\(place)", "\(tries)") // words: draft
             }
-            return "Handed over to \(agent)\(place), kept agreed goal" // words: draft
+            return tr("Asked.handOver.4", "Handed over to {1}{2}, kept agreed goal", "\(agent)", "\(place)") // words: draft
         }
         // words: draft
         static func handOverClean(to agent: String) -> String {
-            "Started clean with \(agent), kept agreed goal" // words: draft
+            tr("Asked.handOverClean.2", "Started clean with {1}, kept agreed goal", "\(agent)") // words: draft
         }
         /// When: another button of a newer helper, which this app does not know.
-        static let something = "Sent request to agent"
+        static var something: String { tr("Asked.something", "Sent request to agent") }
         /// Where: VoiceOver only, as a hint on that line. Longest each: 60.
-        static let opens = "Shows full message"
+        static var opens: String { tr("Asked.opens", "Shows full message") }
         /// When: it is open.
-        static let closes = "Hides full message"
+        static var closes: String { tr("Asked.closes", "Hides full message") }
     }
 
     // MARK: - The agents on the Mac
@@ -910,120 +914,120 @@ enum Copy {
     /// click. What is wrong and what helps comes from the Mac as a sentence.
     enum Agents {
         /// Where: the name of the page in the settings of the Mac app, and its title. Longest: 14.
-        static let name = "Agents"
+        static var name: String { tr("Agents.name", "Agents") }
         /// Where: one or two sentences below that title. It has to say that these run on this Mac
         /// with the person's own account and plan, and that Hypergravity never sees a password.
         /// Longest: 200.
-        static let note = "Agents run on this Mac using your own account and plan. Hypergravity never sees your password."
+        static var note: String { tr("Agents.note", "Agents run on this Mac using your own account and plan. Hypergravity never sees your password.") }
 
         /// Where: small, under the name of an agent. When: it is being looked for, which takes a
         /// second or two. Longest: 40.
-        static let checking = "Checking status"
+        static var checking: String { tr("Agents.checking", "Checking status") }
         /// When: it is signed in and can work. Longest: 20.
-        static let ready = "Ready"
+        static var ready: String { tr("Agents.ready", "Ready") }
         /// The same, when its plan is known. `plan` is "Plus", "Pro 100" or "Max". Longest without
         /// it: 20.
-        static func ready(_ plan: String) -> String { "Ready, \(plan)" }
+        static func ready(_ plan: String) -> String { tr("Agents.ready.2", "Ready, {1}", "\(plan)") }
         /// Where: after that. When: the program is the one inside another app of its maker. `app`
         /// is "ChatGPT" or "Gemini". Longest without it: 24.
-        static func inside(_ app: String) -> String { "from the \(app) app" }
+        static func inside(_ app: String) -> String { tr("Agents.inside", "from the {1} app", "\(app)") }
 
         /// Where: buttons of one agent, one of the following. Longest each: 18.
         /// When: nobody is signed in, and signing in is possible from this device. Opens the page
         /// of the maker.
-        static let signIn = "Sign in"
+        static var signIn: String { tr("Agents.signIn", "Sign in") }
         /// When: it has to be signed in or updated in Terminal. Copies the command that stands
         /// above the button.
-        static let copyCommand = "Copy command"
+        static var copyCommand: String { tr("Agents.copyCommand", "Copy command") }
         /// The same button and the one for the code, for two seconds after a click.
-        static let copied = "Copied"
+        static var copied: String { tr("Agents.copied", "Copied") }
         /// When: it is not installed. Opens the page of the maker.
-        static let get = "Open website"
+        static var get: String { tr("Agents.get", "Open website") }
         /// When: someone is signing in right now. Ends that.
-        static let cancel = "Cancel"
+        static var cancel: String { tr("Agents.cancel", "Cancel") }
         /// When: signing in failed, and the reason stands above. Takes the reason away.
-        static let dismiss = "Dismiss"
+        static var dismiss: String { tr("Agents.dismiss", "Dismiss") }
         /// When: someone signs in on the iPhone, and a code stands above. Opens the page on which
         /// it has to be typed.
-        static let openPage = "Open sign-in page"
+        static var openPage: String { tr("Agents.openPage", "Open sign-in page") }
         /// When: the same. Copies the code.
-        static let copyCode = "Copy code"
+        static var copyCode: String { tr("Agents.copyCode", "Copy code") }
         /// Where: VoiceOver only, before the letters of that code. Longest: 20.
-        static let code = "Sign-in code"
+        static var code: String { tr("Agents.code", "Sign-in code") }
         /// Where: under the name of the agent, above "Cancel". When: someone is signing in on the
         /// other device, which shows the page or the code. Longest: 90.
         static func elsewhere(from device: AgentInfo.Device) -> String {
-            "Signing in on your \(device == .mac ? "iPhone" : "Mac"). Finish there, or cancel and start here."
+            tr("Agents.elsewhere", "Signing in on your {1}. Finish there, or cancel and start here.", "\(device == .mac ? tr("Agents.elsewhere.mac", "iPhone") : tr("Agents.elsewhere.phone", "Mac"))")
         }
 
         // words: draft
         /// Where: quiet link beside the Agents heading on This Mac. Longest: 18.
-        static let manage = "Manage agents"
+        static var manage: String { tr("Agents.manage", "Manage agents") }
         // words: draft
         /// Where: note below the Agents list on iPhone. Longest: 72.
-        static let manageOnMac = "Manage accounts, endpoints, and external agents on your Mac."
+        static var manageOnMac: String { tr("Agents.manageOnMac", "Manage accounts, endpoints, and external agents on your Mac.") }
 
         // words: draft
         /// Where: button and sheet heading for adding a second account. Longest: 24.
-        static let addAccount = "Add account"
+        static var addAccount: String { tr("Agents.addAccount", "Add account") }
         // words: draft
-        static let addAccountHeading = "Add another account"
+        static var addAccountHeading: String { tr("Agents.addAccountHeading", "Add another account") }
         // words: draft
         /// Where: note in the Add account sheet. Longest: 100.
-        static let addAccountNote = "Each account keeps its own sign-in folder. Hypergravity never reads your password or login."
+        static var addAccountNote: String { tr("Agents.addAccountNote", "Each account keeps its own sign-in folder. Hypergravity never reads your password or login.") }
         // words: draft
         /// Where: note when an agent cannot use a separate sign-in folder. Longest: 70.
-        static let accountUnsupported = "This agent doesn’t support separate sign-in folders yet."
+        static var accountUnsupported: String { tr("Agents.accountUnsupported", "This agent doesn’t support separate sign-in folders yet.") }
         // words: draft
         /// Where: confirmation question before removing an account.
         static func removeAccountQuestion(_ displayName: String) -> String {
-            "Remove \(displayName)? Sessions stay, and its sign-in folder stays on disk."
+            tr("Agents.removeAccountQuestion", "Remove {1}? Sessions stay, and its sign-in folder stays on disk.", "\(displayName)")
         }
         // words: draft
-        static let remove = "Remove"
+        static var remove: String { tr("Agents.remove", "Remove") }
 
         // words: draft
         /// Where: section heading and button in Settings, Agents. Longest: 24.
-        static let customACPHeading = "Custom ACP agents"
+        static var customACPHeading: String { tr("Agents.customACPHeading", "Custom ACP agents") }
         // words: draft
-        static let addACP = "Add ACP agent"
+        static var addACP: String { tr("Agents.addACP", "Add ACP agent") }
         // words: draft
         /// Where: note in the Add ACP agent sheet. Longest: 90.
-        static let acpProbeNote = "Hypergravity runs the program once to verify ACP version 1 before saving it."
+        static var acpProbeNote: String { tr("Agents.acpProbeNote", "Hypergravity runs the program once to verify ACP version 1 before saving it.") }
         // words: draft
-        static let acpProbeFailed = "Couldn’t verify ACP version 1. Check the command path and try again."
+        static var acpProbeFailed: String { tr("Agents.acpProbeFailed", "Couldn’t verify ACP version 1. Check the command path and try again.") }
 
         // words: draft
         /// Where: section heading and button in Settings, Agents. Longest: 24.
-        static let customEndpointsHeading = "Custom endpoints"
+        static var customEndpointsHeading: String { tr("Agents.customEndpointsHeading", "Custom endpoints") }
         // words: draft
-        static let addEndpoint = "Add endpoint"
+        static var addEndpoint: String { tr("Agents.addEndpoint", "Add endpoint") }
         // words: draft
         /// Where: standing text on an endpoint row. Longest: 24.
-        static let endpointKeySaved = "Custom, key saved"
+        static var endpointKeySaved: String { tr("Agents.endpointKeySaved", "Custom, key saved") }
         // words: draft
-        static let endpointKeyMissing = "Custom, key missing"
+        static var endpointKeyMissing: String { tr("Agents.endpointKeyMissing", "Custom, key missing") }
         // words: draft
         /// Where: note in the Add endpoint sheet. Longest: 110.
-        static let endpointKeyNote = "API keys stay in your Mac’s Keychain. Hypergravity never shows, logs, or passes them to other agents."
+        static var endpointKeyNote: String { tr("Agents.endpointKeyNote", "API keys stay in your Mac’s Keychain. Hypergravity never shows, logs, or passes them to other agents.") }
         // words: draft
         /// Where: validation error for an insecure non-loopback endpoint URL. Longest: 70.
-        static let endpointURLError = "Endpoint address must use https:// unless it’s on this Mac."
+        static var endpointURLError: String { tr("Agents.endpointURLError", "Endpoint address must use https:// unless it’s on this Mac.") }
         // words: draft
-        static let testConnection = "Test connection"
+        static var testConnection: String { tr("Agents.testConnection", "Test connection") }
         // words: draft
-        static let checkingConnection = "Checking connection"
+        static var checkingConnection: String { tr("Agents.checkingConnection", "Checking connection") }
         // words: draft
         static func endpointTestFailed(_ reason: String) -> String {
             let cleaned = cleanedTestReason(reason)
-            guard !cleaned.isEmpty else { return "Endpoint test failed. Key stays saved." }
-            return "Endpoint test failed: \(cleaned). Key stays saved."
+            guard !cleaned.isEmpty else { return tr("Agents.endpointTestFailed", "Endpoint test failed. Key stays saved.") }
+            return tr("Agents.endpointTestFailed.2", "Endpoint test failed: {1}. Key stays saved.", "\(cleaned)")
         }
         // words: draft
         static func endpointTestFailedNoKey(_ reason: String) -> String {
             let cleaned = cleanedTestReason(reason)
-            guard !cleaned.isEmpty else { return "Endpoint test failed." }
-            return "Endpoint test failed: \(cleaned)."
+            guard !cleaned.isEmpty else { return tr("Agents.endpointTestFailedNoKey", "Endpoint test failed.") }
+            return tr("Agents.endpointTestFailedNoKey.2", "Endpoint test failed: {1}.", "\(cleaned)")
         }
         private static func cleanedTestReason(_ reason: String) -> String {
             var cleaned = reason.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1036,108 +1040,108 @@ enum Copy {
         // words: draft
         /// Where: confirmation question before removing a custom endpoint.
         static func removeEndpointQuestion(_ name: String) -> String {
-            "Remove \(name)? Its API key is removed from Keychain. Sessions stay."
+            tr("Agents.removeEndpointQuestion", "Remove {1}? Its API key is removed from Keychain. Sessions stay.", "\(name)")
         }
         // words: draft
-        static let emptyEndpointKey = "Enter an API key, or leave the field unchanged to keep the saved key."
+        static var emptyEndpointKey: String { tr("Agents.emptyEndpointKey", "Enter an API key, or leave the field unchanged to keep the saved key.") }
 
         // words: draft
         /// Where: section heading and notes for external MCP access in Settings, Agents.
-        static let externalAgentsHeading = "External agents"
+        static var externalAgentsHeading: String { tr("Agents.externalAgentsHeading", "External agents") }
         // words: draft
-        static let externalAgentsOff = "Let other agents ask Hypergravity about clashes, checks, commits, questions, and merges over MCP."
+        static var externalAgentsOff: String { tr("Agents.externalAgentsOff", "Let other agents ask Hypergravity about clashes, checks, commits, questions, and merges over MCP.") }
         // words: draft
-        static let externalAgentsOn = "Accepting MCP requests on this Mac using a separate access key. Merges always wait for your approval."
+        static var externalAgentsOn: String { tr("Agents.externalAgentsOn", "Accepting MCP requests on this Mac using a separate access key. Merges always wait for your approval.") }
         // words: draft
-        static let copySetup = "Copy setup"
+        static var copySetup: String { tr("Agents.copySetup", "Copy setup") }
         // words: draft
-        static let resetAccessKey = "Reset access key"
+        static var resetAccessKey: String { tr("Agents.resetAccessKey", "Reset access key") }
 
         // words: draft
         /// Where: note on an agent row when its installed version is older than recommended.
         static func outOfDate(name: String, version: String, command: String) -> String {
-            "\(name) \(version) is older than recommended. Run `\(command)` in Terminal to update."
+            tr("Agents.outOfDate", "{1} {2} is older than recommended. Run `{3}` in Terminal to update.", "\(name)", "\(version)", "\(command)")
         }
 
         // words: draft
         /// Where: folded sub-agent count under a parent step in the transcript.
         static func subAgentsSummary(agents: Int, steps: Int) -> String {
-            "\(CountWords.number(agents, "other agent", "other agents")), \(CountWords.number(steps, "step", "steps"))"
+            trPlural("Agents.subAgentsSummary", agents, "{1} other agent, {2}", "{1} other agents, {2}", "\(CountWords.number(agents))", "\(trPlural("CountWords.step", steps, "{1} step", "{1} steps", CountWords.number(steps)))")
         }
         // words: draft
-        static let subAgentStopped = "Stopped with parent step"
+        static var subAgentStopped: String { tr("Agents.subAgentStopped", "Stopped with parent step") }
 
         // words: draft
         /// Where: worker picker search field and group headings above four choices.
-        static let pickerSearch = "Search agents or models"
+        static var pickerSearch: String { tr("Agents.pickerSearch", "Search agents or models") }
         // words: draft
         static func pickerLocal(on device: AgentInfo.Device = .this) -> String {
-            device == .mac ? "Models on this Mac" : "Models on your Mac"
+            device == .mac ? tr("Agents.pickerLocal", "Models on this Mac") : tr("Agents.pickerLocal.2", "Models on your Mac")
         }
         // words: draft
-        static let pickerAgents = "Agents"
+        static var pickerAgents: String { tr("Agents.pickerAgents", "Agents") }
         // words: draft
-        static let pickerEndpoints = "Custom endpoints"
+        static var pickerEndpoints: String { tr("Agents.pickerEndpoints", "Custom endpoints") }
         // words: draft
-        static let pickerNoMatch = "No matching agents or models."
+        static var pickerNoMatch: String { tr("Agents.pickerNoMatch", "No matching agents or models.") }
 
         // words: draft
         /// Where: shown when management routes return 404 on an older helper.
-        static let olderHelper = "Update Hypergravity on your Mac to manage accounts, endpoints, and external agents."
+        static var olderHelper: String { tr("Agents.olderHelper", "Update Hypergravity on your Mac to manage accounts, endpoints, and external agents.") }
         // words: draft
-        static let mcpOutsideProject = "This folder isn’t one of your projects."
+        static var mcpOutsideProject: String { tr("Agents.mcpOutsideProject", "This folder isn’t one of your projects.") }
         // words: draft
         static func mcpMergeApproval(_ branch: String) -> String {
-            "Waiting to merge \(branch) for an external agent"
+            tr("Agents.mcpMergeApproval", "Waiting to merge {1} for an external agent", "\(branch)")
         }
         // words: draft
-        static let removeRunningBlock = "Stop the running session before removing this agent."
+        static var removeRunningBlock: String { tr("Agents.removeRunningBlock", "Stop the running session before removing this agent.") }
 
         // words: draft
         /// Where: compact state labels in MacScreen, AgentDetailSheet, and WorkerPicker. Longest: 20 each.
-        static let notSignedIn = "Not signed in"
+        static var notSignedIn: String { tr("Agents.notSignedIn", "Not signed in") }
         // words: draft
-        static let notInstalled = "Not installed"
+        static var notInstalled: String { tr("Agents.notInstalled", "Not installed") }
         // words: draft
-        static let outOfDateLabel = "Out of date"
+        static var outOfDateLabel: String { tr("Agents.outOfDateLabel", "Out of date") }
         // words: draft
-        static let unavailable = "Unavailable"
+        static var unavailable: String { tr("Agents.unavailable", "Unavailable") }
         // words: draft
         /// Where: VoiceOver hint on an agent row in MacScreen. Longest: 40.
-        static let detailHint = "Shows details and sign-in options"
+        static var detailHint: String { tr("Agents.detailHint", "Shows details and sign-in options") }
         // words: draft
         /// Where: shown in AgentDetailSheet if the agent is removed on the Mac while open.
-        static let removedFromMac = "This agent is no longer on your Mac."
+        static var removedFromMac: String { tr("Agents.removedFromMac", "This agent is no longer on your Mac.") }
         // words: draft
         /// Where: fact labels and headings in AgentDetailSheet. Longest: 24 each.
-        static let accountField = "Account"
+        static var accountField: String { tr("Agents.accountField", "Account") }
         // words: draft
-        static let typeField = "Type"
+        static var typeField: String { tr("Agents.typeField", "Type") }
         // words: draft
-        static let customACPType = "Custom ACP agent"
+        static var customACPType: String { tr("Agents.customACPType", "Custom ACP agent") }
         // words: draft
-        static let protocolField = "Protocol"
+        static var protocolField: String { tr("Agents.protocolField", "Protocol") }
         // words: draft
-        static let hostField = "Host"
+        static var hostField: String { tr("Agents.hostField", "Host") }
         // words: draft
-        static let keyField = "Key"
+        static var keyField: String { tr("Agents.keyField", "Key") }
         // words: draft
-        static let keySaved = "Saved"
+        static var keySaved: String { tr("Agents.keySaved", "Saved") }
         // words: draft
-        static let keyMissing = "Missing"
+        static var keyMissing: String { tr("Agents.keyMissing", "Missing") }
         // words: draft
         /// Where: problem note for an API endpoint with no saved key and no helper detail.
-        static let endpointKeyMissingNote = "No API key is saved for this endpoint."
+        static var endpointKeyMissingNote: String { tr("Agents.endpointKeyMissingNote", "No API key is saved for this endpoint.") }
         // words: draft
-        static let versionField = "Version"
+        static var versionField: String { tr("Agents.versionField", "Version") }
         // words: draft
-        static let planField = "Plan"
+        static var planField: String { tr("Agents.planField", "Plan") }
         // words: draft
-        static let foundInField = "Found in"
+        static var foundInField: String { tr("Agents.foundInField", "Found in") }
         // words: draft
-        static let usageHeading = "Usage"
+        static var usageHeading: String { tr("Agents.usageHeading", "Usage") }
         // words: draft
-        static let modelsHeading = "Models"
+        static var modelsHeading: String { tr("Agents.modelsHeading", "Models") }
 
         struct Fact: Equatable, Identifiable, Sendable {
             let id: String
@@ -1310,7 +1314,7 @@ enum Copy {
                     }
                     if isSearching, !matchedModels.isEmpty, matchedModels.count < agent.models.count {
                         let names = matchedModels.prefix(2).map(\.name).joined(separator: ", ")
-                        return meta.isEmpty ? names : "\(meta), \(names)"
+                        return meta.isEmpty ? names : tr("Agents.pickerRowNote", "{1}, {2}", "\(meta)", "\(names)")
                     }
                     return meta.isEmpty ? nil : meta
                 }
@@ -1332,111 +1336,111 @@ enum Copy {
 
         // words: draft
         /// Where: section heading in Settings, Agents. Longest: 20.
-        static let installedAgentsHeading = "Installed agents"
+        static var installedAgentsHeading: String { tr("Agents.installedAgentsHeading", "Installed agents") }
         // words: draft
-        static let accountMakerLabel = "Agent"
+        static var accountMakerLabel: String { tr("Agents.accountMakerLabel", "Agent") }
         // words: draft
-        static let accountLabelField = "Account name"
+        static var accountLabelField: String { tr("Agents.accountLabelField", "Account name") }
         // words: draft
-        static let accountLabelPlaceholder = "Work"
+        static var accountLabelPlaceholder: String { tr("Agents.accountLabelPlaceholder", "Work") }
         // words: draft
-        static let addingAccount = "Adding account"
+        static var addingAccount: String { tr("Agents.addingAccount", "Adding account") }
         // words: draft
-        static let acpNameField = "Name"
+        static var acpNameField: String { tr("Agents.acpNameField", "Name") }
         // words: draft
-        static let acpCommandField = "Command path"
+        static var acpCommandField: String { tr("Agents.acpCommandField", "Command path") }
         // words: draft
-        static let acpArgsField = "Arguments"
+        static var acpArgsField: String { tr("Agents.acpArgsField", "Arguments") }
         // words: draft
         static let acpArgsPlaceholder = "acp"
         // words: draft
-        static let addingACP = "Checking program"
+        static var addingACP: String { tr("Agents.addingACP", "Checking program") }
         // words: draft
-        static let endpointNameField = "Name"
+        static var endpointNameField: String { tr("Agents.endpointNameField", "Name") }
         // words: draft
         static let endpointNamePlaceholder = "OpenRouter"
         // words: draft
-        static let endpointProtocolField = "Protocol"
+        static var endpointProtocolField: String { tr("Agents.endpointProtocolField", "Protocol") }
         // words: draft
-        static let endpointURLField = "Address"
+        static var endpointURLField: String { tr("Agents.endpointURLField", "Address") }
         // words: draft
         static let endpointURLPlaceholder = "https://openrouter.ai/api/v1"
         // words: draft
-        static let endpointModelField = "Default model"
+        static var endpointModelField: String { tr("Agents.endpointModelField", "Default model") }
         // words: draft
         static let endpointModelPlaceholder = "anthropic/claude-sonnet-4"
         // words: draft
-        static let endpointExtraModelsField = "More models"
+        static var endpointExtraModelsField: String { tr("Agents.endpointExtraModelsField", "More models") }
         // words: draft
-        static let endpointExtraModelsPlaceholder = "One model per line"
+        static var endpointExtraModelsPlaceholder: String { tr("Agents.endpointExtraModelsPlaceholder", "One model per line") }
         // words: draft
-        static let endpointKeyField = "API key"
+        static var endpointKeyField: String { tr("Agents.endpointKeyField", "API key") }
         // words: draft
-        static let endpointKeyKeepPlaceholder = "Leave empty to keep saved key"
+        static var endpointKeyKeepPlaceholder: String { tr("Agents.endpointKeyKeepPlaceholder", "Leave empty to keep saved key") }
         // words: draft
-        static let endpointKeyNewPlaceholder = "Enter API key"
+        static var endpointKeyNewPlaceholder: String { tr("Agents.endpointKeyNewPlaceholder", "Enter API key") }
         // words: draft
-        static let endpointClearKey = "Remove saved key"
+        static var endpointClearKey: String { tr("Agents.endpointClearKey", "Remove saved key") }
         // words: draft
-        static let endpointTestOK = "Connection worked."
+        static var endpointTestOK: String { tr("Agents.endpointTestOK", "Connection worked.") }
         // words: draft
         static func endpointTestOKModels(_ count: Int) -> String {
-            "Connection worked, \(CountWords.number(count, "model", "models")) found."
+            trPlural("Agents.endpointTestOKModels", count, "Connection worked, {1} model found.", "Connection worked, {1} models found.", "\(CountWords.number(count))")
         }
         // words: draft
-        static let editEndpoint = "Edit"
+        static var editEndpoint: String { tr("Agents.editEndpoint", "Edit") }
         // words: draft
-        static let editEndpointHeading = "Edit endpoint"
+        static var editEndpointHeading: String { tr("Agents.editEndpointHeading", "Edit endpoint") }
         // words: draft
-        static let save = "Save"
+        static var save: String { tr("Agents.save", "Save") }
         // words: draft
-        static let saving = "Saving"
+        static var saving: String { tr("Agents.saving", "Saving") }
         // words: draft
-        static let add = "Add"
+        static var add: String { tr("Agents.add", "Add") }
         // words: draft
-        static let externalAgentsOffState = "Off"
+        static var externalAgentsOffState: String { tr("Agents.externalAgentsOffState", "Off") }
         // words: draft
         static func externalAgentsOnState(_ toolCount: Int) -> String {
-            "On, \(CountWords.number(toolCount, "tool", "tools"))"
+            trPlural("Agents.externalAgentsOnState", toolCount, "On, {1} tool", "On, {1} tools", "\(CountWords.number(toolCount))")
         }
         // words: draft
         static func externalAgentsClients(_ count: Int) -> String {
-            CountWords.number(count, "app connected", "apps connected")
+            trPlural("CountWords.app_connected", count, "{1} app connected", "{1} apps connected", CountWords.number(count))
         }
         // words: draft
-        static let externalAgentsResetTitle = "Reset access key?"
+        static var externalAgentsResetTitle: String { tr("Agents.externalAgentsResetTitle", "Reset access key?") }
         // words: draft
-        static let externalAgentsResetQuestion = "Reset the access key for external agents? Apps using the old key will need to reconnect."
+        static var externalAgentsResetQuestion: String { tr("Agents.externalAgentsResetQuestion", "Reset the access key for external agents? Apps using the old key will need to reconnect.") }
         // words: draft
-        static let externalAgentsResetDone = "Access key updated. Copy the setup again if needed."
+        static var externalAgentsResetDone: String { tr("Agents.externalAgentsResetDone", "Access key updated. Copy the setup again if needed.") }
         // words: draft
-        static let externalAgentsNoSetup = "Turn on external agents to copy the setup."
+        static var externalAgentsNoSetup: String { tr("Agents.externalAgentsNoSetup", "Turn on external agents to copy the setup.") }
         // words: draft
-        static let noCustomACPYet = "No custom ACP agents yet."
+        static var noCustomACPYet: String { tr("Agents.noCustomACPYet", "No custom ACP agents yet.") }
         // words: draft
-        static let noCustomEndpointsYet = "No custom endpoints yet."
+        static var noCustomEndpointsYet: String { tr("Agents.noCustomEndpointsYet", "No custom endpoints yet.") }
         // words: draft
-        static let accountLabelRequired = "Enter an account name."
+        static var accountLabelRequired: String { tr("Agents.accountLabelRequired", "Enter an account name.") }
         // words: draft
-        static let acpNameRequired = "Enter a name."
+        static var acpNameRequired: String { tr("Agents.acpNameRequired", "Enter a name.") }
         // words: draft
-        static let acpCommandRequired = "Enter a command path."
+        static var acpCommandRequired: String { tr("Agents.acpCommandRequired", "Enter a command path.") }
         // words: draft
-        static let endpointNameRequired = "Enter a name."
+        static var endpointNameRequired: String { tr("Agents.endpointNameRequired", "Enter a name.") }
         // words: draft
-        static let endpointModelRequired = "Enter a default model."
+        static var endpointModelRequired: String { tr("Agents.endpointModelRequired", "Enter a default model.") }
         // words: draft
-        static let endpointKeyRequired = "Enter an API key."
+        static var endpointKeyRequired: String { tr("Agents.endpointKeyRequired", "Enter an API key.") }
         // words: draft
-        static let pickerBack = "All agents"
+        static var pickerBack: String { tr("Agents.pickerBack", "All agents") }
         // words: draft
-        static let pickerClearSearch = "Clear"
+        static var pickerClearSearch: String { tr("Agents.pickerClearSearch", "Clear") }
         // words: draft
-        static let notConnected = "Hypergravity is still starting. Try again in a moment."
+        static var notConnected: String { tr("Agents.notConnected", "Hypergravity is still starting. Try again in a moment.") }
         // words: draft
-        static let tryAgain = "Try again"
+        static var tryAgain: String { tr("Agents.tryAgain", "Try again") }
         // words: draft
-        static let mcpDisconnected = "Connect to Hypergravity on your Mac to manage external agents."
+        static var mcpDisconnected: String { tr("Agents.mcpDisconnected", "Connect to Hypergravity on your Mac to manage external agents.") }
     }
 
     // MARK: - An approval in the conversation
@@ -1446,28 +1450,28 @@ enum Copy {
         /// the folder of this work and in the places where build tools keep their files. `folder`
         /// is a path such as "~/Developer/relay-app". Longest without the folder: 60.
         static func stays(in folder: String?) -> String {
-            "Can only write inside \(folder ?? "this folder") and build caches."
+            folder.map { tr("Approval.stays", "Can only write inside {1} and build caches.", $0) } ?? tr("Approval.staysHere", "Can only write inside this folder and build caches.")
         }
         /// Where: the same place, in red. When: nothing holds it back. Longest: 60.
-        static let anywhere = "This command can write anywhere on your Mac."
+        static var anywhere: String { tr("Approval.anywhere", "This command can write anywhere on your Mac.") }
         /// Where: the same place, in red. When: the command holds characters that cannot be seen,
         /// which could make it look like another command. Longest: 90.
-        static let hidden = "Command contains invisible characters. Review carefully before allowing."
+        static var hidden: String { tr("Approval.hidden", "Command contains invisible characters. Review carefully before allowing.") }
 
         /// Where: plain words in the box. When: only the beginning is shown. Opens all of it.
         /// Longest: 30.
-        static func all(_ lines: Int) -> String { "Show all \(CountWords.lines(lines))" }
+        static func all(_ lines: Int) -> String { tr("Approval.all", "Show all {1}", "\(CountWords.lines(lines))") }
 
         /// Where: plain words below the buttons where a change is shown in full. When: it asks
         /// before it changes a file. Says yes to this one and to every later change of files in
         /// this session. Commands are still asked for. Longest: 50.
-        static let allChanges = "Allow all file changes in this session"
+        static var allChanges: String { tr("Approval.allChanges", "Allow all file changes in this session") }
 
         /// Where: plain words on the same page. Says no and ends the run. Longest: 20.
-        static let stop = "Deny and stop"
+        static var stop: String { tr("Approval.stop", "Deny and stop") }
 
         /// Where: VoiceOver only, the name of the box in the conversation. Longest: 40.
-        static let box = "Approval request"
+        static var box: String { tr("Approval.box", "Approval request") }
     }
 
     // MARK: - Questions before something is gone
@@ -1477,17 +1481,17 @@ enum Copy {
         /// Where: the title of the question. `sessions` work with it right now, one at least.
         /// Longest: 48.
         static func question(sessions: Int) -> String {
-            sessions > 1 ? "Unload while \(CountWords.number(sessions)) sessions are working?" : "Unload while a session is working?"
+            sessions > 1 ? tr("Unload.question", "Unload while {1} sessions are working?", "\(CountWords.number(sessions))") : tr("Unload.question.2", "Unload while a session is working?")
         }
         /// Where: below it. Longest: 90.
         static func note(sessions: Int) -> String {
-            sessions > 1 ? "The sessions stop until a model is loaded again." : "The session stops until a model is loaded again."
+            sessions > 1 ? tr("Unload.note", "The sessions stop until a model is loaded again.") : tr("Unload.note.2", "The session stops until a model is loaded again.")
         }
         /// Where: the button in the list of models, and the one that answers the question. All
         /// that are loaded go at once. Longest each: 12.
-        static func action(models: Int) -> String { models > 1 ? "Unload all" : "Unload" }
+        static func action(models: Int) -> String { models > 1 ? tr("Unload.action", "Unload all") : tr("Unload.action.2", "Unload") }
         /// When: it is under way.
-        static let working = "Unloading"
+        static var working: String { tr("Unload.working", "Unloading") }
     }
 
     /// Before a session is deleted.
@@ -1495,9 +1499,9 @@ enum Copy {
         /// Where: below the question. `isInCopy`: the session has a folder of its own, a copy of
         /// the project, which goes too. Longest: 210.
         static func note(isWorking: Bool, isInCopy: Bool) -> String {
-            (isWorking ? "This stops the session and deletes the conversation on your Mac and iPhone. " : "This deletes the conversation on your Mac and iPhone. ")
-                + (isInCopy ? "The session’s copy of the project is deleted too, or kept on disk if it has changes that aren’t merged or committed elsewhere."
-                    : "Changed files in the project stay as they are.")
+            (isWorking ? tr("Delete.note", "This stops the session and deletes the conversation on your Mac and iPhone. ") : tr("Delete.note.2", "This deletes the conversation on your Mac and iPhone. "))
+                + (isInCopy ? tr("Delete.note.3", "The session’s copy of the project is deleted too, or kept on disk if it has changes that aren’t merged or committed elsewhere.")
+                    : tr("Delete.note.4", "Changed files in the project stay as they are."))
         }
     }
 
@@ -1507,26 +1511,26 @@ enum Copy {
     /// after it. The same on both devices. The titles are at most 28 long.
     enum Restore {
         /// Where: the name of the page, and the title while it looks what would change.
-        static let name = "Restore files"
-        static let looking = "Checking changes since that message."
+        static var name: String { tr("Restore.name", "Restore files") }
+        static var looking: String { tr("Restore.looking", "Checking changes since that message.") }
         /// When: files would change. The message follows below, then the files.
-        static let question = "Restore files?"
-        static let before = "Restore to before this message:"
+        static var question: String { tr("Restore.question", "Restore files?") }
+        static var before: String { tr("Restore.before", "Restore to before this message:") }
         /// When: no file would change. The message follows below.
-        static let nothing = "Nothing to restore"
-        static let nothingNote = "Files already match how they were before this message:"
-        static let working = "Restoring files"
-        static let workingNote = "This takes a moment."
-        static let done = "Files restored"
-        static let doneNote = "Back to how they were before that message."
-        static let undone = "Undone"
-        static let undoneNote = "Files are back to how they were before you reverted them."
+        static var nothing: String { tr("Restore.nothing", "Nothing to restore") }
+        static var nothingNote: String { tr("Restore.nothingNote", "Files already match how they were before this message:") }
+        static var working: String { tr("Restore.working", "Restoring files") }
+        static var workingNote: String { tr("Restore.workingNote", "This takes a moment.") }
+        static var done: String { tr("Restore.done", "Files restored") }
+        static var doneNote: String { tr("Restore.doneNote", "Back to how they were before that message.") }
+        static var undone: String { tr("Restore.undone", "Undone") }
+        static var undoneNote: String { tr("Restore.undoneNote", "Files are back to how they were before you reverted them.") }
         /// When: it did not work. What went wrong follows as a sentence of the Mac.
-        static let couldNotLook = "Couldn’t check changes"
-        static let couldNotRestore = "Couldn’t restore files"
-        static let couldNotUndo = "Couldn’t undo"
+        static var couldNotLook: String { tr("Restore.couldNotLook", "Couldn’t check changes") }
+        static var couldNotRestore: String { tr("Restore.couldNotRestore", "Couldn’t restore files") }
+        static var couldNotUndo: String { tr("Restore.couldNotUndo", "Couldn’t undo") }
         /// Where: in place of a message that is only an image.
-        static let image = "Image"
+        static var image: String { tr("Restore.image", "Image") }
     }
 
     // MARK: - Pairing and tips
@@ -1538,47 +1542,52 @@ enum Copy {
         /// Longest: 180.
         static func noAnswer(isOnline: Bool, isNear: Bool, hasRelay: Bool) -> String {
             if !isOnline {
-                return hasRelay ? "Offline. Connect to the internet and try again."
-                    : "Offline. Connect to the same Wi-Fi as your Mac and try again."
+                return hasRelay ? tr("Pairing.noAnswer", "Offline. Connect to the internet and try again.")
+                    : tr("Pairing.noAnswer.2", "Offline. Connect to the same Wi-Fi as your Mac and try again.")
             }
             if hasRelay {
-                return "Couldn’t reach your Mac directly or through the relay. Check that your Mac is awake and online, and that Hypergravity is open."
+                return tr("Pairing.noAnswer.3", "Couldn’t reach your Mac directly or through the relay. Check that your Mac is awake and online, and that Hypergravity is open.")
             }
             return isNear
-                ? "Couldn’t reach your Mac. Check that Hypergravity is open on your Mac, both devices are on the same Wi-Fi, and Local Network is enabled in Settings."
-                : "Your Mac didn’t respond, and this code has no relay. Join your Mac’s Wi-Fi and try again, or turn on “Relay” in Hypergravity settings on your Mac and scan or paste the new code."
+                ? tr("Pairing.noAnswer.4", "Couldn’t reach your Mac. Check that Hypergravity is open on your Mac, both devices are on the same Wi-Fi, and Local Network is enabled in Settings.")
+                : tr("Pairing.noAnswer.5", "Your Mac didn’t respond, and this code has no relay. Join your Mac’s Wi-Fi and try again, or turn on “Relay” in Hypergravity settings on your Mac and scan or paste the new code.")
         }
         /// Where: the same place. When: someone chose "Paste link" and has copied nothing. Longest: 120.
-        static let nothingToPaste = "Nothing to paste. Copy the pairing link in Hypergravity on your Mac first."
+        static var nothingToPaste: String { tr("Pairing.nothingToPaste", "Nothing to paste. Copy the pairing link in Hypergravity on your Mac first.") }
     }
 
     enum Relay {
         /// Where: in the settings of the Mac app, below the switch for the relay. When: it was
         /// turned on or the page was opened a few seconds ago, and it is not connected yet.
         /// Longest: 60.
-        static let connecting = "Connecting to the relay."
-        static let connected = "Relay connected."
+        static var connecting: String { tr("Relay.connecting", "Connecting to the relay.") }
+        static var connected: String { tr("Relay.connected", "Relay connected.") }
         /// When: the same, for longer.
-        static let noAnswer = "Relay isn’t responding. Hypergravity retries automatically."
+        static var noAnswer: String { tr("Relay.noAnswer", "Relay isn’t responding. Hypergravity retries automatically.") }
         /// Where: on the page Connection on the iPhone, below the ways to the Mac. `ways` says how
         /// many are set up, the relay is one of them. With only one there is nothing to switch.
         static func ways(_ ways: Int) -> String {
-            let change = ways > 1 ? "Hypergravity switches between \(ways > 2 ? "routes" : "both") automatically. " : ""
-            return change + "The relay forwards encrypted messages and can’t read them."
+            if ways > 2 {
+                return tr("Relay.routes", "Hypergravity switches between routes automatically. The relay forwards encrypted messages and can’t read them.")
+            }
+            if ways == 2 {
+                return tr("Relay.both", "Hypergravity switches between both automatically. The relay forwards encrypted messages and can’t read them.")
+            }
+            return tr("Relay.only", "The relay forwards encrypted messages and can’t read them.")
         }
     }
 
     enum Tip {
         /// Where: above the button that tips. When: the App Store answered and has no tips.
         /// Longest: 100.
-        static let notAvailable = "Tips aren’t available from the App Store right now."
+        static var notAvailable: String { tr("Tip.notAvailable", "Tips aren’t available from the App Store right now.") }
         /// When: the App Store did not answer.
-        static let noStore = "Couldn’t reach the App Store. Check your connection and try again."
-        static let tryAgain = "Try again"
+        static var noStore: String { tr("Tip.noStore", "Couldn’t reach the App Store. Check your connection and try again.") }
+        static var tryAgain: String { tr("Tip.tryAgain", "Try again") }
         /// Where: the same place, in red. When: the App Store took the money, but the phone could
         /// not note it. The app does that by itself at its next start. Nobody should pay twice.
         /// Longest: 140.
-        static let notNoted = "Your tip went through, so don’t tip again. Hypergravity couldn’t record it yet and will try again next time you open the app."
+        static var notNoted: String { tr("Tip.notNoted", "Your tip went through, so don’t tip again. Hypergravity couldn’t record it yet and will try again next time you open the app.") }
     }
 
     // MARK: - Files
@@ -1586,126 +1595,126 @@ enum Copy {
     /// The page with the names and values of a project, for the most part keys.
     enum Env {
         /// Where: below "Env", the first row above the files on the iPhone. Longest: 36.
-        static let whatItIs = "Keys and settings from .env"
+        static var whatItIs: String { tr("Env.whatItIs", "Keys and settings from .env") }
         /// Where: in the question of the system for the face or the code of the iPhone. When: somebody
         /// wants to see or copy a hidden value. Longest: 50.
-        static let faceReason = "View or copy hidden values in .env"
+        static var faceReason: String { tr("Env.faceReason", "View or copy hidden values in .env") }
         /// Where: a notice. When: this iPhone has neither Face ID nor a code. Longest: 70.
-        static let noPasscode = "Set a passcode on this iPhone to view or copy values here."
+        static var noPasscode: String { tr("Env.noPasscode", "Set a passcode on this iPhone to view or copy values here.") }
         /// Where: a tab beside "Files", and the title of the page. Longest: 6.
-        static let title = "Env"
+        static var title: String { tr("Env.title", "Env") }
         /// Where: the list of commands with their keys. Longest: 40.
-        static let command = "Show or hide .env"
+        static var command: String { tr("Env.command", "Show or hide .env") }
         /// Where: a button above the rows. When: always. It opens the file as it is. Longest: 10.
-        static let asText = "As text"
+        static var asText: String { tr("Env.asText", "As text") }
         /// Where: the field of a name nobody has set. When: the example or the code has the name. Longest: 12.
-        static let missing = "Missing"
+        static var missing: String { tr("Env.missing", "Missing") }
         /// Where: in place of a value. When: the name is there and nothing stands after it. Longest: 8.
-        static let empty = "Empty"
+        static var empty: String { tr("Env.empty", "Empty") }
         /// Where: a field, before anything is typed. When: the cursor is in it, and the old value stays
         /// hidden. Longest: 12.
-        static let newValue = "Enter value"
+        static var newValue: String { tr("Env.newValue", "Enter value") }
         /// Where: the last row of a file, below the names. When: always. One can type a name there.
         /// Longest: 12.
-        static let newName = "New name"
+        static var newName: String { tr("Env.newName", "New name") }
         /// Where: beside that, where the value will stand. When: no name is typed yet. True: many lines
         /// with names and values can be pasted there at once. Longest: 20.
-        static let orLines = "or paste .env lines"
+        static var orLines: String { tr("Env.orLines", "or paste .env lines") }
         /// Where: a small heading above closed rows, each with the path of a file. When: the folder of the
         /// session isn't a project itself but holds some, and they have files of their own. Longest: 34.
-        static let ofProjects = "Project .env files in this folder"
+        static var ofProjects: String { tr("Env.ofProjects", "Project .env files in this folder") }
         /// Where: beside "As text", above the rows. When: names have no value yet. Longest: 14.
-        static func missing(_ count: Int) -> String { "\(count) missing" }
+        static func missing(_ count: Int) -> String { tr("Env.missing.2", "{1} missing", "\(count)") }
         /// Where: the quiet word beside the name of the file. When: a value was saved in the project,
         /// and copies of sessions got it too. Longest: 26.
-        static func savedToo(_ copies: Int) -> String { copies == 1 ? "Saved, also in 1 copy" : "Saved, also in \(copies) copies" }
+        static func savedToo(_ copies: Int) -> String { trPlural("Env.savedToo", copies, "Saved, also in {1} copy", "Saved, also in {1} copies", "\(copies)") }
         /// Where: below that row. When: what was typed can't be a name. Longest: 44.
-        static let wrongName = "Letters, digits, and _. No leading digit."
+        static var wrongName: String { tr("Env.wrongName", "Letters, digits, and _. No leading digit.") }
         /// Where: below a missing name, a link to that line. When: we found where it stands. Longest: 44.
-        static func reason(_ file: String, _ why: MissingName.Reason) -> String { why == .code ? "\(file) reads it" : "In \(file)" }
+        static func reason(_ file: String, _ why: MissingName.Reason) -> String { why == .code ? tr("Env.reason", "{1} reads it", "\(file)") : tr("Env.reason.2", "In {1}", "\(file)") }
         /// Where: a button beside that. When: the project, or the copy of a session, has a value for the
         /// name. A click takes it from there. Longest: 24.
-        static let takeFromProject = "Use project value"
-        static let takeFromCopy = "Use copy’s value"
+        static var takeFromProject: String { tr("Env.takeFromProject", "Use project value") }
+        static var takeFromCopy: String { tr("Env.takeFromCopy", "Use copy’s value") }
         /// Where: below all rows. When: always. True: a program needs its keys, so it can read them, also
         /// when an agent starts it. The agent itself gets only names. Longest: 120.
-        static let programs = "Agents see names, not values. Programs an agent runs can still read this file."
+        static var programs: String { tr("Env.programs", "Agents see names, not values. Programs an agent runs can still read this file.") }
         /// Where: below a name. When: it sounds secret, and a build puts names like it into the website. Longest: 60.
-        static let isPublic = "Exposed to every browser that opens the site."
+        static var isPublic: String { tr("Env.isPublic", "Exposed to every browser that opens the site.") }
         /// Where: below a name such as PATH or NODE_OPTIONS. Longest: 50.
-        static let risky = "Changes how programs start."
+        static var risky: String { tr("Env.risky", "Changes how programs start.") }
         /// Where: below a name. When: its value has a character that nobody sees, most often from the
         /// page it was copied from. Longest: 60.
-        static let unseen = "Contains an invisible character. Re-enter the value."
+        static var unseen: String { tr("Env.unseen", "Contains an invisible character. Re-enter the value.") }
         /// Where: below a name. When: it stands more than once in the file. True: the last one counts. Longest: 48.
-        static let twice = "Listed more than once. The last value counts."
+        static var twice: String { tr("Env.twice", "Listed more than once. The last value counts.") }
         /// Where: below a name. When: copies of sessions have another value. Longest: 48.
-        static func differs(_ count: Int) -> String { count == 1 ? "Different value in 1 copy" : "Different value in \(count) copies" }
+        static func differs(_ count: Int) -> String { trPlural("Env.differs", count, "Different value in {1} copy", "Different value in {1} copies", "\(count)") }
         /// Where: below a name. When: this is the copy of a session, and the project has another value. Longest: 44.
-        static let projectDiffers = "Different value in project"
+        static var projectDiffers: String { tr("Env.projectDiffers", "Different value in project") }
         /// Where: the buttons beside these two. The first brings that value here, the second takes the
         /// one from here to the project and into all copies. Longest: 22.
-        static let takeIt = "Use that value"
-        static let everywhere = "Use this everywhere"
+        static var takeIt: String { tr("Env.takeIt", "Use that value") }
+        static var everywhere: String { tr("Env.everywhere", "Use this everywhere") }
         /// Where: above the rows. When: Git doesn’t have the file yet, and the rules of the project want
         /// it in there. Longest: 80.
-        static let goesToGit = "This file isn’t ignored by Git. The next commit will include its values."
+        static var goesToGit: String { tr("Env.goesToGit", "This file isn’t ignored by Git. The next commit will include its values.") }
         /// Where: above the rows. When: Git already has this file. True: whoever has the repository can
         /// read the values, also after they are taken out. Longest: 110.
-        static let inGit = "This file is in Git. Anyone with the Git history can read its values, even if removed. Replace these keys."
+        static var inGit: String { tr("Env.inGit", "This file is in Git. Anyone with the Git history can read its values, even if removed. Replace these keys.") }
         /// Where: in place of the rows. When: there is an example and no .env yet. Longest: 24.
-        static let none = "No .env yet"
+        static var none: String { tr("Env.none", "No .env yet") }
         /// Where: below that. Longest: 60.
-        static func fromExample(_ file: String) -> String { "\(file) has the names this project needs." }
+        static func fromExample(_ file: String) -> String { tr("Env.fromExample", "{1} has the names this project needs.", "\(file)") }
         /// Where: the button below that. When: one click copies the example. Longest: 14.
-        static let make = "Create .env"
+        static var make: String { tr("Env.make", "Create .env") }
         /// Where: a notice. When: what was pasted, or added, has another value for names that are there.
         /// All the others are saved already. Longest: 90.
         static func replace(_ names: [String], risky: [String]) -> String {
-            let there = names.count == 1 ? "\(names[0]) already has a value." : "\(names.count) names already have values: \(names.formatted(.list(type: .and)))."
-            let new = "\(risky.formatted(.list(type: .and))) \(risky.count == 1 ? "changes" : "change") how programs start."
+            let there = names.count == 1 ? tr("Env.replace", "{1} already has a value.", "\(names[0])") : tr("Env.replace.2", "{1} names already have values: {2}.", "\(names.count)", "\(names.formatted(.list(type: .and).locale(AppLanguage.locale)))")
+            let new = trPlural("Env.replace.3", risky.count, "{1} changes how programs start.", "{1} change how programs start.", "\(risky.formatted(.list(type: .and).locale(AppLanguage.locale)))")
             return [names.isEmpty ? nil : there, risky.isEmpty ? nil : new].compactMap(\.self).joined(separator: " ")
         }
         /// Where: the two buttons of that notice. Longest: 14.
-        static let replaceButton = "Replace"
-        static func keepOld(_ count: Int) -> String { count == 1 ? "Keep old" : "Keep old ones" }
+        static var replaceButton: String { tr("Env.replaceButton", "Replace") }
+        static func keepOld(_ count: Int) -> String { count == 1 ? tr("Env.keepOld", "Keep old") : tr("Env.keepOld.2", "Keep old ones") }
         /// Where: the two buttons in place of those. When: the names are new, and only change how
         /// programs start. Longest: 12.
-        static let addButton = "Add"
-        static let leaveOut = "Skip"
+        static var addButton: String { tr("Env.addButton", "Add") }
+        static var leaveOut: String { tr("Env.leaveOut", "Skip") }
         /// VoiceOver: the button "Undo" beside "Saved". When: a value was changed, or a name taken out.
-        static func undo(_ name: String) -> String { "Undo change to \(name)" }
+        static func undo(_ name: String) -> String { tr("Env.undo", "Undo change to {1}", "\(name)") }
         /// Where: a notice. When: pasted text had no line with a name and a value, or nothing new. Longest: 60.
-        static let nothingToPaste = "No new NAME=value lines found."
+        static var nothingToPaste: String { tr("Env.nothingToPaste", "No new NAME=value lines found.") }
         /// Where: the menu of a row. Longest: 14.
-        static let copyName = "Copy name"
-        static let remove = "Remove"
+        static var copyName: String { tr("Env.copyName", "Copy name") }
+        static var remove: String { tr("Env.remove", "Remove") }
         /// Where: a line below the rows. When: values changed or went away while an agent worked, and the
         /// old ones are kept. Longest: 70.
         static func changed(_ names: [String], _ who: String?, isGone: Bool) -> String {
-            if isGone { return who.map { "\($0) deleted .env" } ?? ".env was deleted" }
-            if names.count == 1 { return who.map { "\($0) changed \(names[0])" } ?? "\(names[0]) changed" }
-            return who.map { "\($0) changed \(names.count) values: \(names.formatted(.list(type: .and)))" } ?? "\(names.count) values changed: \(names.formatted(.list(type: .and)))"
+            if isGone { return who.map { tr("Env.changed", "{1} deleted .env", "\($0)") } ?? tr("Env.changed.2", ".env was deleted") }
+            if names.count == 1 { return who.map { tr("Env.changed.3", "{1} changed {2}", "\($0)", "\(names[0])") } ?? tr("Env.changed.4", "{1} changed", "\(names[0])") }
+            return who.map { tr("Env.changed.5", "{1} changed {2} values: {3}", "\($0)", "\(names.count)", "\(names.formatted(.list(type: .and).locale(AppLanguage.locale)))") } ?? tr("Env.changed.6", "{1} values changed: {2}", "\(names.count)", "\(names.formatted(.list(type: .and).locale(AppLanguage.locale)))")
         }
         /// Where: the button beside that. When: the old values are written back. Longest: 14.
-        static let restore = "Restore"
+        static var restore: String { tr("Env.restore", "Restore") }
         /// Where: below the rows. When: a line is no name with a value, and no comment. Longest: 50.
-        static func oddLine(_ line: Int) -> String { "Line \(line) isn’t a valid NAME=value line." }
+        static func oddLine(_ line: Int) -> String { tr("Env.oddLine", "Line {1} isn’t a valid NAME=value line.", "\(line)") }
         /// Where: a file that has keys and isn’t a list of names, such as server.pem. Longest: 60.
-        static let secretFile = "Hidden by default because this file contains keys."
+        static var secretFile: String { tr("Env.secretFile", "Hidden by default because this file contains keys.") }
         /// Where: the button below that. Longest: 12.
-        static let showText = "Show file"
+        static var showText: String { tr("Env.showText", "Show file") }
 
         // MARK: Only spoken
 
         /// VoiceOver: the field with the value of a name.
-        static func value(of name: String) -> String { "Value of \(name)" }
+        static func value(of name: String) -> String { tr("Env.value", "Value of {1}", "\(name)") }
         /// VoiceOver: what the field says while the value is hidden.
-        static let hidden = "Hidden"
+        static var hidden: String { tr("Env.hidden", "Hidden") }
         /// VoiceOver, and the help of the signs beside a value.
-        static func show(_ name: String) -> String { "Show \(name)" }
-        static func hide(_ name: String) -> String { "Hide \(name)" }
-        static func copy(_ name: String) -> String { "Copy \(name) value" }
+        static func show(_ name: String) -> String { tr("Env.show", "Show {1}", "\(name)") }
+        static func hide(_ name: String) -> String { tr("Env.hide", "Hide {1}", "\(name)") }
+        static func copy(_ name: String) -> String { tr("Env.copy", "Copy {1} value", "\(name)") }
 
         // MARK: A key in a message
 
@@ -1713,232 +1722,235 @@ enum Copy {
         /// Where: above the message box. When: the text that is not sent yet has something that looks like
         /// a key. `shown` is its first four letters and "…". Longest: 40.
         static func keyInMessage(_ shown: String, isStopped: Bool = false) -> String {
-            isStopped ? "Not sent yet. Key: \(shown)" : "\(shown) looks like a key."
+            isStopped ? tr("Env.keyInMessage", "Not sent yet. Key: {1}", "\(shown)") : tr("Env.keyInMessage.2", "{1} looks like a key.", "\(shown)")
         }
         // words: draft
         /// Where: above the message box. When: the key's name already has another value in the file.
         /// Longest: 44.
         static func keyTaken(_ name: String, isStopped: Bool = false) -> String {
-            isStopped ? "Not sent yet. \(name) exists." : "\(name) already exists."
+            isStopped ? tr("Env.keyTaken", "Not sent yet. {1} exists.", "\(name)") : tr("Env.keyTaken.2", "{1} already exists.", "\(name)")
         }
         /// Where: the button beside that. When: a click writes the value into the file under this name and
         /// leaves only the name in the message. Moving never sends the message. Longest: 40.
-        static func moveTo(_ file: String, as name: String) -> String { "Move to \(file) as \(name)" }
+        static func moveTo(_ file: String, as name: String) -> String { tr("Env.moveTo", "Move to {1} as {2}", "\(file)", "\(name)") }
         /// Where: the other button beside it. When: it is no key, or one wants to send it. Longest: 14.
-        static let leaveIt = "Keep as is"
+        static var leaveIt: String { tr("Env.leaveIt", "Keep as is") }
         /// Where: in place of that. When: Return was pressed, and the message waits because of the key. Longest: 14.
-        static let sendAnyway = "Send anyway"
+        static var sendAnyway: String { tr("Env.sendAnyway", "Send anyway") }
         /// Where: a button beside "Replace". When: the name has another value already. It keeps both. Longest: 30.
-        static func addAs(_ name: String) -> String { "Add as \(name)" }
+        static func addAs(_ name: String) -> String { tr("Env.addAs", "Add as {1}", "\(name)") }
 
         // MARK: An agent asks for one
 
         /// Where: the title of a card. When: an agent needs a value that is not there. Longest: 60.
-        static func needs(_ who: String, _ name: String) -> String { "\(who) needs \(name)" }
+        static func needs(_ who: String, _ name: String) -> String { tr("Env.needs", "{1} needs {2}", "\(who)", "\(name)") }
         /// When: we don’t know which one it is.
-        static let someAgent = "The agent"
+        static var someAgent: String { tr("Env.someAgent", "The agent") }
         /// Where: the empty field of that card. When: the name is not in the file yet. Longest: 10.
-        static let value = "Value"
+        static var value: String { tr("Env.value.2", "Value") }
         /// Where: below the field of that card. True: the value goes into the file, and the agent only hears
         /// that it is there. Longest: 90.
-        static func goesInto(_ file: String, _ who: String) -> String { "Saved to \(file). \(who) only sees that it’s set, not the value." }
+        static func goesInto(_ file: String, _ who: String) -> String { tr("Env.goesInto", "Saved to {1}. {2} only sees that it’s set, not the value.", "\(file)", "\(who)") }
         /// Where: the filled button of that card. Longest: 10.
-        static let save = "Save"
+        static var save: String { tr("Env.save", "Save") }
         /// Where: the other button. When: the work goes on without it. Longest: 14.
-        static let without = "Skip"
+        static var without: String { tr("Env.without", "Skip") }
     }
 
     /// The page for a file that one can type in, the list of files, and finding in them. A file
     /// saves by itself a moment after the last letter. An agent can write into it at the same time.
     enum Files {
         /// Where: the page with all files, on the iPhone. Longest: 10.
-        static let title = "Files"
+        static var title: String { tr("Files.title", "Files") }
         /// Where: a button at the top of a file on the iPhone. When: one only reads yet. Longest: 6.
-        static let edit = "Edit"
+        static var edit: String { tr("Files.edit", "Edit") }
         /// Where: the same button, and one above the keyboard. When: one types. Longest: 6.
-        static let done = "Done"
+        static var done: String { tr("Files.done", "Done") }
         /// Where: a key above the keyboard of the iPhone. Longest: 4.
-        static let tab = "Tab"
+        static var tab: String { tr("Files.tab", "Tab") }
         /// VoiceOver: a key above the keyboard of the iPhone.
-        static let redo = "Redo"
+        static var redo: String { tr("Files.redo", "Redo") }
         /// Where: the empty field above the files on the iPhone. True: it finds names of files, and lines in them. Longest: 32.
-        static let searchBoth = "Find files or text"
+        static var searchBoth: String { tr("Files.searchBoth", "Find files or text") }
         /// VoiceOver: a folder in the list.
-        static let isOpen = "Open"
+        static var isOpen: String { tr("Files.isOpen", "Open") }
         /// VoiceOver: a folder in the list.
-        static let isClosed = "Closed"
+        static var isClosed: String { tr("Files.isClosed", "Closed") }
         /// Where: small and quiet, at the right of the file's name. When: all that was typed is on
         /// the disk. It stands there most of the time. Longest: 14.
-        static let saved = "Saved"
+        static var saved: String { tr("Files.saved", "Saved") }
         /// When: something was typed, and it is written a moment later. Longest: 14.
-        static let saving = "Saving"
+        static var saving: String { tr("Files.saving", "Saving") }
         /// When: it could not be written, in red. The reason stands below. Longest: 14.
-        static let notSaved = "Not saved"
+        static var notSaved: String { tr("Files.notSaved", "Not saved") }
         /// When: the file belongs to no project, so it is only written with Command S. Longest: 14.
-        static let edited = "Unsaved"
+        static var edited: String { tr("Files.edited", "Unsaved") }
         /// Where: a button. When: the same. Longest: 10.
-        static let save = "Save"
+        static var save: String { tr("Files.save", "Save") }
         /// Where: a button beside the reason. When: writing or reading failed. Longest: 14.
-        static let tryAgain = "Try again"
+        static var tryAgain: String { tr("Files.tryAgain", "Try again") }
 
         /// Where: small, below the name of the file: the folder it is in, and whether that is the
         /// session's own copy or the folder of the project itself. `folder` is empty at the top.
         /// Longest without the folder: 28.
         static func place(_ folder: String, isInCopy: Bool) -> String {
-            let words = isInCopy ? "in this session’s copy" : "in the project folder"
-            return folder.isEmpty ? words.prefix(1).uppercased() + words.dropFirst() : "\(folder), \(words)"
+            let words = isInCopy ? tr("Files.place", "in this session’s copy") : tr("Files.place.2", "in the project folder")
+            return folder.isEmpty ? words.prefix(1).uppercased() + words.dropFirst() : tr("Files.place.3", "{1}, {2}", "\(folder)", "\(words)")
         }
         /// When: the file belongs to no project. Longest without the folder: 24.
-        static func alone(_ folder: String) -> String { "\(folder), not in a project" }
+        static func alone(_ folder: String) -> String { tr("Files.alone", "{1}, not in a project", "\(folder)") }
 
         /// Where: read aloud for the arrow before the name. It leads to the list. Longest: 30.
-        static let back = "All files"
+        static var back: String { tr("Files.back", "All files") }
         /// Where: read aloud for the three dots at the right, and shown by the pointer. Longest: 30.
-        static let more = "File actions"
+        static var more: String { tr("Files.more", "File actions") }
         /// Where: entries of that menu. Longest each: 30.
-        static let ownWindow = "Open in separate window"
-        static func openIn(_ app: String) -> String { "Open in \(app)" }
-        static let openOutside = "Open in default app"
-        static let showInFinder = "Show in Finder"
-        static let copyPath = "Copy path"
-        static let rename = "Rename"
-        static let renameOne = "Rename…"
-        static let toTrash = "Move to Trash"
-        static let newFile = "New file"
-        static let make = "Create"
-        static let cancel = "Cancel"
-        static let newFolder = "New folder"
-        static let undo = "Undo"
+        static var ownWindow: String { tr("Files.ownWindow", "Open in separate window") }
+        static func openIn(_ app: String) -> String { tr("Files.openIn", "Open in {1}", "\(app)") }
+        static var openOutside: String { tr("Files.openOutside", "Open in default app") }
+        static var showInFinder: String { tr("Files.showInFinder", "Show in Finder") }
+        static var copyPath: String { tr("Files.copyPath", "Copy path") }
+        static var rename: String { tr("Files.rename", "Rename") }
+        static var renameOne: String { tr("Files.renameOne", "Rename…") }
+        static var toTrash: String { tr("Files.toTrash", "Move to Trash") }
+        static var newFile: String { tr("Files.newFile", "New file") }
+        static var make: String { tr("Files.make", "Create") }
+        static var cancel: String { tr("Files.cancel", "Cancel") }
+        static var newFolder: String { tr("Files.newFolder", "New folder") }
+        static var undo: String { tr("Files.undo", "Undo") }
 
         /// Where: in place of the text. When: it is being read, longer than a moment. Longest: 40.
-        static let opening = "Opening file"
+        static var opening: String { tr("Files.opening", "Opening file") }
         /// Where: a line above the text. When: the file is larger than 2 MB. Longest: 90.
-        static let large = "Files over 2 MB can be viewed here, not edited."
+        static var large: String { tr("Files.large", "Files over 2 MB can be viewed here, not edited.") }
         /// When: its letters are not written as UTF-8, so saving could damage them. Longest: 90.
-        static let encoding = "This file isn’t UTF-8. View-only here because saving could damage text."
+        static var encoding: String { tr("Files.encoding", "This file isn’t UTF-8. View-only here because saving could damage text.") }
         /// When: the file is locked for this person. Longest: 90.
-        static let readOnly = "This file is read-only."
+        static var readOnly: String { tr("Files.readOnly", "This file is read-only.") }
         /// Where: in place of the text. When: it is no text, or larger than 5 MB. Longest: 60.
-        static let noText = "This isn’t a text file."
-        static let tooLarge = "Files over 5 MB can’t be shown here."
+        static var noText: String { tr("Files.noText", "This isn’t a text file.") }
+        static var tooLarge: String { tr("Files.tooLarge", "Files over 5 MB can’t be shown here.") }
 
         /// Where: a line above the text. When: an agent wrote the whole file and left out lines
         /// that the person had typed before. They stand below. `who` is its name if it is known.
         /// Longest without the name: 60.
         static func dropped(_ count: Int, _ who: String?) -> String {
-            let lines = count == 1 ? "1 line" : "\(count) lines"
-            return who.map { "\($0) removed \(lines) you typed" } ?? "\(lines) you typed \(count == 1 ? "was" : "were") removed"
+            let lines = trPlural("Files.dropped", count, "{1} line", "{1} lines", "\(count)")
+            return who.map { tr("Files.dropped.2", "{1} removed {2} you typed", "\($0)", "\(lines)") } ?? trPlural("Files.dropped.3", count, "{1} you typed was removed", "{1} you typed were removed", "\(lines)")
         }
         /// Where: above the list of files, and at the end of a run. When: the same, in a file that is not open.
-        static func dropped(_ count: Int, _ who: String?, in file: String) -> String { "\(dropped(count, who)) in \(file)" }
+        static func dropped(_ count: Int, _ who: String?, in file: String) -> String { tr("Files.dropped.4", "{1} in {2}", "\(dropped(count, who))", "\(file)") }
         /// Where: a button beside it that opens the file, where the lines can come back. Longest: 14.
-        static let look = "Open file"
+        static var look: String { tr("Files.look", "Open file") }
         /// Where: two buttons beside it. Longest each: 14.
-        static let putBack = "Restore"
-        static let letGo = "Dismiss"
+        static var putBack: String { tr("Files.putBack", "Restore") }
+        static var letGo: String { tr("Files.letGo", "Dismiss") }
         /// Where: in place of that line, with only "Dismiss" beside it. When: the lines were typed
         /// on another branch than the one the folder is on now. Longest without the name: 70.
-        static func droppedElsewhere(_ branch: String) -> String { "You typed these lines on another branch. The folder is on \(branch) now." }
+        static func droppedElsewhere(_ branch: String) -> String { tr("Files.droppedElsewhere", "You typed these lines on another branch. The folder is on {1} now.", "\(branch)") }
 
         /// Where: a line above the text, which can't be edited until it is answered. When: Git
         /// changed the branch in this folder while something typed was not saved yet. Longest
         /// without the name: 80.
-        static func otherBranch(_ branch: String) -> String { "Branch changed to \(branch). You have unsaved edits." }
+        static func otherBranch(_ branch: String) -> String { tr("Files.otherBranch", "Branch changed to {1}. You have unsaved edits.", "\(branch)") }
         /// Where: two buttons beside it. The first puts what was typed into the file of the new
         /// branch, the second shows that file as it is. Longest each without the name: 16.
-        static func intoBranch(_ branch: String) -> String { "Save to \(branch)" }
-        static let discard = "Discard edits"
+        static func intoBranch(_ branch: String) -> String { tr("Files.intoBranch", "Save to {1}", "\(branch)") }
+        static var discard: String { tr("Files.discard", "Discard edits") }
 
         /// Where: a line above the text. When: the file is no longer there. Its text still is, here.
         /// Longest without the name: 60.
-        static func gone(_ name: String) -> String { "\(name) is no longer on disk. Its text is still here." }
+        static func gone(_ name: String) -> String { tr("Files.gone", "{1} is no longer on disk. Its text is still here.", "\(name)") }
         /// Where: a button beside it. Longest: 18.
-        static let makeAgain = "Save new file"
+        static var makeAgain: String { tr("Files.makeAgain", "Save new file") }
 
         /// Where: the large title in place of the text. When: the person and somebody else changed
         /// the same lines. Longest without the name: 40.
-        static func clash(_ who: String?) -> String { who.map { "\($0) changed the same lines" } ?? "The same lines changed on disk" }
+        static func clash(_ who: String?) -> String { who.map { tr("Files.clash", "{1} changed the same lines", "\($0)") } ?? tr("Files.clash.2", "The same lines changed on disk") }
         /// Where: the sentence below. Longest: 100.
         static func clashNote(_ places: Int) -> String {
-            places == 1 ? "Choose what to keep. Until then, both versions stay as they are."
-                : "Choose what to keep in each of \(places) places. Until then, both versions stay as they are."
+            places == 1 ? tr("Files.clashNote", "Choose what to keep. Until then, both versions stay as they are.")
+                : tr("Files.clashNote.2", "Choose what to keep in each of {1} places. Until then, both versions stay as they are.", "\(places)")
         }
         /// Where: small, above the person's lines of a place. Longest: 20.
-        static let you = "You"
+        static var you: String { tr("Files.you", "You") }
         /// Where: above the other lines. When: nobody knows who wrote them. Longest: 20.
-        static let onDisk = "On disk"
+        static var onDisk: String { tr("Files.onDisk", "On disk") }
         /// Where: three buttons below each place. Longest each without the name: 14.
-        static let keepMine = "Keep mine"
-        static func useTheirs(_ who: String?) -> String { who.map { "Use \($0)’s" } ?? "Use other" }
-        static let keepBoth = "Keep both"
+        static var keepMine: String { tr("Files.keepMine", "Keep mine") }
+        static func useTheirs(_ who: String?) -> String { who.map { tr("Files.useTheirs", "Use {1}’s", "\($0)") } ?? tr("Files.useTheirs.2", "Use other") }
+        static var keepBoth: String { tr("Files.keepBoth", "Keep both") }
 
         /// Where: the quiet words in an empty field above the list of files. Longest: 24.
-        static let find = "Find file"
+        static var find: String { tr("Files.find", "Find file") }
         /// Where: in place of the list. When: nothing has that name. Longest: 40.
-        static let nothing = "No matching files"
+        static var nothing: String { tr("Files.nothing", "No matching files") }
         /// When: the folder has no files. Longest: 40.
-        static let empty = "Empty folder"
+        static var empty: String { tr("Files.empty", "Empty folder") }
         /// Where: small, at the right of a file in the list. When: it is new, or changed, since the
         /// session began or since the last commit. Longest: 8.
-        static let isNew = "New"
-        static let isChanged = "Changed"
+        static var isNew: String { tr("Files.isNew", "New") }
+        static var isChanged: String { tr("Files.isChanged", "Changed") }
         /// Where: a command of the menu and the page with all keys. When: one looks for a file by
         /// its name. In the empty field of that panel too. Longest: 24.
-        static let goToFile = "Go to file"
+        static var goToFile: String { tr("Files.goToFile", "Go to file") }
         /// The same for words in all files of the folder. Longest: 24.
-        static let findWords = "Find in files"
+        static var findWords: String { tr("Files.findWords", "Find in files") }
         /// The same for a line of the open file. Longest: 24.
-        static let goToLine = "Go to line"
+        static var goToLine: String { tr("Files.goToLine", "Go to line") }
         /// Where: the page with all keys. When: everything saves by itself, and this does it at once. Longest: 24.
-        static let saveNow = "Save file now"
+        static var saveNow: String { tr("Files.saveNow", "Save file now") }
         /// Where: what VoiceOver says for the name of a file that leads there.
-        static func open(_ name: String) -> String { "Open \(name)" }
+        static func open(_ name: String) -> String { tr("Files.open", "Open {1}", "\(name)") }
         /// Where: three small switches beside the field for words in files, seen as signs. When:
         /// the pointer rests on one, and what VoiceOver says. Longest: 24.
-        static let matchCase = "Match case"
-        static let wholeWords = "Whole words"
-        static let pattern = "Regular expression"
+        static var matchCase: String { tr("Files.matchCase", "Match case") }
+        static var wholeWords: String { tr("Files.wholeWords", "Whole words") }
+        static var pattern: String { tr("Files.pattern", "Regular expression") }
         /// Where: under that field. When: no file has these words. Longest: 40.
-        static let noWords = "No matches"
+        static var noWords: String { tr("Files.noWords", "No matches") }
         /// Where: under the last line that was found. When: there are more than are shown. Longest: 60.
-        static func moreWords(_ count: Int) -> String { "First \(count) matches, type more to narrow results" }
+        static func moreWords(_ count: Int) -> String { tr("Files.moreWords", "First {1} matches, type more to narrow results", "\(count)") }
         /// Where: what VoiceOver says for a line that was found.
-        static func lineSays(_ line: Int, _ text: String) -> String { "Line \(line): \(text)" }
+        static func lineSays(_ line: Int, _ text: String) -> String { tr("Files.lineSays", "Line {1}: {2}", "\(line)", "\(text)") }
         /// Where: under a picture. Longest: 24.
-        static func size(_ size: (Int, Int)) -> String { "\(size.0) × \(size.1)" }
+        static func size(_ size: (Int, Int)) -> String { tr("Files.size", "{1} × {2}", "\(size.0)", "\(size.1)") }
         /// Where: in place of a picture. When: the file can’t be read as one. Longest: 60.
-        static let noPicture = "Can’t read this file as an image."
+        static var noPicture: String { tr("Files.noPicture", "Can’t read this file as an image.") }
         /// Where: a line below the list, with "Undo". When: a file was just deleted. Longest
         /// without the name: 24.
-        static func trashed(_ name: String) -> String { "Moved \(name) to Trash" }
+        static func trashed(_ name: String) -> String { tr("Files.trashed", "Moved {1} to Trash", "\(name)") }
 
         /// Where: the menu that opens with a click of the right button in the text. Longest: 14.
-        static let cut = "Cut"
-        static let copy = "Copy"
-        static let paste = "Paste"
-        static let selectAll = "Select all"
+        static var cut: String { tr("Files.cut", "Cut") }
+        static var copy: String { tr("Files.copy", "Copy") }
+        static var paste: String { tr("Files.paste", "Paste") }
+        static var selectAll: String { tr("Files.selectAll", "Select all") }
 
         /// Where: read aloud as the name of the text one types in. Longest without the name: 20.
-        static func textOf(_ name: String) -> String { "Contents of \(name)" }
+        static func textOf(_ name: String) -> String { tr("Files.textOf", "Contents of {1}", "\(name)") }
 
         // words: draft
         /// Where: above the message box when files were changed by hand since the last message, and
         /// above a sent message that took them along. When: 1 to 3 files were changed. True: the
         /// agent hears about these files with the message. Longest without the file names: 34.
         static func changedByHand(_ names: [String]) -> String {
+            if AppLanguage.current != "en" {
+                return tr("Files.changedByHand.3", "You changed {1}", names.formatted(.list(type: .and).locale(AppLanguage.locale)))
+            }
             let list: String
             switch names.count {
             case 0: list = ""
             case 1: list = names[0]
-            case 2: list = "\(names[0]) and \(names[1])"
-            default: list = "\(names.dropLast().joined(separator: ", ")), and \(names[names.count - 1])"
+            case 2: list = tr("Files.changedByHand", "{1} and {2}", "\(names[0])", "\(names[1])")
+            default: list = tr("Files.changedByHand.2", "{1}, and {2}", "\(names.dropLast().joined(separator: ", "))", "\(names[names.count - 1])")
             }
-            return "You changed \(list)"
+            return tr("Files.changedByHand.3", "You changed {1}", "\(list)")
         }
         // words: draft
         /// Where: the same place. When: more than 3 files were changed by hand. True: the agent
         /// hears about all of them with the message. Longest: 34.
-        static func changedByHand(_ count: Int) -> String { "You changed \(CountWords.files(count))" }
+        static func changedByHand(_ count: Int) -> String { tr("Files.changedByHand.4", "You changed {1}", "\(CountWords.files(count))") }
     }
 
     // MARK: - Conversation length
@@ -1948,47 +1960,47 @@ enum Copy {
         // words: draft
         /// Where: heading above the control, and VoiceOver label of the field and slider.
         /// Longest: 24.
-        static let title = "Conversation length"
+        static var title: String { tr("Length.title", "Conversation length") }
         // words: draft
         /// Where: row that lets the Mac pick a length up to 128K that fits. Longest: 14.
-        static let automatic = "Automatic"
+        static var automatic: String { tr("Length.automatic", "Automatic") }
         // words: draft
         /// Where: in the mono field when automatic is chosen and no length is known for it.
         /// Longest: 8.
-        static let automaticShort = "Auto"
+        static var automaticShort: String { tr("Length.automaticShort", "Auto") }
         // words: draft
         /// Where: note below Automatic when the length for this model is known, such as "128K".
         /// Longest without the length: 20.
-        static func automaticNote(_ length: String) -> String { "\(length) with this model" }
+        static func automaticNote(_ length: String) -> String { tr("Length.automaticNote", "{1} with this model", "\(length)") }
         // words: draft
         /// Where: quiet line below the slider. True: this is what the model needs once the
         /// conversation fills up, not when it starts. `memory` is like "23.4 GB". Longest: 60.
-        static func memoryWhenFull(_ memory: String) -> String { "Needs \(memory) of memory when full." }
+        static func memoryWhenFull(_ memory: String) -> String { tr("Length.memoryWhenFull", "Needs {1} of memory when full.", "\(memory)") }
         // words: draft
         /// Where: quiet line below the slider when the person asked for more than this Mac fits
         /// with this model. `length` is like "745K". Longest: 64.
         static func mostPossible(_ length: String, on device: AgentInfo.Device = .this) -> String {
-            "Up to \(length) fits on \(device == .mac ? "this" : "your") Mac with this model."
+            tr("Length.mostPossible", "Up to {1} fits on {2} Mac with this model.", "\(length)", "\(device == .mac ? tr("Length.mostPossible.mac", "this") : tr("Length.mostPossible.phone", "your"))")
         }
         // words: draft
         /// Where: quiet line below the slider for a model that reports no maximum length.
         /// Longest: 44.
-        static let noLimit = "This model doesn’t list a limit."
+        static var noLimit: String { tr("Length.noLimit", "This model doesn’t list a limit.") }
         // words: draft
         /// Where: button beside a loaded model in This Mac when another length is chosen.
         /// `length` is nil for automatic, or a length like "256K". Longest: 28.
         static func reload(_ length: String?) -> String {
-            length.map { "Reload with \($0)" } ?? "Reload with automatic"
+            length.map { tr("Length.reload", "Reload with {1}", "\($0)") } ?? tr("Length.reload.2", "Reload with automatic")
         }
         // words: draft
         /// Where: VoiceOver value of the slider. Speaks the length and memory when full, never a
         /// percentage.
         static func spoken(_ length: String, memory: String?) -> String {
-            memory.map { "\(length), \($0) of memory when full" } ?? length
+            memory.map { tr("Length.spoken", "{1}, {2} of memory when full", "\(length)", "\($0)") } ?? length
         }
         // words: draft
         /// Where: VoiceOver hint on a quick button that is longer than what fits on this Mac.
-        static func exceedsHint(_ possible: String) -> String { "Uses \(possible), the most that fits" }
+        static func exceedsHint(_ possible: String) -> String { tr("Length.exceedsHint", "Uses {1}, the most that fits", "\(possible)") }
     }
 
     // MARK: - Models on this Mac
@@ -1998,397 +2010,397 @@ enum Copy {
     enum Models {
         // words: draft
         /// Where: back button at the top of a model's page and the get-a-model page. Longest: 16.
-        static let back = "This Mac"
+        static var back: String { tr("Models.back", "This Mac") }
         // words: draft
         /// Where: heading above the list of models. Longest: 24.
         static func listHeading(on device: AgentInfo.Device = .this) -> String {
-            device == .mac ? "Models on this Mac" : "Models on your Mac"
+            device == .mac ? tr("Models.listHeading", "Models on this Mac") : tr("Models.listHeading.2", "Models on your Mac")
         }
         // words: draft
         /// Where: quiet prompt in the search field above the list when there are more than six.
         /// Longest: 12.
-        static let search = "Search"
+        static var search: String { tr("Models.search", "Search") }
         // words: draft
         /// Where: VoiceOver label for the search field. Longest: 20.
-        static let searchLabel = "Search models"
+        static var searchLabel: String { tr("Models.searchLabel", "Search models") }
         // words: draft
         /// Where: in place of the list when search matches nothing. Longest: 30.
-        static let noMatch = "No matching models."
+        static var noMatch: String { tr("Models.noMatch", "No matching models.") }
         // words: draft
         /// Where: heading above the thinking effort chooser in both pickers. Longest: 20.
-        static let thinkingEffort = "Thinking effort"
+        static var thinkingEffort: String { tr("Models.thinkingEffort", "Thinking effort") }
         // words: draft
         /// Where: quiet disclosure row above older model versions of an agent. Longest: 20.
-        static let olderVersions = "Older versions"
+        static var olderVersions: String { tr("Models.olderVersions", "Older versions") }
         // words: draft
         /// Where: quiet word at the right of an agent's default model. Longest: 12.
-        static let defaultTag = "Default"
+        static var defaultTag: String { tr("Models.defaultTag", "Default") }
         // words: draft
         /// Where: in place of the list when there are no models on this Mac at all. Longest: 40.
-        static let none = "No models on this Mac yet."
+        static var none: String { tr("Models.none", "No models on this Mac yet.") }
         // words: draft
         /// Where: in place of an empty model list when all places are readable. Longest: 64.
         static func noModels(on device: AgentInfo.Device = .this) -> String {
-            "No models on \(device == .mac ? "this" : "your") Mac. Download one or add a model folder."
+            tr("Models.noModels", "No models on {1} Mac. Download one or add a model folder.", "\(device == .mac ? tr("Models.noModels.mac", "this") : tr("Models.noModels.phone", "your"))")
         }
         // words: draft
         /// Where: in place of an empty model list only when the helper runs models with LM Studio
         /// and LM Studio is closed. Longest: 44.
         static func lmStudioClosed(on device: AgentInfo.Device = .this) -> String {
-            "LM Studio isn’t open on \(device == .mac ? "this" : "your") Mac."
+            tr("Models.lmStudioClosed", "LM Studio isn’t open on {1} Mac.", "\(device == .mac ? tr("Models.lmStudioClosed.mac", "this") : tr("Models.lmStudioClosed.phone", "your"))")
         }
         // words: draft
         /// Where: below a `drive_silent` or `no_access` place line above the model list.
         /// True: macOS often shows a permission prompt on the Mac's screen after an update.
         /// Longest: 140.
         static func placeAccessHelp(forDrive: Bool, on device: AgentInfo.Device = .this) -> String {
-            let target = forDrive ? "that drive" : "that folder"
+            let target = forDrive ? tr("Models.placeAccessHelp", "that drive") : tr("Models.placeAccessHelp.2", "that folder")
             if device == .mac {
-                return "macOS may be asking whether Hypergravity can read \(target). Allow it, or turn it on in Privacy & Security, Files & Folders."
+                return tr("Models.placeAccessHelp.3", "macOS may be asking whether Hypergravity can read {1}. Allow it, or turn it on in Privacy & Security, Files & Folders.", "\(target)")
             }
-            return "macOS may be asking on your Mac’s screen whether Hypergravity can read \(target). Allow it there."
+            return tr("Models.placeAccessHelp.4", "macOS may be asking on your Mac’s screen whether Hypergravity can read {1}. Allow it there.", "\(target)")
         }
         // words: draft
         /// Where: in place of the list while the helper is still looking for the first time.
         /// Longest: 30.
-        static let looking = "Looking for models"
+        static var looking: String { tr("Models.looking", "Looking for models") }
         // words: draft
         /// Where: filled button when there are no models on this Mac yet. Longest: 16.
-        static let getAModel = "Get a model"
+        static var getAModel: String { tr("Models.getAModel", "Get a model") }
         // words: draft
         /// Where: placeholder page until the get-a-model page is built. Longest: 60.
-        static let getModelNote = "Downloading models from here isn’t available yet."
+        static var getModelNote: String { tr("Models.getModelNote", "Downloading models from here isn’t available yet.") }
         // words: draft
         /// Where: quiet word beside the places line below the list. Opens model settings.
         /// Longest: 12.
-        static let folders = "Folders"
+        static var folders: String { tr("Models.folders", "Folders") }
 
         // MARK: Offers
 
         // words: draft
         /// Where: quiet word in a row and filled button on a model's page. Longest each: 20.
-        static let load = "Load"
+        static var load: String { tr("Models.load", "Load") }
         // words: draft
-        static let unload = "Unload"
+        static var unload: String { tr("Models.unload", "Unload") }
         // words: draft
-        static let cancel = "Cancel"
+        static var cancel: String { tr("Models.cancel", "Cancel") }
         // words: draft
-        static let pause = "Pause"
+        static var pause: String { tr("Models.pause", "Pause") }
         // words: draft
-        static let resume = "Resume"
+        static var resume: String { tr("Models.resume", "Resume") }
         // words: draft
-        static let downloadRest = "Finish download"
+        static var downloadRest: String { tr("Models.downloadRest", "Finish download") }
         // words: draft
-        static let openSetting = "Open Settings"
+        static var openSetting: String { tr("Models.openSetting", "Open Settings") }
         // words: draft
         /// Where: quiet word in the helper section when a helper model can be fetched.
         /// `size` is like "1.1 GB", or nil if unknown. Longest: 18.
         static func getHelper(_ size: String?) -> String {
-            size.map { "Download, \($0)" } ?? "Download"
+            size.map { tr("Models.getHelper", "Download, {1}", "\($0)") } ?? tr("Models.getHelper.2", "Download")
         }
 
         // MARK: Now line
 
         // words: draft
         /// Where: the line under the memory numbers when a model is loaded or loading.
-        static let loaded = "Loaded"
+        static var loaded: String { tr("Models.loaded", "Loaded") }
         // words: draft
-        static let loading = "Loading"
+        static var loading: String { tr("Models.loading", "Loading") }
         // words: draft
-        static func loading(percent: Int) -> String { "Loading, \(percent)%" }
+        static func loading(percent: Int) -> String { tr("Models.loading.2", "Loading, {1}%", "\(percent)") }
         // words: draft
-        static let reading = "Reading"
+        static var reading: String { tr("Models.reading", "Reading") }
         // words: draft
-        static func reading(percent: Int) -> String { "Reading, \(percent)%" }
+        static func reading(percent: Int) -> String { tr("Models.reading.2", "Reading, {1}%", "\(percent)") }
         // words: draft
-        static let writing = "Writing"
+        static var writing: String { tr("Models.writing", "Writing") }
         // words: draft
         static func writing(wordsPerSecond: Int) -> String {
-            wordsPerSecond == 1 ? "Writing, 1 word a second" : "Writing, \(CountWords.number(wordsPerSecond)) words a second"
+            trPlural("Models.writing.2", wordsPerSecond, "Writing, {1} word a second", "Writing, {1} words a second", "\(CountWords.number(wordsPerSecond))")
         }
         // words: draft
-        static let preparing = "Preparing"
+        static var preparing: String { tr("Models.preparing", "Preparing") }
         // words: draft
         static func unloadsIn(minutes: Int) -> String {
-            minutes == 1 ? "Unloads in 1 minute if unused" : "Unloads in \(CountWords.number(minutes)) minutes if unused"
+            trPlural("Models.unloadsIn", minutes, "Unloads in {1} minute if unused", "Unloads in {1} minutes if unused", "\(CountWords.number(minutes))")
         }
         // words: draft
-        static let unloadsSoon = "Unloads in under a minute if unused"
+        static var unloadsSoon: String { tr("Models.unloadsSoon", "Unloads in under a minute if unused") }
 
         // MARK: Fallback state lines (when a helper sends no `line`)
 
         // words: draft
-        static let downloading = "Downloading"
+        static var downloading: String { tr("Models.downloading", "Downloading") }
         // words: draft
-        static let incomplete = "Download stopped, missing files"
+        static var incomplete: String { tr("Models.incomplete", "Download stopped, missing files") }
         // words: draft
-        static let driveMissing = "Drive disconnected"
+        static var driveMissing: String { tr("Models.driveMissing", "Drive disconnected") }
         // words: draft
-        static let driveSilent = "Drive not responding"
+        static var driveSilent: String { tr("Models.driveSilent", "Drive not responding") }
         // words: draft
-        static let placeUnavailable = "Folder isn’t available"
+        static var placeUnavailable: String { tr("Models.placeUnavailable", "Folder isn’t available") }
         // words: draft
-        static let noAccess = "macOS doesn’t allow access to its folder"
+        static var noAccess: String { tr("Models.noAccess", "macOS doesn’t allow access to its folder") }
         // words: draft
-        static let unsupported = "Not supported in this version"
+        static var unsupported: String { tr("Models.unsupported", "Not supported in this version") }
 
         // MARK: Facts on a model's page
 
         // words: draft
-        static let sizeOnDisk = "Size on disk"
+        static var sizeOnDisk: String { tr("Models.sizeOnDisk", "Size on disk") }
         // words: draft
-        static let memoryWhenLoaded = "Memory when loaded"
+        static var memoryWhenLoaded: String { tr("Models.memoryWhenLoaded", "Memory when loaded") }
         // words: draft
-        static let longestConversation = "Longest conversation"
+        static var longestConversation: String { tr("Models.longestConversation", "Longest conversation") }
         // words: draft
-        static let canUseTools = "Can use tools"
+        static var canUseTools: String { tr("Models.canUseTools", "Can use tools") }
         // words: draft
-        static let thinksFirst = "Thinks first"
+        static var thinksFirst: String { tr("Models.thinksFirst", "Thinks first") }
         // words: draft
-        static let canReadImages = "Can read images"
+        static var canReadImages: String { tr("Models.canReadImages", "Can read images") }
         // words: draft
-        static let location = "Location"
+        static var location: String { tr("Models.location", "Location") }
         // words: draft
-        static let sharedWith = "Also used by"
+        static var sharedWith: String { tr("Models.sharedWith", "Also used by") }
         // words: draft
-        static let showInFinder = "Show in Finder"
+        static var showInFinder: String { tr("Models.showInFinder", "Show in Finder") }
         // words: draft
-        static let yes = "Yes"
+        static var yes: String { tr("Models.yes", "Yes") }
         // words: draft
-        static let no = "No"
+        static var no: String { tr("Models.no", "No") }
         // words: draft
         /// Where: value of Longest conversation when this Mac fits less than the model's limit.
-        static func longestCapped(max: String, possible: String) -> String { "\(max), \(possible) fits" }
+        static func longestCapped(max: String, possible: String) -> String { tr("Models.longestCapped", "{1}, {2} fits", "\(max)", "\(possible)") }
         // words: draft
         /// Where: value of Longest conversation when the model lists no limit of its own.
-        static func longestPossible(_ possible: String) -> String { "\(possible) fits" }
+        static func longestPossible(_ possible: String) -> String { tr("Models.longestPossible", "{1} fits", "\(possible)") }
 
         // MARK: Helper model
 
         // words: draft
         /// Where: heading above the helper model section on a model's page. Longest: 20.
-        static let helperHeading = "Helper model"
+        static var helperHeading: String { tr("Models.helperHeading", "Helper model") }
         // words: draft
         /// Where: one sentence under the heading explaining what a helper model does. Longest: 120.
-        static let helperNote = "A small second model guesses the next words ahead so replies arrive faster. Answers stay the same."
+        static var helperNote: String { tr("Models.helperNote", "A small second model guesses the next words ahead so replies arrive faster. Answers stay the same.") }
 
         // MARK: Trash
 
         // words: draft
         /// Where: quiet red word at the bottom of a model's page, and confirming button in its sheet.
-        static let moveToTrash = "Move to Trash"
+        static var moveToTrash: String { tr("Models.moveToTrash", "Move to Trash") }
         // words: draft
         /// Where: fallback title of the confirmation sheet if the helper's question has no question mark.
-        static let trashTitle = "Move to Trash?"
+        static var trashTitle: String { tr("Models.trashTitle", "Move to Trash?") }
 
         // MARK: Places summary
 
         // words: draft
         /// Where: quiet line below the list of models. `places` is like "LM Studio and Hugging Face".
-        static func lookedIn(_ places: String) -> String { "Checked \(places)." }
+        static func lookedIn(_ places: String) -> String { tr("Models.lookedIn", "Checked {1}.", "\(places)") }
         // words: draft
         /// Where: second sentence of that quiet line when non-chat files were skipped.
         static func leftOut(_ count: Int) -> String {
             count == 1
-                ? "Skipped 1 file that isn’t a conversation model."
-                : "Skipped \(CountWords.files(count)) that aren’t conversation models."
+                ? tr("Models.leftOut", "Skipped 1 file that isn’t a conversation model.")
+                : tr("Models.leftOut.2", "Skipped {1} that aren’t conversation models.", "\(CountWords.files(count))")
         }
 
         // MARK: Get a model
 
         // words: draft
         /// Where: quiet prompt in the search field at the top of the get-a-model page. Longest: 40.
-        static let searchHubPrompt = "Search models or paste a link"
+        static var searchHubPrompt: String { tr("Models.searchHubPrompt", "Search models or paste a link") }
         // words: draft
         /// Where: VoiceOver label for the search field on the get-a-model page. Longest: 34.
-        static let searchHubLabel = "Search models on huggingface.co"
+        static var searchHubLabel: String { tr("Models.searchHubLabel", "Search models on huggingface.co") }
         // words: draft
         /// Where: quiet word inside the search field to clear it. Longest: 8.
-        static let clear = "Clear"
+        static var clear: String { tr("Models.clear", "Clear") }
         // words: draft
         /// Where: error when an action is requested while another one is running on that model.
-        static let busy = "Another action is running on this model. Try again when it finishes."
+        static var busy: String { tr("Models.busy", "Another action is running on this model. Try again when it finishes.") }
         // words: draft
         /// Where: quiet note on a model's page on the iPhone when macOS blocks access to its folder.
-        static let noAccessOnMac = "Allow Hypergravity to read this folder in Privacy & Security, Files & Folders on your Mac."
+        static var noAccessOnMac: String { tr("Models.noAccessOnMac", "Allow Hypergravity to read this folder in Privacy & Security, Files & Folders on your Mac.") }
         // words: draft
         /// Where: heading above the helper's suggestions when the search field is empty. Longest: 28.
-        static let suggestedHeading = "Suggested for this Mac"
+        static var suggestedHeading: String { tr("Models.suggestedHeading", "Suggested for this Mac") }
         // words: draft
         /// Where: heading above the helper's suggestions on the Mac or iPhone. Longest: 28.
         static func suggestedHeading(on device: AgentInfo.Device) -> String {
-            device == .mac ? "Suggested for this Mac" : "Suggested for your Mac"
+            device == .mac ? tr("Models.suggestedHeading.2", "Suggested for this Mac") : tr("Models.suggestedHeading.3", "Suggested for your Mac")
         }
         // words: draft
         /// Where: heading above search results on the get-a-model page. Longest: 16.
-        static let searchResultsHeading = "Results"
+        static var searchResultsHeading: String { tr("Models.searchResultsHeading", "Results") }
         // words: draft
         /// Where: heading and status line while huggingface.co is being searched. Longest: 16.
-        static let searching = "Searching"
+        static var searching: String { tr("Models.searching", "Searching") }
         // words: draft
         /// Where: button at the right of an offer row to download the model. Longest: 8.
-        static let get = "Download"
+        static var get: String { tr("Models.get", "Download") }
         // words: draft
         /// Where: button in place of Get when a model requires an account on huggingface.co. Longest: 14.
-        static let openPage = "Open page"
+        static var openPage: String { tr("Models.openPage", "Open page") }
         // words: draft
         /// Where: quiet link in an offer's expanded details. Longest: 26.
-        static let showOnHuggingFace = "Show on huggingface.co"
+        static var showOnHuggingFace: String { tr("Models.showOnHuggingFace", "Show on huggingface.co") }
         // words: draft
         /// Where: status line on a row in Get a model once its download finishes and it can be loaded. Longest: 12.
-        static let ready = "Ready"
+        static var ready: String { tr("Models.ready", "Ready") }
         // words: draft
         /// Where: status line when a downloaded model fits only if other apps close. Longest: 42.
-        static let readyTight = "Ready, fits if you close other apps"
+        static var readyTight: String { tr("Models.readyTight", "Ready, fits if you close other apps") }
         // words: draft
         /// Where: fallback line on a gated offer if the helper sent no `gated_line`. Longest: 90.
-        static let gatedLine = "You need an account and must accept this model’s terms on huggingface.co."
+        static var gatedLine: String { tr("Models.gatedLine", "You need an account and must accept this model’s terms on huggingface.co.") }
         // words: draft
         /// Where: fit description for a model or variant that fits comfortably in memory. Longest: 24.
-        static let fitYes = "Fits in memory"
+        static var fitYes: String { tr("Models.fitYes", "Fits in memory") }
         // words: draft
         /// Where: fit description when other apps must give memory back. Longest: 36.
-        static let fitTight = "Fits if you close other apps"
+        static var fitTight: String { tr("Models.fitTight", "Fits if you close other apps") }
         // words: draft
         /// Where: fit description when a variant does not fit on this Mac. Longest: 40.
-        static let fitTooLarge = "Too large for your Mac’s memory"
+        static var fitTooLarge: String { tr("Models.fitTooLarge", "Too large for your Mac’s memory") }
         // words: draft
         /// Where: download speed appended to a running download line, such as "50 MB a second".
-        static func speed(_ rate: String) -> String { "\(rate) a second" }
+        static func speed(_ rate: String) -> String { tr("Models.speed", "{1} a second", "\(rate)") }
         // words: draft
         /// Where: fact labels inside an offer's expanded details on the get-a-model page. Longest each: 24.
-        static let publisher = "Publisher"
+        static var publisher: String { tr("Models.publisher", "Publisher") }
         // words: draft
-        static let format = "Format"
+        static var format: String { tr("Models.format", "Format") }
         // words: draft
-        static let memory = "Memory"
+        static var memory: String { tr("Models.memory", "Memory") }
         // words: draft
-        static let variants = "Variants"
+        static var variants: String { tr("Models.variants", "Variants") }
         // words: draft
         /// Where: fallback license line if the helper sent `licence` without `licence_line`.
-        static func license(_ name: String) -> String { "Model license, \(name)" }
+        static func license(_ name: String) -> String { tr("Models.license", "Model license, {1}", "\(name)") }
         // words: draft
         /// Where: fallback helper line if the helper sent `helper_bytes` without `helper_line`.
-        static func helperAlong(_ size: String) -> String { "Includes a helper model (\(size)) for faster replies" }
+        static func helperAlong(_ size: String) -> String { tr("Models.helperAlong", "Includes a helper model ({1}) for faster replies", "\(size)") }
         // words: draft
         /// Where: VoiceOver hints on an offer row that expands and collapses details in place. Longest each: 30.
-        static let showsDetails = "Shows model details"
+        static var showsDetails: String { tr("Models.showsDetails", "Shows model details") }
         // words: draft
-        static let hidesDetails = "Hides model details"
+        static var hidesDetails: String { tr("Models.hidesDetails", "Hides model details") }
 
         // MARK: Settings
 
         // words: draft
         /// Where: entry in the settings sidebar of the Mac app. Longest: 12.
-        static let settingsName = "Models"
+        static var settingsName: String { tr("Models.settingsName", "Models") }
         // words: draft
         /// Where: quiet line in model settings while settings are loading from this Mac. Longest: 24.
-        static let loadingSettings = "Loading settings"
+        static var loadingSettings: String { tr("Models.loadingSettings", "Loading settings") }
 
         // words: draft
         /// Where: heading of the folders section in model settings. Longest: 16.
-        static let foldersHeading = "Folders"
+        static var foldersHeading: String { tr("Models.foldersHeading", "Folders") }
         // words: draft
         /// Where: count beside a folder name in model settings. Longest: 18.
         static func folderModelCount(_ count: Int) -> String {
-            count == 0 ? "No models" : CountWords.number(count, "model", "models")
+            count == 0 ? "No models" : trPlural("CountWords.model", count, "{1} model", "{1} models", CountWords.number(count))
         }
         // words: draft
         /// Where: fallback line on a folder row when macOS blocks access and the helper sent no line.
         /// Longest: 50.
-        static let placeNoAccess = "macOS doesn’t allow access to this folder."
+        static var placeNoAccess: String { tr("Models.placeNoAccess", "macOS doesn’t allow access to this folder.") }
         // words: draft
         /// Where: in place of the folder list when no model folders exist yet. Longest: 44.
-        static let noFolders = "No model folders found yet."
+        static var noFolders: String { tr("Models.noFolders", "No model folders found yet.") }
         // words: draft
         /// Where: button under the list of folders in model settings. Longest: 18.
-        static let addFolder = "Add folder"
+        static var addFolder: String { tr("Models.addFolder", "Add folder") }
         // words: draft
         /// Where: confirm button and message of the folder panel for adding a model folder.
-        static let addFolderPrompt = "Add"
+        static var addFolderPrompt: String { tr("Models.addFolderPrompt", "Add") }
         // words: draft
-        static let addFolderMessage = "Choose a folder that holds models."
+        static var addFolderMessage: String { tr("Models.addFolderMessage", "Choose a folder that holds models.") }
         // words: draft
         /// Where: quiet button on a folder row that the person added in Hypergravity. Longest: 12.
-        static let forgetFolder = "Forget"
+        static var forgetFolder: String { tr("Models.forgetFolder", "Forget") }
         // words: draft
         /// Where: quiet line below added folders in model settings. True: forgetting only removes
         /// the folder from Hypergravity's list and never touches files. Longest: 100.
-        static let forgetFolderNote = "Forgetting a folder stops Hypergravity from looking there. Its files stay on disk."
+        static var forgetFolderNote: String { tr("Models.forgetFolderNote", "Forgetting a folder stops Hypergravity from looking there. Its files stay on disk.") }
 
         // words: draft
         /// Where: heading above the download destination folder in model settings. Longest: 24.
-        static let newModelsGoTo = "Download folder"
+        static var newModelsGoTo: String { tr("Models.newModelsGoTo", "Download folder") }
         // words: draft
         /// Where: button beside the download destination folder in model settings. Longest: 12.
-        static let changeFolder = "Change"
+        static var changeFolder: String { tr("Models.changeFolder", "Change") }
         // words: draft
         /// Where: confirm button and message of the folder panel for choosing where new models go.
-        static let chooseFolderPrompt = "Choose"
+        static var chooseFolderPrompt: String { tr("Models.chooseFolderPrompt", "Choose") }
         // words: draft
-        static let chooseFolderMessage = "Choose where new models are saved."
+        static var chooseFolderMessage: String { tr("Models.chooseFolderMessage", "Choose where new models are saved.") }
         // words: draft
         /// Where: button shown beside Change only after the person chose a custom folder. Longest: 16.
-        static let useDefaultFolder = "Use default"
+        static var useDefaultFolder: String { tr("Models.useDefaultFolder", "Use default") }
 
         // words: draft
         /// Where: heading above the idle unload picker in model settings. Longest: 28.
-        static let unloadAfter = "Unload unused models after"
+        static var unloadAfter: String { tr("Models.unloadAfter", "Unload unused models after") }
         // words: draft
         /// Where: one sentence below the idle unload heading in model settings. Longest: 90.
-        static let unloadAfterNote = "Frees memory for other apps when no session is using the model."
+        static var unloadAfterNote: String { tr("Models.unloadAfterNote", "Frees memory for other apps when no session is using the model.") }
         // words: draft
         /// Where: option in the idle unload picker in model settings. Longest: 10.
-        static func idleMinutes(_ minutes: Int) -> String { "\(CountWords.number(minutes)) min" }
+        static func idleMinutes(_ minutes: Int) -> String { tr("Models.idleMinutes", "{1} min", "\(CountWords.number(minutes))") }
         // words: draft
-        static let idleNever = "Never"
+        static var idleNever: String { tr("Models.idleNever", "Never") }
 
         // words: draft
         /// Where: heading above the disk space setting for saved conversation state in model settings.
         /// Longest: 44.
-        static let keepReadHeading = "Disk space for what models have read"
+        static var keepReadHeading: String { tr("Models.keepReadHeading", "Disk space for what models have read") }
         // words: draft
         /// Where: one sentence below the disk space heading in model settings. Longest: 110.
-        static let keepReadNote = "Lets a long conversation continue right away after a pause instead of being read again."
+        static var keepReadNote: String { tr("Models.keepReadNote", "Lets a long conversation continue right away after a pause instead of being read again.") }
         // words: draft
         /// Where: VoiceOver label for the GB text field in model settings. Longest: 44.
-        static let keepReadFieldLabel = "Disk space in gigabytes"
+        static var keepReadFieldLabel: String { tr("Models.keepReadFieldLabel", "Disk space in gigabytes") }
         // words: draft
         /// Where: unit beside the GB text field in model settings. Longest: 4.
-        static let gigabytesUnit = "GB"
+        static var gigabytesUnit: String { tr("Models.gigabytesUnit", "GB") }
         // words: draft
         /// Where: options in the disk space picker in model settings. Longest: 10.
-        static let keepReadOff = "Off"
+        static var keepReadOff: String { tr("Models.keepReadOff", "Off") }
         // words: draft
-        static func keepReadAmount(_ gigabytes: Int) -> String { "\(CountWords.number(gigabytes)) GB" }
+        static func keepReadAmount(_ gigabytes: Int) -> String { tr("Models.keepReadAmount", "{1} GB", "\(CountWords.number(gigabytes))") }
 
         // words: draft
         /// Where: heading above the choice of program that runs models in model settings. Longest: 24.
-        static let runWithHeading = "Run models with"
+        static var runWithHeading: String { tr("Models.runWithHeading", "Run models with") }
         // words: draft
         /// Where: option in model settings for Hypergravity's built-in model runner. This is the only
         /// place in the app where the name Perigee appears. Longest: 12.
-        static let runnerPerigee = "Perigee"
+        static var runnerPerigee: String { tr("Models.runnerPerigee", "Perigee") }
         // words: draft
         /// Where: one sentence below Perigee in model settings. Longest: 90.
-        static let runnerPerigeeNote = "Runs models directly in Hypergravity without another app."
+        static var runnerPerigeeNote: String { tr("Models.runnerPerigeeNote", "Runs models directly in Hypergravity without another app.") }
         // words: draft
         /// Where: option in model settings when LM Studio is installed or chosen. Longest: 14.
-        static let runnerLMStudio = "LM Studio"
+        static var runnerLMStudio: String { tr("Models.runnerLMStudio", "LM Studio") }
         // words: draft
         /// Where: one sentence below LM Studio in model settings. Longest: 90.
-        static let runnerLMStudioNote = "Uses LM Studio to run models from its folder."
+        static var runnerLMStudioNote: String { tr("Models.runnerLMStudioNote", "Uses LM Studio to run models from its folder.") }
 
         // words: draft
         /// Where: heading above the LM Studio address field in model settings, shown only when
         /// LM Studio is chosen or installed. Longest: 24.
-        static let lmStudioAddress = "LM Studio address"
+        static var lmStudioAddress: String { tr("Models.lmStudioAddress", "LM Studio address") }
         // words: draft
         /// Where: note below LM Studio address in model settings. Longest: 70.
-        static let lmStudioAddressNote = "LM Studio can also run on another Mac on your network."
+        static var lmStudioAddressNote: String { tr("Models.lmStudioAddressNote", "LM Studio can also run on another Mac on your network.") }
         // words: draft
         /// Where: button beside the LM Studio address field in model settings. Longest: 10.
-        static let save = "Save"
+        static var save: String { tr("Models.save", "Save") }
     }
 
     // MARK: - The project page
@@ -2396,260 +2408,260 @@ enum Copy {
     enum Project {
         // words: draft
         /// Where: sidebar section heading on Mac and entry row on iPhone. Longest: 20.
-        static let name = "Projects"
+        static var name: String { tr("Project.name", "Projects") }
         // words: draft
         /// Where: session menu item on Mac. Longest: 20.
-        static let openProject = "Open project"
+        static var openProject: String { tr("Project.openProject", "Open project") }
         // words: draft
         /// Where: bar button to start a session in this project. Longest: 20.
-        static let newSession = "New session"
+        static var newSession: String { tr("Project.newSession", "New session") }
 
         // words: draft
         /// Where: filled main button when two or more sessions are ready to merge. Longest: 18.
-        static func mergeReady(_ count: Int) -> String { "Merge \(CountWords.number(count)) ready" }
+        static func mergeReady(_ count: Int) -> String { tr("Project.mergeReady", "Merge {1} ready", "\(CountWords.number(count))") }
         // words: draft
         /// Where: disabled main button while queued merges run. Longest: 18.
-        static let merging = "Merging"
+        static var merging: String { tr("Project.merging", "Merging") }
 
         // words: draft
         /// Where: filled main button in a folder without Git. Longest: 16.
-        static let startGit = "Start Git"
+        static var startGit: String { tr("Project.startGit", "Start Git") }
         // words: draft
         /// Where: disabled main button while Git starts in the folder. Longest: 16.
-        static let startingGit = "Starting Git"
+        static var startingGit: String { tr("Project.startingGit", "Starting Git") }
         // words: draft
         /// Where: inline confirmation title before running git init. Longest: 120.
-        static func startGitTitle(_ name: String) -> String { "Start Git in \(name)?" }
+        static func startGitTitle(_ name: String) -> String { tr("Project.startGitTitle", "Start Git in {1}?", "\(name)") }
         // words: draft
         /// Where: inline confirmation explanation before running git init. Longest: 120.
-        static let startGitNote = "Creates an empty Git repository here. No files are changed or committed."
+        static var startGitNote: String { tr("Project.startGitNote", "Creates an empty Git repository here. No files are changed or committed.") }
 
         // words: draft
         /// Where: section headings on the project page. Longest each: 20.
-        static let toCleanUp = "To clean up"
+        static var toCleanUp: String { tr("Project.toCleanUp", "To clean up") }
         // words: draft
-        static let running = "Running"
+        static var running: String { tr("Project.running", "Running") }
         // words: draft
-        static let checkpoints = "Checkpoints"
+        static var checkpoints: String { tr("Project.checkpoints", "Checkpoints") }
         // words: draft
-        static let preferences = "Settings"
+        static var preferences: String { tr("Project.preferences", "Settings") }
 
         // words: draft
         /// Where: placeholder in the filter field when a project has many graph items. Longest: 40.
-        static let filterPlaceholder = "Filter items"
+        static var filterPlaceholder: String { tr("Project.filterPlaceholder", "Filter items") }
         // words: draft
         /// Where: footer below landed items when older merges were capped. Longest: 40.
-        static func moreInMain(_ count: Int, _ branch: String) -> String { "\(CountWords.number(count)) older in \(branch)" }
+        static func moreInMain(_ count: Int, _ branch: String) -> String { tr("Project.moreInMain", "{1} older in {2}", "\(CountWords.number(count))", "\(branch)") }
         // words: draft
         /// Where: clash note below a piece row in the project picture. Longest: 80.
-        static func clashesWith(_ title: String, _ files: String) -> String { "Clashes with \(title): \(files)" }
+        static func clashesWith(_ title: String, _ files: String) -> String { tr("Project.clashesWith", "Clashes with {1}: {2}", "\(title)", "\(files)") }
 
         // words: draft
         /// Where: quiet action on a landed session copy row. Longest each: 16.
-        static let removeCopy = "Remove copy"
+        static var removeCopy: String { tr("Project.removeCopy", "Remove copy") }
         // words: draft
-        static let removing = "Removing"
+        static var removing: String { tr("Project.removing", "Removing") }
         // words: draft
         /// Where: quiet action on a running port or root web page on Mac. Longest: 16.
-        static let openInBrowser = "Open"
+        static var openInBrowser: String { tr("Project.openInBrowser", "Open") }
         // words: draft
         /// Where: quiet action for one port when a running program listens on several. Longest: 16.
-        static func openPort(_ port: Int) -> String { "Open \(port)" }
+        static func openPort(_ port: Int) -> String { tr("Project.openPort", "Open {1}", "\(port)") }
         // words: draft
         /// Where: second-press stop action on a program that did not exit. Longest each: 16.
-        static let forceStop = "Force stop"
+        static var forceStop: String { tr("Project.forceStop", "Force stop") }
         // words: draft
-        static let stopping = "Stopping"
+        static var stopping: String { tr("Project.stopping", "Stopping") }
         // words: draft
         /// Where: action in piece detail when linked to a session. Longest: 16.
-        static let openSession = "Open session"
+        static var openSession: String { tr("Project.openSession", "Open session") }
 
         // words: draft
         /// Where: checkpoint section action and inline label field. Longest each: 24.
-        static let saveCheckpoint = "Save checkpoint"
+        static var saveCheckpoint: String { tr("Project.saveCheckpoint", "Save checkpoint") }
         // words: draft
-        static let saving = "Saving"
+        static var saving: String { tr("Project.saving", "Saving") }
         // words: draft
-        static let checkpointLabel = "Optional name"
+        static var checkpointLabel: String { tr("Project.checkpointLabel", "Optional name") }
         // words: draft
         /// Where: empty state in the checkpoints section. Longest: 90.
-        static let noCheckpoints = "No checkpoints saved yet. Save one before a risky change."
+        static var noCheckpoints: String { tr("Project.noCheckpoints", "No checkpoints saved yet. Save one before a risky change.") }
 
         // words: draft
         /// Where: title and fallback button label in the checkpoint restore sheet. Longest each: 20.
-        static let restoreTitle = "Restore files?"
+        static var restoreTitle: String { tr("Project.restoreTitle", "Restore files?") }
         // words: draft
-        static let restoreButton = "Restore files"
+        static var restoreButton: String { tr("Project.restoreButton", "Restore files") }
         // words: draft
         /// Where: restore button showing how many files are selected. Longest: 22.
         static func restoreSelected(_ count: Int) -> String {
-            count == 1 ? "Restore 1 file" : "Restore \(CountWords.number(count)) files"
+            trPlural("Project.restoreSelected", count, "Restore {1} file", "Restore {1} files", "\(CountWords.number(count))")
         }
         // words: draft
         /// Where: note shown when HEAD moved since the checkpoint was saved. Longest: 90.
-        static let branchMovedNote = "Commits stay unchanged. Only the selected files change."
+        static var branchMovedNote: String { tr("Project.branchMovedNote", "Commits stay unchanged. Only the selected files change.") }
         // words: draft
         /// Where: note shown after a checkpoint restore completes. Longest: 90.
-        static let restoredNote = "Files restored. A safety checkpoint was saved first."
+        static var restoredNote: String { tr("Project.restoredNote", "Files restored. A safety checkpoint was saved first.") }
         // words: draft
         /// Where: note shown when restore moved new files into quarantine. Longest: 100.
         static func movedAside(_ count: Int, _ folder: String) -> String {
-            count == 1 ? "Moved 1 new file to \(folder)." : "Moved \(CountWords.number(count)) new files to \(folder)."
+            trPlural("Project.movedAside", count, "Moved {1} new file to {2}.", "Moved {1} new files to {2}.", "\(CountWords.number(count))", "\(folder)")
         }
 
         // words: draft
         /// Where: landing-mode choices in preferences. Longest each: 24.
-        static func landsByMerge(_ branch: String) -> String { "Merge into \(branch)" }
+        static func landsByMerge(_ branch: String) -> String { tr("Project.landsByMerge", "Merge into {1}", "\(branch)") }
         // words: draft
-        static let landsByPR = "Open pull request"
+        static var landsByPR: String { tr("Project.landsByPR", "Open pull request") }
         // words: draft
         /// Where: always-allowed commands list and remove action. Longest each: 20.
-        static let alwaysAllowed = "Always allowed"
+        static var alwaysAllowed: String { tr("Project.alwaysAllowed", "Always allowed") }
         // words: draft
-        static let removeAllowed = "Remove"
+        static var removeAllowed: String { tr("Project.removeAllowed", "Remove") }
 
         // words: draft
         /// Where: iPhone fallback when the Mac helper predates project routes. Longest: 80.
-        static let updateMac = "Update Hypergravity on your Mac to view projects."
+        static var updateMac: String { tr("Project.updateMac", "Update Hypergravity on your Mac to view projects.") }
 
         // words: draft
         /// Where: filled main button when any piece has missing lines. Longest: 20.
-        static let showMissingLines = "Show missing lines"
+        static var showMissingLines: String { tr("Project.showMissingLines", "Show missing lines") }
         // words: draft
         /// Where: quiet status beside the orbit ring while scanning a project. Longest: 24.
-        static let scanning = "Scanning project"
+        static var scanning: String { tr("Project.scanning", "Scanning project") }
         // words: draft
         /// Where: fallback button when a project folder no longer exists. Longest: 12.
-        static let back = "Back"
+        static var back: String { tr("Project.back", "Back") }
         // words: draft
         /// Where: section heading for root HTML files when no programs run. Longest: 16.
-        static let webPages = "Pages"
+        static var webPages: String { tr("Project.webPages", "Pages") }
         // words: draft
         /// Where: inline save button for a new checkpoint. Longest: 12.
-        static let save = "Save"
+        static var save: String { tr("Project.save", "Save") }
         // words: draft
         /// Where: save button in the inline project checks picker. Longest: 16.
-        static let saveChecks = "Save checks"
+        static var saveChecks: String { tr("Project.saveChecks", "Save checks") }
         // words: draft
         /// Where: shown when the project graph filter matches nothing. Longest: 30.
-        static let noMatches = "No matching items."
+        static var noMatches: String { tr("Project.noMatches", "No matching items.") }
         // words: draft
         /// Where: clash note when no file names were returned. Longest: 60.
-        static func clashesWithTitle(_ title: String) -> String { "Clashes with \(title)" }
+        static func clashesWithTitle(_ title: String) -> String { tr("Project.clashesWithTitle", "Clashes with {1}", "\(title)") }
         // words: draft
         /// Where: running program port label without thousands separators. Longest: 16.
-        static func port(_ port: Int) -> String { "port \(port)" }
+        static func port(_ port: Int) -> String { tr("Project.port", "port {1}", "\(port)") }
         // words: draft
         /// Where: running program ports label without thousands separators. Longest: 32.
-        static func ports(_ ports: String) -> String { "ports \(ports)" }
+        static func ports(_ ports: String) -> String { tr("Project.ports", "ports {1}", "\(ports)") }
         // words: draft
         /// Where: running program process identifier label. Longest: 18.
-        static func pid(_ pid: Int) -> String { "PID \(pid)" }
+        static func pid(_ pid: Int) -> String { tr("Project.pid", "PID {1}", "\(pid)") }
         // words: draft
         /// Where: quiet notice above a cached project when the Mac cannot be reached. Longest: 70.
-        static let offlineNote = "Can’t reach your Mac. Showing last known state."
+        static var offlineNote: String { tr("Project.offlineNote", "Can’t reach your Mac. Showing last known state.") }
         // words: draft
         /// Where: timestamp below the offline notice. Longest: 40.
-        static func lastUpdated(_ time: String) -> String { "Last updated \(time)" }
+        static func lastUpdated(_ time: String) -> String { tr("Project.lastUpdated", "Last updated {1}", "\(time)") }
         // words: draft
         /// Where: VoiceOver container label for the main-branch picture.
-        static func graphLabel(_ target: String, in project: String) -> String { "Work heading to \(target) in \(project)" }
+        static func graphLabel(_ target: String, in project: String) -> String { tr("Project.graphLabel", "Work heading to {1} in {2}", "\(target)", "\(project)") }
         // words: draft
         /// Where: VoiceOver hint on a piece row in the main-branch picture.
-        static let pieceHint = "Shows details"
+        static var pieceHint: String { tr("Project.pieceHint", "Shows details") }
         // words: draft
         /// Where: VoiceOver stage words for piece rows.
-        static let stageLost = "missing lines"
+        static var stageLost: String { tr("Project.stageLost", "missing lines") }
         // words: draft
-        static let stageCommitted = "committed"
+        static var stageCommitted: String { tr("Project.stageCommitted", "committed") }
         // words: draft
-        static let stageWorking = "working"
+        static var stageWorking: String { tr("Project.stageWorking", "working") }
         // words: draft
-        static func stageUnclear(_ target: String) -> String { "unclear in \(target)" }
+        static func stageUnclear(_ target: String) -> String { tr("Project.stageUnclear", "unclear in {1}", "\(target)") }
         // words: draft
-        static func stageLanded(_ target: String) -> String { "in \(target)" }
+        static func stageLanded(_ target: String) -> String { tr("Project.stageLanded", "in {1}", "\(target)") }
 
         // words: draft
         /// Where: loading line while piece detail loads. Longest: 24.
-        static let loadingDetails = "Loading details"
+        static var loadingDetails: String { tr("Project.loadingDetails", "Loading details") }
         // words: draft
         /// Where: quiet action in piece detail on Mac. Longest: 20.
-        static let openTerminal = "Open Terminal"
+        static var openTerminal: String { tr("Project.openTerminal", "Open Terminal") }
         // words: draft
         /// Where: section heading above missing lines in piece detail. Longest: 20.
-        static let missingLines = "Missing lines"
+        static var missingLines: String { tr("Project.missingLines", "Missing lines") }
         // words: draft
         /// Where: fact labels in piece detail. Longest each: 20.
-        static let branch = "Branch"
+        static var branch: String { tr("Project.branch", "Branch") }
         // words: draft
-        static let folder = "Folder"
+        static var folder: String { tr("Project.folder", "Folder") }
         // words: draft
-        static let uncommitted = "Uncommitted"
+        static var uncommitted: String { tr("Project.uncommitted", "Uncommitted") }
         // words: draft
-        static let changes = "Changes"
+        static var changes: String { tr("Project.changes", "Changes") }
         // words: draft
         /// Where: note in piece detail when a scan did not finish. Longest: 80.
-        static let incompleteNote = "Scan was incomplete. Some commits or lines may be missing."
+        static var incompleteNote: String { tr("Project.incompleteNote", "Scan was incomplete. Some commits or lines may be missing.") }
         // words: draft
         /// Where: empty state in piece detail with no commits, missing lines, or clashes. Longest: 40.
-        static let noCommitsYet = "No commits yet."
+        static var noCommitsYet: String { tr("Project.noCommitsYet", "No commits yet.") }
         // words: draft
         /// Where: stage labels in piece detail. Longest each: 20.
-        static let pieceStageLost = "Missing lines"
+        static var pieceStageLost: String { tr("Project.pieceStageLost", "Missing lines") }
         // words: draft
-        static let pieceStageCommitted = "Committed"
+        static var pieceStageCommitted: String { tr("Project.pieceStageCommitted", "Committed") }
         // words: draft
-        static let pieceStageWorking = "Working"
+        static var pieceStageWorking: String { tr("Project.pieceStageWorking", "Working") }
         // words: draft
-        static let pieceStageUnclear = "Unclear"
+        static var pieceStageUnclear: String { tr("Project.pieceStageUnclear", "Unclear") }
         // words: draft
-        static func inBranch(_ branch: String) -> String { "In \(branch)" }
+        static func inBranch(_ branch: String) -> String { tr("Project.inBranch", "In {1}", "\(branch)") }
 
         // words: draft
         /// Where: loading line while checkpoint restore previews files. Longest: 24.
-        static let checkingFiles = "Checking files"
+        static var checkingFiles: String { tr("Project.checkingFiles", "Checking files") }
         // words: draft
         /// Where: note when restoring a checkpoint would change no files. Longest: 60.
-        static let checkpointNoChanges = "Files already match this checkpoint."
+        static var checkpointNoChanges: String { tr("Project.checkpointNoChanges", "Files already match this checkpoint.") }
         // words: draft
         /// Where: quiet button to untick all files in checkpoint restore. Longest: 18.
-        static let selectNone = "Select none"
+        static var selectNone: String { tr("Project.selectNone", "Select none") }
         // words: draft
         /// Where: file change descriptions in checkpoint preview. Longest each: 28.
-        static let changeModified = "Restores saved version"
+        static var changeModified: String { tr("Project.changeModified", "Restores saved version") }
         // words: draft
-        static let changeCreated = "Restores deleted file"
+        static var changeCreated: String { tr("Project.changeCreated", "Restores deleted file") }
         // words: draft
-        static let changeRemoved = "Moves new file aside"
+        static var changeRemoved: String { tr("Project.changeRemoved", "Moves new file aside") }
         // words: draft
         /// Where: checkpoint origin labels. Longest each: 20.
-        static let checkpointByHand = "Saved by you"
+        static var checkpointByHand: String { tr("Project.checkpointByHand", "Saved by you") }
         // words: draft
-        static let checkpointByItself = "Automatic"
+        static var checkpointByItself: String { tr("Project.checkpointByItself", "Automatic") }
         // words: draft
-        static let checkpointBefore = "Before restore"
+        static var checkpointBefore: String { tr("Project.checkpointBefore", "Before restore") }
         // words: draft
         /// Where: section headings in checkpoint restore summary. Longest each: 24.
-        static let restoredFilesHeading = "Restored files"
+        static var restoredFilesHeading: String { tr("Project.restoredFilesHeading", "Restored files") }
         // words: draft
-        static let movedAsideHeading = "Moved aside"
+        static var movedAsideHeading: String { tr("Project.movedAsideHeading", "Moved aside") }
         // words: draft
         /// Where: fallback shown when checkpoints route returns 404 on an older helper. Longest: 80.
-        static let checkpointsUnavailableTitle = "Checkpoints unavailable"
+        static var checkpointsUnavailableTitle: String { tr("Project.checkpointsUnavailableTitle", "Checkpoints unavailable") }
         // words: draft
-        static let checkpointsUnavailable = "Update Hypergravity on your Mac to use checkpoints."
+        static var checkpointsUnavailable: String { tr("Project.checkpointsUnavailable", "Update Hypergravity on your Mac to use checkpoints.") }
         // words: draft
         /// Where: notice when opening another checkpoint while a restore is running. Longest: 90.
-        static let restoreBusyTitle = "Restore in progress"
+        static var restoreBusyTitle: String { tr("Project.restoreBusyTitle", "Restore in progress") }
         // words: draft
-        static let anotherRestoreRunning = "Another restore is in progress. Wait for it to finish and try again."
+        static var anotherRestoreRunning: String { tr("Project.anotherRestoreRunning", "Another restore is in progress. Wait for it to finish and try again.") }
         // words: draft
         /// Where: Mac search panel placeholder and empty-match line when projects are included. Longest: 40.
-        static let searchPlaceholder = "Search sessions or projects"
+        static var searchPlaceholder: String { tr("Project.searchPlaceholder", "Search sessions or projects") }
         // words: draft
-        static let searchNoMatch = "No matching sessions or projects."
+        static var searchNoMatch: String { tr("Project.searchNoMatch", "No matching sessions or projects.") }
         // words: draft
-        static let overviewTab = "Overview"
+        static var overviewTab: String { tr("Project.overviewTab", "Overview") }
     }
 
     // MARK: - First start
@@ -2657,353 +2669,354 @@ enum Copy {
     enum FirstStart {
         // words: draft
         /// Where: StartView and HomeScreen section 1 heading. Longest: 30.
-        static let whoHeading = "Agent"
+        static var whoHeading: String { tr("FirstStart.whoHeading", "Agent") }
         // words: draft
         /// Where: StartView and HomeScreen section 2 heading. Longest: 12.
-        static let whereHeading = "Folder"
+        static var whereHeading: String { tr("FirstStart.whereHeading", "Folder") }
         // words: draft
         /// Where: StartView and HomeScreen starters heading. Longest: 24.
-        static let startersHeading = "Try starting with"
+        static var startersHeading: String { tr("FirstStart.startersHeading", "Try starting with") }
         // words: draft
         /// Where: StartView and HomeScreen empty message box prompt. Longest: 28.
-        static let prompt = "What should the agent do?"
+        static var prompt: String { tr("FirstStart.prompt", "What should the agent do?") }
         // words: draft
         /// Where: StartView and HomeScreen folder picker row when choosing manually. Longest: 20.
-        static let chooseFolder = "Choose folder"
+        static var chooseFolder: String { tr("FirstStart.chooseFolder", "Choose folder") }
         // words: draft
         /// Where: StartView and HomeScreen worker picker when no worker is ready. Longest: 12.
-        static let noAgent = "No agent"
+        static var noAgent: String { tr("FirstStart.noAgent", "No agent") }
 
         // words: draft
         /// Where: empty Mac suggested free-model row subtitle. Longest: 60.
         static func suggestedModel(size: String, minMinutes: Int, maxMinutes: Int, on device: AgentInfo.Device = .this) -> String {
-            let whereText = device == .mac ? "this Mac" : "your Mac"
-            let range = minMinutes == maxMinutes ? "about \(minMinutes) min" : "about \(minMinutes) to \(maxMinutes) min"
-            return "Free model on \(whereText), \(size), \(range)"
+            let whereText = device == .mac ? tr("FirstStart.suggestedModel", "this Mac") : tr("FirstStart.suggestedModel.2", "your Mac")
+            let range = minMinutes == maxMinutes ? tr("FirstStart.suggestedModel.3", "about {1} min", "\(minMinutes)") : tr("FirstStart.suggestedModel.4", "about {1} to {2} min", "\(minMinutes)", "\(maxMinutes)")
+            return tr("FirstStart.suggestedModel.5", "Free model on {1}, {2}, {3}", "\(whereText)", "\(size)", "\(range)")
         }
         // words: draft
         /// Where: empty Mac suggested free-model row subtitle when under 1 minute. Longest: 50.
         static func suggestedModelUnderMinute(size: String, on device: AgentInfo.Device = .this) -> String {
-            "Free model on \(device == .mac ? "this Mac" : "your Mac"), \(size), under 1 min"
+            tr("FirstStart.suggestedModelUnderMinute", "Free model on {1}, {2}, under 1 min", "\(device == .mac ? tr("FirstStart.suggestedModelUnderMinute.mac", "this Mac") : tr("FirstStart.suggestedModelUnderMinute.phone", "your Mac"))", "\(size)")
         }
         // words: draft
         /// Where: quiet link beside the suggested free model on first start. Longest: 16.
-        static let moreModels = "More models"
+        static var moreModels: String { tr("FirstStart.moreModels", "More models") }
         // words: draft
         /// Where: fallback line when suggested models return an empty list without a helper line. Longest: 44.
-        static let noSuggestedModels = "No suggested models fit this Mac."
+        static var noSuggestedModels: String { tr("FirstStart.noSuggestedModels", "No suggested models fit this Mac.") }
         // words: draft
         /// Where: fallback line when suggested models return an empty list on Mac or iPhone. Longest: 44.
         static func noSuggestedModels(on device: AgentInfo.Device) -> String {
-            "No suggested models fit \(device == .mac ? "this Mac" : "your Mac")."
+            tr("FirstStart.noSuggestedModels.2", "No suggested models fit {1}.", "\(device == .mac ? tr("FirstStart.noSuggestedModels.mac", "this Mac") : tr("FirstStart.noSuggestedModels.phone", "your Mac"))")
         }
         // words: draft
         /// Where: fallback line when /api/models/suggested returns 409 without a detail message. Longest: 50.
-        static let localModelsUnavailable = "Models on this Mac aren’t available yet."
+        static var localModelsUnavailable: String { tr("FirstStart.localModelsUnavailable", "Models on this Mac aren’t available yet.") }
         // words: draft
         /// Where: fallback line when /api/models/suggested returns 409 without a detail message on Mac or iPhone. Longest: 50.
         static func localModelsUnavailable(on device: AgentInfo.Device) -> String {
-            "Models on \(device == .mac ? "this Mac" : "your Mac") aren’t available yet."
+            tr("FirstStart.localModelsUnavailable.2", "Models on {1} aren’t available yet.", "\(device == .mac ? tr("FirstStart.localModelsUnavailable.mac", "this Mac") : tr("FirstStart.localModelsUnavailable.phone", "your Mac"))")
         }
 
         // words: draft
         /// Where: filled box button while the selected model is downloading. Longest: 20.
-        static let startWhenReady = "Start when ready"
+        static var startWhenReady: String { tr("FirstStart.startWhenReady", "Start when ready") }
         // words: draft
         /// Where: queued start status line above the box while download runs. Longest: 56.
         static func startsWhenReady(_ model: String) -> String {
-            "Starting when \(model) is ready"
+            tr("FirstStart.startsWhenReady", "Starting when {1} is ready", "\(model)")
         }
         // words: draft
         /// Where: queued start status line above the box while download is paused or offline. Longest: 56.
         static func waitingForDownload(_ model: String) -> String {
-            "Waiting for \(model) download to resume"
+            tr("FirstStart.waitingForDownload", "Waiting for {1} download to resume", "\(model)")
         }
         // words: draft
         /// Where: error line when a queued start is cleared after a failed or canceled download. Longest: 90.
         static func notStartedDownloadFailed(_ model: String) -> String {
-            "Session not started because \(model) didn’t finish downloading."
+            tr("FirstStart.notStartedDownloadFailed", "Session not started because {1} didn’t finish downloading.", "\(model)")
         }
 
         // words: draft
         /// Where: count of uncommitted changes in a suggested folder row or starter. Longest: 30.
         static func uncommittedChanges(_ count: Int) -> String {
-            CountWords.number(count, "uncommitted change", "uncommitted changes")
+            trPlural("CountWords.uncommitted_change", count, "{1} uncommitted change", "{1} uncommitted changes", CountWords.number(count))
         }
         // words: draft
         /// Where: suggested folder row subtitle on Mac, with optional uncommitted count. Longest: 60.
         static func folderSubtitle(shortPath: String, openFiles: Int?) -> String {
             guard let openFiles, openFiles > 0 else { return shortPath }
-            return "\(shortPath), \(uncommittedChanges(openFiles))"
+            return tr("FirstStart.folderSubtitle", "{1}, {2}", "\(shortPath)", "\(uncommittedChanges(openFiles))")
         }
         // words: draft
         /// Where: folder row while /api/workspaces/suggested is still scanning. Longest: 24.
-        static let lookingForFolders = "Looking for folders"
+        static var lookingForFolders: String { tr("FirstStart.lookingForFolders", "Looking for folders") }
 
         // words: draft
         /// Where: fallback starter labels and prompts (labels at most 46 characters).
         static func starterUncommitted(_ count: Int) -> String {
-            "Continue with my \(uncommittedChanges(count))"
+            tr("FirstStart.starterUncommitted", "Continue with my {1}", "\(uncommittedChanges(count))")
         }
         // words: draft
         static func starterUncommittedPrompt(_ count: Int) -> String {
-            "Review my \(uncommittedChanges(count)) in this folder and help finish what is left."
+            let number = count.formatted(.number.locale(CountWords.english))
+            return "Review my \(number) \(count == 1 ? "uncommitted change" : "uncommitted changes") in this folder and help finish what is left."
         }
         // words: draft
-        static let starterWebColors = "Change the colors on the main page"
+        static var starterWebColors: String { tr("FirstStart.starterWebColors", "Change the colors on the main page") }
         // words: draft
         static let starterWebColorsPrompt = "Suggest and apply an updated color palette on the main page."
         // words: draft
-        static let starterWebPhone = "Make this page work better on a phone"
+        static var starterWebPhone: String { tr("FirstStart.starterWebPhone", "Make this page work better on a phone") }
         // words: draft
         static let starterWebPhonePrompt = "Update the layout of this page so it works well on a phone screen."
         // words: draft
-        static let starterWebOverview = "Explain how this site is put together"
+        static var starterWebOverview: String { tr("FirstStart.starterWebOverview", "Explain how this site is put together") }
         // words: draft
         static let starterWebOverviewPrompt = "Explain how this site is structured and where the main pages live."
         // words: draft
-        static let starterChecksFail = "Explain why a check fails"
+        static var starterChecksFail: String { tr("FirstStart.starterChecksFail", "Explain why a check fails") }
         // words: draft
         static let starterChecksFailPrompt = "Run the project checks and explain any failure you find."
         // words: draft
-        static let starterChecksTests = "Add tests for the newest changes"
+        static var starterChecksTests: String { tr("FirstStart.starterChecksTests", "Add tests for the newest changes") }
         // words: draft
         static let starterChecksTestsPrompt = "Add tests covering the newest changes in this project."
         // words: draft
-        static let starterOverview = "Explain how this project works"
+        static var starterOverview: String { tr("FirstStart.starterOverview", "Explain how this project works") }
         // words: draft
         static let starterOverviewPrompt = "Explain the layout of this project and where the main files live."
         // words: draft
-        static let starterEmptyWebsite = "Create a small website here"
+        static var starterEmptyWebsite: String { tr("FirstStart.starterEmptyWebsite", "Create a small website here") }
         // words: draft
         static let starterEmptyWebsitePrompt = "Create a simple website with an index page and clean styling in this folder."
         // words: draft
-        static let starterEmptyScript = "Start a Python script in this folder"
+        static var starterEmptyScript: String { tr("FirstStart.starterEmptyScript", "Start a Python script in this folder") }
         // words: draft
         static let starterEmptyScriptPrompt = "Create a small Python script in this folder and explain how to run it."
         // words: draft
-        static let starterEmptyProject = "Set up a new project here"
+        static var starterEmptyProject: String { tr("FirstStart.starterEmptyProject", "Set up a new project here") }
         // words: draft
         static let starterEmptyProjectPrompt = "Set up a starter project layout in this folder and tell me what was added."
         // words: draft
-        static let starterSummarize = "Summarize the files in this folder"
+        static var starterSummarize: String { tr("FirstStart.starterSummarize", "Summarize the files in this folder") }
         // words: draft
         static let starterSummarizePrompt = "Summarize what the files in this folder are for."
         // words: draft
-        static let starterOrganize = "Clean up and organize these files"
+        static var starterOrganize: String { tr("FirstStart.starterOrganize", "Clean up and organize these files") }
         // words: draft
         static let starterOrganizePrompt = "Suggest a cleaner organization for the files in this folder and apply it."
 
         // words: draft
         /// Where: pre-prompt under Choose a folder in StartView. Longest: 80.
-        static let macFoldersHint = "macOS may ask for access so Hypergravity can read and edit files there."
+        static var macFoldersHint: String { tr("FirstStart.macFoldersHint", "macOS may ask for access so Hypergravity can read and edit files there.") }
         // words: draft
         /// Where: pre-prompt beside Add folder in MacView Model folders. Longest: 90.
-        static let macDrivesHint = "macOS may ask for drive access so Hypergravity can read projects or models there."
+        static var macDrivesHint: String { tr("FirstStart.macDrivesHint", "macOS may ask for drive access so Hypergravity can read projects or models there.") }
         // words: draft
         /// Where: pre-prompt in PairView beside the phone row. Longest: 86.
-        static let macLocalNetworkHint = "macOS may ask for local network access so your iPhone can connect on Wi-Fi."
+        static var macLocalNetworkHint: String { tr("FirstStart.macLocalNetworkHint", "macOS may ask for local network access so your iPhone can connect on Wi-Fi.") }
         // words: draft
         /// Where: pre-prompt on PairScreen below Scan pairing code. Longest: 50.
-        static let iosCameraHint = "Your camera is only used to scan the code."
+        static var iosCameraHint: String { tr("FirstStart.iosCameraHint", "Your camera is only used to scan the code.") }
         // words: draft
         /// Where: pre-prompt on PairScreen and ScanScreen before local network prompt. Longest: 74.
-        static let iosLocalNetworkHint = "iOS may ask for local network access to reach your Mac on Wi-Fi."
+        static var iosLocalNetworkHint: String { tr("FirstStart.iosLocalNetworkHint", "iOS may ask for local network access to reach your Mac on Wi-Fi.") }
 
         // words: draft
         /// Where: PairScreen line describing what the Mac needs before scanning. Longest: 80.
-        static let pairMacRequirement = "Open Hypergravity on your Mac and choose Pair a phone to show a code."
+        static var pairMacRequirement: String { tr("FirstStart.pairMacRequirement", "Open Hypergravity on your Mac and choose Pair a phone to show a code.") }
         // words: draft
         /// Where: This Mac (MacView and MacScreen) agents section heading. Longest: 14.
-        static let agentsHeading = "Agents"
+        static var agentsHeading: String { tr("FirstStart.agentsHeading", "Agents") }
         // words: draft
         /// Where: This Mac empty agents note on an older helper. Longest: 64.
-        static let updateMacForAgents = "Update Hypergravity on your Mac to manage agents here."
+        static var updateMacForAgents: String { tr("FirstStart.updateMacForAgents", "Update Hypergravity on your Mac to manage agents here.") }
         // words: draft
         /// Where: This Mac empty agents note when a current helper returns an empty list. Longest: 48.
-        static let noAgentsFound = "No agents available on your Mac."
+        static var noAgentsFound: String { tr("FirstStart.noAgentsFound", "No agents available on your Mac.") }
         // words: draft
         /// Where: This Mac agents note when fetching agents fails with a non-404 error. Longest: 48.
-        static let agentsLoadFailed = "Couldn’t load agents from your Mac."
+        static var agentsLoadFailed: String { tr("FirstStart.agentsLoadFailed", "Couldn’t load agents from your Mac.") }
 
         // words: draft
         /// Where: Sidebar This Mac subtitle when no model is loaded and nothing is ready. Longest: 30.
-        static let noAgentOrModel = "No agent or model"
+        static var noAgentOrModel: String { tr("FirstStart.noAgentOrModel", "No agent or model") }
         // words: draft
         /// Where: Sidebar This Mac subtitle when one agent is ready. Longest: 30.
-        static func agentReady(_ name: String) -> String { "\(name) ready" }
+        static func agentReady(_ name: String) -> String { tr("FirstStart.agentReady", "{1} ready", "\(name)") }
         // words: draft
         /// Where: Sidebar This Mac subtitle and PairView row note for ready agents. Longest: 30.
-        static func agentsReady(_ count: Int) -> String { CountWords.number(count, "agent ready", "agents ready") }
+        static func agentsReady(_ count: Int) -> String { trPlural("CountWords.agent_ready", count, "{1} agent ready", "{1} agents ready", CountWords.number(count)) }
         // words: draft
         /// Where: Sidebar This Mac subtitle and PairView row note for ready models. Longest: 30.
-        static func modelsReady(_ count: Int) -> String { CountWords.number(count, "model ready", "models ready") }
+        static func modelsReady(_ count: Int) -> String { trPlural("CountWords.model_ready", count, "{1} model ready", "{1} models ready", CountWords.number(count)) }
 
         // words: draft
         /// Where: PairView ready-to-work row title when at least one agent or model is ready. Longest: 60.
-        static let pairReadyTitle = "Ready to work"
+        static var pairReadyTitle: String { tr("FirstStart.pairReadyTitle", "Ready to work") }
         // words: draft
         /// Where: PairView ready-to-work row title when nothing is ready. Longest: 60.
-        static let pairNotReadyTitle = "No agent or model ready"
+        static var pairNotReadyTitle: String { tr("FirstStart.pairNotReadyTitle", "No agent or model ready") }
         // words: draft
         /// Where: PairView ready-to-work row note when nothing is ready. Longest: 60.
-        static let pairNotReadyNote = "Sign in to an agent or download a model on your Mac."
+        static var pairNotReadyNote: String { tr("FirstStart.pairNotReadyNote", "Sign in to an agent or download a model on your Mac.") }
         // words: draft
         /// Where: StartView error line when Start is triggered with no ready agent or model. Longest: 60.
-        static let noWorkerToStart = "Sign in to an agent or download a model first."
+        static var noWorkerToStart: String { tr("FirstStart.noWorkerToStart", "Sign in to an agent or download a model first.") }
     }
 
     // MARK: - Agreed goal and review
 
     enum Agreed {
         // words: draft
-        static let label = "Agreed"
+        static var label: String { tr("Agreed.label", "Agreed") }
         // words: draft
-        static let empty = "No agreed goal yet"
+        static var empty: String { tr("Agreed.empty", "No agreed goal yet") }
         // words: draft
-        static let edit = "Edit"
+        static var edit: String { tr("Agreed.edit", "Edit") }
         // words: draft
-        static let goal = "Goal"
+        static var goal: String { tr("Agreed.goal", "Goal") }
         // words: draft
-        static let decisions = "Decisions"
+        static var decisions: String { tr("Agreed.decisions", "Decisions") }
         // words: draft
-        static let boundaries = "Boundaries"
+        static var boundaries: String { tr("Agreed.boundaries", "Boundaries") }
         // words: draft
-        static let failed = "Tried and failed"
+        static var failed: String { tr("Agreed.failed", "Tried and failed") }
         // words: draft
-        static let checks = "Checks"
+        static var checks: String { tr("Agreed.checks", "Checks") }
         // words: draft
-        static let save = "Save"
+        static var save: String { tr("Agreed.save", "Save") }
         // words: draft
-        static let cancel = "Cancel"
+        static var cancel: String { tr("Agreed.cancel", "Cancel") }
         // words: draft
-        static let saving = "Saving"
+        static var saving: String { tr("Agreed.saving", "Saving") }
         // words: draft
-        static func decisionsCount(_ count: Int) -> String { CountWords.number(count, "decision", "decisions") }
+        static func decisionsCount(_ count: Int) -> String { trPlural("CountWords.decision", count, "{1} decision", "{1} decisions", CountWords.number(count)) }
         // words: draft
-        static func boundariesCount(_ count: Int) -> String { CountWords.number(count, "boundary", "boundaries") }
+        static func boundariesCount(_ count: Int) -> String { trPlural("CountWords.boundary", count, "{1} boundary", "{1} boundaries", CountWords.number(count)) }
         // words: draft
-        static let goalPlaceholder = "What this work should accomplish"
+        static var goalPlaceholder: String { tr("Agreed.goalPlaceholder", "What this work should accomplish") }
         // words: draft
-        static let decisionsPlaceholder = "One decision per line"
+        static var decisionsPlaceholder: String { tr("Agreed.decisionsPlaceholder", "One decision per line") }
         // words: draft
-        static let boundariesPlaceholder = "One boundary per line"
+        static var boundariesPlaceholder: String { tr("Agreed.boundariesPlaceholder", "One boundary per line") }
         // words: draft
-        static let checksPlaceholder = "One check per line"
+        static var checksPlaceholder: String { tr("Agreed.checksPlaceholder", "One check per line") }
         // words: draft
-        static let dismiss = "Dismiss"
+        static var dismiss: String { tr("Agreed.dismiss", "Dismiss") }
         // words: draft
-        static let loadLatest = "Load latest"
+        static var loadLatest: String { tr("Agreed.loadLatest", "Load latest") }
         // words: draft
-        static let opensDetails = "Shows or hides agreed details"
+        static var opensDetails: String { tr("Agreed.opensDetails", "Shows or hides agreed details") }
         // words: draft
-        static let reload = "Reload"
+        static var reload: String { tr("Agreed.reload", "Reload") }
         // words: draft
-        static let clearFailed = "Dismiss"
+        static var clearFailed: String { tr("Agreed.clearFailed", "Dismiss") }
         // words: draft
-        static let hide = "Done"
+        static var hide: String { tr("Agreed.hide", "Done") }
         // words: draft
-        static let conflict = "Updated elsewhere. Reload to review the latest version before saving."
+        static var conflict: String { tr("Agreed.conflict", "Updated elsewhere. Reload to review the latest version before saving.") }
     }
 
     enum Review {
         // words: draft
         static func readFirst(first: Int, total: Int) -> String {
-            "\(CountWords.number(first)) of \(CountWords.number(total)) lines to read first"
+            tr("Review.readFirst", "{1} of {2} lines to read first", "\(CountWords.number(first))", "\(CountWords.number(total))")
         }
         // words: draft
-        static let packages = "New packages"
+        static var packages: String { tr("Review.packages", "New packages") }
         // words: draft
-        static let database = "Database change"
+        static var database: String { tr("Review.database", "Database change") }
         // words: draft
-        static let auth = "Sign-in change"
+        static var auth: String { tr("Review.auth", "Sign-in change") }
         // words: draft
-        static let money = "Payment or billing"
+        static var money: String { tr("Review.money", "Payment or billing") }
         // words: draft
-        static let key = "Key or secret change"
+        static var key: String { tr("Review.key", "Key or secret change") }
         // words: draft
-        static let command = "Runs a command"
+        static var command: String { tr("Review.command", "Runs a command") }
         // words: draft
-        static let network = "New network address"
+        static var network: String { tr("Review.network", "New network address") }
         // words: draft
-        static let build = "Build setting"
+        static var build: String { tr("Review.build", "Build setting") }
         // words: draft
-        static let agent = "Agent instruction"
+        static var agent: String { tr("Review.agent", "Agent instruction") }
         // words: draft
-        static let deleted = "File removed"
+        static var deleted: String { tr("Review.deleted", "File removed") }
         // words: draft
-        static let interface = "Public interface"
+        static var interface: String { tr("Review.interface", "Public interface") }
         // words: draft
-        static let untested = "Untested branch"
+        static var untested: String { tr("Review.untested", "Untested branch") }
         // words: draft
-        static let moved = "Moved code folded"
+        static var moved: String { tr("Review.moved", "Moved code folded") }
         // words: draft
-        static func reviewWith(_ agent: String) -> String { "Review with \(agent)" }
+        static func reviewWith(_ agent: String) -> String { tr("Review.reviewWith", "Review with {1}", "\(agent)") }
         // words: draft
-        static let reviewLocal = "Review locally"
+        static var reviewLocal: String { tr("Review.reviewLocal", "Review locally") }
         // words: draft
-        static let reviewing = "Reviewing changes against the goal"
+        static var reviewing: String { tr("Review.reviewing", "Reviewing changes against the goal") }
         // words: draft
-        static let stale = "Out of date after edits"
+        static var stale: String { tr("Review.stale", "Out of date after edits") }
         // words: draft
-        static let reviewAgain = "Review again"
+        static var reviewAgain: String { tr("Review.reviewAgain", "Review again") }
         // words: draft
-        static let stop = "Stop"
+        static var stop: String { tr("Review.stop", "Stop") }
         // words: draft
-        static let noAgent = "No agent ready on this Mac to review these changes."
+        static var noAgent: String { tr("Review.noAgent", "No agent ready on this Mac to review these changes.") }
         // words: draft
-        static let rounds = "Automatic fix rounds"
+        static var rounds: String { tr("Review.rounds", "Automatic fix rounds") }
         // words: draft
-        static let roundsNote = "Sends failed checks back to the agent up to this many times."
+        static var roundsNote: String { tr("Review.roundsNote", "Sends failed checks back to the agent up to this many times.") }
         // words: draft
-        static let readFirstLabel = "Read first"
+        static var readFirstLabel: String { tr("Review.readFirstLabel", "Read first") }
         // words: draft
-        static func readFirstHint(_ file: String) -> String { "Opens \(file)" }
+        static func readFirstHint(_ file: String) -> String { tr("Review.readFirstHint", "Opens {1}", "\(file)") }
         // words: draft
-        static let findPlaceholder = "Find file or changed line"
+        static var findPlaceholder: String { tr("Review.findPlaceholder", "Find file or changed line") }
         // words: draft
-        static let clear = "Clear"
+        static var clear: String { tr("Review.clear", "Clear") }
         // words: draft
-        static func showMore(_ count: Int) -> String { "Show \(CountWords.number(count)) more" }
+        static func showMore(_ count: Int) -> String { tr("Review.showMore", "Show {1} more", "\(CountWords.number(count))") }
         // words: draft
-        static let reviewFailed = "Review failed."
+        static var reviewFailed: String { tr("Review.reviewFailed", "Review failed.") }
         // words: draft
-        static let reviewCancelled = "Review stopped."
+        static var reviewCancelled: String { tr("Review.reviewCancelled", "Review stopped.") }
         // words: draft
-        static func reviewSheetTitle(_ agent: String) -> String { "Review with \(agent)?" }
+        static func reviewSheetTitle(_ agent: String) -> String { tr("Review.reviewSheetTitle", "Review with {1}?", "\(agent)") }
         // words: draft
-        static let reviewSheetLocalTitle = "Review locally?"
+        static var reviewSheetLocalTitle: String { tr("Review.reviewSheetLocalTitle", "Review locally?") }
         // words: draft
         static func reviewSheetNote(_ agent: String) -> String {
-            "Sends these changes to \(agent) in read-only mode to compare against the agreed goal."
+            tr("Review.reviewSheetNote", "Sends these changes to {1} in read-only mode to compare against the agreed goal.", "\(agent)")
         }
         // words: draft
-        static let reviewSheetLocalNote = "Uses the model on your Mac in read-only mode. Nothing leaves your Mac."
+        static var reviewSheetLocalNote: String { tr("Review.reviewSheetLocalNote", "Uses the model on your Mac in read-only mode. Nothing leaves your Mac.") }
         // words: draft
-        static let startReview = "Review"
+        static var startReview: String { tr("Review.startReview", "Review") }
         // words: draft
         static func folded(_ why: String) -> String {
             switch why {
             case "moved": return moved
-            case "lock": return "Lock file folded"
-            case "generated": return "Generated file folded"
-            case "whitespace": return "Whitespace folded"
-            case "renamed": return "Renamed file folded"
+            case "lock": return tr("Review.folded", "Lock file folded")
+            case "generated": return tr("Review.folded.2", "Generated file folded")
+            case "whitespace": return tr("Review.folded.3", "Whitespace folded")
+            case "renamed": return tr("Review.folded.4", "Renamed file folded")
             default: return why
             }
         }
         // words: draft
-        static let blockedBucket = "Needs you"
+        static var blockedBucket: String { tr("Review.blockedBucket", "Needs you") }
         // words: draft
-        static let flaggedBucket = "Read first"
+        static var flaggedBucket: String { tr("Review.flaggedBucket", "Read first") }
         // words: draft
-        static let otherBucket = "Other files"
+        static var otherBucket: String { tr("Review.otherBucket", "Other files") }
         // words: draft
-        static let fineBucket = "Reviewed and folded"
+        static var fineBucket: String { tr("Review.fineBucket", "Reviewed and folded") }
         // words: draft
-        static func fineWithReason(_ reason: String) -> String { "\(Copy.Changes.isFine), \(reason)" }
+        static func fineWithReason(_ reason: String) -> String { tr("Review.fineWithReason", "{1}, {2}", "\(Copy.Changes.isFine)", "\(reason)") }
         // words: draft
-        static func noteOnLine(_ line: Int) -> String { "Line \(CountWords.number(line))" }
+        static func noteOnLine(_ line: Int) -> String { tr("Review.noteOnLine", "Line {1}", "\(CountWords.number(line))") }
     }
 
     // MARK: - Merge queue, hooks, pull requests, issues, and line origin
@@ -3011,119 +3024,119 @@ enum Copy {
     enum MergeQueue {
         // words: draft
         static func mergeAll(_ count: Int, branch: String = "main") -> String {
-            count == 1 ? "Merge into \(branch)" : "Merge all \(CountWords.number(count))"
+            count == 1 ? tr("MergeQueue.mergeAll", "Merge into {1}", "\(branch)") : tr("MergeQueue.mergeAll.2", "Merge all {1}", "\(CountWords.number(count))")
         }
         // words: draft
         static func confirmTitle(_ count: Int, branch: String = "main") -> String {
-            count == 1 ? "Merge 1 session into \(branch)?" : "Merge \(CountWords.number(count)) sessions into \(branch)?"
+            trPlural("MergeQueue.confirmTitle", count, "Merge {1} session into {2}?", "Merge {1} sessions into {2}?", "\(CountWords.number(count))", "\(branch)")
         }
         // words: draft
         static func confirmNote(branch: String = "main") -> String {
-            "Merges in order, runs checks, and verifies lines in \(branch)."
+            tr("MergeQueue.confirmNote", "Merges in order, runs checks, and verifies lines in {1}.", "\(branch)")
         }
         // words: draft
-        static let autoResolve = "Ask agents to resolve clashes"
+        static var autoResolve: String { tr("MergeQueue.autoResolve", "Ask agents to resolve clashes") }
         // words: draft
-        static let autoResolveNote = "Sends both versions and both goals, up to 2 rounds."
+        static var autoResolveNote: String { tr("MergeQueue.autoResolveNote", "Sends both versions and both goals, up to 2 rounds.") }
         // words: draft
-        static func confirmButton(_ count: Int) -> String { "Merge \(CountWords.number(count))" }
+        static func confirmButton(_ count: Int) -> String { tr("MergeQueue.confirmButton", "Merge {1}", "\(CountWords.number(count))") }
         // words: draft
-        static let heading = "Merge queue"
+        static var heading: String { tr("MergeQueue.heading", "Merge queue") }
         // words: draft
-        static func waitingFor(_ title: String) -> String { "Waiting for \(title)" }
+        static func waitingFor(_ title: String) -> String { tr("MergeQueue.waitingFor", "Waiting for {1}", "\(title)") }
         // words: draft
         static func resolvingClash(round: Int, of total: Int = 2) -> String {
-            "Resolving clash, round \(CountWords.number(round)) of \(CountWords.number(total))"
+            tr("MergeQueue.resolvingClash", "Resolving clash, round {1} of {2}", "\(CountWords.number(round))", "\(CountWords.number(total))")
         }
         // words: draft
-        static func stackedOn(_ title: String) -> String { "Stacked on \(title)" }
+        static func stackedOn(_ title: String) -> String { tr("MergeQueue.stackedOn", "Stacked on {1}", "\(title)") }
         // words: draft
-        static let cancel = "Cancel"
+        static var cancel: String { tr("MergeQueue.cancel", "Cancel") }
         // words: draft
         static func haltedLost(_ lines: Int, branch: String = "main") -> String {
-            "Merge queue stopped because \(CountWords.lines(lines)) \(lines == 1 ? "is" : "are") missing from \(branch)."
+            trPlural("MergeQueue.haltedLost", lines, "Merge queue stopped because {1} is missing from {2}.", "Merge queue stopped because {1} are missing from {2}.", "\(CountWords.lines(lines))", "\(branch)")
         }
         // words: draft
-        static func trashIn(hours: Int) -> String { "Moves to Trash in \(CountWords.number(hours)) h" }
+        static func trashIn(hours: Int) -> String { tr("MergeQueue.trashIn", "Moves to Trash in {1} h", "\(CountWords.number(hours))") }
         // words: draft
         static func trashedAfterDay(branch: String = "main") -> String {
-            "Moved copy to Trash after 1 day in \(branch)"
+            tr("MergeQueue.trashedAfterDay", "Moved copy to Trash after 1 day in {1}", "\(branch)")
         }
         // words: draft
-        static let autoTrashRule = "Move verified copies to Trash"
+        static var autoTrashRule: String { tr("MergeQueue.autoTrashRule", "Move verified copies to Trash") }
         // words: draft
-        static let stripNamesRule = "Leave agent names out of commits"
+        static var stripNamesRule: String { tr("MergeQueue.stripNamesRule", "Leave agent names out of commits") }
         // words: draft
         static func fetchRule(branch: String = "main") -> String {
-            "Fetch \(branch) before starting or merging"
+            tr("MergeQueue.fetchRule", "Fetch {1} before starting or merging", "\(branch)")
         }
         // words: draft
-        static let hostAccountRule = "Account for this project"
+        static var hostAccountRule: String { tr("MergeQueue.hostAccountRule", "Account for this project") }
         // words: draft
-        static let changeOnMac = "Change on your Mac."
+        static var changeOnMac: String { tr("MergeQueue.changeOnMac", "Change on your Mac.") }
         // words: draft
-        static let cancelling = "Canceling"
+        static var cancelling: String { tr("MergeQueue.cancelling", "Canceling") }
         // words: draft
-        static let autoTrashOff = "Off"
+        static var autoTrashOff: String { tr("MergeQueue.autoTrashOff", "Off") }
         // words: draft
         static func autoTrashHours(_ hours: Int) -> String {
-            if hours == 1 { return "1 hour" }
-            if hours == 24 { return "1 day" }
-            if hours % 24 == 0 { return "\(CountWords.number(hours / 24)) days" }
-            return "\(CountWords.number(hours)) hours"
+            if hours == 1 { return tr("MergeQueue.autoTrashHours", "1 hour") }
+            if hours == 24 { return tr("MergeQueue.autoTrashHours.2", "1 day") }
+            if hours % 24 == 0 { return tr("MergeQueue.autoTrashHours.3", "{1} days", "\(CountWords.number(hours / 24))") }
+            return tr("MergeQueue.autoTrashHours.4", "{1} hours", "\(CountWords.number(hours))")
         }
         // words: draft
-        static let ruleOn = "On"
+        static var ruleOn: String { tr("MergeQueue.ruleOn", "On") }
         // words: draft
-        static let ruleOff = "Off"
+        static var ruleOff: String { tr("MergeQueue.ruleOff", "Off") }
         // words: draft
-        static let fetchRuleOn = "Fetches before starting or merging."
+        static var fetchRuleOn: String { tr("MergeQueue.fetchRuleOn", "Fetches before starting or merging.") }
         // words: draft
-        static let fetchRuleOff = "Uses the local branch until you fetch."
+        static var fetchRuleOff: String { tr("MergeQueue.fetchRuleOff", "Uses the local branch until you fetch.") }
         // words: draft
-        static func everythingIn(_ branch: String = "main") -> String { "Everything is in \(branch)" }
+        static func everythingIn(_ branch: String = "main") -> String { tr("MergeQueue.everythingIn", "Everything is in {1}", "\(branch)") }
         // words: draft
-        static let readyOutsideQueue = "Ready outside queue"
+        static var readyOutsideQueue: String { tr("MergeQueue.readyOutsideQueue", "Ready outside queue") }
         // words: draft
         static func inMainTrashNote(_ branch: String = "main") -> String {
-            "In \(branch), copies move to Trash after 1 day."
+            tr("MergeQueue.inMainTrashNote", "In {1}, copies move to Trash after 1 day.", "\(branch)")
         }
         // words: draft
-        static let autoTrashNever = "Never"
+        static var autoTrashNever: String { tr("MergeQueue.autoTrashNever", "Never") }
         // words: draft
-        static let autoTrashDay = "1 day"
+        static var autoTrashDay: String { tr("MergeQueue.autoTrashDay", "1 day") }
         // words: draft
-        static let autoTrashWeek = "7 days"
+        static var autoTrashWeek: String { tr("MergeQueue.autoTrashWeek", "7 days") }
         // words: draft
-        static let revokeHooks = "Revoke trusted hooks"
+        static var revokeHooks: String { tr("MergeQueue.revokeHooks", "Revoke trusted hooks") }
         // words: draft
-        static let publishProject = "Publish repository"
+        static var publishProject: String { tr("MergeQueue.publishProject", "Publish repository") }
         // words: draft
-        static let publishName = "Repository name"
+        static var publishName: String { tr("MergeQueue.publishName", "Repository name") }
         // words: draft
-        static let publishPrivate = "Private"
+        static var publishPrivate: String { tr("MergeQueue.publishPrivate", "Private") }
         // words: draft
-        static let publishPublic = "Public"
+        static var publishPublic: String { tr("MergeQueue.publishPublic", "Public") }
         // words: draft
-        static let publishButton = "Publish"
+        static var publishButton: String { tr("MergeQueue.publishButton", "Publish") }
         // words: draft
-        static let publishing = "Publishing"
+        static var publishing: String { tr("MergeQueue.publishing", "Publishing") }
         // words: draft
-        static let showMore = "Show more"
+        static var showMore: String { tr("MergeQueue.showMore", "Show more") }
         // words: draft
-        static let checkingRequests = "Checking pull requests"
+        static var checkingRequests: String { tr("MergeQueue.checkingRequests", "Checking pull requests") }
         // words: draft
-        static let checkingIssues = "Checking issues"
+        static var checkingIssues: String { tr("MergeQueue.checkingIssues", "Checking issues") }
         // words: draft
-        static let rulesHeading = "Settings"
+        static var rulesHeading: String { tr("MergeQueue.rulesHeading", "Settings") }
         // words: draft
-        static let pullRequestsHeading = "Pull requests"
+        static var pullRequestsHeading: String { tr("MergeQueue.pullRequestsHeading", "Pull requests") }
         // words: draft
-        static let issuesSearch = "Search issues"
+        static var issuesSearch: String { tr("MergeQueue.issuesSearch", "Search issues") }
         // words: draft
-        static let targetBranch = "Target branch"
+        static var targetBranch: String { tr("MergeQueue.targetBranch", "Target branch") }
         // words: draft
-        static let remoteCreated = "Repository published"
+        static var remoteCreated: String { tr("MergeQueue.remoteCreated", "Repository published") }
         // words: draft
         static func issuePrompt(number: Int, title: String) -> String {
             "Work on issue #\(number): \(title)"
@@ -3133,202 +3146,202 @@ enum Copy {
     enum Hook {
         // words: draft
         static func runs(_ name: String, _ summary: String) -> String {
-            "Hook \(name) runs `\(summary)`"
+            tr("Hook.runs", "Hook {1} runs `{2}`", "\(name)", "\(summary)")
         }
         // words: draft
-        static let trust = "Allow hook"
+        static var trust: String { tr("Hook.trust", "Allow hook") }
         // words: draft
-        static let changed = "This hook changed since you allowed it."
+        static var changed: String { tr("Hook.changed", "This hook changed since you allowed it.") }
         // words: draft
-        static let missingHash = "This hook wasn’t allowed because its approval has no file hash. Review and trust it again."
+        static var missingHash: String { tr("Hook.missingHash", "This hook wasn’t allowed because its approval has no file hash. Review and trust it again.") }
         // words: draft
-        static let show = "Show hook"
+        static var show: String { tr("Hook.show", "Show hook") }
         // words: draft
-        static let hide = "Hide hook"
+        static var hide: String { tr("Hook.hide", "Hide hook") }
     }
 
     enum PullRequest {
         // words: draft
-        static func tab(_ number: Int) -> String { "PR \(number)" }
+        static func tab(_ number: Int) -> String { tr("PullRequest.tab", "PR {1}", "\(number)") }
         // words: draft
         static func checksFailed(_ count: Int, number: Int) -> String {
-            "\(CountWords.number(count, "check", "checks")) failed on pull request \(number)"
+            trPlural("PullRequest.checksFailed", count, "{1} check failed on pull request {2}", "{1} checks failed on pull request {2}", "\(CountWords.number(count))", "\(number)")
         }
         // words: draft
         static func unresolvedComments(_ count: Int, number: Int) -> String {
-            "\(CountWords.number(count, "unresolved comment", "unresolved comments")) on pull request \(number)"
+            trPlural("PullRequest.unresolvedComments", count, "{1} unresolved comment on pull request {2}", "{1} unresolved comments on pull request {2}", "\(CountWords.number(count))", "\(number)")
         }
         // words: draft
-        static let wakeToggle = "Wake agent on failures"
+        static var wakeToggle: String { tr("PullRequest.wakeToggle", "Wake agent on failures") }
         // words: draft
-        static let wakeNote = "Edits and checks locally. Never pushes or replies on its own."
+        static var wakeNote: String { tr("PullRequest.wakeNote", "Edits and checks locally. Never pushes or replies on its own.") }
         // words: draft
-        static let merge = "Merge pull request"
+        static var merge: String { tr("PullRequest.merge", "Merge pull request") }
         // words: draft
-        static let squash = "Squash and merge"
+        static var squash: String { tr("PullRequest.squash", "Squash and merge") }
         // words: draft
-        static let enableAutoMerge = "Enable auto-merge"
+        static var enableAutoMerge: String { tr("PullRequest.enableAutoMerge", "Enable auto-merge") }
         // words: draft
-        static let disableAutoMerge = "Disable auto-merge"
+        static var disableAutoMerge: String { tr("PullRequest.disableAutoMerge", "Disable auto-merge") }
         // words: draft
-        static let markReady = "Mark ready"
+        static var markReady: String { tr("PullRequest.markReady", "Mark ready") }
         // words: draft
-        static let close = "Close"
+        static var close: String { tr("PullRequest.close", "Close") }
         // words: draft
-        static let reopen = "Reopen"
+        static var reopen: String { tr("PullRequest.reopen", "Reopen") }
         // words: draft
-        static let postReply = "Post reply"
+        static var postReply: String { tr("PullRequest.postReply", "Post reply") }
         // words: draft
-        static let pushUpdate = "Push update"
+        static var pushUpdate: String { tr("PullRequest.pushUpdate", "Push update") }
         // words: draft
-        static func retargetTo(_ branch: String) -> String { "Retarget to \(branch)" }
+        static func retargetTo(_ branch: String) -> String { tr("PullRequest.retargetTo", "Retarget to {1}", "\(branch)") }
         // words: draft
-        static let filterMine = "Mine"
+        static var filterMine: String { tr("PullRequest.filterMine", "Mine") }
         // words: draft
-        static let filterReview = "Needs review"
+        static var filterReview: String { tr("PullRequest.filterReview", "Needs review") }
         // words: draft
-        static let filterOpen = "All open"
+        static var filterOpen: String { tr("PullRequest.filterOpen", "All open") }
         // words: draft
-        static let empty = "No open pull requests"
+        static var empty: String { tr("PullRequest.empty", "No open pull requests") }
         // words: draft
-        static func openOn(_ host: String) -> String { "Open on \(host)" }
+        static func openOn(_ host: String) -> String { tr("PullRequest.openOn", "Open on {1}", "\(host)") }
         // words: draft
         static func notSignedIn(host: String, command: String) -> String {
-            "Not signed in to \(host). Run `\(command)` in Terminal."
+            tr("PullRequest.notSignedIn", "Not signed in to {1}. Run `{2}` in Terminal.", "\(host)", "\(command)")
         }
         // words: draft
-        static let draftLabel = "Suggested text, edit before sending"
+        static var draftLabel: String { tr("PullRequest.draftLabel", "Suggested text, edit before sending") }
         // words: draft
-        static let heading = "Pull requests"
+        static var heading: String { tr("PullRequest.heading", "Pull requests") }
         // words: draft
-        static let checking = "Checking pull requests"
+        static var checking: String { tr("PullRequest.checking", "Checking pull requests") }
         // words: draft
-        static let showMore = "Show more"
+        static var showMore: String { tr("PullRequest.showMore", "Show more") }
         // words: draft
         static func commentsHeading(_ unresolved: Int) -> String {
-            unresolved > 0 ? "Comments, \(CountWords.number(unresolved)) unresolved" : "Comments"
+            unresolved > 0 ? tr("PullRequest.commentsHeading", "Comments, {1} unresolved", "\(CountWords.number(unresolved))") : tr("PullRequest.commentsHeading.2", "Comments")
         }
         // words: draft
-        static let replyPlaceholder = "Write a reply"
+        static var replyPlaceholder: String { tr("PullRequest.replyPlaceholder", "Write a reply") }
         // words: draft
-        static let posting = "Posting"
+        static var posting: String { tr("PullRequest.posting", "Posting") }
         // words: draft
-        static let localEditsOnly = "Local edits only until you push."
+        static var localEditsOnly: String { tr("PullRequest.localEditsOnly", "Local edits only until you push.") }
         // words: draft
         static func watchRoundsReached(_ round: Int) -> String {
-            "Stopped after \(CountWords.number(round, "round", "rounds"))."
+            trPlural("PullRequest.watchRoundsReached", round, "Stopped after {1} round.", "Stopped after {1} rounds.", "\(CountWords.number(round))")
         }
         // words: draft
-        static let resolved = "Resolved"
-        static let outdated = "Earlier version" // words: draft
+        static var resolved: String { tr("PullRequest.resolved", "Resolved") }
+        static var outdated: String { tr("PullRequest.outdated", "Earlier version") } // words: draft
         // words: draft
-        static let drafting = "Drafting"
+        static var drafting: String { tr("PullRequest.drafting", "Drafting") }
         // words: draft
-        static let draftText = "Draft text"
+        static var draftText: String { tr("PullRequest.draftText", "Draft text") }
         // words: draft
-        static let gitOptions = "Git options"
+        static var gitOptions: String { tr("PullRequest.gitOptions", "Git options") }
         // words: draft
-        static let autoMergeOn = "Auto-merge on"
+        static var autoMergeOn: String { tr("PullRequest.autoMergeOn", "Auto-merge on") }
         // words: draft
-        static let autoMergeOff = "Auto-merge off"
+        static var autoMergeOff: String { tr("PullRequest.autoMergeOff", "Auto-merge off") }
         // words: draft
-        static let reviewers = "Reviewers"
+        static var reviewers: String { tr("PullRequest.reviewers", "Reviewers") }
         // words: draft
         static func confirmMerge(_ number: Int, sha: String?) -> String {
-            if let sha, !sha.isEmpty { return "Merge pull request \(number) at \(sha)?" }
-            return "Merge pull request \(number)?"
+            if let sha, !sha.isEmpty { return tr("PullRequest.confirmMerge", "Merge pull request {1} at {2}?", "\(number)", "\(sha)") }
+            return tr("PullRequest.confirmMerge.2", "Merge pull request {1}?", "\(number)")
         }
         // words: draft
         static func confirmSquash(_ number: Int, sha: String?) -> String {
-            if let sha, !sha.isEmpty { return "Squash and merge pull request \(number) at \(sha)?" }
-            return "Squash and merge pull request \(number)?"
+            if let sha, !sha.isEmpty { return tr("PullRequest.confirmSquash", "Squash and merge pull request {1} at {2}?", "\(number)", "\(sha)") }
+            return tr("PullRequest.confirmSquash.2", "Squash and merge pull request {1}?", "\(number)")
         }
         // words: draft
         static func confirmClose(_ number: Int) -> String {
-            "Close pull request \(number)?"
+            tr("PullRequest.confirmClose", "Close pull request {1}?", "\(number)")
         }
         // words: draft
-        static let confirmNote = "This runs on the remote host right away."
+        static var confirmNote: String { tr("PullRequest.confirmNote", "This runs on the remote host right away.") }
         // words: draft
-        static let noDetails = "Update Hypergravity on your Mac to use pull request actions."
+        static var noDetails: String { tr("PullRequest.noDetails", "Update Hypergravity on your Mac to use pull request actions.") }
         // words: draft
-        static let noPullRequest = "No pull request"
+        static var noPullRequest: String { tr("PullRequest.noPullRequest", "No pull request") }
         // words: draft
-        static let loading = "Checking pull request"
+        static var loading: String { tr("PullRequest.loading", "Checking pull request") }
         // words: draft
-        static let checksHeading = "Checks"
+        static var checksHeading: String { tr("PullRequest.checksHeading", "Checks") }
         // words: draft
-        static let noChecks = "No checks reported"
+        static var noChecks: String { tr("PullRequest.noChecks", "No checks reported") }
         // words: draft
-        static let allChecksPassed = "All checks passed"
+        static var allChecksPassed: String { tr("PullRequest.allChecksPassed", "All checks passed") }
         // words: draft
-        static let checksRunning = "Checks running"
+        static var checksRunning: String { tr("PullRequest.checksRunning", "Checks running") }
         // words: draft
-        static let commentsHeading = "Comments"
+        static var commentsHeading: String { tr("PullRequest.commentsHeading.3", "Comments") }
         // words: draft
         static func commentsUnresolved(_ count: Int) -> String {
-            "Comments, \(CountWords.number(count)) unresolved"
+            tr("PullRequest.commentsUnresolved", "Comments, {1} unresolved", "\(CountWords.number(count))")
         }
         // words: draft
-        static let noComments = "No comments"
+        static var noComments: String { tr("PullRequest.noComments", "No comments") }
         // words: draft
-        static func intoBranch(_ branch: String) -> String { "Into \(branch)" }
+        static func intoBranch(_ branch: String) -> String { tr("PullRequest.intoBranch", "Into {1}", "\(branch)") }
         // words: draft
-        static let watchLimit = "Stopped after 3 rounds."
+        static var watchLimit: String { tr("PullRequest.watchLimit", "Stopped after 3 rounds.") }
         // words: draft
-        static let fallbackTab = "PR"
+        static var fallbackTab: String { tr("PullRequest.fallbackTab", "PR") }
     }
 
     enum Issues {
         // words: draft
-        static let heading = "Issues"
+        static var heading: String { tr("Issues.heading", "Issues") }
         // words: draft
-        static let empty = "No open issues"
+        static var empty: String { tr("Issues.empty", "No open issues") }
         // words: draft
-        static let startSession = "Start session"
+        static var startSession: String { tr("Issues.startSession", "Start session") }
         // words: draft
-        static let taintedNote = "This session read outside text. Commands and sends ask first."
+        static var taintedNote: String { tr("Issues.taintedNote", "This session read outside text. Commands and sends ask first.") }
         // words: draft
-        static let searchPrompt = "Search issues"
+        static var searchPrompt: String { tr("Issues.searchPrompt", "Search issues") }
         // words: draft
-        static let checking = "Checking issues"
+        static var checking: String { tr("Issues.checking", "Checking issues") }
         // words: draft
-        static let starting = "Starting"
+        static var starting: String { tr("Issues.starting", "Starting") }
     }
 
     enum WhyLine {
         // words: draft
-        static let menuItem = "Why is this line here?"
+        static var menuItem: String { tr("WhyLine.menuItem", "Why is this line here?") }
         // words: draft
-        static let heading = "Why is this line here?"
+        static var heading: String { tr("WhyLine.heading", "Why is this line here?") }
         // words: draft
-        static let checking = "Checking history"
+        static var checking: String { tr("WhyLine.checking", "Checking history") }
         // words: draft
-        static let missing = "Not committed yet"
+        static var missing: String { tr("WhyLine.missing", "Not committed yet") }
         // words: draft
-        static let openMessage = "Open message"
+        static var openMessage: String { tr("WhyLine.openMessage", "Open message") }
         // words: draft
-        static let commit = "Commit"
+        static var commit: String { tr("WhyLine.commit", "Commit") }
         // words: draft
-        static let earlierHistory = "Earlier history"
+        static var earlierHistory: String { tr("WhyLine.earlierHistory", "Earlier history") }
         // words: draft
-        static let heldBackNote = "Request text is hidden."
+        static var heldBackNote: String { tr("WhyLine.heldBackNote", "Request text is hidden.") }
         // words: draft
-        static let timedOut = "Still reading history. Try again in a moment."
+        static var timedOut: String { tr("WhyLine.timedOut", "Still reading history. Try again in a moment.") }
         // words: draft
-        static let cancel = "Cancel"
+        static var cancel: String { tr("WhyLine.cancel", "Cancel") }
         // words: draft
         static func outside(author: String?, date: String?) -> String {
             if let author, !author.isEmpty, let date, !date.isEmpty {
-                return "Committed by \(author) on \(date), outside Hypergravity"
+                return tr("WhyLine.outside", "Committed by {1} on {2}, outside Hypergravity", "\(author)", "\(date)")
             }
             if let author, !author.isEmpty {
-                return "Committed by \(author), outside Hypergravity"
+                return tr("WhyLine.outside.2", "Committed by {1}, outside Hypergravity", "\(author)")
             }
             if let date, !date.isEmpty {
-                return "Committed on \(date), outside Hypergravity"
+                return tr("WhyLine.outside.3", "Committed on {1}, outside Hypergravity", "\(date)")
             }
-            return "Committed outside Hypergravity"
+            return tr("WhyLine.outside.4", "Committed outside Hypergravity")
         }
     }
 
@@ -3337,421 +3350,421 @@ enum Copy {
     enum Tools {
         // words: draft
         /// Where: row under models on This Mac / Your Mac, and the Tools page title. Longest: 12.
-        static let title = "Tools"
+        static var title: String { tr("Tools.title", "Tools") }
         // words: draft
         /// Where: back button on Mac Tools page. Longest: 16.
-        static let back = "This Mac"
+        static var back: String { tr("Tools.back", "This Mac") }
         // words: draft
         /// Where: search field prompt and VoiceOver label on Tools. Longest: 30.
-        static let searchPlaceholder = "Search servers and skills"
+        static var searchPlaceholder: String { tr("Tools.searchPlaceholder", "Search servers and skills") }
         // words: draft
-        static let searchLabel = "Search servers and skills"
+        static var searchLabel: String { tr("Tools.searchLabel", "Search servers and skills") }
         // words: draft
         /// Where: shown when search matches no servers or skills. Longest: 36.
-        static let noMatch = "No matching servers or skills"
+        static var noMatch: String { tr("Tools.noMatch", "No matching servers or skills") }
         // words: draft
         /// Where: filled primary button on Tools. Longest: 16.
-        static let addServer = "Add server"
+        static var addServer: String { tr("Tools.addServer", "Add server") }
         // words: draft
         /// Where: filled button when the helper cannot be reached. Longest: 14.
-        static let tryAgain = "Try again"
+        static var tryAgain: String { tr("Tools.tryAgain", "Try again") }
 
         // words: draft
         /// Where: Web section heading and toggle title. Longest: 28.
-        static let webHeading = "Web"
+        static var webHeading: String { tr("Tools.webHeading", "Web") }
         // words: draft
-        static let webTitle = "Web search and reading"
+        static var webTitle: String { tr("Tools.webTitle", "Web search and reading") }
         // words: draft
         /// Where: explanation below the Web switch on Mac and iPhone. Longest: 120.
-        static let webNote = "Off until turned on. Models on this Mac send only your search words or exact URLs. Ask mode stays read-only."
+        static var webNote: String { tr("Tools.webNote", "Off until turned on. Models on this Mac send only your search words or exact URLs. Ask mode stays read-only.") }
         // words: draft
-        static let webNotePhone = "Off until turned on. Only search words or exact URLs leave your Mac."
+        static var webNotePhone: String { tr("Tools.webNotePhone", "Off until turned on. Only search words or exact URLs leave your Mac.") }
         // words: draft
         /// Where: Web provider and domain configuration rows. Longest: 24 each.
-        static let provider = "Provider"
+        static var provider: String { tr("Tools.provider", "Provider") }
         // words: draft
-        static let providerDuckDuckGo = "DuckDuckGo"
+        static var providerDuckDuckGo: String { tr("Tools.providerDuckDuckGo", "DuckDuckGo") }
         // words: draft
-        static let providerCustom = "Custom"
+        static var providerCustom: String { tr("Tools.providerCustom", "Custom") }
         // words: draft
-        static let providerChange = "Change"
+        static var providerChange: String { tr("Tools.providerChange", "Change") }
         // words: draft
-        static let allowedDomains = "Allowed domains"
+        static var allowedDomains: String { tr("Tools.allowedDomains", "Allowed domains") }
         // words: draft
-        static let allowedDomainsEmpty = "None yet"
+        static var allowedDomainsEmpty: String { tr("Tools.allowedDomainsEmpty", "None yet") }
         // words: draft
-        static let allowedDomainsEdit = "Edit"
+        static var allowedDomainsEdit: String { tr("Tools.allowedDomainsEdit", "Edit") }
         // words: draft
-        static let blockedDomains = "Blocked domains"
+        static var blockedDomains: String { tr("Tools.blockedDomains", "Blocked domains") }
         // words: draft
         /// Where: warning when editing a custom web search address with a new origin. Longest: 60.
-        static let originChangeWarning = "Changing this address deletes the saved key."
+        static var originChangeWarning: String { tr("Tools.originChangeWarning", "Changing this address deletes the saved key.") }
 
         // words: draft
         /// Where: MCP servers section heading and empty state. Longest: 36.
-        static let serversHeading = "MCP servers"
+        static var serversHeading: String { tr("Tools.serversHeading", "MCP servers") }
         // words: draft
-        static let serversEmpty = "No MCP servers added yet"
+        static var serversEmpty: String { tr("Tools.serversEmpty", "No MCP servers added yet") }
         // words: draft
         /// Where: trailing summary counts beside MCP servers heading. Longest: 24 each.
-        static func serversActive(_ count: Int) -> String { "\(CountWords.number(count)) active" }
+        static func serversActive(_ count: Int) -> String { tr("Tools.serversActive", "{1} active", "\(CountWords.number(count))") }
         // words: draft
         static func serversNeedSignIn(_ count: Int) -> String {
-            "\(CountWords.number(count)) \(count == 1 ? "needs" : "need") sign-in"
+            trPlural("Tools.serversNeedSignIn", count, "{1} needs sign-in", "{1} need sign-in", "\(CountWords.number(count))")
         }
 
         // words: draft
         /// Where: MCP server status labels. Longest: 24 each.
-        static let stateReady = "Ready"
+        static var stateReady: String { tr("Tools.stateReady", "Ready") }
         // words: draft
-        static let stateConnecting = "Connecting"
+        static var stateConnecting: String { tr("Tools.stateConnecting", "Connecting") }
         // words: draft
-        static let stateSigningIn = "Waiting for sign-in"
+        static var stateSigningIn: String { tr("Tools.stateSigningIn", "Waiting for sign-in") }
         // words: draft
-        static let stateSignInNeeded = "Sign-in needed"
+        static var stateSignInNeeded: String { tr("Tools.stateSignInNeeded", "Sign-in needed") }
         // words: draft
-        static let stateOff = "Off"
+        static var stateOff: String { tr("Tools.stateOff", "Off") }
         // words: draft
-        static let stateStopped = "Stopped"
+        static var stateStopped: String { tr("Tools.stateStopped", "Stopped") }
         // words: draft
-        static let stateFailed = "Failed"
+        static var stateFailed: String { tr("Tools.stateFailed", "Failed") }
         // words: draft
-        static let stateTooManyTools = "Too many tools"
+        static var stateTooManyTools: String { tr("Tools.stateTooManyTools", "Too many tools") }
 
         // words: draft
         /// Where: warning shown before saving a local command MCP server. Longest: 110.
-        static let stdioWarning = "This command runs on your Mac with your account. It does not receive your Hypergravity pairing key."
+        static var stdioWarning: String { tr("Tools.stdioWarning", "This command runs on your Mac with your account. It does not receive your Hypergravity pairing key.") }
         // words: draft
         /// Where: note beside a tool whose server marks it read-only. Longest: 32.
-        static let claimsReadOnly = "Server claims read-only"
+        static var claimsReadOnly: String { tr("Tools.claimsReadOnly", "Server claims read-only") }
         // words: draft
         /// Where: warning on a tool whose schema changed after approval. Longest: 80.
-        static let schemaChanged = "This tool changed since you allowed it. Review before allowing again."
+        static var schemaChanged: String { tr("Tools.schemaChanged", "This tool changed since you allowed it. Review before allowing again.") }
         // words: draft
         /// Where: notice on a server exposing more than 64 tools. Longest: 90.
         static func tooManyTools(_ count: Int) -> String {
-            "This server lists \(CountWords.number(count)) tools. Choose up to 64 to save conversation length."
+            tr("Tools.tooManyTools", "This server lists {1} tools. Choose up to 64 to save conversation length.", "\(CountWords.number(count))")
         }
         // words: draft
         /// Where: agent coverage line on server detail. Longest: 30.
         static func agentCoverage(_ count: Int, of total: Int = 4) -> String {
-            "Used by \(CountWords.number(count)) of \(CountWords.number(total)) agents"
+            tr("Tools.agentCoverage", "Used by {1} of {2} agents", "\(CountWords.number(count))", "\(CountWords.number(total))")
         }
 
         // words: draft
         /// Where: buttons and trust segments on server detail. Longest: 16 each.
-        static let signIn = "Sign in"
+        static var signIn: String { tr("Tools.signIn", "Sign in") }
         // words: draft
-        static let signInFailed = "Sign-in failed"
+        static var signInFailed: String { tr("Tools.signInFailed", "Sign-in failed") }
         // words: draft
-        static let cancel = "Cancel"
+        static var cancel: String { tr("Tools.cancel", "Cancel") }
         // words: draft
-        static let save = "Save"
+        static var save: String { tr("Tools.save", "Save") }
         // words: draft
-        static let add = "Add"
+        static var add: String { tr("Tools.add", "Add") }
         // words: draft
-        static let stop = "Stop"
+        static var stop: String { tr("Tools.stop", "Stop") }
         // words: draft
-        static let retry = "Retry"
+        static var retry: String { tr("Tools.retry", "Retry") }
         // words: draft
-        static let remove = "Remove"
+        static var remove: String { tr("Tools.remove", "Remove") }
         // words: draft
-        static let trustAsk = "Ask"
+        static var trustAsk: String { tr("Tools.trustAsk", "Ask") }
         // words: draft
-        static let trustAllow = "Allow"
+        static var trustAllow: String { tr("Tools.trustAllow", "Allow") }
         // words: draft
-        static let trustBlocked = "Block"
+        static var trustBlocked: String { tr("Tools.trustBlocked", "Block") }
 
         // words: draft
         /// Where: confirmation before removing an MCP server. Longest: 100.
-        static func removeServerTitle(_ name: String) -> String { "Remove \(name) server?" }
+        static func removeServerTitle(_ name: String) -> String { tr("Tools.removeServerTitle", "Remove {1} server?", "\(name)") }
         // words: draft
-        static let removeServerNote = "Stops its connection and deletes saved keys. Existing sessions keep their history."
+        static var removeServerNote: String { tr("Tools.removeServerNote", "Stops its connection and deletes saved keys. Existing sessions keep their history.") }
 
         // words: draft
         /// Where: Skills section heading, empty state, actions, and overflow links.
-        static let skillsHeading = "Skills"
+        static var skillsHeading: String { tr("Tools.skillsHeading", "Skills") }
         // words: draft
-        static let skillsEmpty = "No skills found. Add a folder or place a SKILL.md in a project."
+        static var skillsEmpty: String { tr("Tools.skillsEmpty", "No skills found. Add a folder or place a SKILL.md in a project.") }
         // words: draft
-        static let addFolder = "Add folder"
+        static var addFolder: String { tr("Tools.addFolder", "Add folder") }
         // words: draft
-        static let forgetFolder = "Forget"
+        static var forgetFolder: String { tr("Tools.forgetFolder", "Forget") }
         // words: draft
-        static let enable = "Enable"
+        static var enable: String { tr("Tools.enable", "Enable") }
         // words: draft
-        static let hide = "Hide"
+        static var hide: String { tr("Tools.hide", "Hide") }
         // words: draft
-        static let revealInFinder = "Reveal in Finder"
+        static var revealInFinder: String { tr("Tools.revealInFinder", "Reveal in Finder") }
         // words: draft
-        static func showAll(_ count: Int) -> String { "Show all \(CountWords.number(count))" }
+        static func showAll(_ count: Int) -> String { tr("Tools.showAll", "Show all {1}", "\(CountWords.number(count))") }
         // words: draft
-        static let showFewer = "Show fewer"
+        static var showFewer: String { tr("Tools.showFewer", "Show fewer") }
 
         // words: draft
         /// Where: skill detail capability cues and warnings.
-        static let cueCommands = "Mentions commands"
+        static var cueCommands: String { tr("Tools.cueCommands", "Mentions commands") }
         // words: draft
-        static let cueNetwork = "Mentions network"
+        static var cueNetwork: String { tr("Tools.cueNetwork", "Mentions network") }
         // words: draft
-        static let cueOutsideFiles = "Mentions outside files"
+        static var cueOutsideFiles: String { tr("Tools.cueOutsideFiles", "Mentions outside files") }
         // words: draft
-        static let skillUnseenWarning = "This skill contains invisible characters. Review before enabling."
+        static var skillUnseenWarning: String { tr("Tools.skillUnseenWarning", "This skill contains invisible characters. Review before enabling.") }
         // words: draft
-        static let skillShadowed = "Hidden by a project skill with the same name."
+        static var skillShadowed: String { tr("Tools.skillShadowed", "Hidden by a project skill with the same name.") }
 
         // words: draft
         /// Where: scanning state and phone-only boundary note. Longest: 40 each.
-        static let looking = "Checking servers and skills"
+        static var looking: String { tr("Tools.looking", "Checking servers and skills") }
         // words: draft
-        static let finishOnMac = "Finish on your Mac."
+        static var finishOnMac: String { tr("Tools.finishOnMac", "Finish on your Mac.") }
 
         // words: draft
         /// Where: approval lines for web searches, web reads, and MCP tools.
-        static func approveSearch(_ query: String) -> String { "Waiting to search the web for “\(query)”" }
+        static func approveSearch(_ query: String) -> String { tr("Tools.approveSearch", "Waiting to search the web for “{1}”", "\(query)") }
         // words: draft
-        static func approveFetch(_ place: String) -> String { "Waiting to read \(place)" }
+        static func approveFetch(_ place: String) -> String { tr("Tools.approveFetch", "Waiting to read {1}", "\(place)") }
         // words: draft
-        static func approveTool(_ tool: String, on server: String) -> String { "Waiting to run `\(tool)` on \(server)" }
+        static func approveTool(_ tool: String, on server: String) -> String { tr("Tools.approveTool", "Waiting to run `{1}` on {2}", "\(tool)", "\(server)") }
 
         // words: draft
         /// Where: session taint banner and external-agent note. Longest: 110.
         static func outsideReadNotice(_ first: String, moreCount: Int = 0) -> String {
             if moreCount <= 0 {
-                return "Read outside text from \(first). Commands and sends ask first, even in Auto."
+                return tr("Tools.outsideReadNotice", "Read outside text from {1}. Commands and sends ask first, even in Auto.", "\(first)")
             }
-            return "Read outside text from \(first) and \(CountWords.number(moreCount)) more. Commands and sends ask first, even in Auto."
+            return tr("Tools.outsideReadNotice.2", "Read outside text from {1} and {2} more. Commands and sends ask first, even in Auto.", "\(first)", "\(CountWords.number(moreCount))")
         }
         // words: draft
-        static let outsideReadExternalNote = "Commands already started by this agent may finish."
+        static var outsideReadExternalNote: String { tr("Tools.outsideReadExternalNote", "Commands already started by this agent may finish.") }
 
         // words: draft
         /// Where: Reset care button and confirmation on a tainted session.
-        static let resetCare = "Restore mode"
+        static var resetCare: String { tr("Tools.resetCare", "Restore mode") }
         // words: draft
-        static let resetCareTitle = "Restore session mode?"
+        static var resetCareTitle: String { tr("Tools.resetCareTitle", "Restore session mode?") }
         // words: draft
-        static let resetCareNote = "Commands and sends follow your session mode again."
+        static var resetCareNote: String { tr("Tools.resetCareNote", "Commands and sends follow your session mode again.") }
 
         // words: draft
         /// Where: errors for disabled web access, older helpers, and failed servers.
-        static let webDisabled = "Web access is turned off. Turn it on under This Mac, Tools."
+        static var webDisabled: String { tr("Tools.webDisabled", "Web access is turned off. Turn it on under This Mac, Tools.") }
         // words: draft
-        static let updateMac = "Update Hypergravity on your Mac to manage web access, MCP servers, and skills."
+        static var updateMac: String { tr("Tools.updateMac", "Update Hypergravity on your Mac to manage web access, MCP servers, and skills.") }
         // words: draft
-        static func serverFailed(_ name: String) -> String { "\(name) couldn’t start. Other MCP servers still work." }
+        static func serverFailed(_ name: String) -> String { tr("Tools.serverFailed", "{1} couldn’t start. Other MCP servers still work.", "\(name)") }
 
         // words: draft
         /// Where: Mac Tools forms, detail rows, and inline notes.
-        static let serverName = "Name"
+        static var serverName: String { tr("Tools.serverName", "Name") }
         // words: draft
         static let serverNamePlaceholder = "Linear"
         // words: draft
-        static let transport = "Connection"
+        static var transport: String { tr("Tools.transport", "Connection") }
         // words: draft
-        static let transportHTTP = "Remote address"
+        static var transportHTTP: String { tr("Tools.transportHTTP", "Remote address") }
         // words: draft
-        static let transportStdio = "Local command"
+        static var transportStdio: String { tr("Tools.transportStdio", "Local command") }
         // words: draft
-        static let serverURL = "Address"
+        static var serverURL: String { tr("Tools.serverURL", "Address") }
         // words: draft
         static let serverURLPlaceholder = "https://mcp.example.com/mcp"
         // words: draft
-        static let serverCommand = "Command"
+        static var serverCommand: String { tr("Tools.serverCommand", "Command") }
         // words: draft
         static let serverCommandPlaceholder = "npx"
         // words: draft
-        static let serverArgs = "Arguments"
+        static var serverArgs: String { tr("Tools.serverArgs", "Arguments") }
         // words: draft
         static let serverArgsPlaceholder = "-y server-package"
         // words: draft
-        static let serverEnvKeys = "Environment variables"
+        static var serverEnvKeys: String { tr("Tools.serverEnvKeys", "Environment variables") }
         // words: draft
-        static let serverEnvKeysPlaceholder = "One name per line"
+        static var serverEnvKeysPlaceholder: String { tr("Tools.serverEnvKeysPlaceholder", "One name per line") }
         // words: draft
-        static let serverAuth = "Sign-in"
+        static var serverAuth: String { tr("Tools.serverAuth", "Sign-in") }
         // words: draft
-        static let authNone = "None"
+        static var authNone: String { tr("Tools.authNone", "None") }
         // words: draft
-        static let authOAuth = "OAuth"
+        static var authOAuth: String { tr("Tools.authOAuth", "OAuth") }
         // words: draft
-        static let authHeader = "Header key"
+        static var authHeader: String { tr("Tools.authHeader", "Header key") }
         // words: draft
-        static let authEnv = "Environment key"
+        static var authEnv: String { tr("Tools.authEnv", "Environment key") }
         // words: draft
-        static let serverHeaderName = "Header name"
+        static var serverHeaderName: String { tr("Tools.serverHeaderName", "Header name") }
         // words: draft
         static let serverHeaderPlaceholder = "Authorization"
         // words: draft
-        static let serverScope = "Scope"
+        static var serverScope: String { tr("Tools.serverScope", "Scope") }
         // words: draft
-        static let scopeGlobal = "Global"
+        static var scopeGlobal: String { tr("Tools.scopeGlobal", "Global") }
         // words: draft
-        static let scopeProject = "Project"
+        static var scopeProject: String { tr("Tools.scopeProject", "Project") }
         // words: draft
-        static let serverProject = "Project folder"
+        static var serverProject: String { tr("Tools.serverProject", "Project folder") }
         // words: draft
         static let serverProjectPlaceholder = "/path/to/project"
         // words: draft
-        static let chooseFolder = "Choose"
+        static var chooseFolder: String { tr("Tools.chooseFolder", "Choose") }
         // words: draft
-        static let serverTimeout = "Timeout (seconds)"
+        static var serverTimeout: String { tr("Tools.serverTimeout", "Timeout (seconds)") }
         // words: draft
-        static let customURL = "Search address"
+        static var customURL: String { tr("Tools.customURL", "Search address") }
         // words: draft
         static let customURLPlaceholder = "https://search.example.com/query"
         // words: draft
         static let allowedDomainsPlaceholder = "docs.rs, github.com"
         // words: draft
-        static let blockedDomainsPlaceholder = "One domain per line"
+        static var blockedDomainsPlaceholder: String { tr("Tools.blockedDomainsPlaceholder", "One domain per line") }
         // words: draft
-        static let webKeyLabel = "API key"
+        static var webKeyLabel: String { tr("Tools.webKeyLabel", "API key") }
         // words: draft
-        static let webKeyPlaceholder = "Paste key"
+        static var webKeyPlaceholder: String { tr("Tools.webKeyPlaceholder", "Paste key") }
         // words: draft
-        static let clearKey = "Clear key"
+        static var clearKey: String { tr("Tools.clearKey", "Clear key") }
         // words: draft
-        static let secretHeading = "Sign-in"
+        static var secretHeading: String { tr("Tools.secretHeading", "Sign-in") }
         // words: draft
-        static let secretSaved = "Saved"
+        static var secretSaved: String { tr("Tools.secretSaved", "Saved") }
         // words: draft
-        static let secretNotSet = "Not set"
+        static var secretNotSet: String { tr("Tools.secretNotSet", "Not set") }
         // words: draft
-        static let secretValuePlaceholder = "Paste value"
+        static var secretValuePlaceholder: String { tr("Tools.secretValuePlaceholder", "Paste value") }
         // words: draft
-        static let envKeyName = "Variable name"
+        static var envKeyName: String { tr("Tools.envKeyName", "Variable name") }
         // words: draft
         static let envKeyPlaceholder = "API_TOKEN"
         // words: draft
-        static let processHeading = "Running process"
+        static var processHeading: String { tr("Tools.processHeading", "Running process") }
         // words: draft
-        static let toolsListHeading = "Tools"
+        static var toolsListHeading: String { tr("Tools.toolsListHeading", "Tools") }
         // words: draft
-        static let noToolsYet = "No tools reported yet"
+        static var noToolsYet: String { tr("Tools.noToolsYet", "No tools reported yet") }
         // words: draft
-        static let scriptsHeading = "Scripts"
+        static var scriptsHeading: String { tr("Tools.scriptsHeading", "Scripts") }
         // words: draft
-        static let allowedToolsHeading = "Allowed tools"
+        static var allowedToolsHeading: String { tr("Tools.allowedToolsHeading", "Allowed tools") }
         // words: draft
-        static let previewHeading = "SKILL.md"
+        static var previewHeading: String { tr("Tools.previewHeading", "SKILL.md") }
         // words: draft
-        static let detailsHeading = "Details"
+        static var detailsHeading: String { tr("Tools.detailsHeading", "Details") }
         // words: draft
-        static let cuesHeading = "Capabilities"
+        static var cuesHeading: String { tr("Tools.cuesHeading", "Capabilities") }
         // words: draft
-        static let skillFoldersHeading = "Skill folders"
+        static var skillFoldersHeading: String { tr("Tools.skillFoldersHeading", "Skill folders") }
         // words: draft
-        static let forgetFolderTitle = "Forget this folder?"
+        static var forgetFolderTitle: String { tr("Tools.forgetFolderTitle", "Forget this folder?") }
         // words: draft
-        static let forgetFolderNote = "Hypergravity stops looking here. Files on disk stay untouched."
+        static var forgetFolderNote: String { tr("Tools.forgetFolderNote", "Hypergravity stops looking here. Files on disk stay untouched.") }
         // words: draft
-        static let done = "Done"
+        static var done: String { tr("Tools.done", "Done") }
         // words: draft
-        static let clear = "Clear"
+        static var clear: String { tr("Tools.clear", "Clear") }
         // words: draft
-        static let missingServer = "This server is no longer available."
+        static var missingServer: String { tr("Tools.missingServer", "This server is no longer available.") }
         // words: draft
-        static let missingSkill = "This skill is no longer available."
+        static var missingSkill: String { tr("Tools.missingSkill", "This skill is no longer available.") }
         // words: draft
-        static let invalidURL = "Enter an HTTPS address, or an HTTP address on localhost."
+        static var invalidURL: String { tr("Tools.invalidURL", "Enter an HTTPS address, or an HTTP address on localhost.") }
         // words: draft
-        static let nameRequired = "Enter a name."
+        static var nameRequired: String { tr("Tools.nameRequired", "Enter a name.") }
         // words: draft
-        static let commandRequired = "Enter a command."
+        static var commandRequired: String { tr("Tools.commandRequired", "Enter a command.") }
         // words: draft
-        static let projectRequired = "Choose a project folder."
+        static var projectRequired: String { tr("Tools.projectRequired", "Choose a project folder.") }
         // words: draft
-        static let invalidTimeout = "Enter a timeout from 5 to 120 seconds."
+        static var invalidTimeout: String { tr("Tools.invalidTimeout", "Enter a timeout from 5 to 120 seconds.") }
         // words: draft
-        static let envKeyRequired = "Enter a variable name."
+        static var envKeyRequired: String { tr("Tools.envKeyRequired", "Enter a variable name.") }
         // words: draft
-        static let headerNameRequired = "Enter a header name."
+        static var headerNameRequired: String { tr("Tools.headerNameRequired", "Enter a header name.") }
         // words: draft
-        static let requestTimedOut = "Request timed out. Try again."
+        static var requestTimedOut: String { tr("Tools.requestTimedOut", "Request timed out. Try again.") }
         // words: draft
-        static let webSaving = "Web settings are still saving. Try again in a moment."
+        static var webSaving: String { tr("Tools.webSaving", "Web settings are still saving. Try again in a moment.") }
         // words: draft
-        static let tooManyToolsCapped = "This server lists more than 64 tools. Only the first 64 are loaded here."
+        static var tooManyToolsCapped: String { tr("Tools.tooManyToolsCapped", "This server lists more than 64 tools. Only the first 64 are loaded here.") }
     }
 
     // MARK: - Limits, hand-over, guards, races, and split work
 
     enum Workers {
         // words: draft
-        static let heading = "Agents and limits"
+        static var heading: String { tr("Workers.heading", "Agents and limits") }
         // words: draft
-        static let aheadOfPace = "Running ahead of pace"
+        static var aheadOfPace: String { tr("Workers.aheadOfPace", "Running ahead of pace") }
         // words: draft
-        static let roomForLongWork = "Room for long work"
+        static var roomForLongWork: String { tr("Workers.roomForLongWork", "Room for long work") }
         // words: draft
-        static let paceTight = "Usage pace is tight"
+        static var paceTight: String { tr("Workers.paceTight", "Usage pace is tight") }
         // words: draft
-        static let noFinishedSessions = "No finished sessions yet"
+        static var noFinishedSessions: String { tr("Workers.noFinishedSessions", "No finished sessions yet") }
         // words: draft
-        static let deletedSession = "Deleted session"
+        static var deletedSession: String { tr("Workers.deletedSession", "Deleted session") }
         // words: draft
-        static let usageHeading = "Usage, last 7 days"
+        static var usageHeading: String { tr("Workers.usageHeading", "Usage, last 7 days") }
         // words: draft
-        static let noUsageRecorded = "No usage recorded in the last 7 days"
+        static var noUsageRecorded: String { tr("Workers.noUsageRecorded", "No usage recorded in the last 7 days") }
         // words: draft
-        static let noCostReported = "Doesn’t report cost"
+        static var noCostReported: String { tr("Workers.noCostReported", "Doesn’t report cost") }
         // words: draft
-        static let checkingStatus = "Checking status"
+        static var checkingStatus: String { tr("Workers.checkingStatus", "Checking status") }
         // words: draft
-        static let loadingUsage = "Loading usage"
+        static var loadingUsage: String { tr("Workers.loadingUsage", "Loading usage") }
         // words: draft
-        static let autoHandOver = "Hand over automatically when a limit is reached"
+        static var autoHandOver: String { tr("Workers.autoHandOver", "Hand over automatically when a limit is reached") }
         // words: draft
-        static let suggestLocal = "Suggest a model on this Mac when a limit is low"
+        static var suggestLocal: String { tr("Workers.suggestLocal", "Suggest a model on this Mac when a limit is low") }
         // words: draft
-        static let changeDefaultsOnMac = "Change defaults on your Mac."
+        static var changeDefaultsOnMac: String { tr("Workers.changeDefaultsOnMac", "Change defaults on your Mac.") }
         // words: draft
-        static let stopGuards = "Stop guards"
+        static var stopGuards: String { tr("Workers.stopGuards", "Stop guards") }
         // words: draft
-        static let noSnapshotNote = "No checkpoint for this folder. Check changed files before continuing."
+        static var noSnapshotNote: String { tr("Workers.noSnapshotNote", "No checkpoint for this folder. Check changed files before continuing.") }
         // words: draft
-        static let cleanHandOver = "Clean handover"
+        static var cleanHandOver: String { tr("Workers.cleanHandOver", "Clean handover") }
         // words: draft
-        static let startRace = "Start race"
+        static var startRace: String { tr("Workers.startRace", "Start race") }
         // words: draft
-        static let copyRemoved = "Copy removed"
+        static var copyRemoved: String { tr("Workers.copyRemoved", "Copy removed") }
         // words: draft
-        static let removeOtherCopy = "Remove other copy"
+        static var removeOtherCopy: String { tr("Workers.removeOtherCopy", "Remove other copy") }
         // words: draft
-        static let raceNeedsGit = "Races require a Git project so each agent works in its own copy."
+        static var raceNeedsGit: String { tr("Workers.raceNeedsGit", "Races require a Git project so each agent works in its own copy.") }
         // words: draft
-        static let splitPlan = "Split plan"
+        static var splitPlan: String { tr("Workers.splitPlan", "Split plan") }
         // words: draft
-        static let splitNeedsGit = "Split plans require a Git project."
+        static var splitNeedsGit: String { tr("Workers.splitNeedsGit", "Split plans require a Git project.") }
         // words: draft
-        static let mergeIntoMain = "Merge into main"
+        static var mergeIntoMain: String { tr("Workers.mergeIntoMain", "Merge into main") }
         // words: draft
-        static func keepRace(_ agent: String) -> String { "Keep \(agent)" }
+        static func keepRace(_ agent: String) -> String { tr("Workers.keepRace", "Keep {1}", "\(agent)") }
         // words: draft
         static func startParts(_ count: Int) -> String {
-            count == 1 ? "Start 1 part" : "Start \(CountWords.number(count)) parts" // words: draft
+            trPlural("Workers.startParts", count, "Start {1} part", "Start {1} parts", "\(CountWords.number(count))") // words: draft
         }
         // words: draft
-        static func mergeInto(_ branch: String) -> String { "Merge into \(branch)" }
+        static func mergeInto(_ branch: String) -> String { tr("Workers.mergeInto", "Merge into {1}", "\(branch)") }
         // words: draft
         static func handingOver(to agent: String, step: String?) -> String {
-            let place = step.flatMap { $0.isEmpty ? nil : " at \($0)" } ?? ""
-            return "Handing over to \(agent)\(place)" // words: draft
+            let place = step.flatMap { $0.isEmpty ? nil : tr("Workers.handingOver", " at {1}", "\($0)") } ?? ""
+            return tr("Workers.handingOver.2", "Handing over to {1}{2}", "\(agent)", "\(place)") // words: draft
         }
         // words: draft
         static func handOverFailed(_ agent: String) -> String {
-            "Couldn’t hand over to \(agent). Files are unchanged. Try again or pick another agent." // words: draft
+            tr("Workers.handOverFailed", "Couldn’t hand over to {1}. Files are unchanged. Try again or pick another agent.", "\(agent)") // words: draft
         }
         // words: draft
         static func remainingUsage(percent: Int, span: String, reset: String?) -> String {
-            let base = "\(CountWords.number(percent))% of \(span) left"
+            let base = tr("Workers.remainingUsage", "{1}% of {2} left", "\(CountWords.number(percent))", "\(span)")
             guard let reset, !reset.isEmpty else { return base }
-            return "\(base), resets \(reset)" // words: draft
+            return tr("Workers.remainingUsage.2", "{1}, resets {2}", "\(base)", "\(reset)") // words: draft
         }
         // words: draft
         static func guardsSummary(sameError: Int, noProgress: Int, minFreeGB: Double) -> String {
             let free = MemoryWords.number(minFreeGB)
-            return "Same error \(CountWords.number(sameError)) times, \(CountWords.number(noProgress)) turns without progress, emptied file, under \(free) GB free" // words: draft
+            return tr("Workers.guardsSummary", "Same error {1} times, {2} turns without progress, emptied file, under {3} GB free", "\(CountWords.number(sameError))", "\(CountWords.number(noProgress))", "\(free)") // words: draft
         }
         // words: draft
         static func record(
@@ -3762,125 +3775,125 @@ enum Copy {
             medianRounds: Double?
         ) -> String {
             guard sessions > 0 else { return noFinishedSessions }
-            let core = "\(CountWords.number(landed)) of \(CountWords.number(sessions)) reached main"
+            let core = tr("Workers.record", "{1} of {2} reached main", "\(CountWords.number(landed))", "\(CountWords.number(sessions))")
             var parts: [String] = []
             if let project, !project.isEmpty {
-                parts.append("In \(project), \(core)")
+                parts.append(tr("Workers.record.2", "In {1}, {2}", "\(project)", "\(core)"))
             } else {
                 parts.append(core)
             }
             if let medianMinutes {
-                parts.append("\(Int(max(0, medianMinutes).rounded())) min median")
+                parts.append(tr("Workers.record.3", "{1} min median", "\(Int(max(0, medianMinutes).rounded()))"))
             }
             if let medianRounds {
                 let count = Int(max(0, medianRounds).rounded())
-                parts.append(CountWords.number(count, "round", "rounds"))
+                parts.append(trPlural("CountWords.round", count, "{1} round", "{1} rounds", CountWords.number(count)))
             }
             return parts.joined(separator: ", ")
         }
         // words: draft
-        static func localCost(read: String) -> String { "\(read), $0" }
+        static func localCost(read: String) -> String { tr("Workers.localCost", "{1}, $0", "\(read)") }
         // words: draft
         static func apiCost(read: String, cachePercent: Int?, usd: String?) -> String {
-            var parts = ["\(read) read"]
-            if let cachePercent, cachePercent > 0 { parts.append("\(cachePercent)% cached") }
-            if let usd { parts.append("about \(usd) if billed by API") }
+            var parts = [tr("Workers.apiCost", "{1} read", "\(read)")]
+            if let cachePercent, cachePercent > 0 { parts.append(tr("Workers.apiCost.2", "{1}% cached", "\(cachePercent)")) }
+            if let usd { parts.append(tr("Workers.apiCost.3", "about {1} if billed by API", "\(usd)")) }
             return parts.joined(separator: ", ")
         }
         // words: draft
-        static let raceHeading = "Race"
+        static var raceHeading: String { tr("Workers.raceHeading", "Race") }
         // words: draft
-        static let splitPlanHeading = "Split plan"
+        static var splitPlanHeading: String { tr("Workers.splitPlanHeading", "Split plan") }
         // words: draft
-        static let recommended = "Recommended"
+        static var recommended: String { tr("Workers.recommended", "Recommended") }
         // words: draft
-        static let kept = "Kept"
+        static var kept: String { tr("Workers.kept", "Kept") }
         // words: draft
-        static let removeLoserTitle = "Remove the other copy?"
+        static var removeLoserTitle: String { tr("Workers.removeLoserTitle", "Remove the other copy?") }
         // words: draft
-        static let removeLoserNote = "Moves the other copy to Trash and archives its session. Race results stay saved."
+        static var removeLoserNote: String { tr("Workers.removeLoserNote", "Moves the other copy to Trash and archives its session. Race results stay saved.") }
         // words: draft
-        static let removeLoserConfirm = "Remove copy"
+        static var removeLoserConfirm: String { tr("Workers.removeLoserConfirm", "Remove copy") }
         // words: draft
-        static let racesUnavailable = "Update Hypergravity on your Mac to use races."
+        static var racesUnavailable: String { tr("Workers.racesUnavailable", "Update Hypergravity on your Mac to use races.") }
         // words: draft
-        static let groupsUnavailable = "Update Hypergravity on your Mac to use split plans."
+        static var groupsUnavailable: String { tr("Workers.groupsUnavailable", "Update Hypergravity on your Mac to use split plans.") }
         // words: draft
-        static let runsUnavailable = "Update Hypergravity on your Mac to see session history."
+        static var runsUnavailable: String { tr("Workers.runsUnavailable", "Update Hypergravity on your Mac to see session history.") }
         // words: draft
-        static let updateMacForWorkers = "Update Hypergravity on your Mac to see pacing, records, and usage."
+        static var updateMacForWorkers: String { tr("Workers.updateMacForWorkers", "Update Hypergravity on your Mac to see pacing, records, and usage.") }
         // words: draft
-        static let viewSessions = "Sessions"
+        static var viewSessions: String { tr("Workers.viewSessions", "Sessions") }
         // words: draft
-        static let viewGroup = "View plan"
+        static var viewGroup: String { tr("Workers.viewGroup", "View plan") }
         // words: draft
-        static let viewRace = "View race"
+        static var viewRace: String { tr("Workers.viewRace", "View race") }
         // words: draft
-        static let loadingRace = "Loading race"
+        static var loadingRace: String { tr("Workers.loadingRace", "Loading race") }
         // words: draft
-        static let loadingGroup = "Loading plan"
+        static var loadingGroup: String { tr("Workers.loadingGroup", "Loading plan") }
         // words: draft
-        static let draftingParts = "Drafting parts"
+        static var draftingParts: String { tr("Workers.draftingParts", "Drafting parts") }
         // words: draft
-        static let startingRace = "Starting 2 copies"
+        static var startingRace: String { tr("Workers.startingRace", "Starting 2 copies") }
         // words: draft
-        static let removingCopy = "Removing copy"
+        static var removingCopy: String { tr("Workers.removingCopy", "Removing copy") }
         // words: draft
-        static let racePromptPlaceholder = "Describe the task for both agents"
+        static var racePromptPlaceholder: String { tr("Workers.racePromptPlaceholder", "Describe the task for both agents") }
         // words: draft
-        static let raceNeedTwoAgents = "Choose 2 ready agents to compare."
+        static var raceNeedTwoAgents: String { tr("Workers.raceNeedTwoAgents", "Choose 2 ready agents to compare.") }
         // words: draft
-        static let racePromptRequired = "Enter a task before starting."
+        static var racePromptRequired: String { tr("Workers.racePromptRequired", "Enter a task before starting.") }
         // words: draft
-        static let raceFirstAgent = "First agent"
+        static var raceFirstAgent: String { tr("Workers.raceFirstAgent", "First agent") }
         // words: draft
-        static let raceSecondAgent = "Second agent"
+        static var raceSecondAgent: String { tr("Workers.raceSecondAgent", "Second agent") }
         // words: draft
-        static let touchesLabel = "Touches"
+        static var touchesLabel: String { tr("Workers.touchesLabel", "Touches") }
         // words: draft
-        static let afterLabel = "After"
+        static var afterLabel: String { tr("Workers.afterLabel", "After") }
         // words: draft
-        static let agentLabel = "Agent"
+        static var agentLabel: String { tr("Workers.agentLabel", "Agent") }
         // words: draft
-        static let readOnlyOn = "On"
+        static var readOnlyOn: String { tr("Workers.readOnlyOn", "On") }
         // words: draft
-        static let readOnlyOff = "Off"
+        static var readOnlyOff: String { tr("Workers.readOnlyOff", "Off") }
         // words: draft
-        static let cancel = "Cancel"
+        static var cancel: String { tr("Workers.cancel", "Cancel") }
         // words: draft
-        static let done = "Done"
+        static var done: String { tr("Workers.done", "Done") }
         // words: draft
-        static let tryAgain = "Try again"
+        static var tryAgain: String { tr("Workers.tryAgain", "Try again") }
         // words: draft
-        static let close = "Close"
+        static var close: String { tr("Workers.close", "Close") }
         // words: draft
-        static let showMore = "Show more"
+        static var showMore: String { tr("Workers.showMore", "Show more") }
         // words: draft
         static func planTitle(_ title: String, parts: Int) -> String {
-            parts > 1 ? "\(title) (\(CountWords.number(parts)) parts)" : title
+            parts > 1 ? tr("Workers.planTitle", "{1} ({2} parts)", "\(title)", "\(CountWords.number(parts))") : title
         }
         // words: draft
         static func partProgress(_ part: Int, of total: Int) -> String {
             guard part > 0, total > 0 else { return "" }
-            return "Part \(CountWords.number(part)) of \(CountWords.number(total))"
+            return tr("Workers.partProgress", "Part {1} of {2}", "\(CountWords.number(part))", "\(CountWords.number(total))")
         }
         // words: draft
-        static func groupWaitsFor(_ title: String) -> String { "Waiting for \(title)" }
+        static func groupWaitsFor(_ title: String) -> String { tr("Workers.groupWaitsFor", "Waiting for {1}", "\(title)") }
         // words: draft
         static func stageLabel(_ stage: String) -> String {
             switch stage {
-            case "draft": return "Draft"
-            case "waiting": return "Waiting"
-            case "starting": return "Starting"
-            case "working": return "Working"
-            case "landing": return "Merging"
-            case "ready": return "Ready"
-            case "needs_you": return "Needs you"
-            case "failed": return "Failed"
-            case "blocked": return "Needs you"
-            case "done": return "Done"
-            case "merged": return "Merged" // words: draft
-            case "landed": return "In main"
+            case "draft": return tr("Workers.stageLabel", "Draft")
+            case "waiting": return tr("Workers.stageLabel.2", "Waiting")
+            case "starting": return tr("Workers.stageLabel.3", "Starting")
+            case "working": return tr("Workers.stageLabel.4", "Working")
+            case "landing": return tr("Workers.stageLabel.5", "Merging")
+            case "ready": return tr("Workers.stageLabel.6", "Ready")
+            case "needs_you": return tr("Workers.stageLabel.7", "Needs you")
+            case "failed": return tr("Workers.stageLabel.8", "Failed")
+            case "blocked": return tr("Workers.stageLabel.9", "Needs you")
+            case "done": return tr("Workers.stageLabel.10", "Done")
+            case "merged": return tr("Workers.stageLabel.11", "Merged") // words: draft
+            case "landed": return tr("Workers.stageLabel.12", "In main")
             default: return stage
             }
         }
@@ -3895,487 +3908,487 @@ enum Copy {
     // MARK: - Speaking and listening
 
     enum Speaking {
-        static let nothingToRead = "Nothing to read aloud yet." // words: draft
-        static let readAloudHint = "Reads the last answer aloud" // words: draft
-        static let readSummaryHint = "Reads a summary of these changes aloud" // words: draft
-        static let micMode = "Microphone mode" // words: draft
-        static let firstMessage = "First message" // words: draft
-        static let morningReport = "Morning report" // words: draft
+        static var nothingToRead: String { tr("Speaking.nothingToRead", "Nothing to read aloud yet.") } // words: draft
+        static var readAloudHint: String { tr("Speaking.readAloudHint", "Reads the last answer aloud") } // words: draft
+        static var readSummaryHint: String { tr("Speaking.readSummaryHint", "Reads a summary of these changes aloud") } // words: draft
+        static var micMode: String { tr("Speaking.micMode", "Microphone mode") } // words: draft
+        static var firstMessage: String { tr("Speaking.firstMessage", "First message") } // words: draft
+        static var morningReport: String { tr("Speaking.morningReport", "Morning report") } // words: draft
         // words: draft
         /// Where: mic button label. Longest: 16.
-        static let dictate = "Dictate"
+        static var dictate: String { tr("Speaking.dictate", "Dictate") }
         // words: draft
         /// Where: VoiceOver hint and tooltip on the mic button. Longest: 48.
-        static let holdHint = "Hold to speak, or tap to start and stop"
+        static var holdHint: String { tr("Speaking.holdHint", "Hold to speak, or tap to start and stop") }
         // words: draft
         /// Where: mic mode picker options. Longest: 26 each.
-        static let modeDictate = "Dictate on this device"
+        static var modeDictate: String { tr("Speaking.modeDictate", "Dictate on this device") }
         // words: draft
-        static let modeRecordAudio = "Record audio"
+        static var modeRecordAudio: String { tr("Speaking.modeRecordAudio", "Record audio") }
         // words: draft
         /// Where: inline status while listening or preparing speech packs. Longest: 36 each.
-        static let listening = "Listening"
+        static var listening: String { tr("Speaking.listening", "Listening") }
         // words: draft
-        static let listeningWithDictionary = "Listening, project dictionary active"
+        static var listeningWithDictionary: String { tr("Speaking.listeningWithDictionary", "Listening, project dictionary active") }
         // words: draft
-        static let listeningForAnswer = "Listening for your answer"
+        static var listeningForAnswer: String { tr("Speaking.listeningForAnswer", "Listening for your answer") }
         // words: draft
-        static let confirming = "Confirming"
+        static var confirming: String { tr("Speaking.confirming", "Confirming") }
         // words: draft
-        static let preparingSpeech = "Preparing speech recognition"
+        static var preparingSpeech: String { tr("Speaking.preparingSpeech", "Preparing speech recognition") }
         // words: draft
-        static let preparingVoice = "Preparing voice"
+        static var preparingVoice: String { tr("Speaking.preparingVoice", "Preparing voice") }
         // words: draft
-        static let recordingAudio = "Recording audio"
+        static var recordingAudio: String { tr("Speaking.recordingAudio", "Recording audio") }
         // words: draft
-        static let stop = "Stop"
+        static var stop: String { tr("Speaking.stop", "Stop") }
         // words: draft
-        static let releaseHint = "Release to finish"
+        static var releaseHint: String { tr("Speaking.releaseHint", "Release to finish") }
         // words: draft
         /// Where: quiet note on an attached audio clip pill. Longest: 48.
-        static let clip = "Audio clip" // words: draft
-        static let audioClipNote = "Audio clip, leaves this device when sent"
+        static var clip: String { tr("Speaking.clip", "Audio clip") } // words: draft
+        static var audioClipNote: String { tr("Speaking.audioClipNote", "Audio clip, leaves this device when sent") }
         // words: draft
         /// Where: error lines for audio size, duration, frame cap, and model support. Longest: 80 each.
-        static let audioTooLarge = "This audio clip is over the 4 MB limit. Shorten it and try again."
+        static var audioTooLarge: String { tr("Speaking.audioTooLarge", "This audio clip is over the 4 MB limit. Shorten it and try again.") }
         // words: draft
-        static let audioTooLong = "This audio clip is over 5 minutes. Shorten it and try again."
+        static var audioTooLong: String { tr("Speaking.audioTooLong", "This audio clip is over 5 minutes. Shorten it and try again.") }
         // words: draft
-        static let messageTooLarge = "This message is over the 12 MB limit. Remove an image or shorten the clip."
+        static var messageTooLarge: String { tr("Speaking.messageTooLarge", "This message is over the 12 MB limit. Remove an image or shorten the clip.") }
         // words: draft
-        static let audioUnsupported = "This model doesn’t support audio. Choose another model or dictate instead."
+        static var audioUnsupported: String { tr("Speaking.audioUnsupported", "This model doesn’t support audio. Choose another model or dictate instead.") }
         // words: draft
         /// Where: error line when a dictation language pack is not installed locally. Longest: 80.
         static func missingLanguage(_ language: String) -> String {
-            "Speech recognition for \(language) isn’t installed."
+            tr("Speaking.missingLanguage", "Speech recognition for {1} isn’t installed.", "\(language)")
         }
         // words: draft
         /// Where: recovery buttons beside dictation errors. Longest: 20 each.
-        static let downloadLanguage = "Download language"
+        static var downloadLanguage: String { tr("Speaking.downloadLanguage", "Download language") }
         // words: draft
-        static let openSettings = "Open Settings"
+        static var openSettings: String { tr("Speaking.openSettings", "Open Settings") }
         // words: draft
         /// Where: inline undo button after filler cleanup and dictionary formatting. Longest: 16.
-        static let undoCleanup = "Undo cleanup"
+        static var undoCleanup: String { tr("Speaking.undoCleanup", "Undo cleanup") }
         // words: draft
         /// Where: pre-prompt note before microphone permission request. Longest: 90.
-        static let micPermissionNote = "Microphone audio stays on this device unless you record a clip to send."
+        static var micPermissionNote: String { tr("Speaking.micPermissionNote", "Microphone audio stays on this device unless you record a clip to send.") }
         // words: draft
         /// Where: errors when permissions or speech engines are unavailable. Longest: 70 each.
-        static let micDenied = "Microphone access is off in Settings. Turn it on to speak."
+        static var micDenied: String { tr("Speaking.micDenied", "Microphone access is off in Settings. Turn it on to speak.") }
         // words: draft
-        static let speechDenied = "Speech recognition is off in Settings. Turn it on to dictate."
+        static var speechDenied: String { tr("Speaking.speechDenied", "Speech recognition is off in Settings. Turn it on to dictate.") }
         // words: draft
-        static let micUnavailable = "Speech recognition isn’t available on this device."
+        static var micUnavailable: String { tr("Speaking.micUnavailable", "Speech recognition isn’t available on this device.") }
         // words: draft
-        static let recordingFailed = "Couldn’t record audio. No clip was attached."
+        static var recordingFailed: String { tr("Speaking.recordingFailed", "Couldn’t record audio. No clip was attached.") }
         // words: draft
-        static let dictationFailed = "Couldn’t recognize speech. Your draft is unchanged."
+        static var dictationFailed: String { tr("Speaking.dictationFailed", "Couldn’t recognize speech. Your draft is unchanged.") }
         // words: draft
-        static let noVoiceAvailable = "No system voice is available to read this aloud."
+        static var noVoiceAvailable: String { tr("Speaking.noVoiceAvailable", "No system voice is available to read this aloud.") }
         // words: draft
         /// Where: read-aloud controls. Longest: 16 each.
-        static let readAloud = "Read aloud"
+        static var readAloud: String { tr("Speaking.readAloud", "Read aloud") }
         // words: draft
-        static let readSummary = "Read summary"
+        static var readSummary: String { tr("Speaking.readSummary", "Read summary") }
         // words: draft
-        static let stopReading = "Stop reading"
+        static var stopReading: String { tr("Speaking.stopReading", "Stop reading") }
         // words: draft
-        static let readingAloud = "Reading aloud"
+        static var readingAloud: String { tr("Speaking.readingAloud", "Reading aloud") }
         // words: draft
         /// Where: disabled composer note on an imported iPhone session. Longest: 70.
-        static let importedPhoneNote = "Copied from your iPhone. Choose an agent to continue here."
+        static var importedPhoneNote: String { tr("Speaking.importedPhoneNote", "Copied from your iPhone. Choose an agent to continue here.") }
         // words: draft
         /// Where: VoiceOver label and hint for removing an attached audio clip.
-        static let removeClip = "Remove audio clip"
+        static var removeClip: String { tr("Speaking.removeClip", "Remove audio clip") }
         // words: draft
-        static let removeClipHint = "Deletes the attached audio clip"
+        static var removeClipHint: String { tr("Speaking.removeClipHint", "Deletes the attached audio clip") }
     }
 
     // MARK: - Terminal, actions, setup, and disk space
 
     enum Terminal {
         // words: draft
-        static let title = "Terminal"
+        static var title: String { tr("Terminal.title", "Terminal") }
         // words: draft
-        static let newTab = "New terminal"
+        static var newTab: String { tr("Terminal.newTab", "New terminal") }
         // words: draft
-        static let close = "Close"
+        static var close: String { tr("Terminal.close", "Close") }
         // words: draft
-        static let askAbout = "Ask about this"
+        static var askAbout: String { tr("Terminal.askAbout", "Ask about this") }
         // words: draft
-        static let opening = "Opening shell"
+        static var opening: String { tr("Terminal.opening", "Opening shell") }
         // words: draft
-        static let loadingSaved = "Loading saved output"
+        static var loadingSaved: String { tr("Terminal.loadingSaved", "Loading saved output") }
         // words: draft
-        static let previousOutput = "Previous output, shell ended"
+        static var previousOutput: String { tr("Terminal.previousOutput", "Previous output, shell ended") }
         // words: draft
-        static let startShell = "Start shell"
+        static var startShell: String { tr("Terminal.startShell", "Start shell") }
         // words: draft
-        static let endShellAsk = "End running shell?"
+        static var endShellAsk: String { tr("Terminal.endShellAsk", "End running shell?") }
         // words: draft
-        static let empty = "No terminals yet"
+        static var empty: String { tr("Terminal.empty", "No terminals yet") }
         // words: draft
-        static let disconnected = "Disconnected"
+        static var disconnected: String { tr("Terminal.disconnected", "Disconnected") }
         // words: draft
-        static let closing = "Closing"
+        static var closing: String { tr("Terminal.closing", "Closing") }
         // words: draft
-        static let preparingExcerpt = "Preparing excerpt"
+        static var preparingExcerpt: String { tr("Terminal.preparingExcerpt", "Preparing excerpt") }
         // words: draft
-        static let connecting = "Connecting"
+        static var connecting: String { tr("Terminal.connecting", "Connecting") }
         // words: draft
-        static let phoneOff = "Terminal access is off for this iPhone. Allow it on your Mac under Settings, Connection, Phones."
+        static var phoneOff: String { tr("Terminal.phoneOff", "Terminal access is off for this iPhone. Allow it on your Mac under Settings, Connection, Phones.") }
         // words: draft
-        static let allowPhone = "Allow terminal"
+        static var allowPhone: String { tr("Terminal.allowPhone", "Allow terminal") }
         // words: draft
-        static let allowPhoneNote = "Gives this phone full shell access on your Mac. Turn off anytime to disconnect."
+        static var allowPhoneNote: String { tr("Terminal.allowPhoneNote", "Gives this phone full shell access on your Mac. Turn off anytime to disconnect.") }
         // words: draft
-        static let updateMac = "Update Hypergravity on your Mac to use the terminal."
+        static var updateMac: String { tr("Terminal.updateMac", "Update Hypergravity on your Mac to use the terminal.") }
         // words: draft
-        static let closeTab = "Close tab"
+        static var closeTab: String { tr("Terminal.closeTab", "Close tab") }
         // words: draft
-        static let endShell = "End shell"
+        static var endShell: String { tr("Terminal.endShell", "End shell") }
         // words: draft
-        static let resize = "Resize terminal"
+        static var resize: String { tr("Terminal.resize", "Resize terminal") }
         // words: draft
-        static let askShort = "Ask"
+        static var askShort: String { tr("Terminal.askShort", "Ask") }
         // words: draft
-        static let openTermNote = "Open terminal"
+        static var openTermNote: String { tr("Terminal.openTermNote", "Open terminal") }
         // words: draft
-        static let sessionMenu = "Session actions"
+        static var sessionMenu: String { tr("Terminal.sessionMenu", "Session actions") }
         // words: draft
-        static let phoneNeedsFullAccess = "Requires full access on this phone."
+        static var phoneNeedsFullAccess: String { tr("Terminal.phoneNeedsFullAccess", "Requires full access on this phone.") }
         // words: draft
-        static let phoneNotPaired = "That phone isn’t paired anymore."
+        static var phoneNotPaired: String { tr("Terminal.phoneNotPaired", "That phone isn’t paired anymore.") }
         // words: draft
-        static let couldNotTurnOff = "Couldn’t turn off terminal access for this phone. Try again."
+        static var couldNotTurnOff: String { tr("Terminal.couldNotTurnOff", "Couldn’t turn off terminal access for this phone. Try again.") }
         // words: draft
-        static let notConnected = "Not connected"
+        static var notConnected: String { tr("Terminal.notConnected", "Not connected") }
         // words: draft
-        static func lastSeen(_ time: String) -> String { "Last seen \(time)" }
+        static func lastSeen(_ time: String) -> String { tr("Terminal.lastSeen", "Last seen {1}", "\(time)") }
     }
 
     enum Actions {
         // words: draft
-        static let title = "Actions"
+        static var title: String { tr("Actions.title", "Actions") }
         // words: draft
-        static let fromT3 = "From t3.json"
+        static var fromT3: String { tr("Actions.fromT3", "From t3.json") }
         // words: draft
-        static let suggested = "Suggested"
+        static var suggested: String { tr("Actions.suggested", "Suggested") }
         // words: draft
-        static let empty = "No actions yet. Add t3.json or use suggestions."
+        static var empty: String { tr("Actions.empty", "No actions yet. Add t3.json or use suggestions.") }
         // words: draft
-        static let run = "Run"
+        static var run: String { tr("Actions.run", "Run") }
         // words: draft
-        static let stop = "Stop"
+        static var stop: String { tr("Actions.stop", "Stop") }
         // words: draft
-        static let open = "Open"
+        static var open: String { tr("Actions.open", "Open") }
         // words: draft
-        static let add = "Add"
+        static var add: String { tr("Actions.add", "Add") }
         // words: draft
-        static let addTitle = "Add action"
+        static var addTitle: String { tr("Actions.addTitle", "Add action") }
         // words: draft
-        static let addSave = "Save action"
+        static var addSave: String { tr("Actions.addSave", "Save action") }
         // words: draft
-        static let addNote = "Saves to t3.json. Asks before first run."
+        static var addNote: String { tr("Actions.addNote", "Saves to t3.json. Asks before first run.") }
         // words: draft
-        static func trustAsk(_ name: String) -> String { "Allow “\(name)” to run on your Mac?" }
+        static func trustAsk(_ name: String) -> String { tr("Actions.trustAsk", "Allow “{1}” to run on your Mac?", "\(name)") }
         // words: draft
-        static let trustNote = "Runs this exact command in the project folder. Asks again if t3.json changes."
+        static var trustNote: String { tr("Actions.trustNote", "Runs this exact command in the project folder. Asks again if t3.json changes.") }
         // words: draft
-        static let trustRun = "Allow and run"
+        static var trustRun: String { tr("Actions.trustRun", "Allow and run") }
         // words: draft
-        static let needsApproval = "Needs approval"
+        static var needsApproval: String { tr("Actions.needsApproval", "Needs approval") }
         // words: draft
-        static let starting = "Starting"
+        static var starting: String { tr("Actions.starting", "Starting") }
         // words: draft
-        static let stopping = "Stopping"
+        static var stopping: String { tr("Actions.stopping", "Stopping") }
         // words: draft
-        static let saving = "Saving"
+        static var saving: String { tr("Actions.saving", "Saving") }
         // words: draft
-        static let showAll = "Show all"
+        static var showAll: String { tr("Actions.showAll", "Show all") }
         // words: draft
-        static let runsOnNewCopy = "runs on new copy"
+        static var runsOnNewCopy: String { tr("Actions.runsOnNewCopy", "runs on new copy") }
         // words: draft
-        static let searchPlaceholder = "Search actions"
+        static var searchPlaceholder: String { tr("Actions.searchPlaceholder", "Search actions") }
         // words: draft
-        static let noMatches = "No matching actions"
+        static var noMatches: String { tr("Actions.noMatches", "No matching actions") }
         // words: draft
-        static func running(_ age: String) -> String { "running \(age)" }
+        static func running(_ age: String) -> String { tr("Actions.running", "running {1}", "\(age)") }
         // words: draft
-        static let commandLabel = "Command"
+        static var commandLabel: String { tr("Actions.commandLabel", "Command") }
         // words: draft
-        static let previewURLLabel = "Preview URL"
+        static var previewURLLabel: String { tr("Actions.previewURLLabel", "Preview URL") }
         // words: draft
-        static func exited(code: Int) -> String { "Action exited with code \(code)." }
+        static func exited(code: Int) -> String { tr("Actions.exited", "Action exited with code {1}.", "\(code)") }
 
         // words: draft
-        static let nameField = "Name"
+        static var nameField: String { tr("Actions.nameField", "Name") }
         // words: draft
-        static let commandField = "Command"
+        static var commandField: String { tr("Actions.commandField", "Command") }
         // words: draft
-        static let previewURLField = "Preview URL"
+        static var previewURLField: String { tr("Actions.previewURLField", "Preview URL") }
         // words: draft
         static let previewURLPlaceholder = "http://localhost:5173"
         // words: draft
-        static let runOnCreate = "Run on new copy"
+        static var runOnCreate: String { tr("Actions.runOnCreate", "Run on new copy") }
         // words: draft
-        static let runAsync = "Run in background"
+        static var runAsync: String { tr("Actions.runAsync", "Run in background") }
         // words: draft
-        static let stopOnSettle = "Stop when merged"
+        static var stopOnSettle: String { tr("Actions.stopOnSettle", "Stop when merged") }
         // words: draft
-        static let runOnSettle = "Run when merged"
+        static var runOnSettle: String { tr("Actions.runOnSettle", "Run when merged") }
         // words: draft
-        static let nameRequired = "Enter a name for this action."
+        static var nameRequired: String { tr("Actions.nameRequired", "Enter a name for this action.") }
         // words: draft
-        static let commandRequired = "Enter a command to run."
+        static var commandRequired: String { tr("Actions.commandRequired", "Enter a command to run.") }
         // words: draft
-        static let invalidPreviewURL = "Preview URL must start with http:// or https://."
+        static var invalidPreviewURL: String { tr("Actions.invalidPreviewURL", "Preview URL must start with http:// or https://.") }
         // words: draft
-        static let notConnected = "Hypergravity isn’t connected right now."
+        static var notConnected: String { tr("Actions.notConnected", "Hypergravity isn’t connected right now.") }
         // words: draft
-        static let badT3JSON = "Couldn’t read t3.json. Fix it before adding an action."
+        static var badT3JSON: String { tr("Actions.badT3JSON", "Couldn’t read t3.json. Fix it before adding an action.") }
         // words: draft
-        static let cancel = "Cancel"
+        static var cancel: String { tr("Actions.cancel", "Cancel") }
     }
 
     enum Setup {
         // words: draft
-        static func running(_ step: String) -> String { "Setting up copy, running \(step)" }
+        static func running(_ step: String) -> String { tr("Setup.running", "Setting up copy, running {1}", "\(step)") }
         // words: draft
-        static func failed(_ why: String) -> String { "Setup failed: \(why). Copy is ready." }
+        static func failed(_ why: String) -> String { tr("Setup.failed", "Setup failed: {1}. Copy is ready.", "\(why)") }
         // words: draft
-        static let openOutput = "Open output"
+        static var openOutput: String { tr("Setup.openOutput", "Open output") }
         // words: draft
-        static let open = "Open"
+        static var open: String { tr("Setup.open", "Open") }
         // words: draft
-        static let retry = "Retry"
+        static var retry: String { tr("Setup.retry", "Retry") }
         // words: draft
-        static let dismiss = "Dismiss"
+        static var dismiss: String { tr("Setup.dismiss", "Dismiss") }
         // words: draft
-        static let stop = "Stop"
+        static var stop: String { tr("Setup.stop", "Stop") }
     }
 
     enum Space {
         // words: draft
-        static let title = "Disk space"
+        static var title: String { tr("Space.title", "Disk space") }
         // words: draft
-        static let clearCaches = "Clear caches"
+        static var clearCaches: String { tr("Space.clearCaches", "Clear caches") }
         // words: draft
         static func summary(_ count: Int, _ size: String) -> String {
-            count == 1 ? "1 copy uses \(size)" : "\(CountWords.number(count)) copies use \(size)"
+            trPlural("Space.summary", count, "{1} copy uses {2}", "{1} copies use {2}", "\(CountWords.number(count))", "\(size)")
         }
         // words: draft
         static func clearable(_ size: String) -> String {
-            "\(size) in package and build folders, work stays safe"
+            tr("Space.clearable", "{1} in package and build folders, work stays safe", "\(size)")
         }
         // words: draft
         static func clearAsk(_ size: String, _ count: Int) -> String {
-            count == 1 ? "Clear \(size) from 1 copy?" : "Clear \(size) from \(CountWords.number(count)) copies?"
+            trPlural("Space.clearAsk", count, "Clear {1} from {2} copy?", "Clear {1} from {2} copies?", "\(size)", "\(CountWords.number(count))")
         }
         // words: draft
-        static let clearNote = "Removes only reinstallable package and build folders. Uncommitted changes stay untouched."
+        static var clearNote: String { tr("Space.clearNote", "Removes only reinstallable package and build folders. Uncommitted changes stay untouched.") }
         // words: draft
-        static let empty = "No extra copies on disk"
+        static var empty: String { tr("Space.empty", "No extra copies on disk") }
         // words: draft
-        static func andMore(_ count: Int) -> String { "and \(CountWords.number(count)) more" }
+        static func andMore(_ count: Int) -> String { tr("Space.andMore", "and {1} more", "\(CountWords.number(count))") }
         // words: draft
-        static let measuring = "Measuring copies"
+        static var measuring: String { tr("Space.measuring", "Measuring copies") }
         // words: draft
-        static let clearing = "Clearing caches"
+        static var clearing: String { tr("Space.clearing", "Clearing caches") }
         // words: draft
-        static let reinstallNote = "Packages must be reinstalled when a copy is reopened."
+        static var reinstallNote: String { tr("Space.reinstallNote", "Packages must be reinstalled when a copy is reopened.") }
     }
 
     // MARK: - Places, device rights, and guest links
 
     enum Places {
         // words: draft
-        static let title = "Places"
+        static var title: String { tr("Places.title", "Places") }
         // words: draft
-        static let addPlace = "Add place"
+        static var addPlace: String { tr("Places.addPlace", "Add place") }
         // words: draft
-        static let computersHeading = "Computers"
+        static var computersHeading: String { tr("Places.computersHeading", "Computers") }
         // words: draft
-        static let pairedDevicesHeading = "Paired devices"
+        static var pairedDevicesHeading: String { tr("Places.pairedDevicesHeading", "Paired devices") }
         // words: draft
-        static let thisDeviceHeading = "This device"
+        static var thisDeviceHeading: String { tr("Places.thisDeviceHeading", "This device") }
         // words: draft
-        static let guestLinksHeading = "Guest links"
+        static var guestLinksHeading: String { tr("Places.guestLinksHeading", "Guest links") }
         // words: draft
-        static let pairDevice = "Pair device"
+        static var pairDevice: String { tr("Places.pairDevice", "Pair device") }
         // words: draft
-        static let emptyComputers = "Pair another Mac or add an SSH computer."
+        static var emptyComputers: String { tr("Places.emptyComputers", "Pair another Mac or add an SSH computer.") }
         // words: draft
-        static let thisMac = "This Mac"
+        static var thisMac: String { tr("Places.thisMac", "This Mac") }
         // words: draft
         static func local(on device: AgentInfo.Device = .this) -> String {
-            device == .mac ? "This Mac" : "Your Mac"
+            device == .mac ? tr("Places.local", "This Mac") : tr("Places.local.2", "Your Mac")
         }
         // words: draft
-        static let pairedMac = "Paired Mac"
+        static var pairedMac: String { tr("Places.pairedMac", "Paired Mac") }
         // words: draft
-        static let ssh = "SSH"
+        static var ssh: String { tr("Places.ssh", "SSH") }
         // words: draft
-        static let computer = "Computer"
+        static var computer: String { tr("Places.computer", "Computer") }
         // words: draft
-        static let checkingComputer = "Checking computer"
+        static var checkingComputer: String { tr("Places.checkingComputer", "Checking computer") }
         // words: draft
-        static let helperMissing = "Hypergravity not installed"
+        static var helperMissing: String { tr("Places.helperMissing", "Hypergravity not installed") }
         // words: draft
-        static let offline = "Offline"
+        static var offline: String { tr("Places.offline", "Offline") }
         // words: draft
-        static let needsRemoval = "Needs removal"
+        static var needsRemoval: String { tr("Places.needsRemoval", "Needs removal") }
         // words: draft
-        static let installHelper = "Install Hypergravity"
+        static var installHelper: String { tr("Places.installHelper", "Install Hypergravity") }
         // words: draft
-        static let removeHelper = "Remove Hypergravity"
+        static var removeHelper: String { tr("Places.removeHelper", "Remove Hypergravity") }
         // words: draft
-        static let checkAgain = "Check again"
+        static var checkAgain: String { tr("Places.checkAgain", "Check again") }
         // words: draft
-        static let forgetPlace = "Forget place"
+        static var forgetPlace: String { tr("Places.forgetPlace", "Forget place") }
         // words: draft
-        static let sshTrustNote = "Uses your SSH config, SSH agent, and host keys. Hypergravity never reads key files."
+        static var sshTrustNote: String { tr("Places.sshTrustNote", "Uses your SSH config, SSH agent, and host keys. Hypergravity never reads key files.") }
         // words: draft
-        static func installConfirmTitle(_ name: String) -> String { "Install Hypergravity on \(name)?" }
+        static func installConfirmTitle(_ name: String) -> String { tr("Places.installConfirmTitle", "Install Hypergravity on {1}?", "\(name)") }
         // words: draft
-        static let installConfirmNote = "Uses about 45 MB at ~/.hypergravity/remote. Opens no network ports."
+        static var installConfirmNote: String { tr("Places.installConfirmNote", "Uses about 45 MB at ~/.hypergravity/remote. Opens no network ports.") }
         // words: draft
-        static func removeConfirmTitle(_ name: String) -> String { "Remove Hypergravity from \(name)?" }
+        static func removeConfirmTitle(_ name: String) -> String { tr("Places.removeConfirmTitle", "Remove Hypergravity from {1}?", "\(name)") }
         // words: draft
-        static let removeConfirmNote = "Sessions stay on your Mac."
+        static var removeConfirmNote: String { tr("Places.removeConfirmNote", "Sessions stay on your Mac.") }
         // words: draft
         static func missingAgent(agent: String, place: String) -> String {
-            "\(agent) isn’t installed on \(place). Install it there or choose another agent."
+            tr("Places.missingAgent", "{1} isn’t installed on {2}. Install it there or choose another agent.", "\(agent)", "\(place)")
         }
         // words: draft
-        static let rightsLookOnly = "View only"
+        static var rightsLookOnly: String { tr("Places.rightsLookOnly", "View only") }
         // words: draft
-        static let rightsLookOnlyNote = "View sessions and changes."
+        static var rightsLookOnlyNote: String { tr("Places.rightsLookOnlyNote", "View sessions and changes.") }
         // words: draft
-        static let rightsAnswer = "Answer"
+        static var rightsAnswer: String { tr("Places.rightsAnswer", "Answer") }
         // words: draft
-        static let rightsAnswerNote = "View, answer approvals, and stop runs."
+        static var rightsAnswerNote: String { tr("Places.rightsAnswerNote", "View, answer approvals, and stop runs.") }
         // words: draft
-        static let rightsAll = "Everything"
+        static var rightsAll: String { tr("Places.rightsAll", "Everything") }
         // words: draft
-        static let rightsAllNote = "Full control, including edits and keys."
+        static var rightsAllNote: String { tr("Places.rightsAllNote", "Full control, including edits and keys.") }
         // words: draft
-        static let rightsMacOnly = "This Mac"
+        static var rightsMacOnly: String { tr("Places.rightsMacOnly", "This Mac") }
         // words: draft
-        static let rightsGuest = "Guest"
+        static var rightsGuest: String { tr("Places.rightsGuest", "Guest") }
         // words: draft
-        static let rightsUnknown = "Restricted"
+        static var rightsUnknown: String { tr("Places.rightsUnknown", "Restricted") }
         // words: draft
-        static let rightsUnknownNote = "Unrecognized rights. Update Hypergravity on both devices."
+        static var rightsUnknownNote: String { tr("Places.rightsUnknownNote", "Unrecognized rights. Update Hypergravity on both devices.") }
         // words: draft
-        static let changeRightsOnMac = "Change rights on your Mac."
+        static var changeRightsOnMac: String { tr("Places.changeRightsOnMac", "Change rights on your Mac.") }
         // words: draft
-        static let moveToPlace = "Move to place"
+        static var moveToPlace: String { tr("Places.moveToPlace", "Move to place") }
         // words: draft
-        static let move = "Move"
+        static var move: String { tr("Places.move", "Move") }
         // words: draft
-        static func moveConfirmTitle(_ place: String) -> String { "Move session to \(place)?" }
+        static func moveConfirmTitle(_ place: String) -> String { tr("Places.moveConfirmTitle", "Move session to {1}?", "\(place)") }
         // words: draft
-        static let moveConfirmNote = "Secrets and .env files stay on this Mac."
+        static var moveConfirmNote: String { tr("Places.moveConfirmNote", "Secrets and .env files stay on this Mac.") }
         // words: draft
-        static func movingTo(_ place: String) -> String { "Moving to \(place)" }
+        static func movingTo(_ place: String) -> String { tr("Places.movingTo", "Moving to {1}", "\(place)") }
         // words: draft
         static func moveBlockedSecrets(_ paths: [String]) -> String {
             let list = paths.joined(separator: ", ")
-            guard !list.isEmpty else { return "Can’t move because Git tracks secret files." }
-            return "Can’t move because Git tracks secret files: \(list)."
+            guard !list.isEmpty else { return tr("Places.moveBlockedSecrets", "Can’t move because Git tracks secret files.") }
+            return tr("Places.moveBlockedSecrets.2", "Can’t move because Git tracks secret files: {1}.", "\(list)")
         }
         // words: draft
         static func moveMissingEnv(keys: [String], place: String) -> String {
             let list = keys.joined(separator: ", ")
-            guard !list.isEmpty else { return "Missing environment keys on \(place). Add them there before running." }
-            return "Missing environment keys on \(place): \(list). Add them there before running."
+            guard !list.isEmpty else { return tr("Places.moveMissingEnv", "Missing environment keys on {1}. Add them there before running.", "\(place)") }
+            return tr("Places.moveMissingEnv.2", "Missing environment keys on {1}: {2}. Add them there before running.", "\(place)", "\(list)")
         }
         // words: draft
-        static let moveDropped = "Connection dropped during the move."
+        static var moveDropped: String { tr("Places.moveDropped", "Connection dropped during the move.") }
         // words: draft
-        static let forkHere = "Fork here"
+        static var forkHere: String { tr("Places.forkHere", "Fork here") }
         // words: draft
-        static let forkConfirmTitle = "Fork this session here?"
+        static var forkConfirmTitle: String { tr("Places.forkConfirmTitle", "Fork this session here?") }
         // words: draft
-        static let forkConfirmNote = "Creates a separate copy on this Mac so both sides never overwrite each other."
+        static var forkConfirmNote: String { tr("Places.forkConfirmNote", "Creates a separate copy on this Mac so both sides never overwrite each other.") }
         // words: draft
-        static let moved = "Moved"
+        static var moved: String { tr("Places.moved", "Moved") }
         // words: draft
-        static func movedTo(_ place: String) -> String { "Moved to \(place)" }
+        static func movedTo(_ place: String) -> String { tr("Places.movedTo", "Moved to {1}", "\(place)") }
         // words: draft
         static func portForwardError(port: Int, place: String) -> String {
-            "Couldn’t reach port \(port) on \(place). The tunnel was closed."
+            tr("Places.portForwardError", "Couldn’t reach port {1} on {2}. The tunnel was closed.", "\(port)", "\(place)")
         }
         // words: draft
-        static let share = "Share"
+        static var share: String { tr("Places.share", "Share") }
         // words: draft
-        static let ttlOneDay = "1 day"
+        static var ttlOneDay: String { tr("Places.ttlOneDay", "1 day") }
         // words: draft
-        static let ttlSevenDays = "7 days"
+        static var ttlSevenDays: String { tr("Places.ttlSevenDays", "7 days") }
         // words: draft
-        static let createLink = "Create link"
+        static var createLink: String { tr("Places.createLink", "Create link") }
         // words: draft
-        static let revoke = "Revoke"
+        static var revoke: String { tr("Places.revoke", "Revoke") }
         // words: draft
-        static let guestPrivacyNote = "Shows this session and its changes only. Never keys, other sessions, or files outside it."
+        static var guestPrivacyNote: String { tr("Places.guestPrivacyNote", "Shows this session and its changes only. Never keys, other sessions, or files outside it.") }
         // words: draft
-        static func expiresIn(_ span: String) -> String { "Expires in \(span)" }
+        static func expiresIn(_ span: String) -> String { tr("Places.expiresIn", "Expires in {1}", "\(span)") }
         // words: draft
-        static let expired = "Expired"
+        static var expired: String { tr("Places.expired", "Expired") }
         // words: draft
-        static let revoked = "Revoked"
+        static var revoked: String { tr("Places.revoked", "Revoked") }
         // words: draft
         static func waitingSuggestions(_ count: Int) -> String {
             count == 1
-                ? "1 suggestion waiting for review"
-                : "\(CountWords.number(count)) suggestions waiting for review"
+                ? tr("Places.waitingSuggestions", "1 suggestion waiting for review")
+                : tr("Places.waitingSuggestions.2", "{1} suggestions waiting for review", "\(CountWords.number(count))")
         }
         // words: draft
         static func guestSuggested(_ label: String) -> String {
-            "\(label) suggested a message. Nothing runs until you accept."
+            tr("Places.guestSuggested", "{1} suggested a message. Nothing runs until you accept.", "\(label)")
         }
         // words: draft
-        static let guestFallback = "Guest"
+        static var guestFallback: String { tr("Places.guestFallback", "Guest") }
         // words: draft
-        static let accept = "Accept"
+        static var accept: String { tr("Places.accept", "Accept") }
         // words: draft
-        static let dismiss = "Dismiss"
+        static var dismiss: String { tr("Places.dismiss", "Dismiss") }
         // words: draft
-        static let olderHelper = "Update Hypergravity on your Mac to manage places, device rights, and guest links."
+        static var olderHelper: String { tr("Places.olderHelper", "Update Hypergravity on your Mac to manage places, device rights, and guest links.") }
         // words: draft
-        static let placeSearch = "Search places or models"
+        static var placeSearch: String { tr("Places.placeSearch", "Search places or models") }
         // words: draft
-        static let placeNoMatch = "No matching places or models"
+        static var placeNoMatch: String { tr("Places.placeNoMatch", "No matching places or models") }
         // words: draft
-        static func remoteModelLabel(model: String, place: String) -> String { "\(model), \(place)" }
+        static func remoteModelLabel(model: String, place: String) -> String { tr("Places.remoteModelLabel", "{1}, {2}", "\(model)", "\(place)") }
         // words: draft
-        static func showAll(_ count: Int) -> String { "Show all \(CountWords.number(count))" }
+        static func showAll(_ count: Int) -> String { tr("Places.showAll", "Show all {1}", "\(CountWords.number(count))") }
         // words: draft
-        static let showFewer = "Show fewer"
+        static var showFewer: String { tr("Places.showFewer", "Show fewer") }
         // words: draft
-        static let waitingForDevice = "Waiting for device"
+        static var waitingForDevice: String { tr("Places.waitingForDevice", "Waiting for device") }
         // words: draft
-        static let pairingExpired = "Pairing code expired. Make a new one."
+        static var pairingExpired: String { tr("Places.pairingExpired", "Pairing code expired. Make a new one.") }
         // words: draft
-        static let kindPhone = "Phone"
+        static var kindPhone: String { tr("Places.kindPhone", "Phone") }
         // words: draft
-        static let kindMac = "Mac"
+        static var kindMac: String { tr("Places.kindMac", "Mac") }
         // words: draft
-        static let kindGuest = "Guest"
+        static var kindGuest: String { tr("Places.kindGuest", "Guest") }
         // words: draft
-        static let kindDevice = "Device"
+        static var kindDevice: String { tr("Places.kindDevice", "Device") }
         // words: draft
-        static let connected = "Connected"
+        static var connected: String { tr("Places.connected", "Connected") }
         // words: draft
-        static let viaRelay = "Via relay"
+        static var viaRelay: String { tr("Places.viaRelay", "Via relay") }
         // words: draft
-        static let viaTailscale = "Via Tailscale"
+        static var viaTailscale: String { tr("Places.viaTailscale", "Via Tailscale") }
         // words: draft
-        static let sameNetwork = "Same network"
+        static var sameNetwork: String { tr("Places.sameNetwork", "Same network") }
         // words: draft
-        static let here = "Here"
+        static var here: String { tr("Places.here", "Here") }
         // words: draft
         static func routeLabel(_ route: String?) -> String {
             switch route {
@@ -4388,469 +4401,469 @@ enum Copy {
             }
         }
         // words: draft
-        static func thisDeviceName(isPad: Bool) -> String { isPad ? "This iPad" : "This iPhone" }
+        static func thisDeviceName(isPad: Bool) -> String { isPad ? tr("Places.thisDeviceName", "This iPad") : tr("Places.thisDeviceName.2", "This iPhone") }
         // words: draft
-        static let copyLink = "Copy link"
+        static var copyLink: String { tr("Places.copyLink", "Copy link") }
         // words: draft
-        static let copied = "Copied"
+        static var copied: String { tr("Places.copied", "Copied") }
         // words: draft
-        static let guestLabelPlaceholder = "Name (optional)"
+        static var guestLabelPlaceholder: String { tr("Places.guestLabelPlaceholder", "Name (optional)") }
         // words: draft
-        static let revoking = "Revoking"
+        static var revoking: String { tr("Places.revoking", "Revoking") }
         // words: draft
-        static let revokeAction = "Revoke link"
+        static var revokeAction: String { tr("Places.revokeAction", "Revoke link") }
         // words: draft
-        static let revokeConfirmTitle = "Revoke this guest link?"
+        static var revokeConfirmTitle: String { tr("Places.revokeConfirmTitle", "Revoke this guest link?") }
         // words: draft
-        static let revokeConfirmNote = "Anyone with this link loses access right away."
+        static var revokeConfirmNote: String { tr("Places.revokeConfirmNote", "Anyone with this link loses access right away.") }
         // words: draft
-        static let createdLinkTitle = "Guest link created"
+        static var createdLinkTitle: String { tr("Places.createdLinkTitle", "Guest link created") }
         // words: draft
-        static let createdLinkNote = "Shown once. Copy it now before closing."
+        static var createdLinkNote: String { tr("Places.createdLinkNote", "Shown once. Copy it now before closing.") }
         // words: draft
-        static let creatingLink = "Creating link"
+        static var creatingLink: String { tr("Places.creatingLink", "Creating link") }
         // words: draft
-        static let sharedSessionFallback = "Shared session"
+        static var sharedSessionFallback: String { tr("Places.sharedSessionFallback", "Shared session") }
         // words: draft
-        static let moreActions = "More"
+        static var moreActions: String { tr("Places.moreActions", "More") }
         // words: draft
-        static let sessionActionsLabel = "Session actions"
+        static var sessionActionsLabel: String { tr("Places.sessionActionsLabel", "Session actions") }
         // words: draft
-        static let moveWorkingNote = "Wait for the current run to finish before moving."
+        static var moveWorkingNote: String { tr("Places.moveWorkingNote", "Wait for the current run to finish before moving.") }
         // words: draft
-        static let moveNoTargets = "No ready computers to move to"
+        static var moveNoTargets: String { tr("Places.moveNoTargets", "No ready computers to move to") }
         // words: draft
-        static let moveNoProjectMatch = "No matching project on this computer yet"
+        static var moveNoProjectMatch: String { tr("Places.moveNoProjectMatch", "No matching project on this computer yet") }
         // words: draft
-        static let moveNoRemote = "No Git remote"
+        static var moveNoRemote: String { tr("Places.moveNoRemote", "No Git remote") }
         // words: draft
-        static let moveOptionsHeading = "Destination"
+        static var moveOptionsHeading: String { tr("Places.moveOptionsHeading", "Destination") }
         // words: draft
-        static let moving = "Moving"
+        static var moving: String { tr("Places.moving", "Moving") }
         // words: draft
-        static let forking = "Forking"
+        static var forking: String { tr("Places.forking", "Forking") }
         // words: draft
-        static let switchPlaceInMove = "Use Move to place to change where an existing session runs."
+        static var switchPlaceInMove: String { tr("Places.switchPlaceInMove", "Use Move to place to change where an existing session runs.") }
         // words: draft
-        static let loadingPlaces = "Loading computers"
+        static var loadingPlaces: String { tr("Places.loadingPlaces", "Loading computers") }
         // words: draft
-        static let loadingRights = "Checking device rights"
+        static var loadingRights: String { tr("Places.loadingRights", "Checking device rights") }
         // words: draft
-        static let rightsLoadFailed = "Couldn’t check rights for this device."
+        static var rightsLoadFailed: String { tr("Places.rightsLoadFailed", "Couldn’t check rights for this device.") }
         // words: draft
-        static let placesManageOnMac = "Add SSH computers, install Hypergravity, or remove places on your Mac."
+        static var placesManageOnMac: String { tr("Places.placesManageOnMac", "Add SSH computers, install Hypergravity, or remove places on your Mac.") }
         // words: draft
-        static let cachedPlacesNote = "Showing last known computers while your Mac is unreachable."
+        static var cachedPlacesNote: String { tr("Places.cachedPlacesNote", "Showing last known computers while your Mac is unreachable.") }
         // words: draft
-        static let preflightHeading = "System"
+        static var preflightHeading: String { tr("Places.preflightHeading", "System") }
         // words: draft
-        static let modelsHeading = "Models"
+        static var modelsHeading: String { tr("Places.modelsHeading", "Models") }
         // words: draft
-        static let agentsHeading = "Agents"
+        static var agentsHeading: String { tr("Places.agentsHeading", "Agents") }
         // words: draft
-        static let projectsHeading = "Matching projects"
+        static var projectsHeading: String { tr("Places.projectsHeading", "Matching projects") }
         // words: draft
-        static let noModelsReported = "No models reported"
+        static var noModelsReported: String { tr("Places.noModelsReported", "No models reported") }
         // words: draft
-        static let modelLoaded = "loaded"
+        static var modelLoaded: String { tr("Places.modelLoaded", "loaded") }
         // words: draft
-        static let modelNotLoaded = "not loaded"
+        static var modelNotLoaded: String { tr("Places.modelNotLoaded", "not loaded") }
         // words: draft
-        static let helperPrefix = "Hypergravity"
+        static var helperPrefix: String { tr("Places.helperPrefix", "Hypergravity") }
         // words: draft
-        static let platformLabel = "Platform"
+        static var platformLabel: String { tr("Places.platformLabel", "Platform") }
         // words: draft
-        static let hostLabel = "SSH host"
+        static var hostLabel: String { tr("Places.hostLabel", "SSH host") }
         // words: draft
-        static let helperLabel = "Hypergravity"
+        static var helperLabel: String { tr("Places.helperLabel", "Hypergravity") }
         // words: draft
-        static let pythonVersionLabel = "Python"
+        static var pythonVersionLabel: String { tr("Places.pythonVersionLabel", "Python") }
         // words: draft
-        static let gitVersionLabel = "Git"
+        static var gitVersionLabel: String { tr("Places.gitVersionLabel", "Git") }
         // words: draft
-        static let diskFreeLabel = "Free disk space"
+        static var diskFreeLabel: String { tr("Places.diskFreeLabel", "Free disk space") }
         // words: draft
-        static let engineLabel = "Model runner"
+        static var engineLabel: String { tr("Places.engineLabel", "Model runner") }
         // words: draft
-        static let enginePresent = "Available"
+        static var enginePresent: String { tr("Places.enginePresent", "Available") }
         // words: draft
-        static let engineAbsent = "Not installed"
+        static var engineAbsent: String { tr("Places.engineAbsent", "Not installed") }
         // words: draft
-        static let missingLabel = "Missing"
+        static var missingLabel: String { tr("Places.missingLabel", "Missing") }
         // words: draft
-        static let acceptFailed = "Couldn’t accept this suggestion. It’s still waiting for review."
+        static var acceptFailed: String { tr("Places.acceptFailed", "Couldn’t accept this suggestion. It’s still waiting for review.") }
         // words: draft
-        static let dismissFailed = "Couldn’t dismiss this suggestion. It’s still waiting for review."
+        static var dismissFailed: String { tr("Places.dismissFailed", "Couldn’t dismiss this suggestion. It’s still waiting for review.") }
         // words: draft
-        static let revokeFailed = "Couldn’t revoke this guest link. It still works."
+        static var revokeFailed: String { tr("Places.revokeFailed", "Couldn’t revoke this guest link. It still works.") }
         // words: draft
-        static let moveFailed = "Couldn’t move this session. It stayed on this Mac."
+        static var moveFailed: String { tr("Places.moveFailed", "Couldn’t move this session. It stayed on this Mac.") }
         // words: draft
-        static let forkFailed = "Couldn’t fork this session. Nothing changed."
+        static var forkFailed: String { tr("Places.forkFailed", "Couldn’t fork this session. Nothing changed.") }
         // words: draft
-        static let accepting = "Accepting"
+        static var accepting: String { tr("Places.accepting", "Accepting") }
         // words: draft
-        static let dismissing = "Dismissing"
+        static var dismissing: String { tr("Places.dismissing", "Dismissing") }
         // words: draft
-        static let readFullMessage = "Read full message"
+        static var readFullMessage: String { tr("Places.readFullMessage", "Read full message") }
         // words: draft
-        static let suggestionTitle = "Suggested message"
+        static var suggestionTitle: String { tr("Places.suggestionTitle", "Suggested message") }
         // words: draft
-        static let suggestionContinues = "Read the full message before accepting."
+        static var suggestionContinues: String { tr("Places.suggestionContinues", "Read the full message before accepting.") }
         // words: draft
-        static let done = "Done"
+        static var done: String { tr("Places.done", "Done") }
         // words: draft
-        static let cancel = "Cancel"
+        static var cancel: String { tr("Places.cancel", "Cancel") }
         // words: draft
-        static let tryAgain = "Try again"
+        static var tryAgain: String { tr("Places.tryAgain", "Try again") }
         // words: draft
-        static let close = "Close"
+        static var close: String { tr("Places.close", "Close") }
     }
 
     // MARK: - Rules
 
     enum Rules {
         // words: draft
-        static let title = "Rules"
+        static var title: String { tr("Rules.title", "Rules") }
         // words: draft
-        static let back = "Rules"
+        static var back: String { tr("Rules.back", "Rules") }
         // words: draft
-        static let newRule = "New rule"
+        static var newRule: String { tr("Rules.newRule", "New rule") }
         // words: draft
-        static let editRule = "Edit rule"
+        static var editRule: String { tr("Rules.editRule", "Edit rule") }
         // words: draft
-        static let previewRule = "Preview rule"
+        static var previewRule: String { tr("Rules.previewRule", "Preview rule") }
         // words: draft
-        static let allRules = "All rules"
+        static var allRules: String { tr("Rules.allRules", "All rules") }
         // words: draft
-        static let stoppedBanner = "All rules are stopped."
+        static var stoppedBanner: String { tr("Rules.stoppedBanner", "All rules are stopped.") }
         // words: draft
         static func summary(_ on: Int, _ waiting: Int, pausedAll: Bool = false) -> String {
-            if pausedAll { return "All stopped" }
-            if on <= 0 && waiting <= 0 { return "None on" }
+            if pausedAll { return tr("Rules.summary", "All stopped") }
+            if on <= 0 && waiting <= 0 { return tr("Rules.summary.2", "None on") }
             var parts: [String] = []
-            if on > 0 { parts.append("\(CountWords.number(on)) on") }
-            if waiting > 0 { parts.append("\(CountWords.number(waiting)) waiting") }
+            if on > 0 { parts.append(tr("Rules.summary.3", "{1} on", "\(CountWords.number(on))")) }
+            if waiting > 0 { parts.append(tr("Rules.summary.4", "{1} waiting", "\(CountWords.number(waiting))")) }
             return parts.joined(separator: ", ")
         }
         // words: draft
-        static let empty = "No rules yet. Describe a recurring task in one sentence."
+        static var empty: String { tr("Rules.empty", "No rules yet. Describe a recurring task in one sentence.") }
         // words: draft
-        static let loading = "Loading rules"
+        static var loading: String { tr("Rules.loading", "Loading rules") }
         // words: draft
-        static let readingSentence = "Reading sentence"
+        static var readingSentence: String { tr("Rules.readingSentence", "Reading sentence") }
         // words: draft
-        static let searchPlaceholder = "Search rules"
+        static var searchPlaceholder: String { tr("Rules.searchPlaceholder", "Search rules") }
         // words: draft
-        static let noMatch = "No matching rules"
+        static var noMatch: String { tr("Rules.noMatch", "No matching rules") }
         // words: draft
-        static func showAll(_ count: Int) -> String { "Show all \(CountWords.number(count))" }
+        static func showAll(_ count: Int) -> String { tr("Rules.showAll", "Show all {1}", "\(CountWords.number(count))") }
         // words: draft
-        static let showFewer = "Show fewer"
+        static var showFewer: String { tr("Rules.showFewer", "Show fewer") }
         // words: draft
-        static let waitingSection = "Waiting for you"
+        static var waitingSection: String { tr("Rules.waitingSection", "Waiting for you") }
         // words: draft
-        static let suggestionsSection = "Suggestions"
+        static var suggestionsSection: String { tr("Rules.suggestionsSection", "Suggestions") }
         // words: draft
-        static let activeSection = "On"
+        static var activeSection: String { tr("Rules.activeSection", "On") }
         // words: draft
-        static let pausedSection = "Paused"
+        static var pausedSection: String { tr("Rules.pausedSection", "Paused") }
         // words: draft
-        static let editorPrompt = "Describe the rule in one sentence"
+        static var editorPrompt: String { tr("Rules.editorPrompt", "Describe the rule in one sentence") }
         // words: draft
-        static let partWhen = "When"
+        static var partWhen: String { tr("Rules.partWhen", "When") }
         // words: draft
-        static let partWhere = "Project"
+        static var partWhere: String { tr("Rules.partWhere", "Project") }
         // words: draft
-        static let partWho = "Agent"
+        static var partWho: String { tr("Rules.partWho", "Agent") }
         // words: draft
-        static let partMayDo = "Permissions"
+        static var partMayDo: String { tr("Rules.partMayDo", "Permissions") }
         // words: draft
-        static let partStopWhen = "Stop when"
+        static var partStopWhen: String { tr("Rules.partStopWhen", "Stop when") }
         // words: draft
-        static func lastThree(_ text: String) -> String { "Would have run: \(text)" }
+        static func lastThree(_ text: String) -> String { tr("Rules.lastThree", "Would have run: {1}", "\(text)") }
         // words: draft
-        static let dstGapNote = "Clocks skip this time in spring, so it runs at the next valid time."
+        static var dstGapNote: String { tr("Rules.dstGapNote", "Clocks skip this time in spring, so it runs at the next valid time.") }
         // words: draft
-        static let dstFoldNote = "Clocks repeat this time in fall, so it runs once on the first occurrence."
+        static var dstFoldNote: String { tr("Rules.dstFoldNote", "Clocks repeat this time in fall, so it runs once on the first occurrence.") }
         // words: draft
-        static let limitsNote = "Works in its own copy. Asks before merging, pushing, publishing, sending, buying, deleting, or changing rules."
+        static var limitsNote: String { tr("Rules.limitsNote", "Works in its own copy. Asks before merging, pushing, publishing, sending, buying, deleting, or changing rules.") }
         // words: draft
-        static let turnOn = "Turn on rule"
+        static var turnOn: String { tr("Rules.turnOn", "Turn on rule") }
         // words: draft
-        static let saveChanges = "Save changes"
+        static var saveChanges: String { tr("Rules.saveChanges", "Save changes") }
         // words: draft
-        static let runNow = "Run now"
+        static var runNow: String { tr("Rules.runNow", "Run now") }
         // words: draft
-        static let openFile = "Open file"
+        static var openFile: String { tr("Rules.openFile", "Open file") }
         // words: draft
-        static let openProject = "Open project"
+        static var openProject: String { tr("Rules.openProject", "Open project") }
         // words: draft
-        static let reviewChange = "Review change"
+        static var reviewChange: String { tr("Rules.reviewChange", "Review change") }
         // words: draft
-        static let history = "History"
+        static var history: String { tr("Rules.history", "History") }
         // words: draft
-        static let noHistory = "No runs yet"
+        static var noHistory: String { tr("Rules.noHistory", "No runs yet") }
         // words: draft
-        static let allow = "Allow"
+        static var allow: String { tr("Rules.allow", "Allow") }
         // words: draft
-        static let deny = "Deny"
+        static var deny: String { tr("Rules.deny", "Deny") }
         // words: draft
-        static let markDone = "Mark done"
+        static var markDone: String { tr("Rules.markDone", "Mark done") }
         // words: draft
-        static let cancelRun = "Cancel run"
+        static var cancelRun: String { tr("Rules.cancelRun", "Cancel run") }
         // words: draft
-        static let cancel = "Cancel"
+        static var cancel: String { tr("Rules.cancel", "Cancel") }
         // words: draft
-        static let tryAgain = "Try again"
+        static var tryAgain: String { tr("Rules.tryAgain", "Try again") }
         // words: draft
-        static let deleteRule = "Delete rule"
+        static var deleteRule: String { tr("Rules.deleteRule", "Delete rule") }
         // words: draft
-        static let rotateSecret = "Rotate secret"
+        static var rotateSecret: String { tr("Rules.rotateSecret", "Rotate secret") }
         // words: draft
-        static let review = "Review"
+        static var review: String { tr("Rules.review", "Review") }
         // words: draft
-        static let dismiss = "Dismiss"
+        static var dismiss: String { tr("Rules.dismiss", "Dismiss") }
         // words: draft
-        static let notNow = "Not now"
+        static var notNow: String { tr("Rules.notNow", "Not now") }
         // words: draft
-        static let neverForThis = "Never suggest this"
+        static var neverForThis: String { tr("Rules.neverForThis", "Never suggest this") }
         // words: draft
-        static let addRule = "Add rule"
+        static var addRule: String { tr("Rules.addRule", "Add rule") }
         // words: draft
-        static let saveToAgents = "Save to AGENTS.md"
+        static var saveToAgents: String { tr("Rules.saveToAgents", "Save to AGENTS.md") }
         // words: draft
-        static let quietNone = "Nothing to do"
+        static var quietNone: String { tr("Rules.quietNone", "Nothing to do") }
         // words: draft
-        static let missedSkipped = "Skipped while Mac slept"
+        static var missedSkipped: String { tr("Rules.missedSkipped", "Skipped while Mac slept") }
         // words: draft
-        static let missedOnce = "Missed while Mac slept, ran once"
+        static var missedOnce: String { tr("Rules.missedOnce", "Missed while Mac slept, ran once") }
         // words: draft
-        static let failedThree = "Failed 3 times, stopped."
+        static var failedThree: String { tr("Rules.failedThree", "Failed 3 times, stopped.") }
         // words: draft
-        static let fileChanged = "Rule file changed. Review it before turning the rule back on."
+        static var fileChanged: String { tr("Rules.fileChanged", "Rule file changed. Review it before turning the rule back on.") }
         // words: draft
-        static let diskLow = "Paused until more disk space is free."
+        static var diskLow: String { tr("Rules.diskLow", "Paused until more disk space is free.") }
         // words: draft
-        static let uncertain = "Check whether this finished before running it again."
+        static var uncertain: String { tr("Rules.uncertain", "Check whether this finished before running it again.") }
         // words: draft
-        static let relayMissing = "Update the relay to receive web messages."
+        static var relayMissing: String { tr("Rules.relayMissing", "Update the relay to receive web messages.") }
         // words: draft
-        static let macOnlyHook = "Create or rotate web message secrets on your Mac."
+        static var macOnlyHook: String { tr("Rules.macOnlyHook", "Create or rotate web message secrets on your Mac.") }
         // words: draft
-        static let externalBudget = "This agent reports usage after each turn, not mid-turn."
+        static var externalBudget: String { tr("Rules.externalBudget", "This agent reports usage after each turn, not mid-turn.") }
         // words: draft
-        static let updateMac = "Update Hypergravity on your Mac to manage rules."
+        static var updateMac: String { tr("Rules.updateMac", "Update Hypergravity on your Mac to manage rules.") }
         // words: draft
-        static let finishOnMac = "Finish on your Mac."
+        static var finishOnMac: String { tr("Rules.finishOnMac", "Finish on your Mac.") }
         // words: draft
-        static let fileNotFound = "Rule file not found."
+        static var fileNotFound: String { tr("Rules.fileNotFound", "Rule file not found.") }
         // words: draft
-        static func heldFor(_ duration: String) -> String { "Held \(duration)" }
+        static func heldFor(_ duration: String) -> String { tr("Rules.heldFor", "Held {1}", "\(duration)") }
         // words: draft
-        static func sessionsCount(_ count: Int) -> String { CountWords.number(count, "session", "sessions") }
+        static func sessionsCount(_ count: Int) -> String { trPlural("CountWords.session", count, "{1} session", "{1} sessions", CountWords.number(count)) }
         // words: draft
-        static func moreEvents(_ count: Int) -> String { "and \(CountWords.number(count, "more event", "more events"))" }
+        static func moreEvents(_ count: Int) -> String { trPlural("Rules.moreEvents", count, "and {1} more event", "and {1} more events", "\(CountWords.number(count))") }
         // words: draft
-        static func offerHeading(_ project: String) -> String { "Suggested rule for \(project)" }
+        static func offerHeading(_ project: String) -> String { tr("Rules.offerHeading", "Suggested rule for {1}", "\(project)") }
         // words: draft
-        static func addToFile(_ fileName: String) -> String { "Add to \(fileName):" }
+        static func addToFile(_ fileName: String) -> String { tr("Rules.addToFile", "Add to {1}:", "\(fileName)") }
         // words: draft
-        static func fromSources(_ text: String) -> String { "From: \(text)" }
+        static func fromSources(_ text: String) -> String { tr("Rules.fromSources", "From: {1}", "\(text)") }
         // words: draft
-        static func deleteAsk(_ name: String) -> String { "Delete “\(name)”?" }
+        static func deleteAsk(_ name: String) -> String { tr("Rules.deleteAsk", "Delete “{1}”?", "\(name)") }
         // words: draft
-        static let deleteNote = "Keeps the rule file unless you choose to remove it."
+        static var deleteNote: String { tr("Rules.deleteNote", "Keeps the rule file unless you choose to remove it.") }
         // words: draft
-        static let agentRefused = "Agents can suggest rules, not create, change, or start them."
+        static var agentRefused: String { tr("Rules.agentRefused", "Agents can suggest rules, not create, change, or start them.") }
         // words: draft
-        static let keyUnavailable = "Couldn’t access your Mac’s Keychain to save the web message secret."
+        static var keyUnavailable: String { tr("Rules.keyUnavailable", "Couldn’t access your Mac’s Keychain to save the web message secret.") }
         // words: draft
-        static let budgetMinutesError = "Time limit must be between 1 and 120 minutes."
+        static var budgetMinutesError: String { tr("Rules.budgetMinutesError", "Time limit must be between 1 and 120 minutes.") }
         // words: draft
-        static let budgetWorkError = "Work budget must be between 1,000 and 500,000."
+        static var budgetWorkError: String { tr("Rules.budgetWorkError", "Work budget must be between 1,000 and 500,000.") }
         // words: draft
-        static let budgetRunsError = "Runs per day must be between 1 and 48."
+        static var budgetRunsError: String { tr("Rules.budgetRunsError", "Runs per day must be between 1 and 48.") }
         // words: draft
-        static let budgetFailuresError = "Failure stop limit must be between 1 and 3."
+        static var budgetFailuresError: String { tr("Rules.budgetFailuresError", "Failure stop limit must be between 1 and 3.") }
         // words: draft
-        static let nameRequiredError = "Enter a rule name."
+        static var nameRequiredError: String { tr("Rules.nameRequiredError", "Enter a rule name.") }
         // words: draft
-        static let slugInvalidError = "Use lowercase letters, digits, and hyphens."
+        static var slugInvalidError: String { tr("Rules.slugInvalidError", "Use lowercase letters, digits, and hyphens.") }
         // words: draft
-        static let zoneInvalidError = "Choose a valid time zone."
+        static var zoneInvalidError: String { tr("Rules.zoneInvalidError", "Choose a valid time zone.") }
         // words: draft
-        static let cronInvalidError = "Enter valid schedule fields."
+        static var cronInvalidError: String { tr("Rules.cronInvalidError", "Enter valid schedule fields.") }
         // words: draft
-        static let timeInvalidError = "Use a 24-hour time such as 08:00."
+        static var timeInvalidError: String { tr("Rules.timeInvalidError", "Use a 24-hour time such as 08:00.") }
         // words: draft
-        static let timeRequiredError = "Choose a run time."
+        static var timeRequiredError: String { tr("Rules.timeRequiredError", "Choose a run time.") }
         // words: draft
-        static let daysRequiredError = "Choose at least one day."
+        static var daysRequiredError: String { tr("Rules.daysRequiredError", "Choose at least one day.") }
         // words: draft
-        static let localEventInvalidError = "Choose a valid local event."
+        static var localEventInvalidError: String { tr("Rules.localEventInvalidError", "Choose a valid local event.") }
         // words: draft
-        static let githubEventInvalidError = "Choose at least one GitHub event."
+        static var githubEventInvalidError: String { tr("Rules.githubEventInvalidError", "Choose at least one GitHub event.") }
         // words: draft
-        static let intervalInvalidError = "Check interval must be between 60 and 3,600 seconds."
+        static var intervalInvalidError: String { tr("Rules.intervalInvalidError", "Check interval must be between 60 and 3,600 seconds.") }
         // words: draft
-        static let webhookFormatInvalidError = "Choose a supported web message format."
+        static var webhookFormatInvalidError: String { tr("Rules.webhookFormatInvalidError", "Choose a supported web message format.") }
         // words: draft
-        static let filtersLimitError = "Use at most 10 message filters."
+        static var filtersLimitError: String { tr("Rules.filtersLimitError", "Use at most 10 message filters.") }
         // words: draft
-        static let filterInvalidError = "Each message filter needs a key, match rule, and value."
+        static var filterInvalidError: String { tr("Rules.filterInvalidError", "Each message filter needs a key, match rule, and value.") }
         // words: draft
-        static let triggerInvalidError = "Choose a supported trigger."
+        static var triggerInvalidError: String { tr("Rules.triggerInvalidError", "Choose a supported trigger.") }
         // words: draft
-        static let mayDoInvalidError = "Choose Ask, Plan, or Agent mode."
+        static var mayDoInvalidError: String { tr("Rules.mayDoInvalidError", "Choose Ask, Plan, or Agent mode.") }
         // words: draft
-        static let stepsLimitError = "Use at most 20 steps per rule."
+        static var stepsLimitError: String { tr("Rules.stepsLimitError", "Use at most 20 steps per rule.") }
         // words: draft
-        static let stepsRequiredError = "Add at least one step."
+        static var stepsRequiredError: String { tr("Rules.stepsRequiredError", "Add at least one step.") }
         // words: draft
-        static let stepIDError = "Each step needs a unique ID."
+        static var stepIDError: String { tr("Rules.stepIDError", "Each step needs a unique ID.") }
         // words: draft
-        static let stepKindError = "Each step needs a supported type, effect, and run rule."
+        static var stepKindError: String { tr("Rules.stepKindError", "Each step needs a supported type, effect, and run rule.") }
         // words: draft
-        static let stepContentError = "Fill in the required command, question, or approval action for each step."
+        static var stepContentError: String { tr("Rules.stepContentError", "Fill in the required command, question, or approval action for each step.") }
         // words: draft
-        static let stepTimingError = "Step retries and timeout must be valid."
+        static var stepTimingError: String { tr("Rules.stepTimingError", "Step retries and timeout must be valid.") }
         // words: draft
-        static let edit = "Edit"
+        static var edit: String { tr("Rules.edit", "Edit") }
         // words: draft
-        static let delete = "Delete"
+        static var delete: String { tr("Rules.delete", "Delete") }
         // words: draft
-        static let removeRuleFile = "Also remove rule file"
+        static var removeRuleFile: String { tr("Rules.removeRuleFile", "Also remove rule file") }
         // words: draft
-        static let loadMore = "Load more"
+        static var loadMore: String { tr("Rules.loadMore", "Load more") }
         // words: draft
-        static let hookAddress = "Web message address"
+        static var hookAddress: String { tr("Rules.hookAddress", "Web message address") }
         // words: draft
-        static let hookSecret = "Signing secret"
+        static var hookSecret: String { tr("Rules.hookSecret", "Signing secret") }
         // words: draft
-        static let copyOnceNote = "Shown once. Save it now."
+        static var copyOnceNote: String { tr("Rules.copyOnceNote", "Shown once. Save it now.") }
         // words: draft
-        static let copy = "Copy"
+        static var copy: String { tr("Rules.copy", "Copy") }
         // words: draft
-        static let copied = "Copied"
+        static var copied: String { tr("Rules.copied", "Copied") }
         // words: draft
-        static let nameLabel = "Name"
+        static var nameLabel: String { tr("Rules.nameLabel", "Name") }
         // words: draft
-        static let triggerLabel = "Trigger"
+        static var triggerLabel: String { tr("Rules.triggerLabel", "Trigger") }
         // words: draft
-        static let triggerSchedule = "Schedule"
+        static var triggerSchedule: String { tr("Rules.triggerSchedule", "Schedule") }
         // words: draft
-        static let triggerLocal = "Local"
+        static var triggerLocal: String { tr("Rules.triggerLocal", "Local") }
         // words: draft
-        static let triggerGitHub = "GitHub"
+        static var triggerGitHub: String { tr("Rules.triggerGitHub", "GitHub") }
         // words: draft
-        static let triggerWebhook = "Web message"
+        static var triggerWebhook: String { tr("Rules.triggerWebhook", "Web message") }
         // words: draft
-        static let daysLabel = "Days"
+        static var daysLabel: String { tr("Rules.daysLabel", "Days") }
         // words: draft
-        static let timeLabel = "Time"
+        static var timeLabel: String { tr("Rules.timeLabel", "Time") }
         // words: draft
-        static let zoneLabel = "Time zone"
+        static var zoneLabel: String { tr("Rules.zoneLabel", "Time zone") }
         // words: draft
-        static let missedPolicyLabel = "If Mac slept"
+        static var missedPolicyLabel: String { tr("Rules.missedPolicyLabel", "If Mac slept") }
         // words: draft
-        static let missedOnceOption = "Run once"
+        static var missedOnceOption: String { tr("Rules.missedOnceOption", "Run once") }
         // words: draft
-        static let missedSkipOption = "Skip"
+        static var missedSkipOption: String { tr("Rules.missedSkipOption", "Skip") }
         // words: draft
-        static let eventLabel = "Event"
+        static var eventLabel: String { tr("Rules.eventLabel", "Event") }
         // words: draft
-        static let branchLabel = "Branch"
+        static var branchLabel: String { tr("Rules.branchLabel", "Branch") }
         // words: draft
-        static let intervalLabel = "Check interval in seconds"
+        static var intervalLabel: String { tr("Rules.intervalLabel", "Check interval in seconds") }
         // words: draft
-        static let labelsLabel = "Labels"
+        static var labelsLabel: String { tr("Rules.labelsLabel", "Labels") }
         // words: draft
-        static let authorLabel = "Author filter"
+        static var authorLabel: String { tr("Rules.authorLabel", "Author filter") }
         // words: draft
-        static let formatLabel = "Format"
+        static var formatLabel: String { tr("Rules.formatLabel", "Format") }
         // words: draft
-        static let acceptQueuedLabel = "Accept queued messages"
+        static var acceptQueuedLabel: String { tr("Rules.acceptQueuedLabel", "Accept queued messages") }
         // words: draft
-        static let filtersLabel = "Message filters"
+        static var filtersLabel: String { tr("Rules.filtersLabel", "Message filters") }
         // words: draft
-        static let addFilter = "Add filter"
+        static var addFilter: String { tr("Rules.addFilter", "Add filter") }
         // words: draft
-        static let removeFilter = "Remove"
+        static var removeFilter: String { tr("Rules.removeFilter", "Remove") }
         // words: draft
-        static let projectRelLabel = "Project subfolder"
+        static var projectRelLabel: String { tr("Rules.projectRelLabel", "Project subfolder") }
         // words: draft
-        static let sessionLabel = "Session"
+        static var sessionLabel: String { tr("Rules.sessionLabel", "Session") }
         // words: draft
-        static let sessionNew = "New session"
+        static var sessionNew: String { tr("Rules.sessionNew", "New session") }
         // words: draft
-        static let sessionSame = "Same session"
+        static var sessionSame: String { tr("Rules.sessionSame", "Same session") }
         // words: draft
-        static let ownCopyLabel = "Own copy"
+        static var ownCopyLabel: String { tr("Rules.ownCopyLabel", "Own copy") }
         // words: draft
-        static let agentLabel = "Agent"
+        static var agentLabel: String { tr("Rules.agentLabel", "Agent") }
         // words: draft
-        static let modelLabel = "Model"
+        static var modelLabel: String { tr("Rules.modelLabel", "Model") }
         // words: draft
-        static let effortLabel = "Effort"
+        static var effortLabel: String { tr("Rules.effortLabel", "Effort") }
         // words: draft
-        static let modeLabel = "Mode"
+        static var modeLabel: String { tr("Rules.modeLabel", "Mode") }
         // words: draft
-        static let modeAsk = "Ask"
+        static var modeAsk: String { tr("Rules.modeAsk", "Ask") }
         // words: draft
-        static let modePlan = "Plan"
+        static var modePlan: String { tr("Rules.modePlan", "Plan") }
         // words: draft
-        static let modeAgent = "Agent"
+        static var modeAgent: String { tr("Rules.modeAgent", "Agent") }
         // words: draft
-        static let commandsLabel = "Commands"
+        static var commandsLabel: String { tr("Rules.commandsLabel", "Commands") }
         // words: draft
-        static let pathsLabel = "Allowed paths"
+        static var pathsLabel: String { tr("Rules.pathsLabel", "Allowed paths") }
         // words: draft
-        static let maxMinutesLabel = "Max minutes"
+        static var maxMinutesLabel: String { tr("Rules.maxMinutesLabel", "Max minutes") }
         // words: draft
-        static let maxWorkLabel = "Max work budget"
+        static var maxWorkLabel: String { tr("Rules.maxWorkLabel", "Max work budget") }
         // words: draft
-        static let maxRunsLabel = "Max runs per day"
+        static var maxRunsLabel: String { tr("Rules.maxRunsLabel", "Max runs per day") }
         // words: draft
-        static let maxFailuresLabel = "Stop after failures"
+        static var maxFailuresLabel: String { tr("Rules.maxFailuresLabel", "Stop after failures") }
         // words: draft
-        static let wideningNote = "Widening permissions pauses this rule until you review it."
+        static var wideningNote: String { tr("Rules.wideningNote", "Widening permissions pauses this rule until you review it.") }
         // words: draft
-        static let filesSafeNote = "Rule files stayed safe."
+        static var filesSafeNote: String { tr("Rules.filesSafeNote", "Rule files stayed safe.") }
         // words: draft
-        static let stateChangedError = "Rule state changed elsewhere. Reload and review before trying again."
+        static var stateChangedError: String { tr("Rules.stateChangedError", "Rule state changed elsewhere. Reload and review before trying again.") }
         // words: draft
-        static let validationError = "Check the rule fields and try again."
+        static var validationError: String { tr("Rules.validationError", "Check the rule fields and try again.") }
         // words: draft
-        static let payloadHashLabel = "Approval hash"
+        static var payloadHashLabel: String { tr("Rules.payloadHashLabel", "Approval hash") }
         // words: draft
-        static let payloadMissingError = "Approval hash is missing, so nothing was allowed."
+        static var payloadMissingError: String { tr("Rules.payloadMissingError", "Approval hash is missing, so nothing was allowed.") }
         // words: draft
-        static let macNotReachable = "Your Mac isn’t reachable. Showing last known rules."
+        static var macNotReachable: String { tr("Rules.macNotReachable", "Your Mac isn’t reachable. Showing last known rules.") }
         // words: draft
-        static let previewFallbackNote = "Couldn’t read that sentence automatically. Set the parts below."
+        static var previewFallbackNote: String { tr("Rules.previewFallbackNote", "Couldn’t read that sentence automatically. Set the parts below.") }
         // words: draft
-        static let emptyHistorySteps = "No step details recorded"
+        static var emptyHistorySteps: String { tr("Rules.emptyHistorySteps", "No step details recorded") }
         // words: draft
-        static let commaSeparatedHint = "Separate entries with commas"
+        static var commaSeparatedHint: String { tr("Rules.commaSeparatedHint", "Separate entries with commas") }
         // words: draft
         static let filterKeyHint = "payload.action"
         // words: draft
-        static let filterValueHint = "Value"
+        static var filterValueHint: String { tr("Rules.filterValueHint", "Value") }
         // words: draft
-        static let clearSearch = "Clear search"
+        static var clearSearch: String { tr("Rules.clearSearch", "Clear search") }
         // words: draft
-        static let askModeStepError = "Ask mode allows only read-only steps."
+        static var askModeStepError: String { tr("Rules.askModeStepError", "Ask mode allows only read-only steps.") }
         // words: draft
-        static let stepsLabel = "Steps"
+        static var stepsLabel: String { tr("Rules.stepsLabel", "Steps") }
         // words: draft
-        static let stepPromptLabel = "Step prompt"
+        static var stepPromptLabel: String { tr("Rules.stepPromptLabel", "Step prompt") }
         // words: draft
-        static let noProjectYet = "Open a project on your Mac before creating a rule."
+        static var noProjectYet: String { tr("Rules.noProjectYet", "Open a project on your Mac before creating a rule.") }
         // words: draft
-        static let selectProject = "Choose a project"
+        static var selectProject: String { tr("Rules.selectProject", "Choose a project") }
         // words: draft
-        static let projectLabel = "Project"
+        static var projectLabel: String { tr("Rules.projectLabel", "Project") }
     }
 
     // MARK: - Standalone iPhone conversations
@@ -4858,126 +4871,126 @@ enum Copy {
     enum PhoneLocal {
         // words: draft
         /// Where: outlined link on PairScreen and OfflineHome. Longest: 24.
-        static let entry = "Talk on this iPhone"
+        static var entry: String { tr("PhoneLocal.entry", "Talk on this iPhone") }
         // words: draft
         /// Where: screen heading for standalone conversations on iPhone. Longest: 20.
-        static let screenTitle = "On this iPhone"
+        static var screenTitle: String { tr("PhoneLocal.screenTitle", "On this iPhone") }
         // words: draft
         /// Where: empty state when no standalone conversations exist yet. Longest: 48.
-        static let empty = "No conversations on this iPhone yet"
+        static var empty: String { tr("PhoneLocal.empty", "No conversations on this iPhone yet") }
         // words: draft
         /// Where: backend picker row and transcript label. Longest: 32.
-        static let appleModelName = "Apple’s model on this iPhone"
+        static var appleModelName: String { tr("PhoneLocal.appleModelName", "Apple’s model on this iPhone") }
         // words: draft
         /// Where: compact backend chip label. Longest: 16.
-        static let appleModelShortName = "Apple’s model"
+        static var appleModelShortName: String { tr("PhoneLocal.appleModelShortName", "Apple’s model") }
         // words: draft
         /// Where: honest scope note at top of standalone conversation. Longest: 96.
-        static let appleModelLimitNote = "Best for short questions and titles. Not suited for code edits, large files, or current news."
+        static var appleModelLimitNote: String { tr("PhoneLocal.appleModelLimitNote", "Best for short questions and titles. Not suited for code edits, large files, or current news.") }
         // words: draft
-        static let appleModelLimit = appleModelLimitNote
+        static var appleModelLimit: String { appleModelLimitNote }
         // words: draft
         /// Where: shown when Apple Intelligence is unavailable for any reason. Longest: 96.
-        static let appleModelUnavailable = "Apple’s model isn’t available on this iPhone. Add an address with your own key instead."
+        static var appleModelUnavailable: String { tr("PhoneLocal.appleModelUnavailable", "Apple’s model isn’t available on this iPhone. Add an address with your own key instead.") }
         // words: draft
-        static let appleModelNotEligible = "This iPhone doesn’t support Apple’s model. Add an address with your own key instead."
+        static var appleModelNotEligible: String { tr("PhoneLocal.appleModelNotEligible", "This iPhone doesn’t support Apple’s model. Add an address with your own key instead.") }
         // words: draft
-        static let appleModelDisabled = "Turn on Apple Intelligence in Settings to use Apple’s model on this iPhone."
+        static var appleModelDisabled: String { tr("PhoneLocal.appleModelDisabled", "Turn on Apple Intelligence in Settings to use Apple’s model on this iPhone.") }
         // words: draft
-        static let appleModelPreparing = "Apple’s model is still getting ready on this iPhone. Try again shortly."
+        static var appleModelPreparing: String { tr("PhoneLocal.appleModelPreparing", "Apple’s model is still getting ready on this iPhone. Try again shortly.") }
         // words: draft
-        static let appleModelEmptyReply = "Apple’s model returned no answer. Try rephrasing your question."
+        static var appleModelEmptyReply: String { tr("PhoneLocal.appleModelEmptyReply", "Apple’s model returned no answer. Try rephrasing your question.") }
         // words: draft
-        static let appleModelFailed = "Apple’s model couldn’t answer right now. Your conversation stayed safe."
+        static var appleModelFailed: String { tr("PhoneLocal.appleModelFailed", "Apple’s model couldn’t answer right now. Your conversation stayed safe.") }
         // words: draft
         /// Where: note in the keyed address form on iPhone. Longest: 96.
-        static let keyedAddressFormNote = "API keys stay in this iPhone’s Keychain and are never sent to your Mac or the relay."
+        static var keyedAddressFormNote: String { tr("PhoneLocal.keyedAddressFormNote", "API keys stay in this iPhone’s Keychain and are never sent to your Mac or the relay.") }
         // words: draft
-        static let keyNote = keyedAddressFormNote
+        static var keyNote: String { keyedAddressFormNote }
         // words: draft
-        static let keySaved = "Key saved"
+        static var keySaved: String { tr("PhoneLocal.keySaved", "Key saved") }
         // words: draft
-        static let keyMissing = "Key missing"
+        static var keyMissing: String { tr("PhoneLocal.keyMissing", "Key missing") }
         // words: draft
         /// Where: URL validation error in the keyed address form. Longest: 70.
-        static let addressURLError = "Enter an HTTPS address without a key or query."
+        static var addressURLError: String { tr("PhoneLocal.addressURLError", "Enter an HTTPS address without a key or query.") }
         // words: draft
-        static let urlError = addressURLError
+        static var urlError: String { addressURLError }
         // words: draft
-        static let endpointKeyMissingError = "No API key is saved for this address. Add a key and try again."
+        static var endpointKeyMissingError: String { tr("PhoneLocal.endpointKeyMissingError", "No API key is saved for this address. Add a key and try again.") }
         // words: draft
-        static let endpointEmptyKeyError = "Enter an API key before saving."
+        static var endpointEmptyKeyError: String { tr("PhoneLocal.endpointEmptyKeyError", "Enter an API key before saving.") }
         // words: draft
         static func endpointKeychainError(_ status: Int32) -> String {
-            "Couldn’t access this iPhone’s Keychain (\(status)). Your conversations stayed safe."
+            tr("PhoneLocal.endpointKeychainError", "Couldn’t access this iPhone’s Keychain ({1}). Your conversations stayed safe.", "\(status)")
         }
         // words: draft
-        static let endpointEmptyReply = "This address returned no answer. Try again."
+        static var endpointEmptyReply: String { tr("PhoneLocal.endpointEmptyReply", "This address returned no answer. Try again.") }
         // words: draft
-        static let endpointBadResponse = "This address returned a reply Hypergravity doesn’t recognize."
+        static var endpointBadResponse: String { tr("PhoneLocal.endpointBadResponse", "This address returned a reply Hypergravity doesn’t recognize.") }
         // words: draft
-        static let endpointNetworkError = "Couldn’t reach this address. Check your connection and try again."
+        static var endpointNetworkError: String { tr("PhoneLocal.endpointNetworkError", "Couldn’t reach this address. Check your connection and try again.") }
         // words: draft
-        static let endpointRedirectBlocked = "This address tried to redirect, so the key wasn’t forwarded."
+        static var endpointRedirectBlocked: String { tr("PhoneLocal.endpointRedirectBlocked", "This address tried to redirect, so the key wasn’t forwarded.") }
         // words: draft
         static func endpointHTTPStatus(_ code: Int) -> String {
             switch code {
             case 401, 403:
-                return "The saved key was rejected. Update the key and try again."
+                return tr("PhoneLocal.endpointHTTPStatus", "The saved key was rejected. Update the key and try again.")
             case 404:
-                return "This address didn’t match an API route. Check the path and try again."
+                return tr("PhoneLocal.endpointHTTPStatus.2", "This address didn’t match an API route. Check the path and try again.")
             case 429:
-                return "Too many requests to this address. Wait a moment and try again."
+                return tr("PhoneLocal.endpointHTTPStatus.3", "Too many requests to this address. Wait a moment and try again.")
             default:
-                return "This address returned error \(code). Try again later."
+                return tr("PhoneLocal.endpointHTTPStatus.4", "This address returned error {1}. Try again later.", "\(code)")
             }
         }
         // words: draft
-        static let endpointUnavailable = "Add a valid https address and save its key before sending."
+        static var endpointUnavailable: String { tr("PhoneLocal.endpointUnavailable", "Add a valid https address and save its key before sending.") }
         // words: draft
         /// Where: reconnect banner and button to copy standalone conversations to Mac. Longest: 60.
-        static let copyToMacButton = "Copy to Mac"
+        static var copyToMacButton: String { tr("PhoneLocal.copyToMacButton", "Copy to Mac") }
         // words: draft
-        static let copyButton = copyToMacButton
+        static var copyButton: String { copyToMacButton }
         // words: draft
         static func copyBanner(_ count: Int) -> String { copyToMacBanner(count) }
         // words: draft
         static func copyToMacBanner(_ count: Int) -> String {
             count == 1
-                ? "1 iPhone conversation ready to copy to your Mac"
-                : "\(CountWords.number(count)) iPhone conversations ready to copy to your Mac"
+                ? tr("PhoneLocal.copyToMacBanner", "1 iPhone conversation ready to copy to your Mac")
+                : tr("PhoneLocal.copyToMacBanner.2", "{1} iPhone conversations ready to copy to your Mac", "\(CountWords.number(count))")
         }
         // words: draft
         static func copying(_ count: Int) -> String {
-            count == 1 ? "Copying 1 conversation" : "Copying \(CountWords.number(count)) conversations"
+            trPlural("PhoneLocal.copying", count, "Copying {1} conversation", "Copying {1} conversations", "\(CountWords.number(count))")
         }
         // words: draft
         /// Where: switch in iPhone keyed addresses settings, off by default. Longest: 40.
-        static let autoCopySwitch = "Copy automatically when Mac connects"
+        static var autoCopySwitch: String { tr("PhoneLocal.autoCopySwitch", "Copy automatically when Mac connects") }
         // words: draft
-        static let autoCopy = autoCopySwitch
+        static var autoCopy: String { autoCopySwitch }
         // words: draft
         /// Where: shown when POST /api/sessions/import-phone returns 404. Longest: 80.
-        static let olderMacCopyError = "Update Hypergravity on your Mac to copy iPhone conversations there."
+        static var olderMacCopyError: String { tr("PhoneLocal.olderMacCopyError", "Update Hypergravity on your Mac to copy iPhone conversations there.") }
         // words: draft
-        static let waitingForUpdatedMac = "Waiting for Mac app update"
+        static var waitingForUpdatedMac: String { tr("PhoneLocal.waitingForUpdatedMac", "Waiting for Mac app update") }
         // words: draft
-        static let deletedOnMac = "Deleted on your Mac"
+        static var deletedOnMac: String { tr("PhoneLocal.deletedOnMac", "Deleted on your Mac") }
         // words: draft
-        static let syncedStatus = "Copied to Mac"
+        static var syncedStatus: String { tr("PhoneLocal.syncedStatus", "Copied to Mac") }
         // words: draft
-        static let pendingSyncStatus = "Ready to copy"
+        static var pendingSyncStatus: String { tr("PhoneLocal.pendingSyncStatus", "Ready to copy") }
         // words: draft
-        static let localOnlyStatus = "On this iPhone"
+        static var localOnlyStatus: String { tr("PhoneLocal.localOnlyStatus", "On this iPhone") }
         // words: draft
-        static let copyFailedNote = "Couldn’t copy to your Mac. Conversations stayed on this iPhone."
+        static var copyFailedNote: String { tr("PhoneLocal.copyFailedNote", "Couldn’t copy to your Mac. Conversations stayed on this iPhone.") }
         // words: draft
         static func dailyUsage(_ count: Int) -> String {
-            count == 1 ? "1 message today" : "\(CountWords.number(count)) messages today"
+            trPlural("PhoneLocal.dailyUsage", count, "{1} message today", "{1} messages today", "\(CountWords.number(count))")
         }
         // words: draft
         /// Where: note shown on sessions imported from iPhone. Longest: 70.
-        static let importNote = "Copied from your iPhone. Choose an agent to continue here."
+        static var importNote: String { tr("PhoneLocal.importNote", "Copied from your iPhone. Choose an agent to continue here.") }
     }
 
     // MARK: - Decisions queue
@@ -4985,14 +4998,14 @@ enum Copy {
     enum Decisions {
         // words: draft
         /// Where: Decisions heading. Longest: 16.
-        static let title = "Decisions"
+        static var title: String { tr("Decisions.title", "Decisions") }
         // words: draft
-        static let heading = title
+        static var heading: String { title }
         // words: draft
         /// Where: empty Decisions queue state. Longest: 30.
-        static let empty = "Nothing waiting for you"
+        static var empty: String { tr("Decisions.empty", "Nothing waiting for you") }
         // words: draft
-        static let checking = "Checking for decisions"
+        static var checking: String { tr("Decisions.checking", "Checking for decisions") }
         // words: draft
         /// Where: summary line with decision count and rough time. Longest: 40.
         static func summary(_ count: Int, seconds: Int) -> String {
@@ -5000,95 +5013,95 @@ enum Copy {
         }
         // words: draft
         static func summary(count: Int, estimatedSeconds: Int) -> String {
-            let items = CountWords.number(count, "decision", "decisions")
+            let items = trPlural("CountWords.decision", count, "{1} decision", "{1} decisions", CountWords.number(count))
             if estimatedSeconds < 45 {
-                return "\(items), under a minute"
+                return tr("Decisions.summary", "{1}, under a minute", "\(items)")
             }
             if estimatedSeconds < 90 {
-                return "\(items), about a minute"
+                return tr("Decisions.summary.2", "{1}, about a minute", "\(items)")
             }
             let minutes = max(2, Int((Double(estimatedSeconds) / 60.0).rounded()))
-            return "\(items), about \(CountWords.number(minutes)) minutes"
+            return tr("Decisions.summary.3", "{1}, about {2} minutes", "\(items)", "\(CountWords.number(minutes))")
         }
         // words: draft
         /// Where: index label in Decisions header. Longest: 16.
         static func index(_ current: Int, of total: Int) -> String {
-            "\(CountWords.number(current)) of \(CountWords.number(total))"
+            tr("Decisions.index", "{1} of {2}", "\(CountWords.number(current))", "\(CountWords.number(total))")
         }
         // words: draft
         /// Where: heading above upcoming decisions. Longest: 12.
-        static let upNext = "Up next"
+        static var upNext: String { tr("Decisions.upNext", "Up next") }
         // words: draft
         /// Where: overflow line under the capped Up next list. Longest: 20.
         static func more(_ count: Int) -> String { CountWords.more(count) }
         // words: draft
         static func andMore(_ count: Int) -> String {
-            "and \(CountWords.number(count)) more"
+            tr("Decisions.andMore", "and {1} more", "\(CountWords.number(count))")
         }
         // words: draft
         /// Where: Decisions buttons. Longest: 16 each.
-        static let review = "Review"
+        static var review: String { tr("Decisions.review", "Review") }
         // words: draft
-        static let later = "Later"
+        static var later: String { tr("Decisions.later", "Later") }
         // words: draft
-        static let putAside = "Put aside"
+        static var putAside: String { tr("Decisions.putAside", "Put aside") }
         // words: draft
-        static let openSession = "Open session"
+        static var openSession: String { tr("Decisions.openSession", "Open session") }
         // words: draft
-        static let voiceAnswer = "Answer by voice"
+        static var voiceAnswer: String { tr("Decisions.voiceAnswer", "Answer by voice") }
         // words: draft
         /// Where: must-read reason when approval is at stake. Longest: 60.
-        static let mustReadAtStake = "High-risk action. Open to review before allowing."
+        static var mustReadAtStake: String { tr("Decisions.mustReadAtStake", "High-risk action. Open to review before allowing.") }
         // words: draft
         /// Where: must-read reason when approval includes file changes. Longest: 60.
-        static let mustReadChanges = "Open to review file changes before allowing."
+        static var mustReadChanges: String { tr("Decisions.mustReadChanges", "Open to review file changes before allowing.") }
         // words: draft
-        static let mustReadDiff = mustReadChanges
+        static var mustReadDiff: String { mustReadChanges }
         // words: draft
         /// Where: must-read reason when a command does not fit the banner. Longest: 60.
-        static let mustReadFull = "Open to read the full command before allowing."
+        static var mustReadFull: String { tr("Decisions.mustReadFull", "Open to read the full command before allowing.") }
         // words: draft
         /// Where: must-read reason when a secret value is requested. Longest: 60.
-        static let mustReadSecret = "Enter secret values in the private .env prompt."
+        static var mustReadSecret: String { tr("Decisions.mustReadSecret", "Enter secret values in the private .env prompt.") }
         // words: draft
         /// Where: must-read reason when lines are missing from the target branch. Longest: 60.
-        static let mustReadLost = "Review lines missing from main before deciding."
+        static var mustReadLost: String { tr("Decisions.mustReadLost", "Review lines missing from main before deciding.") }
         // words: draft
         static func mustReadLost(branch: String = "main") -> String {
-            "Review lines missing from \(branch) before deciding."
+            tr("Decisions.mustReadLost.2", "Review lines missing from {1} before deciding.", "\(branch)")
         }
         // words: draft
         /// Where: must-read reason for a held rule step that needs review. Longest: 60.
-        static let mustReadRule = "Open this rule to review before allowing."
+        static var mustReadRule: String { tr("Decisions.mustReadRule", "Open this rule to review before allowing.") }
         // words: draft
         /// Where: must-read reason for an uncertain rule step after restart. Longest: 64.
-        static let mustReadUncertain = "Check whether this finished before running it again."
+        static var mustReadUncertain: String { tr("Decisions.mustReadUncertain", "Check whether this finished before running it again.") }
         // words: draft
         /// Where: voice fallback when speech could not be matched. Longest: 60.
-        static let voiceFallback = "Didn’t catch that. Say yes, no, later, or tap."
+        static var voiceFallback: String { tr("Decisions.voiceFallback", "Didn’t catch that. Say yes, no, later, or tap.") }
         // words: draft
         /// Where: voice refusal when an item must be opened first. Longest: 60.
-        static let voiceMustReview = "Open this item to review before allowing."
+        static var voiceMustReview: String { tr("Decisions.voiceMustReview", "Open this item to review before allowing.") }
         // words: draft
-        static let voiceAtStake = voiceMustReview
+        static var voiceAtStake: String { voiceMustReview }
         // words: draft
         /// Where: voice fallback when a question offers only fixed choices. Longest: 60.
-        static let voiceChooseOption = "Say one of the listed options, or tap."
+        static var voiceChooseOption: String { tr("Decisions.voiceChooseOption", "Say one of the listed options, or tap.") }
         // words: draft
         /// Where: spoken confirmation prompt before irreversible non-approval actions. Longest: 100.
         static func voiceConfirm(effect: String, verb: String) -> String {
-            "\(effect). Say yes again to \(verb), or no to cancel."
+            tr("Decisions.voiceConfirm", "{1}. Say yes again to {2}, or no to cancel.", "\(effect)", "\(verb)")
         }
         // words: draft
         static func voiceReadBack(action: String, title: String, effect: String) -> String {
-            let tail = effect.isEmpty ? "" : " \(effect)"
-            return "\(action) \(title)\(tail). Say yes again to confirm, or no to cancel."
+            let tail = effect.isEmpty ? "" : tr("Decisions.voiceReadBack", " {1}", "\(effect)")
+            return tr("Decisions.voiceReadBack.2", "{1} {2}{3}. Say yes again to confirm, or no to cancel.", "\(action)", "\(title)", "\(tail)")
         }
         // words: draft
-        static let staleError = Copy.Row.changedMeanwhile
+        static var staleError: String { Copy.Row.changedMeanwhile }
         // words: draft
         /// Where: iPhone Decisions hint for headphone controls. Longest: 70.
-        static let headphonesHint = "Headphones: Play reads, Next puts aside, Previous goes back."
+        static var headphonesHint: String { tr("Decisions.headphonesHint", "Headphones: Play reads, Next puts aside, Previous goes back.") }
     }
 
     // MARK: - Several repositories in one project
@@ -5096,326 +5109,326 @@ enum Copy {
     enum Multi {
         // words: draft
         static func repositories(_ count: Int) -> String {
-            CountWords.number(count, "repository", "repositories")
+            trPlural("CountWords.repository", count, "{1} repository", "{1} repositories", CountWords.number(count))
         }
         // words: draft
         static func inCopy(_ place: String, count: Int) -> String {
-            "\(place), \(repositories(count)) in a copy"
+            tr("Multi.inCopy", "{1}, {2} in a copy", "\(place)", "\(repositories(count))")
         }
         // words: draft
         static func plainHeader(_ place: String, count: Int) -> String {
-            "\(place), \(repositories(count))"
+            tr("Multi.plainHeader", "{1}, {2}", "\(place)", "\(repositories(count))")
         }
         // words: draft
         static func changesSummary(changed: Int, unchanged: Int) -> String {
             if changed == 0 { return noChanges }
-            if unchanged == 0 { return "\(repositories(changed)) changed" }
-            return "\(repositories(changed)) changed, \(CountWords.number(unchanged)) unchanged"
+            if unchanged == 0 { return tr("Multi.changesSummary", "{1} changed", "\(repositories(changed))") }
+            return tr("Multi.changesSummary.2", "{1} changed, {2} unchanged", "\(repositories(changed))", "\(CountWords.number(unchanged))")
         }
         // words: draft
         static func readyToMerge(ready: Int, total: Int, branch: String = "main") -> String {
-            "\(CountWords.number(ready)) of \(CountWords.number(total)) ready to merge into \(branch)"
+            tr("Multi.readyToMerge", "{1} of {2} ready to merge into {3}", "\(CountWords.number(ready))", "\(CountWords.number(total))", "\(branch)")
         }
         // words: draft
-        static func commitMessageFor(_ name: String) -> String { "Commit message for \(name)" }
+        static func commitMessageFor(_ name: String) -> String { tr("Multi.commitMessageFor", "Commit message for {1}", "\(name)") }
         // words: draft
         static func cleanRow(_ name: String, branch: String?) -> String {
-            branch.map { "\(name), \($0), no changes" } ?? "\(name), no changes"
+            branch.map { tr("Multi.cleanRow", "{1}, {2}, no changes", "\(name)", "\($0)") } ?? tr("Multi.cleanRow.2", "{1}, no changes", "\(name)")
         }
         // words: draft
-        static let noRemote = "No remote, local only"
+        static var noRemote: String { tr("Multi.noRemote", "No remote, local only") }
         // words: draft
         static func plainRow(_ name: String, files: Int) -> String {
-            "\(name), \(CountWords.files(files)) changed"
+            tr("Multi.plainRow", "{1}, {2} changed", "\(name)", "\(CountWords.files(files))")
         }
         // words: draft
         static func readOnlyRow(_ name: String) -> String {
-            "\(name), read only, excluded from merges"
+            tr("Multi.readOnlyRow", "{1}, read only, excluded from merges", "\(name)")
         }
         // words: draft
-        static let readOnlyNote = "Read only, excluded from merges"
+        static var readOnlyNote: String { tr("Multi.readOnlyNote", "Read only, excluded from merges") }
         // words: draft
-        static let commitAll = "Commit all"
+        static var commitAll: String { tr("Multi.commitAll", "Commit all") }
         // words: draft
-        static let pushAll = "Push all"
+        static var pushAll: String { tr("Multi.pushAll", "Push all") }
         // words: draft
-        static let openPullRequests = "Open pull requests"
+        static var openPullRequests: String { tr("Multi.openPullRequests", "Open pull requests") }
         // words: draft
-        static let noChanges = "No changes"
+        static var noChanges: String { tr("Multi.noChanges", "No changes") }
         // words: draft
         static func commitPartial(committed: [String], failedName: String, detail: String) -> String {
             let trimmed = detail.trimmingCharacters(in: .whitespacesAndNewlines)
             let suffix = trimmed.isEmpty ? "" : (trimmed.hasSuffix(".") || trimmed.hasSuffix("…") ? "" : ".")
-            let reason = trimmed.isEmpty ? "commit failed." : "\(trimmed)\(suffix)"
+            let reason = trimmed.isEmpty ? tr("Multi.commitPartial", "commit failed.") : tr("Multi.commitPartial.2", "{1}{2}", "\(trimmed)", "\(suffix)")
             if committed.isEmpty {
-                return "Nothing committed. Stopped at \(failedName): \(reason)"
+                return tr("Multi.commitPartial.3", "Nothing committed. Stopped at {1}: {2}", "\(failedName)", "\(reason)")
             }
-            return "Committed \(committed.joined(separator: ", ")). Stopped at \(failedName): \(reason)"
+            return tr("Multi.commitPartial.4", "Committed {1}. Stopped at {2}: {3}", "\(committed.joined(separator: ", "))", "\(failedName)", "\(reason)")
         }
         // words: draft
         static func notInCount(_ branch: String, count: Int) -> String {
-            count >= 2 ? "\(CountWords.number(count)) not in \(branch)" : "not in \(branch)"
+            count >= 2 ? tr("Multi.notInCount", "{1} not in {2}", "\(CountWords.number(count))", "\(branch)") : tr("Multi.notInCount.2", "not in {1}", "\(branch)")
         }
         // words: draft
         static func allInMain(_ lines: Int, branch: String, repos: Int) -> String {
             guard repos >= 2 else { return Copy.Main.isIn(lines, branch) }
             return lines > 1
-                ? "All \(CountWords.lines(lines)) in \(branch) across \(repositories(repos))"
-                : "Merged into \(branch) across \(repositories(repos))"
+                ? tr("Multi.allInMain", "All {1} in {2} across {3}", "\(CountWords.lines(lines))", "\(branch)", "\(repositories(repos))")
+                : tr("Multi.allInMain.2", "Merged into {1} across {2}", "\(branch)", "\(repositories(repos))")
         }
         // words: draft
         static func unclearIn(_ repo: String) -> String {
-            "Merged, couldn’t verify all lines in \(repo)"
+            tr("Multi.unclearIn", "Merged, couldn’t verify all lines in {1}", "\(repo)")
         }
         // words: draft
         static func lostIn(_ missing: Int, branch: String, repo: String) -> String {
-            "\(CountWords.lines(missing)) missing from \(branch) in \(repo)"
+            tr("Multi.lostIn", "{1} missing from {2} in {3}", "\(CountWords.lines(missing))", "\(branch)", "\(repo)")
         }
         // words: draft
-        static let prepareMerges = "Prepare merges"
+        static var prepareMerges: String { tr("Multi.prepareMerges", "Prepare merges") }
         // words: draft
         static func confirmMergeTitle(_ count: Int, branch: String = "main") -> String {
-            "Merge \(repositories(count)) into \(branch)?"
+            tr("Multi.confirmMergeTitle", "Merge {1} into {2}?", "\(repositories(count))", "\(branch)")
         }
         // words: draft
-        static let confirmMergeNote = "Merges all or none, verifying every added line."
+        static var confirmMergeNote: String { tr("Multi.confirmMergeNote", "Merges all or none, verifying every added line.") }
         // words: draft
-        static func confirmMergeButton(_ count: Int) -> String { "Merge \(CountWords.number(count))" }
+        static func confirmMergeButton(_ count: Int) -> String { tr("Multi.confirmMergeButton", "Merge {1}", "\(CountWords.number(count))") }
         // words: draft
-        static func confirmPushTitle(_ count: Int) -> String { "Push \(repositories(count))?" }
+        static func confirmPushTitle(_ count: Int) -> String { tr("Multi.confirmPushTitle", "Push {1}?", "\(repositories(count))") }
         // words: draft
-        static let confirmPushNote = "Pushes each repository with a remote in order. Never force-pushes."
+        static var confirmPushNote: String { tr("Multi.confirmPushNote", "Pushes each repository with a remote in order. Never force-pushes.") }
         // words: draft
-        static func confirmPushButton(_ count: Int) -> String { "Push \(CountWords.number(count))" }
+        static func confirmPushButton(_ count: Int) -> String { tr("Multi.confirmPushButton", "Push {1}", "\(CountWords.number(count))") }
         // words: draft
-        static let undoMerge = "Undo merge"
+        static var undoMerge: String { tr("Multi.undoMerge", "Undo merge") }
         // words: draft
-        static let undoMergeTitle = "Undo merge across all repositories?"
+        static var undoMergeTitle: String { tr("Multi.undoMergeTitle", "Undo merge across all repositories?") }
         // words: draft
-        static let undoMergeSafeTitle = "Revert merged repositories?"
+        static var undoMergeSafeTitle: String { tr("Multi.undoMergeSafeTitle", "Revert merged repositories?") }
         // words: draft
-        static let undoMergeNote = "Restores every repository to its state before this merge if nothing moved."
+        static var undoMergeNote: String { tr("Multi.undoMergeNote", "Restores every repository to its state before this merge if nothing moved.") }
         // words: draft
-        static let undoMergeSafeNote = "Reverts only repositories that haven’t moved or changed since this merge."
+        static var undoMergeSafeNote: String { tr("Multi.undoMergeSafeNote", "Reverts only repositories that haven’t moved or changed since this merge.") }
         // words: draft
         static func undoBlockedPushed(repo: String, remote: String? = nil) -> String {
-            remote.map { "Can’t undo after pushing \(repo) to \($0)." } ?? "Can’t undo after pushing \(repo)."
+            remote.map { tr("Multi.undoBlockedPushed", "Can’t undo after pushing {1} to {2}.", "\(repo)", "\($0)") } ?? tr("Multi.undoBlockedPushed.2", "Can’t undo after pushing {1}.", "\(repo)")
         }
         // words: draft
-        static let undoNothingMerged = "Nothing merged to undo."
+        static var undoNothingMerged: String { tr("Multi.undoNothingMerged", "Nothing merged to undo.") }
         // words: draft
-        static let undoWhileWorking = "Wait until the current step finishes."
+        static var undoWhileWorking: String { tr("Multi.undoWhileWorking", "Wait until the current step finishes.") }
         // words: draft
-        static let undoWhileVerifying = "Wait until line verification finishes."
+        static var undoWhileVerifying: String { tr("Multi.undoWhileVerifying", "Wait until line verification finishes.") }
         // words: draft
-        static let undoNotMultiRepo = "This session uses a single repository."
+        static var undoNotMultiRepo: String { tr("Multi.undoNotMultiRepo", "This session uses a single repository.") }
         // words: draft
         static func undoRefusedMoved(repo: String, branch: String = "main") -> String {
-            "Couldn’t undo merge because \(branch) moved in \(repo). Nothing changed."
+            tr("Multi.undoRefusedMoved", "Couldn’t undo merge because {1} moved in {2}. Nothing changed.", "\(branch)", "\(repo)")
         }
         // words: draft
-        static let relatedPullRequests = "Related pull requests"
+        static var relatedPullRequests: String { tr("Multi.relatedPullRequests", "Related pull requests") }
         // words: draft
-        static let repositoriesHeading = "Repositories"
+        static var repositoriesHeading: String { tr("Multi.repositoriesHeading", "Repositories") }
         // words: draft
-        static let saveRepositories = "Save repositories"
+        static var saveRepositories: String { tr("Multi.saveRepositories", "Save repositories") }
         // words: draft
         static func discoveryNote(_ count: Int) -> String {
-            "\(repositories(count)) found in this folder. Choose which ones sessions copy."
+            tr("Multi.discoveryNote", "{1} found in this folder. Choose which ones sessions copy.", "\(repositories(count))")
         }
         // words: draft
-        static let readOnlySwitch = "Read only, never copy or merge"
+        static var readOnlySwitch: String { tr("Multi.readOnlySwitch", "Read only, never copy or merge") }
         // words: draft
-        static let changeOnMac = "Change on your Mac."
+        static var changeOnMac: String { tr("Multi.changeOnMac", "Change on your Mac.") }
         // words: draft
         static func unchangedShowAll(_ count: Int) -> String {
-            "\(CountWords.number(count)) unchanged, show all"
+            tr("Multi.unchangedShowAll", "{1} unchanged, show all", "\(CountWords.number(count))")
         }
         // words: draft
-        static func showAll(_ count: Int) -> String { "Show all \(CountWords.number(count))" }
+        static func showAll(_ count: Int) -> String { tr("Multi.showAll", "Show all {1}", "\(CountWords.number(count))") }
         // words: draft
-        static let showFewer = "Show fewer"
+        static var showFewer: String { tr("Multi.showFewer", "Show fewer") }
         // words: draft
-        static let commit = "Commit"
+        static var commit: String { tr("Multi.commit", "Commit") }
         // words: draft
-        static let committing = "Committing"
+        static var committing: String { tr("Multi.committing", "Committing") }
         // words: draft
-        static let pushing = "Pushing"
+        static var pushing: String { tr("Multi.pushing", "Pushing") }
         // words: draft
-        static let merging = "Merging"
+        static var merging: String { tr("Multi.merging", "Merging") }
         // words: draft
-        static let openingPullRequests = "Opening"
+        static var openingPullRequests: String { tr("Multi.openingPullRequests", "Opening") }
         // words: draft
-        static let undoing = "Undoing"
+        static var undoing: String { tr("Multi.undoing", "Undoing") }
         // words: draft
-        static let saving = "Saving"
+        static var saving: String { tr("Multi.saving", "Saving") }
         // words: draft
-        static let savedRepositories = "Repositories saved"
+        static var savedRepositories: String { tr("Multi.savedRepositories", "Repositories saved") }
         // words: draft
-        static func mergeInto(_ branch: String) -> String { "Merge into \(branch)" }
+        static func mergeInto(_ branch: String) -> String { tr("Multi.mergeInto", "Merge into {1}", "\(branch)") }
         // words: draft
-        static let pushed = "Pushed"
+        static var pushed: String { tr("Multi.pushed", "Pushed") }
         // words: draft
         static func pushRefused(_ detail: String?) -> String {
             let trimmed = detail?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return trimmed.isEmpty ? "Push refused" : "Push refused: \(trimmed)"
+            return trimmed.isEmpty ? tr("Multi.pushRefused", "Push refused") : tr("Multi.pushRefused.2", "Push refused: {1}", "\(trimmed)")
         }
         // words: draft
         static func pushPartial(pushed: [String], refusedName: String, detail: String) -> String {
             let trimmed = detail.trimmingCharacters(in: .whitespacesAndNewlines)
             let suffix = trimmed.isEmpty ? "" : (trimmed.hasSuffix(".") || trimmed.hasSuffix("…") ? "" : ".")
-            let reason = trimmed.isEmpty ? "push refused." : "\(trimmed)\(suffix)"
+            let reason = trimmed.isEmpty ? tr("Multi.pushPartial", "push refused.") : tr("Multi.pushPartial.2", "{1}{2}", "\(trimmed)", "\(suffix)")
             if pushed.isEmpty {
-                return "Nothing pushed. Stopped at \(refusedName): \(reason)"
+                return tr("Multi.pushPartial.3", "Nothing pushed. Stopped at {1}: {2}", "\(refusedName)", "\(reason)")
             }
-            return "Pushed \(pushed.joined(separator: ", ")). Stopped at \(refusedName): \(reason)"
+            return tr("Multi.pushPartial.4", "Pushed {1}. Stopped at {2}: {3}", "\(pushed.joined(separator: ", "))", "\(refusedName)", "\(reason)")
         }
         // words: draft
         static func pullRequestsPartial(opened: [String], failedName: String, detail: String) -> String {
             let trimmed = detail.trimmingCharacters(in: .whitespacesAndNewlines)
             let suffix = trimmed.isEmpty ? "" : (trimmed.hasSuffix(".") || trimmed.hasSuffix("…") ? "" : ".")
-            let reason = trimmed.isEmpty ? "couldn’t open pull request." : "\(trimmed)\(suffix)"
+            let reason = trimmed.isEmpty ? tr("Multi.pullRequestsPartial", "couldn’t open pull request.") : tr("Multi.pullRequestsPartial.2", "{1}{2}", "\(trimmed)", "\(suffix)")
             if opened.isEmpty {
-                return "No pull requests opened. Stopped at \(failedName): \(reason)"
+                return tr("Multi.pullRequestsPartial.3", "No pull requests opened. Stopped at {1}: {2}", "\(failedName)", "\(reason)")
             }
-            return "Opened for \(opened.joined(separator: ", ")). Stopped at \(failedName): \(reason)"
+            return tr("Multi.pullRequestsPartial.4", "Opened for {1}. Stopped at {2}: {3}", "\(opened.joined(separator: ", "))", "\(failedName)", "\(reason)")
         }
         // words: draft
-        static func pullRequestTitle(_ name: String) -> String { "Pull request title for \(name)" }
+        static func pullRequestTitle(_ name: String) -> String { tr("Multi.pullRequestTitle", "Pull request title for {1}", "\(name)") }
         // words: draft
-        static let pullRequestBody = "Description"
+        static var pullRequestBody: String { tr("Multi.pullRequestBody", "Description") }
         // words: draft
-        static let openAsDraft = "Open as draft"
+        static var openAsDraft: String { tr("Multi.openAsDraft", "Open as draft") }
         // words: draft
         static func openPullRequestsTitle(_ count: Int) -> String {
-            "Open \(CountWords.number(count, "pull request", "pull requests"))?"
+            trPlural("Multi.openPullRequestsTitle", count, "Open {1} pull request?", "Open {1} pull requests?", "\(CountWords.number(count))")
         }
         // words: draft
-        static let openPullRequestsNote = "Opens one pull request per eligible repository and links them together."
+        static var openPullRequestsNote: String { tr("Multi.openPullRequestsNote", "Opens one pull request per eligible repository and links them together.") }
         // words: draft
-        static func openPullRequestsButton(_ count: Int) -> String { "Open \(CountWords.number(count))" }
+        static func openPullRequestsButton(_ count: Int) -> String { tr("Multi.openPullRequestsButton", "Open {1}", "\(CountWords.number(count))") }
         // words: draft
-        static func openPullRequestLink(_ number: Int) -> String { "Open pull request #\(number)" }
+        static func openPullRequestLink(_ number: Int) -> String { tr("Multi.openPullRequestLink", "Open pull request #{1}", "\(number)") }
         // words: draft
-        static let targetBranch = "Target branch"
+        static var targetBranch: String { tr("Multi.targetBranch", "Target branch") }
         // words: draft
-        static let includeSwitch = "Include in sessions"
+        static var includeSwitch: String { tr("Multi.includeSwitch", "Include in sessions") }
         // words: draft
-        static let submoduleKind = "Submodule"
+        static var submoduleKind: String { tr("Multi.submoduleKind", "Submodule") }
         // words: draft
-        static let plainKind = "Plain folder"
+        static var plainKind: String { tr("Multi.plainKind", "Plain folder") }
         // words: draft
-        static let readOnlyKind = "Read only"
+        static var readOnlyKind: String { tr("Multi.readOnlyKind", "Read only") }
         // words: draft
         static func submoduleNeedsTarget(_ name: String) -> String {
-            "\(name) needs a target branch."
+            tr("Multi.submoduleNeedsTarget", "{1} needs a target branch.", "\(name)")
         }
         // words: draft
         static func submoduleNeedsParent(_ name: String, parent: String) -> String {
-            "\(name) can’t be included without \(parent)."
+            tr("Multi.submoduleNeedsParent", "{1} can’t be included without {2}.", "\(name)", "\(parent)")
         }
         // words: draft
         static func blankPullRequestTitle(_ name: String) -> String {
-            "Enter a title for \(name)."
+            tr("Multi.blankPullRequestTitle", "Enter a title for {1}.", "\(name)")
         }
         // words: draft
         static func mergeMissingMessages(_ names: [String]) -> String {
-            "Enter a commit message for \(names.joined(separator: ", ")) before merging."
+            tr("Multi.mergeMissingMessages", "Enter a commit message for {1} before merging.", "\(names.joined(separator: ", "))")
         }
         // words: draft
-        static func stateInMain(_ branch: String) -> String { "In \(branch)" }
+        static func stateInMain(_ branch: String) -> String { tr("Multi.stateInMain", "In {1}", "\(branch)") }
         // words: draft
-        static func stateNotMerged(_ branch: String) -> String { "Not merged into \(branch)" }
+        static func stateNotMerged(_ branch: String) -> String { tr("Multi.stateNotMerged", "Not merged into {1}", "\(branch)") }
         // words: draft
-        static func stateVerifying(_ branch: String) -> String { "Verifying in \(branch)" }
+        static func stateVerifying(_ branch: String) -> String { tr("Multi.stateVerifying", "Verifying in {1}", "\(branch)") }
         // words: draft
-        static func stateUnclear(_ branch: String) -> String { "Couldn’t verify in \(branch)" }
+        static func stateUnclear(_ branch: String) -> String { tr("Multi.stateUnclear", "Couldn’t verify in {1}", "\(branch)") }
         // words: draft
         static func stateMissing(_ missing: Int, branch: String) -> String {
-            "\(CountWords.lines(missing)) missing from \(branch)"
+            tr("Multi.stateMissing", "{1} missing from {2}", "\(CountWords.lines(missing))", "\(branch)")
         }
         // words: draft
         static func undoSkipped(reverted: [String], skippedName: String, detail: String) -> String {
             let trimmed = detail.trimmingCharacters(in: .whitespacesAndNewlines)
             let suffix = trimmed.isEmpty ? "" : (trimmed.hasSuffix(".") || trimmed.hasSuffix("…") ? "" : ".")
-            let reason = trimmed.isEmpty ? "couldn’t revert." : "\(trimmed)\(suffix)"
+            let reason = trimmed.isEmpty ? tr("Multi.undoSkipped", "couldn’t revert.") : tr("Multi.undoSkipped.2", "{1}{2}", "\(trimmed)", "\(suffix)")
             if reverted.isEmpty {
-                return "Nothing reverted. Stopped at \(skippedName): \(reason)"
+                return tr("Multi.undoSkipped.3", "Nothing reverted. Stopped at {1}: {2}", "\(skippedName)", "\(reason)")
             }
-            return "Reverted \(reverted.joined(separator: ", ")). Stopped at \(skippedName): \(reason)"
+            return tr("Multi.undoSkipped.4", "Reverted {1}. Stopped at {2}: {3}", "\(reverted.joined(separator: ", "))", "\(skippedName)", "\(reason)")
         }
         // words: draft
-        static let undoDone = "Merge undone"
+        static var undoDone: String { tr("Multi.undoDone", "Merge undone") }
         // words: draft
-        static let noRemoteShort = "No remote"
+        static var noRemoteShort: String { tr("Multi.noRemoteShort", "No remote") }
         // words: draft
-        static let askAboutChanges = "Ask about changes"
+        static var askAboutChanges: String { tr("Multi.askAboutChanges", "Ask about changes") }
         // words: draft
-        static let restore = "Restore"
+        static var restore: String { tr("Multi.restore", "Restore") }
         // words: draft
-        static let singleColumn = "Single column"
+        static var singleColumn: String { tr("Multi.singleColumn", "Single column") }
         // words: draft
-        static let sideBySide = "Side by side"
+        static var sideBySide: String { tr("Multi.sideBySide", "Side by side") }
         // words: draft
-        static func pushedAll(_ count: Int) -> String { "Pushed \(repositories(count))" }
+        static func pushedAll(_ count: Int) -> String { tr("Multi.pushedAll", "Pushed {1}", "\(repositories(count))") }
         // words: draft
-        static let undoMissingLandingID = "Couldn’t find the merge to undo."
+        static var undoMissingLandingID: String { tr("Multi.undoMissingLandingID", "Couldn’t find the merge to undo.") }
         // words: draft
-        static let changesNotLoaded = "Couldn’t load changes. Try again before merging."
+        static var changesNotLoaded: String { tr("Multi.changesNotLoaded", "Couldn’t load changes. Try again before merging.") }
         // words: draft
-        static let openPullRequest = "Open pull request"
+        static var openPullRequest: String { tr("Multi.openPullRequest", "Open pull request") }
         // words: draft
         static func pushRefusedNote(_ pushed: [String]) -> String {
-            "Remote \(pushed.joined(separator: ", ")) wasn’t changed."
+            tr("Multi.pushRefusedNote", "Remote {1} wasn’t changed.", "\(pushed.joined(separator: ", "))")
         }
         // words: draft
-        static func retryRepo(_ name: String) -> String { "Retry \(name)" }
+        static func retryRepo(_ name: String) -> String { tr("Multi.retryRepo", "Retry {1}", "\(name)") }
         // words: draft
-        static let confirmMergeTargetsNote = "Review each repository, target branch, and message before merging."
+        static var confirmMergeTargetsNote: String { tr("Multi.confirmMergeTargetsNote", "Review each repository, target branch, and message before merging.") }
         // words: draft
-        static let confirmPushTargetsNote = "Repositories with a remote push in order."
+        static var confirmPushTargetsNote: String { tr("Multi.confirmPushTargetsNote", "Repositories with a remote push in order.") }
         // words: draft
-        static func confirmPRButton(_ count: Int) -> String { "Open \(CountWords.number(count))" }
+        static func confirmPRButton(_ count: Int) -> String { tr("Multi.confirmPRButton", "Open {1}", "\(CountWords.number(count))") }
         // words: draft
-        static let undoChanges = "Undo changes"
+        static var undoChanges: String { tr("Multi.undoChanges", "Undo changes") }
         // words: draft
-        static let revertMerged = "Revert merged"
+        static var revertMerged: String { tr("Multi.revertMerged", "Revert merged") }
         // words: draft
-        static let retryRemaining = "Retry remaining"
+        static var retryRemaining: String { tr("Multi.retryRemaining", "Retry remaining") }
         // words: draft
-        static let confirmUndoTargetsNote = "Each repository returns to its state before this merge."
+        static var confirmUndoTargetsNote: String { tr("Multi.confirmUndoTargetsNote", "Each repository returns to its state before this merge.") }
         // words: draft
-        static let missingLandingID = "Merge details aren’t available yet. Refresh and try again."
+        static var missingLandingID: String { tr("Multi.missingLandingID", "Merge details aren’t available yet. Refresh and try again.") }
         // words: draft
-        static let missingExpectedTip = "Refresh before continuing so every branch matches."
+        static var missingExpectedTip: String { tr("Multi.missingExpectedTip", "Refresh before continuing so every branch matches.") }
         // words: draft
-        static let missingMessage = "Enter a commit message for each changed repository."
+        static var missingMessage: String { tr("Multi.missingMessage", "Enter a commit message for each changed repository.") }
         // words: draft
-        static let missingPRTitle = "Enter a title for each pull request."
+        static var missingPRTitle: String { tr("Multi.missingPRTitle", "Enter a title for each pull request.") }
         // words: draft
-        static let submoduleLabel = "Submodule"
+        static var submoduleLabel: String { tr("Multi.submoduleLabel", "Submodule") }
         // words: draft
-        static let plainFolderLabel = "Plain folder"
+        static var plainFolderLabel: String { tr("Multi.plainFolderLabel", "Plain folder") }
         // words: draft
-        static let localOnlyLabel = "Local only"
+        static var localOnlyLabel: String { tr("Multi.localOnlyLabel", "Local only") }
         // words: draft
-        static let includedLabel = "Included"
+        static var includedLabel: String { tr("Multi.includedLabel", "Included") }
         // words: draft
-        static let notIncludedLabel = "Not included"
+        static var notIncludedLabel: String { tr("Multi.notIncludedLabel", "Not included") }
         // words: draft
-        static let showDetails = "Show details"
+        static var showDetails: String { tr("Multi.showDetails", "Show details") }
         // words: draft
-        static let hideDetails = "Hide details"
+        static var hideDetails: String { tr("Multi.hideDetails", "Hide details") }
         // words: draft
-        static let cachedOffline = "Showing last known status."
+        static var cachedOffline: String { tr("Multi.cachedOffline", "Showing last known status.") }
         // words: draft
-        static let checkingRepos = "Checking repositories"
+        static var checkingRepos: String { tr("Multi.checkingRepos", "Checking repositories") }
         // words: draft
-        static let clashSameLines = "Main changed the same lines"
+        static var clashSameLines: String { tr("Multi.clashSameLines", "Main changed the same lines") }
         // words: draft
-        static let showMissingLines = "Show missing lines"
+        static var showMissingLines: String { tr("Multi.showMissingLines", "Show missing lines") }
         // words: draft
-        static let hideMissingLines = "Hide missing lines"
+        static var hideMissingLines: String { tr("Multi.hideMissingLines", "Hide missing lines") }
     }
 
     // MARK: - Documents, media, formulas, and sandboxed previews
@@ -5423,178 +5436,178 @@ enum Copy {
     enum Docs {
         // words: draft
         static func rowsRange(start: Int, end: Int, total: Int) -> String {
-            "Rows \(CountWords.number(start)) to \(CountWords.number(end)) of \(CountWords.number(total))"
+            tr("Docs.rowsRange", "Rows {1} to {2} of {3}", "\(CountWords.number(start))", "\(CountWords.number(end))", "\(CountWords.number(total))")
         }
         // words: draft
-        static let emptySheet = "This sheet is empty"
+        static var emptySheet: String { tr("Docs.emptySheet", "This sheet is empty") }
         // words: draft
-        static let editAsText = "Edit as text"
+        static var editAsText: String { tr("Docs.editAsText", "Edit as text") }
         // words: draft
-        static let tooLargeToEditAsText = "Too large to edit as text."
+        static var tooLargeToEditAsText: String { tr("Docs.tooLargeToEditAsText", "Too large to edit as text.") }
         // words: draft
         static func archiveItems(shown: Int, total: Int) -> String {
-            let unit = total == 1 ? "item" : "items"
-            return "\(CountWords.number(shown)) of \(CountWords.number(total)) \(unit)"
+            trPlural("Docs.archiveItems", total, "{1} of {2} item", "{1} of {2} items",
+                     CountWords.number(shown), CountWords.number(total))
         }
         // words: draft
-        static let emptyArchive = "This archive is empty"
+        static var emptyArchive: String { tr("Docs.emptyArchive", "This archive is empty") }
         // words: draft
-        static let unsafeEntry = "Skipped, unsafe path"
+        static var unsafeEntry: String { tr("Docs.unsafeEntry", "Skipped, unsafe path") }
         // words: draft
-        static let entryTooLarge = "This item is too large to preview safely."
+        static var entryTooLarge: String { tr("Docs.entryTooLarge", "This item is too large to preview safely.") }
         // words: draft
-        static let unsupportedArchive = "Can’t read this archive format. Open it on your Mac."
+        static var unsupportedArchive: String { tr("Docs.unsupportedArchive", "Can’t read this archive format. Open it on your Mac.") }
         // words: draft
-        static let openingDocument = "Opening document"
+        static var openingDocument: String { tr("Docs.openingDocument", "Opening document") }
         // words: draft
-        static let readingRows = "Reading rows"
+        static var readingRows: String { tr("Docs.readingRows", "Reading rows") }
         // words: draft
-        static let loadingPreview = "Loading preview"
+        static var loadingPreview: String { tr("Docs.loadingPreview", "Loading preview") }
         // words: draft
-        static let openingEntry = "Opening entry"
+        static var openingEntry: String { tr("Docs.openingEntry", "Opening entry") }
         // words: draft
-        static func download(_ size: String) -> String { "Download \(size)" }
+        static func download(_ size: String) -> String { tr("Docs.download", "Download {1}", "\(size)") }
         // words: draft
-        static let showMore = "Show more"
+        static var showMore: String { tr("Docs.showMore", "Show more") }
         // words: draft
-        static let showFewer = "Show fewer"
+        static var showFewer: String { tr("Docs.showFewer", "Show fewer") }
         // words: draft
         static func pageOf(current: Int, total: Int) -> String {
-            "Page \(CountWords.number(current)) of \(CountWords.number(total))"
+            tr("Docs.pageOf", "Page {1} of {2}", "\(CountWords.number(current))", "\(CountWords.number(total))")
         }
         // words: draft
-        static let blankPDFPage = "No readable text on this page."
+        static var blankPDFPage: String { tr("Docs.blankPDFPage", "No readable text on this page.") }
         // words: draft
-        static let passwordProtectedPDF = "This PDF is password-protected."
+        static var passwordProtectedPDF: String { tr("Docs.passwordProtectedPDF", "This PDF is password-protected.") }
         // words: draft
-        static let couldNotOpenFile = "Couldn’t open this file. It wasn’t changed on disk."
+        static var couldNotOpenFile: String { tr("Docs.couldNotOpenFile", "Couldn’t open this file. It wasn’t changed on disk.") }
         // words: draft
-        static let lostConnection = "Lost connection to Mac"
+        static var lostConnection: String { tr("Docs.lostConnection", "Lost connection to Mac") }
         // words: draft
-        static let tryAgain = "Try again"
+        static var tryAgain: String { tr("Docs.tryAgain", "Try again") }
         // words: draft
-        static let cancel = "Cancel"
+        static var cancel: String { tr("Docs.cancel", "Cancel") }
         // words: draft
-        static let pressPlay = "Press play to start"
+        static var pressPlay: String { tr("Docs.pressPlay", "Press play to start") }
         // words: draft
-        static let openInDefaultApp = "Open in default app"
+        static var openInDefaultApp: String { tr("Docs.openInDefaultApp", "Open in default app") }
         // words: draft
-        static let showInFinder = "Show in Finder"
+        static var showInFinder: String { tr("Docs.showInFinder", "Show in Finder") }
         // words: draft
-        static let changedUncompared = "Changed, couldn’t compare contents"
+        static var changedUncompared: String { tr("Docs.changedUncompared", "Changed, couldn’t compare contents") }
         // words: draft
         static func moreDiffLines(_ count: Int) -> String { CountWords.more(count) }
         // words: draft
-        static let remoteImageNotLoaded = "Remote image not loaded"
+        static var remoteImageNotLoaded: String { tr("Docs.remoteImageNotLoaded", "Remote image not loaded") }
         // words: draft
-        static let openImageInBrowser = "Open image in browser"
+        static var openImageInBrowser: String { tr("Docs.openImageInBrowser", "Open image in browser") }
         // words: draft
-        static let copyLaTeX = "Copy LaTeX"
+        static var copyLaTeX: String { tr("Docs.copyLaTeX", "Copy LaTeX") }
         // words: draft
-        static let mathRenderFallback = "Couldn’t draw formula, showing source."
+        static var mathRenderFallback: String { tr("Docs.mathRenderFallback", "Couldn’t draw formula, showing source.") }
         // words: draft
-        static let interactivePreview = "Interactive preview"
+        static var interactivePreview: String { tr("Docs.interactivePreview", "Interactive preview") }
         // words: draft
-        static let sandboxCaption = "No network, no file access"
+        static var sandboxCaption: String { tr("Docs.sandboxCaption", "No network, no file access") }
         // words: draft
-        static let expand = "Expand"
+        static var expand: String { tr("Docs.expand", "Expand") }
         // words: draft
-        static let collapse = "Collapse"
+        static var collapse: String { tr("Docs.collapse", "Collapse") }
         // words: draft
-        static func openLinkTitle(_ host: String) -> String { "Open \(host) in your browser?" }
+        static func openLinkTitle(_ host: String) -> String { tr("Docs.openLinkTitle", "Open {1} in your browser?", "\(host)") }
         // words: draft
-        static let openLink = "Open link"
+        static var openLink: String { tr("Docs.openLink", "Open link") }
         // words: draft
-        static let replaceDraft = "Replace draft"
+        static var replaceDraft: String { tr("Docs.replaceDraft", "Replace draft") }
         // words: draft
-        static let appendDraft = "Append"
+        static var appendDraft: String { tr("Docs.appendDraft", "Append") }
         // words: draft
-        static func toolConfirm(app: String, tool: String) -> String { "\(app) is waiting to run \(tool)" }
+        static func toolConfirm(app: String, tool: String) -> String { tr("Docs.toolConfirm", "{1} is waiting to run {2}", "\(app)", "\(tool)") }
         // words: draft
-        static let waitingForApproval = "Waiting for approval"
+        static var waitingForApproval: String { tr("Docs.waitingForApproval", "Waiting for approval") }
         // words: draft
-        static let allow = "Allow"
+        static var allow: String { tr("Docs.allow", "Allow") }
         // words: draft
-        static let deny = "Deny"
+        static var deny: String { tr("Docs.deny", "Deny") }
         // words: draft
-        static let captureWindow = "Capture window"
+        static var captureWindow: String { tr("Docs.captureWindow", "Capture window") }
         // words: draft
-        static let captureHint = "Click a window, or press Esc."
+        static var captureHint: String { tr("Docs.captureHint", "Click a window, or press Esc.") }
         // words: draft
-        static let capturePermissionTitle = "Allow window capture?"
+        static var capturePermissionTitle: String { tr("Docs.capturePermissionTitle", "Allow window capture?") }
         // words: draft
-        static let capturePermissionNote = "Hypergravity needs Screen Recording to capture the window you click, and Accessibility to read its text. Nothing leaves your Mac until you send."
+        static var capturePermissionNote: String { tr("Docs.capturePermissionNote", "Hypergravity needs Screen Recording to capture the window you click, and Accessibility to read its text. Nothing leaves your Mac until you send.") }
         // words: draft
-        static let captureBlockedApp = "This app can’t be captured for your privacy."
+        static var captureBlockedApp: String { tr("Docs.captureBlockedApp", "This app can’t be captured for your privacy.") }
         // words: draft
-        static let captureSecureField = "This window has a password field, so it can’t be captured."
+        static var captureSecureField: String { tr("Docs.captureSecureField", "This window has a password field, so it can’t be captured.") }
         // words: draft
-        static let capturePermissionNeeded = "Allow Screen Recording in System Settings, then try again."
+        static var capturePermissionNeeded: String { tr("Docs.capturePermissionNeeded", "Allow Screen Recording in System Settings, then try again.") }
         // words: draft
-        static let captureAccessibilityNeeded = "Allow Accessibility in System Settings, then try again."
+        static var captureAccessibilityNeeded: String { tr("Docs.captureAccessibilityNeeded", "Allow Accessibility in System Settings, then try again.") }
         // words: draft
-        static let captureUnverified = "Couldn’t check this window for password fields, so it wasn’t captured."
+        static var captureUnverified: String { tr("Docs.captureUnverified", "Couldn’t check this window for password fields, so it wasn’t captured.") }
         // words: draft
-        static let captureFailed = "Couldn’t capture that window."
+        static var captureFailed: String { tr("Docs.captureFailed", "Couldn’t capture that window.") }
         // words: draft
-        static let captureLimitReached = "A message can include at most 4 window captures."
+        static var captureLimitReached: String { tr("Docs.captureLimitReached", "A message can include at most 4 window captures.") }
         // words: draft
-        static let captureTextUnavailable = "No readable text found."
+        static var captureTextUnavailable: String { tr("Docs.captureTextUnavailable", "No readable text found.") }
         // words: draft
-        static let captureShortcutHint = "⌘⇧-click in capture mode, Esc cancels"
+        static var captureShortcutHint: String { tr("Docs.captureShortcutHint", "⌘⇧-click in capture mode, Esc cancels") }
         // words: draft
-        static func windowChip(app: String, size: String) -> String { "Window: \(app), text \(size)" }
+        static func windowChip(app: String, size: String) -> String { tr("Docs.windowChip", "Window: {1}, text {2}", "\(app)", "\(size)") }
         // words: draft
-        static let updateMacForPreviews = "Update Hypergravity on your Mac to see previews."
+        static var updateMacForPreviews: String { tr("Docs.updateMacForPreviews", "Update Hypergravity on your Mac to see previews.") }
         // words: draft
-        static let updateMacForFiles = "Update Hypergravity on your Mac to see files here."
+        static var updateMacForFiles: String { tr("Docs.updateMacForFiles", "Update Hypergravity on your Mac to see files here.") }
         // words: draft
-        static let updateMacForEnv = "Update Hypergravity on your Mac to see keys here."
+        static var updateMacForEnv: String { tr("Docs.updateMacForEnv", "Update Hypergravity on your Mac to see keys here.") }
         // words: draft
-        static func readingDoc(_ name: String) -> String { "Reading \(name)" }
+        static func readingDoc(_ name: String) -> String { tr("Docs.readingDoc", "Reading {1}", "\(name)") }
         // words: draft
-        static func writingDoc(_ name: String) -> String { "Writing \(name)" }
+        static func writingDoc(_ name: String) -> String { tr("Docs.writingDoc", "Writing {1}", "\(name)") }
         // words: draft
         static func ocrPage(_ page: Int, of name: String) -> String {
-            "Running OCR on page \(CountWords.number(page)) of \(name)"
+            tr("Docs.ocrPage", "Running OCR on page {1} of {2}", "\(CountWords.number(page))", "\(name)")
         }
         // words: draft
-        static let previewTooLarge = "This file is over 250 MB, too large to preview here."
+        static var previewTooLarge: String { tr("Docs.previewTooLarge", "This file is over 250 MB, too large to preview here.") }
         // words: draft
-        static let previewChanged = "This file changed while downloading. Try again."
+        static var previewChanged: String { tr("Docs.previewChanged", "This file changed while downloading. Try again.") }
         // words: draft
         static func downloaded(_ done: String, of total: String?) -> String {
             guard let total else { return done }
-            return "\(done) of \(total)"
+            return tr("Docs.downloaded", "{1} of {2}", "\(done)", "\(total)")
         }
         // words: draft
-        static let play = "Play"
+        static var play: String { tr("Docs.play", "Play") }
         // words: draft
-        static let closeEntry = "Back to archive"
+        static var closeEntry: String { tr("Docs.closeEntry", "Back to archive") }
         // words: draft
-        static let secretMaskedNote = "Sensitive values are hidden in this preview."
+        static var secretMaskedNote: String { tr("Docs.secretMaskedNote", "Sensitive values are hidden in this preview.") }
         // words: draft
-        static let entryTruncated = "Showing the first part of this entry."
+        static var entryTruncated: String { tr("Docs.entryTruncated", "Showing the first part of this entry.") }
         // words: draft
-        static let sheets = "Sheets"
+        static var sheets: String { tr("Docs.sheets", "Sheets") }
         // words: draft
-        static let rowColumn = "Row"
+        static var rowColumn: String { tr("Docs.rowColumn", "Row") }
         // words: draft
-        static let replaceDraftTitle = "Replace your unsent draft?"
+        static var replaceDraftTitle: String { tr("Docs.replaceDraftTitle", "Replace your unsent draft?") }
         // words: draft
-        static let replaceDraftNote = "Your draft won’t change unless you replace it or append to it."
+        static var replaceDraftNote: String { tr("Docs.replaceDraftNote", "Your draft won’t change unless you replace it or append to it.") }
         // words: draft
         static func morePreviews(_ count: Int) -> String {
-            CountWords.number(count, "more preview not shown", "more previews not shown")
+            trPlural("CountWords.more_preview_not_shown", count, "{1} more preview not shown", "{1} more previews not shown", CountWords.number(count))
         }
         // words: draft
         static func queuedWindows(_ count: Int) -> String {
-            CountWords.number(count, "window", "windows")
+            trPlural("CountWords.window", count, "{1} window", "{1} windows", CountWords.number(count))
         }
         // words: draft
-        static let showPreview = "Show preview"
+        static var showPreview: String { tr("Docs.showPreview", "Show preview") }
         // words: draft
-        static let previewNotShown = "Preview not shown"
+        static var previewNotShown: String { tr("Docs.previewNotShown", "Preview not shown") }
     }
 
     // MARK: - Moving in: imports, keyboard, and trackers
@@ -5602,552 +5615,552 @@ enum Copy {
     enum MovingIn {
         // words: draft
         /// Where: quiet entry link and import sheet heading. Longest: 32.
-        static let importLink = "Continue from another tool"
+        static var importLink: String { tr("MovingIn.importLink", "Continue from another tool") }
         // words: draft
-        static let importHeading = "Continue from another tool"
+        static var importHeading: String { tr("MovingIn.importHeading", "Continue from another tool") }
         // words: draft
         /// Where: search box prompt on the import sheet. Longest: 36.
-        static let importSearchPlaceholder = "Search conversations"
+        static var importSearchPlaceholder: String { tr("MovingIn.importSearchPlaceholder", "Search conversations") }
         // words: draft
         static func importSearchPlaceholder(_ count: Int) -> String {
-            "Search \(CountWords.number(count, "conversation", "conversations"))"
+            trPlural("MovingIn.importSearchPlaceholder.2", count, "Search {1} conversation", "Search {1} conversations", "\(CountWords.number(count))")
         }
         // words: draft
         /// Where: source filter option showing all external tools. Longest: 16.
-        static let importAllSources = "All sources"
+        static var importAllSources: String { tr("MovingIn.importAllSources", "All sources") }
         // words: draft
         /// Where: source display names in rows and filter menus. Longest: 16.
-        static let importSourceClaude = "Claude Code"
+        static var importSourceClaude: String { tr("MovingIn.importSourceClaude", "Claude Code") }
         // words: draft
-        static let importSourceCodex = "Codex"
+        static var importSourceCodex: String { tr("MovingIn.importSourceCodex", "Codex") }
         // words: draft
-        static let importSourcePi = "Pi"
+        static var importSourcePi: String { tr("MovingIn.importSourcePi", "Pi") }
         // words: draft
-        static let importSourceT3Code = "T3 Code"
+        static var importSourceT3Code: String { tr("MovingIn.importSourceT3Code", "T3 Code") }
         // words: draft
-        static let importSourceOther = "Other"
+        static var importSourceOther: String { tr("MovingIn.importSourceOther", "Other") }
         // words: draft
         /// Where: privacy note under the import search bar. Longest: 140.
-        static let importNote = "External passwords, keys, and settings aren’t opened. Project .env values are read only in memory to hide matching secrets."
+        static var importNote: String { tr("MovingIn.importNote", "External passwords, keys, and settings aren’t opened. Project .env values are read only in memory to hide matching secrets.") }
         // words: draft
-        static let importNotePhone = "Scanned on your Mac. External passwords, keys, and settings aren’t opened."
+        static var importNotePhone: String { tr("MovingIn.importNotePhone", "Scanned on your Mac. External passwords, keys, and settings aren’t opened.") }
         // words: draft
         /// Where: empty and search-miss lines on the import sheet. Longest: 80.
-        static let importEmpty = "Nothing scanned yet. Hypergravity only looks in other tools when you ask."
+        static var importEmpty: String { tr("MovingIn.importEmpty", "Nothing scanned yet. Hypergravity only looks in other tools when you ask.") }
         // words: draft
-        static let importNoMatch = "No matching conversations"
+        static var importNoMatch: String { tr("MovingIn.importNoMatch", "No matching conversations") }
         // words: draft
         /// Where: scan and clear controls on Mac. Longest: 20.
-        static let importScan = "Scan this Mac"
+        static var importScan: String { tr("MovingIn.importScan", "Scan this Mac") }
         // words: draft
-        static let importScanAgain = "Scan again"
+        static var importScanAgain: String { tr("MovingIn.importScanAgain", "Scan again") }
         // words: draft
-        static let importScanning = "Scanning this Mac"
+        static var importScanning: String { tr("MovingIn.importScanning", "Scanning this Mac") }
         // words: draft
-        static let importCancel = "Cancel"
+        static var importCancel: String { tr("MovingIn.importCancel", "Cancel") }
         // words: draft
-        static let importShowMore = "Show more"
+        static var importShowMore: String { tr("MovingIn.importShowMore", "Show more") }
         // words: draft
         /// Where: resume-mode labels in import rows. Longest: 40.
-        static let importNativeResume = "Resumes directly"
+        static var importNativeResume: String { tr("MovingIn.importNativeResume", "Resumes directly") }
         // words: draft
-        static let importSummaryResume = "Starts with summary and file link"
+        static var importSummaryResume: String { tr("MovingIn.importSummaryResume", "Starts with summary and file link") }
         // words: draft
-        static let importAlreadyImported = "Already in Hypergravity"
+        static var importAlreadyImported: String { tr("MovingIn.importAlreadyImported", "Already in Hypergravity") }
         // words: draft
-        static let importSummaryOnly = "Summary only"
+        static var importSummaryOnly: String { tr("MovingIn.importSummaryOnly", "Summary only") }
         // words: draft
         /// Where: group and row counts. Longest: 20.
-        static func importItemCount(_ count: Int) -> String { CountWords.number(count, "item", "items") }
+        static func importItemCount(_ count: Int) -> String { trPlural("CountWords.item", count, "{1} item", "{1} items", CountWords.number(count)) }
         // words: draft
-        static func importMessageCount(_ count: Int) -> String { CountWords.number(count, "message", "messages") }
+        static func importMessageCount(_ count: Int) -> String { trPlural("CountWords.message", count, "{1} message", "{1} messages", CountWords.number(count)) }
         // words: draft
         /// Where: footer summary for the selected conversation. Longest: 120.
         static func importSelected(title: String, messages: Int, source: String) -> String {
-            "Selected: \(title), \(importMessageCount(messages)), \(source)"
+            tr("MovingIn.importSelected", "Selected: {1}, {2}, {3}", "\(title)", "\(importMessageCount(messages))", "\(source)")
         }
         // words: draft
         /// Where: footer resume explanation lines. Longest: 120.
         static func importFooterNative(folder: String, command: String) -> String {
-            "Opens in \(folder) using \(command)."
+            tr("MovingIn.importFooterNative", "Opens in {1} using {2}.", "\(folder)", "\(command)")
         }
         // words: draft
-        static let importFooterCopy = "Opens a copy with a redacted summary and file link."
+        static var importFooterCopy: String { tr("MovingIn.importFooterCopy", "Opens a copy with a redacted summary and file link.") }
         // words: draft
-        static let importFooterSummary = "Starts a new session with a redacted summary and a link to the original file."
+        static var importFooterSummary: String { tr("MovingIn.importFooterSummary", "Starts a new session with a redacted summary and a link to the original file.") }
         // words: draft
-        static let importFooterCodexNote = "Earlier turns stay in Codex until your next reply."
+        static var importFooterCodexNote: String { tr("MovingIn.importFooterCodexNote", "Earlier turns stay in Codex until your next reply.") }
         // words: draft
         /// Where: footer action buttons. Longest: 24.
-        static let importContinue = "Continue session"
+        static var importContinue: String { tr("MovingIn.importContinue", "Continue session") }
         // words: draft
-        static let importOpenSession = "Open session"
+        static var importOpenSession: String { tr("MovingIn.importOpenSession", "Open session") }
         // words: draft
-        static let importStartWithSummary = "Start with summary"
+        static var importStartWithSummary: String { tr("MovingIn.importStartWithSummary", "Start with summary") }
         // words: draft
-        static let importClearIndex = "Clear list"
+        static var importClearIndex: String { tr("MovingIn.importClearIndex", "Clear list") }
         // words: draft
         /// Where: confirmation before clearing the cached import index. Longest: 120.
-        static let importClearTitle = "Clear scanned conversation list?"
+        static var importClearTitle: String { tr("MovingIn.importClearTitle", "Clear scanned conversation list?") }
         // words: draft
-        static let importClearNote = "Removes the scanned list from Hypergravity only. Files in other tools and existing sessions aren’t changed."
+        static var importClearNote: String { tr("MovingIn.importClearNote", "Removes the scanned list from Hypergravity only. Files in other tools and existing sessions aren’t changed.") }
         // words: draft
         /// Where: source and availability error lines. Longest: 110.
-        static let importT3CodeError = "Couldn’t read T3 Code’s data on this Mac. Other tools were still scanned."
+        static var importT3CodeError: String { tr("MovingIn.importT3CodeError", "Couldn’t read T3 Code’s data on this Mac. Other tools were still scanned.") }
         // words: draft
         static func importSourceError(_ source: String) -> String {
-            "Couldn’t read \(source) on this Mac. Other tools were still scanned."
+            tr("MovingIn.importSourceError", "Couldn’t read {1} on this Mac. Other tools were still scanned.", "\(source)")
         }
         // words: draft
-        static let importFileMissing = "The original conversation file is no longer on this Mac. Start with the saved summary instead."
+        static var importFileMissing: String { tr("MovingIn.importFileMissing", "The original conversation file is no longer on this Mac. Start with the saved summary instead.") }
         // words: draft
-        static let importUpdateMac = "Update Hypergravity on your Mac to import past conversations."
+        static var importUpdateMac: String { tr("MovingIn.importUpdateMac", "Update Hypergravity on your Mac to import past conversations.") }
         // words: draft
-        static let macOnly = "Do this on your Mac."
+        static var macOnly: String { tr("MovingIn.macOnly", "Do this on your Mac.") }
         // words: draft
-        static let tryAgain = "Try again"
+        static var tryAgain: String { tr("MovingIn.tryAgain", "Try again") }
         // words: draft
-        static let dismiss = "Dismiss"
+        static var dismiss: String { tr("MovingIn.dismiss", "Dismiss") }
 
         // words: draft
         /// Where: Keyboard settings heading and controls. Longest: 24.
-        static let keyboardTitle = "Keyboard"
+        static var keyboardTitle: String { tr("MovingIn.keyboardTitle", "Keyboard") }
         // words: draft
-        static let keyboardFilter = "Filter commands"
+        static var keyboardFilter: String { tr("MovingIn.keyboardFilter", "Filter commands") }
         // words: draft
-        static let keyboardResetAll = "Reset all shortcuts"
+        static var keyboardResetAll: String { tr("MovingIn.keyboardResetAll", "Reset all shortcuts") }
         // words: draft
-        static let keyboardExport = "Export"
+        static var keyboardExport: String { tr("MovingIn.keyboardExport", "Export") }
         // words: draft
-        static let keyboardImport = "Import"
+        static var keyboardImport: String { tr("MovingIn.keyboardImport", "Import") }
         // words: draft
-        static let keyboardChange = "Change"
+        static var keyboardChange: String { tr("MovingIn.keyboardChange", "Change") }
         // words: draft
-        static let keyboardReset = "Reset"
+        static var keyboardReset: String { tr("MovingIn.keyboardReset", "Reset") }
         // words: draft
-        static let keyboardReplace = "Replace"
+        static var keyboardReplace: String { tr("MovingIn.keyboardReplace", "Replace") }
         // words: draft
-        static let keyboardFileLabel = "~/.hypergravity/keybindings.json"
+        static var keyboardFileLabel: String { "~/.hypergravity/keybindings.json" }
         // words: draft
         /// Where: confirmation before resetting all key bindings. Longest: 100.
-        static let keyboardResetTitle = "Reset all shortcuts to defaults?"
+        static var keyboardResetTitle: String { tr("MovingIn.keyboardResetTitle", "Reset all shortcuts to defaults?") }
         // words: draft
-        static let keyboardResetNote = "Clears custom shortcuts in keybindings.json. You can export a backup first."
+        static var keyboardResetNote: String { tr("MovingIn.keyboardResetNote", "Clears custom shortcuts in keybindings.json. You can export a backup first.") }
         // words: draft
         /// Where: shortcut scope labels. Longest: 20.
-        static let keyboardScopeEverywhere = "Everywhere"
+        static var keyboardScopeEverywhere: String { tr("MovingIn.keyboardScopeEverywhere", "Everywhere") }
         // words: draft
-        static let keyboardScopeComposer = "In message box"
+        static var keyboardScopeComposer: String { tr("MovingIn.keyboardScopeComposer", "In message box") }
         // words: draft
-        static let keyboardScopeChanges = "In Changes"
+        static var keyboardScopeChanges: String { tr("MovingIn.keyboardScopeChanges", "In Changes") }
         // words: draft
-        static let keyboardScopeFiles = "In Files"
+        static var keyboardScopeFiles: String { tr("MovingIn.keyboardScopeFiles", "In Files") }
         // words: draft
-        static let keyboardScopeChecks = "In Checks"
+        static var keyboardScopeChecks: String { tr("MovingIn.keyboardScopeChecks", "In Checks") }
         // words: draft
-        static let keyboardScopeList = "In session list"
+        static var keyboardScopeList: String { tr("MovingIn.keyboardScopeList", "In session list") }
         // words: draft
         /// Where: shortcut validation and file error lines. Longest: 90.
         static func keyboardReservedError(_ keys: String) -> String {
-            "\(keys) belongs to macOS and can’t be changed."
+            tr("MovingIn.keyboardReservedError", "{1} belongs to macOS and can’t be changed.", "\(keys)")
         }
         // words: draft
         static func keyboardEditingError(_ keys: String) -> String {
-            "\(keys) is used for editing text in this view."
+            tr("MovingIn.keyboardEditingError", "{1} is used for editing text in this view.", "\(keys)")
         }
         // words: draft
         static func keyboardClashError(command: String, scope: String) -> String {
-            "Already used by \(command) (\(scope))."
+            tr("MovingIn.keyboardClashError", "Already used by {1} ({2}).", "\(command)", "\(scope)")
         }
         // words: draft
-        static let keyboardModifierError = "Add Command, Option, or Control so this doesn’t block typing."
+        static var keyboardModifierError: String { tr("MovingIn.keyboardModifierError", "Add Command, Option, or Control so this doesn’t block typing.") }
         // words: draft
-        static let keyboardLoadError = "Couldn’t load keybindings.json. Previous shortcuts still work."
+        static var keyboardLoadError: String { tr("MovingIn.keyboardLoadError", "Couldn’t load keybindings.json. Previous shortcuts still work.") }
         // words: draft
-        static let keyboardUpdateMac = "Update Hypergravity on your Mac to manage shortcuts."
+        static var keyboardUpdateMac: String { tr("MovingIn.keyboardUpdateMac", "Update Hypergravity on your Mac to manage shortcuts.") }
 
         // words: draft
         /// Where: Trackers settings heading, empty state, and actions. Longest: 32.
-        static let trackersTitle = "Trackers"
+        static var trackersTitle: String { tr("MovingIn.trackersTitle", "Trackers") }
         // words: draft
-        static let trackersEmpty = "No trackers connected"
+        static var trackersEmpty: String { tr("MovingIn.trackersEmpty", "No trackers connected") }
         // words: draft
-        static let trackersChecking = "Checking sign-in status"
+        static var trackersChecking: String { tr("MovingIn.trackersChecking", "Checking sign-in status") }
         // words: draft
-        static let trackersLinkPR = "Link pull request to issue"
+        static var trackersLinkPR: String { tr("MovingIn.trackersLinkPR", "Link pull request to issue") }
         // words: draft
-        static let trackersSignIn = "Sign in"
+        static var trackersSignIn: String { tr("MovingIn.trackersSignIn", "Sign in") }
         // words: draft
-        static let trackersSignOut = "Sign out"
+        static var trackersSignOut: String { tr("MovingIn.trackersSignOut", "Sign out") }
         // words: draft
-        static let trackersCopyCommand = "Copy command"
+        static var trackersCopyCommand: String { tr("MovingIn.trackersCopyCommand", "Copy command") }
         // words: draft
-        static let trackersSaveKey = "Save key"
+        static var trackersSaveKey: String { tr("MovingIn.trackersSaveKey", "Save key") }
         // words: draft
-        static let trackersRemoveKey = "Remove key"
+        static var trackersRemoveKey: String { tr("MovingIn.trackersRemoveKey", "Remove key") }
         // words: draft
         /// Where: tracker capability lines. Longest: 64.
-        static let trackersCapIssuesAndPRs = "Issues and pull requests"
+        static var trackersCapIssuesAndPRs: String { tr("MovingIn.trackersCapIssuesAndPRs", "Issues and pull requests") }
         // words: draft
-        static let trackersCapIssuesOnly = "Issues only, pull requests use your Git host"
+        static var trackersCapIssuesOnly: String { tr("MovingIn.trackersCapIssuesOnly", "Issues only, pull requests use your Git host") }
         // words: draft
-        static let trackersCapPRsOnly = "Pull requests only"
+        static var trackersCapPRsOnly: String { tr("MovingIn.trackersCapPRsOnly", "Pull requests only") }
         // words: draft
-        static let trackersBitbucketNoIssues = "Issues aren’t enabled on this Bitbucket repository."
+        static var trackersBitbucketNoIssues: String { tr("MovingIn.trackersBitbucketNoIssues", "Issues aren’t enabled on this Bitbucket repository.") }
         // words: draft
         /// Where: tracker authentication note and states. Longest: 120.
-        static let trackersAuthNote = "Signs in with the tracker’s CLI, OAuth, or a scoped key saved in Keychain. Hypergravity never sees your password."
+        static var trackersAuthNote: String { tr("MovingIn.trackersAuthNote", "Signs in with the tracker’s CLI, OAuth, or a scoped key saved in Keychain. Hypergravity never sees your password.") }
         // words: draft
-        static let trackersKeySaved = "Key saved in Keychain"
+        static var trackersKeySaved: String { tr("MovingIn.trackersKeySaved", "Key saved in Keychain") }
         // words: draft
-        static let trackersKeyMissing = "Not signed in"
+        static var trackersKeyMissing: String { tr("MovingIn.trackersKeyMissing", "Not signed in") }
         // words: draft
-        static let trackersSignedIn = "Signed in"
+        static var trackersSignedIn: String { tr("MovingIn.trackersSignedIn", "Signed in") }
         // words: draft
-        static func trackersSignedInAs(_ account: String) -> String { "Signed in as \(account)" }
+        static func trackersSignedInAs(_ account: String) -> String { tr("MovingIn.trackersSignedInAs", "Signed in as {1}", "\(account)") }
         // words: draft
-        static let trackersWaitingSignIn = "Waiting for sign-in"
+        static var trackersWaitingSignIn: String { tr("MovingIn.trackersWaitingSignIn", "Waiting for sign-in") }
         // words: draft
-        static let trackersError = "Sign-in failed"
+        static var trackersError: String { tr("MovingIn.trackersError", "Sign-in failed") }
         // words: draft
-        static let trackersUnavailable = "Unavailable"
+        static var trackersUnavailable: String { tr("MovingIn.trackersUnavailable", "Unavailable") }
         // words: draft
-        static let trackersUpdateMac = "Update Hypergravity on your Mac to manage trackers."
+        static var trackersUpdateMac: String { tr("MovingIn.trackersUpdateMac", "Update Hypergravity on your Mac to manage trackers.") }
         // words: draft
-        static let trackersOriginChangeWarning = "Changing this address removes the saved key and sign-in."
+        static var trackersOriginChangeWarning: String { tr("MovingIn.trackersOriginChangeWarning", "Changing this address removes the saved key and sign-in.") }
         // words: draft
-        static let trackersIssuesUnavailable = "Issues aren’t available for this project."
+        static var trackersIssuesUnavailable: String { tr("MovingIn.trackersIssuesUnavailable", "Issues aren’t available for this project.") }
         // words: draft
-        static let trackersConnectedHeading = "Connected"
+        static var trackersConnectedHeading: String { tr("MovingIn.trackersConnectedHeading", "Connected") }
         // words: draft
-        static let trackersAvailableHeading = "Available"
+        static var trackersAvailableHeading: String { tr("MovingIn.trackersAvailableHeading", "Available") }
         // words: draft
-        static let trackersKeyField = "Scoped key"
+        static var trackersKeyField: String { tr("MovingIn.trackersKeyField", "Scoped key") }
         // words: draft
-        static let trackersKeyPlaceholder = "Paste scoped key"
+        static var trackersKeyPlaceholder: String { tr("MovingIn.trackersKeyPlaceholder", "Paste scoped key") }
         // words: draft
-        static let trackersAccountField = "Account (optional)"
+        static var trackersAccountField: String { tr("MovingIn.trackersAccountField", "Account (optional)") }
         // words: draft
-        static let trackersServerURLField = "Server address (optional)"
+        static var trackersServerURLField: String { tr("MovingIn.trackersServerURLField", "Server address (optional)") }
         // words: draft
         static let trackersServerURLPlaceholder = "https://tracker.example.com"
         // words: draft
-        static let trackersURLError = "Enter an HTTPS address without a key or query."
+        static var trackersURLError: String { tr("MovingIn.trackersURLError", "Enter an HTTPS address without a key or query.") }
         // words: draft
-        static let trackersKeyRequired = "Enter a key to save."
+        static var trackersKeyRequired: String { tr("MovingIn.trackersKeyRequired", "Enter a key to save.") }
         // words: draft
-        static func trackersRemoveKeyTitle(_ name: String) -> String { "Remove saved key for \(name)?" }
+        static func trackersRemoveKeyTitle(_ name: String) -> String { tr("MovingIn.trackersRemoveKeyTitle", "Remove saved key for {1}?", "\(name)") }
         // words: draft
-        static let trackersRemoveKeyNote = "Deletes the key stored in Keychain for this tracker."
+        static var trackersRemoveKeyNote: String { tr("MovingIn.trackersRemoveKeyNote", "Deletes the key stored in Keychain for this tracker.") }
         // words: draft
-        static func trackersSignOutTitle(_ name: String) -> String { "Sign out of \(name)?" }
+        static func trackersSignOutTitle(_ name: String) -> String { tr("MovingIn.trackersSignOutTitle", "Sign out of {1}?", "\(name)") }
         // words: draft
-        static let trackersSignOutNote = "Clears this tracker sign-in from Hypergravity."
+        static var trackersSignOutNote: String { tr("MovingIn.trackersSignOutNote", "Clears this tracker sign-in from Hypergravity.") }
         // words: draft
-        static let trackersOpenSignInPage = "Open sign-in page"
+        static var trackersOpenSignInPage: String { tr("MovingIn.trackersOpenSignInPage", "Open sign-in page") }
         // words: draft
-        static let trackersProjectBindingHeading = "Project trackers"
+        static var trackersProjectBindingHeading: String { tr("MovingIn.trackersProjectBindingHeading", "Project trackers") }
         // words: draft
-        static let trackersNoProjects = "No projects yet. Open a folder in Hypergravity to choose a tracker."
+        static var trackersNoProjects: String { tr("MovingIn.trackersNoProjects", "No projects yet. Open a folder in Hypergravity to choose a tracker.") }
         // words: draft
-        static let trackersGitHostLabel = "Git host"
+        static var trackersGitHostLabel: String { tr("MovingIn.trackersGitHostLabel", "Git host") }
         // words: draft
-        static let trackersGitHostNone = "Not detected"
+        static var trackersGitHostNone: String { tr("MovingIn.trackersGitHostNone", "Not detected") }
         // words: draft
-        static let trackersIssueTrackerLabel = "Issue tracker"
+        static var trackersIssueTrackerLabel: String { tr("MovingIn.trackersIssueTrackerLabel", "Issue tracker") }
         // words: draft
-        static let trackersSameAsGitHost = "Same as Git host"
+        static var trackersSameAsGitHost: String { tr("MovingIn.trackersSameAsGitHost", "Same as Git host") }
         // words: draft
-        static let trackersProjectKeyField = "Tracker project or team"
+        static var trackersProjectKeyField: String { tr("MovingIn.trackersProjectKeyField", "Tracker project or team") }
         // words: draft
-        static let trackersProjectKeyPlaceholder = "LIN, PAY, or org/project"
+        static var trackersProjectKeyPlaceholder: String { tr("MovingIn.trackersProjectKeyPlaceholder", "LIN, PAY, or org/project") }
         // words: draft
-        static let trackersBindingSaved = "Project tracker saved"
+        static var trackersBindingSaved: String { tr("MovingIn.trackersBindingSaved", "Project tracker saved") }
         // words: draft
-        static let trackersBindingCleared = "Project tracker cleared"
+        static var trackersBindingCleared: String { tr("MovingIn.trackersBindingCleared", "Project tracker cleared") }
         // words: draft
-        static let trackersChangeOriginTitle = "Change tracker address?"
+        static var trackersChangeOriginTitle: String { tr("MovingIn.trackersChangeOriginTitle", "Change tracker address?") }
         // words: draft
-        static let trackersChangeOriginConfirm = "Change address"
+        static var trackersChangeOriginConfirm: String { tr("MovingIn.trackersChangeOriginConfirm", "Change address") }
         // words: draft
-        static let trackersPRURLField = "Pull request address"
+        static var trackersPRURLField: String { tr("MovingIn.trackersPRURLField", "Pull request address") }
         // words: draft
         static let trackersPRURLPlaceholder = "https://github.com/org/project/pull/42"
         // words: draft
-        static let trackersPRURLError = "Enter an HTTPS pull request address without a password."
+        static var trackersPRURLError: String { tr("MovingIn.trackersPRURLError", "Enter an HTTPS pull request address without a password.") }
         // words: draft
-        static let trackersChooseIssueError = "Choose an issue to link."
+        static var trackersChooseIssueError: String { tr("MovingIn.trackersChooseIssueError", "Choose an issue to link.") }
         // words: draft
         static func trackersLinkPRConfirmTitle(_ issueKey: String, tracker: String) -> String {
-            "Link pull request to \(issueKey) on \(tracker)?"
+            tr("MovingIn.trackersLinkPRConfirmTitle", "Link pull request to {1} on {2}?", "\(issueKey)", "\(tracker)")
         }
         // words: draft
-        static let trackersLinkPRConfirmButton = "Link pull request"
+        static var trackersLinkPRConfirmButton: String { tr("MovingIn.trackersLinkPRConfirmButton", "Link pull request") }
         // words: draft
         static func trackersLinkPRDone(_ issueKey: String) -> String {
-            "Linked pull request to \(issueKey)"
+            tr("MovingIn.trackersLinkPRDone", "Linked pull request to {1}", "\(issueKey)")
         }
         // words: draft
-        static let trackersLinkPRFailed = "Couldn’t link pull request to this issue."
+        static var trackersLinkPRFailed: String { tr("MovingIn.trackersLinkPRFailed", "Couldn’t link pull request to this issue.") }
         // words: draft
         /// Where: ConnectionScreen row title leading to ImportScreen. Longest: 24.
-        static let importPhoneRowTitle = "Past conversations"
+        static var importPhoneRowTitle: String { tr("MovingIn.importPhoneRowTitle", "Past conversations") }
         // words: draft
         /// Where: ConnectionScreen and HomeScreen subtitle once scanned. Longest: 36.
         static func importRowCount(_ count: Int) -> String {
-            "\(CountWords.number(count)) found on your Mac"
+            tr("MovingIn.importRowCount", "{1} found on your Mac", "\(CountWords.number(count))")
         }
         // words: draft
         /// Where: ConnectionScreen subtitle when supported but not scanned yet. Longest: 24.
-        static let importRowNotScanned = "Not scanned yet"
+        static var importRowNotScanned: String { tr("MovingIn.importRowNotScanned", "Not scanned yet") }
         // words: draft
         /// Where: ImportScreen loading line before cached items arrive. Longest: 32.
-        static let importLoading = "Loading conversations"
+        static var importLoading: String { tr("MovingIn.importLoading", "Loading conversations") }
         // words: draft
         /// Where: ImportScreen error when loading fails. Longest: 80.
-        static let importLoadFailed = "Couldn’t load past conversations. Original files stayed unchanged. Try again."
+        static var importLoadFailed: String { tr("MovingIn.importLoadFailed", "Couldn’t load past conversations. Original files stayed unchanged. Try again.") }
         // words: draft
         /// Where: ImportScreen error when continuing fails. Longest: 60.
-        static let importContinueFailed = "Couldn’t continue this conversation. Try again."
+        static var importContinueFailed: String { tr("MovingIn.importContinueFailed", "Couldn’t continue this conversation. Try again.") }
         // words: draft
         /// Where: ImportScreen error when original file is gone and no summary exists. Longest: 90.
-        static let importMissingFileNoSummary = "Original file is missing and there’s no saved summary. Other files stayed unchanged."
+        static var importMissingFileNoSummary: String { tr("MovingIn.importMissingFileNoSummary", "Original file is missing and there’s no saved summary. Other files stayed unchanged.") }
         // words: draft
         /// Where: ImportScreen note when Mac is unreachable and cached rows are shown. Longest: 80.
-        static let importOfflineCached = "Showing cached conversations while your Mac is unreachable."
+        static var importOfflineCached: String { tr("MovingIn.importOfflineCached", "Showing cached conversations while your Mac is unreachable.") }
         // words: draft
         /// Where: ImportScreen Mac-only row title for scan and clear actions. Longest: 32.
-        static let importScanClearTitle = "Scan again or clear list"
+        static var importScanClearTitle: String { tr("MovingIn.importScanClearTitle", "Scan again or clear list") }
         // words: draft
         /// Where: TrackersScreen error when loading fails. Longest: 80.
-        static let trackersLoadFailed = "Couldn’t load trackers. Try again when your Mac is reachable."
+        static var trackersLoadFailed: String { tr("MovingIn.trackersLoadFailed", "Couldn’t load trackers. Try again when your Mac is reachable.") }
         // words: draft
         /// Where: TrackersScreen when a filter excludes existing adapters. Longest: 32.
-        static let trackersNoMatch = "No matching trackers"
+        static var trackersNoMatch: String { tr("MovingIn.trackersNoMatch", "No matching trackers") }
         // words: draft
         /// Where: TrackersScreen note when Mac is unreachable and cached rows are shown. Longest: 80.
-        static let trackersOfflineCached = "Showing cached tracker status while your Mac is unreachable."
+        static var trackersOfflineCached: String { tr("MovingIn.trackersOfflineCached", "Showing cached tracker status while your Mac is unreachable.") }
         // words: draft
         /// Where: TrackersScreen filter segment labels. Longest: 14.
-        static let trackersFilterAll = "All"
+        static var trackersFilterAll: String { tr("MovingIn.trackersFilterAll", "All") }
         // words: draft
-        static let trackersFilterConnected = "Connected"
+        static var trackersFilterConnected: String { tr("MovingIn.trackersFilterConnected", "Connected") }
         // words: draft
-        static let trackersFilterIssues = "Issues"
+        static var trackersFilterIssues: String { tr("MovingIn.trackersFilterIssues", "Issues") }
         // words: draft
-        static let trackersFilterPRs = "PRs"
+        static var trackersFilterPRs: String { tr("MovingIn.trackersFilterPRs", "PRs") }
         // words: draft
         /// Where: ConnectionScreen Trackers row summary parts. Longest: 36.
-        static let trackersNoneConnected = "No trackers connected"
+        static var trackersNoneConnected: String { tr("MovingIn.trackersNoneConnected", "No trackers connected") }
         // words: draft
-        static func trackersRowReady(_ name: String) -> String { "\(name) ready" }
+        static func trackersRowReady(_ name: String) -> String { tr("MovingIn.trackersRowReady", "{1} ready", "\(name)") }
         // words: draft
-        static func trackersRowNotSignedIn(_ name: String) -> String { "\(name) not signed in" }
+        static func trackersRowNotSignedIn(_ name: String) -> String { tr("MovingIn.trackersRowNotSignedIn", "{1} not signed in", "\(name)") }
         // words: draft
-        static func trackersRowProblem(_ name: String) -> String { "\(name) needs sign-in" }
+        static func trackersRowProblem(_ name: String) -> String { tr("MovingIn.trackersRowProblem", "{1} needs sign-in", "\(name)") }
         // words: draft
         /// Where: ConnectionScreen heading above Colors, Trackers, Past conversations, and Support. Longest: 20.
-        static let preferencesHeading = "Settings"
+        static var preferencesHeading: String { tr("MovingIn.preferencesHeading", "Settings") }
     }
 
     // MARK: - Preview and proof
 
     enum Preview {
         // words: draft
-        static let lostMac = "Lost connection to Mac"
+        static var lostMac: String { tr("Preview.lostMac", "Lost connection to Mac") }
         // words: draft
-        static let blockedPage = "That page is outside this project, so it stays closed."
+        static var blockedPage: String { tr("Preview.blockedPage", "That page is outside this project, so it stays closed.") }
         // words: draft
-        static let noBootedSimulator = "No simulator is running. Start one on your Mac."
+        static var noBootedSimulator: String { tr("Preview.noBootedSimulator", "No simulator is running. Start one on your Mac.") }
         // words: draft
-        static let tryAgain = "Try again"
+        static var tryAgain: String { tr("Preview.tryAgain", "Try again") }
         // words: draft
-        static let findOnPage = "Find on page"
+        static var findOnPage: String { tr("Preview.findOnPage", "Find on page") }
         // words: draft
-        static let size = "Size"
+        static var size: String { tr("Preview.size", "Size") }
         // words: draft
-        static let zoom = "Zoom"
+        static var zoom: String { tr("Preview.zoom", "Zoom") }
         // words: draft
-        static let next = "Next"
+        static var next: String { tr("Preview.next", "Next") }
         // words: draft
-        static let title = "Preview"
+        static var title: String { tr("Preview.title", "Preview") }
         // words: draft
-        static let app = "App"
+        static var app: String { tr("Preview.app", "App") }
         // words: draft
-        static let simulator = "Simulator"
+        static var simulator: String { tr("Preview.simulator", "Simulator") }
         // words: draft
-        static let window = "Window"
+        static var window: String { tr("Preview.window", "Window") }
         // words: draft
-        static let tablet = "Tablet"
+        static var tablet: String { tr("Preview.tablet", "Tablet") }
         // words: draft
-        static let phone = "Phone"
+        static var phone: String { tr("Preview.phone", "Phone") }
         // words: draft
-        static let fit = "Fit"
+        static var fit: String { tr("Preview.fit", "Fit") }
         // words: draft
-        static let desktop = "Desktop"
+        static var desktop: String { tr("Preview.desktop", "Desktop") }
         // words: draft
-        static let point = "Point"
+        static var point: String { tr("Preview.point", "Point") }
         // words: draft
-        static let record = "Record"
+        static var record: String { tr("Preview.record", "Record") }
         // words: draft
-        static let stopRecording = "Stop recording"
+        static var stopRecording: String { tr("Preview.stopRecording", "Stop recording") }
         // words: draft
-        static let signIn = "Sign-in"
+        static var signIn: String { tr("Preview.signIn", "Sign-in") }
         // words: draft
-        static let proof = "Proof"
+        static var proof: String { tr("Preview.proof", "Proof") }
         // words: draft
-        static let reload = "Reload"
+        static var reload: String { tr("Preview.reload", "Reload") }
         // words: draft
-        static let autoReload = "Auto-reload"
+        static var autoReload: String { tr("Preview.autoReload", "Auto-reload") }
         // words: draft
-        static let find = "Find"
+        static var find: String { tr("Preview.find", "Find") }
         // words: draft
-        static let noMatches = "No matches"
+        static var noMatches: String { tr("Preview.noMatches", "No matches") }
         // words: draft
-        static let empty = "No running app found for this project"
+        static var empty: String { tr("Preview.empty", "No running app found for this project") }
         // words: draft
-        static let looking = "Looking for a running app"
+        static var looking: String { tr("Preview.looking", "Looking for a running app") }
         // words: draft
-        static let enterAddress = "Enter address"
+        static var enterAddress: String { tr("Preview.enterAddress", "Enter address") }
         // words: draft
-        static func runningOn(_ port: Int) -> String { "App running on port \(port)" }
+        static func runningOn(_ port: Int) -> String { tr("Preview.runningOn", "App running on port {1}", "\(port)") }
         // words: draft
-        static func overRelay(_ port: Int) -> String { "127.0.0.1:\(port) over relay" }
+        static func overRelay(_ port: Int) -> String { tr("Preview.overRelay", "127.0.0.1:{1} over relay", "\(port)") }
         // words: draft
         static func console(_ errs: Int, _ fails: Int) -> String {
-            let errWord = errs == 1 ? "error" : "errors"
-            let failWord = fails == 1 ? "failed load" : "failed loads"
-            return "Console: \(errs) \(errWord), \(fails) \(failWord)"
+            let errors = trPlural("Preview.errors", errs, "{1} error", "{1} errors", "\(errs)")
+            let loads = trPlural("Preview.loads", fails, "{1} failed load", "{1} failed loads", "\(fails)")
+            return tr("Preview.console", "Console: {1}, {2}", errors, loads)
         }
         // words: draft
         static func pinFallback(_ role: String, _ text: String, _ w: Int, _ h: Int) -> String {
-            "The \(role) “\(text)”, \(w) by \(h)"
+            tr("Preview.pinFallback", "The {1} “{2}”, {3} by {4}", "\(role)", "\(text)", "\(w)", "\(h)")
         }
         // words: draft
-        static let pinLimit = "A message can include at most 8 pointed items."
+        static var pinLimit: String { tr("Preview.pinLimit", "A message can include at most 8 pointed items.") }
         // words: draft
-        static let signInNote = "Sign-ins stay inside Preview for this project only. Models never see them directly."
+        static var signInNote: String { tr("Preview.signInNote", "Sign-ins stay inside Preview for this project only. Models never see them directly.") }
         // words: draft
-        static let clearSignIn = "Clear sign-in"
+        static var clearSignIn: String { tr("Preview.clearSignIn", "Clear sign-in") }
         // words: draft
-        static let signInMacOnly = "Sign in inside Preview on your Mac."
+        static var signInMacOnly: String { tr("Preview.signInMacOnly", "Sign in inside Preview on your Mac.") }
         // words: draft
-        static let noSimulator = "No iOS simulator is available on this Mac."
+        static var noSimulator: String { tr("Preview.noSimulator", "No iOS simulator is available on this Mac.") }
         // words: draft
-        static let askScreen = "macOS may ask for Screen Recording to show the simulator."
+        static var askScreen: String { tr("Preview.askScreen", "macOS may ask for Screen Recording to show the simulator.") }
         // words: draft
-        static let askAccessibility = "macOS may ask for Accessibility to tap inside the simulator."
+        static var askAccessibility: String { tr("Preview.askAccessibility", "macOS may ask for Accessibility to tap inside the simulator.") }
         // words: draft
-        static let portRefused = "Only apps started by this project can open here."
+        static var portRefused: String { tr("Preview.portRefused", "Only apps started by this project can open here.") }
         // words: draft
-        static let openMacView = "Open Preview on your Mac to use the browser."
+        static var openMacView: String { tr("Preview.openMacView", "Open Preview on your Mac to use the browser.") }
         // words: draft
-        static let updateMac = "Update Hypergravity on your Mac to use Preview and Proof."
+        static var updateMac: String { tr("Preview.updateMac", "Update Hypergravity on your Mac to use Preview and Proof.") }
         // words: draft
-        static let reloadFailed = "Reload failed"
+        static var reloadFailed: String { tr("Preview.reloadFailed", "Reload failed") }
         // words: draft
-        static let showOlder = "Show older"
+        static var showOlder: String { tr("Preview.showOlder", "Show older") }
         // words: draft
-        static let showAll200 = "Show all 200"
+        static var showAll200: String { tr("Preview.showAll200", "Show all 200") }
         // words: draft
-        static let clear = "Clear"
+        static var clear: String { tr("Preview.clear", "Clear") }
         // words: draft
-        static let back = "Back"
+        static var back: String { tr("Preview.back", "Back") }
         // words: draft
-        static let forward = "Forward"
+        static var forward: String { tr("Preview.forward", "Forward") }
         // words: draft
-        static let cancel = "Cancel"
+        static var cancel: String { tr("Preview.cancel", "Cancel") }
         // words: draft
-        static let confirmSignIn = "Sign in"
+        static var confirmSignIn: String { tr("Preview.confirmSignIn", "Sign in") }
         // words: draft
-        static let signInOriginLabel = "Site address"
+        static var signInOriginLabel: String { tr("Preview.signInOriginLabel", "Site address") }
         // words: draft
-        static let signInActiveHeading = "Signed-in sites"
+        static var signInActiveHeading: String { tr("Preview.signInActiveHeading", "Signed-in sites") }
         // words: draft
-        static let signInNoActive = "No signed-in sites for this project"
+        static var signInNoActive: String { tr("Preview.signInNoActive", "No signed-in sites for this project") }
         // words: draft
-        static let signInInvalidOrigin = "Enter an exact https:// address or a running port on this Mac."
+        static var signInInvalidOrigin: String { tr("Preview.signInInvalidOrigin", "Enter an exact https:// address or a running port on this Mac.") }
         // words: draft
-        static let signInMacAppMissing = "Restart Hypergravity to connect Preview sign-in and proof controls."
+        static var signInMacAppMissing: String { tr("Preview.signInMacAppMissing", "Restart Hypergravity to connect Preview sign-in and proof controls.") }
         // words: draft
-        static let signInBlocked = "Couldn’t clear sign-in because Preview data is still stored. Try again."
+        static var signInBlocked: String { tr("Preview.signInBlocked", "Couldn’t clear sign-in because Preview data is still stored. Try again.") }
         // words: draft
-        static let recording = "Recording"
+        static var recording: String { tr("Preview.recording", "Recording") }
         // words: draft
-        static let recordingLimit = "Recording stopped at the 60-second limit."
+        static var recordingLimit: String { tr("Preview.recordingLimit", "Recording stopped at the 60-second limit.") }
         // words: draft
-        static let recordingTooLarge = "Recording stopped at the 20 MB limit."
+        static var recordingTooLarge: String { tr("Preview.recordingTooLarge", "Recording stopped at the 20 MB limit.") }
         // words: draft
-        static let recordingFailed = "Couldn’t record the preview. Try again."
+        static var recordingFailed: String { tr("Preview.recordingFailed", "Couldn’t record the preview. Try again.") }
         // words: draft
-        static let captureFailed = "Couldn’t capture the preview. Try again."
+        static var captureFailed: String { tr("Preview.captureFailed", "Couldn’t capture the preview. Try again.") }
         // words: draft
-        static let findPlaceholder = "Find on page"
+        static var findPlaceholder: String { tr("Preview.findPlaceholder", "Find on page") }
         // words: draft
-        static let previousMatch = "Previous match"
+        static var previousMatch: String { tr("Preview.previousMatch", "Previous match") }
         // words: draft
-        static let nextMatch = "Next match"
+        static var nextMatch: String { tr("Preview.nextMatch", "Next match") }
         // words: draft
-        static let closeFind = "Close find"
+        static var closeFind: String { tr("Preview.closeFind", "Close find") }
         // words: draft
-        static let consoleTitle = "Console"
+        static var consoleTitle: String { tr("Preview.consoleTitle", "Console") }
         // words: draft
-        static let networkTitle = "Network"
+        static var networkTitle: String { tr("Preview.networkTitle", "Network") }
         // words: draft
-        static let helperUnavailable = "Hypergravity on your Mac isn’t reachable. Showing last frame."
+        static var helperUnavailable: String { tr("Preview.helperUnavailable", "Hypergravity on your Mac isn’t reachable. Showing last frame.") }
         // words: draft
-        static let connectionRefused = "Couldn’t reach this address. Check that the app is running."
+        static var connectionRefused: String { tr("Preview.connectionRefused", "Couldn’t reach this address. Check that the app is running.") }
         // words: draft
-        static let openPreviewForProof = "Open a running app in Preview to capture proof."
+        static var openPreviewForProof: String { tr("Preview.openPreviewForProof", "Open a running app in Preview to capture proof.") }
         // words: draft
-        static let sizeLabel = "Preview size"
+        static var sizeLabel: String { tr("Preview.sizeLabel", "Preview size") }
         // words: draft
-        static let zoomLabel = "Zoom"
+        static var zoomLabel: String { tr("Preview.zoomLabel", "Zoom") }
         // words: draft
-        static let modeLabel = "Preview mode"
+        static var modeLabel: String { tr("Preview.modeLabel", "Preview mode") }
         // words: draft
-        static let pinHint = "Hold Option and click an element to point at it."
+        static var pinHint: String { tr("Preview.pinHint", "Hold Option and click an element to point at it.") }
         // words: draft
-        static func afterReading(_ host: String) -> String { "After reading \(host)" }
+        static func afterReading(_ host: String) -> String { tr("Preview.afterReading", "After reading {1}", "\(host)") }
 
         // words: draft
-        static let removePin = "Remove pointed item"
+        static var removePin: String { tr("Preview.removePin", "Remove pointed item") }
     }
 
     enum Proof {
         // words: draft
-        static let title = "Proof"
+        static var title: String { tr("Proof.title", "Proof") }
         // words: draft
-        static let before = "Before"
+        static var before: String { tr("Proof.before", "Before") }
         // words: draft
-        static let after = "After"
+        static var after: String { tr("Proof.after", "After") }
         // words: draft
-        static let capture = "Capture proof"
+        static var capture: String { tr("Proof.capture", "Capture proof") }
         // words: draft
-        static let saveBefore = "Save before"
+        static var saveBefore: String { tr("Proof.saveBefore", "Save before") }
         // words: draft
-        static let stale = "Out of date after edits"
+        static var stale: String { tr("Proof.stale", "Out of date after edits") }
         // words: draft
-        static let captureAgain = "Capture again"
+        static var captureAgain: String { tr("Proof.captureAgain", "Capture again") }
         // words: draft
-        static let signInWarn = "Captured while signed in. Keep private."
+        static var signInWarn: String { tr("Proof.signInWarn", "Captured while signed in. Keep private.") }
         // words: draft
-        static let macOnly = "Captured while signed in. View it on your Mac."
+        static var macOnly: String { tr("Proof.macOnly", "Captured while signed in. View it on your Mac.") }
         // words: draft
-        static let sliderLabel = "Compare before and after"
+        static var sliderLabel: String { tr("Proof.sliderLabel", "Compare before and after") }
         // words: draft
-        static let empty = "No proof captured yet"
+        static var empty: String { tr("Proof.empty", "No proof captured yet") }
         // words: draft
-        static let emptyNote = "Save a before image, then capture after your changes to compare them here."
+        static var emptyNote: String { tr("Proof.emptyNote", "Save a before image, then capture after your changes to compare them here.") }
         // words: draft
-        static let loading = "Loading proof"
+        static var loading: String { tr("Proof.loading", "Loading proof") }
         // words: draft
-        static let loadFailed = "Couldn’t load this proof. Try again."
+        static var loadFailed: String { tr("Proof.loadFailed", "Couldn’t load this proof. Try again.") }
         // words: draft
-        static let recording = "Recording"
+        static var recording: String { tr("Proof.recording", "Recording") }
         // words: draft
         static func sliderValue(before: Int, after: Int) -> String {
-            "\(before)% \(Self.before), \(after)% \(Self.after)"
+            tr("Proof.sliderValue", "{1}% {2}, {3}% {4}", "\(before)", "\(Self.before)", "\(after)", "\(Self.after)")
         }
     }
 }
@@ -7778,271 +7791,271 @@ extension Copy {
         }
 
         // words: draft
-        static let title = "Night shift"
+        static var title: String { tr("Night.title", "Night shift") }
         // words: draft
-        static let lastNight = "Last night"
+        static var lastNight: String { tr("Night.lastNight", "Last night") }
         // words: draft
-        static let queueForTonight = "Queue for tonight"
+        static var queueForTonight: String { tr("Night.queueForTonight", "Queue for tonight") }
         // words: draft
         static let slashCommand = "/tonight"
         // words: draft
-        static let addFromIssues = "Add from issues"
+        static var addFromIssues: String { tr("Night.addFromIssues", "Add from issues") }
         // words: draft
-        static let editMorningTime = "Edit morning time"
+        static var editMorningTime: String { tr("Night.editMorningTime", "Edit morning time") }
         // words: draft
-        static let emptyQueue = "No tasks queued for tonight."
+        static var emptyQueue: String { tr("Night.emptyQueue", "No tasks queued for tonight.") }
         // words: draft
-        static let buildingPlan = "Building tonight’s plan"
+        static var buildingPlan: String { tr("Night.buildingPlan", "Building tonight’s plan") }
         // words: draft
-        static let planHeading = "Plan before starting"
+        static var planHeading: String { tr("Night.planHeading", "Plan before starting") }
         // words: draft
-        static let notTouchedNote = "Won’t merge into main, push, comment on PRs, or touch .env or non-Git folders."
+        static var notTouchedNote: String { tr("Night.notTouchedNote", "Won’t merge into main, push, comment on PRs, or touch .env or non-Git folders.") }
         // words: draft
-        static let addedToTonight = "Added to tonight"
+        static var addedToTonight: String { tr("Night.addedToTonight", "Added to tonight") }
         // words: draft
-        static let nonGitRefusal = "Night shift requires a Git project so each task runs in its own copy."
+        static var nonGitRefusal: String { tr("Night.nonGitRefusal", "Night shift requires a Git project so each task runs in its own copy.") }
         // words: draft
-        static let changeOnMac = "Change on your Mac."
+        static var changeOnMac: String { tr("Night.changeOnMac", "Change on your Mac.") }
         // words: draft
-        static let olderHelper = "Update Hypergravity on your Mac to use Night shift and Week."
+        static var olderHelper: String { tr("Night.olderHelper", "Update Hypergravity on your Mac to use Night shift and Week.") }
         // words: draft
-        static let resumedAfterRestart = "Resumed after restart, kept saved changes in a copy."
+        static var resumedAfterRestart: String { tr("Night.resumedAfterRestart", "Resumed after restart, kept saved changes in a copy.") }
         // words: draft
-        static let couldNotSave = "Couldn’t update Night shift. Your queue stayed unchanged. Try again."
+        static var couldNotSave: String { tr("Night.couldNotSave", "Couldn’t update Night shift. Your queue stayed unchanged. Try again.") }
         // words: draft
-        static let morningTimeInvalid = "Choose a morning time between 4:00 AM and 11:00 AM."
+        static var morningTimeInvalid: String { tr("Night.morningTimeInvalid", "Choose a morning time between 4:00 AM and 11:00 AM.") }
         // words: draft
-        static let diskFloorInvalid = "Choose a minimum free disk space between 1 GB and 100 GB."
+        static var diskFloorInvalid: String { tr("Night.diskFloorInvalid", "Choose a minimum free disk space between 1 GB and 100 GB.") }
         // words: draft
-        static let planStale = "Tonight’s plan changed before starting. Review the updated plan."
+        static var planStale: String { tr("Night.planStale", "Tonight’s plan changed before starting. Review the updated plan.") }
         // words: draft
-        static let fitsFree = "Fits, free"
+        static var fitsFree: String { tr("Night.fitsFree", "Fits, free") }
         // words: draft
-        static func fitsLeft(_ percent: Int) -> String { "Fits, \(CountWords.number(percent))% left" }
+        static func fitsLeft(_ percent: Int) -> String { tr("Night.fitsLeft", "Fits, {1}% left", "\(CountWords.number(percent))") }
         // words: draft
-        static let waitsLimitTight = "Waiting, near limit"
+        static var waitsLimitTight: String { tr("Night.waitsLimitTight", "Waiting, near limit") }
         // words: draft
-        static let startNight = "Start night"
+        static var startNight: String { tr("Night.startNight", "Start night") }
         // words: draft
-        static let starting = "Starting"
+        static var starting: String { tr("Night.starting", "Starting") }
         // words: draft
-        static let pause = "Pause"
+        static var pause: String { tr("Night.pause", "Pause") }
         // words: draft
-        static let pausing = "Pausing"
+        static var pausing: String { tr("Night.pausing", "Pausing") }
         // words: draft
-        static let resume = "Resume"
+        static var resume: String { tr("Night.resume", "Resume") }
         // words: draft
-        static let stop = "Stop"
+        static var stop: String { tr("Night.stop", "Stop") }
         // words: draft
-        static let stopping = "Stopping"
+        static var stopping: String { tr("Night.stopping", "Stopping") }
         // words: draft
-        static let skip = "Skip"
+        static var skip: String { tr("Night.skip", "Skip") }
         // words: draft
-        static let save = "Save"
+        static var save: String { tr("Night.save", "Save") }
         // words: draft
-        static let tryAgain = "Try again"
+        static var tryAgain: String { tr("Night.tryAgain", "Try again") }
         // words: draft
-        static let dismiss = "Dismiss"
+        static var dismiss: String { tr("Night.dismiss", "Dismiss") }
         // words: draft
-        static let openReport = "Open report"
+        static var openReport: String { tr("Night.openReport", "Open report") }
         // words: draft
         static func reviewDecisions(_ count: Int) -> String {
-            count == 1 ? "Review 1 decision" : "Review \(CountWords.number(count)) decisions"
+            trPlural("Night.reviewDecisions", count, "Review {1} decision", "Review {1} decisions", "\(CountWords.number(count))")
         }
         // words: draft
-        static func reviewShort(_ count: Int) -> String { "Review \(CountWords.number(count))" }
+        static func reviewShort(_ count: Int) -> String { tr("Night.reviewShort", "Review {1}", "\(CountWords.number(count))") }
         // words: draft
-        static func showAll(_ count: Int) -> String { "Show all \(CountWords.number(count))" }
+        static func showAll(_ count: Int) -> String { tr("Night.showAll", "Show all {1}", "\(CountWords.number(count))") }
         // words: draft
-        static let showFewer = "Show fewer"
+        static var showFewer: String { tr("Night.showFewer", "Show fewer") }
         // words: draft
         static func startConfirmTitle(_ count: Int) -> String {
-            "Start \(CountWords.number(count, "task", "tasks")) tonight?"
+            trPlural("Night.startConfirmTitle", count, "Start {1} task tonight?", "Start {1} tasks tonight?", "\(CountWords.number(count))")
         }
         // words: draft
-        static let startConfirmNote = "Each task runs in its own copy. Never merges, pushes, or sends."
+        static var startConfirmNote: String { tr("Night.startConfirmNote", "Each task runs in its own copy. Never merges, pushes, or sends.") }
         // words: draft
         static func tonightSummary(tasks: Int, target: String?) -> String {
             guard tasks > 0 else { return emptyQueue }
-            let countText = CountWords.number(tasks, "task", "tasks")
+            let countText = trPlural("CountWords.task", tasks, "{1} task", "{1} tasks", CountWords.number(tasks))
             if let target, !target.isEmpty {
-                return "Tonight, \(countText) queued, morning target \(target)"
+                return tr("Night.tonightSummary", "Tonight, {1} queued, morning target {2}", "\(countText)", "\(target)")
             }
-            return "Tonight, \(countText) queued"
+            return tr("Night.tonightSummary.2", "Tonight, {1} queued", "\(countText)")
         }
         // words: draft
         static func lastNightSummary(ready: Int, needsYou: Int, notDone: Int, usd: String? = nil) -> String {
             var parts: [String] = []
             if ready > 0 || (needsYou == 0 && notDone == 0) {
-                parts.append("\(CountWords.number(ready)) ready")
+                parts.append(tr("Night.lastNightSummary", "{1} ready", "\(CountWords.number(ready))"))
             }
             if needsYou > 0 {
-                parts.append("\(CountWords.number(needsYou)) \(needsYou == 1 ? "needs" : "need") you")
+                parts.append(trPlural("Night.lastNightSummary.2", needsYou, "{1} needs you", "{1} need you", "\(CountWords.number(needsYou))"))
             }
             if notDone > 0 {
-                parts.append("\(CountWords.number(notDone)) not done")
+                parts.append(tr("Night.lastNightSummary.3", "{1} not done", "\(CountWords.number(notDone))"))
             }
             if let usd, !usd.isEmpty {
-                parts.append(usd == "$0" ? "$0" : "about \(usd)")
+                parts.append(usd == "$0" ? "$0" : tr("Night.lastNightSummary.4", "about {1}", "\(usd)"))
             }
-            return "Last night, " + parts.joined(separator: ", ")
+            return tr("Night.lastNightSummary.5", "Last night, {1}", parts.joined(separator: ", "))
         }
         // words: draft
         static func homeUnreadStrip(ready: Int, needsYou: Int) -> String {
             var parts: [String] = []
-            if ready > 0 { parts.append("\(CountWords.number(ready)) ready") }
-            if needsYou > 0 { parts.append("\(CountWords.number(needsYou)) \(needsYou == 1 ? "needs" : "need") you") }
+            if ready > 0 { parts.append(tr("Night.homeUnreadStrip", "{1} ready", "\(CountWords.number(ready))")) }
+            if needsYou > 0 { parts.append(trPlural("Night.homeUnreadStrip.2", needsYou, "{1} needs you", "{1} need you", "\(CountWords.number(needsYou))")) }
             parts.append(openReport)
-            return "Last night: " + parts.joined(separator: ", ")
+            return tr("Night.homeUnreadStrip.3", "Last night: {1}", parts.joined(separator: ", "))
         }
         // words: draft
         static func reportCountsLine(ready: Int, needsYou: Int, notDone: Int) -> String {
             var parts: [String] = []
             if ready > 0 || (needsYou == 0 && notDone == 0) {
-                parts.append("\(CountWords.number(ready)) ready")
+                parts.append(tr("Night.reportCountsLine", "{1} ready", "\(CountWords.number(ready))"))
             }
             if needsYou > 0 {
-                parts.append("\(CountWords.number(needsYou)) \(needsYou == 1 ? "needs" : "need") you")
+                parts.append(trPlural("Night.reportCountsLine.2", needsYou, "{1} needs you", "{1} need you", "\(CountWords.number(needsYou))"))
             }
             if notDone > 0 {
-                parts.append("\(CountWords.number(notDone)) not done")
+                parts.append(tr("Night.reportCountsLine.3", "{1} not done", "\(CountWords.number(notDone))"))
             }
             return parts.joined(separator: ", ")
         }
         // words: draft
-        static let readyHeading = "Ready"
+        static var readyHeading: String { tr("Night.readyHeading", "Ready") }
         // words: draft
-        static let needsYouHeading = "Needs you"
+        static var needsYouHeading: String { tr("Night.needsYouHeading", "Needs you") }
         // words: draft
-        static let notDoneHeading = "Not done"
+        static var notDoneHeading: String { tr("Night.notDoneHeading", "Not done") }
         // words: draft
-        static let costHeading = "What it cost"
+        static var costHeading: String { tr("Night.costHeading", "What it cost") }
         // words: draft
         static func localCost(tasks: Int) -> String {
-            "This Mac, \(CountWords.number(tasks, "task", "tasks")), $0"
+            trPlural("Night.localCost", tasks, "This Mac, {1} task, $0", "This Mac, {1} tasks, $0", "\(CountWords.number(tasks))")
         }
         // words: draft
         static func agentCost(name: String, tasks: Int, usd: String) -> String {
-            "\(name), \(CountWords.number(tasks, "task", "tasks")), about \(usd)"
+            trPlural("Night.agentCost", tasks, "{1}, {2} task, about {3}", "{1}, {2} tasks, about {3}", "\(name)", "\(CountWords.number(tasks))", "\(usd)")
         }
         // words: draft
-        static func totalTime(_ duration: String) -> String { "Total time \(duration)" }
+        static func totalTime(_ duration: String) -> String { tr("Night.totalTime", "Total time {1}", "\(duration)") }
         // words: draft
-        static func asOf(_ time: String) -> String { "As of \(time)" }
+        static func asOf(_ time: String) -> String { tr("Night.asOf", "As of {1}", "\(time)") }
         // words: draft
-        static func stoppedAt(_ time: String) -> String { "Stopped at \(time)" }
+        static func stoppedAt(_ time: String) -> String { tr("Night.stoppedAt", "Stopped at {1}", "\(time)") }
         // words: draft
-        static func pluggedInStoppedAt(_ time: String) -> String { "Plugged in, stopped at \(time)" }
+        static func pluggedInStoppedAt(_ time: String) -> String { tr("Night.pluggedInStoppedAt", "Plugged in, stopped at {1}", "\(time)") }
         // words: draft
         static func diskLow(free: Double, floor: Double) -> String {
-            "Free disk space fell to \(formatGB(free, floor: floor)) GB, minimum is \(formatFloorGB(floor)) GB."
+            tr("Night.diskLow", "Free disk space fell to {1} GB, minimum is {2} GB.", "\(formatGB(free, floor: floor))", "\(formatFloorGB(floor))")
         }
         // words: draft
         static func onBattery(percent: Int?) -> String {
-            guard let percent else { return "Mac unplugged, running on battery." }
-            return "Mac unplugged, battery at \(CountWords.number(percent))%."
+            guard let percent else { return tr("Night.onBattery", "Mac unplugged, running on battery.") }
+            return tr("Night.onBattery.2", "Mac unplugged, battery at {1}%.", "\(CountWords.number(percent))")
         }
         // words: draft
-        static let tooWarm = "Mac too warm, waiting to cool down."
+        static var tooWarm: String { tr("Night.tooWarm", "Mac too warm, waiting to cool down.") }
         // words: draft
-        static let lowMemory = "Low memory, waiting to start the next task."
+        static var lowMemory: String { tr("Night.lowMemory", "Low memory, waiting to start the next task.") }
     }
 
     enum Week {
         // words: draft
-        static let title = "Week"
+        static var title: String { tr("Week.title", "Week") }
         // words: draft
-        static let empty = "No finished work in the last 7 days."
+        static var empty: String { tr("Week.empty", "No finished work in the last 7 days.") }
         // words: draft
-        static let counting = "Counting this week"
+        static var counting: String { tr("Week.counting", "Counting this week") }
         // words: draft
-        static let inMainHeading = "In main"
+        static var inMainHeading: String { tr("Week.inMainHeading", "In main") }
         // words: draft
-        static let waitingHeading = "Waiting"
+        static var waitingHeading: String { tr("Week.waitingHeading", "Waiting") }
         // words: draft
-        static let caughtHeading = "Caught by checks"
+        static var caughtHeading: String { tr("Week.caughtHeading", "Caught by checks") }
         // words: draft
-        static let reworkHeading = "Rework by agent"
+        static var reworkHeading: String { tr("Week.reworkHeading", "Rework by agent") }
         // words: draft
-        static let spentHeading = "Spent"
+        static var spentHeading: String { tr("Week.spentHeading", "Spent") }
         // words: draft
-        static let alwaysHere = "Always here"
+        static var alwaysHere: String { tr("Week.alwaysHere", "Always here") }
         // words: draft
-        static let loadingSessions = "Loading sessions"
+        static var loadingSessions: String { tr("Week.loadingSessions", "Loading sessions") }
         // words: draft
-        static let tryAgain = "Try again"
+        static var tryAgain: String { tr("Week.tryAgain", "Try again") }
         // words: draft
-        static let dismiss = "Dismiss"
+        static var dismiss: String { tr("Week.dismiss", "Dismiss") }
         // words: draft
-        static func showAll(_ count: Int) -> String { "Show all \(CountWords.number(count))" }
+        static func showAll(_ count: Int) -> String { tr("Week.showAll", "Show all {1}", "\(CountWords.number(count))") }
         // words: draft
-        static let showFewer = "Show fewer"
+        static var showFewer: String { tr("Week.showFewer", "Show fewer") }
         // words: draft
-        static let olderHelper = "Update Hypergravity on your Mac to use Night shift and Week."
+        static var olderHelper: String { tr("Week.olderHelper", "Update Hypergravity on your Mac to use Night shift and Week.") }
         // words: draft
         static func inMainLine(sessions: Int, lines: Int, branch: String = "main") -> String {
-            let sessionText = CountWords.number(sessions, "session", "sessions")
-            let base = "\(sessionText) reached \(branch)"
+            let sessionText = trPlural("CountWords.session", sessions, "{1} session", "{1} sessions", CountWords.number(sessions))
+            let base = tr("Week.inMainLine", "{1} reached {2}", "\(sessionText)", "\(branch)")
             guard lines > 0 else { return base }
-            return "\(base), \(CountWords.lines(lines)) verified"
+            return tr("Week.inMainLine.2", "{1}, {2} verified", "\(base)", "\(CountWords.lines(lines))")
         }
         // words: draft
         static func waitForYou(duration: String, command: String?, project: String?) -> String {
             let cleanCommand = command?.trimmingCharacters(in: .whitespacesAndNewlines)
             let cleanProject = project?.trimmingCharacters(in: .whitespacesAndNewlines)
             guard let cleanCommand, !cleanCommand.isEmpty else {
-                return "Sessions waited \(duration) for you."
+                return tr("Week.waitForYou", "Sessions waited {1} for you.", "\(duration)")
             }
-            let first = "Sessions waited \(duration) for you, mostly for `\(cleanCommand)`."
+            let first = tr("Week.waitForYou.2", "Sessions waited {1} for you, mostly for `{2}`.", "\(duration)", "\(cleanCommand)")
             guard let cleanProject, !cleanProject.isEmpty else { return first }
-            return "\(first) Always allow it in \(cleanProject)?"
+            return tr("Week.waitForYou.3", "{1} Always allow it in {2}?", "\(first)", "\(cleanProject)")
         }
         // words: draft
         static func youWaited(duration: String, median: String?) -> String {
-            guard let median, !median.isEmpty else { return "You waited \(duration) for agents" }
-            return "You waited \(duration) for agents, \(median) median"
+            guard let median, !median.isEmpty else { return tr("Week.youWaited", "You waited {1} for agents", "\(duration)") }
+            return tr("Week.youWaited.2", "You waited {1} for agents, {2} median", "\(duration)", "\(median)")
         }
         // words: draft
         static func caughtLine(check: String, failures: Int, sessions: Int, removedTests: Int) -> String {
             var parts: [String] = []
             if failures > 0 {
-                let failText = CountWords.number(failures, "failure", "failures")
-                let sessionText = CountWords.number(sessions, "session", "sessions")
-                parts.append("\(check) caught \(failText) in \(sessionText)")
+                let failText = trPlural("CountWords.failure", failures, "{1} failure", "{1} failures", CountWords.number(failures))
+                let sessionText = trPlural("CountWords.session", sessions, "{1} session", "{1} sessions", CountWords.number(sessions))
+                parts.append(tr("Week.caughtLine", "{1} caught {2} in {3}", "\(check)", "\(failText)", "\(sessionText)"))
             } else {
                 parts.append(check)
             }
             if removedTests > 0 {
-                parts.append("\(CountWords.number(removedTests, "test removal", "test removals")) stopped")
+                parts.append(trPlural("Week.caughtLine.2", removedTests, "{1} test removal stopped", "{1} test removals stopped", "\(CountWords.number(removedTests))"))
             }
             return parts.joined(separator: ", ")
         }
         // words: draft
         static func reworkLine(agent: String, inMain: Int, followUps: Int, undone: Int) -> String {
-            var parts = ["\(CountWords.number(inMain)) in main"]
+            var parts = [tr("Week.reworkLine", "{1} in main", "\(CountWords.number(inMain))")]
             if followUps > 0 {
-                let fixText = followUps == 1 ? "1 needed a follow-up fix" : "\(CountWords.number(followUps)) needed follow-up fixes"
+                let fixText = trPlural("Week.reworkLine.2", followUps, "{1} needed a follow-up fix", "{1} needed follow-up fixes", "\(CountWords.number(followUps))")
                 parts.append(fixText)
             }
             if undone > 0 {
-                parts.append("\(CountWords.number(undone)) undone")
+                parts.append(tr("Week.reworkLine.3", "{1} undone", "\(CountWords.number(undone))"))
             }
-            return "\(agent): " + parts.joined(separator: ", ")
+            return tr("Week.reworkLine.4", "{1}: {2}", agent, parts.joined(separator: ", "))
         }
         // words: draft
         static func spentLine(agent: String, read: String, cachePercent: Int?, usd: String?) -> String {
-            var parts = ["\(read) read"]
+            var parts = [tr("Week.spentLine", "{1} read", "\(read)")]
             if let cachePercent, cachePercent > 0 {
-                parts.append("\(CountWords.number(cachePercent))% cached")
+                parts.append(tr("Week.spentLine.2", "{1}% cached", "\(CountWords.number(cachePercent))"))
             }
             if let usd, !usd.isEmpty {
-                parts.append(usd == "$0" ? "$0" : "about \(usd)")
+                parts.append(usd == "$0" ? "$0" : tr("Week.spentLine.3", "about {1}", "\(usd)"))
             }
-            return "\(agent): " + parts.joined(separator: ", ")
+            return tr("Week.spentLine.4", "{1}: {2}", agent, parts.joined(separator: ", "))
         }
         // words: draft
         static func localSpentLine(agent: String, read: String) -> String {
-            "\(agent): \(read) read, $0"
+            tr("Week.localSpentLine", "{1}: {2} read, $0", "\(agent)", "\(read)")
         }
     }
 }
@@ -8563,8 +8576,8 @@ enum RulesPhoneEntry {
         }
     }
 
-    static let approvalFaceReason = NotificationCopy.faceReason
-    static let approvalNoPasscode = NotificationCopy.noPasscode
+    static var approvalFaceReason: String { NotificationCopy.faceReason }
+    static var approvalNoPasscode: String { NotificationCopy.noPasscode }
     static let approvalCachesResult = false
 
     /// Builds the non-cached Face ID gate used for `external_once`, `unknown`, and `uncertain` rule approvals.
@@ -9763,5 +9776,1168 @@ enum MovingInPhoneEntry {
             || lowered.contains("file removed")
             || lowered.contains("file missing")
             || lowered.contains("no longer on this mac")
+    }
+}
+
+extension Copy {
+    enum Language {
+        static var title: String { tr("Language.title", "Language") } // words: draft
+        static var system: String { tr("Language.system", "System default") } // words: draft
+        static var note: String { tr("Language.note", "Changes apply at once on this Mac. Replies from your Mac follow each device language.") } // words: draft
+        static func automatic(_ name: String) -> String { tr("Language.automatic", "System default ({1})", "\(name)") } // words: draft
+    }
+
+    enum Screen {
+        static func unresolvedNotes(_ count: Int) -> String {
+            trPlural("Screen.unresolvedNotes", count, "{1} unresolved note", "{1} unresolved notes", CountWords.number(count))
+        }
+
+        static var labelRetrying: String { tr("Screen.labelRetrying", " Retrying.") }
+        static var labelYouCanLeaveWhileItLoads: String { tr("Screen.labelYouCanLeaveWhileItLoads", " You can leave while it loads.") }
+        static func labelOn(_ value1: String) -> String { tr("Screen.labelOn", " on {1}", value1) }
+        static func labelWillBeUnloadedFirstToMakeRoom(_ value1: String) -> String { tr("Screen.labelWillBeUnloadedFirstToMakeRoom", " {1} will be unloaded first to make room.", value1) }
+        static var labelAnd2: String { tr("Screen.labelAnd2", ", and ") }
+        static var labelCopy2: String { tr("Screen.labelCopy2", ", copy") }
+        static func labelOfTheModelMovedToDisk(_ value1: String) -> String { tr("Screen.labelOfTheModelMovedToDisk", ", {1} of the model moved to disk", value1) }
+        static func labelUsedByAppsFree(_ value1: String, _ value2: String) -> String { tr("Screen.labelUsedByAppsFree", ", {1} used by apps, {2} free", value1, value2) }
+        static var labelGb2: String { tr("Screen.labelGb2", "0 GB") }
+        static var labelImage: String { tr("Screen.labelImage", "1 image") }
+        static var labelMb2: String { tr("Screen.labelMb2", "< 1 MB") }
+        static func labelAMessageCanIncludeAtMostImages(_ value1: String) -> String { tr("Screen.labelAMessageCanIncludeAtMostImages", "A message can include at most {1} images.", value1) }
+        static var labelApiKey: String { tr("Screen.labelApiKey", "API key") }
+        static var labelAa: String { tr("Screen.labelAa", "Aa") }
+        static var labelAbliterated: String { tr("Screen.labelAbliterated", "Abliterated") }
+        static var labelAbliteratedModels: String { tr("Screen.labelAbliteratedModels", "Abliterated models") }
+        static var labelAboutHypergravity: String { tr("Screen.labelAboutHypergravity", "About Hypergravity") }
+        static var labelAccent: String { tr("Screen.labelAccent", "Accent") }
+        static var labelAccentBlackHoleChangedLines: String { tr("Screen.labelAccentBlackHoleChangedLines", "Accent, black hole, changed lines") }
+        static var labelAdd: String { tr("Screen.labelAdd", "Add") }
+        static var labelAddCommandOptionOrControlSoThis: String { tr("Screen.labelAddCommandOptionOrControlSoThis", "Add Command, Option, or Control so this doesn’t block typing.") }
+        static var labelAddAtLeastOnePartBeforeStarting: String { tr("Screen.labelAddAtLeastOnePartBeforeStarting", "Add at least one part before starting.") }
+        static var labelAddProjectPath: String { tr("Screen.labelAddProjectPath", "Add project path") }
+        static var labelAddedFolder: String { tr("Screen.labelAddedFolder", "Added folder") }
+        static var labelAddedLines: String { tr("Screen.labelAddedLines", "Added lines") }
+        static var labelAddress: String { tr("Screen.labelAddress", "Address") }
+        static var labelAddressAndKeys: String { tr("Screen.labelAddressAndKeys", "Address and keys") }
+        static var labelAfterReading: String { tr("Screen.labelAfterReading", "After reading ") }
+        static func labelAfter(_ value1: String) -> String { tr("Screen.labelAfter", "After {1}", value1) }
+        static var labelAgent: String { tr("Screen.labelAgent", "Agent") }
+        static var labelAgentAndModel: String { tr("Screen.labelAgentAndModel", "Agent and model") }
+        static var labelAgentMode2: String { tr("Screen.labelAgentMode2", "Agent mode") }
+        static func labelAgentMode(_ value1: String) -> String { tr("Screen.labelAgentMode", "Agent mode, {1}", value1) }
+        static var labelAgents: String { tr("Screen.labelAgents", "Agents") }
+        static var labelAll: String { tr("Screen.labelAll", "All") }
+        static func labelAllChangesAreCommittedTo(_ value: String) -> String { tr("Screen.labelAllChangesAreCommittedTo", "All changes are committed to {1}.", value) }
+        static var labelAllChangesAreCommitted: String { tr("Screen.labelAllChangesAreCommitted", "All changes are committed.") }
+        static var labelAllChangesCommitted: String { tr("Screen.labelAllChangesCommitted", "All changes committed") }
+        static var labelAllChangesInThisFolderAreIncluded: String { tr("Screen.labelAllChangesInThisFolderAreIncluded", "All changes in this folder are included.") }
+        static func labelAllChangesAreCommitted2(_ value1: String) -> String { tr("Screen.labelAllChangesAreCommitted2", "All changes{1} are committed.", value1) }
+        static var labelAllProjects: String { tr("Screen.labelAllProjects", "All projects") }
+        static var labelAllow: String { tr("Screen.labelAllow", "Allow") }
+        static var labelAllowThisStep: String { tr("Screen.labelAllowThisStep", "Allow this step?") }
+        static var labelAllowedTools: String { tr("Screen.labelAllowedTools", "Allowed tools") }
+        static var labelAlreadyAnswered: String { tr("Screen.labelAlreadyAnswered", "Already answered") }
+        static var labelAlreadyAnsweredNothingChanged: String { tr("Screen.labelAlreadyAnsweredNothingChanged", "Already answered. Nothing changed.") }
+        static var labelAlreadyAnsweredNothingLeftToApprove: String { tr("Screen.labelAlreadyAnsweredNothingLeftToApprove", "Already answered. Nothing left to approve.") }
+        static func labelAlreadyLoadedReloadingSetsConversationLengthTo(_ value1: String) -> String { tr("Screen.labelAlreadyLoadedReloadingSetsConversationLengthTo", "Already loaded. Reloading sets conversation length to {1}.", value1) }
+        static var labelAlreadyLoadedThisSessionWillUseIt: String { tr("Screen.labelAlreadyLoadedThisSessionWillUseIt", "Already loaded. This session will use it.") }
+        static func labelAlreadyPairedWithTheNewMacIs(_ value1: String, _ value2: String) -> String { tr("Screen.labelAlreadyPairedWithTheNewMacIs", "Already paired with {1}. The new Mac is at {2}.", value1, value2) }
+        static func labelAlreadyUsedBy(_ value1: String, _ value2: String) -> String { tr("Screen.labelAlreadyUsedBy", "Already used by {1} ({2}).", value1, value2) }
+        static var labelAlt: String { tr("Screen.labelAlt", "Alt") }
+        static func labelAnotherAppUsesChooseAnotherShortcutFor(_ value1: String) -> String { tr("Screen.labelAnotherAppUsesChooseAnotherShortcutFor", "Another app uses {1}. Choose another shortcut for the quick question.", value1) }
+        static var labelAnotherProcessIsUsingThisPortStop: String { tr("Screen.labelAnotherProcessIsUsingThisPortStop", "Another process is using this port. Stop it and try again.") }
+        static var labelAnotherProcessIsUsingThisPortSwitching: String { tr("Screen.labelAnotherProcessIsUsingThisPortSwitching", "Another process is using this port. Switching ports works right away on this Mac, but paired phones will need to pair again.") }
+        static func labelAnotherProgramAlreadyUsesHygAt(_ value1: String) -> String { tr("Screen.labelAnotherProgramAlreadyUsesHygAt", "Another program already uses hyg at {1}.", value1) }
+        static var labelAnswer: String { tr("Screen.labelAnswer", "Answer") }
+        static var labelAnswerCutOffTooLong: String { tr("Screen.labelAnswerCutOffTooLong", "Answer cut off, too long") }
+        static var labelAnthropic: String { tr("Screen.labelAnthropic", "Anthropic") }
+        static var labelAntigravity: String { tr("Screen.labelAntigravity", "Antigravity") }
+        static var labelApproval: String { tr("Screen.labelApproval", "Approval") }
+        static var labelApps: String { tr("Screen.labelApps", "Apps") }
+        static var labelArchiveOrUnarchiveSession: String { tr("Screen.labelArchiveOrUnarchiveSession", "Archive or unarchive session") }
+        static var labelArchivedSessionsArenTLoadedOffline: String { tr("Screen.labelArchivedSessionsArenTLoadedOffline", "Archived sessions aren’t loaded offline.") }
+        static func labelAsOf(_ value1: String) -> String { tr("Screen.labelAsOf", "As of {1}", value1) }
+        static var labelAsk: String { tr("Screen.labelAsk", "Ask") }
+        static var labelAskAQuestion: String { tr("Screen.labelAskAQuestion", "Ask a question") }
+        static var labelAskFromAnyApp: String { tr("Screen.labelAskFromAnyApp", "Ask from any app") }
+        static var labelAsksBeforeEditingFilesOrRunningCommands: String { tr("Screen.labelAsksBeforeEditingFilesOrRunningCommands", "Asks before editing files or running commands.") }
+        static var labelAtHome: String { tr("Screen.labelAtHome", "At home") }
+        static var labelAttachedImage: String { tr("Screen.labelAttachedImage", "Attached image") }
+        static var labelAuthentication: String { tr("Screen.labelAuthentication", "Authentication") }
+        static var labelAuto: String { tr("Screen.labelAuto", "Auto") }
+        static var labelAutoTrashIntervalMustBeAtLeast: String { tr("Screen.labelAutoTrashIntervalMustBeAtLeast", "Auto-trash interval must be at least 1 hour.") }
+        static var labelAwayFromHome: String { tr("Screen.labelAwayFromHome", "Away from home") }
+        static var labelBack: String { tr("Screen.labelBack", "Back") }
+        static var labelBackToBeforeAnEarlierMessage: String { tr("Screen.labelBackToBeforeAnEarlierMessage", "Back to before an earlier message") }
+        static var labelBackToConversation: String { tr("Screen.labelBackToConversation", "Back to conversation") }
+        static var labelBackground: String { tr("Screen.labelBackground", "Background") }
+        static var labelBlackHole: String { tr("Screen.labelBlackHole", "Black hole") }
+        static var labelBlackHoleColor: String { tr("Screen.labelBlackHoleColor", "Black hole color") }
+        static var labelBlueAndOrange: String { tr("Screen.labelBlueAndOrange", "Blue and orange") }
+        static var labelBootSimulator: String { tr("Screen.labelBootSimulator", "Boot simulator?") }
+        static var labelBranch: String { tr("Screen.labelBranch", "Branch") }
+        static var labelBringAllToFront: String { tr("Screen.labelBringAllToFront", "Bring all to front") }
+        static var labelCameraAccessIsOffForHypergravity: String { tr("Screen.labelCameraAccessIsOffForHypergravity", "Camera access is off for Hypergravity.") }
+        static var labelCancel: String { tr("Screen.labelCancel", "Cancel") }
+        static var labelCancelCode: String { tr("Screen.labelCancelCode", "Cancel code") }
+        static var labelCanceledBeforeLinking: String { tr("Screen.labelCanceledBeforeLinking", "Canceled before linking.") }
+        static var labelCanceledBeforeSaving: String { tr("Screen.labelCanceledBeforeSaving", "Canceled before saving.") }
+        static var labelCanTReadSettingsFile: String { tr("Screen.labelCanTReadSettingsFile", "Can’t read settings file") }
+        static var labelChangeFolder: String { tr("Screen.labelChangeFolder", "Change folder") }
+        static var labelChangeModeAndAccess: String { tr("Screen.labelChangeModeAndAccess", "Change mode and access") }
+        static var labelChangeModel: String { tr("Screen.labelChangeModel", "Change model") }
+        static var labelChanged2: String { tr("Screen.labelChanged2", "Changed") }
+        static func labelChangedInPlaces(_ value1: String) -> String { tr("Screen.labelChangedInPlaces", "Changed in {1} places", value1) }
+        static var labelChangedLines: String { tr("Screen.labelChangedLines", "Changed lines") }
+        static var labelChanges: String { tr("Screen.labelChanges", "Changes") }
+        static var labelChangesRequested: String { tr("Screen.labelChangesRequested", "Changes requested") }
+        static var labelCheck: String { tr("Screen.labelCheck", "Check") }
+        static var labelCheckAgain: String { tr("Screen.labelCheckAgain", "Check again") }
+        static var labelCheckGuardLimitsAndTryAgain: String { tr("Screen.labelCheckGuardLimitsAndTryAgain", "Check guard limits and try again.") }
+        static var labelChecking2: String { tr("Screen.labelChecking2", "Checking") }
+        static var labelCheckingGit: String { tr("Screen.labelCheckingGit", "Checking Git") }
+        static var labelCheckingRace: String { tr("Screen.labelCheckingRace", "Checking race") }
+        static var labelCheckingServersAndSkills: String { tr("Screen.labelCheckingServersAndSkills", "Checking servers and skills") }
+        static var labelCheckingYourMac: String { tr("Screen.labelCheckingYourMac", "Checking your Mac") }
+        static func labelChecking(_ value1: String) -> String { tr("Screen.labelChecking", "Checking {1}", value1) }
+        static var labelChecksRunning: String { tr("Screen.labelChecksRunning", "Checks running") }
+        static var labelChoose: String { tr("Screen.labelChoose", "Choose") }
+        static var labelChooseAFolderFirst: String { tr("Screen.labelChooseAFolderFirst", "Choose a folder first.") }
+        static var labelChooseAFolderToWorkIn: String { tr("Screen.labelChooseAFolderToWorkIn", "Choose a folder to work in.") }
+        static var labelChooseAKeyForThisShortcut: String { tr("Screen.labelChooseAKeyForThisShortcut", "Choose a key for this shortcut.") }
+        static var labelChooseAMessageToPreviewRestoringFiles: String { tr("Screen.labelChooseAMessageToPreviewRestoringFiles", "Choose a message to preview restoring files to how they were before it. Newest first.") }
+        static var labelChooseATrackerOrGitHostTo: String { tr("Screen.labelChooseATrackerOrGitHostTo", "Choose a tracker or Git host to load issues.") }
+        static var labelChooseAnotherFolder: String { tr("Screen.labelChooseAnotherFolder", "Choose another folder") }
+        static var labelChooseFolder: String { tr("Screen.labelChooseFolder", "Choose folder") }
+        static var labelChooseModel: String { tr("Screen.labelChooseModel", "Choose model") }
+        static var labelChooseTwoDifferentAgentsOrModels: String { tr("Screen.labelChooseTwoDifferentAgentsOrModels", "Choose two different agents or models.") }
+        static var labelChooseTwoReadyAgentsToStartA: String { tr("Screen.labelChooseTwoReadyAgentsToStartA", "Choose two ready agents to start a race.") }
+        static var labelClaudeCode: String { tr("Screen.labelClaudeCode", "Claude Code") }
+        static var labelClearKey: String { tr("Screen.labelClearKey", "Clear key") }
+        static var labelClearSearch: String { tr("Screen.labelClearSearch", "Clear search") }
+        static var labelClose: String { tr("Screen.labelClose", "Close") }
+        static var labelClosePanel: String { tr("Screen.labelClosePanel", "Close panel") }
+        static var labelCloseSearch: String { tr("Screen.labelCloseSearch", "Close search") }
+        static var labelCloseWindow: String { tr("Screen.labelCloseWindow", "Close window") }
+        static var labelClosed: String { tr("Screen.labelClosed", "Closed") }
+        static func labelClosedOn(_ value1: String) -> String { tr("Screen.labelClosedOn", "Closed on {1}", value1) }
+        static var labelClosesTheFolder: String { tr("Screen.labelClosesTheFolder", "Closes the folder") }
+        static var labelCode: String { tr("Screen.labelCode", "Code") }
+        static var labelCodeOmitted: String { tr("Screen.labelCodeOmitted", "Code omitted.") }
+        static var labelCodex: String { tr("Screen.labelCodex", "Codex") }
+        static var labelColorPreview: String { tr("Screen.labelColorPreview", "Color preview") }
+        static var labelColors: String { tr("Screen.labelColors", "Colors") }
+        static func labelColumn(_ value1: String) -> String { tr("Screen.labelColumn", "Column {1}", value1) }
+        static func labelCommand(_ value1: String) -> String { tr("Screen.labelCommand", "Command: {1}", value1) }
+        static var labelCommandsAlreadyStartedByThisAgentMay: String { tr("Screen.labelCommandsAlreadyStartedByThisAgentMay", "Commands already started by this agent may finish.") }
+        static var labelCommandsCanOnlyWriteInYourProject: String { tr("Screen.labelCommandsCanOnlyWriteInYourProject", "Commands can only write in your project and build caches.") }
+        static var labelCommandsCanWriteAnywhereXcodeDockerHomebrew: String { tr("Screen.labelCommandsCanWriteAnywhereXcodeDockerHomebrew", "Commands can write anywhere (Xcode, Docker, Homebrew).") }
+        static var labelCommandsCanTWriteFilesAnywhere: String { tr("Screen.labelCommandsCanTWriteFilesAnywhere", "Commands can’t write files anywhere.") }
+        static var labelCommit: String { tr("Screen.labelCommit", "Commit") }
+        static var labelCommitAndPush: String { tr("Screen.labelCommitAndPush", "Commit and push") }
+        static var labelCommitChanges: String { tr("Screen.labelCommitChanges", "Commit changes") }
+        static var labelCommitMessage: String { tr("Screen.labelCommitMessage", "Commit message") }
+        static func labelCommit2(_ value1: String) -> String { tr("Screen.labelCommit2", "Commit {1}", value1) }
+        static func labelCommitsAllChangesInThisFolder(_ value1: String) -> String { tr("Screen.labelCommitsAllChangesInThisFolder", "Commits all changes in this folder{1}.", value1) }
+        static var labelCommitsAndConversationStayUnchangedYouCan: String { tr("Screen.labelCommitsAndConversationStayUnchangedYouCan", "Commits and conversation stay unchanged. You can undo this right afterward.") }
+        static var labelCommittedChangesMergeIntoTheOriginalProject: String { tr("Screen.labelCommittedChangesMergeIntoTheOriginalProject", "Committed changes merge into the original project folder.") }
+        static var labelCommitting: String { tr("Screen.labelCommitting", "Committing") }
+        static var labelConnect: String { tr("Screen.labelConnect", "Connect") }
+        static var labelConnecting: String { tr("Screen.labelConnecting", "Connecting") }
+        static var labelConnectingToYourMac: String { tr("Screen.labelConnectingToYourMac", "Connecting to your Mac") }
+        static var labelConnection: String { tr("Screen.labelConnection", "Connection") }
+        static func labelConnection2(_ value1: String) -> String { tr("Screen.labelConnection2", "Connection, {1}", value1) }
+        static var labelControl: String { tr("Screen.labelControl", "Control") }
+        static var labelControlC: String { tr("Screen.labelControlC", "Control C") }
+        static var labelControlD: String { tr("Screen.labelControlD", "Control D") }
+        static var labelControlZ: String { tr("Screen.labelControlZ", "Control Z") }
+        static var labelCopied: String { tr("Screen.labelCopied", "Copied") }
+        static var labelCopy: String { tr("Screen.labelCopy", "Copy") }
+        static var labelCopyAllChanges: String { tr("Screen.labelCopyAllChanges", "Copy all changes") }
+        static var labelCopyAnswer: String { tr("Screen.labelCopyAnswer", "Copy answer") }
+        static var labelCopyChanges: String { tr("Screen.labelCopyChanges", "Copy changes") }
+        static var labelCopyCommand: String { tr("Screen.labelCopyCommand", "Copy command") }
+        static var labelCopyLink: String { tr("Screen.labelCopyLink", "Copy link") }
+        static var labelCopyMessage: String { tr("Screen.labelCopyMessage", "Copy message") }
+        static var labelCopyPairingLink: String { tr("Screen.labelCopyPairingLink", "Copy pairing link") }
+        static var labelCopyThisLinkIntoPlacesOnThe: String { tr("Screen.labelCopyThisLinkIntoPlacesOnThe", "Copy this link into Places on the other Mac. Keep it private.") }
+        static var labelCouldnTClearTheImportedConversationList: String { tr("Screen.labelCouldnTClearTheImportedConversationList", "Couldn’t clear the imported conversation list. Original tool files stayed unchanged.") }
+        static func labelCouldnTCompleteTheTip(_ value1: String) -> String { tr("Screen.labelCouldnTCompleteTheTip", "Couldn’t complete the tip. {1}", value1) }
+        static var labelCouldnTContinueThisConversationTryAgain: String { tr("Screen.labelCouldnTContinueThisConversationTryAgain", "Couldn’t continue this conversation. Try again.") }
+        static var labelCouldnTFinishScanningExternalToolsOriginal: String { tr("Screen.labelCouldnTFinishScanningExternalToolsOriginal", "Couldn’t finish scanning external tools. Original tool files stayed unchanged.") }
+        static var labelCouldnTLoadChanges: String { tr("Screen.labelCouldnTLoadChanges", "Couldn’t load changes") }
+        static var labelCouldnTLoadImportedConversationsOriginalTool: String { tr("Screen.labelCouldnTLoadImportedConversationsOriginalTool", "Couldn’t load imported conversations. Original tool files stayed unchanged.") }
+        static var labelCouldnTMatchThisKeyToA: String { tr("Screen.labelCouldnTMatchThisKeyToA", "Couldn’t match this key to a saved address.") }
+        static var labelCouldnTOpenASeparateCopyOn: String { tr("Screen.labelCouldnTOpenASeparateCopyOn", "Couldn’t open a separate copy on this Mac. Update Hypergravity and try again.") }
+        static var labelCouldnTOpenPullRequestSessionTry: String { tr("Screen.labelCouldnTOpenPullRequestSessionTry", "Couldn’t open pull request session. Try again.") }
+        static var labelCouldnTPreparePairingDetails: String { tr("Screen.labelCouldnTPreparePairingDetails", "Couldn’t prepare pairing details.") }
+        static var labelCouldnTReachHypergravityOnThisMac: String { tr("Screen.labelCouldnTReachHypergravityOnThisMac", "Couldn’t reach Hypergravity on this Mac. Original tool files stayed unchanged.") }
+        static var labelCouldnTReadImage: String { tr("Screen.labelCouldnTReadImage", "Couldn’t read 1 image.") }
+        static var labelCouldnTReadConversationsOnThisIphone: String { tr("Screen.labelCouldnTReadConversationsOnThisIphone", "Couldn’t read conversations on this iPhone. Existing file was left untouched.") }
+        static var labelCouldnTReadThisImage: String { tr("Screen.labelCouldnTReadThisImage", "Couldn’t read this image.") }
+        static func labelCouldnTReadImages(_ value1: String) -> String { tr("Screen.labelCouldnTReadImages", "Couldn’t read {1} images.", value1) }
+        static var labelCouldnTRemoveServer: String { tr("Screen.labelCouldnTRemoveServer", "Couldn’t remove server.") }
+        static var labelCouldnTRemoveThisServer: String { tr("Screen.labelCouldnTRemoveThisServer", "Couldn’t remove this server.") }
+        static var labelCouldnTRunThatStepTryAgain: String { tr("Screen.labelCouldnTRunThatStepTryAgain", "Couldn’t run that step. Try again.") }
+        static var labelCouldnTSaveConversationsOnThisIphone: String { tr("Screen.labelCouldnTSaveConversationsOnThisIphone", "Couldn’t save conversations on this iPhone.") }
+        static func labelCouldnTSaveTheKeyOnThis(_ value1: String) -> String { tr("Screen.labelCouldnTSaveTheKeyOnThis", "Couldn’t save the key on this device ({1}).", value1) }
+        static var labelCouldnTSaveThisAddressBecauseIts: String { tr("Screen.labelCouldnTSaveThisAddressBecauseIts", "Couldn’t save this address because its identifier isn’t valid.") }
+        static var labelCouldnTSendAnswerTryAgain: String { tr("Screen.labelCouldnTSendAnswerTryAgain", "Couldn’t send answer. Try again.") }
+        static var labelCouldnTSendDecisionTryAgain: String { tr("Screen.labelCouldnTSendDecisionTryAgain", "Couldn’t send decision. Try again.") }
+        static var labelCouldnTSendYourDecisionTryAgain: String { tr("Screen.labelCouldnTSendYourDecisionTryAgain", "Couldn’t send your decision. Try again.") }
+        static var labelCouldnTStopSessionTryAgain: String { tr("Screen.labelCouldnTStopSessionTryAgain", "Couldn’t stop session. Try again.") }
+        static var labelCouldnTUpdateNotificationSettings: String { tr("Screen.labelCouldnTUpdateNotificationSettings", "Couldn’t update notification settings.") }
+        static var labelCouldnTVerifyYourMacDuringPairing: String { tr("Screen.labelCouldnTVerifyYourMacDuringPairing", "Couldn’t verify your Mac during pairing, so nothing was saved. Scan a new pairing code.") }
+        static var labelCouldnTVerifyYourMacSoYour: String { tr("Screen.labelCouldnTVerifyYourMacSoYour", "Couldn’t verify your Mac, so your key wasn’t sent. Scan a new pairing code.") }
+        static func labelCouldnT(_ value1: String) -> String { tr("Screen.labelCouldnT", "Couldn’t {1}", value1) }
+        static var labelCreateANewBranch: String { tr("Screen.labelCreateANewBranch", "Create a new branch") }
+        static var labelCreateBranch: String { tr("Screen.labelCreateBranch", "Create branch") }
+        static var labelCreateCode: String { tr("Screen.labelCreateCode", "Create code") }
+        static var labelCreating: String { tr("Screen.labelCreating", "Creating") }
+        static var labelCtrl: String { tr("Screen.labelCtrl", "Ctrl") }
+        static var labelCues: String { tr("Screen.labelCues", "Cues") }
+        static var labelCustom: String { tr("Screen.labelCustom", "Custom") }
+        static var labelCustomUrl: String { tr("Screen.labelCustomUrl", "Custom URL") }
+        static var labelCustomAccent: String { tr("Screen.labelCustomAccent", "Custom accent") }
+        static var labelCut: String { tr("Screen.labelCut", "Cut") }
+        static var labelDash: String { tr("Screen.labelDash", "Dash") }
+        static var labelDecline: String { tr("Screen.labelDecline", "Decline") }
+        static var labelDefaultFolder: String { tr("Screen.labelDefaultFolder", "Default folder") }
+        static var labelDelete2: String { tr("Screen.labelDelete2", "Delete") }
+        static var labelDeleteSession: String { tr("Screen.labelDeleteSession", "Delete session") }
+        static func labelDelete(_ value1: String) -> String { tr("Screen.labelDelete", "Delete “{1}”?", value1) }
+        static var labelDeleted: String { tr("Screen.labelDeleted", "Deleted") }
+        static var labelDelete3: String { tr("Screen.labelDelete3", "Delete…") }
+        static var labelDenied: String { tr("Screen.labelDenied", "Denied") }
+        static var labelDeny: String { tr("Screen.labelDeny", "Deny") }
+        static var labelDependenciesLoopBackOnThemselves: String { tr("Screen.labelDependenciesLoopBackOnThemselves", "Dependencies loop back on themselves.") }
+        static var labelDescribeTheTaskBeforeStartingARace: String { tr("Screen.labelDescribeTheTaskBeforeStartingARace", "Describe the task before starting a race.") }
+        static var labelDescribeWhatBothAgentsShouldDo: String { tr("Screen.labelDescribeWhatBothAgentsShouldDo", "Describe what both agents should do") }
+        static var labelDescription: String { tr("Screen.labelDescription", "Description") }
+        static var labelDev: String { tr("Screen.labelDev", "Dev") }
+        static func labelDidnT(_ value1: String) -> String { tr("Screen.labelDidnT", "Didn’t {1}", value1) }
+        static var labelDirectConnectionOnYourWiFi: String { tr("Screen.labelDirectConnectionOnYourWiFi", "Direct connection on your Wi-Fi") }
+        static var labelDirectConnectionOnYourPrivateNetwork: String { tr("Screen.labelDirectConnectionOnYourPrivateNetwork", "Direct connection on your private network") }
+        static var labelDisconnectAll: String { tr("Screen.labelDisconnectAll", "Disconnect all") }
+        static var labelDisconnectAllDevices: String { tr("Screen.labelDisconnectAllDevices", "Disconnect all devices") }
+        static var labelDisconnectAllDevices2: String { tr("Screen.labelDisconnectAllDevices2", "Disconnect all devices?") }
+        static var labelDismiss: String { tr("Screen.labelDismiss", "Dismiss") }
+        static var labelDone: String { tr("Screen.labelDone", "Done") }
+        static var labelDone2: String { tr("Screen.labelDone2", "Done.") }
+        static var labelDown: String { tr("Screen.labelDown", "Down") }
+        static var labelDownArrow: String { tr("Screen.labelDownArrow", "Down arrow") }
+        static var labelDownloadOrAddOneOnYourMac: String { tr("Screen.labelDownloadOrAddOneOnYourMac", "Download or add one on your Mac") }
+        static var labelDraft: String { tr("Screen.labelDraft", "Draft") }
+        static var labelDraftingParts: String { tr("Screen.labelDraftingParts", "Drafting parts") }
+        static var labelEarlier: String { tr("Screen.labelEarlier", "Earlier") }
+        static var labelEdit: String { tr("Screen.labelEdit", "Edit") }
+        static var labelEditsFilesAndRunsCommandsWithoutAsking: String { tr("Screen.labelEditsFilesAndRunsCommandsWithoutAsking", "Edits files and runs commands without asking.") }
+        static var labelEmptiedFileMinBytesTo: String { tr("Screen.labelEmptiedFileMinBytesTo", "Emptied file min bytes (512 to 1,048,576)") }
+        static var labelEmptiedFileMinLinesTo: String { tr("Screen.labelEmptiedFileMinLinesTo", "Emptied file min lines (20 to 5,000)") }
+        static var labelEnableTaps: String { tr("Screen.labelEnableTaps", "Enable taps") }
+        static var labelEndToEndEncryptedThroughTheRelay: String { tr("Screen.labelEndToEndEncryptedThroughTheRelay", "End-to-end encrypted through the relay") }
+        static var labelEnterTo3: String { tr("Screen.labelEnterTo3", "Enter 0.01 to 0.5.") }
+        static var labelEnterTo7: String { tr("Screen.labelEnterTo7", "Enter 0.5 to 50.") }
+        static var labelEnterTo8: String { tr("Screen.labelEnterTo8", "Enter 1 to 100.") }
+        static var labelEnterTo: String { tr("Screen.labelEnterTo", "Enter 2 to 20.") }
+        static var labelEnterTo5: String { tr("Screen.labelEnterTo5", "Enter 20 to 5,000.") }
+        static var labelEnterTo2: String { tr("Screen.labelEnterTo2", "Enter 3 to 30.") }
+        static var labelEnterTo6: String { tr("Screen.labelEnterTo6", "Enter 512 to 1,048,576.") }
+        static var labelEnterTo4: String { tr("Screen.labelEnterTo4", "Enter 60 to 1,800.") }
+        static var labelEnterAWiFiAddressOrThe: String { tr("Screen.labelEnterAWiFiAddressOrThe", "Enter a Wi-Fi address, or the relay and its room.") }
+        static var labelEnterANameForThisAddressBefore: String { tr("Screen.labelEnterANameForThisAddressBefore", "Enter a name for this address before saving.") }
+        static var labelEnterATextTaskWithoutAttachments: String { tr("Screen.labelEnterATextTaskWithoutAttachments", "Enter a text task without attachments.") }
+        static var labelEnterAValidIssueKeyWithoutSlashes: String { tr("Screen.labelEnterAValidIssueKeyWithoutSlashes", "Enter a valid issue key without slashes.") }
+        static var labelEnterAValidModelNameBeforeSaving: String { tr("Screen.labelEnterAValidModelNameBeforeSaving", "Enter a valid model name before saving.") }
+        static var labelEnterFullScreen: String { tr("Screen.labelEnterFullScreen", "Enter full screen") }
+        static var labelEnterNewKeyToReplace: String { tr("Screen.labelEnterNewKeyToReplace", "Enter new key to replace") }
+        static func labelError(_ value1: String) -> String { tr("Screen.labelError", "Error: {1}", value1) }
+        static var labelEsc: String { tr("Screen.labelEsc", "Esc") }
+        static var labelEscape: String { tr("Screen.labelEscape", "Escape") }
+        static var labelEveryPairedDeviceWillBeDisconnectedAt: String { tr("Screen.labelEveryPairedDeviceWillBeDisconnectedAt", "Every paired device will be disconnected at once and must pair again. Sessions and settings stay unchanged.") }
+        static var labelEverywhere: String { tr("Screen.labelEverywhere", "Everywhere") }
+        static func labelExternalAgentRequests(_ value1: String) -> String { tr("Screen.labelExternalAgentRequests", "External agent requests ({1})", value1) }
+        static var labelExternalAgents: String { tr("Screen.labelExternalAgents", "External agents") }
+        static var labelFailed: String { tr("Screen.labelFailed", "Failed") }
+        static var labelFile: String { tr("Screen.labelFile", "File") }
+        static var labelFiles: String { tr("Screen.labelFiles", "Files") }
+        static var labelFilesAlreadyMatchThatPointNothingTo: String { tr("Screen.labelFilesAlreadyMatchThatPointNothingTo", "Files already match that point. Nothing to restore.") }
+        static var labelFilterModels: String { tr("Screen.labelFilterModels", "Filter models") }
+        static var labelFind: String { tr("Screen.labelFind", "Find") }
+        static var labelFindAndReplace: String { tr("Screen.labelFindAndReplace", "Find and replace…") }
+        static var labelFindNext: String { tr("Screen.labelFindNext", "Find next") }
+        static var labelFindPrevious: String { tr("Screen.labelFindPrevious", "Find previous") }
+        static var labelFind2: String { tr("Screen.labelFind2", "Find…") }
+        static var labelFinishOnYourMac: String { tr("Screen.labelFinishOnYourMac", "Finish on your Mac.") }
+        static var labelFirstAgent: String { tr("Screen.labelFirstAgent", "First agent") }
+        static var labelFolder: String { tr("Screen.labelFolder", "Folder") }
+        static var labelFolderOnThisMac: String { tr("Screen.labelFolderOnThisMac", "Folder on this Mac") }
+        static var labelFolderOnYourMac: String { tr("Screen.labelFolderOnYourMac", "Folder on your Mac") }
+        static var labelFollowUp: String { tr("Screen.labelFollowUp", "Follow up") }
+        static var labelFree: String { tr("Screen.labelFree", "Free") }
+        static var labelFri: String { tr("Screen.labelFri", "Fri") }
+        static var labelGeneral: String { tr("Screen.labelGeneral", "General") }
+        static var labelGenerousTip: String { tr("Screen.labelGenerousTip", "Generous tip") }
+        static var labelGetLmStudio: String { tr("Screen.labelGetLmStudio", "Get LM Studio") }
+        static var labelGhosttyLicense: String { tr("Screen.labelGhosttyLicense", "Ghostty license") }
+        static var labelGithub: String { tr("Screen.labelGithub", "GitHub") }
+        static var labelGithubCopilot: String { tr("Screen.labelGithubCopilot", "GitHub Copilot") }
+        static var labelGlobal: String { tr("Screen.labelGlobal", "Global") }
+        static var labelGo: String { tr("Screen.labelGo", "Go") }
+        static var labelGoToEnd: String { tr("Screen.labelGoToEnd", "Go to end") }
+        static var labelGoToSession: String { tr("Screen.labelGoToSession", "Go to session…") }
+        static var labelGreenAndRed: String { tr("Screen.labelGreenAndRed", "Green and red") }
+        static var labelGrokBuild: String { tr("Screen.labelGrokBuild", "Grok Build") }
+        static var labelHandOverOrder: String { tr("Screen.labelHandOverOrder", "Hand-over order") }
+        static var labelHasClash: String { tr("Screen.labelHasClash", "Has clash") }
+        static var labelHeaderKey: String { tr("Screen.labelHeaderKey", "Header key") }
+        static var labelHeaderName: String { tr("Screen.labelHeaderName", "Header name") }
+        static var labelHelp: String { tr("Screen.labelHelp", "Help") }
+        static func labelHide(_ value: String) -> String { tr("Screen.labelHide", "Hide {1}", value) }
+        static var labelHideHypergravity: String { tr("Screen.labelHideHypergravity", "Hide Hypergravity") }
+        static var labelHideOtherAgentSteps: String { tr("Screen.labelHideOtherAgentSteps", "Hide other agent steps") }
+        static var labelHideOthers: String { tr("Screen.labelHideOthers", "Hide others") }
+        static var labelHideSidebar: String { tr("Screen.labelHideSidebar", "Hide sidebar") }
+        static var labelHidesCapturedText: String { tr("Screen.labelHidesCapturedText", "Hides captured text") }
+        static var labelHidesChanges: String { tr("Screen.labelHidesChanges", "Hides changes") }
+        static var labelHidesDetails: String { tr("Screen.labelHidesDetails", "Hides details") }
+        static var labelHidesOtherAgentSteps: String { tr("Screen.labelHidesOtherAgentSteps", "Hides other agent steps") }
+        static var labelHidesParts: String { tr("Screen.labelHidesParts", "Hides parts") }
+        static var labelHidesSessions: String { tr("Screen.labelHidesSessions", "Hides sessions") }
+        static var labelHidesSteps: String { tr("Screen.labelHidesSteps", "Hides steps") }
+        static var labelHidesThePlan: String { tr("Screen.labelHidesThePlan", "Hides the plan") }
+        static var labelHypergravity: String { tr("Screen.labelHypergravity", "Hypergravity") }
+        static var labelHypergravityAndTheRelayAreFreeA: String { tr("Screen.labelHypergravityAndTheRelayAreFreeA", "Hypergravity and the relay are free. A one-time tip helps keep them running, and the app won’t ask again.") }
+        static var labelHypergravityDidnTStart: String { tr("Screen.labelHypergravityDidnTStart", "Hypergravity didn’t start") }
+        static var labelHypergravityInTerminal: String { tr("Screen.labelHypergravityInTerminal", "Hypergravity in Terminal") }
+        static var labelHypergravityIsStillStartingTryAgainIn: String { tr("Screen.labelHypergravityIsStillStartingTryAgainIn", "Hypergravity is still starting. Try again in a moment.") }
+        static var labelHypergravityKeepsStopping: String { tr("Screen.labelHypergravityKeepsStopping", "Hypergravity keeps stopping") }
+        static var labelHypergravityOnYourMacIsAnOlder2: String { tr("Screen.labelHypergravityOnYourMacIsAnOlder2", "Hypergravity on your Mac is an older version started in Terminal. Create a new code there.") }
+        static var labelHypergravityOnYourMacIsAnOlder: String { tr("Screen.labelHypergravityOnYourMacIsAnOlder", "Hypergravity on your Mac is an older version. Change its settings in Terminal.") }
+        static func labelHypergravityShowsChangesWithGit(_ value: String) -> String { tr("Screen.labelHypergravityShowsChangesWithGit", "Hypergravity shows changes with Git. {1} isn’t a Git project.", value) }
+        static var labelHypergravityStaysInTheMenuBar: String { tr("Screen.labelHypergravityStaysInTheMenuBar", "Hypergravity stays in the menu bar") }
+        static func labelHypergravityWasAlreadyRunningOnPortPossibly(_ value1: String, _ value2: String) -> String { tr("Screen.labelHypergravityWasAlreadyRunningOnPortPossibly", "Hypergravity {1} was already running on port {2}, possibly from Terminal. This app uses it and leaves it running.", value1, value2) }
+        static var labelHypergravitySessionWaitingForYou: String { tr("Screen.labelHypergravitySessionWaitingForYou", "Hypergravity, session waiting for you") }
+        static var labelImage2: String { tr("Screen.labelImage2", "Image") }
+        static var labelImageInput: String { tr("Screen.labelImageInput", "Image input") }
+        static var labelInChanges: String { tr("Screen.labelInChanges", "In Changes") }
+        static var labelInChecks: String { tr("Screen.labelInChecks", "In Checks") }
+        static var labelInFiles: String { tr("Screen.labelInFiles", "In Files") }
+        static var labelInMessageBox: String { tr("Screen.labelInMessageBox", "In message box") }
+        static var labelInSessionList: String { tr("Screen.labelInSessionList", "In session list") }
+        static var labelInUse: String { tr("Screen.labelInUse", "In use") }
+        static func labelInMakesNoChanges(_ value1: String) -> String { tr("Screen.labelInMakesNoChanges", "In {1}. Makes no changes.", value1) }
+        static var labelInstallHyg: String { tr("Screen.labelInstallHyg", "Install hyg") }
+        static var labelInterruptedBeforeFinishing: String { tr("Screen.labelInterruptedBeforeFinishing", "Interrupted before finishing.") }
+        static var labelInterruptsTheAgent: String { tr("Screen.labelInterruptsTheAgent", "Interrupts the agent") }
+        static var labelIntoTheOriginalProjectFolder: String { tr("Screen.labelIntoTheOriginalProjectFolder", "Into the original project folder") }
+        static func labelInto(_ value1: String) -> String { tr("Screen.labelInto", "Into {1}", value1) }
+        static var labelInvalidAddressUseAFormatLike: String { tr("Screen.labelInvalidAddressUseAFormatLike", "Invalid address. Use a format like 192.168.1.24:8765.") }
+        static var labelInvalidRelayAddressItMustStartWith: String { tr("Screen.labelInvalidRelayAddressItMustStartWith", "Invalid relay address. It must start with https.") }
+        static var labelInvalidRelayRoomItHasToLetters: String { tr("Screen.labelInvalidRelayRoomItHasToLetters", "Invalid relay room. It has 16 to 64 letters and digits.") }
+        static var labelKb2: String { tr("Screen.labelKb2", "Kb") }
+        static var labelKeepMacAwakeWhileWorking: String { tr("Screen.labelKeepMacAwakeWhileWorking", "Keep Mac awake while working") }
+        static func labelKeepGbFree(_ value1: String) -> String { tr("Screen.labelKeepGbFree", "Keep {1} GB free", value1) }
+        static var labelKept: String { tr("Screen.labelKept", "Kept") }
+        static var labelKeySaved: String { tr("Screen.labelKeySaved", "Key saved") }
+        static var labelKeyboard: String { tr("Screen.labelKeyboard", "Keyboard") }
+        static var labelKeyboardShortcuts: String { tr("Screen.labelKeyboardShortcuts", "Keyboard shortcuts") }
+        static var labelKiro: String { tr("Screen.labelKiro", "Kiro") }
+        static var labelLan: String { tr("Screen.labelLan", "LAN") }
+        static var labelLmStudioIsnTInstalledHypergravityUses: String { tr("Screen.labelLmStudioIsnTInstalledHypergravityUses", "LM Studio isn’t installed. Hypergravity uses it to run models on this Mac.") }
+        static var labelLmStudioIsnTOpen: String { tr("Screen.labelLmStudioIsnTOpen", "LM Studio isn’t open") }
+        static var labelLmStudioIsnTRunningHypergravityUses: String { tr("Screen.labelLmStudioIsnTRunningHypergravityUses", "LM Studio isn’t running. Hypergravity uses it to run models on this Mac.") }
+        static func labelLmStudioOnIsnTRespondingCheck(_ value1: String) -> String { tr("Screen.labelLmStudioOnIsnTRespondingCheck", "LM Studio on {1} isn’t responding. Check its address in Settings.", value1) }
+        static var labelLargeTip: String { tr("Screen.labelLargeTip", "Large tip") }
+        static func labelLastConnected(_ value1: String) -> String { tr("Screen.labelLastConnected", "Last connected: {1}.", value1) }
+        static var labelLastKnown: String { tr("Screen.labelLastKnown", "Last known") }
+        static var labelLater: String { tr("Screen.labelLater", "Later") }
+        static var labelLeaveATip: String { tr("Screen.labelLeaveATip", "Leave a tip") }
+        static var labelLeaveAnotherTip: String { tr("Screen.labelLeaveAnotherTip", "Leave another tip") }
+        static var labelLeftArrow: String { tr("Screen.labelLeftArrow", "Left arrow") }
+        static var labelLicenses: String { tr("Screen.labelLicenses", "Licenses") }
+        static var labelLightOff: String { tr("Screen.labelLightOff", "Light off") }
+        static var labelLightOn: String { tr("Screen.labelLightOn", "Light on") }
+        static func labelLine(_ value1: String, _ value2: String) -> String { tr("Screen.labelLine", "Line {1}: {2}", value1, value2) }
+        static var labelLinear: String { tr("Screen.labelLinear", "Linear") }
+        static var labelLoad2: String { tr("Screen.labelLoad2", "Load") }
+        static var labelLoadAndUse: String { tr("Screen.labelLoadAndUse", "Load and use") }
+        static var labelLoadAnyway: String { tr("Screen.labelLoadAnyway", "Load anyway") }
+        static var labelLoadIssues: String { tr("Screen.labelLoadIssues", "Load issues") }
+        static func labelLoad(_ value1: String) -> String { tr("Screen.labelLoad", "Load {1}?", value1) }
+        static var labelLoaded: String { tr("Screen.labelLoaded", "Loaded") }
+        static var labelLoadedModels: String { tr("Screen.labelLoadedModels", "Loaded models") }
+        static var labelLoadedFirstReplyTakesLonger: String { tr("Screen.labelLoadedFirstReplyTakesLonger", "Loaded, first reply takes longer") }
+        static var labelLoadedMostlyMovedToDisk: String { tr("Screen.labelLoadedMostlyMovedToDisk", "Loaded, mostly moved to disk") }
+        static var labelLoadedReadyNow: String { tr("Screen.labelLoadedReadyNow", "Loaded, ready now") }
+        static var labelLoading2: String { tr("Screen.labelLoading2", "Loading") }
+        static var labelLoadingApproval: String { tr("Screen.labelLoadingApproval", "Loading approval") }
+        static var labelLoadingArchivedSessions: String { tr("Screen.labelLoadingArchivedSessions", "Loading archived sessions") }
+        static var labelLoadingFolders: String { tr("Screen.labelLoadingFolders", "Loading folders") }
+        static var labelLoadingModel: String { tr("Screen.labelLoadingModel", "Loading model") }
+        static var labelLoadingParts: String { tr("Screen.labelLoadingParts", "Loading parts") }
+        static var labelLoadingQuestion: String { tr("Screen.labelLoadingQuestion", "Loading question") }
+        static var labelLoadingSessions: String { tr("Screen.labelLoadingSessions", "Loading sessions") }
+        static func labelLoading(_ value1: String) -> String { tr("Screen.labelLoading", "Loading {1}", value1) }
+        static var labelLoadsOnYourFirstMessage: String { tr("Screen.labelLoadsOnYourFirstMessage", "Loads on your first message") }
+        static var labelLookAgain: String { tr("Screen.labelLookAgain", "Look again") }
+        static func labelLookedInAnd(_ value1: String, _ value2: String) -> String { tr("Screen.labelLookedInAnd", "Checked {1} and {2}.", value1, value2) }
+        static func labelLookedInAndMore(_ value1: String, _ value2: String, _ value3: String) -> String { tr("Screen.labelLookedInAndMore", "Checked {1}, {2}, and {3} more.", value1, value2, value3) }
+        static func labelLookedIn(_ value1: String) -> String { tr("Screen.labelLookedIn", "Checked {1}.", value1) }
+        static var labelMacIsnTConnectedToTheRelay: String { tr("Screen.labelMacIsnTConnectedToTheRelay", "Mac isn’t connected to the relay") }
+        static var labelMain: String { tr("Screen.labelMain", "Main") }
+        static var labelMainWindow: String { tr("Screen.labelMainWindow", "Main window") }
+        static var labelMakesNoChanges: String { tr("Screen.labelMakesNoChanges", "Makes no changes.") }
+        static var labelMaxDiskDropPerRunGbTo: String { tr("Screen.labelMaxDiskDropPerRunGbTo", "Max disk drop per run, GB (1 to 100)") }
+        static var labelMediumTip: String { tr("Screen.labelMediumTip", "Medium tip") }
+        static var labelMemory: String { tr("Screen.labelMemory", "Memory") }
+        static var labelMentionsCommands: String { tr("Screen.labelMentionsCommands", "Mentions commands") }
+        static var labelMentionsNetwork: String { tr("Screen.labelMentionsNetwork", "Mentions network") }
+        static var labelMentionsOutsideFiles: String { tr("Screen.labelMentionsOutsideFiles", "Mentions outside files") }
+        static var labelMerge2: String { tr("Screen.labelMerge2", "Merge") }
+        static var labelMergeCommits: String { tr("Screen.labelMergeCommits", "Merge commits") }
+        static func labelMergeInto(_ value1: String) -> String { tr("Screen.labelMergeInto", "Merge into {1}", value1) }
+        static var labelMergeThisWork: String { tr("Screen.labelMergeThisWork", "Merge this work?") }
+        static var labelMerged: String { tr("Screen.labelMerged", "Merged") }
+        static func labelMergedOn(_ value1: String) -> String { tr("Screen.labelMergedOn", "Merged on {1}", value1) }
+        static var labelMergesCommitsFromThisCopyIntoThe: String { tr("Screen.labelMergesCommitsFromThisCopyIntoThe", "Merges commits from this copy into the original folder") }
+        static var labelMerge: String { tr("Screen.labelMerge", "Merge…") }
+        static var labelMerging: String { tr("Screen.labelMerging", "Merging") }
+        static var labelMessage: String { tr("Screen.labelMessage", "Message") }
+        static var labelMinimize: String { tr("Screen.labelMinimize", "Minimize") }
+        static var labelMinimumFreeDiskGbTo: String { tr("Screen.labelMinimumFreeDiskGbTo", "Minimum free disk, GB (0.5 to 50)") }
+        static var labelMinimumProgressShareTo: String { tr("Screen.labelMinimumProgressShareTo", "Minimum progress share (0.01 to 0.5)") }
+        static var labelModeAndAccess: String { tr("Screen.labelModeAndAccess", "Mode and access") }
+        static var labelModel: String { tr("Screen.labelModel", "Model") }
+        static var labelModelFailedToLoad: String { tr("Screen.labelModelFailedToLoad", "Model failed to load.") }
+        static var labelModelFolders: String { tr("Screen.labelModelFolders", "Model folders") }
+        static func labelModelShareOfUnknown(_ value1: String) -> String { tr("Screen.labelModelShareOfUnknown", "Model share of {1} unknown", value1) }
+        static var labelModelsAndMemory: String { tr("Screen.labelModelsAndMemory", "Models and memory") }
+        static var labelModelsWithImageInput: String { tr("Screen.labelModelsWithImageInput", "Models with image input") }
+        static var labelMon: String { tr("Screen.labelMon", "Mon") }
+        static var labelMoreMatchesAvailableTypeMoreToNarrow: String { tr("Screen.labelMoreMatchesAvailableTypeMoreToNarrow", "More matches available. Type more to narrow results.") }
+        static var labelMoveDown: String { tr("Screen.labelMoveDown", "Move down") }
+        static var labelMoveUp: String { tr("Screen.labelMoveUp", "Move up") }
+        static var labelMovesTheLosingCopyOutOfDisk: String { tr("Screen.labelMovesTheLosingCopyOutOfDisk", "Moves the losing copy out of disk and archives its session while keeping race metrics.") }
+        static var labelName: String { tr("Screen.labelName", "Name") }
+        static var labelNameSizeOrType: String { tr("Screen.labelNameSizeOrType", "Name, size, or type") }
+        static var labelNeedsApproval: String { tr("Screen.labelNeedsApproval", "Needs approval") }
+        static var labelNeedsReview: String { tr("Screen.labelNeedsReview", "Needs review") }
+        static var labelNeedsYou: String { tr("Screen.labelNeedsYou", "Needs you") }
+        static var labelNew: String { tr("Screen.labelNew", "New") }
+        static var labelNewBranch: String { tr("Screen.labelNewBranch", "New branch") }
+        static var labelNewBranchName: String { tr("Screen.labelNewBranchName", "New branch name") }
+        static var labelNewLine: String { tr("Screen.labelNewLine", "New line") }
+        static var labelNewSession: String { tr("Screen.labelNewSession", "New session") }
+        static func labelNewSession2(_ value1: String) -> String { tr("Screen.labelNewSession2", "New session ({1})", value1) }
+        static var labelNewSessionInAChosenFolder: String { tr("Screen.labelNewSessionInAChosenFolder", "New session in a chosen folder") }
+        static var labelNewSessionInFolder: String { tr("Screen.labelNewSessionInFolder", "New session in folder…") }
+        static var labelNextInQueue: String { tr("Screen.labelNextInQueue", "Next in queue") }
+        static var labelNextSession: String { tr("Screen.labelNextSession", "Next session") }
+        static var labelNextSessionInList: String { tr("Screen.labelNextSessionInList", "Next session in list") }
+        static var labelNextSessionWaitingForYou: String { tr("Screen.labelNextSessionWaitingForYou", "Next session waiting for you") }
+        static var labelNextWaitingSession: String { tr("Screen.labelNextWaitingSession", "Next waiting session") }
+        static var labelNoGitHere: String { tr("Screen.labelNoGitHere", "No Git here") }
+        static var labelNoMcpServersAddedYet: String { tr("Screen.labelNoMcpServersAddedYet", "No MCP servers added yet") }
+        static var labelNoActiveRaceForThisSession: String { tr("Screen.labelNoActiveRaceForThisSession", "No active race for this session.") }
+        static var labelNoBranch: String { tr("Screen.labelNoBranch", "No branch") }
+        static var labelNoCameraAvailableOnThisDevice: String { tr("Screen.labelNoCameraAvailableOnThisDevice", "No camera available on this device.") }
+        static var labelNoChanges: String { tr("Screen.labelNoChanges", "No changes") }
+        static var labelNoChanges2: String { tr("Screen.labelNoChanges2", "No changes.") }
+        static var labelNoConnection: String { tr("Screen.labelNoConnection", "No connection") }
+        static var labelNoFoldersHere: String { tr("Screen.labelNoFoldersHere", "No folders here.") }
+        static var labelNoKeySaved: String { tr("Screen.labelNoKeySaved", "No key saved") }
+        static var labelNoLineChangesToShowForThis: String { tr("Screen.labelNoLineChangesToShowForThis", "No line changes to show for this file.") }
+        static var labelNoMessagesYetSoThereIsNothing: String { tr("Screen.labelNoMessagesYetSoThereIsNothing", "No messages yet, so there is nothing to restore.") }
+        static var labelNoModel: String { tr("Screen.labelNoModel", "No model") }
+        static var labelNoModelLoaded: String { tr("Screen.labelNoModelLoaded", "No model loaded") }
+        static func labelNoModelOnThisMacIsReady(_ value1: String) -> String { tr("Screen.labelNoModelOnThisMacIsReady", "No model on this Mac is ready for “{1}”.", value1) }
+        static var labelNoModels: String { tr("Screen.labelNoModels", "No models") }
+        static var labelNoModelsOnThisMacYetDownload: String { tr("Screen.labelNoModelsOnThisMacYetDownload", "No models on this Mac yet. Download one in LM Studio.") }
+        static var labelNoOpenIssues: String { tr("Screen.labelNoOpenIssues", "No open issues.") }
+        static var labelNoPhoneConnected: String { tr("Screen.labelNoPhoneConnected", "No phone connected") }
+        static var labelNoPlanYet: String { tr("Screen.labelNoPlanYet", "No plan yet") }
+        static var labelNoProjectsYet: String { tr("Screen.labelNoProjectsYet", "No projects yet.") }
+        static var labelNoSessionsWorking: String { tr("Screen.labelNoSessionsWorking", "No sessions working") }
+        static var labelNoSkillsFoundAddAFolderOr: String { tr("Screen.labelNoSkillsFoundAddAFolderOr", "No skills found. Add a folder or place a SKILL.md in a project.") }
+        static var labelNoToolsListedYet: String { tr("Screen.labelNoToolsListedYet", "No tools listed yet.") }
+        static var labelNone: String { tr("Screen.labelNone", "None") }
+        static var labelNoneYet: String { tr("Screen.labelNoneYet", "None yet") }
+        static var labelNotAHypergravityPairingCodeOrLink: String { tr("Screen.labelNotAHypergravityPairingCodeOrLink", "Not a Hypergravity pairing code or link. Open Hypergravity on your Mac and choose Pair a phone.") }
+        static var labelNotConnected: String { tr("Screen.labelNotConnected", "Not connected") }
+        static var labelNotDone: String { tr("Screen.labelNotDone", "Not done") }
+        static var labelNotInOrder: String { tr("Screen.labelNotInOrder", "Not in order") }
+        static var labelNotNow: String { tr("Screen.labelNotNow", "Not now") }
+        static var labelNotReady: String { tr("Screen.labelNotReady", "Not ready") }
+        static var labelNotSetUp: String { tr("Screen.labelNotSetUp", "Not set up") }
+        static var labelNothingIsSentUntilYouConfirm: String { tr("Screen.labelNothingIsSentUntilYouConfirm", "Nothing is sent until you confirm.") }
+        static var labelNothingToShow: String { tr("Screen.labelNothingToShow", "Nothing to show.") }
+        static func labelNumberInQueue(_ value1: String) -> String { tr("Screen.labelNumberInQueue", "Number {1} in queue", value1) }
+        static var labelOauth: String { tr("Screen.labelOauth", "OAuth") }
+        static var labelOff: String { tr("Screen.labelOff", "Off") }
+        static var labelOnTheSameWiFi: String { tr("Screen.labelOnTheSameWiFi", "On the same Wi-Fi") }
+        static var labelOnTheSameWiFiOrVia: String { tr("Screen.labelOnTheSameWiFiOrVia", "On the same Wi-Fi, or via relay") }
+        static var labelOnYourMacWithYourAccount: String { tr("Screen.labelOnYourMacWithYourAccount", "On your Mac with your account") }
+        static var labelOneMoment: String { tr("Screen.labelOneMoment", "One moment") }
+        static var labelOneTimeTip: String { tr("Screen.labelOneTimeTip", "One-time tip") }
+        static var labelOnlyRemoteHttpsAddressesCanBeAdded: String { tr("Screen.labelOnlyRemoteHttpsAddressesCanBeAdded", "Only remote https:// addresses can be added from your iPhone.") }
+        static var labelOnlyRemoteHttpsAddressesCanBeSet: String { tr("Screen.labelOnlyRemoteHttpsAddressesCanBeSet", "Only remote https:// addresses can be set from your iPhone.") }
+        static var labelOnlyTheFirstPartOfThisFile: String { tr("Screen.labelOnlyTheFirstPartOfThisFile", "Only the first part of this file is shown.") }
+        static var labelOnlyWhenIdle: String { tr("Screen.labelOnlyWhenIdle", "Only when idle") }
+        static var labelOnlyWhileASessionIsWorkingA: String { tr("Screen.labelOnlyWhileASessionIsWorkingA", "Only while a session is working. A sleeping Mac can’t be reached from your phone. The screen may go dark.") }
+        static var labelOpen: String { tr("Screen.labelOpen", "Open") }
+        static var labelOpenLmStudio: String { tr("Screen.labelOpenLmStudio", "Open LM Studio") }
+        static var labelOpenLoginItems: String { tr("Screen.labelOpenLoginItems", "Open Login Items") }
+        static var labelOpenSettings: String { tr("Screen.labelOpenSettings", "Open Settings") }
+        static var labelOpenTerminalHere: String { tr("Screen.labelOpenTerminalHere", "Open Terminal here") }
+        static var labelOpenTerminalInFolder: String { tr("Screen.labelOpenTerminalInFolder", "Open Terminal in folder") }
+        static var labelOpenAddress: String { tr("Screen.labelOpenAddress", "Open address?") }
+        static var labelOpenAsDraft: String { tr("Screen.labelOpenAsDraft", "Open as draft") }
+        static var labelOpenGuestLinkInYourBrowser: String { tr("Screen.labelOpenGuestLinkInYourBrowser", "Open guest link in your browser?") }
+        static var labelOpenInSeparateWindow: String { tr("Screen.labelOpenInSeparateWindow", "Open in separate window") }
+        static var labelOpenInWindow: String { tr("Screen.labelOpenInWindow", "Open in window") }
+        static func labelOpenOn(_ value1: String, _ value2: String) -> String { tr("Screen.labelOpenOn", "Open on {1}, {2}", value1, value2) }
+        static var labelOpenPullRequest: String { tr("Screen.labelOpenPullRequest", "Open pull request") }
+        static var labelOpenSession: String { tr("Screen.labelOpenSession", "Open session") }
+        static var labelOpenSessionInASeparateWindow: String { tr("Screen.labelOpenSessionInASeparateWindow", "Open session in a separate window") }
+        static var labelOpenSessionsTo: String { tr("Screen.labelOpenSessionsTo", "Open sessions 1 to 9") }
+        static var labelOpenTheWindowToSeeWhatWent: String { tr("Screen.labelOpenTheWindowToSeeWhatWent", "Open the window to see what went wrong.") }
+        static var labelOpenWindow: String { tr("Screen.labelOpenWindow", "Open window") }
+        static var labelOpening: String { tr("Screen.labelOpening", "Opening") }
+        static var labelOpeningSession: String { tr("Screen.labelOpeningSession", "Opening session") }
+        static var labelOpensASmallWindowForOneQuestion: String { tr("Screen.labelOpensASmallWindowForOneQuestion", "Opens a small window for one question. Reads files and answers. Changes nothing.") }
+        static var labelOpensReadOnlyPreview: String { tr("Screen.labelOpensReadOnlyPreview", "Opens read-only preview") }
+        static var labelOpensTheFile: String { tr("Screen.labelOpensTheFile", "Opens the file") }
+        static var labelOpensTheFolder: String { tr("Screen.labelOpensTheFolder", "Opens the folder") }
+        static var labelOpensThePlan: String { tr("Screen.labelOpensThePlan", "Opens the plan") }
+        static var labelOpensTheSession: String { tr("Screen.labelOpensTheSession", "Opens the session") }
+        static var labelOption: String { tr("Screen.labelOption", "Option") }
+        static var labelOrTypeAnAnswer: String { tr("Screen.labelOrTypeAnAnswer", "Or type an answer") }
+        static var labelOriginalFileIsMissingAndThereS: String { tr("Screen.labelOriginalFileIsMissingAndThereS", "Original file is missing and there’s no saved summary. Other files stayed unchanged.") }
+        static var labelOther: String { tr("Screen.labelOther", "Other") }
+        static var labelOtherAgent: String { tr("Screen.labelOtherAgent", "Other agent") }
+        static var labelOtherFolders: String { tr("Screen.labelOtherFolders", "Other folders") }
+        static var labelOtherOptions: String { tr("Screen.labelOtherOptions", "Other options") }
+        static var labelOthersCanViewItButItCan: String { tr("Screen.labelOthersCanViewItButItCan", "Others can view it, but it can’t be merged yet.") }
+        static var labelOutput: String { tr("Screen.labelOutput", "Output") }
+        static var labelOutputSoFar: String { tr("Screen.labelOutputSoFar", "Output so far") }
+        static var labelPid: String { tr("Screen.labelPid", "PID") }
+        static func labelPid2(_ value1: String) -> String { tr("Screen.labelPid2", "PID {1}", value1) }
+        static var labelPr: String { tr("Screen.labelPr", "PR") }
+        static var labelPair: String { tr("Screen.labelPair", "Pair") }
+        static var labelPairAPhone: String { tr("Screen.labelPairAPhone", "Pair a phone") }
+        static var labelPairAPhone2: String { tr("Screen.labelPairAPhone2", "Pair a phone…") }
+        static var labelPairAgainWithANewCode: String { tr("Screen.labelPairAgainWithANewCode", "Pair again with a new code") }
+        static var labelPairAnother: String { tr("Screen.labelPairAnother", "Pair another") }
+        static var labelPairAnotherPhone: String { tr("Screen.labelPairAnotherPhone", "Pair another phone") }
+        static var labelPairManually: String { tr("Screen.labelPairManually", "Pair manually") }
+        static func labelPairWithInstead(_ value1: String) -> String { tr("Screen.labelPairWithInstead", "Pair with {1} instead?", value1) }
+        static var labelPairYourPhone: String { tr("Screen.labelPairYourPhone", "Pair your phone") }
+        static func labelPairedOn(_ value1: String) -> String { tr("Screen.labelPairedOn", "Paired on {1}", value1) }
+        static func labelPairedWith(_ value1: String) -> String { tr("Screen.labelPairedWith", "Paired with {1}", value1) }
+        static var labelPairingCode: String { tr("Screen.labelPairingCode", "Pairing code") }
+        static var labelPairingLinkFromAnotherMac: String { tr("Screen.labelPairingLinkFromAnotherMac", "Pairing link from another Mac") }
+        static var labelPaste: String { tr("Screen.labelPaste", "Paste") }
+        static var labelPasteLink: String { tr("Screen.labelPasteLink", "Paste link") }
+        static var labelPastePairingLink: String { tr("Screen.labelPastePairingLink", "Paste pairing link") }
+        static var labelPasteThePairingLinkFromYourMac2: String { tr("Screen.labelPasteThePairingLinkFromYourMac2", "Paste the pairing link from your Mac to fill the fields.") }
+        static var labelPasteThePairingLinkFromYourMac: String { tr("Screen.labelPasteThePairingLinkFromYourMac", "Paste the pairing link from your Mac.") }
+        static var labelPath: String { tr("Screen.labelPath", "Path") }
+        static var labelPhoneConnected: String { tr("Screen.labelPhoneConnected", "Phone connected") }
+        static var labelPhones: String { tr("Screen.labelPhones", "Phones") }
+        static var labelPinOrUnpinSession: String { tr("Screen.labelPinOrUnpinSession", "Pin or unpin session") }
+        static var labelPipe: String { tr("Screen.labelPipe", "Pipe") }
+        static var labelPlan: String { tr("Screen.labelPlan", "Plan") }
+        static var labelPointYourCameraAtThePairingCode: String { tr("Screen.labelPointYourCameraAtThePairingCode", "Point your camera at the pairing code.") }
+        static func labelPortIsInUse(_ value1: String) -> String { tr("Screen.labelPortIsInUse", "Port {1} is in use", value1) }
+        static func labelPortStopsWhenYouQuit(_ value1: String) -> String { tr("Screen.labelPortStopsWhenYouQuit", "Port {1}. Stops when you quit.", value1) }
+        static var labelPressNewShortcut: String { tr("Screen.labelPressNewShortcut", "Press new shortcut") }
+        static var labelPreviousSession: String { tr("Screen.labelPreviousSession", "Previous session") }
+        static var labelPreviousSessionInList: String { tr("Screen.labelPreviousSessionInList", "Previous session in list") }
+        static var labelProcess: String { tr("Screen.labelProcess", "Process") }
+        static var labelProject: String { tr("Screen.labelProject", "Project") }
+        static var labelProjectPath: String { tr("Screen.labelProjectPath", "Project path") }
+        static var labelPullRequest2: String { tr("Screen.labelPullRequest2", "Pull request") }
+        static var labelPullRequestTitle: String { tr("Screen.labelPullRequestTitle", "Pull request title") }
+        static func labelPullRequest(_ value1: String) -> String { tr("Screen.labelPullRequest", "Pull request {1}", value1) }
+        static var labelPush: String { tr("Screen.labelPush", "Push") }
+        static var labelPushAfterCommit: String { tr("Screen.labelPushAfterCommit", "Push after commit") }
+        static var labelPushAndOpen: String { tr("Screen.labelPushAndOpen", "Push and open") }
+        static var labelPushCommits: String { tr("Screen.labelPushCommits", "Push commits") }
+        static var labelPushOnly: String { tr("Screen.labelPushOnly", "Push only") }
+        static var labelPushed: String { tr("Screen.labelPushed", "Pushed") }
+        static var labelPushing: String { tr("Screen.labelPushing", "Pushing") }
+        static var labelPutSessionAside: String { tr("Screen.labelPutSessionAside", "Put session aside") }
+        static var labelQuarantine: String { tr("Screen.labelQuarantine", "Quarantine") }
+        static var labelQueue: String { tr("Screen.labelQueue", "Queue") }
+        static var labelQuickQuestion: String { tr("Screen.labelQuickQuestion", "Quick question") }
+        static var labelQuickQuestionShortcut: String { tr("Screen.labelQuickQuestionShortcut", "Quick question shortcut") }
+        static var labelQuit: String { tr("Screen.labelQuit", "Quit") }
+        static var labelQuitHypergravity: String { tr("Screen.labelQuitHypergravity", "Quit Hypergravity") }
+        static var labelQuittingStopsOngoingWorkAndYourPhone: String { tr("Screen.labelQuittingStopsOngoingWorkAndYourPhone", "Quitting stops ongoing work, and your phone can’t reach this Mac until you reopen Hypergravity. Messages and file changes so far are kept.") }
+        static var labelRace: String { tr("Screen.labelRace", "Race") }
+        static var labelReachThisMacFromAnywhere: String { tr("Screen.labelReachThisMacFromAnywhere", "Reach this Mac from anywhere") }
+        static func labelReadOutsideTextFromAndMoreCommands(_ value1: String, _ value2: String) -> String { tr("Screen.labelReadOutsideTextFromAndMoreCommands", "Read outside text from {1} and {2} more. Commands and sends ask first, even in Auto.", value1, value2) }
+        static func labelReadOutsideTextFromCommandsAndSends(_ value1: String) -> String { tr("Screen.labelReadOutsideTextFromCommandsAndSends", "Read outside text from {1}. Commands and sends ask first, even in Auto.", value1) }
+        static var labelReadThisWebPage: String { tr("Screen.labelReadThisWebPage", "Read this web page?") }
+        static var labelReadOnly: String { tr("Screen.labelReadOnly", "Read-only") }
+        static var labelReadsAndAnswersMakesNoChanges: String { tr("Screen.labelReadsAndAnswersMakesNoChanges", "Reads and answers. Makes no changes.") }
+        static var labelReadsAndPlansFirstMakesNoChanges: String { tr("Screen.labelReadsAndPlansFirstMakesNoChanges", "Reads and plans first. Makes no changes.") }
+        static var labelReady: String { tr("Screen.labelReady", "Ready") }
+        static var labelReadyToMerge: String { tr("Screen.labelReadyToMerge", "Ready to merge") }
+        static var labelRecommended: String { tr("Screen.labelRecommended", "Recommended") }
+        static var labelReconnectingToHypergravityYourConversationIsSafe: String { tr("Screen.labelReconnectingToHypergravityYourConversationIsSafe", "Reconnecting to Hypergravity. Your conversation is safe.") }
+        static var labelRedo: String { tr("Screen.labelRedo", "Redo") }
+        static var labelRelay: String { tr("Screen.labelRelay", "Relay") }
+        static var labelRelayOnly: String { tr("Screen.labelRelayOnly", "Relay only") }
+        static var labelRelayRoom: String { tr("Screen.labelRelayRoom", "Relay room") }
+        static var labelReload: String { tr("Screen.labelReload", "Reload") }
+        static var labelRemove: String { tr("Screen.labelRemove", "Remove") }
+        static var labelRemoveImage: String { tr("Screen.labelRemoveImage", "Remove image") }
+        static func labelRemoveImage2(_ value1: String) -> String { tr("Screen.labelRemoveImage2", "Remove image {1}", value1) }
+        static var labelRemoveLosingCopy: String { tr("Screen.labelRemoveLosingCopy", "Remove losing copy?") }
+        static func labelRemoveWindowCapture(_ value1: String) -> String { tr("Screen.labelRemoveWindowCapture", "Remove window capture {1}", value1) }
+        static func labelRemove2(_ value1: String) -> String { tr("Screen.labelRemove2", "Remove {1}", value1) }
+        static func labelRemoveSessionsStay(_ value1: String) -> String { tr("Screen.labelRemoveSessionsStay", "Remove {1}? Sessions stay.", value1) }
+        static var labelRemovedLines: String { tr("Screen.labelRemovedLines", "Removed lines") }
+        static func labelRemovesThatCreatedLater(_ count: Int, _ value1: String) -> String { trPlural("Screen.labelRemovesThatCreatedLater", count, "Removes {1} that was created later.", "Removes {1} that were created later.", value1) }
+        static var labelRemovingCopy: String { tr("Screen.labelRemovingCopy", "Removing copy") }
+        static var labelRename2: String { tr("Screen.labelRename2", "Rename") }
+        static var labelRenameSession: String { tr("Screen.labelRenameSession", "Rename session") }
+        static var labelRenamed: String { tr("Screen.labelRenamed", "Renamed") }
+        static var labelRename: String { tr("Screen.labelRename", "Rename…") }
+        static var labelResetColors: String { tr("Screen.labelResetColors", "Reset colors") }
+        static func labelResetTo(_ value1: String) -> String { tr("Screen.labelResetTo", "Reset to {1}", value1) }
+        static var labelRestore: String { tr("Screen.labelRestore", "Restore") }
+        static var labelRestoreFilesToBeforeThis: String { tr("Screen.labelRestoreFilesToBeforeThis", "Restore files to before this") }
+        static var labelRestoreFilesToBeforeThis2: String { tr("Screen.labelRestoreFilesToBeforeThis2", "Restore files to before this…") }
+        static var labelRestoreFilesToHowTheyWereBefore: String { tr("Screen.labelRestoreFilesToHowTheyWereBefore", "Restore files to how they were before a message") }
+        static func labelRestore2(_ value1: String) -> String { tr("Screen.labelRestore2", "Restore {1}", value1) }
+        static func labelRestoreRemove(_ value1: String, _ value2: String) -> String { tr("Screen.labelRestoreRemove", "Restore {1}, remove {2}", value1, value2) }
+        static func labelRestoresAndRemovesThatCreatedLater(_ count: Int, _ value1: String, _ value2: String) -> String { trPlural("Screen.labelRestoresAndRemovesThatCreatedLater", count, "Restores {1} and removes {2} that was created later.", "Restores {1} and removes {2} that were created later.", value1, value2) }
+        static func labelRestores(_ value1: String) -> String { tr("Screen.labelRestores", "Restores {1}.", value1) }
+        static var labelRetrying2: String { tr("Screen.labelRetrying2", "Retrying") }
+        static var labelReturn: String { tr("Screen.labelReturn", "Return") }
+        static var labelReturnQueuesThisSteerNowInterruptsThe: String { tr("Screen.labelReturnQueuesThisSteerNowInterruptsThe", "Return queues this. Steer now interrupts the agent.") }
+        static var labelReviewTheChangesInThisFolderAnd: String { tr("Screen.labelReviewTheChangesInThisFolderAnd", "Review the changes in this folder and explain each one. Do not edit files.") }
+        static var labelRightArrow: String { tr("Screen.labelRightArrow", "Right arrow") }
+        static var labelRights: String { tr("Screen.labelRights", "Rights") }
+        static var labelRunAgentsAndModelsOnYourMac: String { tr("Screen.labelRunAgentsAndModelsOnYourMac", "Run agents and models on your Mac, where your projects and conversations live.") }
+        static var labelRunHygFromAnyFolderToStart: String { tr("Screen.labelRunHygFromAnyFolderToStart", "Run hyg from any folder to start sessions, follow progress, and get answers.") }
+        static func labelRunHygFromAnyFolderInstalledAt(_ value1: String) -> String { tr("Screen.labelRunHygFromAnyFolderInstalledAt", "Run hyg from any folder. Installed at {1}.", value1) }
+        static var labelRunThisCommand: String { tr("Screen.labelRunThisCommand", "Run this command?") }
+        static var labelRunning: String { tr("Screen.labelRunning", "Running") }
+        static var labelRunningATool: String { tr("Screen.labelRunningATool", "Running a tool") }
+        static var labelRunningInThisApp: String { tr("Screen.labelRunningInThisApp", "Running in this app") }
+        static var labelRunningOutsideThisApp: String { tr("Screen.labelRunningOutsideThisApp", "Running outside this app") }
+        static var labelRunsAgentsAndModelsOnYourMac: String { tr("Screen.labelRunsAgentsAndModelsOnYourMac", "Runs agents and models on your Mac. Hypergravity has no account and stores nothing online.") }
+        static var labelSkillMd: String { tr("Screen.labelSkillMd", "SKILL.md") }
+        static var labelSkillMdPreview: String { tr("Screen.labelSkillMdPreview", "SKILL.md preview") }
+        static var labelSshAlias: String { tr("Screen.labelSshAlias", "SSH alias") }
+        static var labelSameErrorLimitTo: String { tr("Screen.labelSameErrorLimitTo", "Same error limit (2 to 20)") }
+        static var labelSameNetwork: String { tr("Screen.labelSameNetwork", "Same network") }
+        static var labelSat: String { tr("Screen.labelSat", "Sat") }
+        static var labelSave: String { tr("Screen.labelSave", "Save") }
+        static var labelSaveKey: String { tr("Screen.labelSaveKey", "Save key") }
+        static var labelSaved: String { tr("Screen.labelSaved", "Saved") }
+        static var labelSavedKeyCouldnTBeReadEnter: String { tr("Screen.labelSavedKeyCouldnTBeReadEnter", "Saved key couldn’t be read. Enter it again.") }
+        static var labelSavedOnYourMac: String { tr("Screen.labelSavedOnYourMac", "Saved on your Mac") }
+        static var labelSaved2: String { tr("Screen.labelSaved2", "Saved.") }
+        static var labelSaving: String { tr("Screen.labelSaving", "Saving") }
+        static var labelScanCode: String { tr("Screen.labelScanCode", "Scan code") }
+        static var labelScanPairingCode: String { tr("Screen.labelScanPairingCode", "Scan pairing code") }
+        static var labelScope: String { tr("Screen.labelScope", "Scope") }
+        static var labelScripts: String { tr("Screen.labelScripts", "Scripts") }
+        static var labelSearch: String { tr("Screen.labelSearch", "Search") }
+        static var labelSearchAndOpenASession: String { tr("Screen.labelSearchAndOpenASession", "Search and open a session") }
+        static func labelSearchAndOpenASession2(_ value1: String) -> String { tr("Screen.labelSearchAndOpenASession2", "Search and open a session ({1})", value1) }
+        static var labelSearchModels: String { tr("Screen.labelSearchModels", "Search models") }
+        static var labelSearchSessions: String { tr("Screen.labelSearchSessions", "Search sessions") }
+        static var labelSearchTheWeb: String { tr("Screen.labelSearchTheWeb", "Search the web?") }
+        static var labelSearching: String { tr("Screen.labelSearching", "Searching") }
+        static var labelSecondAgent: String { tr("Screen.labelSecondAgent", "Second agent") }
+        static var labelSecretKey: String { tr("Screen.labelSecretKey", "Secret key") }
+        static var labelSecretValue: String { tr("Screen.labelSecretValue", "Secret value") }
+        static var labelSelectAll: String { tr("Screen.labelSelectAll", "Select all") }
+        static func labelSelectedAgentIsnTReadyFor(_ value1: String) -> String { tr("Screen.labelSelectedAgentIsnTReadyFor", "Selected agent isn’t ready for “{1}”.", value1) }
+        static var labelSend: String { tr("Screen.labelSend", "Send") }
+        static var labelSendAnswer: String { tr("Screen.labelSendAnswer", "Send answer") }
+        static var labelSendMessage: String { tr("Screen.labelSendMessage", "Send message") }
+        static var labelSendNow: String { tr("Screen.labelSendNow", "Send now") }
+        static var labelSendsAfterTheCurrentRunFinishes: String { tr("Screen.labelSendsAfterTheCurrentRunFinishes", "Sends after the current run finishes") }
+        static var labelSentWhileWorking2: String { tr("Screen.labelSentWhileWorking2", "Sent while working") }
+        static func labelSentWhileWorking(_ value1: String) -> String { tr("Screen.labelSentWhileWorking", "Sent while working, {1}", value1) }
+        static var labelServerUrl: String { tr("Screen.labelServerUrl", "Server URL") }
+        static var labelServices: String { tr("Screen.labelServices", "Services") }
+        static var labelSession: String { tr("Screen.labelSession", "Session") }
+        static var labelSessionCopyOnThisMac: String { tr("Screen.labelSessionCopyOnThisMac", "Session copy on this Mac") }
+        static var labelSessionDeleted: String { tr("Screen.labelSessionDeleted", "Session deleted") }
+        static var labelSessionName: String { tr("Screen.labelSessionName", "Session name") }
+        static var labelSessionOrder: String { tr("Screen.labelSessionOrder", "Session order") }
+        static var labelSessions: String { tr("Screen.labelSessions", "Sessions") }
+        static var labelSessionsList: String { tr("Screen.labelSessionsList", "Sessions list") }
+        static var labelSessionsThatWereWorkingContinueOnYour: String { tr("Screen.labelSessionsThatWereWorkingContinueOnYour", "Sessions that were working continue on your Mac. Updates appear once reconnected.") }
+        static var labelSettings: String { tr("Screen.labelSettings", "Settings") }
+        static var labelSettings2: String { tr("Screen.labelSettings2", "Settings…") }
+        static var labelShortcut: String { tr("Screen.labelShortcut", "Shortcut") }
+        static func labelShortcutForIsListedMoreThanOnce(_ value1: String) -> String { tr("Screen.labelShortcutForIsListedMoreThanOnce", "Shortcut for {1} is listed more than once.", value1) }
+        static var labelShow: String { tr("Screen.labelShow", "Show") }
+        static func labelShow2(_ value: String) -> String { tr("Screen.labelShow2", "Show {1}", value) }
+        static var labelShowAll: String { tr("Screen.labelShowAll", "Show all") }
+        static func labelShowAll2(_ value1: String) -> String { tr("Screen.labelShowAll2", "Show all {1}", value1) }
+        static func labelShowAllLines(_ value1: String) -> String { tr("Screen.labelShowAllLines", "Show all {1} lines", value1) }
+        static var labelShowChanges: String { tr("Screen.labelShowChanges", "Show changes") }
+        static var labelShowDetails: String { tr("Screen.labelShowDetails", "Show details") }
+        static func labelShowEarlierMore(_ value1: String) -> String { tr("Screen.labelShowEarlierMore", "Show earlier, {1} more", value1) }
+        static var labelShowFewer: String { tr("Screen.labelShowFewer", "Show fewer") }
+        static var labelShowFolderInFinder: String { tr("Screen.labelShowFolderInFinder", "Show folder in Finder") }
+        static var labelShowFullFile: String { tr("Screen.labelShowFullFile", "Show full file") }
+        static var labelShowInFinder: String { tr("Screen.labelShowInFinder", "Show in Finder") }
+        static var labelShowLess: String { tr("Screen.labelShowLess", "Show less") }
+        static var labelShowLog: String { tr("Screen.labelShowLog", "Show log") }
+        static var labelShowMore: String { tr("Screen.labelShowMore", "Show more") }
+        static var labelShowMoreArchivedSessions: String { tr("Screen.labelShowMoreArchivedSessions", "Show more archived sessions") }
+        static var labelShowOrHideChanges: String { tr("Screen.labelShowOrHideChanges", "Show or hide changes") }
+        static var labelShowOrHideFiles: String { tr("Screen.labelShowOrHideFiles", "Show or hide files") }
+        static var labelShowOrHidePlan: String { tr("Screen.labelShowOrHidePlan", "Show or hide plan") }
+        static var labelShowOrHideSessions: String { tr("Screen.labelShowOrHideSessions", "Show or hide sessions") }
+        static var labelShowOtherAgentSteps: String { tr("Screen.labelShowOtherAgentSteps", "Show other agent steps") }
+        static var labelShowSessions: String { tr("Screen.labelShowSessions", "Show sessions") }
+        static var labelShowSidebar: String { tr("Screen.labelShowSidebar", "Show sidebar") }
+        static func labelShowEarlier(_ value1: String) -> String { tr("Screen.labelShowEarlier", "Show {1} earlier", value1) }
+        static func labelShowMoreLines(_ value1: String) -> String { tr("Screen.labelShowMoreLines", "Show {1} more lines", value1) }
+        static var labelShowsCapturedText: String { tr("Screen.labelShowsCapturedText", "Shows captured text") }
+        static var labelShowsChanges: String { tr("Screen.labelShowsChanges", "Shows changes") }
+        static var labelShowsDetails: String { tr("Screen.labelShowsDetails", "Shows details") }
+        static var labelShowsFullThought: String { tr("Screen.labelShowsFullThought", "Shows full thought") }
+        static var labelShowsModelsAndMemory: String { tr("Screen.labelShowsModelsAndMemory", "Shows models and memory") }
+        static var labelShowsNextChange: String { tr("Screen.labelShowsNextChange", "Shows next change") }
+        static var labelShowsOtherAgentSteps: String { tr("Screen.labelShowsOtherAgentSteps", "Shows other agent steps") }
+        static var labelShowsParts: String { tr("Screen.labelShowsParts", "Shows parts") }
+        static var labelShowsSessions: String { tr("Screen.labelShowsSessions", "Shows sessions") }
+        static var labelShowsSteps: String { tr("Screen.labelShowsSteps", "Shows steps") }
+        static var labelShowsThePlan: String { tr("Screen.labelShowsThePlan", "Shows the plan") }
+        static var labelShowsWhatChanged: String { tr("Screen.labelShowsWhatChanged", "Shows what changed") }
+        static var labelSideBySide: String { tr("Screen.labelSideBySide", "Side by side") }
+        static var labelSidePanel: String { tr("Screen.labelSidePanel", "Side panel") }
+        static var labelSignInNeeded: String { tr("Screen.labelSignInNeeded", "Sign-in needed") }
+        static var labelSingleColumn: String { tr("Screen.labelSingleColumn", "Single column") }
+        static var labelSkipped: String { tr("Screen.labelSkipped", "Skipped") }
+        static var labelSlash: String { tr("Screen.labelSlash", "Slash") }
+        static var labelSmallTip: String { tr("Screen.labelSmallTip", "Small tip") }
+        static var labelSource: String { tr("Screen.labelSource", "Source") }
+        static var labelSpace: String { tr("Screen.labelSpace", "Space") }
+        static var labelStallTimeoutSecondsTo: String { tr("Screen.labelStallTimeoutSecondsTo", "Stall timeout, seconds (60 to 1,800)") }
+        static var labelStart: String { tr("Screen.labelStart", "Start") }
+        static var labelStartLmStudio: String { tr("Screen.labelStartLmStudio", "Start LM Studio") }
+        static var labelStarted: String { tr("Screen.labelStarted", "Started") }
+        static var labelStarting: String { tr("Screen.labelStarting", "Starting") }
+        static var labelStartingCopies: String { tr("Screen.labelStartingCopies", "Starting 2 copies") }
+        static var labelSteerAgentWhileWorking: String { tr("Screen.labelSteerAgentWhileWorking", "Steer agent while working") }
+        static var labelSteerNow: String { tr("Screen.labelSteerNow", "Steer now") }
+        static var labelSteerNowInterruptsTheAgent: String { tr("Screen.labelSteerNowInterruptsTheAgent", "Steer now interrupts the agent.") }
+        static func labelStep2(_ value1: String) -> String { tr("Screen.labelStep2", "Step {1}", value1) }
+        static var labelStop: String { tr("Screen.labelStop", "Stop") }
+        static var labelStopRun: String { tr("Screen.labelStopRun", "Stop run") }
+        static var labelStopped: String { tr("Screen.labelStopped", "Stopped") }
+        static func labelStoppedBecause(_ value1: String) -> String { tr("Screen.labelStoppedBecause", "Stopped because {1}.", value1) }
+        static var labelStoppedWithAnError: String { tr("Screen.labelStoppedWithAnError", "Stopped with an error") }
+        static var labelStopping: String { tr("Screen.labelStopping", "Stopping") }
+        static var labelSun: String { tr("Screen.labelSun", "Sun") }
+        static var labelSupportHypergravity: String { tr("Screen.labelSupportHypergravity", "Support Hypergravity") }
+        static var labelSwiftmathLicense: String { tr("Screen.labelSwiftmathLicense", "SwiftMath license") }
+        static var labelSwitchAgentOrModel: String { tr("Screen.labelSwitchAgentOrModel", "Switch agent or model") }
+        static var labelSwitchBetweenByStateAndByProject: String { tr("Screen.labelSwitchBetweenByStateAndByProject", "Switch between By state and By project") }
+        static var labelSwitchListOrder: String { tr("Screen.labelSwitchListOrder", "Switch list order") }
+        static var labelTab: String { tr("Screen.labelTab", "Tab") }
+        static var labelTableOmitted: String { tr("Screen.labelTableOmitted", "Table omitted.") }
+        static var labelTask: String { tr("Screen.labelTask", "Task") }
+        static var labelTerminal: String { tr("Screen.labelTerminal", "Terminal") }
+        static func labelText(_ value1: String) -> String { tr("Screen.labelText", "Text {1}", value1) }
+        static var labelThankYou: String { tr("Screen.labelThankYou", "Thank you") }
+        static var labelThatConversationIsnTOnThisIphone: String { tr("Screen.labelThatConversationIsnTOnThisIphone", "That conversation isn’t on this iPhone anymore.") }
+        static func labelTheAppStoreCouldnTVerifyThe(_ value1: String) -> String { tr("Screen.labelTheAppStoreCouldnTVerifyThe", "The App Store couldn’t verify the tip. {1}", value1) }
+        static var labelTheAgentWritesAPlanForLonger: String { tr("Screen.labelTheAgentWritesAPlanForLonger", "The agent writes a plan for longer work, or when you choose Plan.") }
+        static func labelTheBackgroundServiceStoppedTimesAndRestarts(_ value1: String) -> String { tr("Screen.labelTheBackgroundServiceStoppedTimesAndRestarts", "The background service stopped {1} times and restarts each time. Check the log for details.", value1) }
+        static var labelTheConnectionToYourMacIsEncrypted2: String { tr("Screen.labelTheConnectionToYourMacIsEncrypted2", "The connection to your Mac is encrypted now. Scan the code on your Mac once.") }
+        static var labelTheConnectionToYourMacIsEncrypted: String { tr("Screen.labelTheConnectionToYourMacIsEncrypted", "The connection to your Mac is encrypted now. Update Hypergravity on your Mac, then scan its code once.") }
+        static var labelTheConnectionToYourIphoneIsEncrypted: String { tr("Screen.labelTheConnectionToYourIphoneIsEncrypted", "The connection to your iPhone is encrypted now. Update Hypergravity on your iPhone, then scan this code once. Anyone with this code can access this Mac’s sessions, so keep it private.") }
+        static var labelTheFileWasnTChangedRestoreA: String { tr("Screen.labelTheFileWasnTChangedRestoreA", "The file wasn’t changed. Restore a backup, or move it aside to start fresh. If you start fresh, paired phones will need to pair again.") }
+        static var labelTheFolderYouChoose: String { tr("Screen.labelTheFolderYouChoose", "The folder you choose") }
+        static var labelTheReplyDidNotMatchThisRequest: String { tr("Screen.labelTheReplyDidNotMatchThisRequest", "The reply did not match this request.") }
+        static var labelThinking: String { tr("Screen.labelThinking", "Thinking") }
+        static var labelThisMac: String { tr("Screen.labelThisMac", "This Mac") }
+        static var labelThisMacRunsTheSessionsFromYour: String { tr("Screen.labelThisMacRunsTheSessionsFromYour", "This Mac runs the sessions. From your phone, start work, follow progress, and approve changes. Your phone can connect only while Hypergravity is open on this Mac.") }
+        static var labelThisCanTakeAMinute: String { tr("Screen.labelThisCanTakeAMinute", "This can take a minute.") }
+        static var labelThisDeviceForgetsYourMacAndIts: String { tr("Screen.labelThisDeviceForgetsYourMacAndIts", "This device forgets your Mac and its keys. Your sessions stay on the Mac.") }
+        static var labelThisDraftMayContainAKeyCheck: String { tr("Screen.labelThisDraftMayContainAKeyCheck", "This draft may contain a key. Check it before sending.") }
+        static var labelThisFolderIsnTTrackedByGit: String { tr("Screen.labelThisFolderIsnTTrackedByGit", "This folder isn’t tracked by Git, so changes can’t be compared here. Every change is in the conversation.") }
+        static var labelThisIsnTAPairingLinkCopy: String { tr("Screen.labelThisIsnTAPairingLinkCopy", "This isn’t a pairing link. Copy it again from Hypergravity on your Mac.") }
+        static var labelThisModelDoesnTSupportImagesChoose: String { tr("Screen.labelThisModelDoesnTSupportImagesChoose", "This model doesn’t support images. Choose another model.") }
+        static func labelThisModelNeedsOfMemoryMoreThan(_ value1: String, _ value2: String, _ value3: String) -> String { tr("Screen.labelThisModelNeedsOfMemoryMoreThan", "This model needs {1} of memory, more than your {2} gives models. Loading it may slow down your {3} or fail.", value1, value2, value3) }
+        static func labelThisModelUses(_ value1: String) -> String { tr("Screen.labelThisModelUses", "This model uses {1}.", value1) }
+        static var labelThisPage: String { tr("Screen.labelThisPage", "This page") }
+        static var labelThisPairing: String { tr("Screen.labelThisPairing", "This pairing") }
+        static var labelThisSessionWillUseItOnceLoaded: String { tr("Screen.labelThisSessionWillUseItOnceLoaded", "This session will use it once loaded.") }
+        static var labelThisTakesAMoment: String { tr("Screen.labelThisTakesAMoment", "This takes a moment.") }
+        static var labelThought: String { tr("Screen.labelThought", "Thought") }
+        static func labelThoughtFor(_ value1: String) -> String { tr("Screen.labelThoughtFor", "Thought for {1}", value1) }
+        static var labelThu: String { tr("Screen.labelThu", "Thu") }
+        static var labelTilde: String { tr("Screen.labelTilde", "Tilde") }
+        static func labelTimeoutS(_ value1: String) -> String { tr("Screen.labelTimeoutS", "Timeout: {1} s", value1) }
+        static var labelTip: String { tr("Screen.labelTip", "Tip") }
+        static func labelTip2(_ value1: String) -> String { tr("Screen.labelTip2", "Tip {1}", value1) }
+        static var labelTitlesHiddenOnLockScreen: String { tr("Screen.labelTitlesHiddenOnLockScreen", "Titles hidden on Lock Screen") }
+        static var labelTitlesShownOnLockScreen: String { tr("Screen.labelTitlesShownOnLockScreen", "Titles shown on Lock Screen") }
+        static var labelToConnectAwayFromHomePairAgain: String { tr("Screen.labelToConnectAwayFromHomePairAgain", "To connect away from home, pair again while Hypergravity on your Mac is connected to the relay.") }
+        static var labelToDo: String { tr("Screen.labelToDo", "To do") }
+        static func labelToday(_ value1: String) -> String { tr("Screen.labelToday", "Today {1}", value1) }
+        static var labelTooLargeForYourMac: String { tr("Screen.labelTooLargeForYourMac", "Too large for your Mac") }
+        static var labelTooManyTools: String { tr("Screen.labelTooManyTools", "Too many tools") }
+        static var labelTools: String { tr("Screen.labelTools", "Tools") }
+        static var labelTryAgain: String { tr("Screen.labelTryAgain", "Try again") }
+        static var labelTryNow: String { tr("Screen.labelTryNow", "Try now") }
+        static var labelTue: String { tr("Screen.labelTue", "Tue") }
+        static var labelTurnOnAuto2: String { tr("Screen.labelTurnOnAuto2", "Turn on Auto") }
+        static var labelTurnOnAuto: String { tr("Screen.labelTurnOnAuto", "Turn on Auto?") }
+        static var labelTurnsTheCameraLightOff: String { tr("Screen.labelTurnsTheCameraLightOff", "Turns the camera light off") }
+        static var labelTurnsTheCameraLightOn: String { tr("Screen.labelTurnsTheCameraLightOn", "Turns the camera light on") }
+        static var labelTurnsWithoutProgressTo: String { tr("Screen.labelTurnsWithoutProgressTo", "Turns without progress (3 to 30)") }
+        static var labelTypeAtTheLastTap: String { tr("Screen.labelTypeAtTheLastTap", "Type at the last tap") }
+        static func labelUncommittedChangesOn(_ value: String, _ summary: String) -> String { tr("Screen.labelUncommittedChangesOn", "Uncommitted changes on {1}. {2}.", value, summary) }
+        static func labelUncommittedChanges(_ value1: String) -> String { tr("Screen.labelUncommittedChanges", "Uncommitted changes. {1}.", value1) }
+        static func labelUncommittedChanges2(_ value1: String, _ value2: String) -> String { tr("Screen.labelUncommittedChanges2", "Uncommitted changes{1}. {2}.", value1, value2) }
+        static var labelUndo: String { tr("Screen.labelUndo", "Undo") }
+        static var labelUndoLastListChange: String { tr("Screen.labelUndoLastListChange", "Undo last list change") }
+        static var labelUnknown: String { tr("Screen.labelUnknown", "Unknown") }
+        static func labelUnknownCommand(_ value1: String) -> String { tr("Screen.labelUnknownCommand", "Unknown command: {1}.", value1) }
+        static func labelUnknownModeUseAskPlanAgentOr(_ value1: String) -> String { tr("Screen.labelUnknownModeUseAskPlanAgentOr", "Unknown mode “{1}”. Use ask, plan, agent, or auto.", value1) }
+        static var labelUnpair2: String { tr("Screen.labelUnpair2", "Unpair") }
+        static var labelUnpairYourMac: String { tr("Screen.labelUnpairYourMac", "Unpair your Mac") }
+        static func labelUnpair(_ value1: String) -> String { tr("Screen.labelUnpair", "Unpair {1}?", value1) }
+        static func labelUnrecognizedKey(_ value1: String) -> String { tr("Screen.labelUnrecognizedKey", "Unrecognized key: {1}.", value1) }
+        static var labelUnrestricted: String { tr("Screen.labelUnrestricted", "Unrestricted") }
+        static var labelUp: String { tr("Screen.labelUp", "Up") }
+        static var labelUpArrow: String { tr("Screen.labelUpArrow", "Up arrow") }
+        static var labelUpToDate: String { tr("Screen.labelUpToDate", "Up to date") }
+        static func labelUpTo(_ value1: String) -> String { tr("Screen.labelUpTo", "Up to {1}", value1) }
+        static var labelUpdateHypergravityOnYourMacThenScan: String { tr("Screen.labelUpdateHypergravityOnYourMacThenScan", "Update Hypergravity on your Mac, then scan its new code.") }
+        static var labelUse2: String { tr("Screen.labelUse2", "Use") }
+        static var labelUseAnyway: String { tr("Screen.labelUseAnyway", "Use anyway") }
+        static func labelUsePort(_ value1: String) -> String { tr("Screen.labelUsePort", "Use port {1}", value1) }
+        static var labelUseSelectionForFind: String { tr("Screen.labelUseSelectionForFind", "Use selection for Find") }
+        static var labelUseThisFolder: String { tr("Screen.labelUseThisFolder", "Use this folder") }
+        static var labelUseWithYourPhone: String { tr("Screen.labelUseWithYourPhone", "Use with your phone") }
+        static func labelUse3(_ value1: String) -> String { tr("Screen.labelUse3", "Use {1}", value1) }
+        static func labelUse(_ value1: String) -> String { tr("Screen.labelUse", "Use {1}?", value1) }
+        static var labelUseLoadLater: String { tr("Screen.labelUseLoadLater", "Use, load later") }
+        static func labelUsedByOfAgents(_ value1: String, _ value2: String) -> String { tr("Screen.labelUsedByOfAgents", "Used by {1} of {2} agents", value1, value2) }
+        static var labelUsesAnEndToEndEncryptedRelay: String { tr("Screen.labelUsesAnEndToEndEncryptedRelay", "Uses an end-to-end encrypted relay that only forwards sealed messages and can’t read them. When off, phones connect only on the same network.") }
+        static func labelVersion(_ value1: String) -> String { tr("Screen.labelVersion", "Version {1}", value1) }
+        static var labelViaTailscale: String { tr("Screen.labelViaTailscale", "Via Tailscale") }
+        static var labelViaRelay: String { tr("Screen.labelViaRelay", "Via relay") }
+        static var labelView: String { tr("Screen.labelView", "View") }
+        static var labelViewProgress: String { tr("Screen.labelViewProgress", "View progress") }
+        static var labelWaitForTheCurrentChangeToFinish: String { tr("Screen.labelWaitForTheCurrentChangeToFinish", "Wait for the current change to finish.") }
+        static var labelWaiting: String { tr("Screen.labelWaiting", "Waiting") }
+        static var labelWaitingForAPhone: String { tr("Screen.labelWaitingForAPhone", "Waiting for a phone") }
+        static var labelWaitingForApproval: String { tr("Screen.labelWaitingForApproval", "Waiting for approval") }
+        static var labelWaitingForApprovalThankYou: String { tr("Screen.labelWaitingForApprovalThankYou", "Waiting for approval. Thank you.") }
+        static var labelWaitingForSignIn: String { tr("Screen.labelWaitingForSignIn", "Waiting for sign-in") }
+        static var labelWaitingForYou: String { tr("Screen.labelWaitingForYou", "Waiting for you") }
+        static var labelWaitingForYourMacToRespond: String { tr("Screen.labelWaitingForYourMacToRespond", "Waiting for your Mac to respond") }
+        static var labelWaitingForYourAnswer: String { tr("Screen.labelWaitingForYourAnswer", "Waiting for your answer") }
+        static var labelWasLoadingAModel: String { tr("Screen.labelWasLoadingAModel", "Was loading a model") }
+        static var labelWasThinking: String { tr("Screen.labelWasThinking", "Was thinking") }
+        static var labelWasWaitingForYou: String { tr("Screen.labelWasWaitingForYou", "Was waiting for you") }
+        static func labelWasWorkingIn(_ value1: String) -> String { tr("Screen.labelWasWorkingIn", "Was working in {1}", value1) }
+        static var labelWasWriting: String { tr("Screen.labelWasWriting", "Was writing") }
+        static var labelWebOff: String { tr("Screen.labelWebOff", "Web off") }
+        static var labelWebOn: String { tr("Screen.labelWebOn", "Web on") }
+        static var labelWed: String { tr("Screen.labelWed", "Wed") }
+        static var labelWelcome: String { tr("Screen.labelWelcome", "Welcome") }
+        static var labelWhatSTheTask: String { tr("Screen.labelWhatSTheTask", "What’s the task?") }
+        static var labelWhereCommandsCanWrite: String { tr("Screen.labelWhereCommandsCanWrite", "Where commands can write") }
+        static var labelWiFi: String { tr("Screen.labelWiFi", "Wi-Fi") }
+        static var labelWiFiAddress: String { tr("Screen.labelWiFiAddress", "Wi-Fi address") }
+        static var labelWillBeRemoved: String { tr("Screen.labelWillBeRemoved", "Will be removed") }
+        static var labelWillBeRestored: String { tr("Screen.labelWillBeRestored", "Will be restored") }
+        static var labelWindow: String { tr("Screen.labelWindow", "Window") }
+        static var labelWithoutTheMacAppRunInTerminal: String { tr("Screen.labelWithoutTheMacAppRunInTerminal", "Without the Mac app, run in Terminal:\n") }
+        static var labelWorkFromYourPhone: String { tr("Screen.labelWorkFromYourPhone", "Work from your phone") }
+        static var labelWorking: String { tr("Screen.labelWorking", "Working") }
+        static var labelWorkspaceEditsAreAllowedUnapprovedCommandsWait: String { tr("Screen.labelWorkspaceEditsAreAllowedUnapprovedCommandsWait", "Workspace edits are allowed. Unapproved commands wait for you.") }
+        static var labelWriting: String { tr("Screen.labelWriting", "Writing") }
+        static func labelYesterday(_ value1: String) -> String { tr("Screen.labelYesterday", "Yesterday {1}", value1) }
+        static var labelYouCanChangeBothInSettings: String { tr("Screen.labelYouCanChangeBothInSettings", "You can change both in Settings.") }
+        static var labelYouCanSwitchAgentsAfterThisWork: String { tr("Screen.labelYouCanSwitchAgentsAfterThisWork", "You can switch agents after this work finishes.") }
+        static var labelYourMac: String { tr("Screen.labelYourMac", "Your Mac") }
+        static var labelYourMacIsnTResponding: String { tr("Screen.labelYourMacIsnTResponding", "Your Mac isn’t responding.") }
+        static var labelYourMacRejectedTheKeyScanA: String { tr("Screen.labelYourMacRejectedTheKeyScanA", "Your Mac rejected the key. Scan a new code.") }
+        static var labelYourMacSIdentityChangedUnexpectedly: String { tr("Screen.labelYourMacSIdentityChangedUnexpectedly", "Your Mac’s identity changed unexpectedly.") }
+        static var labelYourAnswer: String { tr("Screen.labelYourAnswer", "Your answer") }
+        static var labelYourPhone: String { tr("Screen.labelYourPhone", "Your phone") }
+        static var labelYourPhoneCanReachThisMacOnly: String { tr("Screen.labelYourPhoneCanReachThisMacOnly", "Your phone can reach this Mac only while Hypergravity is open.") }
+        static var labelYourPhoneCanStillConnectUseQuit: String { tr("Screen.labelYourPhoneCanStillConnectUseQuit", "Your phone can still connect. Use Quit to stop.") }
+        static var labelYourTipHelpsKeepHypergravityAndThe: String { tr("Screen.labelYourTipHelpsKeepHypergravityAndThe", "Your tip helps keep Hypergravity and the relay running. The app won’t ask again.") }
+        static func labelYour(_ value1: String) -> String { tr("Screen.labelYour", "Your {1}", value1) }
+        static func labelYourDidnTReportTheSize(_ value1: String) -> String { tr("Screen.labelYourDidnTReportTheSize", "Your {1} didn’t report the size.", value1) }
+        static var labelYouVeAlreadySupportedHypergravityTheApp: String { tr("Screen.labelYouVeAlreadySupportedHypergravityTheApp", "You’ve already supported Hypergravity. The app won’t ask again.") }
+        static var labelZoom: String { tr("Screen.labelZoom", "Zoom") }
+        static func labelIn2(_ value1: String, _ value2: String) -> String { tr("Screen.labelIn2", "\"{1}\" in {2}", value1, value2) }
+        static var labelAnotherAgent: String { tr("Screen.labelAnotherAgent", "another agent") }
+        static func labelAt(_ date: String) -> String { tr("Screen.labelAt", "at {1}", date) }
+        static var labelEnvironmentFile: String { tr("Screen.labelEnvironmentFile", "environment file") }
+        static func labelFor(_ value1: String) -> String { tr("Screen.labelFor", "for {1}", value1) }
+        static var labelLocalCommand: String { tr("Screen.labelLocalCommand", "local command") }
+        static var labelMacosRequiresApprovalUnderLoginItems: String { tr("Screen.labelMacosRequiresApprovalUnderLoginItems", "macOS requires approval under Login Items.") }
+        static var labelMentionsCommands2: String { tr("Screen.labelMentionsCommands2", "mentions commands") }
+        static var labelMentionsNetwork2: String { tr("Screen.labelMentionsNetwork2", "mentions network") }
+        static var labelMentionsOutsideFiles2: String { tr("Screen.labelMentionsOutsideFiles2", "mentions outside files") }
+        static func labelOn3(_ date: String) -> String { tr("Screen.labelOn3", "on {1}", date) }
+        static var labelOovraNet: String { tr("Screen.labelOovraNet", "oovra.net") }
+        static var labelPnpmDev: String { tr("Screen.labelPnpmDev", "pnpm dev") }
+        static var labelRuleFile: String { tr("Screen.labelRuleFile", "rule file") }
+        static var labelThisSession: String { tr("Screen.labelThisSession", "this session") }
+        static func labelTook(_ value1: String) -> String { tr("Screen.labelTook", "took {1}", value1) }
+        static var labelUnderAMinute: String { tr("Screen.labelUnderAMinute", "under a minute") }
+        static var labelWindowGetselectionWindowGetselectionRemoveallranges: String { tr("Screen.labelWindowGetselectionWindowGetselectionRemoveallranges", "window.getSelection && window.getSelection().removeAllRanges()") }
+        static var labelYourHomeFolder: String { tr("Screen.labelYourHomeFolder", "your home folder") }
+        static func labelExitN(_ value1: String, _ value2: String, _ value3: String) -> String { tr("Screen.labelExitN", "{1} (exit {2})\n{3}", value1, value2, value3) }
+        static func labelParts(_ value1: String, _ value2: String) -> String { tr("Screen.labelParts", "{1} ({2} parts)", value1, value2) }
+        static func labelB(_ value1: String) -> String { tr("Screen.labelB", "{1} B", value1) }
+        static func labelConversationLengthIs(_ value1: String, _ value2: String, _ value3: String) -> String { tr("Screen.labelConversationLengthIs", "{1} Conversation length is {2}.{3}", value1, value2, value3) }
+        static func labelGb(_ value1: String) -> String { tr("Screen.labelGb", "{1} GB", value1) }
+        static func labelInstallingRequiresYourPasswordSoRunThe(_ value1: String) -> String { tr("Screen.labelInstallingRequiresYourPasswordSoRunThe", "{1} Installing requires your password, so run the command yourself.", value1) }
+        static func labelKb(_ value1: String) -> String { tr("Screen.labelKb", "{1} KB", value1) }
+        static func labelMb(_ value1: String) -> String { tr("Screen.labelMb", "{1} MB", value1) }
+        static func labelActive(_ value1: String) -> String { tr("Screen.labelActive", "{1} active", value1) }
+        static func labelAnd(_ value1: String, _ value2: String) -> String { tr("Screen.labelAnd", "{1} and {2}", value1, value2) }
+        static func labelAndMore2(_ value1: String, _ value2: String) -> String { tr("Screen.labelAndMore2", "{1} and {2} more", value1, value2) }
+        static func labelBelongsToMacosAndCanTBe(_ value1: String) -> String { tr("Screen.labelBelongsToMacosAndCanTBe", "{1} belongs to macOS and can’t be changed.", value1) }
+        static func labelCanOnlyBeUsedWithoutModifiersIn(_ value1: String) -> String { tr("Screen.labelCanOnlyBeUsedWithoutModifiersIn", "{1} can only be used without modifiers in message box, session list, or Checks.", value1) }
+        static func labelCanOnlyBeUsedWithoutModifiersIn3(_ value1: String) -> String { tr("Screen.labelCanOnlyBeUsedWithoutModifiersIn3", "{1} can only be used without modifiers in session list or Checks.", value1) }
+        static func labelCanOnlyBeUsedWithoutModifiersIn2(_ value1: String) -> String { tr("Screen.labelCanOnlyBeUsedWithoutModifiersIn2", "{1} can only be used without modifiers in session list.", value1) }
+        static func labelChanged(_ value1: String) -> String { tr("Screen.labelChanged", "{1} changed", value1) }
+        static func labelConnecting2(_ value1: String) -> String { tr("Screen.labelConnecting2", "{1} connecting", value1) }
+        static func labelEarlierSteps(_ value1: String) -> String { tr("Screen.labelEarlierSteps", "{1} earlier steps", value1) }
+        static func labelEst(_ value1: String) -> String { tr("Screen.labelEst", "{1} est.", value1) }
+        static func labelFailed2(_ value1: String) -> String { tr("Screen.labelFailed2", "{1} failed", value1) }
+        static func labelFailedToLoad(_ value1: String) -> String { tr("Screen.labelFailedToLoad", "{1} failed to load", value1) }
+        static func labelFilesChangedTheBiggestIs(_ value1: String, _ value2: String) -> String { tr("Screen.labelFilesChangedTheBiggestIs", "{1} files changed, the biggest is {2}.", value1, value2) }
+        static func labelFilesChanged(_ value1: String) -> String { tr("Screen.labelFilesChanged", "{1} files changed.", value1) }
+        static func labelH(_ value1: String) -> String { tr("Screen.labelH", "{1} h", value1) }
+        static func labelHidden(_ value1: String) -> String { tr("Screen.labelHidden", "{1} hidden", value1) }
+        static func labelImages(_ value1: String) -> String { tr("Screen.labelImages", "{1} images", value1) }
+        static func labelIsNotThere(_ value1: String) -> String { tr("Screen.labelIsNotThere", "{1} is not there.", value1) }
+        static func labelIsReservedForClosingPanelsAndCan(_ value1: String) -> String { tr("Screen.labelIsReservedForClosingPanelsAndCan", "{1} is reserved for closing panels and can’t be changed.", value1) }
+        static func labelIsThereAlready(_ value1: String) -> String { tr("Screen.labelIsThereAlready", "{1} is there already.", value1) }
+        static func labelIsTooOldForHypergravityUpdateIt(_ value1: String) -> String { tr("Screen.labelIsTooOldForHypergravityUpdateIt", "{1} is too old for Hypergravity. Update it on your Mac.", value1) }
+        static func labelIsUsedByHypergravityMenusAndCan(_ value1: String) -> String { tr("Screen.labelIsUsedByHypergravityMenusAndCan", "{1} is used by Hypergravity menus and can’t be changed.", value1) }
+        static func labelIsUsedForEditingTextInThis(_ value1: String) -> String { tr("Screen.labelIsUsedForEditingTextInThis", "{1} is used for editing text in this view.", value1) }
+        static func labelIsnTIn(_ value1: String, _ value2: String) -> String { tr("Screen.labelIsnTIn", "{1} isn’t in {2}.", value1, value2) }
+        static func labelIsnTInstalledOnYourMac(_ value1: String) -> String { tr("Screen.labelIsnTInstalledOnYourMac", "{1} isn’t installed on your Mac.", value1) }
+        static func labelIsnTResponding(_ value1: String) -> String { tr("Screen.labelIsnTResponding", "{1} isn’t responding.", value1) }
+        static func labelIsnTSignedInOnYourMac(_ value1: String) -> String { tr("Screen.labelIsnTSignedInOnYourMac", "{1} isn’t signed in on your Mac.", value1) }
+        static func labelMin(_ value1: String) -> String { tr("Screen.labelMin", "{1} min", value1) }
+        static func labelMinDayFailures(_ value1: String, _ value2: String, _ value3: String, _ value4: String) -> String { tr("Screen.labelMinDayFailures", "{1} min, {2}, {3}/day, {4} failures", value1, value2, value3, value4) }
+        static func labelMore(_ value1: String) -> String { tr("Screen.labelMore", "{1} more", value1) }
+        static func labelOf2(_ value1: String, _ value2: String) -> String { tr("Screen.labelOf2", "{1} of {2}", value1, value2) }
+        static func labelOfMemoryFree(_ value1: String, _ value2: String) -> String { tr("Screen.labelOfMemoryFree", "{1} of {2} memory free", value1, value2) }
+        static func labelOfPlaces(_ value1: String, _ value2: String) -> String { tr("Screen.labelOfPlaces", "{1} of {2} places", value1, value2) }
+        static func labelOfUsedByModel(_ value1: String, _ value2: String) -> String { tr("Screen.labelOfUsedByModel", "{1} of {2} used by model", value1, value2) }
+        static func labelOf(_ value1: String, _ value2: String) -> String { tr("Screen.labelOf", "{1} of {2}. ", value1, value2) }
+        static func labelOff2(_ value1: String) -> String { tr("Screen.labelOff2", "{1} off", value1) }
+        static func labelOn2(_ value1: String) -> String { tr("Screen.labelOn2", "{1} on", value1) }
+        static func labelPercent(_ value1: String) -> String { tr("Screen.labelPercent", "{1} percent", value1) }
+        static func labelRead(_ value1: String) -> String { tr("Screen.labelRead", "{1} read", value1) }
+        static func labelS(_ value1: String) -> String { tr("Screen.labelS", "{1} s", value1) }
+        static func labelSessionsArenTDone(_ value1: String) -> String { tr("Screen.labelSessionsArenTDone", "{1} sessions aren’t done", value1) }
+        static func labelUnknown2(_ value1: String) -> String { tr("Screen.labelUnknown2", "{1} unknown", value1) }
+        static func labelWaitingForSignIn2(_ value1: String) -> String { tr("Screen.labelWaitingForSignIn2", "{1} waiting for sign-in", value1) }
+        static func labelWonTFit(_ value1: String) -> String { tr("Screen.labelWonTFit", "{1} won’t fit", value1) }
+        static func labelAttention(_ count: Int, _ value1: String) -> String { trPlural("Screen.labelAttention", count, "{1} needs attention", "{1} need attention", value1) }
+        static func labelOnlyOnYourMac(_ count: Int, _ value1: String) -> String { trPlural("Screen.labelOnlyOnYourMac", count, "{1} is only on your Mac.", "{1} are only on your Mac.", value1) }
+        static func labelSignIn(_ count: Int, _ value1: String) -> String { trPlural("Screen.labelSignIn", count, "{1} needs sign-in", "{1} need sign-in", value1) }
+        static func labelUnloadedFirstToMakeRoom(_ count: Int, _ value1: String) -> String { trPlural("Screen.labelUnloadedFirstToMakeRoom", count, "{1} was unloaded first to make room.", "{1} were unloaded first to make room.", value1) }
+        static func labelIn(_ value1: String, _ value2: String) -> String { tr("Screen.labelIn", "{1}, in {2}", value1, value2) }
+        static func labelStep(_ value1: String, _ value2: String) -> String { tr("Screen.labelStep", "{1}, step {2}", value1, value2) }
+        static func labelTarget(_ value1: String, _ value2: String) -> String { tr("Screen.labelTarget", "{1}, target {2}", value1, value2) }
+        static func labelText2(_ value1: String, _ value2: String) -> String { tr("Screen.labelText2", "{1}, text {2}", value1, value2) }
+        static func labelAddedAndRemoved(_ value1: String, _ value2: String, _ value3: String) -> String { tr("Screen.labelAddedAndRemoved", "{1}, {2} added and {3} removed.", value1, value2, value3) }
+        static func labelAdded(_ value1: String, _ value2: String) -> String { tr("Screen.labelAdded", "{1}, {2} added.", value1, value2) }
+        static func labelRemoved(_ value1: String, _ value2: String) -> String { tr("Screen.labelRemoved", "{1}, {2} removed.", value1, value2) }
+        static func labelAnd3(_ value1: String, _ value2: String, _ value3: String) -> String { tr("Screen.labelAnd3", "{1}, {2}, and {3}", value1, value2, value3) }
+        static func labelAndMore(_ value1: String, _ value2: String, _ value3: String) -> String { tr("Screen.labelAndMore", "{1}, {2}, and {3} more", value1, value2, value3) }
+        static func labelAndMore3(_ value1: String, _ value2: String, _ value3: String) -> String { tr("Screen.labelAndMore3", "{1}: {2} And {3} more.", value1, value2, value3) }
+        static func labelNotInYet(_ count: Int, _ value1: String, _ value2: String, _ value3: String) -> String { trPlural("Screen.labelNotInYet", count, "{1}{2} is not in {3} yet.", "{1}{2} are not in {3} yet.", value1, value2, value3) }
+        static var labelOovraCorp: String { tr("Screen.labelOovraCorp", "© 2026 Oovra Corp.") }
+        static func labelIsnTDone(_ value1: String) -> String { tr("Screen.labelIsnTDone", "“{1}” isn’t done", value1) }
+        static var labelTo: String { tr("Screen.labelTo", "⌘1 to ⌘9") }
+    }
+}
+
+extension Copy {
+    enum Transcript {
+        static var branchExample: String { "main" }
+        static var labelWaitingToRunACommand: String { tr("Transcript.labelWaitingToRunACommand", "Waiting to run a command") }
+        static var labelWaitingToRun: String { tr("Transcript.labelWaitingToRun", "Waiting to run") }
+        static func labelCreate(_ value1: String) -> String { tr("Transcript.labelCreate", "Create {1}?", value1) }
+        static func labelChange(_ value1: String) -> String { tr("Transcript.labelChange", "Change {1}?", value1) }
+        static var labelWaitingToCreate: String { tr("Transcript.labelWaitingToCreate", "Waiting to create") }
+        static var labelWaitingToChange: String { tr("Transcript.labelWaitingToChange", "Waiting to change") }
+        static var labelWaitingToRead: String { tr("Transcript.labelWaitingToRead", "Waiting to read") }
+        static var labelWaitingToSearchTheWeb: String { tr("Transcript.labelWaitingToSearchTheWeb", "Waiting to search the web") }
+        static var labelWaitingToSearchTheWebFor: String { tr("Transcript.labelWaitingToSearchTheWebFor", "Waiting to search the web for") }
+        static var labelWaitingToUse: String { tr("Transcript.labelWaitingToUse", "Waiting to use") }
+        static var labelWaitingForApprovalToContinue: String { tr("Transcript.labelWaitingForApprovalToContinue", "Waiting for approval to continue") }
+        static var labelNoLineBreakAtEndOfFile: String { tr("Transcript.labelNoLineBreakAtEndOfFile", "No line break at end of file") }
+        static var labelDone: String { tr("Transcript.labelDone", "done") }
+        static var labelPlanDone: String { tr("Transcript.labelPlanDone", "plan done") }
+        static var labelStopped: String { tr("Transcript.labelStopped", "Stopped") }
+        static var labelStopped2: String { tr("Transcript.labelStopped2", "stopped") }
+        static var labelStoppedWithoutAnAnswer: String { tr("Transcript.labelStoppedWithoutAnAnswer", "Stopped without an answer") }
+        static var labelStoppedWithoutAnAnswer2: String { tr("Transcript.labelStoppedWithoutAnAnswer2", "stopped without an answer") }
+        static var labelAnswerCutOff: String { tr("Transcript.labelAnswerCutOff", "answer cut off") }
+        static var labelStoppedByYou: String { tr("Transcript.labelStoppedByYou", "Stopped by you") }
+        static var labelStoppedByYou2: String { tr("Transcript.labelStoppedByYou2", "stopped by you") }
+        static func labelReachedLimitOfTurns(_ value1: String) -> String { tr("Transcript.labelReachedLimitOfTurns", "Reached limit of {1} turns", value1) }
+        static var labelReachedTurnLimit: String { tr("Transcript.labelReachedTurnLimit", "reached turn limit") }
+        static var labelCutOffWhenHypergravityClosedOnYour: String { tr("Transcript.labelCutOffWhenHypergravityClosedOnYour", "Cut off when Hypergravity closed on your Mac") }
+        static var labelCutOff: String { tr("Transcript.labelCutOff", "cut off") }
+        static var labelFailed: String { tr("Transcript.labelFailed", "failed") }
+        static var labelFinish: String { tr("Transcript.labelFinish", "finish") }
+        static var labelQuestionAnswered: String { tr("Transcript.labelQuestionAnswered", "Question answered") }
+        static var labelWaitingForYourAnswer: String { tr("Transcript.labelWaitingForYourAnswer", "Waiting for your answer") }
+        static var labelQuestionUnanswered: String { tr("Transcript.labelQuestionUnanswered", "Question unanswered") }
+        static var labelCouldnTAskAQuestion: String { tr("Transcript.labelCouldnTAskAQuestion", "Couldn’t ask a question") }
+        static var labelRunning: String { tr("Transcript.labelRunning", "Running") }
+        static var labelRan: String { tr("Transcript.labelRan", "Ran") }
+        static var labelRun: String { tr("Transcript.labelRun", "run") }
+        static var labelACommand: String { tr("Transcript.labelACommand", "a command") }
+        static var labelWriting: String { tr("Transcript.labelWriting", "Writing") }
+        static var labelWrote: String { tr("Transcript.labelWrote", "Wrote") }
+        static var labelWrite: String { tr("Transcript.labelWrite", "write") }
+        static var labelAFile: String { tr("Transcript.labelAFile", "a file") }
+        static var labelChanging: String { tr("Transcript.labelChanging", "Changing") }
+        static var labelChanged: String { tr("Transcript.labelChanged", "Changed") }
+        static var labelChange2: String { tr("Transcript.labelChange2", "change") }
+        static var labelReading: String { tr("Transcript.labelReading", "Reading") }
+        static var labelRead: String { tr("Transcript.labelRead", "Read") }
+        static var labelRead2: String { tr("Transcript.labelRead2", "read") }
+        static func labelPagesTo(_ value1: String, _ value2: String) -> String { tr("Transcript.labelPagesTo", "pages {1} to {2}", value1, value2) }
+        static func labelPage(_ value1: String) -> String { tr("Transcript.labelPage", "page {1}", value1) }
+        static func labelRunningOcrOnOf(_ value1: String) -> String { tr("Transcript.labelRunningOcrOnOf", "Running OCR on {1} of", value1) }
+        static func labelRanOcrOnOf(_ value1: String) -> String { tr("Transcript.labelRanOcrOnOf", "Ran OCR on {1} of", value1) }
+        static func labelRunOcrOnOf(_ value1: String) -> String { tr("Transcript.labelRunOcrOnOf", "run OCR on {1} of", value1) }
+        static var labelADocument: String { tr("Transcript.labelADocument", "a document") }
+        static var labelRunningOcrOn: String { tr("Transcript.labelRunningOcrOn", "Running OCR on") }
+        static var labelRanOcrOn: String { tr("Transcript.labelRanOcrOn", "Ran OCR on") }
+        static var labelRunOcrOn: String { tr("Transcript.labelRunOcrOn", "run OCR on") }
+        static var labelLooking: String { tr("Transcript.labelLooking", "Looking") }
+        static var labelLooked: String { tr("Transcript.labelLooked", "Looked") }
+        static var labelLook: String { tr("Transcript.labelLook", "look") }
+        static var labelIn: String { tr("Transcript.labelIn", "in") }
+        static var labelInTheFolder: String { tr("Transcript.labelInTheFolder", "in the folder") }
+        static var labelFor: String { tr("Transcript.labelFor", "for") }
+        static var labelForFiles: String { tr("Transcript.labelForFiles", "for files") }
+        static var labelSearching: String { tr("Transcript.labelSearching", "Searching") }
+        static var labelSearched: String { tr("Transcript.labelSearched", "Searched") }
+        static var labelSearch: String { tr("Transcript.labelSearch", "search") }
+        static var labelFiles: String { tr("Transcript.labelFiles", "files") }
+        static var labelChecking: String { tr("Transcript.labelChecking", "Checking") }
+        static var labelChecked: String { tr("Transcript.labelChecked", "Checked") }
+        static var labelCheck: String { tr("Transcript.labelCheck", "check") }
+        static var labelChanges: String { tr("Transcript.labelChanges", "changes") }
+        static var labelViewing: String { tr("Transcript.labelViewing", "Viewing") }
+        static var labelViewed: String { tr("Transcript.labelViewed", "Viewed") }
+        static var labelView: String { tr("Transcript.labelView", "view") }
+        static var labelChangesIn: String { tr("Transcript.labelChangesIn", "changes in") }
+        static var labelUpdating: String { tr("Transcript.labelUpdating", "Updating") }
+        static var labelUpdated: String { tr("Transcript.labelUpdated", "Updated") }
+        static var labelUpdate: String { tr("Transcript.labelUpdate", "update") }
+        static var labelPlan: String { tr("Transcript.labelPlan", "plan") }
+        static var labelMoving: String { tr("Transcript.labelMoving", "Moving") }
+        static var labelMoved: String { tr("Transcript.labelMoved", "Moved") }
+        static var labelMove: String { tr("Transcript.labelMove", "move") }
+        static var labelToNextStep: String { tr("Transcript.labelToNextStep", "to next step") }
+        static var labelSearchingTheWeb: String { tr("Transcript.labelSearchingTheWeb", "Searching the web") }
+        static var labelSearchedTheWeb: String { tr("Transcript.labelSearchedTheWeb", "Searched the web") }
+        static var labelSearchTheWeb: String { tr("Transcript.labelSearchTheWeb", "search the web") }
+        static var labelAWebPage: String { tr("Transcript.labelAWebPage", "a web page") }
+        static var labelTool: String { tr("Transcript.labelTool", "tool") }
+        static func labelOn(_ value1: String) -> String { tr("Transcript.labelOn", " on {1}", value1) }
+        static var labelToolsFor: String { tr("Transcript.labelToolsFor", "tools for") }
+        static var labelToolsOn: String { tr("Transcript.labelToolsOn", "tools on") }
+        static var labelTools: String { tr("Transcript.labelTools", "tools") }
+        static var labelUsing: String { tr("Transcript.labelUsing", "Using") }
+        static var labelUsed: String { tr("Transcript.labelUsed", "Used") }
+        static var labelUse: String { tr("Transcript.labelUse", "use") }
+        static var labelAToolOn: String { tr("Transcript.labelAToolOn", "a tool on") }
+        static var labelATool: String { tr("Transcript.labelATool", "a tool") }
+        static var labelLoading: String { tr("Transcript.labelLoading", "Loading") }
+        static var labelLoaded: String { tr("Transcript.labelLoaded", "Loaded") }
+        static var labelLoad: String { tr("Transcript.labelLoad", "load") }
+        static func labelFrom(_ value1: String) -> String { tr("Transcript.labelFrom", " from {1}", value1) }
+        static var labelSkill: String { tr("Transcript.labelSkill", "skill") }
+        static var labelSkillsFor: String { tr("Transcript.labelSkillsFor", "skills for") }
+        static var labelASkill: String { tr("Transcript.labelASkill", "a skill") }
+        static var labelUsingAnotherAgent: String { tr("Transcript.labelUsingAnotherAgent", "Using another agent") }
+        static var labelUsedAnotherAgent: String { tr("Transcript.labelUsedAnotherAgent", "Used another agent") }
+        static var labelUseAnotherAgent: String { tr("Transcript.labelUseAnotherAgent", "use another agent") }
+        static func labelFailed2(_ value1: String) -> String { tr("Transcript.labelFailed2", "{1} failed", value1) }
+        static var labelThinking: String { tr("Transcript.labelThinking", "Thinking") }
+        static var labelThought: String { tr("Transcript.labelThought", "Thought") }
+        static func labelRead3(_ value1: String) -> String { tr("Transcript.labelRead3", "read {1}", value1) }
+        static func labelLookedIn(_ value1: String) -> String { tr("Transcript.labelLookedIn", "looked in {1}", value1) }
+        static var labelCheckedTheWeb: String { tr("Transcript.labelCheckedTheWeb", "checked the web") }
+        static var labelSearchedOnce: String { tr("Transcript.labelSearchedOnce", "searched once") }
+        static func labelSearchedTimes(_ value1: String) -> String { tr("Transcript.labelSearchedTimes", "searched {1} times", value1) }
+        static var labelCheckedChanges: String { tr("Transcript.labelCheckedChanges", "checked changes") }
+        static var labelUpdatedPlan: String { tr("Transcript.labelUpdatedPlan", "updated plan") }
+        static func labelChecked2(_ value1: String) -> String { tr("Transcript.labelChecked2", "checked {1}", value1) }
+        static func labelLoaded2(_ value1: String) -> String { tr("Transcript.labelLoaded2", "loaded {1}", value1) }
+        static var labelSearchedSkills: String { tr("Transcript.labelSearchedSkills", "searched skills") }
+        static func labelSearchedSkillsTimes(_ value1: String) -> String { tr("Transcript.labelSearchedSkillsTimes", "searched skills {1} times", value1) }
+        static var labelHidesDetails: String { tr("Transcript.labelHidesDetails", "Hides details") }
+        static var labelShowsDetails: String { tr("Transcript.labelShowsDetails", "Shows details") }
+        static var labelHideDetails: String { tr("Transcript.labelHideDetails", "Hide details") }
+        static var labelShowDetails: String { tr("Transcript.labelShowDetails", "Show details") }
+        static var labelDenied: String { tr("Transcript.labelDenied", "denied") }
+        static var labelSkipped: String { tr("Transcript.labelSkipped", "skipped") }
+        static var labelNotAllowed: String { tr("Transcript.labelNotAllowed", "not allowed") }
+        static var labelTimedOut: String { tr("Transcript.labelTimedOut", "timed out") }
+        static var labelNotFinished: String { tr("Transcript.labelNotFinished", "Not finished: ") }
+        static var labelNext: String { tr("Transcript.labelNext", "Next: ") }
+        static var labelNotStarted: String { tr("Transcript.labelNotStarted", "Not started: ") }
+        static func labelOfFailed(_ value1: String, _ value2: String) -> String { tr("Transcript.labelOfFailed", "{1} of {2} failed", value1, value2) }
+        static var labelPlanDone2: String { tr("Transcript.labelPlanDone2", "Plan done") }
+        static var labelNotFinished2: String { tr("Transcript.labelNotFinished2", "Not finished") }
+        static var labelWorking: String { tr("Transcript.labelWorking", "Working") }
+        static var labelExploreThisProject: String { tr("Transcript.labelExploreThisProject", "Explore this project") }
+        static var labelReviewTheLatestChanges: String { tr("Transcript.labelReviewTheLatestChanges", "Review the latest changes") }
+        static var labelFindBugsAndIssues: String { tr("Transcript.labelFindBugsAndIssues", "Find bugs and issues") }
+        static func remaining(_ open: Int, _ total: Int) -> String { trPlural("Transcript.remaining", total, "{1} of {2} step left", "{1} of {2} steps left", "\(open)", "\(total)") }
+        static func labeled(_ title: String, _ value: String) -> String { tr("Transcript.labeled", "{1}: {2}", "\(title)", "\(value)") }
+    }
+}
+
+extension Copy {
+    enum ConnectionNotice {
+        static var connectionThisDeviceIsOffline: String { tr("ConnectionNotice.connectionThisDeviceIsOffline", "This device is offline") }
+        static func connectionCanTReachYourFromHere(_ value: String) -> String { tr("ConnectionNotice.connectionCanTReachYourFromHere", "Can’t reach your {1} from here", "\(value)") }
+        static func connectionCanTReachYourRemote(_ value: String) -> String { tr("ConnectionNotice.connectionCanTReachYourRemote", "Can’t reach your {1}", "\(value)") }
+        static func connectionCanTVerifyYour(_ value: String) -> String { tr("ConnectionNotice.connectionCanTVerifyYour", "Can’t verify your {1}", "\(value)") }
+        static var connectionPairingNoLongerValid: String { tr("ConnectionNotice.connectionPairingNoLongerValid", "Pairing no longer valid") }
+        static var connectionReconnectsAutomaticallyWhenANetworkIs: String { tr("ConnectionNotice.connectionReconnectsAutomaticallyWhenANetworkIs", "Reconnects automatically when a network is available.") }
+        static var connectionThisPairingOnlyWorksOnThe: String { tr("ConnectionNotice.connectionThisPairingOnlyWorksOnThe", "This pairing only works on the same Wi-Fi network. Scan the code on your Mac to connect from anywhere.") }
+        static var connectionYourMacMayBeAsleepOr: String { tr("ConnectionNotice.connectionYourMacMayBeAsleepOr", "Your Mac may be asleep, or Hypergravity isn’t open.") }
+        static var connectionYourMacMayBeAsleepOrRemote: String { tr("ConnectionNotice.connectionYourMacMayBeAsleepOrRemote", "Your Mac may be asleep or off Wi-Fi, or Hypergravity isn’t open.") }
+        static var connectionRelaySleep: String { tr("ConnectionNotice.connectionYourMacMayBeAsleepOrRemote.2", " Your Mac may be asleep, or Hypergravity isn’t open.") }
+        static var connectionAnotherComputerAnsweredAtTheSaved: String { tr("ConnectionNotice.connectionAnotherComputerAnsweredAtTheSaved", "Another computer answered at the saved address, so your key wasn’t sent. If you set up Hypergravity on your Mac again, pair again.") }
+        static var connectionYourMacNoLongerAcceptsThis: String { tr("ConnectionNotice.connectionYourMacNoLongerAcceptsThis", "Your Mac no longer accepts this pairing key. Scan the code on your Mac to pair again.") }
+        static func connectionIfItDoesnTOpenAfter(_ value: String) -> String { tr("ConnectionNotice.connectionIfItDoesnTOpenAfter", " If it doesn’t open after a restart, turn on “{1}” in Hypergravity on your Mac.", "\(value)") }
+        static var connectionScanCode: String { tr("ConnectionNotice.connectionScanCode", "Scan code") }
+        static var connectionPairAgain: String { tr("ConnectionNotice.connectionPairAgain", "Pair again") }
     }
 }

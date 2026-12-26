@@ -54,8 +54,8 @@ struct SidebarButton: View {
             .frame(width: 28, height: 28)
         }
         .buttonStyle(.macQuiet())
-        .accessibilityLabel(isOpen ? "Hide sidebar" : "Show sidebar")
-        .help(isOpen ? "Hide sidebar" : "Show sidebar")
+        .accessibilityLabel(isOpen ? Copy.Screen.labelHideSidebar : Copy.Screen.labelShowSidebar)
+        .help(isOpen ? Copy.Screen.labelHideSidebar : Copy.Screen.labelShowSidebar)
     }
 }
 
@@ -187,7 +187,7 @@ struct ProblemLine: View {
                 .foregroundStyle(isProblem ? HG.bad : HG.muted)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            CloseButton(label: "Dismiss", action: onClose)
+            CloseButton(label: Copy.Screen.labelDismiss, action: onClose)
                 // A cross has no line to stand on, its middle belongs to the first line of the text.
                 .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
         }

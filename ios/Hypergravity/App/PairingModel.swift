@@ -54,8 +54,8 @@ final class PairingModel: ObservableObject {
         }
         guard let config = ConnectionConfig.parsePairingURI(link) else {
             phase = .problem(ConnectionConfig.isFromOldMac(link)
-                ? "Update Hypergravity on your Mac, then scan its new code."  // words: draft
-                : "Not a Hypergravity pairing code or link. Open Hypergravity on your Mac and choose Pair a phone.")
+                ? Copy.Screen.labelUpdateHypergravityOnYourMacThenScan  // words: draft
+                : Copy.Screen.labelNotAHypergravityPairingCodeOrLink)
             return
         }
         fill(from: config)
@@ -69,13 +69,13 @@ final class PairingModel: ObservableObject {
         let (address, relay, room) = (clean(address), clean(relay), clean(room))
 
         guard var config = filled else {
-            phase = .problem("Paste the pairing link from your Mac.")  // words: draft
+            phase = .problem(Copy.Screen.labelPasteThePairingLinkFromYourMac)  // words: draft
             return
         }
         var lan = ""
         if !address.isEmpty {
             guard let valid = ConnectionConfig.validatedBaseURL(address) else {
-                phase = .problem("Invalid address. Use a format like 192.168.1.24:8765.")
+                phase = .problem(Copy.Screen.labelInvalidAddressUseAFormatLike)
                 return
             }
             lan = valid
@@ -84,17 +84,17 @@ final class PairingModel: ObservableObject {
         if !relay.isEmpty || !room.isEmpty {
             validRelay = ConnectionConfig.validatedWormholeRelayURL(relay)
             guard validRelay != nil else {
-                phase = .problem("Invalid relay address. It must start with https.")
+                phase = .problem(Copy.Screen.labelInvalidRelayAddressItMustStartWith)
                 return
             }
             guard ConnectionConfig.isValidWormholeRoomID(room) else {
-                phase = .problem("Invalid relay room. It has 16 to 64 letters and digits.")
+                phase = .problem(Copy.Screen.labelInvalidRelayRoomItHasToLetters)
                 return
             }
         }
         (config.lanURL, config.wormholeURL, config.wormholeRoomID) = (lan, validRelay, validRelay == nil ? nil : room)
         guard !lan.isEmpty || config.hasValidWormhole else {
-            phase = .problem("Enter a Wi-Fi address, or the relay and its room.")  // words: draft
+            phase = .problem(Copy.Screen.labelEnterAWiFiAddressOrThe)  // words: draft
             return
         }
         config.activeRoute = lan.isEmpty ? .wormhole : .lan

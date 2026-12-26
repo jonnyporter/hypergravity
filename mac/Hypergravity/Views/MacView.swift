@@ -317,10 +317,10 @@ private struct MacOverview: View {
 
     @ViewBuilder
     private func parts(_ share: MemoryShare, memoryNote: String?) -> some View {
-        part("Model", share.modelText, HG.accent)
+        part(Copy.Screen.labelModel, share.modelText, HG.accent)
             .help(memoryNote ?? "")
-        part("Apps", MemoryWords.gigabytes(share.apps), HG.dim)
-        part("Free", MemoryWords.gigabytes(share.free), HG.rule)
+        part(Copy.Screen.labelApps, MemoryWords.gigabytes(share.apps), HG.dim)
+        part(Copy.Screen.labelFree, MemoryWords.gigabytes(share.free), HG.rule)
     }
 
     private func part(_ name: String, _ amount: String, _ color: Color) -> some View {
@@ -353,7 +353,7 @@ private struct MacOverview: View {
 
     private func loadingWords(_ loading: ModelLoading) -> some View {
         VStack(spacing: 6) {
-            Text("Loading \(app.modelName(loading.modelID))").type(.macTitle).foregroundStyle(HG.ink)
+            Text(Copy.Screen.labelLoading("\(app.modelName(loading.modelID))")).type(.macTitle).foregroundStyle(HG.ink)
             Text(loading.progress > 0 ? "\(ModelRowWords.percent(loading.progress))%" : Copy.Models.preparing)
                 .type(.macBody)
                 .foregroundStyle(HG.muted)
@@ -421,7 +421,7 @@ private struct MacOverview: View {
     }
 
     private var lookAgainLink: some View {
-        Button("Look again") { // words: draft
+        Button(Copy.Screen.labelLookAgain) { // words: draft
             Task {
                 await app.lookForAgents()
                 await app.loadWorkers(days: 7, useCurrentFilter: true)
@@ -553,7 +553,7 @@ private struct MacOverview: View {
                             if isExpanded { expandedWorkerIDs.remove(agent.id) } else { expandedWorkerIDs.insert(agent.id) }
                         } label: {
                             HStack(spacing: 4) {
-                                Text(isExpanded ? "Show less" : "Show details") // words: draft
+                                Text(isExpanded ? Copy.Screen.labelShowLess : Copy.Screen.labelShowDetails) // words: draft
                                 Chevron(direction: isExpanded ? .up : .down, width: 5, lineWidth: 1.3)
                             }
                         }
@@ -775,7 +775,7 @@ private struct MacOverview: View {
     private func placesFooter(_ places: [ModelPlace]) -> some View {
         let summary = ModelPlacesSummary.line(places: places)
         // words: draft
-        let foldersButton = Button("Model folders") { showsFoldersSheet = true }
+        let foldersButton = Button(Copy.Screen.labelModelFolders) { showsFoldersSheet = true }
             .buttonStyle(.macQuiet(HG.accentText))
             .fixedSize()
 
@@ -860,7 +860,7 @@ private struct ModelFoldersSheet: View {
 
         VStack(alignment: .leading, spacing: 0) {
             // words: draft
-            Text("Model folders")
+            Text(Copy.Screen.labelModelFolders)
                 .type(.macTitle)
                 .foregroundStyle(HG.ink)
                 .fixedSize(horizontal: false, vertical: true)
@@ -946,7 +946,7 @@ private struct ModelFoldersSheet: View {
     @ViewBuilder
     private var buttons: some View {
         // words: draft
-        Button("Done") { dismiss() }
+        Button(Copy.Screen.labelDone) { dismiss() }
             .buttonStyle(.macPill(isFilled: false))
             .keyboardShortcut(.cancelAction)
         Button(Copy.Models.addFolder) { addFolder() }

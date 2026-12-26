@@ -484,7 +484,7 @@ struct TablePreviewView: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 8)
                     .help(title)
-                    .accessibilityLabel(title.isEmpty ? "Column \(col + 1)" : title)
+                    .accessibilityLabel(title.isEmpty ? Copy.Screen.labelColumn("\(col + 1)") : title)
             }
         }
         .background(HG.raised)

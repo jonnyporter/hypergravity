@@ -9,10 +9,10 @@ struct ModeChoice: View {
     let onChoose: (AgentMode) -> Void
 
     var body: some View {
-        ChoiceButton(choice: .mode, title: mode.label, label: "Agent mode", width: 380) { close in
+        ChoiceButton(choice: .mode, title: mode.label, label: Copy.Screen.labelAgentMode2, width: 380) { close in
             VStack(alignment: .leading, spacing: 20) {
                 VStack(alignment: .leading, spacing: 10) {
-                    MacLabel("Agent mode")
+                    MacLabel(Copy.Screen.labelAgentMode2)
                     ReachPicker(mode: mode, asksForFiles: !approvesFiles) { chosen in
                         // Auto asks first, and the question needs the room.
                         if chosen == .auto { close() }
@@ -26,7 +26,7 @@ struct ModeChoice: View {
                     .frame(minHeight: 38)
                 }
                 VStack(alignment: .leading, spacing: 6) {
-                    MacLabel("Where commands can write")
+                    MacLabel(Copy.Screen.labelWhereCommandsCanWrite)
                     VStack(spacing: 0) {
                         ForEach(SandboxPolicy.allCases) { policy in
                             MacChoiceRow(title: policy.title, note: policy.note, isOn: sandbox == policy, hasRule: policy != .workspace) {
@@ -49,14 +49,14 @@ struct FolderChoice: View {
     let onChoose: (String) -> Void
 
     private var title: String {
-        guard let folder else { return "Choose folder" }
-        return PathWords.name(folder) + (ownCopy ? ", copy" : "")
+        guard let folder else { return Copy.Screen.labelChooseFolder }
+        return PathWords.name(folder) + (ownCopy ? Copy.Screen.labelCopy2 : "")
     }
 
     var body: some View {
-        ChoiceButton(choice: .folder, title: title, short: folder.map(PathWords.name), label: "Folder") { close in
+        ChoiceButton(choice: .folder, title: title, short: folder.map(PathWords.name), label: Copy.Screen.labelFolder) { close in
             VStack(alignment: .leading, spacing: 8) {
-                MacLabel("Folder on this Mac")
+                MacLabel(Copy.Screen.labelFolderOnThisMac)
                 let folders = Array(app.folders.prefix(FirstStartState.maxFolders))
                 if !folders.isEmpty {
                     ScrollView {
@@ -78,7 +78,7 @@ struct FolderChoice: View {
                     .scrollBounceBehavior(.basedOnSize)
                     Rule()
                 }
-                Button("Choose another folder") {
+                Button(Copy.Screen.labelChooseAnotherFolder) {
                     close()
                     FolderPanel.choose(from: folder, onChoose)
                 }
@@ -101,8 +101,8 @@ enum FolderPanel {
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
-        panel.prompt = "Choose"
-        panel.message = "Choose a folder to work in."
+        panel.prompt = Copy.Screen.labelChoose
+        panel.message = Copy.Screen.labelChooseAFolderToWorkIn
         if let start { panel.directoryURL = URL(fileURLWithPath: start).deletingLastPathComponent() }
         guard panel.runModal() == .OK, let url = panel.url else { return }
         then(url.path)

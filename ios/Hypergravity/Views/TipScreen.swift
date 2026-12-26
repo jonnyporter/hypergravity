@@ -87,13 +87,13 @@ struct TipScreen: View {
 
     private func tiersContent(productsByID: [String: Product]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Leave a tip")
+            Text(Copy.Screen.labelLeaveATip)
                 .type(.serifTitle)
                 .foregroundStyle(HG.ink)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityAddTraits(.isHeader)
 
-            Text("Hypergravity and the relay are free. A one-time tip helps keep them running, and the app won’t ask again.")
+            Text(Copy.Screen.labelHypergravityAndTheRelayAreFreeA)
                 .type(.body)
                 .foregroundStyle(HG.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -198,13 +198,13 @@ struct TipScreen: View {
                     tapHapticCount += 1
                     Task { await tipJar.purchase(selectedProduct) }
                 } label: {
-                    Text(chosenPrice.isEmpty ? "Tip" : "Tip \(chosenPrice)")
+                    Text(chosenPrice.isEmpty ? Copy.Screen.labelTip : Copy.Screen.labelTip2("\(chosenPrice)"))
                 }
                 .buttonStyle(.pill(.filled))
                 .disabled(selectedProduct == nil || isPurchasing || isStoreUnavailable)
 
                 Button(action: close) {
-                    Text("Not now")
+                    Text(Copy.Screen.labelNotNow)
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.quiet())
@@ -222,7 +222,7 @@ struct TipScreen: View {
             )
             .padding(.top, 40)
 
-            Text("Thank you")
+            Text(Copy.Screen.labelThankYou)
                 .type(.serifTitle)
                 .foregroundStyle(HG.ink)
                 .multilineTextAlignment(.center)
@@ -231,8 +231,8 @@ struct TipScreen: View {
 
             Text(
                 tipJar.justDonated
-                    ? "Your tip helps keep Hypergravity and the relay running. The app won’t ask again."
-                    : "You’ve already supported Hypergravity. The app won’t ask again."
+                    ? Copy.Screen.labelYourTipHelpsKeepHypergravityAndThe
+                    : Copy.Screen.labelYouVeAlreadySupportedHypergravityTheApp
             )
             .type(.body)
             .foregroundStyle(HG.muted)
@@ -248,13 +248,13 @@ struct TipScreen: View {
             statusLines
 
             VStack(spacing: 6) {
-                Button("Done", action: close)
+                Button(Copy.Screen.labelDone, action: close)
                     .buttonStyle(.pill(.filled))
 
                 Button {
                     isTippingAgain = true
                 } label: {
-                    Text("Leave another tip")
+                    Text(Copy.Screen.labelLeaveAnotherTip)
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.quiet())

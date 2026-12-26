@@ -52,7 +52,7 @@ final class GitWork: ObservableObject {
     func push() async {
         await run(.push) {
             try await self.client.push(sessionID: self.sessionID)
-            return "Pushed"
+            return Copy.Screen.labelPushed
         }
     }
 
@@ -101,7 +101,7 @@ final class GitWork: ObservableObject {
 
     /// "main, up to date" and the like: where a commit lands.
     static func place(_ state: GitState) -> String {
-        guard let branch = state.branch else { return "No branch" }
+        guard let branch = state.branch else { return Copy.Screen.labelNoBranch }
         return state.isOwnCopy ? "On \(branch), in a separate copy" : "On \(branch)"
     }
 }

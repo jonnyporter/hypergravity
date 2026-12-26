@@ -583,9 +583,9 @@ struct StartView: View {
     ) -> some View {
         @Bindable var window = window
         let buttonTitle: String = {
-            if window.isStarting { return "Starting" }
+            if window.isStarting { return Copy.Screen.labelStarting }
             if selectedDownload != nil { return Copy.FirstStart.startWhenReady }
-            return "Start"
+            return Copy.Screen.labelStart
         }()
         let showsModelNotice = (worker?.isLocal ?? true)
             && app.usesLMStudio
@@ -820,10 +820,10 @@ struct HelperNotice: Equatable {
 
         var title: String {
             switch self {
-            case .tryAgain: return "Try again"
-            case let .usePort(port): return "Use port \(port)"
-            case .showSettings: return "Show in Finder"
-            case .showLog: return "Show log"
+            case .tryAgain: return Copy.Screen.labelTryAgain
+            case let .usePort(port): return Copy.Screen.labelUsePort("\(port)")
+            case .showSettings: return Copy.Screen.labelShowInFinder
+            case .showLog: return Copy.Screen.labelShowLog
             }
         }
     }
@@ -840,21 +840,21 @@ struct HelperNotice: Equatable {
         case let .restarting(count):
             // One stumble is over before anyone has read about it.
             guard count > 1 else { return nil }
-            title = "Hypergravity keeps stopping"
-            text = "The background service stopped \(count) times and restarts each time. Check the log for details."
+            title = Copy.Screen.labelHypergravityKeepsStopping
+            text = Copy.Screen.labelTheBackgroundServiceStoppedTimesAndRestarts("\(count)")
             actions = [.showLog]
         case let .portTaken(port, free):
-            title = "Port \(port) is in use"
+            title = Copy.Screen.labelPortIsInUse("\(port)")
             text = free == nil
-                ? "Another process is using this port. Stop it and try again."
-                : "Another process is using this port. Switching ports works right away on this Mac, but paired phones will need to pair again."
+                ? Copy.Screen.labelAnotherProcessIsUsingThisPortStop
+                : Copy.Screen.labelAnotherProcessIsUsingThisPortSwitching
             actions = [free.map(Action.usePort), .tryAgain].compactMap { $0 }
         case .damagedSettings:
-            title = "Can’t read settings file"
-            text = "The file wasn’t changed. Restore a backup, or move it aside to start fresh. If you start fresh, paired phones will need to pair again."
+            title = Copy.Screen.labelCanTReadSettingsFile
+            text = Copy.Screen.labelTheFileWasnTChangedRestoreA
             actions = [.showSettings, .tryAgain]
         case let .failed(reason):
-            title = "Hypergravity didn’t start"
+            title = Copy.Screen.labelHypergravityDidnTStart
             text = reason
             actions = [.tryAgain, .showLog]
         }
@@ -910,7 +910,7 @@ struct ModelNotice: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if let button = words.button {
-                    Button(app.isStartingLMStudio ? "Starting" : button) { act() }
+                    Button(app.isStartingLMStudio ? Copy.Screen.labelStarting : button) { act() }
                         .buttonStyle(.macPill(isFilled: false))
                         .disabled(app.isStartingLMStudio)
                 }
@@ -923,10 +923,10 @@ struct ModelNotice: View {
         guard app.usesLMStudio else { return nil }
         switch app.modelServer {
         case .unknown, .noneLoaded, .ready: return nil
-        case .notInstalled: return ("LM Studio isn’t installed. Hypergravity uses it to run models on this Mac.", "Get LM Studio")
-        case .closed: return ("LM Studio isn’t running. Hypergravity uses it to run models on this Mac.", "Start LM Studio")
-        case let .farAway(host): return ("LM Studio on \(host) isn’t responding. Check its address in Settings.", nil)
-        case .noModels: return ("No models on this Mac yet. Download one in LM Studio.", "Open LM Studio")
+        case .notInstalled: return (Copy.Screen.labelLmStudioIsnTInstalledHypergravityUses, Copy.Screen.labelGetLmStudio)
+        case .closed: return (Copy.Screen.labelLmStudioIsnTRunningHypergravityUses, Copy.Screen.labelStartLmStudio)
+        case let .farAway(host): return (Copy.Screen.labelLmStudioOnIsnTRespondingCheck("\(host)"), nil)
+        case .noModels: return (Copy.Screen.labelNoModelsOnThisMacYetDownload, Copy.Screen.labelOpenLmStudio)
         }
     }
 

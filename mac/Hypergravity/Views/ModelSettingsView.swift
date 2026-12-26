@@ -106,7 +106,7 @@ struct ModelSettingsView: View {
     }
 
     private var olderHelperNote: some View {
-        Text("Hypergravity on your Mac is an older version. Change its settings in Terminal.")
+        Text(Copy.Screen.labelHypergravityOnYourMacIsAnOlder)
             .type(.macRow)
             .foregroundStyle(HG.muted)
             .fixedSize(horizontal: false, vertical: true)

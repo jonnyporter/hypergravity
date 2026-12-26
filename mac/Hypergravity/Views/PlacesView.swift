@@ -43,8 +43,8 @@ struct PlacesView: View {
                 if adding {
                     Text(Copy.Places.sshTrustNote).type(.macNote)
                     HStack {
-                        TextField("SSH alias", text: $host) // words: draft
-                        Button("Check") { // words: draft
+                        TextField(Copy.Screen.labelSshAlias, text: $host) // words: draft
+                        Button(Copy.Screen.labelCheck) { // words: draft
                             change { api in
                                 _ = try await api.addSSHPlace(.init(host: host))
                                 host = ""
@@ -53,7 +53,7 @@ struct PlacesView: View {
                         }.disabled(host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                     HStack {
-                        SecureField("Pairing link from another Mac", text: $invitation) // words: draft
+                        SecureField(Copy.Screen.labelPairingLinkFromAnotherMac, text: $invitation) // words: draft
                         Button(Copy.Places.pairDevice) {
                             let uri = invitation
                             invitation = ""

@@ -144,11 +144,11 @@ struct MacSentence {
         case let .restarting(count):
             return count > 1 ? "Hypergravity keeps stopping" : nil
         case let .portTaken(port, _):
-            return "Port \(port) is in use"
+            return Copy.Screen.labelPortIsInUse("\(port)")
         case .damagedSettings:
-            return "Can’t read settings file"
+            return Copy.Screen.labelCanTReadSettingsFile
         case .failed:
-            return "Hypergravity didn’t start"
+            return Copy.Screen.labelHypergravityDidnTStart
         }
     }
 

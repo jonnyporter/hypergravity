@@ -12,9 +12,9 @@ enum PhoneEndpointKeychainError: LocalizedError, Equatable, Sendable {
         case .emptyKey:
             return Copy.PhoneLocal.endpointEmptyKeyError
         case .invalidAccount:
-            return "Couldn’t match this key to a saved address."
+            return Copy.Screen.labelCouldnTMatchThisKeyToA
         case .invalidData:
-            return "Saved key couldn’t be read. Enter it again."
+            return Copy.Screen.labelSavedKeyCouldnTBeReadEnter
         case let .keychainFailed(status):
             return Copy.PhoneLocal.endpointKeychainError(status)
         }

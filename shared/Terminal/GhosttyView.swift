@@ -283,7 +283,7 @@ private struct VTPanel: View {
                 if !display.marked.isEmpty { Text(verbatim: display.marked).background(HG.raised) }
                 if display.finding {
                     HStack {
-                        TextField("Find", text: $query).focused($searchFocus) // words: draft
+                        TextField(Copy.Screen.labelFind, text: $query).focused($searchFocus) // words: draft
                             .onSubmit { display.find(query) }
                         Text("\(display.matches)")
                         Button(Copy.Terminal.close) { display.find(""); display.finding = false }
@@ -319,7 +319,7 @@ private struct VTPanel: View {
                 }
             }.padding().frame(minWidth: 300, minHeight: 180)
         }
-        .alert("Open address?", isPresented: Binding(get: { display.linkReview != nil }, set: { if !$0 { display.linkReview = nil } }), presenting: display.linkReview) { url in // words: draft
+        .alert(Copy.Screen.labelOpenAddress, isPresented: Binding(get: { display.linkReview != nil }, set: { if !$0 { display.linkReview = nil } }), presenting: display.linkReview) { url in // words: draft
             Button(Copy.Files.cancel, role: .cancel) {}
             Button(Copy.Actions.open) { openURL(url) }
         } message: { url in Text(verbatim: url.absoluteString) }

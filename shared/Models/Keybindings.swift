@@ -10,12 +10,12 @@ enum KeyContext: String, Codable, CaseIterable, Hashable, Sendable {
 
     var displayName: String {
         switch self {
-        case .everywhere: return "Everywhere" // words: draft
-        case .composer: return "In message box" // words: draft
-        case .changes: return "In Changes" // words: draft
-        case .files: return "In Files" // words: draft
-        case .checks: return "In Checks" // words: draft
-        case .list: return "In session list" // words: draft
+        case .everywhere: return Copy.Screen.labelEverywhere // words: draft
+        case .composer: return Copy.Screen.labelInMessageBox // words: draft
+        case .changes: return Copy.Screen.labelInChanges // words: draft
+        case .files: return Copy.Screen.labelInFiles // words: draft
+        case .checks: return Copy.Screen.labelInChecks // words: draft
+        case .list: return Copy.Screen.labelInSessionList // words: draft
         }
     }
 }
@@ -92,11 +92,11 @@ struct KeyCombo: Equatable, Hashable, Sendable {
 
     static func displayKey(_ normalized: String) -> String {
         switch normalized {
-        case "return": return "Return"
-        case "delete": return "Delete"
-        case "tab": return "Tab"
-        case "space": return "Space"
-        case "escape": return "Esc"
+        case "return": return Copy.Screen.labelReturn
+        case "delete": return Copy.Screen.labelDelete2
+        case "tab": return Copy.Screen.labelTab
+        case "space": return Copy.Screen.labelSpace
+        case "escape": return Copy.Screen.labelEsc
         case "up": return "↑"
         case "down": return "↓"
         case "left": return "←"
@@ -362,7 +362,7 @@ enum KeymapValidator {
                     command: binding.command,
                     keys: binding.displayText,
                     when: binding.when,
-                    message: "Unknown command: \(binding.command)." // words: draft
+                    message: Copy.Screen.labelUnknownCommand("\(binding.command)") // words: draft
                 )
             )
         }
@@ -371,8 +371,8 @@ enum KeymapValidator {
         }
         guard let normalized = KeyCombo.normalizeKey(rawKey) else {
             let message = rawKey.isEmpty
-                ? "Choose a key for this shortcut." // words: draft
-                : "Unrecognized key: \(rawKey)." // words: draft
+                ? Copy.Screen.labelChooseAKeyForThisShortcut // words: draft
+                : Copy.Screen.labelUnrecognizedKey("\(rawKey)") // words: draft
             issues.append(
                 KeyBindingIssue(
                     code: .invalidKey,
@@ -400,7 +400,7 @@ enum KeymapValidator {
                     command: binding.command,
                     keys: display,
                     when: binding.when,
-                    message: "Already used by \(other.command) (\(other.when.displayName)).", // words: draft
+                    message: Copy.Screen.labelAlreadyUsedBy("\(other.command)", "\(other.when.displayName)"), // words: draft
                     conflictingCommand: other.command,
                     conflictingContext: other.when
                 )
@@ -424,7 +424,7 @@ enum KeymapValidator {
                         command: binding.command,
                         keys: binding.displayText,
                         when: binding.when,
-                        message: "Shortcut for \(binding.command) is listed more than once." // words: draft
+                        message: Copy.Screen.labelShortcutForIsListedMoreThanOnce("\(binding.command)") // words: draft
                     )
                 )
                 continue
@@ -455,7 +455,7 @@ enum KeymapValidator {
                         command: override.command,
                         keys: override.displayText,
                         when: override.when,
-                        message: "Shortcut for \(override.command) is listed more than once." // words: draft
+                        message: Copy.Screen.labelShortcutForIsListedMoreThanOnce("\(override.command)") // words: draft
                     )
                 )
                 continue
@@ -468,7 +468,7 @@ enum KeymapValidator {
                             command: override.command,
                             keys: override.displayText,
                             when: override.when,
-                            message: "Unknown command: \(override.command)." // words: draft
+                            message: Copy.Screen.labelUnknownCommand("\(override.command)") // words: draft
                         )
                     )
                 }
@@ -495,7 +495,7 @@ enum KeymapValidator {
                 command: command,
                 keys: display,
                 when: when,
-                message: "\(display) is reserved for closing panels and can’t be changed." // words: draft
+                message: Copy.Screen.labelIsReservedForClosingPanelsAndCan("\(display)") // words: draft
             )
         }
         if SystemKeys.alwaysReserved.contains(combo) {
@@ -504,7 +504,7 @@ enum KeymapValidator {
                 command: command,
                 keys: display,
                 when: when,
-                message: "\(display) belongs to macOS and can’t be changed." // words: draft
+                message: Copy.Screen.labelBelongsToMacosAndCanTBe("\(display)") // words: draft
             )
         }
         if SystemKeys.fixedMenuKeys.contains(combo) {
@@ -513,7 +513,7 @@ enum KeymapValidator {
                 command: command,
                 keys: display,
                 when: when,
-                message: "\(display) is used by Hypergravity menus and can’t be changed." // words: draft
+                message: Copy.Screen.labelIsUsedByHypergravityMenusAndCan("\(display)") // words: draft
             )
         }
         if combo.modifiers.isEmpty {
@@ -524,7 +524,7 @@ enum KeymapValidator {
                         command: command,
                         keys: display,
                         when: when,
-                        message: "\(display) can only be used without modifiers in message box, session list, or Checks." // words: draft
+                        message: Copy.Screen.labelCanOnlyBeUsedWithoutModifiersIn("\(display)") // words: draft
                     )
                 }
                 return nil
@@ -536,7 +536,7 @@ enum KeymapValidator {
                         command: command,
                         keys: display,
                         when: when,
-                        message: "\(display) can only be used without modifiers in session list." // words: draft
+                        message: Copy.Screen.labelCanOnlyBeUsedWithoutModifiersIn2("\(display)") // words: draft
                     )
                 }
                 return nil
@@ -548,7 +548,7 @@ enum KeymapValidator {
                         command: command,
                         keys: display,
                         when: when,
-                        message: "\(display) can only be used without modifiers in session list or Checks." // words: draft
+                        message: Copy.Screen.labelCanOnlyBeUsedWithoutModifiersIn3("\(display)") // words: draft
                     )
                 }
                 return nil
@@ -558,7 +558,7 @@ enum KeymapValidator {
                 command: command,
                 keys: display,
                 when: when,
-                message: "Add Command, Option, or Control so this doesn’t block typing." // words: draft
+                message: Copy.Screen.labelAddCommandOptionOrControlSoThis // words: draft
             )
         }
         if !combo.hasShortcutModifier {
@@ -567,7 +567,7 @@ enum KeymapValidator {
                 command: command,
                 keys: display,
                 when: when,
-                message: "Add Command, Option, or Control so this doesn’t block typing." // words: draft
+                message: Copy.Screen.labelAddCommandOptionOrControlSoThis // words: draft
             )
         }
         if SystemKeys.editingKeys.contains(combo), SystemKeys.editingContexts.contains(when) {
@@ -576,7 +576,7 @@ enum KeymapValidator {
                 command: command,
                 keys: display,
                 when: when,
-                message: "\(display) is used for editing text in this view." // words: draft
+                message: Copy.Screen.labelIsUsedForEditingTextInThis("\(display)") // words: draft
             )
         }
         return nil

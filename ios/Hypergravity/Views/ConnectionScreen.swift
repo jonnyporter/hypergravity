@@ -32,7 +32,7 @@ struct ConnectionScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScreenHead(title: "Connection")
+            ScreenHead(title: Copy.Screen.labelConnection)
             ScreenPage {
                 VStack(alignment: .leading, spacing: 0) {
                     ConnectionLine(
@@ -44,8 +44,8 @@ struct ConnectionScreen: View {
                     .padding(.top, 8)
                     .padding(.bottom, 18)
                     routes
-                    SectionLabel("This pairing").padding(.top, 20).padding(.bottom, 8)
-                    link(config?.macName ?? "Your Mac", pairedText, to: .pairAgain)
+                    SectionLabel(Copy.Screen.labelThisPairing).padding(.top, 20).padding(.bottom, 8)
+                    link(config?.macName ?? Copy.Screen.labelYourMac, pairedText, to: .pairAgain)
                     if let identity = appState.deviceIdentity {
                         LinkRowLabel(
                             title: Copy.Places.thisDeviceHeading,
@@ -55,7 +55,7 @@ struct ConnectionScreen: View {
                         )
                         .accessibilityElement(children: .combine)
                     }
-                    link("Address and keys", address, to: .byHand)
+                    link(Copy.Screen.labelAddressAndKeys, address, to: .byHand)
                     link(NotificationCopy.title, notificationsNote, to: .notifications)
                     Button { showsWidgets = true } label: {
                         LinkRowLabel(title: GlanceCopy.privacyHeading, note: widgetsNote)
@@ -64,7 +64,7 @@ struct ConnectionScreen: View {
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(.isButton)
                     SectionLabel(Copy.MovingIn.preferencesHeading).padding(.top, 20).padding(.bottom, 8)
-                    link("Colors", "Accent, black hole, changed lines", to: .colors)
+                    link(Copy.Screen.labelColors, Copy.Screen.labelAccentBlackHoleChangedLines, to: .colors)
                     if MovingInPhoneEntry.showsTrackersEntry(support: appState.trackersSupport, isOffline: isOffline) {
                         link(
                             Copy.MovingIn.trackersTitle,
@@ -79,14 +79,14 @@ struct ConnectionScreen: View {
                             to: .imports
                         )
                     }
-                    link("Support Hypergravity", "One-time tip", to: .tip)
-                    license("ghostty", "Ghostty license") // words: draft
-                    license("swiftmath", "SwiftMath license") // words: draft
+                    link(Copy.Screen.labelSupportHypergravity, Copy.Screen.labelOneTimeTip, to: .tip)
+                    license("ghostty", Copy.Screen.labelGhosttyLicense) // words: draft
+                    license("swiftmath", Copy.Screen.labelSwiftmathLicense) // words: draft
                 }
                 .padding(.horizontal, Space.side)
             } bottom: {
                 Button { asksToUnpair = true } label: {
-                    Text("Unpair your Mac").frame(maxWidth: .infinity)
+                    Text(Copy.Screen.labelUnpairYourMac).frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.quiet(HG.bad, .body))
             }
@@ -122,15 +122,15 @@ struct ConnectionScreen: View {
                 .environmentObject(appState)
         }
         .confirmationDialog(
-            "Unpair \(config?.macName ?? "your Mac")?", isPresented: $asksToUnpair, titleVisibility: .visible
+            Copy.Screen.labelUnpair("\(config?.macName ?? "your Mac")"), isPresented: $asksToUnpair, titleVisibility: .visible
         ) {
-            Button("Unpair", role: .destructive) {
+            Button(Copy.Screen.labelUnpair2, role: .destructive) {
                 navigator.home()
                 appState.disconnectAndUnpair()
             }
-            Button("Cancel", role: .cancel) {}
+            Button(Copy.Screen.labelCancel, role: .cancel) {}
         } message: {
-            Text("This device forgets your Mac and its keys. Your sessions stay on the Mac.")
+            Text(Copy.Screen.labelThisDeviceForgetsYourMacAndIts)
         }
     }
 
@@ -141,27 +141,27 @@ struct ConnectionScreen: View {
         let hasLAN = config?.normalizedLANURL.isEmpty == false
         let hasRelay = config?.hasValidWormhole == true
         RouteRow(
-            title: "At home", note: "Direct connection on your Wi-Fi",
+            title: Copy.Screen.labelAtHome, note: Copy.Screen.labelDirectConnectionOnYourWiFi,
             state: state(.lan, isSetUp: hasLAN, isReady: true), isInUse: isInUse(.lan)
         )
         let hasTailscale = config?.normalizedTailscaleURL?.isEmpty == false
         if hasTailscale {
             RouteRow(
-                title: "Tailscale", note: "Direct connection on your private network",
+                title: "Tailscale", note: Copy.Screen.labelDirectConnectionOnYourPrivateNetwork,
                 state: state(.tailscale, isSetUp: true, isReady: true), isInUse: isInUse(.tailscale)
             )
         }
         let macIsOnRelay = appState.serverStatus?.wormholeConnected ?? true
         RouteRow(
-            title: "Away from home",
+            title: Copy.Screen.labelAwayFromHome,
             note: hasRelay && !macIsOnRelay
-                ? "Mac isn’t connected to the relay"
-                : "End-to-end encrypted through the relay",
+                ? Copy.Screen.labelMacIsnTConnectedToTheRelay
+                : Copy.Screen.labelEndToEndEncryptedThroughTheRelay,
             state: state(.wormhole, isSetUp: hasRelay, isReady: macIsOnRelay), isInUse: isInUse(.wormhole)
         )
         Text(hasRelay
             ? Copy.Relay.ways([hasLAN, hasTailscale, hasRelay].filter { $0 }.count)
-            : "To connect away from home, pair again while Hypergravity on your Mac is connected to the relay.")
+            : Copy.Screen.labelToConnectAwayFromHomePairAgain)
             .type(.label)
             .foregroundStyle(HG.muted)
             .fixedSize(horizontal: false, vertical: true)
@@ -173,19 +173,19 @@ struct ConnectionScreen: View {
     private func isInUse(_ other: ActiveRoute) -> Bool { appState.isConnected && route == other }
 
     private func state(_ other: ActiveRoute, isSetUp: Bool, isReady: Bool) -> String {
-        if !isSetUp { return "Not set up" }
-        if isInUse(other) { return "In use" }
+        if !isSetUp { return Copy.Screen.labelNotSetUp }
+        if isInUse(other) { return Copy.Screen.labelInUse }
         // Nothing is known about a way that is not in use while the Mac does not answer.
-        return appState.isConnected ? (isReady ? "Ready" : "Not ready") : ""
+        return appState.isConnected ? (isReady ? Copy.Screen.labelReady : Copy.Screen.labelNotReady) : ""
     }
 
     private func lineWords(unit: String) -> String {
-        guard appState.isConnected else { return appState.connectionIssue == nil ? "Connecting" : "Not connected" }
+        guard appState.isConnected else { return appState.connectionIssue == nil ? Copy.Screen.labelConnecting : Copy.Screen.labelNotConnected }
         let way: String
         switch route {
-        case .lan: way = "Wi-Fi"
+        case .lan: way = Copy.Screen.labelWiFi
         case .tailscale: way = "Tailscale"
-        case .wormhole: way = "Relay"
+        case .wormhole: way = Copy.Screen.labelRelay
         }
         return milliseconds.map { "\(way), \(CountWords.number($0)) \(unit)" } ?? way
     }
@@ -203,16 +203,16 @@ struct ConnectionScreen: View {
     // MARK: Pairing
 
     private var pairedText: String {
-        guard let date = appState.pairedAt else { return "Pair again with a new code" }
+        guard let date = appState.pairedAt else { return Copy.Screen.labelPairAgainWithANewCode }
         let isThisYear = Calendar.current.isDate(date, equalTo: Date(), toGranularity: .year)
-        let day = isThisYear ? date.formatted(.dateTime.day().month(.wide)) : date.formatted(.dateTime.day().month(.wide).year())
-        return "Paired on \(day)"
+        let day = isThisYear ? date.formatted(.dateTime.day().month(.wide).locale(AppLanguage.locale)) : date.formatted(.dateTime.day().month(.wide).year().locale(AppLanguage.locale))
+        return Copy.Screen.labelPairedOn("\(day)")
     }
 
     /// The address without what goes without saying.
     private var address: String {
         let url = [config?.normalizedLANURL, config?.normalizedTailscaleURL].compactMap { $0 }.first { !$0.isEmpty }
-        guard let url else { return "Relay only" }
+        guard let url else { return Copy.Screen.labelRelayOnly }
         return url.hasPrefix("http://") ? String(url.dropFirst(7)) : url
     }
 
@@ -228,8 +228,8 @@ struct ConnectionScreen: View {
             return GlanceCopy.customCount(appState.agentWidgets.count)
         }
         return showTitlesLocked
-            ? "Titles shown on Lock Screen" // words: draft
-            : "Titles hidden on Lock Screen" // words: draft
+            ? Copy.Screen.labelTitlesShownOnLockScreen // words: draft
+            : Copy.Screen.labelTitlesHiddenOnLockScreen // words: draft
     }
 
     private func link(_ title: String, _ note: String, to route: Route) -> some View {

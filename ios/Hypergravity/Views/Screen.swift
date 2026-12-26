@@ -49,7 +49,7 @@ struct BackButton: View {
                 .frame(width: 44, height: 44)
         }
         .buttonStyle(.row)
-        .accessibilityLabel("Back")
+        .accessibilityLabel(Copy.Screen.labelBack)
     }
 }
 
@@ -253,6 +253,6 @@ struct ProblemText: View {
             .type(.small)
             .foregroundStyle(HG.bad)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityLabel("Error: \(text)")
+            .accessibilityLabel(Copy.Screen.labelError("\(text)"))
     }
 }

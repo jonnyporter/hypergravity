@@ -968,7 +968,7 @@ struct MultiRepoChangesContent: View {
     private var offlineRow: some View {
         VStack(alignment: .leading, spacing: 4) {
             if let updatedAt = model.changesUpdatedAt {
-                Text(Copy.Changes.asOf(updatedAt.formatted(date: .omitted, time: .shortened)))
+                Text(Copy.Changes.asOf(updatedAt.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(AppLanguage.locale))))
                     .type(Sized.note)
                     .foregroundStyle(HG.muted)
             } else {

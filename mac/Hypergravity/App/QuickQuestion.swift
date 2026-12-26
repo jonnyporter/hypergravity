@@ -28,7 +28,7 @@ final class QuickQuestion {
         #if HG_TESTING
         _ = choice
         #else
-        if !key.set(choice) { app.problem = "Another app uses \(choice?.text ?? "this shortcut"). Choose another shortcut for the quick question." }
+        if !key.set(choice) { app.problem = Copy.Screen.labelAnotherAppUsesChooseAnotherShortcutFor("\(choice?.text ?? "this shortcut")") }
         #endif
     }
 
@@ -97,7 +97,7 @@ struct QuickView: View {
     let quick: QuickQuestion
     @State private var fieldHeight: CGFloat = 20
 
-    private var prompt: String { quick.sessionID == nil ? "Ask a question" : "Follow up" }
+    private var prompt: String { quick.sessionID == nil ? Copy.Screen.labelAskAQuestion : Copy.Screen.labelFollowUp }
 
     var body: some View {
         @Bindable var quick = quick
@@ -135,13 +135,13 @@ struct QuickView: View {
             }
             HStack {
                 if let folder = quick.sessionID.flatMap(app.session)?.workspacePath ?? app.suggestedFolder {
-                    Text("In \(PathWords.name(folder)). Makes no changes.").type(.macNote).foregroundStyle(HG.dim)
+                    Text(Copy.Screen.labelInMakesNoChanges("\(PathWords.name(folder))")).type(.macNote).foregroundStyle(HG.dim)
                 } else {
-                    Text("Makes no changes.").type(.macNote).foregroundStyle(HG.dim)
+                    Text(Copy.Screen.labelMakesNoChanges).type(.macNote).foregroundStyle(HG.dim)
                 }
                 Spacer()
                 if quick.sessionID != nil {
-                    Button("Open in window", action: quick.openInWindow).buttonStyle(.macQuiet())
+                    Button(Copy.Screen.labelOpenInWindow, action: quick.openInWindow).buttonStyle(.macQuiet())
                 }
             }
             .padding(.horizontal, 22)
@@ -170,7 +170,7 @@ private struct QuickAnswer: View {
                 if answer.isEmpty || socket.agentState != .streaming, socket.agentState.isActive {
                     HStack(spacing: 10) {
                         StatusMark(kind: .working, size: 14)
-                        Text("Working").type(.macRow).foregroundStyle(HG.muted)
+                        Text(Copy.Screen.labelWorking).type(.macRow).foregroundStyle(HG.muted)
                     }
                 }
                 if !answer.isEmpty { MessageText(text: answer).equatable().opensFiles(nil) }

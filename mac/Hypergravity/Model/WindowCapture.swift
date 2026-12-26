@@ -257,7 +257,7 @@ enum WindowCapturePolicy {
             return Copy.Docs.captureLimitReached
         }
         if pictureCount >= mostPictures {
-            return "A message can include at most \(mostPictures) images."
+            return Copy.Screen.labelAMessageCanIncludeAtMostImages("\(mostPictures)")
         }
         return nil
     }
@@ -323,16 +323,16 @@ enum WindowCapturePolicy {
     static func formatByteCount(_ bytes: Int) -> String {
         let clamped = max(0, bytes)
         if clamped < 1_000 {
-            return "\(clamped) B"
+            return Copy.Screen.labelB("\(clamped)")
         }
         if clamped < 1_000_000 {
             let kb = Double(clamped) / 1_000.0
-            let formatted = kb.formatted(.number.precision(.fractionLength(0...1)).locale(CountWords.english))
-            return "\(formatted) KB"
+            let formatted = kb.formatted(.number.precision(.fractionLength(0...1)).locale(AppLanguage.locale))
+            return Copy.Screen.labelKb("\(formatted)")
         }
         let mb = Double(clamped) / 1_000_000.0
-        let formatted = mb.formatted(.number.precision(.fractionLength(0...1)).locale(CountWords.english))
-        return "\(formatted) MB"
+        let formatted = mb.formatted(.number.precision(.fractionLength(0...1)).locale(AppLanguage.locale))
+        return Copy.Screen.labelMb("\(formatted)")
     }
 
     static func chipTitle(for attachment: MessageAttachment) -> String {

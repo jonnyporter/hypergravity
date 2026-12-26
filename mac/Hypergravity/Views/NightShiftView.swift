@@ -33,7 +33,7 @@ extension WindowModel {
         guard !voice.isBusy, voice.state.attachedClip == nil,
               (conversation?.pictures ?? new.pictures).isEmpty, conversation?.pins.isEmpty != false,
               !task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            nightNotice = "Enter a text task without attachments." // words: draft
+            nightNotice = Copy.Screen.labelEnterATextTaskWithoutAttachments // words: draft
             return
         }
         guard let folder else { nightNotice = Copy.Night.nonGitRefusal; return }
@@ -158,7 +158,7 @@ struct NightShiftView: View {
                             run {
                                 issues = try await client.fetchProjectIssues(path: project.path).issues
                                 issuePath = project.path
-                                if issues.isEmpty { problem = "No open issues." } // words: draft
+                                if issues.isEmpty { problem = Copy.Screen.labelNoOpenIssues } // words: draft
                             }
                         }
                     }
@@ -174,8 +174,8 @@ struct NightShiftView: View {
     private var settingsForm: some View {
         VStack(alignment: .leading) {
             Stepper(settings.morningTargetLabel, value: $settings.morningHour, in: 4...11)
-            Stepper("Keep \(settings.diskFloorGB.formatted()) GB free", value: $settings.diskFloorGB, in: 1...100) // words: draft
-            Toggle("Only when idle", isOn: $settings.onlyWhenIdle) // words: draft
+            Stepper(Copy.Screen.labelKeepGbFree("\(settings.diskFloorGB.formatted(.number.locale(AppLanguage.locale)))"), value: $settings.diskFloorGB, in: 1...100) // words: draft
+            Toggle(Copy.Screen.labelOnlyWhenIdle, isOn: $settings.onlyWhenIdle) // words: draft
             Button(Copy.Night.save) {
                 run {
                     _ = try await client.updateNightSettings(.init(morningHour: settings.morningHour,
@@ -193,12 +193,12 @@ struct NightShiftView: View {
                 .filter { !$0.isEmpty }.joined(separator: " · ")).type(.macNote)
             Text("\(item.agentMode.rawValue) · \(item.sandboxPolicy.rawValue)").type(.macMonoSmall)
             if item.autoApprove {
-                Text("Workspace edits are allowed. Unapproved commands wait for you.").type(.macNote) // words: draft
+                Text(Copy.Screen.labelWorkspaceEditsAreAllowedUnapprovedCommandsWait).type(.macNote) // words: draft
             }
             if let items = plan?.items, app.night?.shift?.state == .draft {
                 HStack {
                     ForEach([-1, 1], id: \.self) { offset in
-                        Button(offset < 0 ? "Move up" : "Move down") { // words: draft
+                        Button(offset < 0 ? Copy.Screen.labelMoveUp : Copy.Screen.labelMoveDown) { // words: draft
                             let ids = NightQueueState.moveItem(in: items, fromID: item.id, offset: offset)
                             run { _ = try await client.reorderNightPlan(ids: ids) }
                         }.disabled((offset < 0 ? items.first : items.last)?.id == item.id)

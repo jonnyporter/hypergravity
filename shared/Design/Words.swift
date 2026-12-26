@@ -259,8 +259,6 @@ enum CountWords {
 
     /// "1,200"
     static func number(_ count: Int) -> String { count.formatted(.number.locale(AppLanguage.locale)) }
-    /// "1 commit" or "1,200 commits"
-    static func number(_ count: Int, _ one: String, _ many: String) -> String { "\(number(count)) \(count == 1 ? one : many)" }
 
     static func files(_ count: Int) -> String { trPlural("CountWords.file", count, "{1} file", "{1} files", CountWords.number(count)) }
     static func lines(_ count: Int) -> String { trPlural("CountWords.line", count, "{1} line", "{1} lines", CountWords.number(count)) }

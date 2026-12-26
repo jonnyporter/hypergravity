@@ -972,7 +972,7 @@ final class MacToolsStore {
             let answer = try await helper.deleteToolServer(id: id)
             guard storeEpoch == epoch else { return false }
             guard answer.deleted else {
-                serverProblems[id] = "Couldn’t remove server." // words: draft
+                serverProblems[id] = Copy.Screen.labelCouldnTRemoveServer // words: draft
                 return false
             }
             if var latest = snapshot {
@@ -1689,7 +1689,7 @@ struct ToolsView: View {
                 NoticeView(notice: notice)
                     .frame(maxWidth: 460)
             } else {
-                Text("Your Mac isn’t responding.") // words: draft
+                Text(Copy.Screen.labelYourMacIsnTResponding) // words: draft
                     .type(.macBody)
                     .foregroundStyle(HG.muted)
                     .multilineTextAlignment(.center)
@@ -1836,7 +1836,7 @@ struct ToolsView: View {
 
             switch overview.serversState {
             case .unreachable:
-                emptyNote("Your Mac isn’t responding.") // words: draft
+                emptyNote(Copy.Screen.labelYourMacIsnTResponding) // words: draft
             case .looking:
                 emptyNote(Copy.Tools.looking)
             case .empty:
@@ -1941,7 +1941,7 @@ struct ToolsView: View {
 
             switch overview.skillsState {
             case .unreachable:
-                emptyNote("Your Mac isn’t responding.") // words: draft
+                emptyNote(Copy.Screen.labelYourMacIsnTResponding) // words: draft
             case .looking:
                 emptyNote(Copy.Tools.looking)
             case .empty:

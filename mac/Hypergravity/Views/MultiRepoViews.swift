@@ -1948,7 +1948,7 @@ struct MultiRepoChangesView<Fallback: View>: View {
 
     private func ask() {
         if conversation.draft.isEmpty {
-            conversation.draft = "Review the changes in this folder and explain each one. Do not edit files."
+            conversation.draft = Copy.Screen.labelReviewTheChangesInThisFolderAnd
         }
         if width >= 0, window.hasSide { window.focus() }
     }
@@ -2864,7 +2864,7 @@ struct MultiRepoProjectReposSection: View {
                             TextField(
                                 Copy.Multi.targetBranch,
                                 text: bindingForRow(row.id, \.target, fallback: row.target),
-                                prompt: Text(verbatim: "main").foregroundStyle(HG.dim)
+                                prompt: Text(verbatim: Copy.Transcript.branchExample).foregroundStyle(HG.dim)
                             )
                             .textFieldStyle(.plain)
                             .type(.macMonoSmall)

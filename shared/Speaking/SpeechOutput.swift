@@ -198,7 +198,7 @@ final class SpeechOutput: ObservableObject {
     }
 
     private static func resolveVoice(language: String?) -> AVSpeechSynthesisVoice? {
-        let preferred = language ?? Locale.current.identifier
+        let preferred = language ?? AppLanguage.locale.identifier
         if let exact = AVSpeechSynthesisVoice(language: preferred) {
             return exact
         }

@@ -30,7 +30,7 @@ struct DecisionsView: View {
             TopBar(hasRule: true) {
                 Text(Copy.Decisions.title).type(.macBar)
                 Spacer()
-                Button("Close") { window.closeDecisions() } // words: draft
+                Button(Copy.Screen.labelClose) { window.closeDecisions() } // words: draft
                     .buttonStyle(.macQuiet())
             }
             ScrollView {

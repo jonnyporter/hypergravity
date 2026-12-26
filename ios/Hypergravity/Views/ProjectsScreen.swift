@@ -58,7 +58,7 @@ struct ProjectsScreen: View {
                     if !appState.supportsProjects {
                         WorkHead(title: Copy.Project.updateMac)
                     } else if appState.projects.isEmpty {
-                        Text("No projects yet.") // words: draft
+                        Text(Copy.Screen.labelNoProjectsYet) // words: draft
                             .type(Sized.row)
                             .foregroundStyle(HG.muted)
                             .padding(.horizontal, Space.side)

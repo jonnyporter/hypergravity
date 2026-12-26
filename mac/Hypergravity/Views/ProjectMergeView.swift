@@ -26,11 +26,11 @@ enum ProjectMergePolicy {
         var id: String { hours.map(String.init) ?? "never" }
     }
 
-    static let standardAutoTrashOptions: [AutoTrashOption] = [
+    static var standardAutoTrashOptions: [AutoTrashOption] { [
         AutoTrashOption(hours: nil, title: Copy.MergeQueue.autoTrashNever, update: .disable),
         AutoTrashOption(hours: 24, title: Copy.MergeQueue.autoTrashDay, update: .hours(24)),
         AutoTrashOption(hours: 168, title: Copy.MergeQueue.autoTrashWeek, update: .hours(168)),
-    ]
+    ] }
 
     static func autoTrashOptions(currentHours: Int?) -> [AutoTrashOption] {
         guard let currentHours, currentHours >= 1,
@@ -1003,7 +1003,7 @@ struct ProjectMergeView: View {
                             .disabled(effectiveReadOnly || model.isLoadingRequests)
                         }
                         if let failed = model.failedOpenRequest, let url = failed.safeURL {
-                            let hostName = failed.host?.displayName ?? host?.kind?.displayName ?? "GitHub"
+                            let hostName = failed.host?.displayName ?? host?.kind?.displayName ?? Copy.Screen.labelGithub
                             Button(Copy.PullRequest.openOn(hostName)) { openURL(url) }
                                 .buttonStyle(.macQuiet(HG.accentText))
                         }
@@ -1230,7 +1230,7 @@ struct ProjectMergeView: View {
                         .type(.macNote)
                         .foregroundStyle(HG.muted)
                     if let url = WorkSteps.safeHTTPSURL(result.url) {
-                        Button(Copy.PullRequest.openOn(result.host?.displayName ?? "GitHub")) { openURL(url) }
+                        Button(Copy.PullRequest.openOn(result.host?.displayName ?? Copy.Screen.labelGithub)) { openURL(url) }
                             .buttonStyle(.macQuiet(HG.accentText))
                     }
                 }
@@ -1318,7 +1318,7 @@ struct ProjectMergeView: View {
             guard !Task.isCancelled else { return }
             if !app.sessions.contains(where: { $0.id == sessionID }),
                app.session(sessionID) == nil {
-                model.requestsProblem = "Couldn’t open pull request session. Try again." // words: draft
+                model.requestsProblem = Copy.Screen.labelCouldnTOpenPullRequestSessionTry // words: draft
                 return
             }
             if let onOpenSession {

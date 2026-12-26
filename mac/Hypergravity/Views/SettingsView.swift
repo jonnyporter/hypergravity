@@ -8,12 +8,12 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .general: return "General"
+        case .general: return Copy.Screen.labelGeneral
         case .models: return Copy.Models.settingsName
         case .agents: return Copy.Agents.name
-        case .colors: return "Colors"
-        case .connection: return "Connection"
-        case .keyboard: return "Keyboard"
+        case .colors: return Copy.Screen.labelColors
+        case .connection: return Copy.Screen.labelConnection
+        case .keyboard: return Copy.Screen.labelKeyboard
         case .trackers: return Copy.MovingIn.trackersTitle
         }
     }
@@ -101,8 +101,8 @@ private struct GeneralPage: View {
             OpenAtStartRow(hasRule: false)
             SwitchRow(title: MacWords.staysInMenuBar, note: MacWords.staysInMenuBarNote, isOn: $preferences.showsMenuBarItem)
             SwitchRow(
-                title: "Keep Mac awake while working",
-                note: "Only while a session is working. A sleeping Mac can’t be reached from your phone. The screen may go dark.",
+                title: Copy.Screen.labelKeepMacAwakeWhileWorking,
+                note: Copy.Screen.labelOnlyWhileASessionIsWorkingA,
                 isOn: $preferences.keepsAwake
             )
             .onChange(of: preferences.keepsAwake) { _, _ in app.updateKeepAwake() }
@@ -110,15 +110,15 @@ private struct GeneralPage: View {
             NotificationsSection()
             GlanceSettings()
 
-            MacLabel("Quick question").padding(.top, 24).padding(.bottom, 6)
+            MacLabel(Copy.Screen.labelQuickQuestion).padding(.top, 24).padding(.bottom, 6)
             SwitchRow(
-                title: "Ask from any app",
-                note: "Opens a small window for one question. Reads files and answers. Changes nothing.",
+                title: Copy.Screen.labelAskFromAnyApp,
+                note: Copy.Screen.labelOpensASmallWindowForOneQuestion,
                 isOn: $preferences.hasQuickQuestion
             )
             if preferences.hasQuickQuestion {
                 HStack {
-                    Text("Shortcut").type(.macRow).foregroundStyle(HG.ink)
+                    Text(Copy.Screen.labelShortcut).type(.macRow).foregroundStyle(HG.ink)
                     Spacer()
                     KeyRecorder(choice: $preferences.quickQuestionKey)
                 }
@@ -129,10 +129,10 @@ private struct GeneralPage: View {
             if let tool = TerminalTool.ofThisApp { TerminalRow(tool: tool) }
 
             if let settings = app.settings {
-                MacLabel("Your phone").padding(.top, 24).padding(.bottom, 6)
+                MacLabel(Copy.Screen.labelYourPhone).padding(.top, 24).padding(.bottom, 6)
                 HStack(spacing: 12) {
-                    MacRowText(title: "Default folder", note: PathWords.short(settings.defaultWorkspace))
-                    Button("Choose") {
+                    MacRowText(title: Copy.Screen.labelDefaultFolder, note: PathWords.short(settings.defaultWorkspace))
+                    Button(Copy.Screen.labelChoose) {
                         FolderPanel.choose(from: settings.defaultWorkspace) { folder in
                             Task { await app.change(HelperSettingsChange(defaultWorkspace: folder)) }
                         }
@@ -208,19 +208,19 @@ private struct TerminalRow: View {
     @State private var problem: String?
 
     var body: some View {
-        MacLabel("Terminal").padding(.top, 24).padding(.bottom, 6)
+        MacLabel(Copy.Screen.labelTerminal).padding(.top, 24).padding(.bottom, 6)
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
-                MacRowText(title: "Hypergravity in Terminal", note: note, noteLines: nil)
+                MacRowText(title: Copy.Screen.labelHypergravityInTerminal, note: note, noteLines: nil)
                 switch state {
                 case .missing:
                     if tool.place != nil {
-                        Button("Install hyg") { change { try tool.install() } }.buttonStyle(.macPill(isFilled: false, height: 28))
+                        Button(Copy.Screen.labelInstallHyg) { change { try tool.install() } }.buttonStyle(.macPill(isFilled: false, height: 28))
                     } else {
-                        Button("Copy command") { Clipboard.copy(tool.command) }.buttonStyle(.macPill(isFilled: false, height: 28))
+                        Button(Copy.Screen.labelCopyCommand) { Clipboard.copy(tool.command) }.buttonStyle(.macPill(isFilled: false, height: 28))
                     }
                 case .installed:
-                    Button("Remove") { change { tool.remove() } }.buttonStyle(.macPill(isFilled: false, height: 28))
+                    Button(Copy.Screen.labelRemove) { change { tool.remove() } }.buttonStyle(.macPill(isFilled: false, height: 28))
                 case .taken:
                     EmptyView()
                 }
@@ -236,10 +236,10 @@ private struct TerminalRow: View {
     private var note: String {
         switch state {
         case .missing:
-            let what = "Run hyg from any folder to start sessions, follow progress, and get answers."
-            return tool.place == nil ? "\(what) Installing requires your password, so run the command yourself." : what
-        case let .installed(place): return "Run hyg from any folder. Installed at \(PathWords.short(place))."
-        case let .taken(path): return "Another program already uses hyg at \(PathWords.short(path))."
+            let what = Copy.Screen.labelRunHygFromAnyFolderToStart
+            return tool.place == nil ? Copy.Screen.labelInstallingRequiresYourPasswordSoRunThe("\(what)") : what
+        case let .installed(place): return Copy.Screen.labelRunHygFromAnyFolderInstalledAt("\(PathWords.short(place))")
+        case let .taken(path): return Copy.Screen.labelAnotherProgramAlreadyUsesHygAt("\(PathWords.short(path))")
         }
     }
 
@@ -280,12 +280,12 @@ private struct KeyRecorder: View {
     var body: some View {
         HStack(spacing: 12) {
             if monitor == nil, choice != .original {
-                Button("Reset to \(KeyChoice.original.text)") { choice = .original }.buttonStyle(.macQuiet())
+                Button(Copy.Screen.labelResetTo("\(KeyChoice.original.text)")) { choice = .original }.buttonStyle(.macQuiet())
             }
-            Button(monitor == nil ? choice.text : "Press new shortcut") { monitor == nil ? start() : stop() }
+            Button(monitor == nil ? choice.text : Copy.Screen.labelPressNewShortcut) { monitor == nil ? start() : stop() }
                 .buttonStyle(.macPill(isFilled: false, height: 28))
-                .accessibilityLabel("Quick question shortcut")
-                .accessibilityValue(monitor == nil ? choice.text : "Press new shortcut")
+                .accessibilityLabel(Copy.Screen.labelQuickQuestionShortcut)
+                .accessibilityValue(monitor == nil ? choice.text : Copy.Screen.labelPressNewShortcut)
         }
         .onDisappear(perform: stop)
     }
@@ -330,7 +330,7 @@ private struct AgentsPage: View {
         var title: String {
             switch self {
             case let .account(agent): return Copy.Agents.removeAccountQuestion(agent.displayName)
-            case let .acp(agent): return "Remove \(agent.displayName)? Sessions stay." // words: draft
+            case let .acp(agent): return Copy.Screen.labelRemoveSessionsStay("\(agent.displayName)") // words: draft
             case let .endpoint(agent): return Copy.Agents.removeEndpointQuestion(agent.displayName)
             }
         }
@@ -1373,19 +1373,19 @@ private struct ConnectionPage: View {
         PageScroll {
             helper
             if !app.isOldHelper {
-                MacLabel("Phones").padding(.top, 24).padding(.bottom, 6)
+                MacLabel(Copy.Screen.labelPhones).padding(.top, 24).padding(.bottom, 6)
             }
             if let settings = app.settings {
                 SwitchRow(
-                    title: "Reach this Mac from anywhere",
-                    note: "Uses an end-to-end encrypted relay that only forwards sealed messages and can’t read them. When off, phones connect only on the same network.",
+                    title: Copy.Screen.labelReachThisMacFromAnywhere,
+                    note: Copy.Screen.labelUsesAnEndToEndEncryptedRelay,
                     isOn: Binding(get: { settings.relayEnabled }, set: { on in Task { await app.change(HelperSettingsChange(relayEnabled: on)) } })
                 )
                 if settings.relayEnabled {
                     RelayLine(isConnected: settings.relayConnected)
                 }
             } else if app.isOldHelper {
-                Text("Hypergravity on your Mac is an older version. Change its settings in Terminal.")
+                Text(Copy.Screen.labelHypergravityOnYourMacIsAnOlder)
                     .type(.macRow)
                     .foregroundStyle(HG.muted)
                     .padding(.vertical, 16)
@@ -1415,17 +1415,17 @@ private struct ConnectionPage: View {
             HStack(spacing: 12) {
                 switch app.supervisor.state {
                 case let .running(running) where running.owner == .app:
-                    MacRowText(title: "Running in this app", note: "Port \(running.port). Stops when you quit.")
+                    MacRowText(title: Copy.Screen.labelRunningInThisApp, note: Copy.Screen.labelPortStopsWhenYouQuit("\(running.port)"))
                 case let .running(running):
                     MacRowText(
-                        title: "Running outside this app",
-                        note: "Hypergravity \(running.version) was already running on port \(running.port), possibly from Terminal. This app uses it and leaves it running.",
+                        title: Copy.Screen.labelRunningOutsideThisApp,
+                        note: Copy.Screen.labelHypergravityWasAlreadyRunningOnPortPossibly("\(running.version)", "\(running.port)"),
                         noteLines: nil
                     )
                 default:
-                    MacRowText(title: "Starting", note: "One moment")
+                    MacRowText(title: Copy.Screen.labelStarting, note: Copy.Screen.labelOneMoment)
                 }
-                Button("Show log") { Outside.showInFinder(app.supervisor.files.log.path) }.buttonStyle(.macQuiet())
+                Button(Copy.Screen.labelShowLog) { Outside.showInFinder(app.supervisor.files.log.path) }.buttonStyle(.macQuiet())
             }
         }
     }
@@ -1438,8 +1438,8 @@ private struct PhonesRow: View {
         let phone = app.phones.first(where: \.connected)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
-                MacRowText(title: phone == nil ? "No phone connected" : "Phone connected", note: phone?.place)
-                Button("Pair a phone") { Desk.shared.openPairing() }.buttonStyle(.macPill(isFilled: false, height: 28))
+                MacRowText(title: phone == nil ? Copy.Screen.labelNoPhoneConnected : Copy.Screen.labelPhoneConnected, note: phone?.place)
+                Button(Copy.Screen.labelPairAPhone) { Desk.shared.openPairing() }.buttonStyle(.macPill(isFilled: false, height: 28))
             }
             .frame(minHeight: 50)
             .overlay(alignment: .top) { Rule() }
@@ -1494,14 +1494,14 @@ private struct KeyboardPage: View {
             Grid(alignment: .topLeading, horizontalSpacing: 36, verticalSpacing: 28) {
                 GridRow {
                     group(.sessions, extras: [
-                        ("Open sessions 1 to 9", "⌘1 to ⌘9"),
-                        ("Undo last list change", "⌘Z"), // words: draft
+                        (Copy.Screen.labelOpenSessionsTo, Copy.Screen.labelTo),
+                        (Copy.Screen.labelUndoLastListChange, "⌘Z"), // words: draft
                     ])
-                    group(.message, extras: [("New line", "⌥Return")])
+                    group(.message, extras: [(Copy.Screen.labelNewLine, "⌥Return")])
                 }
                 GridRow {
                     group(.window)
-                    group(.more, extras: app.preferences.hasQuickQuestion ? [("Quick question", app.preferences.quickQuestionKey.text)] : [])
+                    group(.more, extras: app.preferences.hasQuickQuestion ? [(Copy.Screen.labelQuickQuestion, app.preferences.quickQuestionKey.text)] : [])
                 }
             }
         }
@@ -1509,7 +1509,7 @@ private struct KeyboardPage: View {
 
     private func group(_ group: AppCommand.Group, extras: [(String, String)] = []) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            MacLabel(group.rawValue).padding(.bottom, 6)
+            MacLabel(group.title).padding(.bottom, 6)
             ForEach(group.commands) { row($0.explanation, $0.keys) }
             ForEach(Array(extras.enumerated()), id: \.offset) { _, extra in
                 row(extra.0, extra.1)

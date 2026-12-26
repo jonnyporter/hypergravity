@@ -11,7 +11,7 @@ struct DecisionCards: View {
         VStack(alignment: .leading, spacing: 16) {
             if let problem = model.problem {
                 Text(problem).foregroundStyle(HG.bad)
-                Button("Try again") { Task { await model.refresh() } } // words: draft
+                Button(Copy.Screen.labelTryAgain) { Task { await model.refresh() } } // words: draft
             }
             if model.busy {
                 ProgressView(Copy.Decisions.checking)
@@ -113,9 +113,9 @@ struct DecisionCards: View {
                 choice(item.options[i], filled: i == 0) { model.reply(item.options[i], on: item) }
             }
             if item.allowCustom {
-                TextField("Answer", text: $model.answer, axis: .vertical) // words: draft
+                TextField(Copy.Screen.labelAnswer, text: $model.answer, axis: .vertical) // words: draft
                     .focused($enteringAnswer)
-                choice("Send", filled: item.options.isEmpty) { // words: draft
+                choice(Copy.Screen.labelSend, filled: item.options.isEmpty) { // words: draft
                     model.reply(model.answer, on: item, custom: true)
                 }.disabled(model.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }

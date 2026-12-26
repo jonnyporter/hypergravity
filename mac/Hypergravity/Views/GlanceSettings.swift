@@ -48,7 +48,7 @@ struct GlanceSettings: View {
         }
         if let problem {
             Text(problem).foregroundStyle(HG.bad)
-            Button("Try again") { Task { await load() } }.buttonStyle(.macQuiet()) // words: draft
+            Button(Copy.Screen.labelTryAgain) { Task { await load() } }.buttonStyle(.macQuiet()) // words: draft
         }
     }
 

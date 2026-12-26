@@ -15,12 +15,12 @@ struct WelcomeView: View {
         HStack(spacing: 52) {
             PhoneInOrbit().frame(width: 330, height: 330)
             VStack(alignment: .leading, spacing: 0) {
-                Text("Work from your phone")
+                Text(Copy.Screen.labelWorkFromYourPhone)
                     .type(TypeStyle(face: .serif, size: 42, lineHeight: 1.08, tracking: -0.84))
                     .foregroundStyle(HG.ink)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
-                Text("This Mac runs the sessions. From your phone, start work, follow progress, and approve changes. Your phone can connect only while Hypergravity is open on this Mac.")
+                Text(Copy.Screen.labelThisMacRunsTheSessionsFromYour)
                     .type(.macBody)
                     .foregroundStyle(HG.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -31,15 +31,15 @@ struct WelcomeView: View {
                 Rule()
                 HStack(spacing: 10) {
                     if hasPhone {
-                        Button("Done") { finish(pairs: false) }.buttonStyle(.macPill(height: 36)).keyboardShortcut(.defaultAction)
-                        Button("Pair another phone") { finish(pairs: true) }.buttonStyle(.macPill(isFilled: false, height: 36))
+                        Button(Copy.Screen.labelDone) { finish(pairs: false) }.buttonStyle(.macPill(height: 36)).keyboardShortcut(.defaultAction)
+                        Button(Copy.Screen.labelPairAnotherPhone) { finish(pairs: true) }.buttonStyle(.macPill(isFilled: false, height: 36))
                     } else {
-                        Button("Pair your phone") { finish(pairs: true) }.buttonStyle(.macPill(height: 36)).keyboardShortcut(.defaultAction)
-                        Button("Later") { finish(pairs: false) }.buttonStyle(.macPill(isFilled: false, height: 36))
+                        Button(Copy.Screen.labelPairYourPhone) { finish(pairs: true) }.buttonStyle(.macPill(height: 36)).keyboardShortcut(.defaultAction)
+                        Button(Copy.Screen.labelLater) { finish(pairs: false) }.buttonStyle(.macPill(isFilled: false, height: 36))
                     }
                 }
                 .padding(.top, 20)
-                Text("You can change both in Settings.")
+                Text(Copy.Screen.labelYouCanChangeBothInSettings)
                     .type(.macNote)
                     .foregroundStyle(HG.dim)
                     .padding(.top, 12)

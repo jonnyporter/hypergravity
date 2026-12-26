@@ -112,7 +112,7 @@ struct GlanceWidgetsScreen: View {
             Button(GlanceCopy.removeButton, role: .destructive) {
                 remove(widget)
             }
-            Button("Cancel", role: .cancel) {} // words: draft
+            Button(Copy.Screen.labelCancel, role: .cancel) {} // words: draft
         }
     }
 

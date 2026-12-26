@@ -59,12 +59,12 @@ struct HypergravityApp: App {
                     Button(GlanceCopy.linkKeepDraft, role: .cancel) {}
                     Button(GlanceCopy.linkReplaceDraft, role: .destructive) { prepare(draft) }
                 }
-                .alert("Open guest link in your browser?", isPresented: Binding( // words: draft
+                .alert(Copy.Screen.labelOpenGuestLinkInYourBrowser, isPresented: Binding( // words: draft
                     get: { guestURL != nil },
                     set: { if !$0 { guestURL = nil } }
                 ), presenting: guestURL) { url in
-                    Button("Open") { UIApplication.shared.open(url) } // words: draft
-                    Button("Cancel", role: .cancel) {} // words: draft
+                    Button(Copy.Screen.labelOpen) { UIApplication.shared.open(url) } // words: draft
+                    Button(Copy.Screen.labelCancel, role: .cancel) {} // words: draft
                 }
                 .alert(linkError ?? "", isPresented: Binding(
                     get: { linkError != nil },
@@ -279,17 +279,17 @@ private struct RootView: View {
         // Another Mac, or none: whatever is open belongs to the old one.
         .onChange(of: appState.pairingGeneration) { _, _ in navigator.home() }
         .alert(
-            "Pair with \(appState.pendingPairingProposal?.macName ?? "another Mac") instead?",
+            Copy.Screen.labelPairWithInstead("\(appState.pendingPairingProposal?.macName ?? "another Mac")"),
             isPresented: Binding(
                 get: { appState.pendingPairingProposal != nil },
                 set: { if !$0 { appState.cancelPendingPairing() } }
             ),
             presenting: appState.pendingPairingProposal
         ) { _ in
-            Button("Pair", role: .destructive) { appState.confirmPendingPairing() }
-            Button("Cancel", role: .cancel) { appState.cancelPendingPairing() }
+            Button(Copy.Screen.labelPair, role: .destructive) { appState.confirmPendingPairing() }
+            Button(Copy.Screen.labelCancel, role: .cancel) { appState.cancelPendingPairing() }
         } message: { proposal in
-            Text("Already paired with \(appState.connectionConfig?.macName ?? "another Mac"). The new Mac is at \(proposal.preferredBaseURL ?? "an unknown address").")
+            Text(Copy.Screen.labelAlreadyPairedWithTheNewMacIs("\(appState.connectionConfig?.macName ?? "another Mac")", "\(proposal.preferredBaseURL ?? "an unknown address")"))
         }
     }
 }

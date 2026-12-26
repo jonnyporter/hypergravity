@@ -67,7 +67,7 @@ struct UnloadConfirmation: ViewModifier {
                 pendingOffer = nil
                 Task { await appState.performModelOffer(offer) }
             }
-            Button("Cancel", role: .cancel) { pendingOffer = nil }
+            Button(Copy.Screen.labelCancel, role: .cancel) { pendingOffer = nil }
         } message: {
             Text(Copy.Unload.note(sessions: workingCount))
         }
@@ -114,7 +114,7 @@ struct ModelPageScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScreenHead(title: "Your \(mac)", isQuiet: true)
+            ScreenHead(title: Copy.Screen.labelYour("\(mac)"), isQuiet: true)
             if let model {
                 page(model)
             } else {
@@ -185,7 +185,7 @@ struct ModelPageScreen: View {
                             }
                         }
                         .buttonStyle(.pill(.removing))
-                        Button("Cancel") { work?.cancelTrash() }
+                        Button(Copy.Screen.labelCancel) { work?.cancelTrash() }
                             .buttonStyle(.pill(.outlined))
                     }
                     .padding(.top, 26)

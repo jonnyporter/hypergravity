@@ -1,0 +1,50 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "Answer in ${applicationName}": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Answer in ${applicationName}"
+          }
+        }
+      }
+    },
+    "Check work in ${applicationName}": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check work in ${applicationName}"
+          }
+        }
+      }
+    },
+    "Open a session in ${applicationName}": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open a session in ${applicationName}"
+          }
+        }
+      }
+    },
+    "Start a session in ${applicationName}": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start a session in ${applicationName}"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

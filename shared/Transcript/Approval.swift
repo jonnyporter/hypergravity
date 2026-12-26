@@ -30,33 +30,33 @@ struct ApprovalText: Equatable {
         let file = path.map(PathWords.name)
         let isNew = approval.toolName == "write_file" && diff?.isNewFile == true
         if isCommand {
-            title = "Run this command?"
+            title = Copy.Screen.labelRunThisCommand
             wantsCode = command.map(Self.inOneLine).flatMap { $0.isEmpty ? nil : $0 }
-            wants = wantsCode == nil ? "Waiting to run a command" : "Waiting to run"
+            wants = wantsCode == nil ? Copy.Transcript.labelWaitingToRunACommand : Copy.Transcript.labelWaitingToRun
             wantsRest = ""
         } else if isChange, let file {
-            title = isNew ? "Create \(file)?" : "Change \(file)?"
-            wants = isNew ? "Waiting to create" : "Waiting to change"
+            title = isNew ? Copy.Transcript.labelCreate("\(file)") : Copy.Transcript.labelChange("\(file)")
+            wants = isNew ? Copy.Transcript.labelWaitingToCreate : Copy.Transcript.labelWaitingToChange
             wantsCode = file
             wantsRest = diff.map { ", \(CountWords.changes(added: $0.added, removed: $0.removed))" } ?? ""
         } else if approval.toolName == "web_fetch", let url = arguments["url"] as? String {
-            title = "Read this web page?"
-            wants = "Waiting to read"
+            title = Copy.Screen.labelReadThisWebPage
+            wants = Copy.Transcript.labelWaitingToRead
             wantsCode = StepWords.webPlace(url)
             wantsRest = ""
         } else if approval.toolName == "web_search" {
-            title = "Search the web?"
+            title = Copy.Screen.labelSearchTheWeb
             wantsCode = (arguments["query"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-            wants = wantsCode == nil ? "Waiting to search the web" : "Waiting to search the web for"
+            wants = wantsCode == nil ? Copy.Transcript.labelWaitingToSearchTheWeb : Copy.Transcript.labelWaitingToSearchTheWebFor
             wantsRest = ""
         } else if let tool = arguments["tool"] as? String {
-            title = "Use \(tool)?"
-            wants = "Waiting to use"
+            title = Copy.Screen.labelUse("\(tool)")
+            wants = Copy.Transcript.labelWaitingToUse
             wantsCode = tool
             wantsRest = ""
         } else {
-            title = "Allow this step?"
-            wants = "Waiting for approval to continue"
+            title = Copy.Screen.labelAllowThisStep
+            wants = Copy.Transcript.labelWaitingForApprovalToContinue
             wantsCode = nil
             wantsRest = ""
         }

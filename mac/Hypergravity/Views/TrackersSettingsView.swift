@@ -36,7 +36,7 @@ enum TrackerValidationError: Error, Equatable, Sendable {
         case .emptyKey: return Copy.MovingIn.trackersKeyRequired
         case .invalidURL: return Copy.MovingIn.trackersURLError
         case .emptyIssueKey: return Copy.MovingIn.trackersChooseIssueError
-        case .invalidIssueKey: return "Enter a valid issue key without slashes." // words: draft
+        case .invalidIssueKey: return Copy.Screen.labelEnterAValidIssueKeyWithoutSlashes // words: draft
         case .invalidPRURL: return Copy.MovingIn.trackersPRURLError
         }
     }
@@ -526,7 +526,7 @@ final class TrackersSettingsModel {
             return validation.message
         }
         guard let claim = beginAdapterMutation(adapterID) else {
-            return "Wait for the current change to finish." // words: draft
+            return Copy.Screen.labelWaitForTheCurrentChangeToFinish // words: draft
         }
         defer { endAdapterMutation(adapterID, modelGen: claim.modelGen, token: claim.token) }
         do {
@@ -541,7 +541,7 @@ final class TrackersSettingsModel {
         } catch {
             guard claim.modelGen == modelGeneration else { return Copy.Agents.notConnected }
             if error.isCancellation {
-                return "Canceled before saving." // words: draft
+                return Copy.Screen.labelCanceledBeforeSaving // words: draft
             }
             if let apiError = error as? APIError, apiError.isOlderHelperRoute {
                 hostsMutationEpoch &+= 1
@@ -841,7 +841,7 @@ final class TrackersSettingsModel {
             return validation.message
         }
         guard !isLinkingPR else {
-            return "Wait for the current change to finish." // words: draft
+            return Copy.Screen.labelWaitForTheCurrentChangeToFinish // words: draft
         }
         let tracker = issuesTracker ?? binding?.effectiveIssueTracker
         let request = LinkPullRequestRequest(path: path, prURL: valid.prURL, tracker: tracker)
@@ -888,7 +888,7 @@ final class TrackersSettingsModel {
                 return Copy.Agents.notConnected
             }
             if error.isCancellation {
-                return "Canceled before linking." // words: draft
+                return Copy.Screen.labelCanceledBeforeLinking // words: draft
             }
             let message = Self.errorMessage(for: error)
             linkPRProblem = message
@@ -1596,7 +1596,7 @@ struct TrackersSettingsView: View {
             .padding(.top, 20)
 
             if effective == nil {
-                Text("Choose a tracker or Git host to load issues.") // words: draft
+                Text(Copy.Screen.labelChooseATrackerOrGitHostTo) // words: draft
                     .type(.macNote)
                     .foregroundStyle(HG.muted)
             } else if model.issuesUnsupported || model.issuesTrackerIgnored {
@@ -1677,7 +1677,7 @@ struct TrackersSettingsView: View {
     }
 
     private var loadIssuesButton: some View {
-        Button(model.isLoadingIssues ? Copy.Issues.checking : "Load issues") { // words: draft
+        Button(model.isLoadingIssues ? Copy.Issues.checking : Copy.Screen.labelLoadIssues) { // words: draft
             Task { await model.loadIssues(page: 1, append: false, query: model.issueQuery) }
         }
         .buttonStyle(.macQuiet(HG.accentText))
@@ -1836,7 +1836,7 @@ private struct TrackerTokenSheet: View {
                 SecureField(
                     "",
                     text: $draft.token,
-                    prompt: Text(adapter.hasToken ? "Enter new key to replace" : Copy.MovingIn.trackersKeyPlaceholder).foregroundStyle(HG.dim) // words: draft
+                    prompt: Text(adapter.hasToken ? Copy.Screen.labelEnterNewKeyToReplace : Copy.MovingIn.trackersKeyPlaceholder).foregroundStyle(HG.dim) // words: draft
                 )
                 .textFieldStyle(.plain)
                 .type(.macMono)
@@ -1942,7 +1942,7 @@ private struct LinkPullRequestSheet: View {
                 .type(.macTitle)
                 .foregroundStyle(HG.ink)
                 .accessibilityAddTraits(.isHeader)
-            Text("Nothing is sent until you confirm.") // words: draft
+            Text(Copy.Screen.labelNothingIsSentUntilYouConfirm) // words: draft
                 .type(.macNote)
                 .foregroundStyle(HG.muted)
                 .fixedSize(horizontal: false, vertical: true)

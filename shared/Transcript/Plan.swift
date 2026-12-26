@@ -18,14 +18,14 @@ struct PlanProgress: Equatable, Sendable {
             title = focus
             position = 0
         } else if let index = steps.firstIndex(where: { $0.status == .inProgress }) {
-            title = isWorking ? steps[index].title : "Not finished: " + steps[index].title
+            title = isWorking ? steps[index].title : Copy.Transcript.labelNotFinished + steps[index].title
             position = index + 1
         } else if let index = steps.firstIndex(where: { $0.status == .pending }) {
-            title = (isWorking ? "Next: " : "Not started: ") + steps[index].title
+            title = (isWorking ? Copy.Transcript.labelNext : Copy.Transcript.labelNotStarted) + steps[index].title
             position = index + 1
         } else {
             let failed = steps.filter { $0.status == .failed }.count
-            title = failed > 0 ? "\(failed) of \(CountWords.number(steps.count, "step", "steps")) failed" : "Plan done"
+            title = failed > 0 ? Copy.Transcript.labelOfFailed("\(failed)", "\(trPlural("CountWords.step", steps.count, "{1} step", "{1} steps", CountWords.number(steps.count)))") : Copy.Transcript.labelPlanDone2
             position = steps.count
         }
     }
@@ -34,7 +34,7 @@ struct PlanProgress: Equatable, Sendable {
     var count: String? {
         let isOver = !steps.contains { $0.status == .inProgress || $0.status == .pending }
         guard !steps.isEmpty, !(isOver && steps.contains { $0.status == .failed }) else { return nil }
-        return "\(position) of \(steps.count)"
+        return Copy.Screen.labelOf2("\(position)", "\(steps.count)")
     }
 }
 
@@ -61,7 +61,7 @@ struct PlanStrip: View {
                     }
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         // Open, the list below names the step itself.
-                        Text(isOpen ? "Plan" : progress.title)
+                        Text(isOpen ? Copy.Screen.labelPlan : progress.title)
                             .foregroundStyle(isOpen ? HG.muted : HG.ink)
                             .lineLimit(1)
                             .multilineTextAlignment(.leading)
@@ -77,7 +77,7 @@ struct PlanStrip: View {
             .buttonStyle(.row)
             .disabled(progress.steps.isEmpty)
             .accessibilityElement(children: .combine)
-            .accessibilityHint(isOpen ? "Hides the plan" : "Shows the plan")
+            .accessibilityHint(isOpen ? Copy.Screen.labelHidesThePlan : Copy.Screen.labelShowsThePlan)
 
             if isOpen {
                 // The conversation keeps most of the screen, however long the plan is.
@@ -148,20 +148,20 @@ struct PlanRow: View {
 
     private var word: String? {
         switch step.status {
-        case .failed: return "Failed"
-        case .skipped: return "Skipped"
-        case .inProgress: return isWorking ? nil : "Not finished"
+        case .failed: return Copy.Screen.labelFailed
+        case .skipped: return Copy.Screen.labelSkipped
+        case .inProgress: return isWorking ? nil : Copy.Transcript.labelNotFinished2
         case .done, .pending: return nil
         }
     }
 
     private var spoken: String {
         switch step.status {
-        case .done: return "Done"
-        case .inProgress: return isWorking ? "Working" : "Not finished"
-        case .pending: return "To do"
-        case .failed: return "Failed"
-        case .skipped: return "Skipped"
+        case .done: return Copy.Screen.labelDone
+        case .inProgress: return isWorking ? Copy.Transcript.labelWorking : Copy.Transcript.labelNotFinished2
+        case .pending: return Copy.Screen.labelToDo
+        case .failed: return Copy.Screen.labelFailed
+        case .skipped: return Copy.Screen.labelSkipped
         }
     }
 }

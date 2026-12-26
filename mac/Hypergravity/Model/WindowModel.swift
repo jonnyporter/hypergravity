@@ -64,16 +64,16 @@ final class WindowModel {
         /// - Parameter requestNumber: the pull request number shown in the tab title.
         func title(_ branch: String? = nil, requestNumber: Int? = nil) -> String {
             switch self {
-            case .changes: return "Changes"
+            case .changes: return Copy.Screen.labelChanges
             case .preview: return Copy.Preview.title
             case .checks: return Copy.Checks.name
-            case .files: return "Files"
+            case .files: return Copy.Screen.labelFiles
             case .env: return Copy.Env.title
-            case .plan: return "Plan"
+            case .plan: return Copy.Screen.labelPlan
             case .clash: return Copy.Clash.name
             case .main: return Copy.Main.name(branch ?? "main")
             case .request: return requestNumber.map(Copy.PullRequest.tab) ?? Copy.PullRequest.fallbackTab
-            case .race: return "Race" // words: draft
+            case .race: return Copy.Screen.labelRace // words: draft
             }
         }
 

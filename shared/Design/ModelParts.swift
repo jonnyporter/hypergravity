@@ -106,13 +106,13 @@ enum ModelRowWords {
         if value >= 999_500 {
             let mb = value / 1_000_000
             let amount = mb < 9.95 ? MemoryWords.number(mb) : CountWords.number(Int(mb.rounded()))
-            return Copy.Models.speed("\(amount) MB")
+            return Copy.Models.speed(Copy.Screen.labelMb("\(amount)"))
         }
         if value >= 1_000 {
             let kb = max(1, Int((value / 1_000).rounded()))
-            return Copy.Models.speed("\(CountWords.number(kb)) KB")
+            return Copy.Models.speed(Copy.Screen.labelKb("\(CountWords.number(kb))"))
         }
-        return Copy.Models.speed("\(CountWords.number(Int(bytesPerSecond))) B")
+        return Copy.Models.speed(Copy.Screen.labelB("\(CountWords.number(Int(bytesPerSecond)))"))
     }
 
     /// Joins `base`, running speed, and remaining time without duplicating parts already in `base`.
@@ -333,8 +333,8 @@ enum ModelPageModel {
         switch items.count {
         case 0: return ""
         case 1: return items[0]
-        case 2: return "\(items[0]) and \(items[1])"
-        default: return items.dropLast().joined(separator: ", ") + ", and " + items[items.count - 1]
+        case 2: return Copy.Screen.labelAnd("\(items[0])", "\(items[1])")
+        default: return items.dropLast().joined(separator: ", ") + Copy.Screen.labelAnd2 + items[items.count - 1]
         }
     }
 
@@ -587,11 +587,11 @@ enum ModelPlacesSummary {
         case 1:
             wherePart = Copy.Models.lookedIn(names[0])
         case 2:
-            wherePart = Copy.Models.lookedIn("\(names[0]) and \(names[1])")
+            wherePart = Copy.Models.lookedIn(Copy.Screen.labelAnd("\(names[0])", "\(names[1])"))
         case 3:
-            wherePart = Copy.Models.lookedIn("\(names[0]), \(names[1]), and \(names[2])")
+            wherePart = Copy.Models.lookedIn(Copy.Screen.labelAnd3("\(names[0])", "\(names[1])", "\(names[2])"))
         default:
-            wherePart = Copy.Models.lookedIn("\(names[0]), \(names[1]), and \(CountWords.number(names.count - 2)) more")
+            wherePart = Copy.Models.lookedIn(Copy.Screen.labelAndMore("\(names[0])", "\(names[1])", "\(CountWords.number(names.count - 2))"))
         }
 
         let leftPart = leftOut > 0 ? Copy.Models.leftOut(leftOut) : nil

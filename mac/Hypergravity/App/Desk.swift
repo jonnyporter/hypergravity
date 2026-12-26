@@ -57,8 +57,8 @@ final class Desk: NSObject {
         }
         let model = WindowModel()
         let window = makeWindow(
-            MainWindow(window: model), title: "Hypergravity",
-            size: NSSize(width: 1180, height: 760), least: NSSize(width: 720, height: 480), saved: "Main"
+            MainWindow(window: model), title: Copy.Screen.labelHypergravity,
+            size: NSSize(width: 1180, height: 760), least: NSSize(width: 720, height: 480), saved: Copy.Screen.labelMain
         )
         open(Shown(kind: .main, window: window, model: model))
         return model
@@ -77,7 +77,7 @@ final class Desk: NSObject {
         if let shown = find(.session(id)) { return front(shown) }
         let model = WindowModel(session: id)
         let window = makeWindow(
-            MainWindow(window: model), title: app.session(id)?.title ?? "Session",
+            MainWindow(window: model), title: app.session(id)?.title ?? Copy.Screen.labelSession,
             size: NSSize(width: 860, height: 700), least: NSSize(width: 480, height: 480), saved: nil
         )
         let others = windows.filter { if case .session = $0.kind { return true } else { return false } }.count
@@ -118,7 +118,7 @@ final class Desk: NSObject {
 
     func showProject(_ path: String) { openMain().showProject(path) }
 
-    func openPairing() { openFixed(.pair, "Pair a phone", PairView()) }
+    func openPairing() { openFixed(.pair, Copy.Screen.labelPairAPhone, PairView()) }
 
     /// By itself, so it comes in front and leaves the keyboard where it is.
     func offerPairing() {
@@ -129,7 +129,7 @@ final class Desk: NSObject {
 
     /// No longer called at launch; kept for `MainMenu` and `Driver` until `WelcomeView` is retired.
     func openWelcome() {
-        openFixed(.welcome, "Welcome", WelcomeView { [weak self] pairs in
+        openFixed(.welcome, Copy.Screen.labelWelcome, WelcomeView { [weak self] pairs in
             guard let self else { return }
             app.preferences.isWelcomed = true
             find(.welcome)?.window.close()
@@ -137,11 +137,11 @@ final class Desk: NSObject {
         })
     }
 
-    func openAbout() { openFixed(.about, "About Hypergravity", AboutView()) }
+    func openAbout() { openFixed(.about, Copy.Screen.labelAboutHypergravity, AboutView()) }
 
     func openSettings(_ page: SettingsPage? = nil) {
         if let page { UserDefaults.standard.set(page.rawValue, forKey: SettingsPage.key) }
-        openFixed(.settings, "Settings", SettingsView())
+        openFixed(.settings, Copy.Screen.labelSettings, SettingsView())
     }
 
     func model(_ kind: Kind) -> WindowModel? { find(kind)?.model }

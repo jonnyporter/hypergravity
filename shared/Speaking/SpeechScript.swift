@@ -250,8 +250,8 @@ enum SpeechScript {
         s = finalizeSpeechText(s)
 
         if s.isEmpty {
-            if removedCode { return "Code omitted." }
-            if blockPass.removedTable { return "Table omitted." }
+            if removedCode { return Copy.Screen.labelCodeOmitted }
+            if blockPass.removedTable { return Copy.Screen.labelTableOmitted }
             return ""
         }
         return s
@@ -263,18 +263,18 @@ enum SpeechScript {
     }
 
     static func changes(_ files: [FileChange]) -> String {
-        guard !files.isEmpty else { return "No changes." }
+        guard !files.isEmpty else { return Copy.Screen.labelNoChanges2 }
 
         if files.count == 1, let only = files.first {
             let name = spokenFileName(from: only.path)
             let subject = name.isEmpty ? "One file changed" : "One file changed, \(name)"
             switch (only.added > 0, only.removed > 0) {
             case (true, true):
-                return "\(subject), \(spokenLines(only.added)) added and \(spokenCount(only.removed)) removed."
+                return Copy.Screen.labelAddedAndRemoved("\(subject)", "\(spokenLines(only.added))", "\(spokenCount(only.removed))")
             case (true, false):
-                return "\(subject), \(spokenLines(only.added)) added."
+                return Copy.Screen.labelAdded("\(subject)", "\(spokenLines(only.added))")
             case (false, true):
-                return "\(subject), \(spokenLines(only.removed)) removed."
+                return Copy.Screen.labelRemoved("\(subject)", "\(spokenLines(only.removed))")
             case (false, false):
                 return "\(subject)."
             }
@@ -285,10 +285,10 @@ enum SpeechScript {
         if let biggest, (biggest.added + biggest.removed) > 0 {
             let name = spokenFileName(from: biggest.path)
             if !name.isEmpty {
-                return "\(countWord) files changed, the biggest is \(name)."
+                return Copy.Screen.labelFilesChangedTheBiggestIs("\(countWord)", "\(name)")
             }
         }
-        return "\(countWord) files changed."
+        return Copy.Screen.labelFilesChanged("\(countWord)")
     }
 
     static func morningReport(_ report: MorningReport) -> String {
@@ -560,7 +560,7 @@ enum SpeechScript {
                 return String(src[Range(match.range, in: src)!])
             }
             if lower.hasPrefix(".env") {
-                return "environment file"
+                return Copy.Screen.labelEnvironmentFile
             }
             guard let ext = captured(2, in: match, of: src),
                   knownExtensions.contains(ext.lowercased()) else {
@@ -857,7 +857,7 @@ enum SpeechScript {
         let chars = Array(body)
         let shouldLower = chars.count == 1 || (chars[0].isUppercase && !chars[1].isUppercase)
         let text = shouldLower ? body.prefix(1).lowercased() + body.dropFirst() : body
-        return "Stopped because \(text)."
+        return Copy.Screen.labelStoppedBecause("\(text)")
     }
 
     private static func spokenReadySection(_ items: [MorningReport.ReadyItem]) -> String {
@@ -871,7 +871,7 @@ enum SpeechScript {
             }
             return title
         }.filter { !$0.isEmpty }
-        return formatSection(heading: "Ready", shown: shown, remaining: items.count - shown.count)
+        return formatSection(heading: Copy.Screen.labelReady, shown: shown, remaining: items.count - shown.count)
     }
 
     private static func spokenWaitingSection(_ items: [MorningReport.WaitingItem]) -> String {
@@ -882,7 +882,7 @@ enum SpeechScript {
             }
             return title
         }.filter { !$0.isEmpty }
-        return formatSection(heading: "Needs you", shown: shown, remaining: items.count - shown.count)
+        return formatSection(heading: Copy.Screen.labelNeedsYou, shown: shown, remaining: items.count - shown.count)
     }
 
     private static func spokenNotDoneSection(
@@ -901,7 +901,7 @@ enum SpeechScript {
             }
             return title
         }.filter { !$0.isEmpty }
-        return formatSection(heading: "Not done", shown: shown, remaining: items.count - shown.count)
+        return formatSection(heading: Copy.Screen.labelNotDone, shown: shown, remaining: items.count - shown.count)
     }
 
     private static func formatSection(heading: String, shown: [String], remaining: Int) -> String {
@@ -911,7 +911,7 @@ enum SpeechScript {
             return "\(item)."
         }.joined(separator: " ")
         if remaining > 0 {
-            return "\(heading): \(body) And \(spokenCount(remaining)) more."
+            return Copy.Screen.labelAndMore3("\(heading)", "\(body)", "\(spokenCount(remaining))")
         }
         return "\(heading): \(body)"
     }
@@ -946,7 +946,7 @@ enum SpeechScript {
     }
 
     private static func spokenDuration(_ totalSeconds: Int) -> String {
-        if totalSeconds < 60 { return "under a minute" }
+        if totalSeconds < 60 { return Copy.Screen.labelUnderAMinute }
         let totalMinutes = totalSeconds / 60
         let hours = totalMinutes / 60
         let minutes = totalMinutes % 60
@@ -969,7 +969,7 @@ enum SpeechScript {
             return ""
         }
         if last.lowercased().hasPrefix(".env") {
-            return "environment file"
+            return Copy.Screen.labelEnvironmentFile
         }
         let stem: String
         if let dot = last.lastIndex(of: "."), dot != last.startIndex {
@@ -1015,7 +1015,7 @@ enum SpeechScript {
         switch items.count {
         case 0: return ""
         case 1: return items[0]
-        case 2: return "\(items[0]) and \(items[1])"
+        case 2: return Copy.Screen.labelAnd("\(items[0])", "\(items[1])")
         default:
             return items.dropLast().joined(separator: ", ") + ", and " + items.last!
         }

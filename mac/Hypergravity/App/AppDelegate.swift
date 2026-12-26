@@ -100,7 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             menu.addItem(item)
         }
         if !menu.items.isEmpty { menu.addItem(.separator()) }
-        let new = NSMenuItem(title: "New session", action: #selector(openFromDock(_:)), keyEquivalent: "")
+        let new = NSMenuItem(title: Copy.Screen.labelNewSession, action: #selector(openFromDock(_:)), keyEquivalent: "")
         new.target = self
         menu.addItem(new)
         return menu
@@ -136,10 +136,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
         #else
         let alert = NSAlert()
-        alert.messageText = busy.count == 1 ? "“\(busy[0].title)” isn’t done" : "\(busy.count) sessions aren’t done"
-        alert.informativeText = "Quitting stops ongoing work, and your phone can’t reach this Mac until you reopen Hypergravity. Messages and file changes so far are kept."
-        alert.addButton(withTitle: "Quit")
-        alert.addButton(withTitle: "Cancel")
+        alert.messageText = busy.count == 1 ? Copy.Screen.labelIsnTDone("\(busy[0].title)") : Copy.Screen.labelSessionsArenTDone("\(busy.count)")
+        alert.informativeText = Copy.Screen.labelQuittingStopsOngoingWorkAndYourPhone
+        alert.addButton(withTitle: Copy.Screen.labelQuit)
+        alert.addButton(withTitle: Copy.Screen.labelCancel)
         NSApplication.shared.activate()
         return alert.runModal() == .alertFirstButtonReturn
         #endif

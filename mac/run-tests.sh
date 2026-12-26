@@ -24,7 +24,7 @@ fi
 # The font of the formulas, where a built app has it too.
 mkdir -p "$bundle/Resources"; cp -R vendor/SwiftMath/mathFonts.bundle "$bundle/Resources/"
 mkdir -p "$bundle/Resources"
-for catalogue in shared/Resources/*.xcstrings; do
+for catalogue in shared/Resources/*.xcstrings mac/Hypergravity/*.xcstrings; do
   xcrun xcstringstool compile "$catalogue" -o "$bundle/Resources" || exit 1
 done
 cat > "$bundle/Info.plist" <<'PLIST'

@@ -234,7 +234,7 @@ struct WorkerPicker: View {
                     .padding(.vertical, 10)
             }
             if isWorking {
-                Text("You can switch agents after this work finishes.")
+                Text(Copy.Screen.labelYouCanSwitchAgentsAfterThisWork)
                     .type(.small)
                     .foregroundStyle(HG.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -317,7 +317,7 @@ struct WorkerPicker: View {
 
         if !appState.agents.isEmpty {
             SegmentRow(
-                label: "Agent",
+                label: Copy.Screen.labelAgent,
                 options: model.segmentIDs,
                 selection: Binding(get: { place }, set: { shown = $0 })
             ) { id in
@@ -331,7 +331,7 @@ struct WorkerPicker: View {
                 .padding(.bottom, 14)
         }
         if isBlocked {
-            Text("You can switch agents after this work finishes.")
+            Text(Copy.Screen.labelYouCanSwitchAgentsAfterThisWork)
                 .type(.small)
                 .foregroundStyle(HG.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -380,7 +380,7 @@ struct WorkerPicker: View {
                 .padding(.bottom, 14)
         }
         if isWorking {
-            Text("You can switch agents after this work finishes.")
+            Text(Copy.Screen.labelYouCanSwitchAgentsAfterThisWork)
                 .type(.small)
                 .foregroundStyle(HG.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -590,7 +590,7 @@ struct WorkerPicker: View {
     private func localSubtitle(for model: ModelInfo) -> String {
         if model.state == .loaded,
            MemoryShare(status: appState.serverStatus, models: localModels)?.isModelMostlyOnDisk == true {
-            return "Loaded, mostly moved to disk"
+            return Copy.Screen.labelLoadedMostlyMovedToDisk
         }
         return ModelRowWords.subtitle(for: model, download: appState.modelsWork?.download(for: model))
     }

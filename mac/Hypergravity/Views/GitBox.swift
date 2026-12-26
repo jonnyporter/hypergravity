@@ -102,14 +102,14 @@ struct GitBox: View {
             if draftForm == .commit {
                 draftLabel
             }
-            GitField(label: "Commit message", text: $git.message, lines: 1...5)
+            GitField(label: Copy.Screen.labelCommitMessage, text: $git.message, lines: 1...5)
             sentence(state)
             HStack(spacing: 10) {
                 Group {
-                    Button(git.step == .commit ? "Committing" : "Commit") { Task { await commit(thenPush: false) } }
+                    Button(git.step == .commit ? Copy.Screen.labelCommitting : Copy.Screen.labelCommit) { Task { await commit(thenPush: false) } }
                         .buttonStyle(pill(isFilled: state.remote == nil))
                     if state.remote != nil {
-                        Button("Commit and push") { Task { await commit(thenPush: true) } }.buttonStyle(pill())
+                        Button(Copy.Screen.labelCommitAndPush) { Task { await commit(thenPush: true) } }.buttonStyle(pill())
                     }
                 }
                 .disabled(isDrafting || git.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -117,7 +117,7 @@ struct GitBox: View {
                 if canDraft {
                     draftButton(.commit)
                 }
-                Button("New branch") {
+                Button(Copy.Screen.labelNewBranch) {
                     cancelDraft()
                     branch = ""
                     form = .branch
@@ -137,7 +137,7 @@ struct GitBox: View {
     private func steps(_ state: GitState, canOpen: Bool) -> some View {
         Group {
             if !hasChanges, state.unpushedWords != nil {
-                Button(git.step == .push ? "Pushing" : "Push") { Task { await git.push() } }
+                Button(git.step == .push ? Copy.Screen.labelPushing : Copy.Screen.labelPush) { Task { await git.push() } }
                     .buttonStyle(pill())
             }
             if let made = state.pullRequest {
@@ -145,24 +145,24 @@ struct GitBox: View {
                     Button(Copy.PullRequest.tab(made.number), action: onOpenRequest)
                         .buttonStyle(.macPill(isFilled: false))
                 } else if let page = URL(string: made.url) {
-                    Button("Pull request \(made.number)") { Outside.open(page) }
+                    Button(Copy.Screen.labelPullRequest("\(made.number)")) { Outside.open(page) }
                         .buttonStyle(.macPill(isFilled: false))
                 }
             } else if canOpen {
-                Button("Open pull request") { form = .pullRequest }
+                Button(Copy.Screen.labelOpenPullRequest) { form = .pullRequest }
                     .buttonStyle(pill(isFilled: state.unpushedWords == nil))
             }
             if !hasChanges, let branch = state.bringsBackInto {
-                Button(git.step == .bringBack ? "Merging" : "Merge into \(branch)") { Task { await git.bringBack() } }
+                Button(git.step == .bringBack ? Copy.Screen.labelMerging : Copy.Screen.labelMergeInto("\(branch)")) { Task { await git.bringBack() } }
                     .buttonStyle(pill(isFilled: state.unpushedWords == nil && !canOpen))
-                    .help("Merges commits from this copy into the original folder")
+                    .help(Copy.Screen.labelMergesCommitsFromThisCopyIntoThe)
             }
         }
     }
 
     /// What the buttons below it are about.
     private func sentence(_ state: GitState) -> some View {
-        let all = hasChanges ? "Commits all changes in this folder\(state.branch.map { " to \($0)" } ?? "")." : nil
+        let all = hasChanges ? Copy.Screen.labelCommitsAllChangesInThisFolder("\(state.branch.map { " to \($0)" } ?? "")") : nil
         return Text(SentenceWords.joined([git.news, all ?? state.unpushedWords ?? GitWork.place(state)]))
             .type(.macNote)
             .foregroundStyle(HG.muted)
@@ -183,9 +183,9 @@ struct GitBox: View {
         if draftForm == .branch {
             draftLabel
         }
-        GitField(label: "New branch name", text: $branch)
+        GitField(label: Copy.Screen.labelNewBranchName, text: $branch)
         HStack(spacing: 10) {
-            buttons(git.step == .branch ? "Creating" : "Create branch", isReady: !branch.isEmpty) {
+            buttons(git.step == .branch ? Copy.Screen.labelCreating : Copy.Screen.labelCreateBranch, isReady: !branch.isEmpty) {
                 if await git.makeBranch(branch) {
                     draftForm = nil
                     form = .commit
@@ -206,7 +206,7 @@ struct GitBox: View {
                 if let onOpenRequest {
                     Button(Copy.PullRequest.tab(made.number), action: onOpenRequest).buttonStyle(pill())
                 } else if let page = URL(string: made.url) {
-                    Button("Pull request \(made.number)") { Outside.open(page) }.buttonStyle(pill())
+                    Button(Copy.Screen.labelPullRequest("\(made.number)")) { Outside.open(page) }.buttonStyle(pill())
                 }
                 notNow
             }
@@ -214,11 +214,11 @@ struct GitBox: View {
             note(need.words)
             switch need {
             case .branch:
-                GitField(label: "New branch name", text: $branch)
-                buttons(git.step == .branch ? "Creating" : "Create branch", isReady: !branch.isEmpty) { await git.makeBranch(branch) }
+                GitField(label: Copy.Screen.labelNewBranchName, text: $branch)
+                buttons(git.step == .branch ? Copy.Screen.labelCreating : Copy.Screen.labelCreateBranch, isReady: !branch.isEmpty) { await git.makeBranch(branch) }
             case .commit:
-                GitField(label: "Commit message", text: $git.message, lines: 1...5)
-                buttons(git.step == .commit ? "Committing" : "Commit", isReady: !git.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+                GitField(label: Copy.Screen.labelCommitMessage, text: $git.message, lines: 1...5)
+                buttons(git.step == .commit ? Copy.Screen.labelCommitting : Copy.Screen.labelCommit, isReady: !git.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
                     await commit(thenPush: false)
                 }
             case .gitHub, .commits:
@@ -246,12 +246,12 @@ struct GitBox: View {
         if draftForm == .pullRequest {
             draftLabel
         }
-        GitField(label: "Pull request title", text: $heading)
-        GitField(label: "Description", text: $words, lines: 2...6)
-        Toggle(isOn: $isDraft) { MacRowText(title: "Open as draft", note: "Others can view it, but it can’t be merged yet.") }
+        GitField(label: Copy.Screen.labelPullRequestTitle, text: $heading)
+        GitField(label: Copy.Screen.labelDescription, text: $words, lines: 2...6)
+        Toggle(isOn: $isDraft) { MacRowText(title: Copy.Screen.labelOpenAsDraft, note: Copy.Screen.labelOthersCanViewItButItCan) }
             .toggleStyle(MacSwitchStyle())
         HStack(spacing: 10) {
-            buttons(git.step == .pullRequest ? "Opening" : "Open pull request", isReady: !heading.isEmpty) {
+            buttons(git.step == .pullRequest ? Copy.Screen.labelOpening : Copy.Screen.labelOpenPullRequest, isReady: !heading.isEmpty) {
                 if await git.openPullRequest(title: heading, body: words, isDraft: isDraft) != nil {
                     (heading, words) = ("", "")
                     draftForm = nil
@@ -360,7 +360,7 @@ struct GitBox: View {
     private func buttons(_ yes: String, isReady: Bool, _ action: @escaping () async -> Void) -> some View {
         HStack(spacing: 10) {
             Button(yes) { Task { await action() } }.buttonStyle(pill()).disabled(!isReady || git.isBusy || isDrafting)
-            Button("Cancel") {
+            Button(Copy.Screen.labelCancel) {
                 cancelDraft()
                 git.problem = nil
                 draftForm = nil
@@ -424,8 +424,8 @@ struct RestoreView: View {
     @ViewBuilder
     private func list(_ messages: [ChatMessage]) -> some View {
         AskText(title: Copy.Restore.name, text: messages.isEmpty
-            ? "No messages yet, so there is nothing to restore."
-            : "Choose a message to preview restoring files to how they were before it. Newest first.")
+            ? Copy.Screen.labelNoMessagesYetSoThereIsNothing
+            : Copy.Screen.labelChooseAMessageToPreviewRestoringFiles)
         ScrollView {
             VStack(spacing: 0) {
                 ForEach(messages) { message in
@@ -447,7 +447,7 @@ struct RestoreView: View {
         .padding(.top, 16)
         HStack {
             Spacer()
-            Button("Cancel") { dismiss() }.buttonStyle(.macPill(isFilled: false)).keyboardShortcut(.cancelAction)
+            Button(Copy.Screen.labelCancel) { dismiss() }.buttonStyle(.macPill(isFilled: false)).keyboardShortcut(.cancelAction)
         }
         .padding(.top, 18)
     }
@@ -494,9 +494,9 @@ private struct RestoreSteps: View {
         switch work.phase {
         case let .ready(restore) where !restore.files.isEmpty:
             Button(restore.action) { change { await work.goBack() } }.buttonStyle(.macPill(removes: restore.removesFiles))
-        case .done: Button("Undo") { change { await work.undo() } }.buttonStyle(.macPill(isFilled: false))
+        case .done: Button(Copy.Screen.labelUndo) { change { await work.undo() } }.buttonStyle(.macPill(isFilled: false))
         // Otherwise the way back would be gone with this question.
-        case .failed(.undoing, _): Button("Try again") { change { await work.undo() } }.buttonStyle(.macPill(isFilled: false))
+        case .failed(.undoing, _): Button(Copy.Screen.labelTryAgain) { change { await work.undo() } }.buttonStyle(.macPill(isFilled: false))
         default: EmptyView()
         }
     }
@@ -505,7 +505,7 @@ private struct RestoreSteps: View {
     private func changes(_ restore: Restore) -> some View {
         Text(restore.words).type(.macBody).foregroundStyle(HG.muted).fixedSize(horizontal: false, vertical: true).padding(.top, 14)
         RestoredFiles(files: restore.files)
-        Text("Commits and conversation stay unchanged. You can undo this right afterward.")
+        Text(Copy.Screen.labelCommitsAndConversationStayUnchangedYouCan)
             .type(.macNote)
             .foregroundStyle(HG.muted)
             .fixedSize(horizontal: false, vertical: true)
@@ -530,7 +530,7 @@ private struct RestoredFiles: View {
                     HStack(spacing: 10) {
                         Text(verbatim: file.path).type(.macMono).foregroundStyle(HG.ink).lineLimit(1).truncationMode(.head)
                         Spacer(minLength: 0)
-                        Text(file.isRemoved ? "Will be removed" : "Will be restored").type(.macNote).foregroundStyle(file.isRemoved ? HG.bad : HG.muted)
+                        Text(file.isRemoved ? Copy.Screen.labelWillBeRemoved : Copy.Screen.labelWillBeRestored).type(.macNote).foregroundStyle(file.isRemoved ? HG.bad : HG.muted)
                     }
                 }
                 if files.count > 7 {

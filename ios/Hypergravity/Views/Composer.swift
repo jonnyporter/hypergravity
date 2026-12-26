@@ -11,11 +11,11 @@ enum ChatCommand: String, CaseIterable, Identifiable {
 
     var note: String {
         switch self {
-        case .model: return "Switch agent or model"
-        case .diff: return "Show changes"
-        case .mode: return "Change mode and access"
+        case .model: return Copy.Screen.labelSwitchAgentOrModel
+        case .diff: return Copy.Screen.labelShowChanges
+        case .mode: return Copy.Screen.labelChangeModeAndAccess
         case .read: return Copy.Speaking.readAloud
-        case .stop: return "Stop run"
+        case .stop: return Copy.Screen.labelStopRun
         case .term: return Copy.Terminal.openTermNote
         }
     }
@@ -205,7 +205,7 @@ struct ComposerBar: View {
             .background { RoundedRectangle(cornerRadius: 18).fill(HG.raised) }
             .clipShape(RoundedRectangle(cornerRadius: 18))
             if hasFooter {
-                Text("Steer now interrupts the agent.").type(.label).foregroundStyle(HG.dim).padding(.top, 8)
+                Text(Copy.Screen.labelSteerNowInterruptsTheAgent).type(.label).foregroundStyle(HG.dim).padding(.top, 8)
             }
         }
         .looksForKeys(in: chat.draft, keys)
@@ -416,7 +416,7 @@ struct ComposerBar: View {
                     .foregroundStyle(HG.muted)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Button("Try now") { chat.socket.reconnectNow() }
+                Button(Copy.Screen.labelTryNow) { chat.socket.reconnectNow() }
                     .buttonStyle(.quiet(HG.accentText, .small))
             }
             .padding(.bottom, 8)
@@ -442,8 +442,8 @@ struct ComposerBar: View {
     }
 
     private var connectionText: String {
-        let issue = chat.socket.connectionError.flatMap { appState.message(for: $0) } ?? "Your Mac isn’t responding."
-        return chat.socket.needsManualRetry ? issue : issue + " Retrying."
+        let issue = chat.socket.connectionError.flatMap { appState.message(for: $0) } ?? Copy.Screen.labelYourMacIsnTResponding
+        return chat.socket.needsManualRetry ? issue : issue + Copy.Screen.labelRetrying
     }
 
     // MARK: In the box
@@ -507,7 +507,7 @@ struct ComposerBar: View {
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel("Remove image")
+                            .accessibilityLabel(Copy.Screen.labelRemoveImage)
                         }
                 }
                 if chat.isAddingPictures {
@@ -531,7 +531,7 @@ struct ComposerBar: View {
         .lineLimit(1...(typeSize.isAccessibilitySize || isTight ? 2 : 7))
         .focused(isTyping)
         .textFieldStyle(.plain)
-        .accessibilityLabel("Message")
+        .accessibilityLabel(Copy.Screen.labelMessage)
     }
 
     @ViewBuilder
@@ -581,7 +581,7 @@ struct ComposerBar: View {
             .fixedSize()
         }
         .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
-        .accessibilityLabel("Agent mode, \(chat.session.agentMode.label)")
+        .accessibilityLabel(Copy.Screen.labelAgentMode("\(chat.session.agentMode.label)"))
     }
 
     private var who: some View {
@@ -616,18 +616,18 @@ struct ComposerBar: View {
     private func sendButtons(_ isSteering: Bool, _ isFilled: Bool) -> some View {
         let main: PillButtonStyle.Kind = isFilled ? .filled : .outlined
         if isSteering {
-            Button("Queue") { send(.queue) }
+            Button(Copy.Screen.labelQueue) { send(.queue) }
                 .buttonStyle(.pill(.outlined, height: 44, fillsWidth: false))
                 .fixedSize()
-                .accessibilityHint("Sends after the current run finishes")
-            Button("Steer now") { send(.interrupt) }
+                .accessibilityHint(Copy.Screen.labelSendsAfterTheCurrentRunFinishes)
+            Button(Copy.Screen.labelSteerNow) { send(.interrupt) }
                 .buttonStyle(.pill(main, height: 44, fillsWidth: false))
                 .fixedSize()
                 .keyboardShortcut(.return, modifiers: .command)
-                .accessibilityHint("Interrupts the agent")
+                .accessibilityHint(Copy.Screen.labelInterruptsTheAgent)
         } else if !isBareSlash {
             // Without anything to send it stays an outline.
-            Button("Send") { send(nil) }
+            Button(Copy.Screen.labelSend) { send(nil) }
                 .buttonStyle(.pill(chat.canSend ? main : .outlined, height: 44, fillsWidth: false))
                 .fixedSize()
                 .keyboardShortcut(.return, modifiers: .command)
@@ -679,7 +679,7 @@ struct ComposerBar: View {
                 }
                 let word = parts.dropFirst().joined(separator: " ")
                 guard let mode = AgentMode(rawValue: word.lowercased()) else {
-                    chat.socket.lastError = "Unknown mode “\(word)”. Use ask, plan, agent, or auto."
+                    chat.socket.lastError = Copy.Screen.labelUnknownModeUseAskPlanAgentOr("\(word)")
                     return true
                 }
                 if mode == .auto {
@@ -798,9 +798,9 @@ struct ComposerBar: View {
             if !chat.pictures.contains(encoded) { chat.pictures.append(encoded) }
         }
         if failed > 0 {
-            chat.socket.lastError = failed == 1 ? "Couldn’t read 1 image." : "Couldn’t read \(failed) images."
+            chat.socket.lastError = failed == 1 ? Copy.Screen.labelCouldnTReadImage : Copy.Screen.labelCouldnTReadImages("\(failed)")
         } else if skipped > 0 {
-            chat.socket.lastError = "A message can include at most \(ChatModel.mostPictures) images."
+            chat.socket.lastError = Copy.Screen.labelAMessageCanIncludeAtMostImages("\(ChatModel.mostPictures)")
         }
     }
 }

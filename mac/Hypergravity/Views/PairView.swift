@@ -84,7 +84,7 @@ struct PairView: View {
                     .padding(14)
                     .background { RoundedRectangle(cornerRadius: 10).fill(Color(red: 0.91, green: 0.902, blue: 0.875)) }
                     .accessibilityElement()
-                    .accessibilityLabel("Pairing code")
+                    .accessibilityLabel(Copy.Screen.labelPairingCode)
                     .accessibilityAddTraits(.isImage)
             } else {
                 Text(Copy.Places.pairDevice).type(.macRow).foregroundStyle(HG.muted)
@@ -103,16 +103,16 @@ struct PairView: View {
             Picker(Copy.Places.pairDevice, selection: $kind) {
                 ForEach(DeviceKind.pairable, id: \.self) { Text($0.label).tag($0) }
             }.pickerStyle(.segmented).labelsHidden().disabled(creating || link != nil).padding(.top, 12)
-            Picker("Rights", selection: $rights) { // words: draft
+            Picker(Copy.Screen.labelRights, selection: $rights) { // words: draft
                 ForEach(DeviceRights.assignable, id: \.self) { Text($0.label).tag($0) }
             }.pickerStyle(.segmented).labelsHidden().disabled(creating || link != nil)
             Text(rights.note).type(.macNote).padding(.vertical, 10)
             if let problem { ProblemLine(text: problem) { self.problem = nil } }
             if link == nil {
-                Button("Create code") { Task { await makeCode() } } // words: draft
+                Button(Copy.Screen.labelCreateCode) { Task { await makeCode() } } // words: draft
                     .buttonStyle(.macPill()).disabled(creating || !app.isConnected)
             } else {
-                Button("Cancel code") { // words: draft
+                Button(Copy.Screen.labelCancelCode) { // words: draft
                     link = nil
                     Task { await app.forgetPairingCodes() }
                 }
@@ -122,18 +122,18 @@ struct PairView: View {
             if kind == .phone {
                 row(phone.title, phone.note, isDone: phone.isReady, detail: PermissionHint.macLocalNetwork.text)
             } else {
-                Text("Copy this link into Places on the other Mac. Keep it private.").type(.macNote) // words: draft
+                Text(Copy.Screen.labelCopyThisLinkIntoPlacesOnThe).type(.macNote) // words: draft
             }
             OpenAtStartRow()
             HStack(spacing: 10) {
-                Button(didCopy ? "Copied" : "Copy pairing link") { copy() }
+                Button(didCopy ? Copy.Screen.labelCopied : Copy.Screen.labelCopyPairingLink) { copy() }
                     .buttonStyle(.macPill(isFilled: false, height: 36))
                     .disabled(link == nil)
-                Button("Disconnect all devices") { asksForNew = true } // words: draft
+                Button(Copy.Screen.labelDisconnectAllDevices) { asksForNew = true } // words: draft
                     .buttonStyle(.macQuiet(HG.muted, .macRow, height: 36))
                     .padding(.leading, 8)
                     .disabled(creating || !app.isConnected || app.isOldHelper)
-                    .help(app.isOldHelper ? "Hypergravity on your Mac is an older version started in Terminal. Create a new code there." : "")
+                    .help(app.isOldHelper ? Copy.Screen.labelHypergravityOnYourMacIsAnOlder2 : "")
             }
             .padding(.top, 16)
         }
@@ -141,7 +141,7 @@ struct PairView: View {
 
     /// Why a phone that was paired before version 3 needs the code once more.
     // words: draft
-    private static let again = "The connection to your iPhone is encrypted now. Update Hypergravity on your iPhone, then scan this code once. Anyone with this code can access this Mac’s sessions, so keep it private."
+    private static var again: String { Copy.Screen.labelTheConnectionToYourIphoneIsEncrypted }
 
     private func row(_ title: String, _ note: String, isDone: Bool, detail: String? = nil) -> some View {
         HStack(alignment: .top, spacing: 14) {
@@ -159,13 +159,13 @@ struct PairView: View {
         .padding(.vertical, 10)
         .overlay(alignment: .top) { Rule() }
         .accessibilityElement(children: .combine)
-        .accessibilityValue(isDone ? "Ready" : "Not ready")
+        .accessibilityValue(isDone ? Copy.Screen.labelReady : Copy.Screen.labelNotReady)
     }
 
     private var phone: (title: String, note: String, isReady: Bool) {
-        if let phone = app.phones.first(where: \.connected) { return ("Phone connected", phone.place, true) }
+        if let phone = app.phones.first(where: \.connected) { return (Copy.Screen.labelPhoneConnected, phone.place, true) }
         let isFar = app.settings?.relayConnected == true || app.status?.wormholeConnected == true
-        return ("Waiting for a phone", isFar ? "On the same Wi-Fi, or via relay" : "On the same Wi-Fi", false)
+        return (Copy.Screen.labelWaitingForAPhone, isFar ? Copy.Screen.labelOnTheSameWiFiOrVia : Copy.Screen.labelOnTheSameWiFi, false)
     }
 
     /// Clipboard managers are asked not to keep it, since it is as good as a key.
@@ -185,17 +185,17 @@ struct PairView: View {
 
     private var question: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Disconnect all devices?").type(.macTitle).foregroundStyle(HG.ink).accessibilityAddTraits(.isHeader) // words: draft
-            Text("Every paired device will be disconnected at once and must pair again. Sessions and settings stay unchanged.") // words: draft
+            Text(Copy.Screen.labelDisconnectAllDevices2).type(.macTitle).foregroundStyle(HG.ink).accessibilityAddTraits(.isHeader) // words: draft
+            Text(Copy.Screen.labelEveryPairedDeviceWillBeDisconnectedAt) // words: draft
                 .type(.macBody)
                 .foregroundStyle(HG.muted)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 10) {
                 Spacer()
-                Button("Cancel") { asksForNew = false }
+                Button(Copy.Screen.labelCancel) { asksForNew = false }
                     .buttonStyle(.macPill(isFilled: false))
                     .keyboardShortcut(.cancelAction)
-                Button("Disconnect all", role: .destructive) { // words: draft
+                Button(Copy.Screen.labelDisconnectAll, role: .destructive) { // words: draft
                     asksForNew = false
                     Task { if await app.endAllPairings() { link = nil } }
                 }

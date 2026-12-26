@@ -25,9 +25,9 @@ struct ApprovalScreen: View {
         VStack(spacing: 0) {
             ScreenHead(title: title, isQuiet: true) {
                 if let onOpenSession {
-                    Button("Open", action: onOpenSession)
+                    Button(Copy.Screen.labelOpen, action: onOpenSession)
                         .buttonStyle(.quiet(HG.muted, .label, alignment: .trailing))
-                        .accessibilityLabel("Open session")
+                        .accessibilityLabel(Copy.Screen.labelOpenSession)
                 }
             }
             if let approval {
@@ -56,7 +56,7 @@ struct ApprovalScreen: View {
                 }
             } else if isLoading {
                 ScreenPage {
-                    Text("Loading approval") // words: draft
+                    Text(Copy.Screen.labelLoadingApproval) // words: draft
                         .type(.headline)
                         .foregroundStyle(HG.ink)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -70,7 +70,7 @@ struct ApprovalScreen: View {
                             .padding(.horizontal, Space.side)
                             .padding(.top, 12)
                     } else {
-                        Text("Already answered")
+                        Text(Copy.Screen.labelAlreadyAnswered)
                             .type(.headline)
                             .foregroundStyle(HG.ink)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -78,7 +78,7 @@ struct ApprovalScreen: View {
                             .padding(.top, 12)
                     }
                 } bottom: {
-                    Button("Back") { navigator.back() }.buttonStyle(.pill(.outlined))
+                    Button(Copy.Screen.labelBack) { navigator.back() }.buttonStyle(.pill(.outlined))
                 }
             }
         }
@@ -87,11 +87,11 @@ struct ApprovalScreen: View {
 
     private var answered: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Already answered. Nothing left to approve.")
+            Text(Copy.Screen.labelAlreadyAnsweredNothingLeftToApprove)
                 .type(.small)
                 .foregroundStyle(HG.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Button("Back") { navigator.back() }.buttonStyle(.pill(.outlined))
+            Button(Copy.Screen.labelBack) { navigator.back() }.buttonStyle(.pill(.outlined))
         }
     }
 }
@@ -159,7 +159,7 @@ struct HomeApprovalScreen: View {
 
     var body: some View {
         ApprovalScreen(
-            title: session?.title ?? "Approval",
+            title: session?.title ?? Copy.Screen.labelApproval,
             approval: approval,
             work: session?.work,
             reason: reason,
@@ -350,7 +350,7 @@ struct ChatApprovalScreen: View {
                 if await chat.decide(approval, decision) {
                     leave()
                 } else {
-                    problem = chat.socket.lastError ?? "Couldn’t send your decision. Try again."
+                    problem = chat.socket.lastError ?? Copy.Screen.labelCouldnTSendYourDecisionTryAgain
                     chat.socket.lastError = nil
                 }
             }
@@ -403,7 +403,7 @@ struct QuestionScreen: View {
                 }
             } else {
                 ScreenPage {
-                    Text(hasWaited || shown != nil ? "Already answered" : "Loading question")
+                    Text(hasWaited || shown != nil ? Copy.Screen.labelAlreadyAnswered : Copy.Screen.labelLoadingQuestion)
                         .type(.headline)
                         .foregroundStyle(HG.ink)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -411,7 +411,7 @@ struct QuestionScreen: View {
                         .padding(.top, 12)
                 } bottom: {
                     if hasWaited || shown != nil {
-                        Button("Back", action: leave).buttonStyle(.pill(.outlined))
+                        Button(Copy.Screen.labelBack, action: leave).buttonStyle(.pill(.outlined))
                     }
                 }
             }

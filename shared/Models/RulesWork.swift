@@ -600,7 +600,6 @@ enum RuleDraftValidation {
 // MARK: - Formatting helpers
 
 enum RuleFormatting {
-    private static let posix = Locale(identifier: "en_US_POSIX")
 
     static func lastThreeRuns(_ isoTimestamps: [String], zoneIdentifier: String? = nil) -> String? {
         let dates = isoTimestamps.compactMap(TimestampFormatter.parse)
@@ -612,10 +611,9 @@ enum RuleFormatting {
         let sample = Array(dates.prefix(3))
         guard !sample.isEmpty else { return nil }
         let formatter = DateFormatter()
-        formatter.locale = posix
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.timeZone = zone
-        formatter.dateFormat = "EEE MMM d 'at' h:mm a"
+        AppLanguage.format(formatter, english: "EEE MMM d 'at' h:mm a", template: "EEEMMMdjmm")
         return Copy.Rules.lastThree(sample.map(formatter.string(from:)).joined(separator: ", "))
     }
 
@@ -705,32 +703,30 @@ enum RuleFormatting {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = zone
         let clock = DateFormatter()
-        clock.locale = posix
         clock.calendar = calendar
         clock.timeZone = zone
-        clock.dateFormat = "h:mm a"
+        AppLanguage.format(clock, english: "h:mm a", template: "jmm")
         if calendar.isDate(date, inSameDayAs: now) {
-            return "Today \(clock.string(from: date))"
+            return Copy.Screen.labelToday("\(clock.string(from: date))")
         }
         if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
            calendar.isDate(date, inSameDayAs: yesterday) {
-            return "Yesterday \(clock.string(from: date))"
+            return Copy.Screen.labelYesterday("\(clock.string(from: date))")
         }
         let day = DateFormatter()
-        day.locale = posix
         day.calendar = calendar
         day.timeZone = zone
-        day.dateFormat = calendar.isDate(date, equalTo: now, toGranularity: .year) ? "MMM d" : "MMM d, yyyy"
+        let sameYear = calendar.isDate(date, equalTo: now, toGranularity: .year)
+        AppLanguage.format(day, english: sameYear ? "MMM d" : "MMM d, yyyy", template: sameYear ? "MMMd" : "yMMMd")
         return day.string(from: date)
     }
 
     static func sourcesLine(_ evidence: [RuleSuggestion.Evidence], timeZone: TimeZone = .current) -> String? {
         guard !evidence.isEmpty else { return nil }
         let day = DateFormatter()
-        day.locale = posix
         day.calendar = Calendar(identifier: .gregorian)
         day.timeZone = timeZone
-        day.dateFormat = "MMM d"
+        AppLanguage.format(day, english: "MMM d", template: "MMMd")
         let parts = evidence.compactMap { item -> String? in
             let title = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !title.isEmpty else { return nil }

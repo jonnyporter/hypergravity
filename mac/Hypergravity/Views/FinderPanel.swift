@@ -150,7 +150,7 @@ private struct WordChoices: View {
 
     var body: some View {
         HStack(spacing: 2) {
-            choice("Aa", Copy.Files.matchCase, $search.matchesCase)
+            choice(Copy.Screen.labelAa, Copy.Files.matchCase, $search.matchesCase)
             choice("ab|", Copy.Files.wholeWords, $search.isWhole)
             choice(".*", Copy.Files.pattern, $search.isPattern)
         }

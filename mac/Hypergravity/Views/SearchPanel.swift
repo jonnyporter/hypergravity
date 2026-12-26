@@ -177,7 +177,7 @@ struct SearchPanel: View {
                     handleReturn(modifiers: press.modifiers, hits: hits, selectedID: activeID)
                 }
             if sessionSearch.showsSearching {
-                Text("Searching") // words: draft
+                Text(Copy.Screen.labelSearching) // words: draft
                     .type(.macNote)
                     .foregroundStyle(HG.dim)
                     .fixedSize()
@@ -253,7 +253,7 @@ struct SearchPanel: View {
                     }
                     if !sessions.isEmpty {
                         if !projects.isEmpty {
-                            MacLabel("Sessions")
+                            MacLabel(Copy.Screen.labelSessions)
                                 .padding(.horizontal, 10)
                                 .padding(.top, 10)
                                 .padding(.bottom, 4)
@@ -266,7 +266,7 @@ struct SearchPanel: View {
                             .id(hit.id)
                         }
                         if sessionSearch.hasMore {
-                            Text("More matches available. Type more to narrow results.") // words: draft
+                            Text(Copy.Screen.labelMoreMatchesAvailableTypeMoreToNarrow) // words: draft
                                 .type(.macNote)
                                 .foregroundStyle(HG.dim)
                                 .padding(.horizontal, 10)
@@ -315,7 +315,7 @@ struct SearchPanel: View {
 
     static func placeholder(isLocalOnly: Bool, supportsProjects: Bool) -> String {
         if isLocalOnly {
-            return supportsProjects ? Copy.Project.searchPlaceholder : "Search sessions"
+            return supportsProjects ? Copy.Project.searchPlaceholder : Copy.Screen.labelSearchSessions
         }
         return Copy.List.searchPlaceholder
     }
@@ -416,13 +416,13 @@ struct SearchPanel: View {
         case .title, .message, .other:
             return Snippet(label: nil, text: match.text, highlightRange: range, isMono: false)
         case .branch:
-            return Snippet(label: "Branch", text: match.text, highlightRange: range, isMono: true) // words: draft
+            return Snippet(label: Copy.Screen.labelBranch, text: match.text, highlightRange: range, isMono: true) // words: draft
         case .file:
-            return Snippet(label: "File", text: match.text, highlightRange: range, isMono: true) // words: draft
+            return Snippet(label: Copy.Screen.labelFile, text: match.text, highlightRange: range, isMono: true) // words: draft
         case .pr:
-            return Snippet(label: "Pull request", text: match.text, highlightRange: range, isMono: true) // words: draft
+            return Snippet(label: Copy.Screen.labelPullRequest2, text: match.text, highlightRange: range, isMono: true) // words: draft
         case .project:
-            return Snippet(label: "Project", text: match.text, highlightRange: range, isMono: false) // words: draft
+            return Snippet(label: Copy.Screen.labelProject, text: match.text, highlightRange: range, isMono: false) // words: draft
         }
     }
 

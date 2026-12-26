@@ -964,7 +964,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No agent widgets saved."
+            "value": "No agent widgets saved"
           }
         }
       }
@@ -1221,6 +1221,162 @@
           }
         }
       }
+    },
+    "GlanceCopy.labelIndigo": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Indigo"
+          }
+        }
+      },
+      "comment": "Colors.swift"
+    },
+    "GlanceCopy.labelBlue": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Blue"
+          }
+        }
+      },
+      "comment": "Colors.swift"
+    },
+    "GlanceCopy.labelTeal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Teal"
+          }
+        }
+      },
+      "comment": "Colors.swift"
+    },
+    "GlanceCopy.labelGreen": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Green"
+          }
+        }
+      },
+      "comment": "Colors.swift"
+    },
+    "GlanceCopy.labelAmber": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Amber"
+          }
+        }
+      },
+      "comment": "Colors.swift"
+    },
+    "GlanceCopy.labelRose": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rose"
+          }
+        }
+      },
+      "comment": "Colors.swift"
+    },
+    "GlanceCopy.labelCustom2": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom"
+          }
+        }
+      },
+      "comment": "Colors.swift"
+    },
+    "GlanceCopy.labelNight": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Night"
+          }
+        }
+      },
+      "comment": "Colors.swift"
+    },
+    "GlanceCopy.labelBlack": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Black"
+          }
+        }
+      },
+      "comment": "Colors.swift"
+    },
+    "GlanceCopy.labelSlate": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slate"
+          }
+        }
+      },
+      "comment": "Colors.swift"
+    },
+    "GlanceCopy.labelEasierForRedGreenColorBlindness": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Easier for red-green color blindness"
+          }
+        }
+      },
+      "comment": "Colors.swift"
+    },
+    "GlanceCopy.labelWarm": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Warm"
+          }
+        }
+      },
+      "comment": "Colors.swift"
+    },
+    "GlanceCopy.labelWhite": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "White"
+          }
+        }
+      },
+      "comment": "Colors.swift"
     }
   },
   "version": "1.0"

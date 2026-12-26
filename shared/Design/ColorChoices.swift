@@ -20,8 +20,8 @@ struct ColorPreview: View {
             HStack(spacing: 20) {
                 MemoryHole(share: Self.share, size: 92, gap: 3)
                 ButtonPair(spacing: 20) {
-                    Button("Allow") {}.buttonStyle(.pill(height: 44))
-                    Button("Deny") {}.buttonStyle(.pill(.outlined, height: 44))
+                    Button(Copy.Screen.labelAllow) {}.buttonStyle(.pill(height: 44))
+                    Button(Copy.Screen.labelDeny) {}.buttonStyle(.pill(.outlined, height: 44))
                 }
             }
             .padding(.horizontal, side)
@@ -33,7 +33,7 @@ struct ColorPreview: View {
         }
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Color preview")
+        .accessibilityLabel(Copy.Screen.labelColorPreview)
     }
 }
 
@@ -55,7 +55,7 @@ struct ColorChoices: View {
 
     private var accent: some View {
         VStack(alignment: .leading, spacing: 6) {
-            ChoiceTitle("Accent", value: store.settings.accent.name)
+            ChoiceTitle(Copy.Screen.labelAccent, value: store.settings.accent.name)
             HStack(spacing: 0) {
                 ForEach(ColorSettings.Accent.allCases) { choice in
                     if choice != .indigo { Spacer(minLength: 0) }
@@ -69,7 +69,7 @@ struct ColorChoices: View {
             .padding(.horizontal, -7)
             .frame(maxWidth: 420, alignment: .leading)
             if store.settings.accent == .own {
-                OwnColorRow(title: "Custom accent", color: $store.settings.ownAccent)
+                OwnColorRow(title: Copy.Screen.labelCustomAccent, color: $store.settings.ownAccent)
             }
         }
     }
@@ -92,7 +92,7 @@ struct ColorChoices: View {
 
     private var backgroundTitle: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text("Background").type(.row).foregroundStyle(HG.ink).accessibilityAddTraits(.isHeader)
+            Text(Copy.Screen.labelBackground).type(.row).foregroundStyle(HG.ink).accessibilityAddTraits(.isHeader)
             Text(store.settings.background.name).type(.label).foregroundStyle(HG.muted)
         }
         .fixedSize()
@@ -116,7 +116,7 @@ struct ColorChoices: View {
 
     private var hole: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ChoiceTitle("Black hole", value: store.settings.holeName)
+            ChoiceTitle(Copy.Screen.labelBlackHole, value: store.settings.holeName)
             WarmthSlider(value: $store.settings.holeBlueness, spoken: store.settings.holeName)
         }
     }
@@ -125,7 +125,7 @@ struct ColorChoices: View {
 
     private var lines: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Changed lines")
+            Text(Copy.Screen.labelChangedLines)
                 .type(.row)
                 .foregroundStyle(HG.ink)
                 .padding(.bottom, 8)
@@ -148,20 +148,20 @@ struct ColorChoices: View {
                 .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
             }
             if store.settings.changedLines == .own {
-                OwnColorRow(title: "Added lines", color: $store.settings.ownAdded)
-                OwnColorRow(title: "Removed lines", color: $store.settings.ownRemoved)
+                OwnColorRow(title: Copy.Screen.labelAddedLines, color: $store.settings.ownAdded)
+                OwnColorRow(title: Copy.Screen.labelRemovedLines, color: $store.settings.ownRemoved)
             }
         }
     }
 
     private func name(_ choice: ColorSettings.ChangedLines) -> String {
         switch choice {
-        case .greenAndRed: return "Green and red"
-        case .blueAndOrange: return "Blue and orange"
+        case .greenAndRed: return Copy.Screen.labelGreenAndRed
+        case .blueAndOrange: return Copy.Screen.labelBlueAndOrange
         case .app:
             let accent = store.settings.accent
-            return "\(accent == .own ? "Custom accent" : accent.name) and \(store.palette.badName)"
-        case .own: return "Custom"
+            return Copy.Screen.labelAnd("\(accent == .own ? Copy.Screen.labelCustomAccent : accent.name)", "\(store.palette.badName)")
+        case .own: return Copy.Screen.labelCustom
         }
     }
 }
@@ -171,7 +171,7 @@ struct OriginalColorsButton: View {
     @Bindable var store = ColorStore.shared
 
     var body: some View {
-        Button("Reset colors") { store.reset() }
+        Button(Copy.Screen.labelResetColors) { store.reset() }
             .buttonStyle(.quiet())
             .disabled(store.settings == .original)
     }
@@ -332,7 +332,7 @@ private struct WarmthSlider: View {
         }
         .frame(height: 44)
         .accessibilityRepresentation {
-            Slider(value: $value, in: 0...1, step: 0.1) { Text("Black hole color") }
+            Slider(value: $value, in: 0...1, step: 0.1) { Text(Copy.Screen.labelBlackHoleColor) }
                 .accessibilityValue(spoken)
         }
     }

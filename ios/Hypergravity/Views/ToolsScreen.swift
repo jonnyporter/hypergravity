@@ -761,40 +761,40 @@ struct ToolServerDetailScreen: View {
 
     private func processSection(_ server: ToolServer, process: ToolServer.ServerProcess) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            SectionLabel("Process") // words: draft
+            SectionLabel(Copy.Screen.labelProcess) // words: draft
                 .padding(.bottom, 4)
             if let pid = process.pid {
-                infoRow("PID", value: String(pid), isMono: true) // words: draft
+                infoRow(Copy.Screen.labelPid, value: String(pid), isMono: true) // words: draft
             }
             if let rss = process.rss {
-                infoRow("Memory", value: ByteCountFormatter.string(fromByteCount: rss, countStyle: .memory), isMono: true) // words: draft
+                infoRow(Copy.Screen.labelMemory, value: AppLanguage.bytes(rss, style: .memory), isMono: true) // words: draft
             }
             if let startedAt = process.startedAt {
-                infoRow("Started", value: TimestampFormatter.short(startedAt), isMono: false) // words: draft
+                infoRow(Copy.Screen.labelStarted, value: TimestampFormatter.short(startedAt), isMono: false) // words: draft
             }
         }
     }
 
     private func authSection(_ server: ToolServer) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            SectionLabel("Authentication") // words: draft
+            SectionLabel(Copy.Screen.labelAuthentication) // words: draft
             if server.authKind == .oauth {
-                Text(server.hasSecret ? "Saved" : Copy.Tools.stateSignInNeeded) // words: draft
+                Text(server.hasSecret ? Copy.Screen.labelSaved : Copy.Tools.stateSignInNeeded) // words: draft
                     .type(.small)
                     .foregroundStyle(HG.muted)
                 NoteBox(text: Copy.Tools.finishOnMac)
             } else if capabilities.canSaveSecret(for: server) {
-                Text(server.hasSecret ? "Key saved" : "No key saved") // words: draft
+                Text(server.hasSecret ? Copy.Screen.labelKeySaved : Copy.Screen.labelNoKeySaved) // words: draft
                     .type(.small)
                     .foregroundStyle(HG.muted)
-                TextField("", text: $headerName, prompt: Text("Header name").foregroundStyle(HG.dim)) // words: draft
+                TextField("", text: $headerName, prompt: Text(Copy.Screen.labelHeaderName).foregroundStyle(HG.dim)) // words: draft
                     .type(.monoSmall)
                     .foregroundStyle(HG.ink)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .frame(minHeight: 44)
                     .overlay(alignment: .bottom) { Rule() }
-                SecureField("", text: $headerSecret, prompt: Text("Secret value").foregroundStyle(HG.dim)) // words: draft
+                SecureField("", text: $headerSecret, prompt: Text(Copy.Screen.labelSecretValue).foregroundStyle(HG.dim)) // words: draft
                     .type(.monoSmall)
                     .foregroundStyle(HG.ink)
                     .textInputAutocapitalization(.never)
@@ -804,7 +804,7 @@ struct ToolServerDetailScreen: View {
                 if let secretNotice {
                     Text(secretNotice).type(.label).foregroundStyle(HG.muted)
                 }
-                Button("Save key") { Task { await saveHeaderSecret() } } // words: draft
+                Button(Copy.Screen.labelSaveKey) { Task { await saveHeaderSecret() } } // words: draft
                     .buttonStyle(.quiet(HG.accentText, .small, alignment: .leading))
                     .disabled(
                         isBusy
@@ -812,7 +812,7 @@ struct ToolServerDetailScreen: View {
                             || headerSecret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     )
             } else {
-                Text(server.hasSecret ? "Saved on your Mac" : "No key saved") // words: draft
+                Text(server.hasSecret ? Copy.Screen.labelSavedOnYourMac : Copy.Screen.labelNoKeySaved) // words: draft
                     .type(.small)
                     .foregroundStyle(HG.muted)
                 NoteBox(text: Copy.Tools.finishOnMac)
@@ -826,7 +826,7 @@ struct ToolServerDetailScreen: View {
             set: { newValue in Task { await toggleEnabled(newValue) } }
         )
         return VStack(alignment: .leading, spacing: 12) {
-            SectionLabel("Settings") // words: draft
+            SectionLabel(Copy.Screen.labelSettings) // words: draft
             Toggle(isOn: enabledBinding) {
                 RowText(title: Copy.Tools.enable)
             }
@@ -836,7 +836,7 @@ struct ToolServerDetailScreen: View {
 
             if server.transport == .http {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Server URL").type(.label).foregroundStyle(HG.dim) // words: draft
+                    Text(Copy.Screen.labelServerUrl).type(.label).foregroundStyle(HG.dim) // words: draft
                     TextField("", text: $editedURL, prompt: Text("https://").foregroundStyle(HG.dim))
                         .type(.monoSmall)
                         .foregroundStyle(HG.ink)
@@ -857,12 +857,12 @@ struct ToolServerDetailScreen: View {
 
             if server.scope != .unknown {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Scope").type(.label).foregroundStyle(HG.dim) // words: draft
+                    Text(Copy.Screen.labelScope).type(.label).foregroundStyle(HG.dim) // words: draft
                     SegmentRow(
-                        label: "Scope", // words: draft
+                        label: Copy.Screen.labelScope, // words: draft
                         options: [ToolScope.global, .project],
                         selection: $editedScope
-                    ) { $0 == .global ? "Global" : "Project" } // words: draft
+                    ) { $0 == .global ? Copy.Screen.labelGlobal : Copy.Screen.labelProject } // words: draft
                     .disabled(!canEdit)
                 }
                 if editedScope == .project {
@@ -889,7 +889,7 @@ struct ToolServerDetailScreen: View {
                             TextField(
                                 "",
                                 text: $pendingProject,
-                                prompt: Text(editedProjects.isEmpty ? "Project path" : "Add project path").foregroundStyle(HG.dim) // words: draft
+                                prompt: Text(editedProjects.isEmpty ? Copy.Screen.labelProjectPath : Copy.Screen.labelAddProjectPath).foregroundStyle(HG.dim) // words: draft
                             )
                             .type(.monoSmall)
                             .foregroundStyle(HG.ink)
@@ -910,7 +910,7 @@ struct ToolServerDetailScreen: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Stepper(value: $editedTimeout, in: 5...120, step: 5) {
-                    Text("Timeout: \(CountWords.number(editedTimeout)) s") // words: draft
+                    Text(Copy.Screen.labelTimeoutS("\(CountWords.number(editedTimeout))")) // words: draft
                         .type(.small)
                         .foregroundStyle(HG.ink)
                 }
@@ -921,10 +921,10 @@ struct ToolServerDetailScreen: View {
 
     private func toolsSection(_ server: ToolServer, canEdit: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            SectionLabel("Tools", trailing: CountWords.number(server.tools.count)) // words: draft
+            SectionLabel(Copy.Screen.labelTools, trailing: CountWords.number(server.tools.count)) // words: draft
                 .padding(.bottom, 8)
             if server.tools.isEmpty {
-                Text("No tools listed yet.") // words: draft
+                Text(Copy.Screen.labelNoToolsListedYet) // words: draft
                     .type(.small)
                     .foregroundStyle(HG.muted)
                     .padding(.vertical, 12)
@@ -1136,7 +1136,7 @@ struct ToolServerDetailScreen: View {
                   requestGate.isCurrent(token) else { return }
             server?.hasSecret = answer.hasSecret
             server?.headerName = cleanHeader
-            secretNotice = answer.hasSecret ? "Saved." : nil // words: draft
+            secretNotice = answer.hasSecret ? Copy.Screen.labelSaved2 : nil // words: draft
         } catch let error as APIError where error.isMissingRoute {
             guard appState.pairingGeneration == expectedGeneration,
                   appState.apiClient === client,
@@ -1260,7 +1260,7 @@ struct ToolServerDetailScreen: View {
             if answer.deleted {
                 if let onBack { onBack() } else { dismiss() }
             } else {
-                problem = "Couldn’t remove this server." // words: draft
+                problem = Copy.Screen.labelCouldnTRemoveThisServer // words: draft
             }
         } catch let error as APIError where error.isMissingRoute {
             guard appState.pairingGeneration == expectedGeneration,
@@ -1396,10 +1396,10 @@ struct ToolSkillDetailScreen: View {
                 .padding(.top, 18)
 
                 VStack(alignment: .leading, spacing: 6) {
-                    detailLine("Source", value: skill.source.label, isMono: false) // words: draft
-                    detailLine("Scope", value: skill.scope == .project ? "Project" : (skill.scope == .global ? "Global" : "Other"), isMono: false) // words: draft
+                    detailLine(Copy.Screen.labelSource, value: skill.source.label, isMono: false) // words: draft
+                    detailLine(Copy.Screen.labelScope, value: skill.scope == .project ? Copy.Screen.labelProject : (skill.scope == .global ? Copy.Screen.labelGlobal : Copy.Screen.labelOther), isMono: false) // words: draft
                     if !skill.path.isEmpty {
-                        detailLine("Path", value: PathWords.short(skill.path), isMono: true) // words: draft
+                        detailLine(Copy.Screen.labelPath, value: PathWords.short(skill.path), isMono: true) // words: draft
                     }
                     NoteBox(text: Copy.Tools.finishOnMac).padding(.top, 6)
                 }
@@ -1407,7 +1407,7 @@ struct ToolSkillDetailScreen: View {
 
                 if !skill.cues.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
-                        SectionLabel("Cues") // words: draft
+                        SectionLabel(Copy.Screen.labelCues) // words: draft
                         ForEach(skill.cues, id: \.self) { cue in
                             Text(cue.label).type(.small).foregroundStyle(HG.muted)
                         }
@@ -1417,7 +1417,7 @@ struct ToolSkillDetailScreen: View {
 
                 if !skill.allowedTools.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
-                        SectionLabel("Allowed tools") // words: draft
+                        SectionLabel(Copy.Screen.labelAllowedTools) // words: draft
                         Text(skill.allowedTools.joined(separator: ", "))
                             .type(.monoSmall)
                             .foregroundStyle(HG.ink)
@@ -1428,7 +1428,7 @@ struct ToolSkillDetailScreen: View {
 
                 if !skill.scripts.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
-                        SectionLabel("Scripts", trailing: CountWords.number(skill.scripts.count)) // words: draft
+                        SectionLabel(Copy.Screen.labelScripts, trailing: CountWords.number(skill.scripts.count)) // words: draft
                         ForEach(skill.scripts, id: \.self) { script in
                             Text(script).type(.monoSmall).foregroundStyle(HG.ink)
                         }
@@ -1438,9 +1438,9 @@ struct ToolSkillDetailScreen: View {
 
                 if let body = skill.body, !body.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
-                        SectionLabel("SKILL.md") // words: draft
+                        SectionLabel(Copy.Screen.labelSkillMd) // words: draft
                         if skill.bodyTruncated {
-                            Text("Only the first part of this file is shown.").type(.small).foregroundStyle(HG.muted) // words: draft
+                            Text(Copy.Screen.labelOnlyTheFirstPartOfThisFile).type(.small).foregroundStyle(HG.muted) // words: draft
                         }
                         Text(body)
                             .type(.monoSmall)
@@ -1451,7 +1451,7 @@ struct ToolSkillDetailScreen: View {
                             .padding(.horizontal, 14)
                             .padding(.vertical, 12)
                             .codeSurface()
-                            .accessibilityLabel("SKILL.md preview") // words: draft
+                            .accessibilityLabel(Copy.Screen.labelSkillMdPreview) // words: draft
                     }
                     .padding(.top, 20)
                 }
@@ -1573,12 +1573,12 @@ private struct AddToolServerSheet: View {
 
                     if let errorText { ProblemText(errorText) }
 
-                    labeledField("Name", text: $name, prompt: "Linear", isMono: false) // words: draft
+                    labeledField(Copy.Screen.labelName, text: $name, prompt: Copy.Screen.labelLinear, isMono: false) // words: draft
                     VStack(alignment: .leading, spacing: 4) {
-                        labeledField("Server URL", text: $url, prompt: "https://mcp.example.com/mcp", isMono: true) // words: draft
+                        labeledField(Copy.Screen.labelServerUrl, text: $url, prompt: "https://mcp.example.com/mcp", isMono: true) // words: draft
                             .keyboardType(.URL)
                         if !cleanURL.isEmpty, !isURLAllowed {
-                            Text("Only remote https:// addresses can be added from your iPhone.") // words: draft
+                            Text(Copy.Screen.labelOnlyRemoteHttpsAddressesCanBeAdded) // words: draft
                                 .type(.label)
                                 .foregroundStyle(HG.bad)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -1586,12 +1586,12 @@ private struct AddToolServerSheet: View {
                     }
 
                     VStack(alignment: .leading, spacing: 6) {
-                        SectionLabel("Scope") // words: draft
+                        SectionLabel(Copy.Screen.labelScope) // words: draft
                         SegmentRow(
-                            label: "Scope", // words: draft
+                            label: Copy.Screen.labelScope, // words: draft
                             options: [ToolScope.global, .project],
                             selection: $scope
-                        ) { $0 == .global ? "Global" : "Project" } // words: draft
+                        ) { $0 == .global ? Copy.Screen.labelGlobal : Copy.Screen.labelProject } // words: draft
                     }
 
                     if scope == .project {
@@ -1607,28 +1607,28 @@ private struct AddToolServerSheet: View {
                                 }
                             }
                         } else {
-                            labeledField("Project path", text: $projectPath, prompt: "/path/to/project", isMono: true) // words: draft
+                            labeledField(Copy.Screen.labelProjectPath, text: $projectPath, prompt: "/path/to/project", isMono: true) // words: draft
                         }
                     }
 
                     VStack(alignment: .leading, spacing: 6) {
-                        SectionLabel("Authentication") // words: draft
+                        SectionLabel(Copy.Screen.labelAuthentication) // words: draft
                         SegmentRow(
-                            label: "Authentication", // words: draft
+                            label: Copy.Screen.labelAuthentication, // words: draft
                             options: [ToolServer.AuthKind.none, .header, .oauth],
                             selection: $authKind
                         ) { kind in
                             switch kind {
-                            case .none: return "None" // words: draft
-                            case .header: return "Header key" // words: draft
-                            case .oauth: return "OAuth" // words: draft
-                            case .env, .unknown: return "Other" // words: draft
+                            case .none: return Copy.Screen.labelNone // words: draft
+                            case .header: return Copy.Screen.labelHeaderKey // words: draft
+                            case .oauth: return Copy.Screen.labelOauth // words: draft
+                            case .env, .unknown: return Copy.Screen.labelOther // words: draft
                             }
                         }
                     }
 
                     if authKind == .header {
-                        labeledField("Header name", text: $headerName, prompt: "Authorization", isMono: true) // words: draft
+                        labeledField(Copy.Screen.labelHeaderName, text: $headerName, prompt: "Authorization", isMono: true) // words: draft
                     } else if authKind == .oauth {
                         Text(Copy.Tools.finishOnMac)
                             .type(.label)
@@ -1755,7 +1755,7 @@ private struct ToolsWebSheet: View {
 
                     if provider == .custom {
                         VStack(alignment: .leading, spacing: 6) {
-                            SectionLabel("Custom URL") // words: draft
+                            SectionLabel(Copy.Screen.labelCustomUrl) // words: draft
                             TextField("", text: $customURL, prompt: Text("https://search.example.com").foregroundStyle(HG.dim))
                                 .type(.monoSmall)
                                 .foregroundStyle(HG.ink)
@@ -1771,18 +1771,18 @@ private struct ToolsWebSheet: View {
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                             if !isCustomURLValid {
-                                Text("Only remote https:// addresses can be set from your iPhone.") // words: draft
+                                Text(Copy.Screen.labelOnlyRemoteHttpsAddressesCanBeSet) // words: draft
                                     .type(.label)
                                     .foregroundStyle(HG.bad)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
 
-                            SectionLabel("API key") // words: draft
+                            SectionLabel(Copy.Screen.labelApiKey) // words: draft
                                 .padding(.top, 8)
-                            Text(hasSecret ? "Key saved" : "No key saved") // words: draft
+                            Text(hasSecret ? Copy.Screen.labelKeySaved : Copy.Screen.labelNoKeySaved) // words: draft
                                 .type(.label)
                                 .foregroundStyle(HG.muted)
-                            SecureField("", text: $apiKey, prompt: Text("Secret key").foregroundStyle(HG.dim)) // words: draft
+                            SecureField("", text: $apiKey, prompt: Text(Copy.Screen.labelSecretKey).foregroundStyle(HG.dim)) // words: draft
                                 .type(.monoSmall)
                                 .foregroundStyle(HG.ink)
                                 .textInputAutocapitalization(.never)
@@ -1790,11 +1790,11 @@ private struct ToolsWebSheet: View {
                                 .frame(minHeight: 44)
                                 .overlay(alignment: .bottom) { Rule() }
                             HStack(spacing: 16) {
-                                Button("Save key") { Task { await saveKey() } } // words: draft
+                                Button(Copy.Screen.labelSaveKey) { Task { await saveKey() } } // words: draft
                                     .buttonStyle(.quiet(HG.accentText, .small, alignment: .leading))
                                     .disabled(isSaving || apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                                 if hasSecret {
-                                    Button("Clear key") { Task { await clearKey() } } // words: draft
+                                    Button(Copy.Screen.labelClearKey) { Task { await clearKey() } } // words: draft
                                         .buttonStyle(.quiet(HG.bad, .small, alignment: .leading))
                                         .disabled(isSaving)
                                 }

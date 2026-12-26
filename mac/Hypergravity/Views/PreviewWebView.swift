@@ -233,7 +233,7 @@ struct PreviewWebView: NSViewRepresentable {
         }
 
         func clearFind() {
-            webView?.evaluateJavaScript("window.getSelection && window.getSelection().removeAllRanges()", completionHandler: nil)
+            webView?.evaluateJavaScript(Copy.Screen.labelWindowGetselectionWindowGetselectionRemoveallranges, completionHandler: nil)
         }
 
         func evaluateJavaScript(_ script: String) async throws -> Any? {

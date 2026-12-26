@@ -120,13 +120,13 @@ struct ColorSettings: Codable, Equatable, Sendable {
 
         var name: String {
             switch self {
-            case .indigo: return "Indigo"
-            case .blue: return "Blue"
-            case .teal: return "Teal"
-            case .green: return "Green"
-            case .amber: return "Amber"
-            case .rose: return "Rose"
-            case .own: return "Custom"
+            case .indigo: return GlanceCopy.labelIndigo
+            case .blue: return GlanceCopy.labelBlue
+            case .teal: return GlanceCopy.labelTeal
+            case .green: return GlanceCopy.labelGreen
+            case .amber: return GlanceCopy.labelAmber
+            case .rose: return GlanceCopy.labelRose
+            case .own: return GlanceCopy.labelCustom2
             }
         }
 
@@ -151,9 +151,9 @@ struct ColorSettings: Codable, Equatable, Sendable {
 
         var name: String {
             switch self {
-            case .night: return "Night"
-            case .black: return "Black"
-            case .slate: return "Slate"
+            case .night: return GlanceCopy.labelNight
+            case .black: return GlanceCopy.labelBlack
+            case .slate: return GlanceCopy.labelSlate
             }
         }
     }
@@ -165,7 +165,7 @@ struct ColorSettings: Codable, Equatable, Sendable {
 
         var note: String? {
             switch self {
-            case .blueAndOrange: return "Easier for red-green color blindness"
+            case .blueAndOrange: return GlanceCopy.labelEasierForRedGreenColorBlindness
             case .greenAndRed, .app, .own: return nil
             }
         }
@@ -204,9 +204,9 @@ struct ColorSettings: Codable, Equatable, Sendable {
     /// Where the black hole's slider stands, in a word.
     var holeName: String {
         switch holeBlueness {
-        case ..<0.3: return "Warm"
-        case ...0.7: return "White"
-        default: return "Blue"
+        case ..<0.3: return GlanceCopy.labelWarm
+        case ...0.7: return GlanceCopy.labelWhite
+        default: return GlanceCopy.labelBlue
         }
     }
 }

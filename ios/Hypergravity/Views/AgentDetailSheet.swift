@@ -21,7 +21,7 @@ struct AgentDetailSheet: View {
         } else {
             BottomSheet(title: initialAgent.displayName) {
                 SheetText(Copy.Agents.removedFromMac)
-                Button("Done") { dismiss() }
+                Button(Copy.Screen.labelDone) { dismiss() }
                     .buttonStyle(.pill(.outlined))
                     .padding(.top, 26)
             }
@@ -138,7 +138,7 @@ struct AgentDetailSheet: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(.top, 18)
 
-            Button("Done") { dismiss() }
+            Button(Copy.Screen.labelDone) { dismiss() }
                 .buttonStyle(.pill(.outlined))
                 .padding(.top, 22)
         }

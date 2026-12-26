@@ -12,19 +12,19 @@ enum PhoneLocalStoreError: LocalizedError, Equatable, Sendable {
     var errorDescription: String? {
         switch self {
         case .sessionNotFound:
-            return "That conversation isn’t on this iPhone anymore."
+            return Copy.Screen.labelThatConversationIsnTOnThisIphone
         case .invalidEndpointID:
-            return "Couldn’t save this address because its identifier isn’t valid."
+            return Copy.Screen.labelCouldnTSaveThisAddressBecauseIts
         case .invalidEndpointName:
-            return "Enter a name for this address before saving."
+            return Copy.Screen.labelEnterANameForThisAddressBefore
         case .invalidEndpointURL:
             return Copy.PhoneLocal.addressURLError
         case .invalidModelID:
-            return "Enter a valid model name before saving."
+            return Copy.Screen.labelEnterAValidModelNameBeforeSaving
         case .corruptStore:
-            return "Couldn’t read conversations on this iPhone. Existing file was left untouched."
+            return Copy.Screen.labelCouldnTReadConversationsOnThisIphone
         case .writeFailed:
-            return "Couldn’t save conversations on this iPhone."
+            return Copy.Screen.labelCouldnTSaveConversationsOnThisIphone
         }
     }
 }

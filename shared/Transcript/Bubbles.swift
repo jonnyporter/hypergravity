@@ -26,7 +26,7 @@ struct AttachmentChip: Equatable, Hashable, Sendable {
             label = Copy.Docs.windowChip(app: app, size: sizeText)
         } else {
             let name = !cleanTitle.isEmpty ? cleanTitle : (!cleanSource.isEmpty ? cleanSource : cleanKind)
-            label = name.isEmpty ? "Text \(sizeText)" : "\(name), text \(sizeText)" // words: draft
+            label = name.isEmpty ? Copy.Screen.labelText("\(sizeText)") : Copy.Screen.labelText2("\(name)", "\(sizeText)") // words: draft
         }
     }
 
@@ -35,15 +35,15 @@ struct AttachmentChip: Equatable, Hashable, Sendable {
     static func formatByteSize(_ bytes: Int) -> String {
         let safe = max(0, bytes)
         if safe < 1000 {
-            return "\(CountWords.number(safe)) B"
+            return Copy.Screen.labelB("\(CountWords.number(safe))")
         }
         let kb = Double(safe) / 1000.0
         let number = kb.formatted(
             .number
                 .precision(.fractionLength(kb < 99.95 ? 0...1 : 0...0))
-                .locale(CountWords.english)
+                .locale(AppLanguage.locale)
         )
-        return "\(number) KB"
+        return Copy.Screen.labelKb("\(number)")
     }
 
     private static func appFallback(from source: String) -> String {
@@ -338,7 +338,7 @@ struct EarlierMessages: View {
     var body: some View {
         HStack(spacing: 12) {
             Rule()
-            Button(count > TranscriptWindow.size ? "Show earlier, \(CountWords.number(count)) more" : "Show \(CountWords.number(count)) earlier", action: onShow)
+            Button(count > TranscriptWindow.size ? Copy.Screen.labelShowEarlierMore("\(CountWords.number(count))") : Copy.Screen.labelShowEarlier("\(CountWords.number(count))"), action: onShow)
                 .buttonStyle(.quiet(HG.muted, .label))
                 .fixedSize()
             Rule()
@@ -377,7 +377,7 @@ struct QueuedMessage: View {
                     Text(text).type(.body).foregroundStyle(HG.ink)
                 }
                 if pictureCount > 0 {
-                    Text(pictureCount == 1 ? "1 image" : "\(pictureCount) images")
+                    Text(pictureCount == 1 ? Copy.Screen.labelImage : Copy.Screen.labelImages("\(pictureCount)"))
                         .type(.label)
                         .foregroundStyle(HG.muted)
                 }
@@ -398,9 +398,9 @@ struct QueuedMessage: View {
             HStack(spacing: 12) {
                 Text(place).type(.label).foregroundStyle(HG.dim)
                 if audio.isEmpty {
-                    Button("Send now", action: onSendNow).buttonStyle(.quiet(HG.muted, .label))
+                    Button(Copy.Screen.labelSendNow, action: onSendNow).buttonStyle(.quiet(HG.muted, .label))
                 }
-                Button("Remove", action: onRemove).buttonStyle(.quiet(HG.muted, .label))
+                Button(Copy.Screen.labelRemove, action: onRemove).buttonStyle(.quiet(HG.muted, .label))
             }
             .disabled(isBusy)
         }

@@ -75,41 +75,42 @@ enum ConnectionIssue: Equatable, Sendable {
 
     var title: String {
         switch self {
-        case .offline: return "This device is offline"
-        case let .needsLocalNetwork(macName): return "Can’t reach your \(MacWords.kind(macName)) from here"
-        case let .macUnreachable(macName, _, _, _), let .relay(_, macName): return "Can’t reach your \(MacWords.kind(macName))"
-        case let .identityMismatch(macName): return "Can’t verify your \(MacWords.kind(macName))"
-        case .unauthorized: return "Pairing no longer valid"
+        case .offline: return Copy.ConnectionNotice.connectionThisDeviceIsOffline
+        case let .needsLocalNetwork(macName): return Copy.ConnectionNotice.connectionCanTReachYourFromHere(MacWords.kind(macName))
+        case let .macUnreachable(macName, _, _, _), let .relay(_, macName): return Copy.ConnectionNotice.connectionCanTReachYourRemote(MacWords.kind(macName))
+        case let .identityMismatch(macName): return Copy.ConnectionNotice.connectionCanTVerifyYour(MacWords.kind(macName))
+        case .unauthorized: return Copy.ConnectionNotice.connectionPairingNoLongerValid
         }
     }
 
     var message: String {
         switch self {
         case .offline:
-            return "Reconnects automatically when a network is available."
+            return Copy.ConnectionNotice.connectionReconnectsAutomaticallyWhenANetworkIs
         case .needsLocalNetwork:
-            return "This pairing only works on the same Wi-Fi network. Scan the code on your Mac to connect from anywhere."
+            return Copy.ConnectionNotice.connectionThisPairingOnlyWorksOnThe
         case let .macUnreachable(_, hasRemoteRoute, _, onLocalNetwork):
             let why = !onLocalNetwork || hasRemoteRoute
-                ? "Your Mac may be asleep, or Hypergravity isn’t open."
-                : "Your Mac may be asleep or off Wi-Fi, or Hypergravity isn’t open."
+                ? Copy.ConnectionNotice.connectionYourMacMayBeAsleepOr
+                : Copy.ConnectionNotice.connectionYourMacMayBeAsleepOrRemote
             return why + Self.opensByItself
         case let .relay(problem, _):
             let words = APIError.relay(problem).localizedDescription
             return problem == .macNotThere
-                ? words + " Your Mac may be asleep, or Hypergravity isn’t open." + Self.opensByItself
+                ? words + Copy.ConnectionNotice.connectionRelaySleep + Self.opensByItself
                 : words
         case .identityMismatch:
-            return "Another computer answered at the saved address, so your key wasn’t sent. If you set up Hypergravity on your Mac again, pair again."
+            return Copy.ConnectionNotice.connectionAnotherComputerAnsweredAtTheSaved
         case .unauthorized:
-            return "Your Mac no longer accepts this pairing key. Scan the code on your Mac to pair again."
+            return Copy.ConnectionNotice.connectionYourMacNoLongerAcceptsThis
         }
     }
 
     /// Nobody listens on the Mac while Hypergravity is closed, so the phone can't start it. Nor does it
     /// know whether the switch is on already.
-    private static let opensByItself =
-        " If it doesn’t open after a restart, turn on “\(MacWords.opensAtStart)” in Hypergravity on your Mac."
+    private static var opensByItself: String {
+        Copy.ConnectionNotice.connectionIfItDoesnTOpenAfter(MacWords.opensAtStart)
+    }
 
     /// Whether opening the pairing screen could fix this. Otherwise, trying again might.
     var isFixedByPairing: Bool {
@@ -120,8 +121,8 @@ enum ConnectionIssue: Equatable, Sendable {
     }
 
     var pairingActionTitle: String {
-        if case .needsLocalNetwork = self { return "Scan code" }
-        return "Pair again"
+        if case .needsLocalNetwork = self { return Copy.ConnectionNotice.connectionScanCode }
+        return Copy.ConnectionNotice.connectionPairAgain
     }
 }
 

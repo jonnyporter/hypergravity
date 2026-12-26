@@ -42,7 +42,7 @@ struct AskView: View {
     private func buttons(_ yes: String, isReady: Bool = true, _ action: @escaping () -> Void) -> some View {
         HStack(spacing: 10) {
             Spacer()
-            Button("Cancel") { dismiss() }
+            Button(Copy.Screen.labelCancel) { dismiss() }
                 .buttonStyle(.macPill(isFilled: false))
                 .keyboardShortcut(.cancelAction)
             Button(yes) {
@@ -59,7 +59,7 @@ struct AskView: View {
     @ViewBuilder
     private func rename(_ id: String) -> some View {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        title("Rename session")
+        title(Copy.Screen.labelRenameSession)
         TextField("", text: $name)
             .textFieldStyle(.plain)
             .type(.macBody)
@@ -68,13 +68,13 @@ struct AskView: View {
             .padding(.horizontal, 12)
             .frame(height: 38)
             .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(isTyping ? HG.accent : HG.dim, lineWidth: 1) }
-            .accessibilityLabel("Session name")
+            .accessibilityLabel(Copy.Screen.labelSessionName)
             .padding(.top, 16)
             .onAppear {
                 name = app.session(id)?.title ?? ""
                 isTyping = true
             }
-        buttons("Rename", isReady: !trimmed.isEmpty) {
+        buttons(Copy.Screen.labelRename2, isReady: !trimmed.isEmpty) {
             app.choose(id, SessionChanges(title: trimmed))
         }
     }
@@ -82,9 +82,9 @@ struct AskView: View {
     @ViewBuilder
     private func delete(_ id: String) -> some View {
         let session = app.session(id)
-        title("Delete “\(session?.title ?? "this session")”?")
+        title(Copy.Screen.labelDelete("\(session?.title ?? "this session")"))
         text(Copy.Delete.note(isWorking: session?.isActive == true, isInCopy: session?.isInCopy == true))
-        buttons("Delete") { Task { await app.delete(id) } }
+        buttons(Copy.Screen.labelDelete2) { Task { await app.delete(id) } }
     }
 
     @ViewBuilder
@@ -100,12 +100,12 @@ struct AskView: View {
         let session = id.flatMap(app.session)
         let policy = session?.sandboxPolicy ?? window?.new.sandbox ?? .workspace
         let folder = session?.workspacePath ?? window?.new.folder ?? app.suggestedFolder
-        title("Turn on Auto?")
+        title(Copy.Screen.labelTurnOnAuto)
         text(policy.autoNotice)
         if let folder {
             Text(verbatim: PathWords.short(folder)).type(.mono).foregroundStyle(HG.ink).padding(.top, 10)
         }
-        buttons("Turn on Auto") {
+        buttons(Copy.Screen.labelTurnOnAuto2) {
             if let id {
                 app.choose(id, SessionChanges(mode: .auto))
             } else {

@@ -11,16 +11,16 @@ struct ExternalRequests: View {
         Button {
             showing = true
         } label: {
-            Text("External agent requests (\(requests.count))") // words: draft
+            Text(Copy.Screen.labelExternalAgentRequests("\(requests.count)")) // words: draft
                 .type(.small).foregroundStyle(HG.accentText)
         }
         .buttonStyle(.plain)
         .sheet(isPresented: $showing) {
             VStack(spacing: 16) {
                 HStack {
-                    Text("External agents").type(Sized.strong) // words: draft
+                    Text(Copy.Screen.labelExternalAgents).type(Sized.strong) // words: draft
                     Spacer()
-                    Button("Done") { showing = false } // words: draft
+                    Button(Copy.Screen.labelDone) { showing = false } // words: draft
                 }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
@@ -59,17 +59,17 @@ private struct ExternalRequestRow: View {
                         Text(verbatim: request.options[index])
                     }
                 }
-                TextField("Your answer", text: $answer, axis: .vertical) // words: draft
-                Button("Send answer") { send(.answer(answer)) } // words: draft
+                TextField(Copy.Screen.labelYourAnswer, text: $answer, axis: .vertical) // words: draft
+                Button(Copy.Screen.labelSendAnswer) { send(.answer(answer)) } // words: draft
                     .disabled(answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || answer.count > 20000)
             case .bringIn:
                 if let message = request.message { Text(verbatim: message).foregroundStyle(.secondary) }
                 HStack {
-                    Button("Decline") { send(.reject) } // words: draft
-                    Button("Merge…") { confirming = true } // words: draft
+                    Button(Copy.Screen.labelDecline) { send(.reject) } // words: draft
+                    Button(Copy.Screen.labelMerge) { confirming = true } // words: draft
                         .disabled(request.sessionID?.isEmpty != false)
-                        .confirmationDialog("Merge this work?", isPresented: $confirming, titleVisibility: .visible) { // words: draft
-                            Button("Merge", role: .destructive) { send(.approve) } // words: draft
+                        .confirmationDialog(Copy.Screen.labelMergeThisWork, isPresented: $confirming, titleVisibility: .visible) { // words: draft
+                            Button(Copy.Screen.labelMerge2, role: .destructive) { send(.approve) } // words: draft
                         } message: {
                             Text(verbatim: request.projectPath + "\n" + request.prompt)
                         }

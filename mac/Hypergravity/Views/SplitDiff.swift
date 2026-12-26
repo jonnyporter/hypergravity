@@ -255,7 +255,7 @@ struct SplitDiffLines: View {
             if next != itemHeights { itemHeights = next }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Changed lines")
+        .accessibilityLabel(Copy.Screen.labelChangedLines)
     }
 
     private var compactBody: some View {
@@ -594,7 +594,7 @@ struct UnifiedDiffLines: View {
             if next != itemHeights { itemHeights = next }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Changed lines")
+        .accessibilityLabel(Copy.Screen.labelChangedLines)
     }
 
     private func displayItems(from layout: DiffRowLayout) -> [DiffOverlayItem] {

@@ -158,6 +158,7 @@ targets:
       - path: ../shared/Glance/GlanceSnapshot.swift
       - path: ../shared/Glance/AgentWidget.swift
       - path: ../shared/Design/GlanceCopy.swift
+      - path: ../shared/Resources/Localizable.xcstrings
       - path: ../shared/Design/Localize.swift
       - path: ../shared/Resources/NotificationStrings.xcstrings
       - path: ../shared/Design/NotificationCopy.swift

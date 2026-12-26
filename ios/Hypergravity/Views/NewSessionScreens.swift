@@ -18,7 +18,7 @@ struct NewSessionScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScreenHead(title: "New session")
+            ScreenHead(title: Copy.Screen.labelNewSession)
             VoiceStatusStrip(voice: draft.voice, draft: $draft.prompt, acceptsAudio: acceptsAudio, source: source)
                 .padding(.horizontal, Space.side)
             ScreenPage {
@@ -35,7 +35,7 @@ struct NewSessionScreen: View {
                         }.buttonStyle(.quiet(HG.accentText))
                         Rule()
                     }
-                    SectionLabel("Folder on your Mac").padding(.top, 12).padding(.bottom, folders.isEmpty ? 0 : 8)
+                    SectionLabel(Copy.Screen.labelFolderOnYourMac).padding(.top, 12).padding(.bottom, folders.isEmpty ? 0 : 8)
                     ForEach(Array(folders.enumerated()), id: \.element) { index, folder in
                         let note = suggestedFolders.first(where: { $0.path == folder })
                             .map { FirstStartState.folderSubtitle(for: $0, compact: true) }
@@ -47,7 +47,7 @@ struct NewSessionScreen: View {
                     }
                     Button { navigator.open(.folder(draft)) } label: {
                         HStack(spacing: 14) {
-                            Text(folders.isEmpty ? "Choose folder" : "Choose another folder")
+                            Text(folders.isEmpty ? Copy.Screen.labelChooseFolder : Copy.Screen.labelChooseAnotherFolder)
                                 .type(.row)
                                 .foregroundStyle(HG.muted)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -62,7 +62,7 @@ struct NewSessionScreen: View {
                         .padding(.vertical, 12)
                         .overlay(alignment: .top) { Rule() }
 
-                    SectionLabel("Agent and model")
+                    SectionLabel(Copy.Screen.labelAgentAndModel)
                         .padding(.top, 18)
                         .overlay(alignment: .top) { Rule() }
                     Button { navigator.open(.modelForNew(draft)) } label: { LinkRowLabel(title: modelName, note: modelNote, hasRule: false) }
@@ -70,7 +70,7 @@ struct NewSessionScreen: View {
                         .accessibilityElement(children: .combine)
                         .accessibilityAddTraits(.isButton)
 
-                    SectionLabel("Mode and access")
+                    SectionLabel(Copy.Screen.labelModeAndAccess)
                         .padding(.top, 18)
                         .padding(.bottom, 8)
                         .overlay(alignment: .top) { Rule() }
@@ -87,7 +87,7 @@ struct NewSessionScreen: View {
             } bottom: {
                 VStack(spacing: 12) {
                     if let problem { ProblemText(problem) }
-                    Button(isStarting ? "Starting" : "Start", action: start)
+                    Button(isStarting ? Copy.Screen.labelStarting : Copy.Screen.labelStart, action: start)
                         .buttonStyle(.pill())
                         .disabled(!canStart)
                 }
@@ -134,7 +134,7 @@ struct NewSessionScreen: View {
                 .accessibilityLabel(Copy.Speaking.firstMessage)
                 .looksForKeys(in: draft.prompt, keys)
             if keys.found != nil {
-                ProblemText("This draft may contain a key. Check it before sending.") // words: draft
+                ProblemText(Copy.Screen.labelThisDraftMayContainAKeyCheck) // words: draft
             }
             VoiceMicControls(voice: draft.voice, draft: $draft.prompt, acceptsAudio: acceptsAudio, source: source)
         }
@@ -149,25 +149,25 @@ struct NewSessionScreen: View {
     }
     private var modelName: String {
         guard let worker else { return Copy.FirstStart.noAgent }
-        return worker.isLocal && currentModels.isEmpty ? "No models" : appState.name(worker)
+        return worker.isLocal && currentModels.isEmpty ? Copy.Screen.labelNoModels : appState.name(worker)
     }
 
     private var modelNote: String {
         guard let worker else { return Copy.FirstStart.pairNotReadyNote }
-        if !worker.isLocal { return "On your Mac with your account" }
+        if !worker.isLocal { return Copy.Screen.labelOnYourMacWithYourAccount }
         guard let model else {
             let places = appState.modelsWork?.listedPlaces ?? appState.modelPlaces
             if let line = places.first(where: { $0.state != .there })?.problemLine {
                 return line
             }
-            return "Download or add one on your Mac"
+            return Copy.Screen.labelDownloadOrAddOneOnYourMac
         }
         if model.state == .loaded || model.loaded {
             return MemoryShare(status: appState.serverStatus, models: currentModels)?.isModelMostlyOnDisk == true
-                ? "Loaded, first reply takes longer" : "Loaded, ready now"
+                ? Copy.Screen.labelLoadedFirstReplyTakesLonger : Copy.Screen.labelLoadedReadyNow
         }
-        if !model.fitsInMemory { return "Too large for your Mac" }
-        return "Loads on your first message"
+        if !model.fitsInMemory { return Copy.Screen.labelTooLargeForYourMac }
+        return Copy.Screen.labelLoadsOnYourFirstMessage
     }
 
     /// Suggested folders from the Mac, falling back to recent session folders and quick paths on 404.
@@ -270,7 +270,7 @@ struct ModelForNewScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScreenHead(title: "Agent and model")
+            ScreenHead(title: Copy.Screen.labelAgentAndModel)
             ScreenPage {
                 WorkerPicker(worker: draft.worker ?? appState.suggestedWorker, effort: $draft.effort, context: $draft.context) { model in
                     if forbidsTooLarge {
@@ -301,7 +301,7 @@ struct ModelForNewScreen: View {
         .sheet(item: $tooLarge) { model in
             BottomSheet(title: model.displayName) {
                 SheetText(Copy.Models.fitTooLarge)
-                Button("Done") { tooLarge = nil }
+                Button(Copy.Screen.labelDone) { tooLarge = nil }
                     .buttonStyle(.pill(.outlined))
                     .padding(.top, 26)
             }
@@ -332,7 +332,7 @@ struct FolderScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScreenHead(title: "Choose folder")
+            ScreenHead(title: Copy.Screen.labelChooseFolder)
             ScreenPage {
                 VStack(alignment: .leading, spacing: 0) {
                     if let place {
@@ -342,20 +342,20 @@ struct FolderScreen: View {
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.vertical, 12)
                         if let parent = place.parentPath, !parent.isEmpty, parent != place.currentPath {
-                            row("Up to \(name(parent))", color: HG.muted) { go(to: parent) }
+                            row(Copy.Screen.labelUpTo("\(name(parent))"), color: HG.muted) { go(to: parent) }
                         }
                         ForEach(place.entries.filter(\.isDir)) { entry in
                             row(entry.name) { go(to: entry.path) }
                         }
                         if !place.entries.contains(where: \.isDir) {
-                            Text("No folders here.")
+                            Text(Copy.Screen.labelNoFoldersHere)
                                 .type(.small)
                                 .foregroundStyle(HG.muted)
                                 .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
                                 .overlay(alignment: .top) { Rule() }
                         }
                         if !place.quickPaths.isEmpty {
-                            SectionLabel("Other folders").padding(.top, 26).padding(.bottom, 8)
+                            SectionLabel(Copy.Screen.labelOtherFolders).padding(.top, 26).padding(.bottom, 8)
                             ForEach(place.quickPaths) { quick in
                                 row(quick.name, note: PathWords.short(quick.path)) { go(to: quick.path) }
                             }
@@ -365,7 +365,7 @@ struct FolderScreen: View {
                     if place == nil, isLoading {
                         HStack(spacing: 12) {
                             StatusMark(kind: .working)
-                            Text("Loading folders").type(.small).foregroundStyle(HG.muted)
+                            Text(Copy.Screen.labelLoadingFolders).type(.small).foregroundStyle(HG.muted)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.top, 20)
@@ -374,7 +374,7 @@ struct FolderScreen: View {
                 .opacity(isLoading && place != nil ? 0.5 : 1)
                 .padding(.horizontal, Space.side)
             } bottom: {
-                Button(place.map { "Use \(name($0.currentPath))" } ?? "Use this folder") {
+                Button(place.map { Copy.Screen.labelUse3("\(name($0.currentPath))") } ?? Copy.Screen.labelUseThisFolder) {
                     guard let place else { return }
                     onChoose(place.currentPath)
                 }
@@ -390,7 +390,7 @@ struct FolderScreen: View {
 
     private func name(_ path: String) -> String {
         let short = PathWords.short(path)
-        return short == "~" ? "your home folder" : PathWords.name(short)
+        return short == "~" ? Copy.Screen.labelYourHomeFolder : PathWords.name(short)
     }
 
     private func row(_ title: String, note: String? = nil, color: Color = HG.ink, action: @escaping () -> Void) -> some View {

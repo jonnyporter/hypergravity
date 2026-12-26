@@ -71,7 +71,7 @@ extension Desk {
 
     /// What the menu says, since some of them go both ways.
     func title(_ command: AppCommand) -> String {
-        func toggle(_ isOn: Bool) -> String { (isOn ? "Hide " : "Show ") + command.title }
+        func toggle(_ isOn: Bool) -> String { isOn ? Copy.Screen.labelHide(command.title) : Copy.Screen.labelShow2(command.title) }
         switch command {
         case .newSession where current?.place == .rules: return Copy.Rules.newRule
         case .sidebar: return toggle(current?.showsSidebar == true)

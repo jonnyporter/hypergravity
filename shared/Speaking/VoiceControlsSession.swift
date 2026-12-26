@@ -126,7 +126,7 @@ struct VoiceSystem: Sendable {
                 openPrivacySettings(for: error)
             },
             now: { Date() },
-            defaultLocale: { .current }
+            defaultLocale: { AppLanguage.locale }
         )
     }
 

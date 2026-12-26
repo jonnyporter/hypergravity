@@ -11,9 +11,9 @@ enum ActiveRoute: String, Codable, Sendable, CaseIterable {
 
     var displayName: String {
         switch self {
-        case .lan: return "LAN"
+        case .lan: return Copy.Screen.labelLan
         case .tailscale: return "Tailscale"
-        case .wormhole: return "Relay"
+        case .wormhole: return Copy.Screen.labelRelay
         }
     }
 
@@ -452,9 +452,9 @@ enum ConnectionStoreError: LocalizedError, Sendable {
     var errorDescription: String? {
         switch self {
         case .encodingFailed:
-            return "Couldn’t prepare pairing details."
+            return Copy.Screen.labelCouldnTPreparePairingDetails
         case let .keychainWriteFailed(status):
-            return "Couldn’t save the key on this device (\(status))."
+            return Copy.Screen.labelCouldnTSaveTheKeyOnThis("\(status)")
         }
     }
 }
@@ -600,10 +600,10 @@ enum AgentMode: String, Codable, CaseIterable, Identifiable, Sendable {
 
     var label: String {
         switch self {
-        case .ask: return "Ask"
-        case .plan: return "Plan"
-        case .agent: return "Agent"
-        case .auto: return "Auto"
+        case .ask: return Copy.Screen.labelAsk
+        case .plan: return Copy.Screen.labelPlan
+        case .agent: return Copy.Screen.labelAgent
+        case .auto: return Copy.Screen.labelAuto
         }
     }
 
@@ -618,10 +618,10 @@ enum AgentMode: String, Codable, CaseIterable, Identifiable, Sendable {
 
     var shortDescription: String {
         switch self {
-        case .ask: return "Reads and answers. Makes no changes."
-        case .plan: return "Reads and plans first. Makes no changes."
-        case .agent: return "Asks before editing files or running commands."
-        case .auto: return "Edits files and runs commands without asking."
+        case .ask: return Copy.Screen.labelReadsAndAnswersMakesNoChanges
+        case .plan: return Copy.Screen.labelReadsAndPlansFirstMakesNoChanges
+        case .agent: return Copy.Screen.labelAsksBeforeEditingFilesOrRunningCommands
+        case .auto: return Copy.Screen.labelEditsFilesAndRunsCommandsWithoutAsking
         }
     }
 }
@@ -635,9 +635,9 @@ enum SandboxPolicy: String, Codable, CaseIterable, Identifiable, Sendable {
 
     var label: String {
         switch self {
-        case .workspace: return "Project"
-        case .readOnly: return "Read-only"
-        case .unrestricted: return "Unrestricted"
+        case .workspace: return Copy.Screen.labelProject
+        case .readOnly: return Copy.Screen.labelReadOnly
+        case .unrestricted: return Copy.Screen.labelUnrestricted
         }
     }
 
@@ -651,9 +651,9 @@ enum SandboxPolicy: String, Codable, CaseIterable, Identifiable, Sendable {
 
     var shortDescription: String {
         switch self {
-        case .workspace: return "Commands can only write in your project and build caches."
-        case .readOnly: return "Commands can’t write files anywhere."
-        case .unrestricted: return "Commands can write anywhere (Xcode, Docker, Homebrew)."
+        case .workspace: return Copy.Screen.labelCommandsCanOnlyWriteInYourProject
+        case .readOnly: return Copy.Screen.labelCommandsCanTWriteFilesAnywhere
+        case .unrestricted: return Copy.Screen.labelCommandsCanWriteAnywhereXcodeDockerHomebrew
         }
     }
 }
@@ -760,12 +760,12 @@ enum ToolCallStatus: String, Codable, Sendable {
 
     var displayLabel: String {
         switch self {
-        case .pendingApproval: return "Needs approval"
-        case .waitingAnswer: return "Waiting for you"
-        case .running: return "Running"
-        case .completed: return "Done"
-        case .rejected: return "Denied"
-        case .error: return "Failed"
+        case .pendingApproval: return Copy.Screen.labelNeedsApproval
+        case .waitingAnswer: return Copy.Screen.labelWaitingForYou
+        case .running: return Copy.Screen.labelRunning
+        case .completed: return Copy.Screen.labelDone
+        case .rejected: return Copy.Screen.labelDenied
+        case .error: return Copy.Screen.labelFailed
         }
     }
 }
@@ -819,13 +819,13 @@ enum AgentState: String, Codable, Sendable {
 
     var defaultLabel: String {
         switch self {
-        case .idle: return "Ready"
-        case .loadingModel: return "Loading model"
-        case .thinking: return "Thinking"
-        case .streaming: return "Writing"
-        case .waitingApproval: return "Waiting for approval"
-        case .waitingAnswer: return "Waiting for you"
-        case .runningTool: return "Running a tool"
+        case .idle: return Copy.Screen.labelReady
+        case .loadingModel: return Copy.Screen.labelLoadingModel
+        case .thinking: return Copy.Screen.labelThinking
+        case .streaming: return Copy.Screen.labelWriting
+        case .waitingApproval: return Copy.Screen.labelWaitingForApproval
+        case .waitingAnswer: return Copy.Screen.labelWaitingForYou
+        case .runningTool: return Copy.Screen.labelRunningATool
         }
     }
 }
@@ -2219,7 +2219,7 @@ struct ToolCallItem: Codable, Identifiable, Equatable, Sendable {
         case "search_files":
             if let query = args["query"] as? String {
                 if let glob = args["glob"] as? String, !glob.isEmpty, glob != "*" {
-                    return "\"\(query)\" in \(glob)"
+                    return Copy.Screen.labelIn2("\(query)", "\(glob)")
                 }
                 return "\"\(query)\""
             }

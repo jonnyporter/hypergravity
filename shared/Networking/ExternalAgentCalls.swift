@@ -59,7 +59,7 @@ extension APIClient {
         let result: ExternalAgentRequest.Result = try await send(method: "POST", path: path, body: body, timeout: 30)
         guard result.id == request.id, result.kind == request.kind, result.status == status,
               status != "approved" || result.started == true else {
-            throw APIError.decodingError("The reply did not match this request.") // words: draft
+            throw APIError.decodingError(Copy.Screen.labelTheReplyDidNotMatchThisRequest) // words: draft
         }
         return result
     }

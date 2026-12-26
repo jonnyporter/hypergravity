@@ -231,7 +231,7 @@ struct MessageBox<Choices: View, Actions: View>: View {
         if let problem { return problem }
         if attachments != nil, let captureProblem = activeCapture.problem { return captureProblem }
         if isImportedPhoneSession { return Copy.Speaking.importedPhoneNote }
-        return !pictures.isEmpty && !seesPictures ? "This model doesn’t support images. Choose another model." : nil
+        return !pictures.isEmpty && !seesPictures ? Copy.Screen.labelThisModelDoesnTSupportImagesChoose : nil
     }
 
     private func captureButton(_ attachments: Binding<[MessageAttachment]>) -> some View {
@@ -291,7 +291,7 @@ struct MessageBox<Choices: View, Actions: View>: View {
         Task {
             guard let encoded = await ImageEncodingHelper.encodeJPEGDataURLOffMain(from: result.imageData) else {
                 guard startGeneration == draftGeneration else { return }
-                problem = "Couldn’t read this image."
+                problem = Copy.Screen.labelCouldnTReadThisImage
                 return
             }
             guard WindowCapturePolicy.shouldApplyCapture(
@@ -312,7 +312,7 @@ struct MessageBox<Choices: View, Actions: View>: View {
             }
             if !pictures.contains(encoded) {
                 guard pictures.count < Self.mostPictures else {
-                    problem = "A message can include at most \(Self.mostPictures) images."
+                    problem = Copy.Screen.labelAMessageCanIncludeAtMostImages("\(Self.mostPictures)")
                     return
                 }
                 pictures.append(encoded)
@@ -344,7 +344,7 @@ struct MessageBox<Choices: View, Actions: View>: View {
                             }
                             .buttonStyle(.row)
                             .offset(x: 6, y: -6)
-                            .accessibilityLabel("Remove image \(index + 1)")
+                            .accessibilityLabel(Copy.Screen.labelRemoveImage2("\(index + 1)"))
                         }
                 }
             }
@@ -360,11 +360,11 @@ struct MessageBox<Choices: View, Actions: View>: View {
         Task {
             for picture in data {
                 guard pictures.count < Self.mostPictures else {
-                    problem = "A message can include at most \(Self.mostPictures) images."
+                    problem = Copy.Screen.labelAMessageCanIncludeAtMostImages("\(Self.mostPictures)")
                     return
                 }
                 guard let encoded = await ImageEncodingHelper.encodeJPEGDataURLOffMain(from: picture) else {
-                    problem = "Couldn’t read this image."
+                    problem = Copy.Screen.labelCouldnTReadThisImage
                     continue
                 }
                 if !pictures.contains(encoded) { pictures.append(encoded) }

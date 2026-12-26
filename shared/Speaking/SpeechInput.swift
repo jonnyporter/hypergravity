@@ -79,7 +79,7 @@ final class SpeechInput: ObservableObject {
     }
 
     nonisolated static func localizedLanguageName(for locale: Locale) -> String {
-        let current = Locale.current
+        let current = AppLanguage.locale
         if let name = current.localizedString(forIdentifier: locale.identifier), !name.isEmpty {
             return name
         }
@@ -117,7 +117,7 @@ final class SpeechInput: ObservableObject {
     @discardableResult
     func startListening(
         origin: ListeningOrigin,
-        locale: Locale = .current,
+        locale: Locale = AppLanguage.locale,
         dictionary: DictationDictionary = .empty
     ) async -> Bool {
         // Microphone capture and barge-in require an explicit user action.

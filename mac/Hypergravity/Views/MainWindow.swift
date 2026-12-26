@@ -120,7 +120,7 @@ struct MainWindow: View {
                 ConversationView(conversation: conversation, socket: conversation.socket, session: session)
                     .id(id)
             } else if app.hasSessions {
-                PlainPage(title: "Session deleted", text: "Nothing to show.")
+                PlainPage(title: Copy.Screen.labelSessionDeleted, text: Copy.Screen.labelNothingToShow)
             } else {
                 VStack(spacing: 0) {
                     TopBar(hasRule: false) { Spacer() }

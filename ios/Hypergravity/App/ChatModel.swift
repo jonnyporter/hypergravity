@@ -233,7 +233,7 @@ final class ChatModel: ObservableObject, Hashable {
         socket.onModelLoadFailed = { [weak self] id in
             guard let self, wantedModel?.id == id else { return }
             wantedModel = nil
-            loadProblem = socket.lastError ?? "Model failed to load."
+            loadProblem = socket.lastError ?? Copy.Screen.labelModelFailedToLoad
             socket.lastError = nil
         }
         socket.onDownloadUpdated = { [weak self] download in
@@ -346,7 +346,7 @@ final class ChatModel: ObservableObject, Hashable {
         )
         if socket.agentState == .loadingModel {
             let progress = ModelLoad.real(socket.modelLoadProgress?.progress)
-            words = "Loading \(appState.displayName(for: wantedModel?.id ?? session.modelID))"
+            words = Copy.Screen.labelLoading("\(appState.displayName(for: wantedModel?.id ?? session.modelID))")
                 + (progress.map { ", \(Int($0 * 100))%" } ?? "")
         }
         return RunState(
@@ -815,7 +815,7 @@ final class ChatModel: ObservableObject, Hashable {
     }
 
     func createComment(_ anchor: DiffCommentAnchor, body: String) async -> String? {
-        guard isInReach else { return "Your Mac isn’t responding." }
+        guard isInReach else { return Copy.Screen.labelYourMacIsnTResponding }
         do {
             let created = try await client.createLineComment(sessionID: session.id, anchor.draft(body: body))
             if changesResponse != nil, changesResponse?.comments.contains(where: { $0.id == created.id }) != true {
@@ -836,7 +836,7 @@ final class ChatModel: ObservableObject, Hashable {
 
     func updateComment(_ comment: LineComment, body: String) async -> String? {
         guard comment.sentInMessageID == nil else { return Copy.Changes.sentCommentReadOnly }
-        guard isInReach else { return "Your Mac isn’t responding." }
+        guard isInReach else { return Copy.Screen.labelYourMacIsnTResponding }
         do {
             let updated = try await client.updateLineComment(sessionID: session.id, commentID: comment.id, body: body)
             if let index = changesResponse?.comments.firstIndex(where: { $0.id == updated.id }) {
@@ -857,7 +857,7 @@ final class ChatModel: ObservableObject, Hashable {
 
     func deleteComment(_ comment: LineComment) async -> String? {
         guard comment.sentInMessageID == nil else { return Copy.Changes.sentCommentReadOnly }
-        guard isInReach else { return "Your Mac isn’t responding." }
+        guard isInReach else { return Copy.Screen.labelYourMacIsnTResponding }
         do {
             try await client.deleteLineComment(sessionID: session.id, commentID: comment.id)
             if changesResponse != nil {
@@ -908,7 +908,7 @@ final class ChatModel: ObservableObject, Hashable {
     }
 
     func undoPart(_ target: PartActionTarget) async -> PartUndoOutcome {
-        guard isInReach else { return .failure("Your Mac isn’t responding.") }
+        guard isInReach else { return .failure(Copy.Screen.labelYourMacIsnTResponding) }
         guard target.canUndo else { return .failure(Copy.Changes.partChanged) }
         guard !inFlightPartIDs.contains(target.partID) else { return .failure(Copy.Changes.takeBackWorking) }
         inFlightPartIDs.insert(target.partID)
@@ -947,7 +947,7 @@ final class ChatModel: ObservableObject, Hashable {
     }
 
     func restorePartUndo(_ undoRef: String) async -> String? {
-        guard isInReach else { return "Your Mac isn’t responding." }
+        guard isInReach else { return Copy.Screen.labelYourMacIsnTResponding }
         do {
             _ = try await client.goBack(sessionID: session.id, messageID: undoRef)
             await refreshChanges(silent: true)

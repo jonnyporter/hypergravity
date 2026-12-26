@@ -76,7 +76,7 @@ struct MacScreen: View {
                     }
                 }
                 .buttonStyle(.quiet(HG.muted, .label, alignment: .trailing))
-                .accessibilityLabel("Connection, \(place)")
+                .accessibilityLabel(Copy.Screen.labelConnection2("\(place)"))
             }
             if let issue = appState.connectionIssue, !appState.isConnected {
                 if PlacesScreenState.showsOfflinePlaces(
@@ -227,7 +227,7 @@ struct MacScreen: View {
     }
 
     private var place: String {
-        guard appState.isConnected || appState.connectionIssue == nil else { return "Not connected" }
+        guard appState.isConnected || appState.connectionIssue == nil else { return Copy.Screen.labelNotConnected }
         return (appState.connectionConfig?.activeRoute ?? .lan).place
     }
 
@@ -329,7 +329,7 @@ struct MacScreen: View {
             if issue.isFixedByPairing {
                 Button(issue.pairingActionTitle) { navigator.open(.pairAgain) }.buttonStyle(.pill())
             } else {
-                Button(appState.isRefreshing ? "Retrying" : "Try again") { Task { await appState.refreshAll() } }
+                Button(appState.isRefreshing ? Copy.Screen.labelRetrying2 : Copy.Screen.labelTryAgain) { Task { await appState.refreshAll() } }
                     .buttonStyle(.pill())
                     .disabled(appState.isRefreshing)
             }
@@ -836,13 +836,13 @@ struct MacScreen: View {
         .padding(.top, 8)
         if appState.isLegacyLoad, let load = appState.load {
             VStack(spacing: 6) {
-                Text("Loading \(appState.displayName(for: load.modelID))")
+                Text(Copy.Screen.labelLoading("\(appState.displayName(for: load.modelID))"))
                     .type(.heading)
                     .foregroundStyle(HG.ink)
                 Text(load.progress.map { "\(ModelRowWords.percent($0))%" } ?? Copy.Models.preparing)
                     .type(.body)
                     .foregroundStyle(HG.muted)
-                Button("View progress") { navigator.open(.loading) }
+                Button(Copy.Screen.labelViewProgress) { navigator.open(.loading) }
                     .buttonStyle(.quiet(HG.accentText, .small))
             }
             .multilineTextAlignment(.center)
@@ -850,7 +850,7 @@ struct MacScreen: View {
             .padding(.top, 14)
         } else if let loading = activeLoading {
             VStack(spacing: 6) {
-                Text("Loading \(loading.name)")
+                Text(Copy.Screen.labelLoading("\(loading.name)"))
                     .type(.heading)
                     .foregroundStyle(HG.ink)
                 Text(loading.progress.map { "\(ModelRowWords.percent($0))%" } ?? Copy.Models.preparing)
@@ -923,7 +923,7 @@ struct MacScreen: View {
             HStack(spacing: 0) {
                 SectionLabel(filter.heading)
                 Menu {
-                    Picker("Show", selection: $filter) {
+                    Picker(Copy.Screen.labelShow, selection: $filter) {
                         ForEach(ModelListFilter.allCases) { Text($0.title).tag($0) }
                     }
                 } label: {
@@ -933,7 +933,7 @@ struct MacScreen: View {
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
-                .accessibilityLabel("Filter models")
+                .accessibilityLabel(Copy.Screen.labelFilterModels)
                 .accessibilityValue(filter.title)
                 Button {
                     isSearching.toggle()
@@ -946,7 +946,7 @@ struct MacScreen: View {
                         .frame(width: 44, height: 44)
                 }
                 .buttonStyle(.row)
-                .accessibilityLabel(isSearching ? "Close search" : "Search models")
+                .accessibilityLabel(isSearching ? Copy.Screen.labelCloseSearch : Copy.Screen.labelSearchModels)
                 .padding(.trailing, -12)
             }
 
@@ -957,7 +957,7 @@ struct MacScreen: View {
             }
 
             if isSearching {
-                TextField("", text: $search, prompt: Text("Name, size, or type").foregroundStyle(HG.dim))
+                TextField("", text: $search, prompt: Text(Copy.Screen.labelNameSizeOrType).foregroundStyle(HG.dim))
                     .type(.body)
                     .foregroundStyle(HG.ink)
                     .textInputAutocapitalization(.never)
@@ -966,7 +966,7 @@ struct MacScreen: View {
                     .submitLabel(.done)
                     .frame(minHeight: 44)
                     .overlay(alignment: .top) { Rule() }
-                    .accessibilityLabel("Search models")
+                    .accessibilityLabel(Copy.Screen.labelSearchModels)
             }
 
             if listNotice.hasPlaceIssues {
@@ -1058,9 +1058,9 @@ struct MacScreen: View {
 
     @ViewBuilder
     private func legends(_ share: MemoryShare) -> some View {
-        legend(HG.accent, "Model", share.modelText)
-        legend(HG.dim, "Apps", MemoryWords.gigabytes(share.apps))
-        legend(HG.rule, "Free", MemoryWords.gigabytes(share.free))
+        legend(HG.accent, Copy.Screen.labelModel, share.modelText)
+        legend(HG.dim, Copy.Screen.labelApps, MemoryWords.gigabytes(share.apps))
+        legend(HG.rule, Copy.Screen.labelFree, MemoryWords.gigabytes(share.free))
     }
 
     private func legend(_ color: Color, _ title: String, _ value: String) -> some View {
@@ -1119,19 +1119,19 @@ enum ModelListFilter: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .all: return "All"
-        case .loaded: return "Loaded"
-        case .pictures: return "Image input"
-        case .abliterated: return "Abliterated"
+        case .all: return Copy.Screen.labelAll
+        case .loaded: return Copy.Screen.labelLoaded
+        case .pictures: return Copy.Screen.labelImageInput
+        case .abliterated: return Copy.Screen.labelAbliterated
         }
     }
 
     var heading: String {
         switch self {
         case .all: return Copy.Models.listHeading(on: .phone)
-        case .loaded: return "Loaded models"
-        case .pictures: return "Models with image input"
-        case .abliterated: return "Abliterated models"
+        case .loaded: return Copy.Screen.labelLoadedModels
+        case .pictures: return Copy.Screen.labelModelsWithImageInput
+        case .abliterated: return Copy.Screen.labelAbliteratedModels
         }
     }
 
@@ -1166,7 +1166,7 @@ struct OutOfReach: View {
             if issue.isFixedByPairing {
                 Button(issue.pairingActionTitle) { navigator.open(.pairAgain) }.buttonStyle(.pill())
             } else {
-                Button(appState.isRefreshing ? "Retrying" : "Try again") { Task { await appState.refreshAll() } }
+                Button(appState.isRefreshing ? Copy.Screen.labelRetrying2 : Copy.Screen.labelTryAgain) { Task { await appState.refreshAll() } }
                     .buttonStyle(.pill())
                     .disabled(appState.isRefreshing)
             }
@@ -1224,7 +1224,7 @@ struct ModelList<Trailing: View>: View {
                 HStack(spacing: 0) {
                     SectionLabel(filter.heading)
                     Menu {
-                        Picker("Show", selection: $filter) {
+                        Picker(Copy.Screen.labelShow, selection: $filter) {
                             ForEach(Filter.allCases) { Text($0.title).tag($0) }
                         }
                     } label: {
@@ -1234,7 +1234,7 @@ struct ModelList<Trailing: View>: View {
                             .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                     }
-                    .accessibilityLabel("Filter models")
+                    .accessibilityLabel(Copy.Screen.labelFilterModels)
                     .accessibilityValue(filter.title)
                     Button {
                         isSearching.toggle()
@@ -1247,11 +1247,11 @@ struct ModelList<Trailing: View>: View {
                             .frame(width: 44, height: 44)
                     }
                     .buttonStyle(.row)
-                    .accessibilityLabel(isSearching ? "Close search" : "Search models")
+                    .accessibilityLabel(isSearching ? Copy.Screen.labelCloseSearch : Copy.Screen.labelSearchModels)
                     .padding(.trailing, -12)
                 }
                 if isSearching {
-                    TextField("", text: $search, prompt: Text("Name, size, or type").foregroundStyle(HG.dim))
+                    TextField("", text: $search, prompt: Text(Copy.Screen.labelNameSizeOrType).foregroundStyle(HG.dim))
                         .type(.body)
                         .foregroundStyle(HG.ink)
                         .textInputAutocapitalization(.never)
@@ -1260,7 +1260,7 @@ struct ModelList<Trailing: View>: View {
                         .submitLabel(.done)
                         .frame(minHeight: 44)
                         .overlay(alignment: .top) { Rule() }
-                        .accessibilityLabel("Search models")
+                        .accessibilityLabel(Copy.Screen.labelSearchModels)
                 }
             }
             let models = models
@@ -1309,7 +1309,7 @@ struct ModelList<Trailing: View>: View {
     private func subtitle(for model: ModelInfo) -> String {
         if model.state == .loaded,
            MemoryShare(status: appState.serverStatus, models: sourceModels)?.isModelMostlyOnDisk == true {
-            return "Loaded, mostly moved to disk"
+            return Copy.Screen.labelLoadedMostlyMovedToDisk
         }
         return ModelRowWords.subtitle(for: model, download: work?.download(for: model))
     }
@@ -1403,13 +1403,13 @@ struct ModelSheet: View {
                 if model.fitsInMemory {
                     Button(loadTitle) { choose(.load) }.buttonStyle(.pill())
                     if isForSession, !model.loaded {
-                        Button("Use, load later") { choose(.useWithoutLoading) }.buttonStyle(.pill(.outlined))
+                        Button(Copy.Screen.labelUseLoadLater) { choose(.useWithoutLoading) }.buttonStyle(.pill(.outlined))
                     } else {
-                        Button("Cancel") { dismiss() }.buttonStyle(.pill(.outlined))
+                        Button(Copy.Screen.labelCancel) { dismiss() }.buttonStyle(.pill(.outlined))
                     }
                 } else {
-                    Button("Cancel") { dismiss() }.buttonStyle(.pill())
-                    Button(isForNew ? "Use anyway" : "Load anyway") { choose(.load) }.buttonStyle(.pill(.outlined))
+                    Button(Copy.Screen.labelCancel) { dismiss() }.buttonStyle(.pill())
+                    Button(isForNew ? Copy.Screen.labelUseAnyway : Copy.Screen.labelLoadAnyway) { choose(.load) }.buttonStyle(.pill(.outlined))
                 }
             }
             .padding(.top, 26)
@@ -1424,32 +1424,32 @@ struct ModelSheet: View {
     private var mac: String { MacWords.kind(appState.connectionConfig?.macName ?? "") }
 
     private var title: String {
-        if !model.fitsInMemory { return "\(model.displayName) won’t fit" }
-        if model.loaded { return isForSession ? "Use \(model.displayName)?" : model.displayName }
-        return "Load \(model.displayName)?"
+        if !model.fitsInMemory { return Copy.Screen.labelWonTFit("\(model.displayName)") }
+        if model.loaded { return isForSession ? Copy.Screen.labelUse("\(model.displayName)") : model.displayName }
+        return Copy.Screen.labelLoad("\(model.displayName)")
     }
 
     private var text: String {
         if !model.fitsInMemory {
             // Not all of the memory is there for a model, so the Mac's own size would only confuse.
-            return "This model needs \(model.sizeText) of memory, more than your \(mac) gives models. Loading it may slow down your \(mac) or fail."
+            return Copy.Screen.labelThisModelNeedsOfMemoryMoreThan("\(model.sizeText)", "\(mac)", "\(mac)")
         }
         if model.loaded {
             return isForSession
-                ? "Already loaded. This session will use it."
-                : "Already loaded. Reloading sets conversation length to \(lengthText)."
+                ? Copy.Screen.labelAlreadyLoadedThisSessionWillUseIt
+                : Copy.Screen.labelAlreadyLoadedReloadingSetsConversationLengthTo("\(lengthText)")
         }
         let others = appState.models.filter(\.loaded).map(\.displayName)
-        let room = others.isEmpty ? "" : " \(others.formatted(.list(type: .and))) will be unloaded first to make room."
-        let size = model.sizeText.isEmpty ? "Your \(mac) didn’t report the size." : "This model uses \(model.sizeText)."
-        return "\(size) Conversation length is \(lengthText).\(room)"
+        let room = others.isEmpty ? "" : Copy.Screen.labelWillBeUnloadedFirstToMakeRoom("\(others.formatted(.list(type: .and).locale(AppLanguage.locale)))")
+        let size = model.sizeText.isEmpty ? Copy.Screen.labelYourDidnTReportTheSize("\(mac)") : Copy.Screen.labelThisModelUses("\(model.sizeText)")
+        return Copy.Screen.labelConversationLengthIs("\(size)", "\(lengthText)", "\(room)")
     }
 
     private var lengthText: String { ContextChooserModel.lengthText(for: context) }
 
     private var loadTitle: String {
-        guard model.loaded else { return isForSession ? "Load and use" : "Load" }
-        return isForSession ? "Use" : "Reload"
+        guard model.loaded else { return isForSession ? Copy.Screen.labelLoadAndUse : Copy.Screen.labelLoad2 }
+        return isForSession ? Copy.Screen.labelUse2 : Copy.Screen.labelReload
     }
 
     private var details: String {
@@ -1497,7 +1497,7 @@ struct LoadingPage: View {
     /// "9 of 14 GB." once the Mac has said how far it is.
     static func amount(_ progress: Double?, of model: ModelInfo?) -> String {
         guard let progress, let model, model.sizeBytes > 0 else { return "" }
-        return "\(MemoryWords.number(model.sizeGB * progress)) of \(model.sizeText). "
+        return Copy.Screen.labelOf("\(MemoryWords.number(model.sizeGB * progress))", "\(model.sizeText)")
     }
 }
 
@@ -1508,7 +1508,7 @@ struct LoadingScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScreenHead(title: "Your \(MacWords.kind(appState.connectionConfig?.macName ?? ""))") {
+            ScreenHead(title: Copy.Screen.labelYour("\(MacWords.kind(appState.connectionConfig?.macName ?? ""))")) {
                 Text((appState.connectionConfig?.activeRoute ?? .lan).place)
             }
             if let load = appState.load { page(load) }
@@ -1531,18 +1531,18 @@ struct LoadingScreen: View {
         var problem: String?
         if case let .failed(text) = load.phase { problem = text }
         let room = load.makesRoom.isEmpty ? ""
-            : "\(load.makesRoom.formatted(.list(type: .and))) \(load.makesRoom.count == 1 ? "was" : "were") unloaded first to make room."
+            : Copy.Screen.labelUnloadedFirstToMakeRoom(load.makesRoom.count, "\(load.makesRoom.formatted(.list(type: .and).locale(AppLanguage.locale)))")
         let amount = LoadingPage.amount(load.progress, of: appState.models.first { $0.id == load.modelID })
         var note = (amount + room).trimmingCharacters(in: .whitespaces)
-        if note.isEmpty { note = "This can take a minute." }
-        if !load.canStop, problem == nil { note += " You can leave while it loads." }
+        if note.isEmpty { note = Copy.Screen.labelThisCanTakeAMinute }
+        if !load.canStop, problem == nil { note += Copy.Screen.labelYouCanLeaveWhileItLoads }
         return LoadingPage(
-            title: problem == nil ? "Loading \(name)" : "\(name) failed to load",
+            title: problem == nil ? Copy.Screen.labelLoading("\(name)") : Copy.Screen.labelFailedToLoad("\(name)"),
             note: note,
             progress: load.progress,
             problem: problem,
             isCovered: navigator.path.last != .loading,
-            button: problem == nil && load.canStop ? (isStopping ? "Stopping" : "Cancel") : "Back"
+            button: problem == nil && load.canStop ? (isStopping ? Copy.Screen.labelStopping : Copy.Screen.labelCancel) : Copy.Screen.labelBack
         ) {
             guard problem == nil, load.canStop else { return close() }
             isStopping = true

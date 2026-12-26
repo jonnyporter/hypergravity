@@ -492,7 +492,7 @@ struct ProjectMergeRulesChange: Encodable, Equatable, Sendable {
 
     func validate() throws {
         if case let .hours(value) = autoTrashHours, value < 1 {
-            throw APIError.serverError(statusCode: 400, message: "Auto-trash interval must be at least 1 hour.")
+            throw APIError.serverError(statusCode: 400, message: Copy.Screen.labelAutoTrashIntervalMustBeAtLeast)
         }
     }
 

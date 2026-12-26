@@ -184,7 +184,7 @@ struct WorkScreen: View {
     private func tabTitle(_ tab: WorkTab) -> String {
         switch tab {
         case .request:
-            return activePR.map { Copy.PullRequest.tab($0.number) } ?? "PR"
+            return activePR.map { Copy.PullRequest.tab($0.number) } ?? Copy.Screen.labelPr
         case .primary:
             switch place {
             case .changes, .checks: return Copy.Checks.name

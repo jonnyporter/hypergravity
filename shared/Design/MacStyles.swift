@@ -68,7 +68,7 @@ struct MacPillStyle: ButtonStyle {
         var body: some View {
             configuration.label
                 .type(.macRowStrong)
-                .lineLimit(1)
+                .lineLimit(2)
                 .foregroundStyle(style.removes ? HG.background : style.isFilled ? (isEnabled ? HG.onAccent : HG.muted) : HG.ink)
                 .padding(.horizontal, 16)
                 .frame(minHeight: style.height)

@@ -283,7 +283,7 @@ struct ReachPicker: View {
         }
         .frame(height: 42 + labelHeight)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Agent mode")
+        .accessibilityLabel(Copy.Screen.labelAgentMode2)
         .accessibilityValue(mode.label)
         .accessibilityAdjustableAction { direction in
             step(direction == .increment ? 1 : -1)

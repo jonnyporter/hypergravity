@@ -39,7 +39,7 @@ struct Sidebar: View {
             .background { WindowDragArea() }
 
             HStack {
-                Text("Hypergravity").type(.brand).foregroundStyle(HG.ink).accessibilityAddTraits(.isHeader)
+                Text(Copy.Screen.labelHypergravity).type(.brand).foregroundStyle(HG.ink).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
                 NewButton { window.startNew() }
             }
@@ -111,7 +111,7 @@ struct Sidebar: View {
             foot
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Sessions")
+        .accessibilityLabel(Copy.Screen.labelSessions)
         .onHover { hovering in
             if hovering {
                 freeze.begin(.hover)
@@ -192,8 +192,8 @@ struct Sidebar: View {
         }
         .buttonStyle(.row)
         .accessibilityElement(children: .combine)
-        .accessibilityHint("Shows models and memory")
-        .help("Models and memory")
+        .accessibilityHint(Copy.Screen.labelShowsModelsAndMemory)
+        .help(Copy.Screen.labelModelsAndMemory)
     }
 
     // MARK: - Projects
@@ -235,7 +235,7 @@ struct Sidebar: View {
 
     private var orderToggle: some View {
         SegmentRow(
-            label: "Session order", // words: draft
+            label: Copy.Screen.labelSessionOrder, // words: draft
             options: ListOrder.allCases,
             selection: Binding(
                 get: { app.preferences.listOrder },
@@ -447,7 +447,7 @@ struct Sidebar: View {
                 }
                 .buttonStyle(.row)
                 .accessibilityLabel(group.title)
-                .accessibilityHint(isCollapsed ? "Shows sessions" : "Hides sessions") // words: draft
+                .accessibilityHint(isCollapsed ? Copy.Screen.labelShowsSessions : Copy.Screen.labelHidesSessions) // words: draft
                 Button {
                     if app.supportsProjects, let path = projectPath(of: group) { window.showProject(path) }
                 } label: {
@@ -526,7 +526,7 @@ struct Sidebar: View {
                     if let error = app.archivedError {
                         VStack(alignment: .leading, spacing: 4) {
                             ProblemLine(text: error) { app.archivedError = nil }
-                            Button("Try again") { // words: draft
+                            Button(Copy.Screen.labelTryAgain) { // words: draft
                                 Task { await app.loadArchivedSessions(reset: app.archivedSessions.isEmpty) }
                             }
                             .buttonStyle(.macQuiet(HG.accentText, .macNote, height: 22))
@@ -534,7 +534,7 @@ struct Sidebar: View {
                         .padding(.horizontal, 20)
                     }
                     if app.isLoadingArchived && app.archivedSessions.isEmpty {
-                        Text("Loading") // words: draft
+                        Text(Copy.Screen.labelLoading2) // words: draft
                             .type(.macNote)
                             .foregroundStyle(HG.muted)
                             .padding(.horizontal, 20)
@@ -559,7 +559,7 @@ struct Sidebar: View {
                         .padding(.horizontal, 10)
                     }
                     if app.archivedHasMore {
-                        Button("Show more") { // words: draft
+                        Button(Copy.Screen.labelShowMore) { // words: draft
                             Task { await app.loadArchivedSessions(reset: false) }
                         }
                         .buttonStyle(.macQuiet())
@@ -605,8 +605,8 @@ struct Sidebar: View {
 
     private var foot: some View {
         HStack {
-            Button("Search") { window.isSearching = true }
-                .help("Search and open a session (\(AppCommand.search.keys))")
+            Button(Copy.Screen.labelSearch) { window.isSearching = true }
+                .help(Copy.Screen.labelSearchAndOpenASession2("\(AppCommand.search.keys)"))
             Spacer(minLength: 8)
             if let summary = app.rulesSummary, !rulesOnTop(summary) {
                 Button(Copy.Rules.title) { window.showRules() }
@@ -878,8 +878,8 @@ enum MacStepRunner {
         } catch {
             let message = error.localizedDescription
             let fallback = action == .stop
-                ? "Couldn’t stop session. Try again." // words: draft
-                : "Couldn’t run that step. Try again." // words: draft
+                ? Copy.Screen.labelCouldnTStopSessionTryAgain // words: draft
+                : Copy.Screen.labelCouldnTRunThatStepTryAgain // words: draft
             onProblem(message.isEmpty ? fallback : message)
             app.refresh()
         }
@@ -968,8 +968,8 @@ private struct NewButton: View {
             .contentShape(Circle())
         }
         .buttonStyle(.row)
-        .accessibilityLabel("New session")
-        .help("New session (\(AppCommand.newSession.keys))")
+        .accessibilityLabel(Copy.Screen.labelNewSession)
+        .help(Copy.Screen.labelNewSession2("\(AppCommand.newSession.keys)"))
     }
 }
 
@@ -1636,7 +1636,7 @@ struct SessionActionControls: View {
         Task {
             defer { busyLabel = nil }
             guard app.client != nil else {
-                onProblem("Couldn’t send decision. Try again.") // words: draft
+                onProblem(Copy.Screen.labelCouldnTSendDecisionTryAgain) // words: draft
                 return
             }
             let ok = await app.decide(approval, decision, alsoAsks: alsoAsks)
@@ -1645,7 +1645,7 @@ struct SessionActionControls: View {
                 if let current = app.problem, current != previousAppProblem || current == previousRowProblem {
                     onProblem(current)
                 } else {
-                    onProblem("Couldn’t send decision. Try again.") // words: draft
+                    onProblem(Copy.Screen.labelCouldnTSendDecisionTryAgain) // words: draft
                 }
             }
         }
@@ -1670,7 +1670,7 @@ struct SessionActionControls: View {
                 onProblem(Copy.Row.changedMeanwhile)
                 app.refresh()
             } catch {
-                onProblem("Couldn’t send answer. Try again.") // words: draft
+                onProblem(Copy.Screen.labelCouldnTSendAnswerTryAgain) // words: draft
             }
         }
     }
@@ -1914,7 +1914,7 @@ struct SessionMenu: View {
     var onUserChange: ((String) -> Void)?
 
     var body: some View {
-        Button("Open in separate window") { Desk.shared.openAlone(session.id) }
+        Button(Copy.Screen.labelOpenInSeparateWindow) { Desk.shared.openAlone(session.id) }
         if window.sessionID == session.id {
             Button(Copy.Agreed.label) { window.toggleAgreed() }
         }
@@ -1955,10 +1955,10 @@ struct SessionMenu: View {
             .disabled(!session.isArchived && !ListRowActions.canArchive(session))
         }
         Divider()
-        Button("Show folder in Finder") { Outside.showInFinder(session.workspacePath) }
-        Button("Open Terminal in folder") { Outside.openTerminal(in: session.workspacePath) }
+        Button(Copy.Screen.labelShowFolderInFinder) { Outside.showInFinder(session.workspacePath) }
+        Button(Copy.Screen.labelOpenTerminalInFolder) { Outside.openTerminal(in: session.workspacePath) }
         Divider()
-        Button("Rename…") { window.ask = .rename(session.id) }
-        Button("Delete…") { window.ask = .delete(session.id) }
+        Button(Copy.Screen.labelRename) { window.ask = .rename(session.id) }
+        Button(Copy.Screen.labelDelete3) { window.ask = .delete(session.id) }
     }
 }

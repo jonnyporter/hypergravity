@@ -1470,7 +1470,7 @@ final class AppModel {
     func saveWorkerSettings(_ update: WorkerSettingsUpdate) async -> String? {
         guard workersSupported, let client else { return Copy.Workers.changeDefaultsOnMac }
         if let guards = update.guards, !guards.isValid {
-            return "Check guard limits and try again." // words: draft
+            return Copy.Screen.labelCheckGuardLimitsAndTryAgain // words: draft
         }
         let generation = connectionGeneration
         isSavingWorkerSettings = true
@@ -2325,11 +2325,11 @@ final class AppModel {
     func startSession(_ new: NewSession, isQuick: Bool = false, audio: AudioPayload? = nil) async -> String? {
         problem = nil
         guard let client, isConnected else {
-            problem = "Hypergravity is still starting. Try again in a moment."
+            problem = Copy.Screen.labelHypergravityIsStillStartingTryAgainIn
             return nil
         }
         guard let folder = new.folder ?? suggestedFolder else {
-            problem = "Choose a folder first."
+            problem = Copy.Screen.labelChooseAFolderFirst
             return nil
         }
         guard let worker = new.worker ?? suggestedWorker,

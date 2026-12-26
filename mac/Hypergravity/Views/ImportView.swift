@@ -150,19 +150,19 @@ final class ImportModel {
     nonisolated static let maxPollFailures = 4
 
     // words: draft
-    static let unreachableMessage = "Couldn’t reach Hypergravity on this Mac. Original tool files stayed unchanged."
+    static var unreachableMessage: String { Copy.Screen.labelCouldnTReachHypergravityOnThisMac }
     // words: draft
-    static let loadFailedMessage = "Couldn’t load imported conversations. Original tool files stayed unchanged."
+    static var loadFailedMessage: String { Copy.Screen.labelCouldnTLoadImportedConversationsOriginalTool }
     // words: draft
-    static let scanFailedMessage = "Couldn’t finish scanning external tools. Original tool files stayed unchanged."
+    static var scanFailedMessage: String { Copy.Screen.labelCouldnTFinishScanningExternalToolsOriginal }
     // words: draft
-    static let continueFailedMessage = "Couldn’t continue this conversation. Try again."
+    static var continueFailedMessage: String { Copy.Screen.labelCouldnTContinueThisConversationTryAgain }
     // words: draft
-    static let copyModeUnavailableMessage = "Couldn’t open a separate copy on this Mac. Update Hypergravity and try again."
+    static var copyModeUnavailableMessage: String { Copy.Screen.labelCouldnTOpenASeparateCopyOn }
     // words: draft
-    static let clearFailedMessage = "Couldn’t clear the imported conversation list. Original tool files stayed unchanged."
+    static var clearFailedMessage: String { Copy.Screen.labelCouldnTClearTheImportedConversationList }
     // words: draft
-    static let missingFileNoSummary = "Original file is missing and there’s no saved summary. Other files stayed unchanged."
+    static var missingFileNoSummary: String { Copy.Screen.labelOriginalFileIsMissingAndThereS }
 
     private(set) var list: ImportListModel
     var searchText = ""
@@ -1090,7 +1090,7 @@ struct ImportView: View {
 
     private var sheetBar: some View {
         HStack(spacing: 14) {
-            BackBarButton(title: "Back") { dismiss() } // words: draft
+            BackBarButton(title: Copy.Screen.labelBack) { dismiss() } // words: draft
                 .keyboardShortcut(.cancelAction)
             Text(Copy.MovingIn.importHeading)
                 .type(.macBar)
@@ -1210,7 +1210,7 @@ private struct ImportSheetBody: View {
     }
 
     private var backButton: some View {
-        BackBarButton(title: "Back") { dismiss() } // words: draft
+        BackBarButton(title: Copy.Screen.labelBack) { dismiss() } // words: draft
             .keyboardShortcut(.cancelAction)
     }
 
@@ -1275,7 +1275,7 @@ private struct ImportSheetBody: View {
                     return .handled
                 }
             if model.isSearching {
-                Text("Searching") // words: draft
+                Text(Copy.Screen.labelSearching) // words: draft
                     .type(.macNote)
                     .foregroundStyle(HG.dim)
                     .fixedSize()
@@ -1395,7 +1395,7 @@ private struct ImportSheetBody: View {
         case .loading:
             HStack(spacing: 10) {
                 TurningArc(size: 14, lineWidth: 1.5)
-                Text("Searching") // words: draft
+                Text(Copy.Screen.labelSearching) // words: draft
                     .type(.macRow)
                     .foregroundStyle(HG.muted)
             }

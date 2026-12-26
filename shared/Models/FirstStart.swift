@@ -227,9 +227,9 @@ struct DownloadEstimate: Equatable, Sendable {
         guard bytes > 0 else { return "" }
         let value = Double(bytes) / gigabyte
         let formatted = value < 99.95
-            ? value.formatted(.number.precision(.fractionLength(1...1)).locale(CountWords.english))
-            : value.formatted(.number.precision(.fractionLength(0...0)).locale(CountWords.english))
-        return "\(formatted) GB"
+            ? value.formatted(.number.precision(.fractionLength(1...1)).locale(AppLanguage.locale))
+            : value.formatted(.number.precision(.fractionLength(0...0)).locale(AppLanguage.locale))
+        return Copy.Screen.labelGb("\(formatted)")
     }
 
     var subtitle: String { subtitle(on: .this) }

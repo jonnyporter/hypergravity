@@ -6,7 +6,7 @@ made="${TMPDIR:-/tmp}/hypergravity-ios-parts"; mkdir -p "$made"
 exec 9> "$made/lock"; perl -MFcntl=:flock -e 'open my $lock, ">&=", 9; flock $lock, LOCK_EX'  # one at a time in this folder
 sources=(); while IFS= read -r file; do sources+=("$file"); done < <(find shared vendor/SwiftMath ios/Hypergravity -name "*.swift" | sort)
 mkdir -p "$made/Resources"
-for catalogue in shared/Resources/*.xcstrings; do
+for catalogue in shared/Resources/*.xcstrings ios/Hypergravity/*.xcstrings; do
   xcrun xcstringstool compile "$catalogue" -o "$made/Resources" || exit 1
 done
 tests/parts.sh "$made/parts" "${sources[@]}"

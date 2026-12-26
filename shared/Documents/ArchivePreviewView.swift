@@ -82,6 +82,7 @@ final class ArchivePreviewModel {
     }
 
     static func formatBytes(_ bytes: Int64) -> String {
+        if AppLanguage.current != "en" { return AppLanguage.bytes(max(0, bytes), style: .file) }
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file
         formatter.allowedUnits = [.useBytes, .useKB, .useMB, .useGB]
@@ -357,7 +358,7 @@ struct ArchivePreviewView: View {
         .disabled(entry.isDir && entry.isSafe)
         .accessibilityLabel(entry.path)
         .accessibilityValue(note)
-        .accessibilityHint(canOpen ? "Opens read-only preview" : "")
+        .accessibilityHint(canOpen ? Copy.Screen.labelOpensReadOnlyPreview : "")
     }
 
     private func rowNote(for entry: ArchiveEntry) -> String {

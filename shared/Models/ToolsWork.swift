@@ -75,16 +75,16 @@ struct ToolsWeb: Codable, Equatable, Sendable {
     var providerLabel: String {
         switch provider {
         case .duckDuckGo: return "DuckDuckGo" // words: draft
-        case .custom: return "Custom" // words: draft
-        case .unknown: return "Other" // words: draft
+        case .custom: return Copy.Screen.labelCustom // words: draft
+        case .unknown: return Copy.Screen.labelOther // words: draft
         }
     }
 
     var domainsSummary: String {
         switch allowedDomains.count {
-        case 0: return "None yet" // words: draft
+        case 0: return Copy.Screen.labelNoneYet // words: draft
         case 1: return allowedDomains[0]
-        default: return "\(allowedDomains[0]) and \(CountWords.number(allowedDomains.count - 1)) more" // words: draft
+        default: return Copy.Screen.labelAndMore2("\(allowedDomains[0])", "\(CountWords.number(allowedDomains.count - 1))") // words: draft
         }
     }
 
@@ -145,15 +145,15 @@ struct ToolServer: Codable, Equatable, Identifiable, Sendable {
 
         var label: String {
             switch self {
-            case .ready: return "Ready" // words: draft
-            case .connecting: return "Connecting" // words: draft
-            case .signingIn: return "Waiting for sign-in" // words: draft
-            case .signInNeeded: return "Sign-in needed" // words: draft
-            case .off: return "Off" // words: draft
-            case .stopped: return "Stopped" // words: draft
-            case .failed: return "Failed" // words: draft
-            case .tooManyTools: return "Too many tools" // words: draft
-            case .unknown: return "Unknown" // words: draft
+            case .ready: return Copy.Screen.labelReady // words: draft
+            case .connecting: return Copy.Screen.labelConnecting // words: draft
+            case .signingIn: return Copy.Screen.labelWaitingForSignIn // words: draft
+            case .signInNeeded: return Copy.Screen.labelSignInNeeded // words: draft
+            case .off: return Copy.Screen.labelOff // words: draft
+            case .stopped: return Copy.Screen.labelStopped // words: draft
+            case .failed: return Copy.Screen.labelFailed // words: draft
+            case .tooManyTools: return Copy.Screen.labelTooManyTools // words: draft
+            case .unknown: return Copy.Screen.labelUnknown // words: draft
             }
         }
 
@@ -225,7 +225,7 @@ struct ToolServer: Codable, Equatable, Identifiable, Sendable {
         var totalCount: Int { 4 }
 
         var coverageLine: String {
-            "Used by \(CountWords.number(supportedCount)) of \(CountWords.number(totalCount)) agents" // words: draft
+            Copy.Screen.labelUsedByOfAgents("\(CountWords.number(supportedCount))", "\(CountWords.number(totalCount))") // words: draft
         }
     }
 
@@ -472,9 +472,9 @@ struct ToolServer: Codable, Equatable, Identifiable, Sendable {
         if !trimmed.isEmpty { return trimmed }
         var parts = [state.label]
         if state == .off || state == .stopped, transport == .stdio {
-            parts.append("local command") // words: draft
+            parts.append(Copy.Screen.labelLocalCommand) // words: draft
         } else if toolCount > 0 || state == .ready {
-            parts.append(CountWords.number(toolCount, "tool", "tools")) // words: draft
+            parts.append(trPlural("CountWords.tool", toolCount, "{1} tool", "{1} tools", CountWords.number(toolCount))) // words: draft
         }
         if scope == .global {
             parts.append("global") // words: draft
@@ -500,13 +500,13 @@ struct ToolSkill: Codable, Equatable, Identifiable, Sendable {
         var label: String {
             switch self {
             case .project: return "project" // words: draft
-            case .claude: return "Claude Code" // words: draft
-            case .codex: return "Codex" // words: draft
-            case .antigravity: return "Antigravity" // words: draft
-            case .hypergravity: return "Hypergravity" // words: draft
-            case .agents: return "Agents" // words: draft
-            case .added: return "Added folder" // words: draft
-            case .unknown: return "Other" // words: draft
+            case .claude: return Copy.Screen.labelClaudeCode // words: draft
+            case .codex: return Copy.Screen.labelCodex // words: draft
+            case .antigravity: return Copy.Screen.labelAntigravity // words: draft
+            case .hypergravity: return Copy.Screen.labelHypergravity // words: draft
+            case .agents: return Copy.Screen.labelAgents // words: draft
+            case .added: return Copy.Screen.labelAddedFolder // words: draft
+            case .unknown: return Copy.Screen.labelOther // words: draft
             }
         }
     }
@@ -518,17 +518,17 @@ struct ToolSkill: Codable, Equatable, Identifiable, Sendable {
 
         var label: String {
             switch self {
-            case .commands: return "Mentions commands" // words: draft
-            case .network: return "Mentions network" // words: draft
-            case .outsideFiles: return "Mentions outside files" // words: draft
+            case .commands: return Copy.Screen.labelMentionsCommands // words: draft
+            case .network: return Copy.Screen.labelMentionsNetwork // words: draft
+            case .outsideFiles: return Copy.Screen.labelMentionsOutsideFiles // words: draft
             }
         }
 
         var rowPhrase: String {
             switch self {
-            case .commands: return "mentions commands" // words: draft
-            case .network: return "mentions network" // words: draft
-            case .outsideFiles: return "mentions outside files" // words: draft
+            case .commands: return Copy.Screen.labelMentionsCommands2 // words: draft
+            case .network: return Copy.Screen.labelMentionsNetwork2 // words: draft
+            case .outsideFiles: return Copy.Screen.labelMentionsOutsideFiles2 // words: draft
             }
         }
     }
@@ -645,7 +645,7 @@ struct ToolSkill: Codable, Equatable, Identifiable, Sendable {
     var isActive: Bool { !isMuted }
 
     var rowNote: String {
-        var parts = [CountWords.number(scriptCount, "script", "scripts")] // words: draft
+        var parts = [trPlural("CountWords.script", scriptCount, "{1} script", "{1} scripts", CountWords.number(scriptCount))] // words: draft
         if isHidden {
             parts.append("hidden") // words: draft
         } else if isShadowed {
@@ -747,9 +747,9 @@ struct ToolsSnapshot: Codable, Equatable, Sendable {
     }
 
     var summaryLine: String {
-        let webPart = web.enabled ? "Web on" : "Web off" // words: draft
-        let serverPart = CountWords.number(servers.count, "server", "servers") // words: draft
-        let skillPart = CountWords.number(skills.count, "skill", "skills") // words: draft
+        let webPart = web.enabled ? Copy.Screen.labelWebOn : Copy.Screen.labelWebOff // words: draft
+        let serverPart = trPlural("CountWords.server", servers.count, "{1} server", "{1} servers", CountWords.number(servers.count)) // words: draft
+        let skillPart = trPlural("CountWords.skill", skills.count, "{1} skill", "{1} skills", CountWords.number(skills.count)) // words: draft
         return "\(webPart), \(serverPart), \(skillPart)"
     }
 }
@@ -793,7 +793,7 @@ struct ToolsCapabilities: Equatable, Sendable {
             canSignInOAuth: isMac,
             canManageSkillFolders: isMac,
             canRevealSkillInFinder: isMac,
-            macOnlyNote: isMac ? nil : "Finish on your Mac." // words: draft
+            macOnlyNote: isMac ? nil : Copy.Screen.labelFinishOnYourMac // words: draft
         )
     }
 
@@ -972,7 +972,7 @@ enum ToolsList {
                 total: total,
                 hiddenCount: 0,
                 showsToggle: true,
-                toggleTitle: "Show fewer" // words: draft
+                toggleTitle: Copy.Screen.labelShowFewer // words: draft
             )
         }
         return Slice(
@@ -980,7 +980,7 @@ enum ToolsList {
             total: total,
             hiddenCount: total - cap,
             showsToggle: true,
-            toggleTitle: "Show all \(CountWords.number(total))" // words: draft
+            toggleTitle: Copy.Screen.labelShowAll2("\(CountWords.number(total))") // words: draft
         )
     }
 
@@ -1021,18 +1021,18 @@ enum ToolsList {
         }
 
         var parts: [String] = []
-        if active > 0 { parts.append("\(CountWords.number(active)) active") } // words: draft
+        if active > 0 { parts.append(Copy.Screen.labelActive("\(CountWords.number(active))")) } // words: draft
         if attention > 0 {
-            parts.append("\(CountWords.number(attention)) \(attention == 1 ? "needs" : "need") attention") // words: draft
+            parts.append(Copy.Screen.labelAttention(attention, "\(CountWords.number(attention))")) // words: draft
         }
         if signIn > 0 {
-            parts.append("\(CountWords.number(signIn)) \(signIn == 1 ? "needs" : "need") sign-in") // words: draft
+            parts.append(Copy.Screen.labelSignIn(signIn, "\(CountWords.number(signIn))")) // words: draft
         }
-        if failed > 0 { parts.append("\(CountWords.number(failed)) failed") } // words: draft
-        if connecting > 0 { parts.append("\(CountWords.number(connecting)) connecting") } // words: draft
-        if signingIn > 0 { parts.append("\(CountWords.number(signingIn)) waiting for sign-in") } // words: draft
-        if unknown > 0 { parts.append("\(CountWords.number(unknown)) unknown") } // words: draft
-        if parts.isEmpty, off > 0 { parts.append("\(CountWords.number(off)) off") } // words: draft
+        if failed > 0 { parts.append(Copy.Screen.labelFailed2("\(CountWords.number(failed))")) } // words: draft
+        if connecting > 0 { parts.append(Copy.Screen.labelConnecting2("\(CountWords.number(connecting))")) } // words: draft
+        if signingIn > 0 { parts.append(Copy.Screen.labelWaitingForSignIn2("\(CountWords.number(signingIn))")) } // words: draft
+        if unknown > 0 { parts.append(Copy.Screen.labelUnknown2("\(CountWords.number(unknown))")) } // words: draft
+        if parts.isEmpty, off > 0 { parts.append(Copy.Screen.labelOff2("\(CountWords.number(off))")) } // words: draft
         return parts.isEmpty ? nil : parts.joined(separator: ", ")
     }
 
@@ -1040,8 +1040,8 @@ enum ToolsList {
         guard !skills.isEmpty else { return nil }
         let on = skills.filter(\.isActive).count
         let hidden = skills.filter(\.isHidden).count
-        var parts = ["\(CountWords.number(on)) on"] // words: draft
-        if hidden > 0 { parts.append("\(CountWords.number(hidden)) hidden") } // words: draft
+        var parts = [Copy.Screen.labelOn2("\(CountWords.number(on))")] // words: draft
+        if hidden > 0 { parts.append(Copy.Screen.labelHidden("\(CountWords.number(hidden))")) } // words: draft
         return parts.joined(separator: ", ")
     }
 
@@ -1052,9 +1052,9 @@ enum ToolsList {
         }.filter { !$0.isEmpty }
         switch names.count {
         case 0: return nil
-        case 1: return "Checked \(names[0])." // words: draft
-        case 2: return "Checked \(names[0]) and \(names[1])." // words: draft
-        default: return "Checked \(names[0]), \(names[1]), and \(CountWords.number(names.count - 2)) more." // words: draft
+        case 1: return Copy.Screen.labelLookedIn("\(names[0])") // words: draft
+        case 2: return Copy.Screen.labelLookedInAnd("\(names[0])", "\(names[1])") // words: draft
+        default: return Copy.Screen.labelLookedInAndMore("\(names[0])", "\(names[1])", "\(CountWords.number(names.count - 2))") // words: draft
         }
     }
 }
@@ -1140,7 +1140,7 @@ struct ToolsOverview: Equatable, Sendable {
         return ToolsOverview(
             isReachable: isReachable,
             isLooking: isLooking,
-            lookingLine: isLooking ? "Checking servers and skills" : nil, // words: draft
+            lookingLine: isLooking ? Copy.Screen.labelCheckingServersAndSkills : nil, // words: draft
             cachedRowsDimmed: !isReachable && hasCachedRows,
             isReadOnly: !isReachable,
             topProblem: (trimmedProblem?.isEmpty == false) ? trimmedProblem : nil,
@@ -1151,8 +1151,8 @@ struct ToolsOverview: Equatable, Sendable {
             skillsState: skillsState,
             serversTrailing: ToolsList.serversTrailing(snapshot.servers),
             skillsTrailing: ToolsList.skillsTrailing(snapshot.skills),
-            serversEmptyLine: "No MCP servers added yet", // words: draft
-            skillsEmptyLine: "No skills found. Add a folder or place a SKILL.md in a project.", // words: draft
+            serversEmptyLine: Copy.Screen.labelNoMcpServersAddedYet, // words: draft
+            skillsEmptyLine: Copy.Screen.labelNoSkillsFoundAddAFolderOr, // words: draft
             skillFoldersLine: ToolsList.skillFoldersSummary(snapshot.skillFolders),
             primaryAction: primaryAction,
             showsAddFolder: isReachable && device == .mac,
@@ -1182,7 +1182,7 @@ struct ToolsOverview: Equatable, Sendable {
 /// Formatting helpers for taint notices and long approval lines.
 enum ToolsText {
     /// Draft caveat shown only for external agents whose in-flight commands cannot be revoked.
-    static let outsideReadExternalNote = "Commands already started by this agent may finish." // words: draft
+    static var outsideReadExternalNote: String { Copy.Screen.labelCommandsAlreadyStartedByThisAgentMay } // words: draft
 
     /// Extracts the host for URLs so taint notices stay short and keep the origin first.
     static func hostOf(_ source: String) -> String {
@@ -1235,7 +1235,7 @@ enum ToolsText {
         let host = hostOf(source)
         guard !host.isEmpty else { return cutFitting(cleanAction, to: limit) }
 
-        let head = "After reading " // words: draft
+        let head = Copy.Screen.labelAfterReading // words: draft
         guard !cleanAction.isEmpty else {
             let hostBudget = limit - head.count
             guard hostBudget > 0 else { return cutFitting(head + host, to: limit) }
@@ -1265,8 +1265,8 @@ enum ToolsText {
         let shortFirst = cutFitting(first, to: 40)
         let uniqueRest = Set(sources.dropFirst()).subtracting([first]).count
         if uniqueRest == 0 {
-            return "Read outside text from \(shortFirst). Commands and sends ask first, even in Auto." // words: draft
+            return Copy.Screen.labelReadOutsideTextFromCommandsAndSends("\(shortFirst)") // words: draft
         }
-        return "Read outside text from \(shortFirst) and \(CountWords.number(uniqueRest)) more. Commands and sends ask first, even in Auto." // words: draft
+        return Copy.Screen.labelReadOutsideTextFromAndMoreCommands("\(shortFirst)", "\(CountWords.number(uniqueRest))") // words: draft
     }
 }

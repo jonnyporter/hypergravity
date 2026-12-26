@@ -68,7 +68,7 @@ struct HomeScreen: View {
     private var head: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Text("Hypergravity")
+                Text(Copy.Screen.labelHypergravity)
                     .type(.brand)
                     .foregroundStyle(HG.ink)
                     .lineLimit(1)
@@ -80,11 +80,11 @@ struct HomeScreen: View {
                         Button(MacWords.kind(appState.connectionConfig?.macName ?? "")) { navigator.open(.mac) }
                             .buttonStyle(.quiet())
                     } else {
-                        Button("Search") { showsSearch = true } // words: draft
+                        Button(Copy.Screen.labelSearch) { showsSearch = true } // words: draft
                             .buttonStyle(.quiet(HG.muted, .small, alignment: .trailing))
                             .fixedSize()
-                            .accessibilityLabel("Search sessions") // words: draft
-                        PlusButton(label: "New session") { navigator.open(.newSession(NewSessionDraft())) }
+                            .accessibilityLabel(Copy.Screen.labelSearchSessions) // words: draft
+                        PlusButton(label: Copy.Screen.labelNewSession) { navigator.open(.newSession(NewSessionDraft())) }
                     }
                 }
             }
@@ -132,7 +132,7 @@ struct NoticeLine: View {
                         .contentShape(Rectangle().inset(by: -6))
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Dismiss")
+                .accessibilityLabel(Copy.Screen.labelDismiss)
             }
             .accessibilityElement(children: .contain)
         }
@@ -278,7 +278,7 @@ private struct BusyHome: View {
 
         if showsOrderToggle {
             SegmentRow(
-                label: "Session order", // words: draft
+                label: Copy.Screen.labelSessionOrder, // words: draft
                 options: ListOrder.allCases,
                 selection: Binding(
                     get: { appState.listOrder },
@@ -465,14 +465,14 @@ private struct BusyHome: View {
         if let error = appState.archivedError {
             VStack(alignment: .leading, spacing: 4) {
                 ProblemText(error)
-                Button("Try again") { // words: draft
+                Button(Copy.Screen.labelTryAgain) { // words: draft
                     Task { await appState.loadArchivedSessions(reset: appState.archivedSessions.isEmpty) }
                 }
                 .buttonStyle(.quiet(HG.accentText, .small, alignment: .leading))
             }
         }
         if appState.isLoadingArchived && appState.archivedSessions.isEmpty {
-            Text("Loading") // words: draft
+            Text(Copy.Screen.labelLoading2) // words: draft
                 .type(.small)
                 .foregroundStyle(HG.muted)
                 .padding(.vertical, 8)
@@ -497,7 +497,7 @@ private struct BusyHome: View {
             )
         }
         if appState.archivedHasMore {
-            Button("Show more") { // words: draft
+            Button(Copy.Screen.labelShowMore) { // words: draft
                 Task { await appState.loadArchivedSessions(reset: false) }
             }
             .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
@@ -593,22 +593,22 @@ private struct BusyHome: View {
                         freeze.applyUserChange(liveGroups, sessionID: session.id)
                     }
                 }
-                Button("Cancel", role: .cancel) {}
+                Button(Copy.Screen.labelCancel, role: .cancel) {}
             }
             .confirmationDialog(
-                "Delete “\(toDelete?.title ?? "this session")”?",
+                Copy.Screen.labelDelete("\(toDelete?.title ?? "this session")"),
                 isPresented: Binding(get: { toDelete != nil }, set: { if !$0 { toDelete = nil } }),
                 titleVisibility: .visible,
                 presenting: toDelete
             ) { session in
-                Button("Delete", role: .destructive) {
+                Button(Copy.Screen.labelDelete2, role: .destructive) {
                     freeze.touch()
                     Task {
                         await appState.deleteSession(id: session.id)
                         freeze.applyUserChange(liveGroups, sessionID: session.id)
                     }
                 }
-                Button("Cancel", role: .cancel) {}
+                Button(Copy.Screen.labelCancel, role: .cancel) {}
             } message: { session in
                 Text(Copy.Delete.note(isWorking: session.isActive, isInCopy: session.isInCopy))
             }
@@ -655,7 +655,7 @@ private struct BusyHome: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.row)
-            .accessibilityHint(isCollapsed ? "Shows sessions" : "Hides sessions") // words: draft
+            .accessibilityHint(isCollapsed ? Copy.Screen.labelShowsSessions : Copy.Screen.labelHidesSessions) // words: draft
         } else {
             SectionLabel(group.title)
         }
@@ -708,7 +708,7 @@ private struct BusyHome: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.row)
-            .accessibilityLabel("Dismiss")
+            .accessibilityLabel(Copy.Screen.labelDismiss)
         }
         .padding(.leading, 16)
         .padding(.trailing, 4)
@@ -1313,7 +1313,7 @@ private extension View {
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             // Not a destructive role: the row would leave before the question is answered.
-            Button("Delete", action: onDelete).tint(HG.bad)
+            Button(Copy.Screen.labelDelete2, action: onDelete).tint(HG.bad)
             if supportsOrganization {
                 Button(session.isArchived ? Copy.List.unarchive : Copy.List.archive, action: onArchive)
                     .tint(HG.muted)
@@ -1334,7 +1334,7 @@ private extension View {
                     .disabled(!canArchive)
                 Divider()
             }
-            Button("Delete", role: .destructive, action: onDelete)
+            Button(Copy.Screen.labelDelete2, role: .destructive, action: onDelete)
         }
     }
 }
@@ -1494,13 +1494,13 @@ extension SessionSummary {
     var doneNote: String { "\(workspaceName), \(ending?.short ?? "not started")" }
 
     var pastNote: String {
-        if isWaiting { return "Was waiting for you" }
+        if isWaiting { return Copy.Screen.labelWasWaitingForYou }
         guard isActive else { return doneNote }
         switch activeState {
-        case .loadingModel: return "Was loading a model"
-        case .thinking: return "Was thinking"
-        case .streaming: return "Was writing"
-        default: return "Was working in \(workspaceName)"
+        case .loadingModel: return Copy.Screen.labelWasLoadingAModel
+        case .thinking: return Copy.Screen.labelWasThinking
+        case .streaming: return Copy.Screen.labelWasWriting
+        default: return Copy.Screen.labelWasWorkingIn("\(workspaceName)")
         }
     }
 }
@@ -1656,7 +1656,7 @@ private struct SessionRow: View {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     ProblemText(problem)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    Button("Dismiss") { onProblem(nil) }
+                    Button(Copy.Screen.labelDismiss) { onProblem(nil) }
                         .buttonStyle(.quiet(HG.muted, .small, alignment: .trailing))
                         .fixedSize()
                 }
@@ -2089,7 +2089,7 @@ private struct MacHero: View {
             .buttonStyle(.row)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
-            .accessibilityHint("Shows models and memory")
+            .accessibilityHint(Copy.Screen.labelShowsModelsAndMemory)
         }
     }
 
@@ -2112,25 +2112,25 @@ struct MacSentence {
     @MainActor
     init(_ appState: AppState) {
         guard let status = appState.serverStatus else {
-            (model, memory) = ("Connecting", "")
+            (model, memory) = (Copy.Screen.labelConnecting, "")
             return
         }
         let free = status.hasMemoryTelemetry
-            ? "\(MemoryWords.number(status.memoryAvailableGB)) of \(MemoryWords.gigabytes(status.memoryTotalGB)) memory free"
+            ? Copy.Screen.labelOfMemoryFree("\(MemoryWords.number(status.memoryAvailableGB))", "\(MemoryWords.gigabytes(status.memoryTotalGB))")
             : ""
         if let load = appState.load, load.phase == .running {
-            model = "Loading \(appState.displayName(for: load.modelID))"
-            memory = "This can take a minute."
+            model = Copy.Screen.labelLoading("\(appState.displayName(for: load.modelID))")
+            memory = Copy.Screen.labelThisCanTakeAMinute
         } else if appState.usesLMStudio, !status.lmStudioOnline {
-            model = "LM Studio isn’t open"
+            model = Copy.Screen.labelLmStudioIsnTOpen
             memory = Copy.List.opensLMStudio
         } else if let name = appState.loadedModelDisplayName {
             model = name
             let share = MemoryShare(status: status, models: appState.models)
             // In a line this short only the fact. The page says how much and why.
-            memory = share?.isModelMostlyOnDisk == true ? "Loaded, mostly moved to disk" : free.isEmpty ? "Loaded" : free
+            memory = share?.isModelMostlyOnDisk == true ? Copy.Screen.labelLoadedMostlyMovedToDisk : free.isEmpty ? Copy.Screen.labelLoaded : free
         } else {
-            model = "No model loaded"
+            model = Copy.Screen.labelNoModelLoaded
             memory = free.isEmpty ? Copy.List.loadsOne : free
         }
     }
@@ -2146,11 +2146,11 @@ private struct LoadingHome: View {
         VStack(spacing: 18) {
             QuietHole(size: 180)
             VStack(spacing: 6) {
-                Text("Connecting to your Mac")
+                Text(Copy.Screen.labelConnectingToYourMac)
                     .type(.title)
                     .foregroundStyle(HG.ink)
                     .accessibilityAddTraits(.isHeader)
-                Text("This takes a moment.")
+                Text(Copy.Screen.labelThisTakesAMoment)
                     .type(.body)
                     .foregroundStyle(HG.muted)
             }
@@ -2569,7 +2569,7 @@ private struct EmptyHome: View {
     private func localModelNote(_ model: ModelInfo) -> String {
         if model.state == .loaded,
            MemoryShare(status: appState.serverStatus, models: localRows)?.isModelMostlyOnDisk == true {
-            return "Loaded, mostly moved to disk"
+            return Copy.Screen.labelLoadedMostlyMovedToDisk
         }
         return ModelRowWords.subtitle(for: model, download: nil)
     }
@@ -2867,7 +2867,7 @@ private struct EmptyHome: View {
 
             Button { navigator.open(.folder(draft)) } label: {
                 LinkRowLabel(
-                    title: folders.isEmpty ? Copy.FirstStart.chooseFolder : "Choose another folder",
+                    title: folders.isEmpty ? Copy.FirstStart.chooseFolder : Copy.Screen.labelChooseAnotherFolder,
                     minHeight: 50,
                     titleColor: HG.muted,
                     hasRule: !folders.isEmpty
@@ -2943,7 +2943,7 @@ private struct EmptyHome: View {
                     .lineLimit(1...(typeSize.isAccessibilitySize ? 3 : 6))
                     .focused($isTyping)
                     .textFieldStyle(.plain)
-                    .accessibilityLabel("Message")
+                    .accessibilityLabel(Copy.Screen.labelMessage)
 
                     addPictureButton
                         .padding(.vertical, -11)
@@ -3018,7 +3018,7 @@ private struct EmptyHome: View {
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel("Remove image")
+                            .accessibilityLabel(Copy.Screen.labelRemoveImage)
                         }
                 }
                 if isAddingPictures {
@@ -3077,7 +3077,7 @@ private struct EmptyHome: View {
             .fixedSize()
         }
         .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
-        .accessibilityLabel("Agent mode, \(draft.mode.label)")
+        .accessibilityLabel(Copy.Screen.labelAgentMode("\(draft.mode.label)"))
     }
 
     private var whoButton: some View {
@@ -3098,7 +3098,7 @@ private struct EmptyHome: View {
     }
 
     private var primaryButton: some View {
-        let title = isStarting ? "Starting" : (isQueueMode ? Copy.FirstStart.startWhenReady : "Start")
+        let title = isStarting ? Copy.Screen.labelStarting : (isQueueMode ? Copy.FirstStart.startWhenReady : Copy.Screen.labelStart)
         return Button(title) {
             primaryTapped(autoConfirmed: hasConfirmedAuto)
         }
@@ -3450,9 +3450,9 @@ private struct EmptyHome: View {
             if !pictures.contains(encoded) { pictures.append(encoded) }
         }
         if failed > 0 {
-            problem = failed == 1 ? "Couldn’t read 1 image." : "Couldn’t read \(failed) images."
+            problem = failed == 1 ? Copy.Screen.labelCouldnTReadImage : Copy.Screen.labelCouldnTReadImages("\(failed)")
         } else if skipped > 0 {
-            problem = "A message can include at most \(ChatModel.mostPictures) images."
+            problem = Copy.Screen.labelAMessageCanIncludeAtMostImages("\(ChatModel.mostPictures)")
         }
     }
 }
@@ -3473,7 +3473,7 @@ private struct EmptyReachSheet: View {
                 asksForAuto = false
             }
         } else {
-            BottomSheet(title: "Mode and access") {
+            BottomSheet(title: Copy.Screen.labelModeAndAccess) {
                 ReachPicker(mode: draft.mode, asksForFiles: !draft.approvesEverything) { mode in
                     guard mode != draft.mode else { return }
                     if mode == .auto { asksForAuto = true } else { onChooseMode(mode) }
@@ -3491,7 +3491,7 @@ private struct EmptyReachSheet: View {
                 .toggleStyle(SwitchStyle())
                 .padding(.vertical, 12)
                 .overlay(alignment: .top) { Rule() }
-                Button("Done") { dismiss() }
+                Button(Copy.Screen.labelDone) { dismiss() }
                     .buttonStyle(.pill(.outlined))
                     .padding(.top, 16)
             }
@@ -3544,7 +3544,7 @@ private struct OfflineHome: View {
                             .type(.heading)
                             .foregroundStyle(HG.ink)
                             .accessibilityAddTraits(.isHeader)
-                        Text([heard.map { "Last connected: \($0)." }, issue.message].compactMap { $0 }.joined(separator: " "))
+                        Text([heard.map { Copy.Screen.labelLastConnected("\($0)") }, issue.message].compactMap { $0 }.joined(separator: " "))
                             .type(.small)
                             .foregroundStyle(HG.muted)
                     }
@@ -3556,19 +3556,19 @@ private struct OfflineHome: View {
                         Button(issue.pairingActionTitle) { navigator.open(.pairAgain) }
                             .buttonStyle(.pill(height: 48))
                     } else {
-                        Button(appState.isRefreshing ? "Retrying" : "Try again") {
+                        Button(appState.isRefreshing ? Copy.Screen.labelRetrying2 : Copy.Screen.labelTryAgain) {
                             Task { await appState.refreshAll() }
                         }
                         .buttonStyle(.pill(height: 48))
                         .disabled(appState.isRefreshing)
                     }
-                    Button("Connection") { navigator.open(.connection) }
+                    Button(Copy.Screen.labelConnection) { navigator.open(.connection) }
                         .buttonStyle(.pill(.outlined, height: 48))
                 }
                 .padding(.top, 22)
 
                 if appState.sessions.contains(where: \.isActive) {
-                    NoteBox(text: "Sessions that were working continue on your Mac. Updates appear once reconnected.")
+                    NoteBox(text: Copy.Screen.labelSessionsThatWereWorkingContinueOnYour)
                         .padding(.top, 20)
                 }
                 if RulesPhoneEntry.showsInOfflineHome(overview: appState.rulesOverview) {
@@ -3592,7 +3592,7 @@ private struct OfflineHome: View {
                     .padding(.top, 20)
                 }
                 if !appState.sessions.filter({ !$0.isArchived }).isEmpty {
-                    SectionLabel(heard.map { "As of \($0)" } ?? "Last known")
+                    SectionLabel(heard.map { Copy.Screen.labelAsOf("\($0)") } ?? Copy.Screen.labelLastKnown)
                         .padding(.top, 28)
                         .padding(.bottom, 8)
                     ForEach(appState.sessions.filter { !$0.isArchived }.sorted { $0.updatedAt > $1.updatedAt }) { session in

@@ -22,6 +22,16 @@ enum AppCommand: String, CaseIterable, Identifiable {
 
         var id: String { rawValue }
 
+        var title: String {
+            switch self {
+            case .sessions: return Copy.Screen.labelSessions
+            case .message: return Copy.Screen.labelMessage
+            case .files: return Copy.Screen.labelFiles
+            case .window: return Copy.Screen.labelWindow
+            case .more: return Copy.Screen.labelThisMac
+            }
+        }
+
         var commands: [AppCommand] {
             switch self {
             case .sessions: return [.newSession, .openFolder, .ownWindow, .search, .decisions, .nextWaiting, .previousSession, .nextSession, .pin, .later, .archive, .rename, .delete]
@@ -35,94 +45,94 @@ enum AppCommand: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .newSession: return "New session"
-        case .openFolder: return "New session in folder…"
-        case .ownWindow: return "Open in separate window"
-        case .send: return "Send"
-        case .steerNow: return "Steer now"
-        case .stop: return "Stop"
-        case .approve: return "Allow"
-        case .reject: return "Deny"
-        case .rename: return "Rename…"
-        case .delete: return "Delete…"
+        case .newSession: return Copy.Screen.labelNewSession
+        case .openFolder: return Copy.Screen.labelNewSessionInFolder
+        case .ownWindow: return Copy.Screen.labelOpenInSeparateWindow
+        case .send: return Copy.Screen.labelSend
+        case .steerNow: return Copy.Screen.labelSteerNow
+        case .stop: return Copy.Screen.labelStop
+        case .approve: return Copy.Screen.labelAllow
+        case .reject: return Copy.Screen.labelDeny
+        case .rename: return Copy.Screen.labelRename
+        case .delete: return Copy.Screen.labelDelete3
         case .pin: return Copy.List.pin
         case .later: return Copy.List.later + "…"
         case .archive: return Copy.List.archive
-        case .copyDiff: return "Copy all changes"
-        case .showInFinder: return "Show folder in Finder"
+        case .copyDiff: return Copy.Screen.labelCopyAllChanges
+        case .showInFinder: return Copy.Screen.labelShowFolderInFinder
         case .preview: return Copy.Preview.title
         case .terminal: return Copy.Terminal.title
-        case .openTerminal: return "Open Terminal in folder"
+        case .openTerminal: return Copy.Screen.labelOpenTerminalInFolder
         case .findFile: return Copy.Files.goToFile + "…"
         case .findWords: return Copy.Files.findWords + "…"
         case .goToLine: return Copy.Files.goToLine + "…"
         case .save: return Copy.Files.save
-        case .search: return "Go to session…"
+        case .search: return Copy.Screen.labelGoToSession
         case .dictate: return Copy.Speaking.dictate
         case .readAloud: return Copy.Speaking.readAloud
         case .decisions: return Copy.Decisions.title
         case .rules: return Copy.Rules.title
-        case .nextWaiting: return "Next waiting session"
-        case .previousSession: return "Previous session" // words: draft
-        case .nextSession: return "Next session" // words: draft
+        case .nextWaiting: return Copy.Screen.labelNextWaitingSession
+        case .previousSession: return Copy.Screen.labelPreviousSession // words: draft
+        case .nextSession: return Copy.Screen.labelNextSession // words: draft
         case .project: return Copy.Project.openProject
-        case .thisMac: return "Models and memory"
-        case .sidebar: return "Sessions list"
-        case .listOrder: return "Switch list order" // words: draft
-        case .changes: return "Changes"
+        case .thisMac: return Copy.Screen.labelModelsAndMemory
+        case .sidebar: return Copy.Screen.labelSessionsList
+        case .listOrder: return Copy.Screen.labelSwitchListOrder // words: draft
+        case .changes: return Copy.Screen.labelChanges
         case .checks: return Copy.Checks.name
-        case .plan: return "Plan"
-        case .files: return "Files"
+        case .plan: return Copy.Screen.labelPlan
+        case .files: return Copy.Screen.labelFiles
         case .env: return Copy.Env.title
-        case .pair: return "Pair a phone…"
-        case .keyboard: return "Keyboard shortcuts"
+        case .pair: return Copy.Screen.labelPairAPhone2
+        case .keyboard: return Copy.Screen.labelKeyboardShortcuts
         }
     }
 
     /// For the page that lists the keys, in sentence case.
     var explanation: String {
         switch self {
-        case .newSession: return "New session"
-        case .openFolder: return "New session in a chosen folder"
-        case .ownWindow: return "Open session in a separate window"
-        case .send: return "Send message"
-        case .steerNow: return "Steer agent while working"
-        case .stop: return "Stop"
-        case .approve: return "Allow"
-        case .reject: return "Deny"
-        case .rename: return "Rename session"
-        case .delete: return "Delete session"
-        case .pin: return "Pin or unpin session" // words: draft
-        case .later: return "Put session aside" // words: draft
-        case .archive: return "Archive or unarchive session" // words: draft
-        case .copyDiff: return "Copy all changes"
-        case .showInFinder: return "Show folder in Finder"
+        case .newSession: return Copy.Screen.labelNewSession
+        case .openFolder: return Copy.Screen.labelNewSessionInAChosenFolder
+        case .ownWindow: return Copy.Screen.labelOpenSessionInASeparateWindow
+        case .send: return Copy.Screen.labelSendMessage
+        case .steerNow: return Copy.Screen.labelSteerAgentWhileWorking
+        case .stop: return Copy.Screen.labelStop
+        case .approve: return Copy.Screen.labelAllow
+        case .reject: return Copy.Screen.labelDeny
+        case .rename: return Copy.Screen.labelRenameSession
+        case .delete: return Copy.Screen.labelDeleteSession
+        case .pin: return Copy.Screen.labelPinOrUnpinSession // words: draft
+        case .later: return Copy.Screen.labelPutSessionAside // words: draft
+        case .archive: return Copy.Screen.labelArchiveOrUnarchiveSession // words: draft
+        case .copyDiff: return Copy.Screen.labelCopyAllChanges
+        case .showInFinder: return Copy.Screen.labelShowFolderInFinder
         case .preview: return Copy.Preview.title
         case .terminal: return Copy.Terminal.title
-        case .openTerminal: return "Open Terminal in folder"
+        case .openTerminal: return Copy.Screen.labelOpenTerminalInFolder
         case .findFile: return Copy.Files.goToFile
         case .findWords: return Copy.Files.findWords
         case .goToLine: return Copy.Files.goToLine
         case .save: return Copy.Files.saveNow
-        case .search: return "Search and open a session"
+        case .search: return Copy.Screen.labelSearchAndOpenASession
         case .dictate: return Copy.Speaking.dictate
         case .readAloud: return Copy.Speaking.readAloud
         case .decisions: return Copy.Decisions.title
         case .rules: return Copy.Rules.title
-        case .nextWaiting: return "Next session waiting for you"
-        case .previousSession: return "Previous session in list" // words: draft
-        case .nextSession: return "Next session in list" // words: draft
+        case .nextWaiting: return Copy.Screen.labelNextSessionWaitingForYou
+        case .previousSession: return Copy.Screen.labelPreviousSessionInList // words: draft
+        case .nextSession: return Copy.Screen.labelNextSessionInList // words: draft
         case .project: return Copy.Project.openProject
-        case .thisMac: return "Models and memory"
-        case .sidebar: return "Show or hide sessions"
-        case .listOrder: return "Switch between By state and By project" // words: draft
-        case .changes: return "Show or hide changes"
+        case .thisMac: return Copy.Screen.labelModelsAndMemory
+        case .sidebar: return Copy.Screen.labelShowOrHideSessions
+        case .listOrder: return Copy.Screen.labelSwitchBetweenByStateAndByProject // words: draft
+        case .changes: return Copy.Screen.labelShowOrHideChanges
         case .checks: return Copy.Checks.key
-        case .plan: return "Show or hide plan"
-        case .files: return "Show or hide files"
+        case .plan: return Copy.Screen.labelShowOrHidePlan
+        case .files: return Copy.Screen.labelShowOrHideFiles
         case .env: return Copy.Env.command
-        case .pair: return "Pair a phone"
-        case .keyboard: return "This page"
+        case .pair: return Copy.Screen.labelPairAPhone
+        case .keyboard: return Copy.Screen.labelThisPage
         }
     }
 
@@ -182,22 +192,26 @@ enum AppCommand: String, CaseIterable, Identifiable {
         let keys: String
     }
 
-    static let windowCapture = UnboundAction(
-        id: "windowCapture",
-        title: Copy.Docs.captureWindow,
-        explanation: Copy.Docs.captureWindow,
-        keys: Copy.Docs.captureShortcutHint
-    )
+    static var windowCapture: UnboundAction {
+        UnboundAction(
+            id: "windowCapture",
+            title: Copy.Docs.captureWindow,
+            explanation: Copy.Docs.captureWindow,
+            keys: Copy.Docs.captureShortcutHint
+        )
+    }
 
     /// Wired in `ConversationView` until `s3-7b` connects the `MainMenu` View entry and `Desk` handler.
     static let agreedShortcut = KeyboardShortcut("6", modifiers: [.command, .option])
     static let agreedKeys = text(agreedShortcut)
-    static let agreed = UnboundAction(
-        id: "agreed",
-        title: Copy.Agreed.label,
-        explanation: Copy.Agreed.opensDetails,
-        keys: agreedKeys
-    )
+    static var agreed: UnboundAction {
+        UnboundAction(
+            id: "agreed",
+            title: Copy.Agreed.label,
+            explanation: Copy.Agreed.opensDetails,
+            keys: agreedKeys
+        )
+    }
 
     static func text(_ shortcut: KeyboardShortcut) -> String {
         var text = ""
@@ -206,8 +220,8 @@ enum AppCommand: String, CaseIterable, Identifiable {
         if shortcut.modifiers.contains(.shift) { text += "⇧" }
         if shortcut.modifiers.contains(.command) { text += "⌘" }
         switch shortcut.key {
-        case .return: return text + "Return"
-        case .delete: return text + "Delete"
+        case .return: return text + Copy.Screen.labelReturn
+        case .delete: return text + Copy.Screen.labelDelete2
         case .upArrow: return text + "↑"
         case .downArrow: return text + "↓"
         default: return text + String(shortcut.key.character).uppercased()

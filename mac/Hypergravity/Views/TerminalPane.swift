@@ -463,9 +463,9 @@ struct TerminalChoices: View {
                 if let id = result.terminalID {
                     terminal.openOutput(id)
                 } else if let running = result.running {
-                    terminal.notice = ([action.name, "PID \(running.pid)"] + running.ports.map { ":\($0)" }).joined(separator: " ")
+                    terminal.notice = ([action.name, Copy.Screen.labelPid2("\(running.pid)")] + running.ports.map { ":\($0)" }).joined(separator: " ")
                 } else if let code = result.exitCode {
-                    terminal.notice = "\(action.name) (exit \(code))\n\(result.line)" // words: draft
+                    terminal.notice = Copy.Screen.labelExitN("\(action.name)", "\(code)", "\(result.line)") // words: draft
                 } else {
                     terminal.notice = result.line
                 }

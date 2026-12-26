@@ -162,3 +162,19 @@ enum GlanceCopy {
         max(0, count).formatted(.number.locale(AppLanguage.locale))
     }
 }
+
+extension GlanceCopy {
+    static var labelAmber: String { tr("GlanceCopy.labelAmber", "Amber") }
+    static var labelBlack: String { tr("GlanceCopy.labelBlack", "Black") }
+    static var labelBlue: String { tr("GlanceCopy.labelBlue", "Blue") }
+    static var labelCustom2: String { tr("GlanceCopy.labelCustom2", "Custom") }
+    static var labelEasierForRedGreenColorBlindness: String { tr("GlanceCopy.labelEasierForRedGreenColorBlindness", "Easier for red-green color blindness") }
+    static var labelGreen: String { tr("GlanceCopy.labelGreen", "Green") }
+    static var labelIndigo: String { tr("GlanceCopy.labelIndigo", "Indigo") }
+    static var labelNight: String { tr("GlanceCopy.labelNight", "Night") }
+    static var labelRose: String { tr("GlanceCopy.labelRose", "Rose") }
+    static var labelSlate: String { tr("GlanceCopy.labelSlate", "Slate") }
+    static var labelTeal: String { tr("GlanceCopy.labelTeal", "Teal") }
+    static var labelWarm: String { tr("GlanceCopy.labelWarm", "Warm") }
+    static var labelWhite: String { tr("GlanceCopy.labelWhite", "White") }
+}

@@ -5,7 +5,7 @@ import AppKit
 final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     private let desk: Desk
     private let firstResponder: () -> NSResponder?
-    private let goMenu = NSMenu(title: "Go")
+    private let goMenu = NSMenu(title: Copy.Screen.labelGo)
     private var fixedGoItems = 0
 
     static let undoSelector = Selector(("undo:"))
@@ -27,47 +27,47 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     /// Builds the full menu tree without installing it on `NSApplication`, so tests can check shortcuts.
     func buildMenu() -> (bar: NSMenu, services: NSMenu, windows: NSMenu, help: NSMenu) {
         let bar = NSMenu()
-        let services = NSMenu(title: "Services")
-        let windows = NSMenu(title: "Window")
-        let help = NSMenu(title: "Help")
+        let services = NSMenu(title: Copy.Screen.labelServices)
+        let windows = NSMenu(title: Copy.Screen.labelWindow)
+        let help = NSMenu(title: Copy.Screen.labelHelp)
 
-        add(to: bar, "Hypergravity", [
-            item("About Hypergravity", #selector(about)),
+        add(to: bar, Copy.Screen.labelHypergravity, [
+            item(Copy.Screen.labelAboutHypergravity, #selector(about)),
             .separator(),
-            item("Settings…", #selector(settings), ","),
+            item(Copy.Screen.labelSettings2, #selector(settings), ","),
             command(.pair),
             .separator(),
             submenu(services),
             .separator(),
-            NSMenuItem(title: "Hide Hypergravity", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h"),
+            NSMenuItem(title: Copy.Screen.labelHideHypergravity, action: #selector(NSApplication.hide(_:)), keyEquivalent: "h"),
             hideOthers,
-            NSMenuItem(title: "Show all", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: ""),
+            NSMenuItem(title: Copy.Screen.labelShowAll, action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: ""),
             .separator(),
-            NSMenuItem(title: "Quit Hypergravity", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"),
+            NSMenuItem(title: Copy.Screen.labelQuitHypergravity, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"),
         ])
-        add(to: bar, "File", [
+        add(to: bar, Copy.Screen.labelFile, [
             command(.newSession), command(.openFolder), command(.ownWindow),
             .separator(),
             command(.save),
             .separator(),
             command(.showInFinder), command(.openTerminal),
             .separator(),
-            NSMenuItem(title: "Close window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"),
+            NSMenuItem(title: Copy.Screen.labelCloseWindow, action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"),
         ])
-        add(to: bar, "Edit", [
-            item("Undo", #selector(performUndo(_:)), "z"),
-            NSMenuItem(title: "Redo", action: Selector(("redo:")), keyEquivalent: "Z"),
+        add(to: bar, Copy.Screen.labelEdit, [
+            item(Copy.Screen.labelUndo, #selector(performUndo(_:)), "z"),
+            NSMenuItem(title: Copy.Screen.labelRedo, action: Selector(("redo:")), keyEquivalent: "Z"),
             .separator(),
-            NSMenuItem(title: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x"),
-            NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c"),
-            NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v"),
-            NSMenuItem(title: "Select all", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"),
+            NSMenuItem(title: Copy.Screen.labelCut, action: #selector(NSText.cut(_:)), keyEquivalent: "x"),
+            NSMenuItem(title: Copy.Screen.labelCopy, action: #selector(NSText.copy(_:)), keyEquivalent: "c"),
+            NSMenuItem(title: Copy.Screen.labelPaste, action: #selector(NSText.paste(_:)), keyEquivalent: "v"),
+            NSMenuItem(title: Copy.Screen.labelSelectAll, action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"),
             .separator(),
             submenu(find),
             .separator(),
             command(.copyDiff),
         ])
-        add(to: bar, "Session", [
+        add(to: bar, Copy.Screen.labelSession, [
             command(.dictate), command(.readAloud),
             command(.send), command(.steerNow), command(.stop),
             .separator(),
@@ -77,13 +77,14 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             .separator(),
             command(.rename), command(.delete),
         ])
-        add(to: bar, "View", [
+        add(to: bar, Copy.Screen.labelView, [
             command(.sidebar), command(.listOrder),
             .separator(),
             command(.changes), command(.checks), command(.preview), command(.files), command(.env), command(.plan), command(.terminal),
             .separator(),
             fullScreen,
         ])
+        goMenu.title = Copy.Screen.labelGo
         goMenu.removeAllItems()
         let goItems = [
             command(.search), command(.decisions), command(.nextWaiting), command(.previousSession), command(.nextSession),
@@ -97,15 +98,15 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         goMenu.delegate = self
         bar.addItem(submenu(goMenu))
         for item in [
-            NSMenuItem(title: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m"),
-            NSMenuItem(title: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: ""),
+            NSMenuItem(title: Copy.Screen.labelMinimize, action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m"),
+            NSMenuItem(title: Copy.Screen.labelZoom, action: #selector(NSWindow.performZoom(_:)), keyEquivalent: ""),
             .separator(),
-            item("Main window", #selector(mainWindow), "0", [.command, .option]),
+            item(Copy.Screen.labelMainWindow, #selector(mainWindow), "0", [.command, .option]),
             .separator(),
-            NSMenuItem(title: "Bring all to front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: ""),
+            NSMenuItem(title: Copy.Screen.labelBringAllToFront, action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: ""),
         ] { windows.addItem(item) }
         bar.addItem(submenu(windows))
-        help.addItem(item("Use with your phone", #selector(welcome)))
+        help.addItem(item(Copy.Screen.labelUseWithYourPhone, #selector(welcome)))
         help.addItem(command(.keyboard))
         bar.addItem(submenu(help))
 
@@ -128,8 +129,8 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         if flags.contains(.shift) { text += "⇧" }
         if flags.contains(.command) { text += "⌘" }
         switch key {
-        case "\r", "\n": return text + "Return"
-        case "\u{8}", "\u{7F}": return text + "Delete"
+        case "\r", "\n": return text + Copy.Screen.labelReturn
+        case "\u{8}", "\u{7F}": return text + Copy.Screen.labelDelete2
         case "\u{F700}": return text + "↑"
         case "\u{F701}": return text + "↓"
         default: return text + key.uppercased()
@@ -140,11 +141,11 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
 
     /// The first ones go to the text in which the cursor stands, which has a bar for them.
     private var find: NSMenu {
-        let menu = NSMenu(title: "Find")
+        let menu = NSMenu(title: Copy.Screen.labelFind)
         let items: [(String, NSTextFinder.Action, String, NSEvent.ModifierFlags)] = [
-            ("Find…", .showFindInterface, "f", .command), ("Find and replace…", .showReplaceInterface, "f", [.command, .option]),
-            ("Find next", .nextMatch, "g", .command), ("Find previous", .previousMatch, "g", [.command, .shift]),
-            ("Use selection for Find", .setSearchString, "e", .command),
+            (Copy.Screen.labelFind2, .showFindInterface, "f", .command), (Copy.Screen.labelFindAndReplace, .showReplaceInterface, "f", [.command, .option]),
+            (Copy.Screen.labelFindNext, .nextMatch, "g", .command), (Copy.Screen.labelFindPrevious, .previousMatch, "g", [.command, .shift]),
+            (Copy.Screen.labelUseSelectionForFind, .setSearchString, "e", .command),
         ]
         for (title, action, key, flags) in items {
             let item = NSMenuItem(title: title, action: #selector(NSResponder.performTextFinderAction(_:)), keyEquivalent: key)
@@ -158,13 +159,13 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     }
 
     private var hideOthers: NSMenuItem {
-        let item = NSMenuItem(title: "Hide others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        let item = NSMenuItem(title: Copy.Screen.labelHideOthers, action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
         item.keyEquivalentModifierMask = [.command, .option]
         return item
     }
 
     private var fullScreen: NSMenuItem {
-        let item = NSMenuItem(title: "Enter full screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+        let item = NSMenuItem(title: Copy.Screen.labelEnterFullScreen, action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
         item.keyEquivalentModifierMask = [.command, .control]
         return item
     }
@@ -262,7 +263,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             return false
         }
         guard responder.undoManager?.canUndo == true else { return false }
-        let probe = NSMenuItem(title: "Undo", action: undoSelector, keyEquivalent: "z")
+        let probe = NSMenuItem(title: Copy.Screen.labelUndo, action: undoSelector, keyEquivalent: "z")
         if let validator = responder as? NSMenuItemValidation {
             return validator.validateMenuItem(probe)
         }
@@ -274,7 +275,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
 
     private func canPerformUndo() -> Bool {
         if undoTarget() != nil { return true }
-        let probe = NSMenuItem(title: "Undo", action: #selector(Desk.undo(_:)), keyEquivalent: "z")
+        let probe = NSMenuItem(title: Copy.Screen.labelUndo, action: #selector(Desk.undo(_:)), keyEquivalent: "z")
         return desk.validateMenuItem(probe)
     }
 

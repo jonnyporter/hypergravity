@@ -18,7 +18,7 @@ struct CodeBlock: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text(language.isEmpty ? "Code" : language.lowercased())
+                Text(language.isEmpty ? Copy.Screen.labelCode : language.lowercased())
                     .type(.monoSmall)
                     .foregroundStyle(HG.dim)
                 Spacer()
@@ -45,7 +45,7 @@ struct CopyButton: View {
     @State private var isCopied = false
 
     var body: some View {
-        Button(isCopied ? "Copied" : "Copy") {
+        Button(isCopied ? Copy.Screen.labelCopied : Copy.Screen.labelCopy) {
             Clipboard.copy(text)
             isCopied = true
             copyCount += 1
@@ -79,7 +79,7 @@ struct OutputBox: View {
         let shown = isCut ? lines.suffix(limit).joined(separator: "\n") : text
         VStack(alignment: .leading, spacing: 0) {
             if isCut {
-                Button("Show all \(CountWords.lines(lines.count))") { showsAll = true }
+                Button(Copy.Screen.labelShowAll2("\(CountWords.lines(lines.count))")) { showsAll = true }
                     .buttonStyle(.quiet(HG.muted, .label, alignment: .leading))
                     .padding(.horizontal, 14)
                 Rule()
@@ -99,6 +99,6 @@ struct OutputBox: View {
         }
         .codeSurface()
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(isRunning ? "Output so far" : "Output")
+        .accessibilityLabel(isRunning ? Copy.Screen.labelOutputSoFar : Copy.Screen.labelOutput)
     }
 }

@@ -24,8 +24,8 @@ struct MenuBarPanel: View {
         VStack(alignment: .leading, spacing: 0) {
             if isIntroduction {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Hypergravity stays in the menu bar").type(.bar).foregroundStyle(HG.ink)
-                    Text("Your phone can still connect. Use Quit to stop.").type(.macRow).foregroundStyle(HG.muted)
+                    Text(Copy.Screen.labelHypergravityStaysInTheMenuBar).type(.bar).foregroundStyle(HG.ink)
+                    Text(Copy.Screen.labelYourPhoneCanStillConnectUseQuit).type(.macRow).foregroundStyle(HG.muted)
                 }
                 .accessibilityElement(children: .combine)
                 .padding(.bottom, 16)
@@ -56,13 +56,13 @@ struct MenuBarPanel: View {
                     )
                 }
                 if hiddenCount > 0 {
-                    Button("\(hiddenCount) more") { Desk.shared.openMain() }
+                    Button(Copy.Screen.labelMore("\(hiddenCount)")) { Desk.shared.openMain() }
                         .buttonStyle(.macQuiet())
                         .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
                         .overlay(alignment: .top) { Rule() }
                 }
                 if shown.isEmpty {
-                    Text(app.isConnected ? "No sessions working" : HelperNotice(app.supervisor.state) == nil ? "Starting" : "Open the window to see what went wrong.")
+                    Text(app.isConnected ? Copy.Screen.labelNoSessionsWorking : HelperNotice(app.supervisor.state) == nil ? Copy.Screen.labelStarting : Copy.Screen.labelOpenTheWindowToSeeWhatWent)
                         .type(.macRow)
                         .foregroundStyle(HG.muted)
                         .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
@@ -75,17 +75,17 @@ struct MenuBarPanel: View {
             OpenAtStartRow()
             Rule()
             Toggle(isOn: $preferences.keepsAwake) {
-                Text("Keep Mac awake while working").type(.macRow).foregroundStyle(HG.ink)
+                Text(Copy.Screen.labelKeepMacAwakeWhileWorking).type(.macRow).foregroundStyle(HG.ink)
             }
             .toggleStyle(MacSwitchStyle())
             .padding(.vertical, 12)
             .onChange(of: preferences.keepsAwake) { _, _ in app.updateKeepAwake() }
             Rule()
             HStack(spacing: 18) {
-                Button("New session") { Desk.shared.startNew() }
-                Button("Open window") { Desk.shared.openMain() }
+                Button(Copy.Screen.labelNewSession) { Desk.shared.startNew() }
+                Button(Copy.Screen.labelOpenWindow) { Desk.shared.openMain() }
                 Spacer(minLength: 0)
-                Button("Quit") { NSApplication.shared.terminate(nil) }
+                Button(Copy.Screen.labelQuit) { NSApplication.shared.terminate(nil) }
             }
             .buttonStyle(.macQuiet())
             .padding(.top, 8)
@@ -154,10 +154,10 @@ struct MenuBarPanel: View {
                 case _ where !app.isConnected:
                     EmptyView()
                 case .closed, .notInstalled:
-                    Button(app.modelServer == .closed ? "Start LM Studio" : "Get LM Studio") { Task { await app.startLMStudio() } }
+                    Button(app.modelServer == .closed ? Copy.Screen.labelStartLmStudio : Copy.Screen.labelGetLmStudio) { Task { await app.startLMStudio() } }
                         .buttonStyle(.macQuiet(HG.accentText, .macRow))
                 default:
-                    Button(app.loadedModel == nil ? "Choose model" : "Change model") { Desk.shared.showMac() }
+                    Button(app.loadedModel == nil ? Copy.Screen.labelChooseModel : Copy.Screen.labelChangeModel) { Desk.shared.showMac() }
                         .buttonStyle(.macQuiet(HG.accentText, .macRow))
                 }
             }
@@ -169,11 +169,11 @@ struct MenuBarPanel: View {
         let connected = app.phones.first(where: \.connected)
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(connected == nil ? "No phone connected" : "Phone connected").type(.macRow).foregroundStyle(HG.ink)
+                Text(connected == nil ? Copy.Screen.labelNoPhoneConnected : Copy.Screen.labelPhoneConnected).type(.macRow).foregroundStyle(HG.ink)
                 if let connected { Text(connected.place).type(.macNote).foregroundStyle(HG.muted) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Button(app.phones.isEmpty ? "Pair a phone" : "Pair another") { Desk.shared.openPairing() }
+            Button(app.phones.isEmpty ? Copy.Screen.labelPairAPhone : Copy.Screen.labelPairAnother) { Desk.shared.openPairing() }
                 .buttonStyle(.macPill(isFilled: false, height: 30))
         }
     }
@@ -347,7 +347,7 @@ private struct MenuBarSession: View {
                 .buttonStyle(.row)
                 .help(helpText)
                 .accessibilityElement(children: .combine)
-                .accessibilityHint("Opens the session")
+                .accessibilityHint(Copy.Screen.labelOpensTheSession)
 
                 if trailingStop && (isOver || isStopping) {
                     Button(isStopping ? Copy.List.stopping : Copy.Row.stop) {
@@ -457,7 +457,7 @@ enum MenuBarMark {
             return true
         }
         image.isTemplate = true
-        image.accessibilityDescription = isWaiting ? "Hypergravity, session waiting for you" : "Hypergravity"
+        image.accessibilityDescription = isWaiting ? Copy.Screen.labelHypergravitySessionWaitingForYou : Copy.Screen.labelHypergravity
         return image
     }
 }

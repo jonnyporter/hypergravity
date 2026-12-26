@@ -20,7 +20,7 @@ struct WorkerChoice: View {
 
     var body: some View {
         ChoiceButton(
-            choice: .worker, title: worker.map(app.name) ?? "No model",
+            choice: .worker, title: worker.map(app.name) ?? Copy.Screen.labelNoModel,
             short: worker.flatMap { $0.shortName(models: app.models, agents: app.agents) }, label: Copy.Box.worker, width: 400
         ) { close in
             VStack(alignment: .leading, spacing: 20) {
@@ -124,13 +124,13 @@ private struct WorkerList: View {
         let place = shown ?? worker?.agentID ?? Worker.local
         if !app.agents.isEmpty {
             SegmentRow(
-                label: "Agent",
+                label: Copy.Screen.labelAgent,
                 options: picker.segmentIDs,
                 selection: Binding(get: { place }, set: { shown = $0 })
             ) { id in id == Worker.local ? Copy.Places.local(on: .mac) : AgentInfo.name(of: id, in: app.agents) }
         }
         if isWorking, place != worker?.agentID {
-            Text("You can switch agents after this work finishes.")
+            Text(Copy.Screen.labelYouCanSwitchAgentsAfterThisWork)
                 .type(.macRow)
                 .foregroundStyle(HG.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -176,7 +176,7 @@ private struct WorkerList: View {
             VStack(alignment: .leading, spacing: 10) {
                 BackBarButton(title: Copy.Agents.pickerBack, action: goBack)
                 if isWorking, place != worker?.agentID {
-                    Text("You can switch agents after this work finishes.")
+                    Text(Copy.Screen.labelYouCanSwitchAgentsAfterThisWork)
                         .type(.macRow)
                         .foregroundStyle(HG.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -257,7 +257,7 @@ private struct WorkerList: View {
             }
 
             if isWorking {
-                Text("You can switch agents after this work finishes.")
+                Text(Copy.Screen.labelYouCanSwitchAgentsAfterThisWork)
                     .type(.macNote)
                     .foregroundStyle(HG.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -365,7 +365,7 @@ private struct WorkerList: View {
         let trailing: String?
         switch entry {
         case let .local(models):
-            note = models.isEmpty ? nil : CountWords.number(models.count, "model", "models")
+            note = models.isEmpty ? nil : trPlural("CountWords.model", models.count, "{1} model", "{1} models", CountWords.number(models.count))
             trailing = nil
         case let .agent(agent, _):
             let summary = AgentRowSummary(agent)
@@ -464,7 +464,7 @@ private struct WorkerList: View {
                         MacChoiceRow(
                             title: model.displayName,
                             note: !model.loaded ? model.fitText
-                                : app.memory?.isModelMostlyOnDisk == true ? "Loaded, first reply takes longer" : "Loaded, ready now",
+                                : app.memory?.isModelMostlyOnDisk == true ? Copy.Screen.labelLoadedFirstReplyTakesLonger : Copy.Screen.labelLoadedReadyNow,
                             isOn: worker?.isLocal == true && model.id == worker?.modelID,
                             trailing: model.sizeText,
                             hasRule: model.id != models.first?.id
@@ -504,7 +504,7 @@ private struct WorkerList: View {
         }
         if !window.isSingle {
             Rule()
-            Button("Models and memory") {
+            Button(Copy.Screen.labelModelsAndMemory) {
                 close()
                 window.showMac()
             }

@@ -146,36 +146,36 @@ struct PullRequestSummary: Codable, Equatable, Hashable, Identifiable, Sendable 
     /// Short status line for project PR rows.
     var statusSummary: String {
         let normalizedState = state.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if normalizedState == "merged" { return "Merged" } // words: draft
-        if normalizedState == "closed" { return "Closed" } // words: draft
-        guard normalizedState == "open" else { return "Waiting" } // words: draft
+        if normalizedState == "merged" { return Copy.Screen.labelMerged } // words: draft
+        if normalizedState == "closed" { return Copy.Screen.labelClosed } // words: draft
+        guard normalizedState == "open" else { return Copy.Screen.labelWaiting } // words: draft
 
         let trimmedWait = waitsFor?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let waitToken = (trimmedWait?.isEmpty == false) ? trimmedWait : nil
 
         var parts: [String] = []
         if isDraft || waitToken == "draft" {
-            parts.append("Draft") // words: draft
+            parts.append(Copy.Screen.labelDraft) // words: draft
         }
         if failed > 0 {
-            parts.append("\(CountWords.number(failed, "check", "checks")) failed") // words: draft
+            parts.append(Copy.Screen.labelFailed2("\(trPlural("CountWords.check", failed, "{1} check", "{1} checks", CountWords.number(failed)))")) // words: draft
         }
         if waitToken == "clash" {
-            parts.append("Has clash") // words: draft
+            parts.append(Copy.Screen.labelHasClash) // words: draft
         } else if waitToken == "changes" {
-            parts.append("Changes requested") // words: draft
+            parts.append(Copy.Screen.labelChangesRequested) // words: draft
         }
         if unresolvedComments > 0 {
-            parts.append(CountWords.number(unresolvedComments, "unresolved note", "unresolved notes")) // words: draft
+            parts.append(Copy.Screen.unresolvedNotes(unresolvedComments)) // words: draft
         }
         if !parts.isEmpty {
             return parts.joined(separator: ", ")
         }
         switch waitToken {
-        case nil: return "Ready to merge" // words: draft
-        case "checks": return "Checks running" // words: draft
-        case "review": return "Needs review" // words: draft
-        default: return "Waiting" // words: draft
+        case nil: return Copy.Screen.labelReadyToMerge // words: draft
+        case "checks": return Copy.Screen.labelChecksRunning // words: draft
+        case "review": return Copy.Screen.labelNeedsReview // words: draft
+        default: return Copy.Screen.labelWaiting // words: draft
         }
     }
 }

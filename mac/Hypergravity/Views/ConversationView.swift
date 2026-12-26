@@ -64,8 +64,8 @@ struct ConversationView: View {
                 Button { window.toggle(.plan) } label: { PlanStrip(progress: plan).allowsHitTesting(false) }
                     .buttonStyle(.row)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(plan.count.map { "\(plan.title), step \($0)" } ?? plan.title)
-                    .accessibilityHint("Opens the plan")
+                    .accessibilityLabel(plan.count.map { Copy.Screen.labelStep("\(plan.title)", "\($0)") } ?? plan.title)
+                    .accessibilityHint(Copy.Screen.labelOpensThePlan)
                     .frame(maxWidth: Self.column)
                     .padding(.horizontal, 24)
                     .padding(.top, 14)
@@ -480,7 +480,7 @@ struct ConversationView: View {
                         if now.row != nil {
                             HStack(spacing: 10) {
                                 StatusMark(kind: .waiting, size: 12)
-                                Text("Waiting for your answer")
+                                Text(Copy.Screen.labelWaitingForYourAnswer)
                                     .type(.macNote)
                                     .foregroundStyle(HG.muted)
                             }
@@ -497,7 +497,7 @@ struct ConversationView: View {
                             text: steer.content,
                             pictureCount: steer.imageDataURLs.count,
                             audio: steer.audioClips,
-                            place: index == 0 ? "Next in queue" : "Number \(index + 1) in queue",
+                            place: index == 0 ? Copy.Screen.labelNextInQueue : Copy.Screen.labelNumberInQueue("\(index + 1)"),
                             isBusy: socket.cancellingSteerIDs.contains(steer.id),
                             onSendNow: { Task { await conversation.sendNow(steer) } },
                             onRemove: { Task { await socket.cancelSteer(steerID: steer.id) } }
@@ -541,7 +541,7 @@ struct ConversationView: View {
             }
             .overlay(alignment: .bottom) {
                 if !end.isAtEnd, !items.isEmpty {
-                    Button("Go to end") { end.go(animated: !reduceMotion) }
+                    Button(Copy.Screen.labelGoToEnd) { end.go(animated: !reduceMotion) }
                         .buttonStyle(.macPill(isFilled: false, height: 28))
                         .background { Capsule(style: .circular).fill(HG.background) }
                         .padding(.bottom, 10)
@@ -697,7 +697,7 @@ struct ConversationView: View {
                 .looksForKeys(in: conversation.draft, window.keys)
                 .task(id: isWorking) { app.files?.runChanged(in: .session(session.id), isWorking: isWorking) }
             if isSteering {
-                Text("Return queues this. Steer now interrupts the agent.")
+                Text(Copy.Screen.labelReturnQueuesThisSteerNowInterruptsThe)
                     .type(.macNote)
                     .foregroundStyle(HG.dim)
                     .padding(.horizontal, 4)
@@ -717,7 +717,7 @@ struct ConversationView: View {
         return AnyView(
             HStack(spacing: 12) {
                 StatusMark(kind: .working, size: 14)
-                Text("Reconnecting to Hypergravity. Your conversation is safe.")
+                Text(Copy.Screen.labelReconnectingToHypergravityYourConversationIsSafe)
                     .type(.macRow)
                     .foregroundStyle(HG.muted)
             }
@@ -798,15 +798,15 @@ struct ConversationView: View {
             }
         } actions: {
             if isSteering {
-                Button("Queue") { send(now: false) }
+                Button(Copy.Screen.labelQueue) { send(now: false) }
                     .buttonStyle(.macPill(isFilled: false))
                     .disabled(!canSendNow)
-                Button("Steer now") { send(now: true) }
+                Button(Copy.Screen.labelSteerNow) { send(now: true) }
                     .buttonStyle(.macPill(isFilled: isFilled && canSendNow))
                     .disabled(!canSendNow)
             } else {
                 // Without anything to send it stays an outline.
-                Button("Send") { send(now: false) }
+                Button(Copy.Screen.labelSend) { send(now: false) }
                     .contextMenu {
                         if app.night != nil {
                             Button(Copy.Night.queueForTonight) { window.queueTonight(app) }
@@ -1420,7 +1420,7 @@ private struct BlankSession: View {
 
     private var words: some View {
         VStack(spacing: 6) {
-            Text("What’s the task?")
+            Text(Copy.Screen.labelWhatSTheTask)
                 .type(.macTitle)
                 .foregroundStyle(HG.ink)
                 .accessibilityAddTraits(.isHeader)
@@ -1441,7 +1441,7 @@ struct OpeningSession: View {
     var body: some View {
         VStack(spacing: 14) {
             OrbitRing(size: 34, dotSize: 9, lineWidth: 1.5)
-            Text("Opening session").type(.macBody).foregroundStyle(HG.muted)
+            Text(Copy.Screen.labelOpeningSession).type(.macBody).foregroundStyle(HG.muted)
         }
         .opacity(isSlow ? 1 : 0)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1506,7 +1506,7 @@ private struct TranscriptItemView: View {
                 if isLastAnswer { AnswerVoice(text: message.content, sessionID: sessionID) }
             }
                 .contextMenu {
-                    Button("Copy answer") { Clipboard.copy(message.content) }
+                    Button(Copy.Screen.labelCopyAnswer) { Clipboard.copy(message.content) }
                     Button(Copy.Speaking.readAloud) {
                         _ = MacSpeechPlayback.shared.toggleAnswer(message.content, sessionID: sessionID)
                     }
@@ -1523,12 +1523,12 @@ private struct TranscriptItemView: View {
             } else {
                 SentMessage(
                     message: message,
-                    note: message.role == .steer ? "Sent while working" : nil,
+                    note: message.role == .steer ? Copy.Screen.labelSentWhileWorking2 : nil,
                     maxWidth: 480
                 )
                 .contextMenu {
-                    Button("Copy message") { Clipboard.copy(message.content) }
-                    Button("Restore files to before this…") { window.ask = .restore(sessionID, before: message.id) }
+                    Button(Copy.Screen.labelCopyMessage) { Clipboard.copy(message.content) }
+                    Button(Copy.Screen.labelRestoreFilesToBeforeThis2) { window.ask = .restore(sessionID, before: message.id) }
                 }
             }
         case let .activity(activity):
@@ -1543,9 +1543,9 @@ private struct SessionFolder: View {
     let onChange: (String) -> Void
 
     var body: some View {
-        ChoiceButton(choice: .folder, title: session.workspaceName + (session.isInCopy ? ", copy" : ""), short: session.workspaceName, label: "Folder", width: 280) { close in
+        ChoiceButton(choice: .folder, title: session.workspaceName + (session.isInCopy ? Copy.Screen.labelCopy2 : ""), short: session.workspaceName, label: Copy.Screen.labelFolder, width: 280) { close in
             VStack(alignment: .leading, spacing: 4) {
-                MacLabel(session.isInCopy ? "Session copy on this Mac" : "Folder on this Mac")
+                MacLabel(session.isInCopy ? Copy.Screen.labelSessionCopyOnThisMac : Copy.Screen.labelFolderOnThisMac)
                 Text(verbatim: PathWords.short(session.workspacePath))
                     .type(.macMono)
                     .foregroundStyle(HG.ink)
@@ -1553,17 +1553,17 @@ private struct SessionFolder: View {
                     .padding(.vertical, 6)
                 Rule()
                 VStack(alignment: .leading, spacing: 0) {
-                    Button("Show in Finder") {
+                    Button(Copy.Screen.labelShowInFinder) {
                         close()
                         Outside.showInFinder(session.workspacePath)
                     }
-                    Button("Open Terminal here") {
+                    Button(Copy.Screen.labelOpenTerminalHere) {
                         close()
                         Outside.openTerminal(in: session.workspacePath)
                     }
                     // A copy belongs to its session, so that one stays where it is.
                     if session.copyOf == nil {
-                        Button("Change folder") {
+                        Button(Copy.Screen.labelChangeFolder) {
                             close()
                             FolderPanel.choose(from: session.workspacePath, onChange)
                         }
@@ -1601,7 +1601,7 @@ enum SlashCommand {
             )
         case "/mode" where parts.count == 2:
             guard let mode = AgentMode(rawValue: parts[1]) else {
-                app.problem = "Unknown mode “\(parts[1])”. Use ask, plan, agent, or auto."
+                app.problem = Copy.Screen.labelUnknownModeUseAskPlanAgentOr("\(parts[1])")
                 return true
             }
             if mode == .auto {

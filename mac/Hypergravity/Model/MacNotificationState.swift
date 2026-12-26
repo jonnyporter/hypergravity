@@ -477,7 +477,7 @@ struct MacNotificationState: Sendable {
             eventID = "cutoff:\(session.id):\(session.updatedAt)"
             state = Work.State.needsYou.rawValue
             why = "failed"
-            body = "Interrupted before finishing." // words: draft
+            body = Copy.Screen.labelInterruptedBeforeFinishing // words: draft
         } else if case let .ended(ending) = RunState(session: session), ending.offersToGoOn {
             eventID = "stopped:\(session.id):\(session.updatedAt)"
             state = Work.State.needsYou.rawValue
@@ -487,7 +487,7 @@ struct MacNotificationState: Sendable {
             eventID = "done:\(session.id):\(session.updatedAt)"
             state = Work.State.ready.rawValue
             why = "answered"
-            body = "Done." // words: draft
+            body = Copy.Screen.labelDone2 // words: draft
         }
         let payload = PushPayload(
             kind: .alert,

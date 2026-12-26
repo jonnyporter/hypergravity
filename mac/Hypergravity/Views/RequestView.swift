@@ -4,7 +4,7 @@ import SwiftUI
 /// Pure presentation rules for the Mac pull request tab, named to avoid colliding with `RequestView`.
 enum PullRequestPanelPolicy {
     static func hostName(for detail: PullRequestDetail?) -> String {
-        detail?.request?.host?.displayName ?? "GitHub"
+        detail?.request?.host?.displayName ?? Copy.Screen.labelGithub
     }
 
     static func stateSummary(for detail: PullRequestDetail) -> String {
@@ -13,11 +13,11 @@ enum PullRequestPanelPolicy {
         let normalizedState = request.state.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         switch normalizedState {
         case "merged":
-            return "Merged on \(host)" // words: draft
+            return Copy.Screen.labelMergedOn("\(host)") // words: draft
         case "closed":
-            return "Closed on \(host)" // words: draft
+            return Copy.Screen.labelClosedOn("\(host)") // words: draft
         default:
-            return "Open on \(host), \(request.statusSummary.lowercased())" // words: draft
+            return Copy.Screen.labelOpenOn("\(host)", "\(request.statusSummary.lowercased())") // words: draft
         }
     }
 
@@ -459,7 +459,7 @@ struct PullRequestPanelView: View {
             .disabled(!isConnected || prWork.isSending)
 
             if PullRequestPanelPolicy.shouldOfferPushUpdate(detail: detail, hasUnpushed: git.state?.unpushedWords != nil) {
-                Button(git.step == .push ? "Pushing" : Copy.PullRequest.pushUpdate) {
+                Button(git.step == .push ? Copy.Screen.labelPushing : Copy.PullRequest.pushUpdate) {
                     Task { await git.push() }
                 }
                 .buttonStyle(.macQuiet(HG.accentText))

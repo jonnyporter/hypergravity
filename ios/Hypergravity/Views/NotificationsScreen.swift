@@ -48,7 +48,7 @@ struct NotificationsScreen: View {
                         .foregroundStyle(isFailed ? HG.bad : HG.muted)
                         .fixedSize(horizontal: false, vertical: true)
                     if isFailed {
-                        Button("Try again") { // words: draft
+                        Button(Copy.Screen.labelTryAgain) { // words: draft
                             Task { await appState.retryPushRegistration() }
                         }
                         .buttonStyle(.quiet(HG.accentText, .small, alignment: .leading))

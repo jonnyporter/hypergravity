@@ -111,7 +111,7 @@ actor MadeUpEnv: EnvService {
         try await turn()
         asked.append(name)
         guard let line = Lines.split(texts[file.path] ?? "").compactMap(Self.read).last(where: { $0.name == name }) else {
-            throw APIError.serverError(statusCode: 404, message: "\(name) isn’t in \(file.path).")
+            throw APIError.serverError(statusCode: 404, message: Copy.Screen.labelIsnTIn("\(name)", "\(file.path)"))
         }
         return line.value
     }

@@ -90,7 +90,7 @@ struct WindowCaptureChip: View {
                 }
                 .buttonStyle(.row)
                 .accessibilityLabel(title)
-                .accessibilityHint(isExpanded ? "Hides captured text" : "Shows captured text")
+                .accessibilityHint(isExpanded ? Copy.Screen.labelHidesCapturedText : Copy.Screen.labelShowsCapturedText)
 
                 Spacer(minLength: 8)
 
@@ -106,7 +106,7 @@ struct WindowCaptureChip: View {
                     .frame(width: 20, height: 20)
                 }
                 .buttonStyle(.row)
-                .accessibilityLabel("Remove window capture \(index + 1)")
+                .accessibilityLabel(Copy.Screen.labelRemoveWindowCapture("\(index + 1)"))
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)

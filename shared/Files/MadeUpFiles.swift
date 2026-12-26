@@ -190,7 +190,7 @@ actor MadeUpFiles: FilesService {
     func open(_ key: FileKey, asText: Bool) async throws -> OpenedFile {
         try await wait()
         fill(key.place)
-        guard let file = files[key] else { throw APIError.serverError(statusCode: 404, message: "\(key.name) is not there.") }
+        guard let file = files[key] else { throw APIError.serverError(statusCode: 404, message: Copy.Screen.labelIsNotThere("\(key.name)")) }
         let text = Self.plain(file.raw), version = Self.version(file.raw)
         if !forgets { versions[version] = text }
         let shows = file.kind == .text || asText && (file.kind == .env || file.kind == .secret)
@@ -218,7 +218,7 @@ actor MadeUpFiles: FilesService {
 
     private func saveNow(_ key: FileKey, _ text: String, _ version: String, _ base: String?) throws -> SaveAnswer {
         saves += 1
-        guard let file = files[key] else { throw APIError.serverError(statusCode: 404, message: "\(key.name) is not there.") }
+        guard let file = files[key] else { throw APIError.serverError(statusCode: 404, message: Copy.Screen.labelIsNotThere("\(key.name)")) }
         let disk = Self.plain(file.raw), now = Self.version(file.raw)
         if version == now, base == nil || base == disk {
             write(key, text, from: now, who: nil)
@@ -268,7 +268,7 @@ actor MadeUpFiles: FilesService {
 
     func make(_ key: FileKey, text: String, isFolder: Bool) async throws -> String {
         try await wait()
-        guard files[key] == nil else { throw APIError.serverError(statusCode: 400, message: "\(key.name) is there already.") }
+        guard files[key] == nil else { throw APIError.serverError(statusCode: 400, message: Copy.Screen.labelIsThereAlready("\(key.name)")) }
         if !isFolder { files[key] = File(raw: text, first: "") }
         return key.path
     }

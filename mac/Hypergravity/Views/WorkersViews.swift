@@ -5,7 +5,7 @@ import SwiftUI
 /// Display helper for agent names that also labels local models consistently.
 enum WorkerLabel {
     static func name(of id: String, in agents: [AgentInfo]) -> String {
-        if id == Worker.local { return "This Mac" } // words: draft
+        if id == Worker.local { return Copy.Screen.labelThisMac } // words: draft
         return AgentInfo.name(of: id, in: agents)
     }
 }
@@ -103,28 +103,28 @@ struct GuardSettingsDraft: Equatable, Sendable {
     func fieldErrors() -> [String: String] {
         var errors: [String: String] = [:]
         if Self.parseInt(sameErrorLimit, in: GuardSettings.sameErrorRange) == nil {
-            errors["same_error_limit"] = "Enter 2 to 20." // words: draft
+            errors["same_error_limit"] = Copy.Screen.labelEnterTo // words: draft
         }
         if Self.parseInt(noProgressTurns, in: GuardSettings.noProgressTurnsRange) == nil {
-            errors["no_progress_turns"] = "Enter 3 to 30." // words: draft
+            errors["no_progress_turns"] = Copy.Screen.labelEnterTo2 // words: draft
         }
         if Self.parseDouble(noProgressShare, in: GuardSettings.noProgressShareRange) == nil {
-            errors["no_progress_share"] = "Enter 0.01 to 0.5." // words: draft
+            errors["no_progress_share"] = Copy.Screen.labelEnterTo3 // words: draft
         }
         if Self.parseInt(stallSeconds, in: GuardSettings.stallSecondsRange) == nil {
-            errors["stall_seconds"] = "Enter 60 to 1,800." // words: draft
+            errors["stall_seconds"] = Copy.Screen.labelEnterTo4 // words: draft
         }
         if Self.parseInt(emptiedMinLines, in: GuardSettings.emptiedMinLinesRange) == nil {
-            errors["emptied_min_lines"] = "Enter 20 to 5,000." // words: draft
+            errors["emptied_min_lines"] = Copy.Screen.labelEnterTo5 // words: draft
         }
         if Self.parseInt(emptiedMinBytes, in: GuardSettings.emptiedMinBytesRange) == nil {
-            errors["emptied_min_bytes"] = "Enter 512 to 1,048,576." // words: draft
+            errors["emptied_min_bytes"] = Copy.Screen.labelEnterTo6 // words: draft
         }
         if Self.parseDouble(minFreeDiskGB, in: GuardSettings.minFreeDiskGBRange) == nil {
-            errors["min_free_disk_gb"] = "Enter 0.5 to 50." // words: draft
+            errors["min_free_disk_gb"] = Copy.Screen.labelEnterTo7 // words: draft
         }
         if Self.parseDouble(maxRunDiskDropGB, in: GuardSettings.maxRunDiskDropGBRange) == nil {
-            errors["max_run_disk_drop_gb"] = "Enter 1 to 100." // words: draft
+            errors["max_run_disk_drop_gb"] = Copy.Screen.labelEnterTo8 // words: draft
         }
         return errors
     }
@@ -194,13 +194,13 @@ enum RaceDraft {
     ) -> String? {
         if !isGitRepo { return Copy.Workers.raceNeedsGit }
         guard let first, let second else {
-            return "Choose two ready agents to start a race." // words: draft
+            return Copy.Screen.labelChooseTwoReadyAgentsToStartA // words: draft
         }
         if first.agentID == second.agentID && first.modelID == second.modelID {
-            return "Choose two different agents or models." // words: draft
+            return Copy.Screen.labelChooseTwoDifferentAgentsOrModels // words: draft
         }
         if prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return "Describe the task before starting a race." // words: draft
+            return Copy.Screen.labelDescribeTheTaskBeforeStartingARace // words: draft
         }
         return nil
     }
@@ -265,18 +265,18 @@ enum SplitPlanPolicy {
         hasReadyLocalModel: Bool
     ) -> String? {
         guard !group.parts.isEmpty else {
-            return "Add at least one part before starting." // words: draft
+            return Copy.Screen.labelAddAtLeastOnePartBeforeStarting // words: draft
         }
         if hasCycle(in: group.parts) {
-            return "Dependencies loop back on themselves." // words: draft
+            return Copy.Screen.labelDependenciesLoopBackOnThemselves // words: draft
         }
         for part in group.parts {
             if part.agentID == Worker.local {
                 if !hasReadyLocalModel {
-                    return "No model on this Mac is ready for “\(part.title)”." // words: draft
+                    return Copy.Screen.labelNoModelOnThisMacIsReady("\(part.title)") // words: draft
                 }
             } else if !readyAgentIDs.contains(part.agentID) {
-                return "Selected agent isn’t ready for “\(part.title)”." // words: draft
+                return Copy.Screen.labelSelectedAgentIsnTReadyFor("\(part.title)") // words: draft
             }
         }
         return nil
@@ -480,7 +480,7 @@ enum FoldedPlanEntries {
     static func headerTitle(for roof: SessionGroups.PlanRoof) -> String {
         let count = max(roof.totalParts, roof.sessions.count)
         guard count > 1 else { return roof.title }
-        return "\(roof.title) (\(CountWords.number(count)) parts)" // words: draft
+        return Copy.Screen.labelParts("\(roof.title)", "\(CountWords.number(count))") // words: draft
     }
 
     private static func collapseSinglePart(_ entries: [SessionGroups.Entry]) -> [SessionGroups.Entry] {
@@ -632,7 +632,7 @@ struct WorkersUsageSection: View {
 
     private var filterLabel: String {
         guard let filtered = app.workersPathFilter, !filtered.isEmpty else {
-            return "All projects" // words: draft
+            return Copy.Screen.labelAllProjects // words: draft
         }
         return PathWords.name(filtered)
     }
@@ -748,7 +748,7 @@ struct WorkersUsageSection: View {
                                 .type(.macMonoSmall)
                                 .foregroundStyle(HG.dim)
                                 .frame(minWidth: 96, alignment: .leading)
-                            Text(verbatim: "\(WorkerFormatting.tokenCount(day.tokensIn)) read")
+                            Text(verbatim: Copy.Screen.labelRead("\(WorkerFormatting.tokenCount(day.tokensIn))"))
                                 .type(.macMonoSmall)
                                 .foregroundStyle(HG.muted)
                             if let usd = day.estimatedUSD {
@@ -759,7 +759,7 @@ struct WorkersUsageSection: View {
                             Spacer(minLength: 0)
                         }
                     }
-                    Button("Show sessions") { onOpenRuns(entry.id, title) } // words: draft
+                    Button(Copy.Screen.labelShowSessions) { onOpenRuns(entry.id, title) } // words: draft
                         .buttonStyle(.macQuiet(HG.accentText, .macNote, height: 24))
                         .padding(.top, 2)
                 }
@@ -815,7 +815,7 @@ struct WorkersGuardsSection: View {
     }
 
     private var settingsButton: some View {
-        Button("Settings", action: onOpenSettings) // words: draft
+        Button(Copy.Screen.labelSettings, action: onOpenSettings) // words: draft
             .buttonStyle(.macQuiet(HG.accentText))
             .disabled(!app.isConnected)
             .fixedSize()
@@ -853,17 +853,17 @@ struct GuardSettingsSheet: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    numericField("Same error limit (2 to 20)", text: $draft.sameErrorLimit, error: errors["same_error_limit"]) // words: draft
-                    numericField("Turns without progress (3 to 30)", text: $draft.noProgressTurns, error: errors["no_progress_turns"]) // words: draft
-                    numericField("Minimum progress share (0.01 to 0.5)", text: $draft.noProgressShare, error: errors["no_progress_share"]) // words: draft
-                    numericField("Stall timeout, seconds (60 to 1,800)", text: $draft.stallSeconds, error: errors["stall_seconds"]) // words: draft
-                    numericField("Emptied file min lines (20 to 5,000)", text: $draft.emptiedMinLines, error: errors["emptied_min_lines"]) // words: draft
-                    numericField("Emptied file min bytes (512 to 1,048,576)", text: $draft.emptiedMinBytes, error: errors["emptied_min_bytes"]) // words: draft
-                    numericField("Minimum free disk, GB (0.5 to 50)", text: $draft.minFreeDiskGB, error: errors["min_free_disk_gb"]) // words: draft
-                    numericField("Max disk drop per run, GB (1 to 100)", text: $draft.maxRunDiskDropGB, error: errors["max_run_disk_drop_gb"]) // words: draft
+                    numericField(Copy.Screen.labelSameErrorLimitTo, text: $draft.sameErrorLimit, error: errors["same_error_limit"]) // words: draft
+                    numericField(Copy.Screen.labelTurnsWithoutProgressTo, text: $draft.noProgressTurns, error: errors["no_progress_turns"]) // words: draft
+                    numericField(Copy.Screen.labelMinimumProgressShareTo, text: $draft.noProgressShare, error: errors["no_progress_share"]) // words: draft
+                    numericField(Copy.Screen.labelStallTimeoutSecondsTo, text: $draft.stallSeconds, error: errors["stall_seconds"]) // words: draft
+                    numericField(Copy.Screen.labelEmptiedFileMinLinesTo, text: $draft.emptiedMinLines, error: errors["emptied_min_lines"]) // words: draft
+                    numericField(Copy.Screen.labelEmptiedFileMinBytesTo, text: $draft.emptiedMinBytes, error: errors["emptied_min_bytes"]) // words: draft
+                    numericField(Copy.Screen.labelMinimumFreeDiskGbTo, text: $draft.minFreeDiskGB, error: errors["min_free_disk_gb"]) // words: draft
+                    numericField(Copy.Screen.labelMaxDiskDropPerRunGbTo, text: $draft.maxRunDiskDropGB, error: errors["max_run_disk_drop_gb"]) // words: draft
 
                     if !draft.fallbackOrder.isEmpty || !draft.unrankedAgentIDs.isEmpty {
-                        MacLabel("Hand-over order").padding(.top, 8) // words: draft
+                        MacLabel(Copy.Screen.labelHandOverOrder).padding(.top, 8) // words: draft
                         VStack(spacing: 0) {
                             ForEach(Array(draft.fallbackOrder.enumerated()), id: \.element) { index, id in
                                 HStack(spacing: 10) {
@@ -871,13 +871,13 @@ struct GuardSettingsSheet: View {
                                         .type(.macRow)
                                         .foregroundStyle(HG.ink)
                                         .frame(maxWidth: .infinity, alignment: .leading)
-                                    Button("Up") { draft.moveFallback(from: index, by: -1) } // words: draft
+                                    Button(Copy.Screen.labelUp) { draft.moveFallback(from: index, by: -1) } // words: draft
                                         .buttonStyle(.macQuiet(HG.muted, .macNote, height: 24))
                                         .disabled(index == 0)
-                                    Button("Down") { draft.moveFallback(from: index, by: 1) } // words: draft
+                                    Button(Copy.Screen.labelDown) { draft.moveFallback(from: index, by: 1) } // words: draft
                                         .buttonStyle(.macQuiet(HG.muted, .macNote, height: 24))
                                         .disabled(index == draft.fallbackOrder.count - 1)
-                                    Button("Remove") { draft.removeFallback(at: index) } // words: draft
+                                    Button(Copy.Screen.labelRemove) { draft.removeFallback(at: index) } // words: draft
                                         .buttonStyle(.macQuiet(HG.muted, .macNote, height: 24))
                                 }
                                 .padding(.vertical, 6)
@@ -885,7 +885,7 @@ struct GuardSettingsSheet: View {
                             }
                         }
                         if !draft.unrankedAgentIDs.isEmpty {
-                            Text("Not in order").type(.macNote).foregroundStyle(HG.muted).padding(.top, 6) // words: draft
+                            Text(Copy.Screen.labelNotInOrder).type(.macNote).foregroundStyle(HG.muted).padding(.top, 6) // words: draft
                             VStack(spacing: 0) {
                                 ForEach(Array(draft.unrankedAgentIDs.enumerated()), id: \.element) { index, id in
                                     HStack(spacing: 10) {
@@ -893,7 +893,7 @@ struct GuardSettingsSheet: View {
                                             .type(.macRow)
                                             .foregroundStyle(HG.muted)
                                             .frame(maxWidth: .infinity, alignment: .leading)
-                                        Button("Add") { draft.addFallback(id) } // words: draft
+                                        Button(Copy.Screen.labelAdd) { draft.addFallback(id) } // words: draft
                                             .buttonStyle(.macQuiet(HG.accentText, .macNote, height: 24))
                                     }
                                     .padding(.vertical, 6)
@@ -914,10 +914,10 @@ struct GuardSettingsSheet: View {
 
             HStack(spacing: 10) {
                 Spacer()
-                Button("Cancel") { dismiss() } // words: draft
+                Button(Copy.Screen.labelCancel) { dismiss() } // words: draft
                     .buttonStyle(.macPill(isFilled: false))
                     .keyboardShortcut(.cancelAction)
-                Button(isSaving ? "Saving" : "Save") { save() } // words: draft
+                Button(isSaving ? Copy.Screen.labelSaving : Copy.Screen.labelSave) { save() } // words: draft
                     .buttonStyle(.macPill(isFilled: true))
                     .keyboardShortcut(.defaultAction)
                     .disabled(!canSave)
@@ -990,7 +990,7 @@ struct WorkerRunsSheet: View {
             if let errorMessage {
                 VStack(alignment: .leading, spacing: 8) {
                     ProblemLine(text: errorMessage) { self.errorMessage = nil }
-                    Button("Try again") { Task { await load(reset: runs.isEmpty) } } // words: draft
+                    Button(Copy.Screen.labelTryAgain) { Task { await load(reset: runs.isEmpty) } } // words: draft
                         .buttonStyle(.macPill(isFilled: false, height: 28))
                 }
                 .padding(.bottom, 10)
@@ -999,7 +999,7 @@ struct WorkerRunsSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     if isLoading && runs.isEmpty {
-                        Text("Loading sessions") // words: draft
+                        Text(Copy.Screen.labelLoadingSessions) // words: draft
                             .type(.macRow)
                             .foregroundStyle(HG.muted)
                             .padding(.vertical, 12)
@@ -1013,7 +1013,7 @@ struct WorkerRunsSheet: View {
                             runRow(run)
                         }
                         if hasMore {
-                            Button("Show more") { Task { await load(reset: false) } } // words: draft
+                            Button(Copy.Screen.labelShowMore) { Task { await load(reset: false) } } // words: draft
                                 .buttonStyle(.macQuiet(HG.accentText))
                                 .disabled(isLoading)
                                 .padding(.top, 8)
@@ -1027,7 +1027,7 @@ struct WorkerRunsSheet: View {
 
             HStack {
                 Spacer()
-                Button("Done") { dismiss() } // words: draft
+                Button(Copy.Screen.labelDone) { dismiss() } // words: draft
                     .buttonStyle(.macPill(isFilled: false))
                     .keyboardShortcut(.cancelAction)
             }
@@ -1065,8 +1065,8 @@ struct WorkerRunsSheet: View {
         var parts: [String] = []
         if let project = run.project, !project.isEmpty { parts.append(PathWords.name(project)) }
         if let outcome = run.outcome, !outcome.isEmpty { parts.append(outcome) }
-        if let minutes = run.minutes { parts.append("\(Int(max(0, minutes).rounded())) min") }
-        if let rounds = run.rounds { parts.append(CountWords.number(rounds, "round", "rounds")) }
+        if let minutes = run.minutes { parts.append(Copy.Screen.labelMin("\(Int(max(0, minutes).rounded()))")) }
+        if let rounds = run.rounds { parts.append(trPlural("CountWords.round", rounds, "{1} round", "{1} rounds", CountWords.number(rounds))) }
         if let usd = run.estimatedUSD {
             parts.append(run.agentID == Worker.local ? "$0" : WorkerFormatting.usd(usd))
         }
@@ -1147,8 +1147,8 @@ struct StartRaceSheet: View {
             }
 
             VStack(alignment: .leading, spacing: 4) {
-                Text("Task").type(.macNote).foregroundStyle(HG.muted) // words: draft
-                TextField("", text: $prompt, prompt: Text("Describe what both agents should do").foregroundStyle(HG.dim), axis: .vertical) // words: draft
+                Text(Copy.Screen.labelTask).type(.macNote).foregroundStyle(HG.muted) // words: draft
+                TextField("", text: $prompt, prompt: Text(Copy.Screen.labelDescribeWhatBothAgentsShouldDo).foregroundStyle(HG.dim), axis: .vertical) // words: draft
                     .textFieldStyle(.plain)
                     .lineLimit(2...5)
                     .type(.macRow)
@@ -1158,8 +1158,8 @@ struct StartRaceSheet: View {
                     .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(HG.rule, lineWidth: 1) }
             }
 
-            workerPickerRow("First agent", selection: $first, options: options) // words: draft
-            workerPickerRow("Second agent", selection: $second, options: options) // words: draft
+            workerPickerRow(Copy.Screen.labelFirstAgent, selection: $first, options: options) // words: draft
+            workerPickerRow(Copy.Screen.labelSecondAgent, selection: $second, options: options) // words: draft
 
             if let errorMessage {
                 ProblemLine(text: errorMessage) { self.errorMessage = nil }
@@ -1169,10 +1169,10 @@ struct StartRaceSheet: View {
 
             HStack(spacing: 10) {
                 Spacer()
-                Button("Cancel") { dismiss() } // words: draft
+                Button(Copy.Screen.labelCancel) { dismiss() } // words: draft
                     .buttonStyle(.macPill(isFilled: false))
                     .keyboardShortcut(.cancelAction)
-                Button(isStarting ? "Starting 2 copies" : Copy.Workers.startRace) { start() } // words: draft
+                Button(isStarting ? Copy.Screen.labelStartingCopies : Copy.Workers.startRace) { start() } // words: draft
                     .buttonStyle(.macPill(isFilled: true))
                     .keyboardShortcut(.defaultAction)
                     .disabled(!canStart)
@@ -1202,7 +1202,7 @@ struct StartRaceSheet: View {
                 }
             } label: {
                 HStack(spacing: 6) {
-                    Text(selection.wrappedValue.map(app.name) ?? "Choose") // words: draft
+                    Text(selection.wrappedValue.map(app.name) ?? Copy.Screen.labelChoose) // words: draft
                         .type(.macRow)
                         .foregroundStyle(HG.ink)
                     Spacer(minLength: 0)
@@ -1273,15 +1273,15 @@ struct RacePanelView: View {
                 if let race {
                     raceContent(race)
                 } else if isLoading {
-                    Text("Checking race") // words: draft
+                    Text(Copy.Screen.labelCheckingRace) // words: draft
                         .type(.macRow)
                         .foregroundStyle(HG.muted)
                 } else if raceID == nil {
-                    Text("No active race for this session.") // words: draft
+                    Text(Copy.Screen.labelNoActiveRaceForThisSession) // words: draft
                         .type(.macRow)
                         .foregroundStyle(HG.muted)
                 } else {
-                    Button("Try again") { Task { await load() } } // words: draft
+                    Button(Copy.Screen.labelTryAgain) { Task { await load() } } // words: draft
                         .buttonStyle(.macPill(isFilled: false, height: 28))
                 }
             }
@@ -1305,16 +1305,16 @@ struct RacePanelView: View {
             }
         }
         .confirmationDialog(
-            "Remove losing copy?", // words: draft
+            Copy.Screen.labelRemoveLosingCopy, // words: draft
             isPresented: $confirmingRemoveLoser,
             titleVisibility: .visible
         ) {
             Button(Copy.Workers.removeOtherCopy, role: .destructive) {
                 Task { await removeLoser() }
             }
-            Button("Cancel", role: .cancel) {} // words: draft
+            Button(Copy.Screen.labelCancel, role: .cancel) {} // words: draft
         } message: {
-            Text("Moves the losing copy out of disk and archives its session while keeping race metrics.") // words: draft
+            Text(Copy.Screen.labelMovesTheLosingCopyOutOfDisk) // words: draft
         }
     }
 
@@ -1371,7 +1371,7 @@ struct RacePanelView: View {
         } else if race.isDecided {
             let hasRemovableLoser = race.entries.contains { $0.sessionID != race.keptSessionID && !$0.copyRemoved }
             if hasRemovableLoser {
-                Button(isActing ? "Removing copy" : Copy.Workers.removeOtherCopy) { // words: draft
+                Button(isActing ? Copy.Screen.labelRemovingCopy : Copy.Workers.removeOtherCopy) { // words: draft
                     confirmingRemoveLoser = true
                 }
                 .buttonStyle(.macQuiet(HG.bad))
@@ -1389,9 +1389,9 @@ struct RacePanelView: View {
                 .type(.macRowStrong)
                 .foregroundStyle(HG.ink)
             if isKept {
-                Text("Kept").type(.macNote).foregroundStyle(HG.accentText) // words: draft
+                Text(Copy.Screen.labelKept).type(.macNote).foregroundStyle(HG.accentText) // words: draft
             } else if isRecommended {
-                Text("Recommended").type(.macNote).foregroundStyle(HG.muted) // words: draft
+                Text(Copy.Screen.labelRecommended).type(.macNote).foregroundStyle(HG.muted) // words: draft
             }
             Text(entry.checksLine).type(.macRow).foregroundStyle(entry.checksFailed > 0 ? HG.bad : HG.ink)
             Text(entry.diffLine).type(.macMonoSmall).foregroundStyle(HG.muted)
@@ -1404,7 +1404,7 @@ struct RacePanelView: View {
             if entry.copyRemoved {
                 Text(Copy.Workers.copyRemoved).type(.macNote).foregroundStyle(HG.dim)
             } else if entry.sessionID != session.id {
-                Button("Open") { window.show(entry.sessionID) } // words: draft
+                Button(Copy.Screen.labelOpen) { window.show(entry.sessionID) } // words: draft
                     .buttonStyle(.macQuiet(HG.accentText, .macNote, height: 24))
                     .padding(.top, 2)
             }
@@ -1482,13 +1482,13 @@ struct PlanGroupSection: View {
                 if let live = liveGroup {
                     liveView(live)
                 } else if let groupRef {
-                    Text(groupRef.title.isEmpty ? "Loading parts" : groupRef.title) // words: draft
+                    Text(groupRef.title.isEmpty ? Copy.Screen.labelLoadingParts : groupRef.title) // words: draft
                         .type(.macRow)
                         .foregroundStyle(HG.muted)
                 } else if let currentDraft = draft {
                     draftView(currentDraft)
                 } else if steps.count >= 2 {
-                    Button(isWorking ? "Drafting parts" : Copy.Workers.splitPlan) { propose() } // words: draft
+                    Button(isWorking ? Copy.Screen.labelDraftingParts : Copy.Workers.splitPlan) { propose() } // words: draft
                         .buttonStyle(.macQuiet(HG.accentText))
                         .disabled(isWorking || !app.isConnected)
                 }
@@ -1526,7 +1526,7 @@ struct PlanGroupSection: View {
                     }
                     if !part.after.isEmpty {
                         let names = part.after.map { titleByID[$0] ?? $0 }.joined(separator: ", ")
-                        Text("After \(names)").type(.macNote).foregroundStyle(HG.muted) // words: draft
+                        Text(Copy.Screen.labelAfter("\(names)")).type(.macNote).foregroundStyle(HG.muted) // words: draft
                     }
                     Menu {
                         ForEach(agentOptions, id: \.self) { agentID in
@@ -1563,7 +1563,7 @@ struct PlanGroupSection: View {
                 .buttonStyle(.macPill(isFilled: !isQuiet))
                 .disabled(isWorking || validation != nil || !app.isConnected)
 
-                Button("Cancel") { // words: draft
+                Button(Copy.Screen.labelCancel) { // words: draft
                     draft = nil
                     draftEdited = false
                     errorMessage = nil
@@ -1590,7 +1590,7 @@ struct PlanGroupSection: View {
                         Text(part.title).type(.macRow).foregroundStyle(HG.ink)
                         if !part.after.isEmpty {
                             let names = part.after.map { titleByID[$0] ?? $0 }.joined(separator: ", ")
-                            Text("After \(names)").type(.macNote).foregroundStyle(HG.dim) // words: draft
+                            Text(Copy.Screen.labelAfter("\(names)")).type(.macNote).foregroundStyle(HG.dim) // words: draft
                         }
                         if !part.touches.isEmpty {
                             Text(part.touches.joined(separator: ", "))
@@ -1601,7 +1601,7 @@ struct PlanGroupSection: View {
                     }
                     Spacer(minLength: 0)
                     if let partSessionID = part.sessionID, partSessionID != session.id {
-                        Button("Open") { window.show(partSessionID) } // words: draft
+                        Button(Copy.Screen.labelOpen) { window.show(partSessionID) } // words: draft
                             .buttonStyle(.macQuiet(HG.accentText, .macNote, height: 24))
                     }
                 }
@@ -1610,7 +1610,7 @@ struct PlanGroupSection: View {
             }
 
             if SplitPlanPolicy.canLand(group: group) {
-                Button(isWorking ? "Merging" : Copy.Workers.mergeInto(group.displayTarget)) { // words: draft
+                Button(isWorking ? Copy.Screen.labelMerging : Copy.Workers.mergeInto(group.displayTarget)) { // words: draft
                     Task { await land(group.id) }
                 }
                 .buttonStyle(.macPill(isFilled: !isQuiet))
@@ -1775,6 +1775,6 @@ struct PlanGroupRow: View {
         .buttonStyle(.row)
         .onHover { isOver = $0 }
         .accessibilityElement(children: .combine)
-        .accessibilityHint(isExpanded ? "Hides parts" : "Shows parts") // words: draft
+        .accessibilityHint(isExpanded ? Copy.Screen.labelHidesParts : Copy.Screen.labelShowsParts) // words: draft
     }
 }

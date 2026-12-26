@@ -702,11 +702,11 @@ struct OfflineProjectBanner: View {
                     Button(issue.pairingActionTitle) { navigator.open(.pairAgain) }
                         .plainButton(HG.accentText, isStrong: true)
                 } else {
-                    Button(isRetrying ? "Retrying" : Copy.Files.tryAgain, action: onRetry)
+                    Button(isRetrying ? Copy.Screen.labelRetrying2 : Copy.Files.tryAgain, action: onRetry)
                         .plainButton(HG.accentText, isStrong: true)
                         .disabled(isRetrying)
                 }
-                Button("Connection") { navigator.open(.connection) }
+                Button(Copy.Screen.labelConnection) { navigator.open(.connection) }
                     .plainButton()
             }
             .frame(maxWidth: .infinity, alignment: .leading)

@@ -255,6 +255,7 @@ struct ModelInfo: Codable, Identifiable, Equatable, Sendable {
 
     var formattedSize: String {
         guard sizeBytes > 0 else { return "" }
+        if AppLanguage.current != "en" { return AppLanguage.bytes(sizeBytes, style: .file) }
         let formatter = ByteCountFormatter()
         formatter.allowedUnits = [.useGB, .useMB]
         formatter.countStyle = .file

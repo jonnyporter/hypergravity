@@ -54,7 +54,7 @@ struct SimulatorView: View {
                 if !allowInput {
                     HStack {
                         Text(Copy.Preview.askAccessibility)
-                        Button("Enable taps") { allowInput = true } // words: draft
+                        Button(Copy.Screen.labelEnableTaps) { allowInput = true } // words: draft
                     }
                 }
                 if let image = controller.simulatorImage {
@@ -73,7 +73,7 @@ struct SimulatorView: View {
                             }
                     }
                     if allowInput, let lastPoint {
-                        TextField("Type at the last tap", text: $text) // words: draft
+                        TextField(Copy.Screen.labelTypeAtTheLastTap, text: $text) // words: draft
                             .onSubmit {
                                 guard !text.isEmpty else { return }
                                 let value = text
@@ -96,7 +96,7 @@ struct SimulatorView: View {
             guard let device else { return }
             await watch(device)
         }
-        .confirmationDialog("Boot simulator?", isPresented: Binding( // words: draft
+        .confirmationDialog(Copy.Screen.labelBootSimulator, isPresented: Binding( // words: draft
             get: { askingToBoot != nil }, set: { if !$0 { askingToBoot = nil } }
         ), presenting: askingToBoot) { sim in
             Button(sim.name) { Task { await boot(sim) } }

@@ -30,7 +30,7 @@ struct RunEnding: Equatable, Sendable {
     ///   - messages: the conversation, where it is at hand.
     init(run: LastRun?, steps: [PlanStep], messages: [ChatMessage]? = nil, updatedAt: String? = nil) {
         let open = steps.filter { $0.status == .inProgress || $0.status == .pending }.count
-        let left = open == 0 ? nil : "\(open) of \(steps.count) \(steps.count == 1 ? "step" : "steps") left"
+        let left = open == 0 ? nil : Copy.Transcript.remaining(open, steps.count)
         let outcome = run?.outcome ?? Self.guess(from: messages)
         endedAt = (run?.endedAt ?? updatedAt).flatMap(TimestampFormatter.parse)
         if let start = run?.startedAt.flatMap(TimestampFormatter.parse), let end = run?.endedAt.flatMap(TimestampFormatter.parse), end > start {
@@ -43,38 +43,38 @@ struct RunEnding: Equatable, Sendable {
         case .completed:
             if left == nil {
                 kind = .done
-                title = "Done"
-                short = steps.isEmpty ? "done" : "plan done"
+                title = Copy.Screen.labelDone
+                short = steps.isEmpty ? Copy.Transcript.labelDone : Copy.Transcript.labelPlanDone
             } else {
                 kind = .unfinished
-                title = ended("Stopped")
-                short = ended("stopped")
+                title = ended(Copy.Transcript.labelStopped)
+                short = ended(Copy.Transcript.labelStopped2)
             }
         case .empty:
             kind = .unfinished
-            title = ended("Stopped without an answer")
-            short = ended("stopped without an answer")
+            title = ended(Copy.Transcript.labelStoppedWithoutAnAnswer)
+            short = ended(Copy.Transcript.labelStoppedWithoutAnAnswer2)
         case .cutOff:
             kind = .unfinished
-            title = "Answer cut off, too long"
-            short = "answer cut off"
+            title = Copy.Screen.labelAnswerCutOffTooLong
+            short = Copy.Transcript.labelAnswerCutOff
         case .stopped:
             kind = .unfinished
-            title = ended("Stopped by you")
-            short = ended("stopped by you")
+            title = ended(Copy.Transcript.labelStoppedByYou)
+            short = ended(Copy.Transcript.labelStoppedByYou2)
         case .turnLimit:
             kind = .unfinished
-            title = ended("Reached limit of \(run?.detail ?? "25") turns")
-            short = ended("reached turn limit")
+            title = ended(Copy.Transcript.labelReachedLimitOfTurns("\(run?.detail ?? "25")"))
+            short = ended(Copy.Transcript.labelReachedTurnLimit)
         case .interrupted:
             kind = .unfinished
-            title = ended("Cut off when Hypergravity closed on your Mac")
-            short = ended("cut off")
+            title = ended(Copy.Transcript.labelCutOffWhenHypergravityClosedOnYour)
+            short = ended(Copy.Transcript.labelCutOff)
         case .error:
             kind = .failed
-            title = "Stopped with an error"
+            title = Copy.Screen.labelStoppedWithAnError
             detail = run?.detail
-            short = "failed"
+            short = Copy.Transcript.labelFailed
         }
     }
 
@@ -89,7 +89,7 @@ struct RunEnding: Equatable, Sendable {
     var when: String? {
         guard let endedAt else { return nil }
         let time = TimestampFormatter.short(endedAt)
-        return seconds.map { "\(time), took \(DurationFormatter.short(seconds: $0))" } ?? time
+        return seconds.map { Copy.Row.ended(time, after: DurationFormatter.short(seconds: $0)) } ?? time
     }
 }
 
@@ -113,10 +113,10 @@ extension AgentState {
     /// What it is doing, where no better words are at hand.
     var workWords: String {
         switch self {
-        case .idle, .waitingApproval, .waitingAnswer, .runningTool: return "Working"
-        case .loadingModel: return "Loading model"
-        case .thinking: return "Thinking"
-        case .streaming: return "Writing"
+        case .idle, .waitingApproval, .waitingAnswer, .runningTool: return Copy.Screen.labelWorking
+        case .loadingModel: return Copy.Screen.labelLoadingModel
+        case .thinking: return Copy.Screen.labelThinking
+        case .streaming: return Copy.Screen.labelWriting
         }
     }
 

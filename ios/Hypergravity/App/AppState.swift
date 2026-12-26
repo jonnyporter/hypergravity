@@ -565,8 +565,8 @@ final class AppState: ObservableObject {
         }
         guard let parsed = ConnectionConfig.parsePairingURI(url.absoluteString) else {
             lastError = ConnectionConfig.isFromOldMac(url.absoluteString)
-                ? "Update Hypergravity on your Mac, then scan its new code."  // words: draft
-                : "This isn’t a pairing link. Copy it again from Hypergravity on your Mac."
+                ? Copy.Screen.labelUpdateHypergravityOnYourMacThenScan  // words: draft
+                : Copy.Screen.labelThisIsnTAPairingLinkCopy
             return
         }
 
@@ -596,7 +596,7 @@ final class AppState: ObservableObject {
             do {
                 try await self.pair(with: config)
                 guard !Task.isCancelled else { return }
-                self.deepLinkBanner = "Paired with \(self.connectionConfig?.macName ?? config.macName)"
+                self.deepLinkBanner = Copy.Screen.labelPairedWith("\(self.connectionConfig?.macName ?? config.macName)")
             } catch {
                 self.lastError = self.pairingMessage(for: error, with: config) ?? self.lastError
             }
@@ -613,7 +613,7 @@ final class AppState: ObservableObject {
                 isOnline: network?.isOnline ?? true, isNear: network?.hasLocalLink ?? true, hasRelay: config.hasValidWormhole
             )
         case .unauthorized:
-            return "Your Mac rejected the key. Scan a new code."
+            return Copy.Screen.labelYourMacRejectedTheKeyScanA
         default:
             return apiError.localizedDescription
         }
@@ -642,7 +642,7 @@ final class AppState: ObservableObject {
             }
             if let verifiedServerID = health.serverID {
                 if let expectedID = updated.serverID, expectedID != verifiedServerID {
-                    throw APIError.untrustedServer("Couldn’t verify your Mac, so your key wasn’t sent. Scan a new pairing code.")
+                    throw APIError.untrustedServer(Copy.Screen.labelCouldnTVerifyYourMacSoYour)
                 }
                 updated.serverID = verifiedServerID
             }
@@ -659,7 +659,7 @@ final class AppState: ObservableObject {
 
             if let statusServerID = fetchedStatus.serverID {
                 if let expectedID = updated.serverID, expectedID != statusServerID {
-                    throw APIError.untrustedServer("Couldn’t verify your Mac during pairing, so nothing was saved. Scan a new pairing code.")
+                    throw APIError.untrustedServer(Copy.Screen.labelCouldnTVerifyYourMacDuringPairing)
                 }
                 updated.serverID = statusServerID
             }
@@ -1006,7 +1006,7 @@ final class AppState: ObservableObject {
                 if let expectedID = self.connectionConfig?.serverID,
                    let statusID = status.serverID,
                    expectedID != statusID {
-                    throw APIError.untrustedServer("Your Mac’s identity changed unexpectedly.")
+                    throw APIError.untrustedServer(Copy.Screen.labelYourMacSIdentityChangedUnexpectedly)
                 }
 
                 if self.loadedContexts.canApply(epoch: epoch) {
@@ -1963,10 +1963,10 @@ final class AppState: ObservableObject {
                     guard pairingGeneration == expectedGeneration, apiClient === client else { return nil }
                     removeSameCommandReferences(to: approval.id)
                     await settle(approval)
-                    return "Already answered. Nothing changed."
+                    return Copy.Screen.labelAlreadyAnsweredNothingChanged
                 } catch {
                     guard pairingGeneration == expectedGeneration, apiClient === client else { return nil }
-                    return message(for: error) ?? "Couldn’t send your decision. Try again."
+                    return message(for: error) ?? Copy.Screen.labelCouldnTSendYourDecisionTryAgain
                 }
             } catch APIError.refused(let reason, let updated) {
                 guard pairingGeneration == expectedGeneration, apiClient === client else { return nil }
@@ -1983,7 +1983,7 @@ final class AppState: ObservableObject {
             } catch {
                 guard pairingGeneration == expectedGeneration, apiClient === client else { return nil }
                 await refreshLiveSilently()
-                return message(for: error) ?? "Couldn’t send your decision. Try again."
+                return message(for: error) ?? Copy.Screen.labelCouldnTSendYourDecisionTryAgain
             }
             guard pairingGeneration == expectedGeneration, apiClient === client else { return nil }
             removeSameCommandReferences(to: approval.id)
@@ -2006,10 +2006,10 @@ final class AppState: ObservableObject {
             }
             removeSameCommandReferences(to: approval.id)
             await settle(approval)
-            return "Already answered. Nothing changed."
+            return Copy.Screen.labelAlreadyAnsweredNothingChanged
         } catch {
             guard pairingGeneration == expectedGeneration, apiClient === client else { return nil }
-            return message(for: error) ?? "Couldn’t send your decision. Try again."
+            return message(for: error) ?? Copy.Screen.labelCouldnTSendYourDecisionTryAgain
         }
         guard pairingGeneration == expectedGeneration, apiClient === client else { return nil }
         removeSameCommandReferences(to: approval.id)
@@ -2040,7 +2040,7 @@ final class AppState: ObservableObject {
             return Copy.Row.changedMeanwhile
         } catch {
             guard pairingGeneration == expectedGeneration, apiClient === client else { return nil }
-            return message(for: error) ?? "Couldn’t send answer. Try again." // words: draft
+            return message(for: error) ?? Copy.Screen.labelCouldnTSendAnswerTryAgain // words: draft
         }
     }
 
@@ -2079,8 +2079,8 @@ final class AppState: ObservableObject {
             guard pairingGeneration == expectedGeneration, apiClient === client else { return nil }
             await refreshLiveSilently()
             let fallback = action == .stop
-                ? "Couldn’t stop session. Try again." // words: draft
-                : "Couldn’t run that step. Try again." // words: draft
+                ? Copy.Screen.labelCouldnTStopSessionTryAgain // words: draft
+                : Copy.Screen.labelCouldnTRunThatStepTryAgain // words: draft
             return message(for: error) ?? fallback
         }
     }
@@ -2115,7 +2115,7 @@ final class AppState: ObservableObject {
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 // A load that is stopped ends with an error as well.
-                self.finishLoading(self.isStoppingLoad ? .stopped : .failed(self.message(for: error) ?? "Model failed to load."))
+                self.finishLoading(self.isStoppingLoad ? .stopped : .failed(self.message(for: error) ?? Copy.Screen.labelModelFailedToLoad))
                 // Whatever was loaded before is gone now.
                 await self.refreshModelsAndStatus()
             }
@@ -2800,7 +2800,7 @@ final class AppState: ObservableObject {
         if let rawUntil = answer.undoUntil, let deadline = TimestampFormatter.parse(rawUntil) {
             let displaced = listUndo.push(
                 sessionID: id,
-                title: snapshot?.title ?? "this session",
+                title: snapshot?.title ?? Copy.Screen.labelThisSession,
                 action: .delete(kept: answer.kept, note: answer.note),
                 now: now,
                 serverDeadline: deadline
@@ -3676,7 +3676,7 @@ final class AppState: ObservableObject {
                   notificationChoice != .off else {
                 return
             }
-            pushError = "Couldn’t update notification settings." // words: draft
+            pushError = Copy.Screen.labelCouldnTUpdateNotificationSettings // words: draft
         }
     }
 
@@ -3713,7 +3713,7 @@ final class AppState: ObservableObject {
                   notificationChoice == .off else {
                 return
             }
-            pushError = "Couldn’t update notification settings." // words: draft
+            pushError = Copy.Screen.labelCouldnTUpdateNotificationSettings // words: draft
         }
     }
 

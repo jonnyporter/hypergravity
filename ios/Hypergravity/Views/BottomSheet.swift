@@ -58,20 +58,20 @@ struct AutoSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        BottomSheet(title: "Turn on Auto?") {
+        BottomSheet(title: Copy.Screen.labelTurnOnAuto) {
             SheetText(sandbox.autoNotice)
-            Text(folder.map(PathWords.short) ?? "The folder you choose")
+            Text(folder.map(PathWords.short) ?? Copy.Screen.labelTheFolderYouChoose)
                 .type(.mono)
                 .foregroundStyle(HG.ink)
                 .padding(.top, 14)
                 .padding(.bottom, 26)
             VStack(spacing: 12) {
-                Button("Turn on Auto") {
+                Button(Copy.Screen.labelTurnOnAuto2) {
                     onTurnOn()
                     dismiss()
                 }
                 .buttonStyle(.pill())
-                Button("Cancel") { if let onCancel { onCancel() } else { dismiss() } }
+                Button(Copy.Screen.labelCancel) { if let onCancel { onCancel() } else { dismiss() } }
                     .buttonStyle(.pill(.outlined))
             }
         }

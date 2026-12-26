@@ -23,7 +23,7 @@ struct GuestShareSheet: View {
                     .type(.macMonoSmall)
                     .foregroundStyle(HG.ink)
                     .fixedSize(horizontal: false, vertical: true)
-                Button("Copy link") { // words: draft
+                Button(Copy.Screen.labelCopyLink) { // words: draft
                     let board = NSPasteboard.general
                     board.clearContents()
                     board.setString(created.url, forType: .string)
@@ -35,7 +35,7 @@ struct GuestShareSheet: View {
             }
             if let problem { ProblemLine(text: problem) { self.problem = nil } }
             HStack {
-                Button("Close") { dismiss() } // words: draft
+                Button(Copy.Screen.labelClose) { dismiss() } // words: draft
                     .buttonStyle(.macPill(isFilled: false))
                     .keyboardShortcut(.cancelAction)
                 Spacer()

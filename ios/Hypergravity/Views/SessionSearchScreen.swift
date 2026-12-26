@@ -45,7 +45,7 @@ struct SessionSearchScreen: View {
 
     private var placeholder: String {
         if !appState.isConnected || search.isLocalOnly {
-            return "Search sessions" // words: draft
+            return Copy.Screen.labelSearchSessions // words: draft
         }
         return Copy.List.searchPlaceholder
     }
@@ -116,17 +116,17 @@ struct SessionSearchScreen: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.row)
-                .accessibilityLabel("Clear search") // words: draft
+                .accessibilityLabel(Copy.Screen.labelClearSearch) // words: draft
             }
 
             if search.showsSearching {
-                Text("Searching") // words: draft
+                Text(Copy.Screen.labelSearching) // words: draft
                     .type(.label)
                     .foregroundStyle(HG.dim)
                     .fixedSize()
             }
 
-            Button("Cancel") { dismiss() } // words: draft
+            Button(Copy.Screen.labelCancel) { dismiss() } // words: draft
                 .buttonStyle(.quiet(HG.muted, .small, alignment: .trailing))
                 .fixedSize()
         }
@@ -174,17 +174,17 @@ struct SessionSearchScreen: View {
         VStack(alignment: .leading, spacing: 8) {
             if let error = appState.archivedError {
                 ProblemText(error)
-                Button("Try again") { // words: draft
+                Button(Copy.Screen.labelTryAgain) { // words: draft
                     Task { await appState.loadArchivedSessions(reset: appState.archivedSessions.isEmpty) }
                 }
                 .buttonStyle(.quiet(HG.accentText, .small, alignment: .leading))
             }
             if appState.isLoadingArchived {
-                Text("Loading archived sessions") // words: draft
+                Text(Copy.Screen.labelLoadingArchivedSessions) // words: draft
                     .type(.label)
                     .foregroundStyle(HG.dim)
             } else if appState.archivedHasMore {
-                Button("Show more archived sessions") { // words: draft
+                Button(Copy.Screen.labelShowMoreArchivedSessions) { // words: draft
                     Task { await appState.loadArchivedSessions(reset: false) }
                 }
                 .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
@@ -235,7 +235,7 @@ struct SessionSearchScreen: View {
                         }
                     }
                     if search.hasMore {
-                        Text("More matches available. Type more to narrow results.") // words: draft
+                        Text(Copy.Screen.labelMoreMatchesAvailableTypeMoreToNarrow) // words: draft
                             .type(.label)
                             .foregroundStyle(HG.dim)
                             .padding(.vertical, 12)
@@ -306,15 +306,15 @@ struct SessionSearchScreen: View {
         }
         if !hasQuery && hasUnloadedArchived {
             if !isConnected {
-                return "Archived sessions aren’t loaded offline." // words: draft
+                return Copy.Screen.labelArchivedSessionsArenTLoadedOffline // words: draft
             }
             if isLoadingArchived {
-                return "Loading archived sessions" // words: draft
+                return Copy.Screen.labelLoadingArchivedSessions // words: draft
             }
             if hasArchivedError {
                 return nil
             }
-            return hasLoadedArchived ? Copy.List.searchNoMatch : "Loading archived sessions" // words: draft
+            return hasLoadedArchived ? Copy.List.searchNoMatch : Copy.Screen.labelLoadingArchivedSessions // words: draft
         }
         return Copy.List.searchNoMatch
     }
@@ -332,13 +332,13 @@ struct SessionSearchScreen: View {
         case .title, .message, .other:
             return Snippet(label: nil, text: match.text, highlightRange: range, isMono: false)
         case .branch:
-            return Snippet(label: "Branch", text: match.text, highlightRange: range, isMono: true) // words: draft
+            return Snippet(label: Copy.Screen.labelBranch, text: match.text, highlightRange: range, isMono: true) // words: draft
         case .file:
-            return Snippet(label: "File", text: match.text, highlightRange: range, isMono: true) // words: draft
+            return Snippet(label: Copy.Screen.labelFile, text: match.text, highlightRange: range, isMono: true) // words: draft
         case .pr:
-            return Snippet(label: "Pull request", text: match.text, highlightRange: range, isMono: true) // words: draft
+            return Snippet(label: Copy.Screen.labelPullRequest2, text: match.text, highlightRange: range, isMono: true) // words: draft
         case .project:
-            return Snippet(label: "Project", text: match.text, highlightRange: range, isMono: false) // words: draft
+            return Snippet(label: Copy.Screen.labelProject, text: match.text, highlightRange: range, isMono: false) // words: draft
         }
     }
 

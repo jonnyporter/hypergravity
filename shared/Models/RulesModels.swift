@@ -153,13 +153,13 @@ enum RuleDay: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
 
     var shortLabel: String {
         switch self {
-        case .mon: return "Mon"
-        case .tue: return "Tue"
-        case .wed: return "Wed"
-        case .thu: return "Thu"
-        case .fri: return "Fri"
-        case .sat: return "Sat"
-        case .sun: return "Sun"
+        case .mon: return Copy.Screen.labelMon
+        case .tue: return Copy.Screen.labelTue
+        case .wed: return Copy.Screen.labelWed
+        case .thu: return Copy.Screen.labelThu
+        case .fri: return Copy.Screen.labelFri
+        case .sat: return Copy.Screen.labelSat
+        case .sun: return Copy.Screen.labelSun
         }
     }
 
@@ -1091,7 +1091,7 @@ struct RuleSuggestion: Codable, Equatable, Hashable, Identifiable, Sendable {
         switch target {
         case .agentsMD: return "AGENTS.md"
         case .claudeMD: return "CLAUDE.md"
-        case .rule: return "rule file"
+        case .rule: return Copy.Screen.labelRuleFile
         case .unknown: return "file"
         }
     }

@@ -406,12 +406,12 @@ struct ToolServerDetailView: View {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     if let pid = server.process?.pid {
-                        Text(verbatim: "PID \(pid)")
+                        Text(verbatim: Copy.Screen.labelPid2("\(pid)"))
                             .type(.macMonoSmall)
                             .foregroundStyle(HG.ink)
                     }
                     if let rss = server.process?.rss, rss > 0 {
-                        let formatted = ByteCountFormatter.string(fromByteCount: rss, countStyle: .memory)
+                        let formatted = AppLanguage.bytes(rss, style: .memory)
                         Text(verbatim: formatted)
                             .type(.macNote)
                             .foregroundStyle(HG.muted)
@@ -947,7 +947,7 @@ struct SkillDetailView: View {
             if skill.fileCount != nil || skill.sizeBytes != nil {
                 let parts = [
                     skill.fileCount.map { CountWords.files($0) },
-                    skill.sizeBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) },
+                    skill.sizeBytes.map { AppLanguage.bytes($0, style: .file) },
                 ].compactMap { $0 }
                 if !parts.isEmpty {
                     Text(verbatim: parts.joined(separator: ", "))

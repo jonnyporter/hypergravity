@@ -344,7 +344,7 @@ struct RuleDetailView: View {
             partRow(Copy.Rules.partMayDo, value: mayDoSummary(spec.mayDo))
             partRow(
                 Copy.Rules.partStopWhen,
-                value: "\(spec.stop.maxMinutes) min, \(CountWords.number(spec.stop.maxTokens)), \(spec.stop.maxRunsPerDay)/day, \(spec.stop.maxConsecutiveFailures) failures"
+                value: Copy.Screen.labelMinDayFailures("\(spec.stop.maxMinutes)", "\(CountWords.number(spec.stop.maxTokens))", "\(spec.stop.maxRunsPerDay)", "\(spec.stop.maxConsecutiveFailures)")
             )
         }
     }

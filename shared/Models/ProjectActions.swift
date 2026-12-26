@@ -534,16 +534,16 @@ struct ProjectSpace: Decodable, Equatable, Sendable {
     /// Formats byte counts in decimal GB/MB (base 1,000,000,000), matching Finder.
     static func formatDecimalSize(_ bytes: Int64) -> String {
         let clamped = max(0, bytes)
-        guard clamped > 0 else { return "0 GB" }
+        guard clamped > 0 else { return Copy.Screen.labelGb2 }
         let gb = Double(clamped) / 1_000_000_000.0
         if gb >= 0.1 {
             return MemoryWords.gigabytes(gb)
         }
         let mb = Double(clamped) / 1_000_000.0
         if mb >= 1 {
-            return "\(MemoryWords.number(mb)) MB"
+            return Copy.Screen.labelMb("\(MemoryWords.number(mb))")
         }
-        return "< 1 MB"
+        return Copy.Screen.labelMb2
     }
 
     var formattedTotal: String {

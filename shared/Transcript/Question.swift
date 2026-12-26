@@ -48,7 +48,7 @@ struct QuestionView: View {
         VStack(alignment: .leading, spacing: 0) {
             QuestionForm(question: question, draft: draft)
             if fillsHeight { Spacer(minLength: 0) }
-            Button("Send answer") {
+            Button(Copy.Screen.labelSendAnswer) {
                 guard let answer = draft.answer(to: question) else { return }
                 Task { draft.didFail = await !onAnswer(answer) }
             }
@@ -84,7 +84,7 @@ struct QuestionForm: View {
             if !isCompact {
                 HStack(spacing: 12) {
                     StatusMark(kind: .waiting, size: 18)
-                    Text("Waiting for your answer")
+                    Text(Copy.Screen.labelWaitingForYourAnswer)
                         .type(.small)
                         .foregroundStyle(HG.muted)
                 }
@@ -107,7 +107,7 @@ struct QuestionForm: View {
             }
 
             if question.allowCustom || options.isEmpty {
-                Text(options.isEmpty ? "Your answer" : "Or type an answer")
+                Text(options.isEmpty ? Copy.Screen.labelYourAnswer : Copy.Screen.labelOrTypeAnAnswer)
                     .type(.label)
                     .foregroundStyle(HG.dim)
                     .padding(.top, isCompact ? 6 : 18)
@@ -127,11 +127,11 @@ struct QuestionForm: View {
                     }
                     .contentShape(Rectangle())
                     .onTapGesture { isTyping = true }
-                    .accessibilityLabel(options.isEmpty ? "Your answer" : "Or type an answer")
+                    .accessibilityLabel(options.isEmpty ? Copy.Screen.labelYourAnswer : Copy.Screen.labelOrTypeAnAnswer)
             }
 
             if draft.didFail {
-                Text("Couldn’t send answer. Try again.")
+                Text(Copy.Screen.labelCouldnTSendAnswerTryAgain)
                     .type(.small)
                     .foregroundStyle(HG.bad)
                     .padding(.top, 14)

@@ -229,7 +229,7 @@ struct RequestScreenContent: View {
         let heading = (req?.title.isEmpty == false ? req?.title : nil) ?? Copy.PullRequest.tab(number)
         let summaryParts = [
             req?.statusSummary,
-            detail.base.map { "Into \($0)" },
+            detail.base.map { Copy.Screen.labelInto("\($0)") },
             detail.autoMerge ? Copy.PullRequest.autoMergeOn : Copy.PullRequest.autoMergeOff,
         ].compactMap { $0 }.filter { !$0.isEmpty }
         let failedCount = req?.failed ?? detail.checks.filter(\.isFailed).count

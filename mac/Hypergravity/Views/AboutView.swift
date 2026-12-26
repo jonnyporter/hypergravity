@@ -11,20 +11,20 @@ struct AboutView: View {
             } else {
                 BlackHoleView(state: .idle, size: 230, framing: .open, touch: .turnAndRipple)
                     .frame(height: 190)
-                Text("Hypergravity").type(.serifTitle).foregroundStyle(HG.ink)
-                Text("Version \(Self.version)").type(.macRow).foregroundStyle(HG.muted).padding(.top, 6)
-                Text("Runs agents and models on your Mac. Hypergravity has no account and stores nothing online.")
+                Text(Copy.Screen.labelHypergravity).type(.serifTitle).foregroundStyle(HG.ink)
+                Text(Copy.Screen.labelVersion("\(Self.version)")).type(.macRow).foregroundStyle(HG.muted).padding(.top, 6)
+                Text(Copy.Screen.labelRunsAgentsAndModelsOnYourMac)
                     .type(.macRow)
                     .foregroundStyle(HG.muted)
                     .multilineTextAlignment(.center)
                     .padding(.top, 14)
                 Spacer(minLength: 0)
                 HStack(spacing: 22) {
-                    Button("Licenses") { showsLicenses = true }
-                    Button("oovra.net") { Outside.open(URL(string: "https://oovra.net")!) }
+                    Button(Copy.Screen.labelLicenses) { showsLicenses = true }
+                    Button(Copy.Screen.labelOovraNet) { Outside.open(URL(string: "https://oovra.net")!) }
                 }
                 .buttonStyle(.macQuiet(HG.accentText))
-                Text("© 2026 Oovra Corp.").type(.macNote).foregroundStyle(HG.dim).padding(.top, 8)
+                Text(Copy.Screen.labelOovraCorp).type(.macNote).foregroundStyle(HG.dim).padding(.top, 8)
             }
         }
         .padding(28)
@@ -38,9 +38,9 @@ struct AboutView: View {
     private var licenses: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("Licenses").type(.macTitle).foregroundStyle(HG.ink)
+                Text(Copy.Screen.labelLicenses).type(.macTitle).foregroundStyle(HG.ink)
                 Spacer()
-                Button("Back") { showsLicenses = false }.buttonStyle(.macQuiet())
+                Button(Copy.Screen.labelBack) { showsLicenses = false }.buttonStyle(.macQuiet())
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {

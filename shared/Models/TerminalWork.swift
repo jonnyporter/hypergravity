@@ -741,10 +741,10 @@ enum TerminalKey: String, Equatable, Hashable, CaseIterable, Sendable {
 
     var label: String {
         switch self {
-        case .escape: return "Esc"
-        case .tab: return "Tab"
-        case .ctrl: return "Ctrl"
-        case .alt: return "Alt"
+        case .escape: return Copy.Screen.labelEsc
+        case .tab: return Copy.Screen.labelTab
+        case .ctrl: return Copy.Screen.labelCtrl
+        case .alt: return Copy.Screen.labelAlt
         case .ctrlC: return "^C"
         case .ctrlD: return "^D"
         case .left: return "←"
@@ -756,28 +756,28 @@ enum TerminalKey: String, Equatable, Hashable, CaseIterable, Sendable {
         case .ctrlZ: return "^Z"
         case .up: return "↑"
         case .down: return "↓"
-        case .keyboard: return "Kb"
+        case .keyboard: return Copy.Screen.labelKb2
         }
     }
 
     var spokenLabel: String {
         switch self {
-        case .escape: return "Escape"
-        case .tab: return "Tab"
-        case .ctrl: return "Control"
-        case .alt: return "Option"
-        case .ctrlC: return "Control C"
-        case .ctrlD: return "Control D"
-        case .left: return "Left arrow"
-        case .right: return "Right arrow"
-        case .pipe: return "Pipe"
-        case .tilde: return "Tilde"
-        case .slash: return "Slash"
-        case .dash: return "Dash"
-        case .ctrlZ: return "Control Z"
-        case .up: return "Up arrow"
-        case .down: return "Down arrow"
-        case .keyboard: return "Keyboard"
+        case .escape: return Copy.Screen.labelEscape
+        case .tab: return Copy.Screen.labelTab
+        case .ctrl: return Copy.Screen.labelControl
+        case .alt: return Copy.Screen.labelOption
+        case .ctrlC: return Copy.Screen.labelControlC
+        case .ctrlD: return Copy.Screen.labelControlD
+        case .left: return Copy.Screen.labelLeftArrow
+        case .right: return Copy.Screen.labelRightArrow
+        case .pipe: return Copy.Screen.labelPipe
+        case .tilde: return Copy.Screen.labelTilde
+        case .slash: return Copy.Screen.labelSlash
+        case .dash: return Copy.Screen.labelDash
+        case .ctrlZ: return Copy.Screen.labelControlZ
+        case .up: return Copy.Screen.labelUpArrow
+        case .down: return Copy.Screen.labelDownArrow
+        case .keyboard: return Copy.Screen.labelKeyboard
         }
     }
 }

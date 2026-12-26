@@ -1,0 +1,61 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "Answer ${applicationName}": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Answer ${applicationName}"
+          }
+        }
+      }
+    },
+    "Ask ${applicationName} how things stand": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask ${applicationName} how things stand"
+          }
+        }
+      }
+    },
+    "Check ${applicationName} status": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check ${applicationName} status"
+          }
+        }
+      }
+    },
+    "Open a session in ${applicationName}": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open a session in ${applicationName}"
+          }
+        }
+      }
+    },
+    "Start a session in ${applicationName}": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start a session in ${applicationName}"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

@@ -420,7 +420,7 @@ enum GlanceWidgetDisplay {
             return formatTime(date)
         }
         let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US")
+        formatter.locale = AppLanguage.locale
         formatter.dateFormat = "EEEE"
         return formatter.string(from: date)
     }
@@ -430,7 +430,7 @@ enum GlanceWidgetDisplay {
             return formatTime(date)
         }
         let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US")
+        formatter.locale = AppLanguage.locale
         formatter.dateFormat = "EEE"
         return formatter.string(from: date)
     }

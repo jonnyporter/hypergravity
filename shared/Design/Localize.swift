@@ -112,3 +112,20 @@ func trPlural(_ key: String, _ count: Int, _ one: String, _ other: String, _ val
     let tag = AppLanguage.current
     return translated(key + "." + AppLanguage.form(count, in: tag), count == 1 ? one : other, values, in: tag)
 }
+
+extension AppLanguage {
+    static func format(_ formatter: DateFormatter, english: String, template: String) {
+        if current == "en" {
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = english
+        } else {
+            formatter.locale = locale
+            formatter.setLocalizedDateFormatFromTemplate(template)
+        }
+    }
+
+    static func bytes(_ count: Int64, style: ByteCountFormatter.CountStyle) -> String {
+        if current == "en" { return ByteCountFormatter.string(fromByteCount: count, countStyle: style) }
+        return count.formatted(.byteCount(style: style == .memory ? .memory : .file).locale(locale))
+    }
+}

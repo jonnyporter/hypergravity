@@ -502,7 +502,7 @@ struct GlanceSnapshot: Codable, Equatable, Hashable, Sendable {
 
     static func defaultTimeString(_ date: Date) -> String {
         let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US")
+        formatter.locale = AppLanguage.locale
         formatter.dateStyle = .none
         formatter.timeStyle = .short
         return formatter.string(from: date)

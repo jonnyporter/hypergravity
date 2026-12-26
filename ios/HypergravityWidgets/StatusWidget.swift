@@ -38,7 +38,7 @@ struct StatusWidget: Widget {
         StaticConfiguration(kind: Self.kind, provider: StatusWidgetTimelineProvider()) { entry in
             StatusWidgetView(entry: entry)
         }
-        .configurationDisplayName(GlanceCopy.statusTitle)
+        .configurationDisplayName("Hypergravity") // words: draft
         .description("See what needs you, what runs, and plan limits.") // words: draft
         #if os(macOS)
         .supportedFamilies([.systemSmall, .systemMedium])

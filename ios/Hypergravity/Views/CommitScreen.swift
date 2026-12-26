@@ -96,7 +96,7 @@ struct CommitScreen: View {
                         } else {
                             HStack(spacing: 12) {
                                 StatusMark(kind: .working)
-                                Text("Checking Git").type(.small).foregroundStyle(HG.muted)
+                                Text(Copy.Screen.labelCheckingGit).type(.small).foregroundStyle(HG.muted)
                             }
                             .padding(.top, 20)
                         }
@@ -153,23 +153,23 @@ struct CommitScreen: View {
 
         switch next(state) {
         case .branch:
-            WordField(label: "New branch name", text: $branch)
+            WordField(label: Copy.Screen.labelNewBranchName, text: $branch)
             draftControls(for: .branch).padding(.top, 8)
         case .commit:
             if let files { CommittedFiles(files: files).padding(.bottom, 20) }
-            WordField(label: "Commit message", text: $git.message, lines: 2...8)
+            WordField(label: Copy.Screen.labelCommitMessage, text: $git.message, lines: 2...8)
             draftControls(for: .commit).padding(.top, 8)
             if let remote = state.remote {
-                Toggle(isOn: $pushes) { RowText(title: "Push after commit", note: remote) }
+                Toggle(isOn: $pushes) { RowText(title: Copy.Screen.labelPushAfterCommit, note: remote) }
                     .toggleStyle(SwitchStyle())
                     .padding(.top, 18)
             }
             newBranch.padding(.top, 18)
         case .pullRequest:
-            WordField(label: "Pull request title", text: $heading)
-            WordField(label: "Description", text: $words, lines: 3...10).padding(.top, 18)
+            WordField(label: Copy.Screen.labelPullRequestTitle, text: $heading)
+            WordField(label: Copy.Screen.labelDescription, text: $words, lines: 3...10).padding(.top, 18)
             draftControls(for: .pullRequest).padding(.top, 8)
-            Toggle(isOn: $isDraft) { RowText(title: "Open as draft", note: "Others can view it, but it can’t be merged yet.") }
+            Toggle(isOn: $isDraft) { RowText(title: Copy.Screen.labelOpenAsDraft, note: Copy.Screen.labelOthersCanViewItButItCan) }
                 .toggleStyle(SwitchStyle())
                 .padding(.top, 18)
                 .onAppear {
@@ -184,7 +184,7 @@ struct CommitScreen: View {
         }
         otherWays(state)
         if let made = state.pullRequest {
-            Button { showsExistingRequest = true } label: { LinkRowLabel(title: "Pull request \(made.number)", note: made.title) }
+            Button { showsExistingRequest = true } label: { LinkRowLabel(title: Copy.Screen.labelPullRequest("\(made.number)"), note: made.title) }
                 .buttonStyle(.row)
                 .padding(.top, 14)
         } else if let made = existingRequest {
@@ -279,20 +279,20 @@ struct CommitScreen: View {
         let pushes = step == .pullRequest && state.unpushedWords != nil
         if branch != nil || pushes {
             VStack(alignment: .leading, spacing: 8) {
-                if step == .pullRequest { SectionLabel("Other options") }
+                if step == .pullRequest { SectionLabel(Copy.Screen.labelOtherOptions) }
                 VStack(spacing: 0) {
                     if let branch {
                         Button { Task { await git.bringBack() } } label: {
                             LinkRowLabel(
-                                title: git.step == .bringBack ? "Merging" : "Merge into \(branch)",
-                                note: "Into the original project folder", titleColor: HG.accentText, hasArrow: false
+                                title: git.step == .bringBack ? Copy.Screen.labelMerging : Copy.Screen.labelMergeInto("\(branch)"),
+                                note: Copy.Screen.labelIntoTheOriginalProjectFolder, titleColor: HG.accentText, hasArrow: false
                             )
                         }
                     }
                     if pushes {
                         Button { Task { await git.push() } } label: {
                             LinkRowLabel(
-                                title: git.step == .push ? "Pushing" : "Push only", note: state.unpushedWords,
+                                title: git.step == .push ? Copy.Screen.labelPushing : Copy.Screen.labelPushOnly, note: state.unpushedWords,
                                 titleColor: HG.accentText, hasArrow: false
                             )
                         }
@@ -310,15 +310,15 @@ struct CommitScreen: View {
     private var newBranch: some View {
         if isNaming {
             VStack(alignment: .leading, spacing: 14) {
-                WordField(label: "New branch name", text: $branch)
-                Button(git.step == .branch ? "Creating" : "Create branch") {
+                WordField(label: Copy.Screen.labelNewBranchName, text: $branch)
+                Button(git.step == .branch ? Copy.Screen.labelCreating : Copy.Screen.labelCreateBranch) {
                     Task { if await git.makeBranch(branch) { isNaming = false } }
                 }
                 .buttonStyle(.pill(.outlined, height: 48))
                 .disabled(branch.isEmpty || git.isBusy)
             }
         } else {
-            Button { isNaming = true } label: { LinkRowLabel(title: "Create a new branch") }
+            Button { isNaming = true } label: { LinkRowLabel(title: Copy.Screen.labelCreateANewBranch) }
                 .buttonStyle(.row)
         }
     }
@@ -328,12 +328,12 @@ struct CommitScreen: View {
         let kind: PillButtonStyle.Kind = chat.need?.approval?.isHook == true ? .outlined : .filled
         switch next(state) {
         case .branch:
-            Button(git.step == .branch ? "Creating" : "Create branch") { Task { await git.makeBranch(branch) } }
+            Button(git.step == .branch ? Copy.Screen.labelCreating : Copy.Screen.labelCreateBranch) { Task { await git.makeBranch(branch) } }
                 .buttonStyle(.pill(kind))
                 .disabled(branch.isEmpty || git.isBusy)
         case .commit:
             let push = pushes && state.remote != nil
-            Button(git.step == .commit ? "Committing" : push ? "Commit and push" : "Commit") {
+            Button(git.step == .commit ? Copy.Screen.labelCommitting : push ? Copy.Screen.labelCommitAndPush : Copy.Screen.labelCommit) {
                 Task {
                     await git.commit(thenPush: push)
                     await look()
@@ -342,32 +342,32 @@ struct CommitScreen: View {
             .buttonStyle(.pill(kind))
             .disabled(git.isBusy || git.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         case .push:
-            Button(git.step == .push ? "Pushing" : "Push") { Task { await git.push() } }
+            Button(git.step == .push ? Copy.Screen.labelPushing : Copy.Screen.labelPush) { Task { await git.push() } }
                 .buttonStyle(.pill(kind))
                 .disabled(git.isBusy)
         case .pullRequest:
-            Button(git.step == .pullRequest ? "Opening" : state.unpushedWords == nil ? "Open pull request" : "Push and open") {
+            Button(git.step == .pullRequest ? Copy.Screen.labelOpening : state.unpushedWords == nil ? Copy.Screen.labelOpenPullRequest : Copy.Screen.labelPushAndOpen) {
                 Task { await git.openPullRequest(title: heading, body: words, isDraft: isDraft) }
             }
             .buttonStyle(.pill(kind))
             .disabled(git.isBusy || heading.isEmpty)
         case let .bringBack(into: branch):
-            Button(git.step == .bringBack ? "Merging" : "Merge into \(branch)") { Task { await git.bringBack() } }
+            Button(git.step == .bringBack ? Copy.Screen.labelMerging : Copy.Screen.labelMergeInto("\(branch)")) { Task { await git.bringBack() } }
                 .buttonStyle(.pill(kind))
                 .disabled(git.isBusy)
         case .nothing:
-            Button("Done") { navigator.back(to: { $0 == .chat(chat) }) }.buttonStyle(.pill(kind))
+            Button(Copy.Screen.labelDone) { navigator.back(to: { $0 == .chat(chat) }) }.buttonStyle(.pill(kind))
         }
     }
 
     private func title(_ state: GitState) -> String {
         switch next(state) {
-        case .branch: return "Open pull request"
-        case .commit: return files.map { "Commit \(CountWords.files($0.count))" } ?? "Commit changes"
-        case .push: return "Push commits"
-        case .pullRequest: return "Open pull request"
-        case .bringBack: return "Merge commits"
-        case .nothing: return "Up to date"
+        case .branch: return Copy.Screen.labelOpenPullRequest
+        case .commit: return files.map { Copy.Screen.labelCommit2("\(CountWords.files($0.count))") } ?? Copy.Screen.labelCommitChanges
+        case .push: return Copy.Screen.labelPushCommits
+        case .pullRequest: return Copy.Screen.labelOpenPullRequest
+        case .bringBack: return Copy.Screen.labelMergeCommits
+        case .nothing: return Copy.Screen.labelUpToDate
         }
     }
 
@@ -376,9 +376,9 @@ struct CommitScreen: View {
         let rest: String?
         switch next(state) {
         case .branch: rest = nil
-        case .commit: rest = files == nil ? nil : "All changes in this folder are included."
+        case .commit: rest = files == nil ? nil : Copy.Screen.labelAllChangesInThisFolderAreIncluded
         case .push, .pullRequest: rest = state.unpushedWords
-        case .bringBack: rest = "Committed changes merge into the original project folder."
+        case .bringBack: rest = Copy.Screen.labelCommittedChangesMergeIntoTheOriginalProject
         case .nothing: rest = nil
         }
         return SentenceWords.joined([git.news, need(state)?.words ?? place, rest])
@@ -465,8 +465,8 @@ struct RestoreScreen: View {
             ScreenPage {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(messages.isEmpty
-                        ? "No messages yet, so there is nothing to restore."
-                        : "Choose a message to preview restoring files to how they were before it. Newest first.")
+                        ? Copy.Screen.labelNoMessagesYetSoThereIsNothing
+                        : Copy.Screen.labelChooseAMessageToPreviewRestoringFiles)
                         .type(.small)
                         .foregroundStyle(HG.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -534,9 +534,9 @@ struct RestoreSheet: View {
         case let .ready(restore) where !restore.files.isEmpty:
             Button(restore.action) { change { await work.goBack() } }
                 .buttonStyle(.pill(restore.removesFiles ? .removing : .filled))
-        case .done: Button("Undo") { change { await work.undo() } }.buttonStyle(.pill(.outlined))
+        case .done: Button(Copy.Screen.labelUndo) { change { await work.undo() } }.buttonStyle(.pill(.outlined))
         // Otherwise the way back would be gone with this sheet.
-        case .failed(.undoing, _): Button("Try again") { change { await work.undo() } }.buttonStyle(.pill(.outlined))
+        case .failed(.undoing, _): Button(Copy.Screen.labelTryAgain) { change { await work.undo() } }.buttonStyle(.pill(.outlined))
         default: EmptyView()
         }
     }
@@ -549,7 +549,7 @@ struct RestoreSheet: View {
                 HStack(spacing: 12) {
                     Text(verbatim: file.path).type(.monoSmall).foregroundStyle(HG.ink).lineLimit(1).truncationMode(.head)
                     Spacer(minLength: 0)
-                    Text(file.isRemoved ? "Will be removed" : "Will be restored").type(.label).foregroundStyle(file.isRemoved ? HG.bad : HG.muted)
+                    Text(file.isRemoved ? Copy.Screen.labelWillBeRemoved : Copy.Screen.labelWillBeRestored).type(.label).foregroundStyle(file.isRemoved ? HG.bad : HG.muted)
                 }
             }
             if restore.files.count > 6 {
@@ -557,7 +557,7 @@ struct RestoreSheet: View {
             }
         }
         .padding(.top, 12)
-        SheetText("Commits and conversation stay unchanged. You can undo this right afterward.")
+        SheetText(Copy.Screen.labelCommitsAndConversationStayUnchangedYouCan)
     }
 
     private func change(_ action: @escaping () async -> Void) {

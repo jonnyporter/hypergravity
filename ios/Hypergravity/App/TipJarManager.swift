@@ -17,28 +17,30 @@ final class TipJarManager: ObservableObject {
         "net.oovra.hypergravity.tip.10"
     ]
 
-    static let tiers: [TipTierDescriptor] = [
-        TipTierDescriptor(
-            id: "net.oovra.hypergravity.tip.1",
-            title: "Small tip",
-            fallbackPrice: "$1.00"
-        ),
-        TipTierDescriptor(
-            id: "net.oovra.hypergravity.tip.3",
-            title: "Medium tip",
-            fallbackPrice: "$3.00"
-        ),
-        TipTierDescriptor(
-            id: "net.oovra.hypergravity.tip.5",
-            title: "Large tip",
-            fallbackPrice: "$5.00"
-        ),
-        TipTierDescriptor(
-            id: "net.oovra.hypergravity.tip.10",
-            title: "Generous tip",
-            fallbackPrice: "$10.00"
-        )
-    ]
+    static var tiers: [TipTierDescriptor] {
+        [
+            TipTierDescriptor(
+                id: "net.oovra.hypergravity.tip.1",
+                title: Copy.Screen.labelSmallTip,
+                fallbackPrice: "$1.00"
+            ),
+            TipTierDescriptor(
+                id: "net.oovra.hypergravity.tip.3",
+                title: Copy.Screen.labelMediumTip,
+                fallbackPrice: "$3.00"
+            ),
+            TipTierDescriptor(
+                id: "net.oovra.hypergravity.tip.5",
+                title: Copy.Screen.labelLargeTip,
+                fallbackPrice: "$5.00"
+            ),
+            TipTierDescriptor(
+                id: "net.oovra.hypergravity.tip.10",
+                title: Copy.Screen.labelGenerousTip,
+                fallbackPrice: "$10.00"
+            )
+        ]
+    }
 
     private struct StoredTipRecord: Codable {
         var donated: Bool
@@ -197,17 +199,17 @@ final class TipJarManager: ObservableObject {
                 case let .verified(transaction):
                     await handleVerifiedTransaction(transaction, celebrate: true)
                 case let .unverified(_, verificationError):
-                    errorMessage = "The App Store couldn’t verify the tip. \(verificationError.localizedDescription)"
+                    errorMessage = Copy.Screen.labelTheAppStoreCouldnTVerifyThe("\(verificationError.localizedDescription)")
                 }
             case .pending:
-                statusMessage = "Waiting for approval. Thank you."
+                statusMessage = Copy.Screen.labelWaitingForApprovalThankYou
             case .userCancelled:
                 break
             @unknown default:
                 break
             }
         } catch {
-            errorMessage = "Couldn’t complete the tip. \(error.localizedDescription)"
+            errorMessage = Copy.Screen.labelCouldnTCompleteTheTip("\(error.localizedDescription)")
         }
     }
 

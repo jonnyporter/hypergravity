@@ -26,7 +26,15 @@ struct DiffLine: Identifiable, Equatable, Sendable {
     let id: Int
     let kind: Kind
     /// Without its leading sign, which is drawn on its own.
-    let text: String
+    private let content: String
+    var text: String { kind == .note ? Copy.Transcript.labelNoLineBreakAtEndOfFile : content }
+
+    init(id: Int, kind: Kind, text: String, number: Int?) {
+        self.id = id
+        self.kind = kind
+        self.content = text
+        self.number = number
+    }
     /// In the new file, or in the old one for removed lines.
     let number: Int?
 
@@ -127,7 +135,7 @@ struct FileDiff: Equatable, Sendable {
             } else if !isInsidePlace, Self.isHeader(line) {
                 if line.hasPrefix("--- /dev/null") || line.hasPrefix("new file mode") { isNewFile = true }
             } else if line.hasPrefix("\\") {
-                append(.note, "No line break at end of file", nil)
+                append(.note, "", nil)
             } else if line.hasPrefix("+") {
                 append(.added, line.dropFirst(), isInsidePlace ? newNumber : nil)
                 newNumber += 1
@@ -597,7 +605,7 @@ struct DiffLines: View {
             draftStore.switchPath(to: newPath)
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Changed lines")
+        .accessibilityLabel(Copy.Screen.labelChangedLines)
     }
 
     private var compactBody: some View {
@@ -1139,7 +1147,7 @@ struct DiffView: View {
             .padding(.bottom, isCut ? 8 : 14)
             if isCut {
                 Rule()
-                Button("Show all \(diff.lineCount) lines") { showsAll = true }
+                Button(Copy.Screen.labelShowAllLines("\(diff.lineCount)")) { showsAll = true }
                     .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
                     .padding(.horizontal, isBox ? 14 : Space.side)
             }

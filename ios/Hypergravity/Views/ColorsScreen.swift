@@ -3,7 +3,7 @@ import SwiftUI
 struct ColorsScreen: View {
     var body: some View {
         VStack(spacing: 0) {
-            ScreenHead(title: "Colors")
+            ScreenHead(title: Copy.Screen.labelColors)
             ScreenPage {
                 ColorPreview()
                     .padding(.top, 6)

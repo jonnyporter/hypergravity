@@ -1347,6 +1347,7 @@ private struct MacLengthField: NSViewRepresentable {
     }
 
     func updateNSView(_ field: LengthTextField, context: Context) {
+        field.setAccessibilityLabel(Copy.Length.title)
         let coordinator = context.coordinator
         coordinator.parent = self
         applyAppearance(appearance, to: field, coordinator: coordinator)

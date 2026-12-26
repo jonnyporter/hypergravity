@@ -119,7 +119,7 @@ struct ChatScreen: View {
 
     private var handoverTargetName: String {
         let raw = HandOverTranscriptLine.activeTargetAgentID(running: chat.running, work: chat.work)
-        return raw.isEmpty ? "another agent" : RaceViewState.displayName(for: raw, in: appState.agents, device: .phone)
+        return raw.isEmpty ? Copy.Screen.labelAnotherAgent : RaceViewState.displayName(for: raw, in: appState.agents, device: .phone)
     }
 
     var body: some View {
@@ -757,10 +757,10 @@ struct ChatScreen: View {
                     .frame(minWidth: 44, minHeight: 44)
             }
             .buttonStyle(.row)
-            .accessibilityHint("Shows what changed")
+            .accessibilityHint(Copy.Screen.labelShowsWhatChanged)
         } else if chat.changes != nil, chat.work == nil, !chat.isBlank {
             // The only way to push from here with an older helper.
-            Button("Changes") { navigator.open(.chatChanges(chat)) }
+            Button(Copy.Screen.labelChanges) { navigator.open(.chatChanges(chat)) }
                 .buttonStyle(.quiet(HG.muted, .label, alignment: .trailing))
                 .fixedSize()
         }
@@ -1298,7 +1298,7 @@ private struct Conversation: View {
                         .buttonStyle(.row)
                         .padding(.trailing, Space.side)
                         .padding(.bottom, 12)
-                        .accessibilityLabel("Go to end")
+                        .accessibilityLabel(Copy.Screen.labelGoToEnd)
                     }
                 }
                 .onChange(of: items.count, initial: true) { _, count in window.changed(count: count, isAtEnd: end.isAtEnd) }
@@ -1398,11 +1398,11 @@ private struct Conversation: View {
             } else {
                 SentMessage(
                     message: message,
-                    note: message.role == .steer ? "Sent while working, \(TimestampFormatter.short(message.createdAt))" : nil
+                    note: message.role == .steer ? Copy.Screen.labelSentWhileWorking("\(TimestampFormatter.short(message.createdAt))") : nil
                 )
                 .contextMenu {
-                    Button("Copy") { UIPasteboard.general.string = message.content }
-                    Button("Restore files to before this") {
+                    Button(Copy.Screen.labelCopy) { UIPasteboard.general.string = message.content }
+                    Button(Copy.Screen.labelRestoreFilesToBeforeThis) {
                         chat.voice.cancelAll()
                         restoring = message
                     }
@@ -1451,7 +1451,7 @@ private struct Conversation: View {
                 text: queued.content,
                 pictureCount: queued.imageDataURLs.count,
                 audio: queued.audioClips,
-                place: index == 0 ? "Next in queue" : "Number \(index + 1) in queue",
+                place: index == 0 ? Copy.Screen.labelNextInQueue : Copy.Screen.labelNumberInQueue("\(index + 1)"),
                 isBusy: chat.socket.cancellingSteerIDs.contains(queued.id),
                 onSendNow: { chat.sendNow(queued) },
                 onRemove: { Task { await chat.socket.cancelSteer(steerID: queued.id) } }
@@ -1468,7 +1468,7 @@ private struct Opening: View {
     var body: some View {
         VStack(spacing: 18) {
             if isInReach { OrbitRing(size: 44, dotSize: 12, lineWidth: 2) } else { QuietHole(size: 84) }
-            Text(isInReach ? "Opening session" : "Waiting for your Mac to respond")
+            Text(isInReach ? Copy.Screen.labelOpeningSession : Copy.Screen.labelWaitingForYourMacToRespond)
                 .type(.small)
                 .foregroundStyle(HG.muted)
                 .multilineTextAlignment(.center)
@@ -1495,7 +1495,7 @@ private struct BlankConversation: View {
                         state: .idle, size: size, framing: .open, touch: .turnAndRipple,
                         isCovered: navigator.path.last != .chat(chat)
                     )
-                    Text("What’s the task?")
+                    Text(Copy.Screen.labelWhatSTheTask)
                         .type(.title)
                         .foregroundStyle(HG.ink)
                         .padding(.top, 14)
@@ -1508,8 +1508,8 @@ private struct BlankConversation: View {
                         .padding(.top, 8)
                         .padding(.bottom, 20)
                     VStack(spacing: 0) {
-                        ForEach(["Explore this project", "Review the latest changes", "Find bugs and issues"], id: \.self) { words in
-                            Button { chat.start(with: words) } label: {
+                        ForEach([(Copy.Transcript.labelExploreThisProject, "Explore this project"), (Copy.Transcript.labelReviewTheLatestChanges, "Review the latest changes"), (Copy.Transcript.labelFindBugsAndIssues, "Find bugs and issues")], id: \.1) { words, prompt in
+                            Button { chat.start(with: prompt) } label: {
                                 LinkRowLabel(title: words, minHeight: 48)
                             }
                             .buttonStyle(.row)
@@ -1548,7 +1548,7 @@ struct ReachSheet: View {
                 asksForAuto = false
             }
         } else {
-            BottomSheet(title: "Mode and access") {
+            BottomSheet(title: Copy.Screen.labelModeAndAccess) {
                 let session = chat.session
                 ReachPicker(mode: session.agentMode, asksForFiles: !session.autoApprove) { mode in
                     guard mode != session.agentMode else { return }
@@ -1567,11 +1567,11 @@ struct ReachSheet: View {
                         dismiss()
                         navigator.open(.chatFolder(chat))
                     } label: {
-                        LinkRowLabel(title: "Folder", note: PathWords.short(session.workspacePath))
+                        LinkRowLabel(title: Copy.Screen.labelFolder, note: PathWords.short(session.workspacePath))
                     }
                     .buttonStyle(.row)
                 }
-                Button("Done") { dismiss() }
+                Button(Copy.Screen.labelDone) { dismiss() }
                     .buttonStyle(.pill(.outlined))
                     .padding(.top, 16)
             }
@@ -1596,7 +1596,7 @@ struct FreelyChoices: View {
             .padding(.vertical, 8)
             .frame(minHeight: 62)
             .overlay(alignment: .top) { Rule() }
-            SectionLabel("Where commands can write")
+            SectionLabel(Copy.Screen.labelWhereCommandsCanWrite)
                 .padding(.top, 18)
                 .padding(.bottom, 8)
                 .overlay(alignment: .top) { Rule() }

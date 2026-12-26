@@ -188,6 +188,17 @@ enum StepWords {
         case timedOut = "timed out"
         case failed
 
+        var title: String {
+            switch self {
+            case .denied: return Copy.Transcript.labelDenied
+            case .stopped: return Copy.Transcript.labelStopped2
+            case .skipped: return Copy.Transcript.labelSkipped
+            case .notAllowed: return Copy.Transcript.labelNotAllowed
+            case .timedOut: return Copy.Transcript.labelTimedOut
+            case .failed: return Copy.Transcript.labelFailed
+            }
+        }
+
         /// It never got to it, or not to the end.
         var isNotDone: Bool { self != .timedOut && self != .failed }
 
@@ -216,15 +227,15 @@ enum StepWords {
         let doing = doing(tool)
         if let ending, ending.isNotDone {
             // What was stopped had begun.
-            let plain = tool.name == "run_command" && ending == .stopped ? "finish" : doing.plain
-            return doing.text("Didn’t \(plain)", rest: ", \(ending.rawValue)", isBad: tool.status == .error)
+            let plain = tool.name == "run_command" && ending == .stopped ? Copy.Transcript.labelFinish : doing.plain
+            return doing.text(Copy.Screen.labelDidnT("\(plain)"), rest: ", \(ending.title)", isBad: tool.status == .error)
         }
         if let ending {
             // A command that fails has run. Anything else did nothing.
             guard tool.name != "run_command" else {
-                return doing.text(doing.past, rest: ", " + (failures(tool) ?? ending.rawValue), isBad: true)
+                return doing.text(doing.past, rest: ", " + (failures(tool) ?? ending.title), isBad: true)
             }
-            return doing.text("Couldn’t \(doing.plain)", rest: ending == .failed ? "" : ", \(ending.rawValue)", isBad: true)
+            return doing.text(Copy.Screen.labelCouldnT("\(doing.plain)"), rest: ending == .failed ? "" : ", \(ending.title)", isBad: true)
         }
         // One that waits for a yes or an answer has not done it yet either.
         var text = doing.text(tool.status == .completed ? doing.past : doing.now)
@@ -236,11 +247,11 @@ enum StepWords {
 
     private static func question(_ tool: ToolCallItem, _ ending: Ending?) -> StepText {
         switch ending {
-        case nil: return StepText(words: tool.status == .completed ? "Question answered" : "Waiting for your answer")
-        case .denied?: return StepText(words: "Question unanswered")
+        case nil: return StepText(words: tool.status == .completed ? Copy.Transcript.labelQuestionAnswered : Copy.Transcript.labelWaitingForYourAnswer)
+        case .denied?: return StepText(words: Copy.Transcript.labelQuestionUnanswered)
         case let ending? where ending.isNotDone:
-            return StepText(words: "Question unanswered", rest: ", \(ending.rawValue)", isBad: tool.status == .error)
-        default: return StepText(words: "Couldn’t ask a question", isBad: true)
+            return StepText(words: Copy.Transcript.labelQuestionUnanswered, rest: ", \(ending.title)", isBad: tool.status == .error)
+        default: return StepText(words: Copy.Transcript.labelCouldnTAskAQuestion, isBad: true)
         }
     }
 
@@ -285,117 +296,117 @@ enum StepWords {
 
         switch tool.name {
         case "run_command":
-            return Doing(now: "Running", past: "Ran", plain: "run", name: value("command").map(shortCommand), any: "a command")
+            return Doing(now: Copy.Transcript.labelRunning, past: Copy.Transcript.labelRan, plain: Copy.Transcript.labelRun, name: value("command").map(shortCommand), any: Copy.Transcript.labelACommand)
         case "edit_file", "write_file":
             let isNew = tool.name == "write_file" && (tool.diffPreview.map(FileDiff.cached)?.isNewFile ?? true)
-            return isNew ? Doing(now: "Writing", past: "Wrote", plain: "write", name: file, any: "a file")
-                : Doing(now: "Changing", past: "Changed", plain: "change", name: file, any: "a file")
+            return isNew ? Doing(now: Copy.Transcript.labelWriting, past: Copy.Transcript.labelWrote, plain: Copy.Transcript.labelWrite, name: file, any: Copy.Transcript.labelAFile)
+                : Doing(now: Copy.Transcript.labelChanging, past: Copy.Transcript.labelChanged, plain: Copy.Transcript.labelChange2, name: file, any: Copy.Transcript.labelAFile)
         case "read_file":
-            return Doing(now: "Reading", past: "Read", plain: "read", name: file, any: "a file")
+            return Doing(now: Copy.Transcript.labelReading, past: Copy.Transcript.labelRead, plain: Copy.Transcript.labelRead2, name: file, any: Copy.Transcript.labelAFile)
         case "read_document":
             if boolArg(arguments, "ocr") {
                 if let pageStart = intArg(arguments, "page_start"), pageStart > 0 {
                     let span: String
                     if let pageEnd = intArg(arguments, "page_end"), pageEnd > pageStart {
-                        span = "pages \(CountWords.number(pageStart)) to \(CountWords.number(pageEnd))"
+                        span = Copy.Transcript.labelPagesTo("\(CountWords.number(pageStart))", "\(CountWords.number(pageEnd))")
                     } else {
-                        span = "page \(CountWords.number(pageStart))"
+                        span = Copy.Transcript.labelPage("\(CountWords.number(pageStart))")
                     }
                     return Doing(
-                        now: "Running OCR on \(span) of",
-                        past: "Ran OCR on \(span) of",
-                        plain: "run OCR on \(span) of",
+                        now: Copy.Transcript.labelRunningOcrOnOf("\(span)"),
+                        past: Copy.Transcript.labelRanOcrOnOf("\(span)"),
+                        plain: Copy.Transcript.labelRunOcrOnOf("\(span)"),
                         name: file,
-                        any: "a document"
+                        any: Copy.Transcript.labelADocument
                     )
                 }
-                return Doing(now: "Running OCR on", past: "Ran OCR on", plain: "run OCR on", name: file, any: "a document")
+                return Doing(now: Copy.Transcript.labelRunningOcrOn, past: Copy.Transcript.labelRanOcrOn, plain: Copy.Transcript.labelRunOcrOn, name: file, any: Copy.Transcript.labelADocument)
             }
-            return Doing(now: "Reading", past: "Read", plain: "read", name: file, any: "a document")
+            return Doing(now: Copy.Transcript.labelReading, past: Copy.Transcript.labelRead, plain: Copy.Transcript.labelRead2, name: file, any: Copy.Transcript.labelADocument)
         case "write_document":
-            return Doing(now: "Writing", past: "Wrote", plain: "write", name: file, any: "a document")
+            return Doing(now: Copy.Transcript.labelWriting, past: Copy.Transcript.labelWrote, plain: Copy.Transcript.labelWrite, name: file, any: Copy.Transcript.labelADocument)
         case "list_dir":
             let folder = value("path").flatMap { $0 == "." ? nil : PathWords.name($0) }
-            return Doing(now: "Looking", past: "Looked", plain: "look", link: "in", name: folder, any: "in the folder")
+            return Doing(now: Copy.Transcript.labelLooking, past: Copy.Transcript.labelLooked, plain: Copy.Transcript.labelLook, link: Copy.Transcript.labelIn, name: folder, any: Copy.Transcript.labelInTheFolder)
         case "find_files":
-            return Doing(now: "Looking", past: "Looked", plain: "look", link: "for", name: value("pattern"), any: "for files")
+            return Doing(now: Copy.Transcript.labelLooking, past: Copy.Transcript.labelLooked, plain: Copy.Transcript.labelLook, link: Copy.Transcript.labelFor, name: value("pattern"), any: Copy.Transcript.labelForFiles)
         case "search_files":
-            return Doing(now: "Searching", past: "Searched", plain: "search", link: "for", name: value("query"), any: "files")
+            return Doing(now: Copy.Transcript.labelSearching, past: Copy.Transcript.labelSearched, plain: Copy.Transcript.labelSearch, link: Copy.Transcript.labelFor, name: value("query"), any: Copy.Transcript.labelFiles)
         case "git_status":
-            return Doing(now: "Checking", past: "Checked", plain: "check", any: "changes")
+            return Doing(now: Copy.Transcript.labelChecking, past: Copy.Transcript.labelChecked, plain: Copy.Transcript.labelCheck, any: Copy.Transcript.labelChanges)
         case "git_diff":
-            return Doing(now: "Viewing", past: "Viewed", plain: "view", link: "changes in", name: file, any: "changes")
+            return Doing(now: Copy.Transcript.labelViewing, past: Copy.Transcript.labelViewed, plain: Copy.Transcript.labelView, link: Copy.Transcript.labelChangesIn, name: file, any: Copy.Transcript.labelChanges)
         case "update_plan":
-            return Doing(now: "Updating", past: "Updated", plain: "update", any: "plan")
+            return Doing(now: Copy.Transcript.labelUpdating, past: Copy.Transcript.labelUpdated, plain: Copy.Transcript.labelUpdate, any: Copy.Transcript.labelPlan)
         case "update_focus":
-            return Doing(now: "Moving", past: "Moved", plain: "move", any: "to next step")
+            return Doing(now: Copy.Transcript.labelMoving, past: Copy.Transcript.labelMoved, plain: Copy.Transcript.labelMove, any: Copy.Transcript.labelToNextStep)
         case "web_search":
-            return Doing(now: "Searching the web", past: "Searched the web", plain: "search the web", link: "for", name: value("query"))
+            return Doing(now: Copy.Transcript.labelSearchingTheWeb, past: Copy.Transcript.labelSearchedTheWeb, plain: Copy.Transcript.labelSearchTheWeb, link: Copy.Transcript.labelFor, name: value("query"))
         case "web_fetch":
-            return Doing(now: "Reading", past: "Read", plain: "read", name: value("url").map(webPlace), any: "a web page")
+            return Doing(now: Copy.Transcript.labelReading, past: Copy.Transcript.labelRead, plain: Copy.Transcript.labelRead2, name: value("url").map(webPlace), any: Copy.Transcript.labelAWebPage)
         case "describe_tool":
             let server = trimmed(arguments, "server")
             let toolName = trimmed(arguments, "tool")
             let query = trimmed(arguments, "query")
             if let toolName {
                 return Doing(
-                    now: "Checking", past: "Checked", plain: "check",
-                    link: "tool", name: toolName, after: server.map { " on \($0)" }
+                    now: Copy.Transcript.labelChecking, past: Copy.Transcript.labelChecked, plain: Copy.Transcript.labelCheck,
+                    link: Copy.Transcript.labelTool, name: toolName, after: server.map { Copy.Transcript.labelOn("\($0)") }
                 )
             }
             if let query {
                 return Doing(
-                    now: "Checking", past: "Checked", plain: "check",
-                    link: "tools for", name: query, after: server.map { " on \($0)" }
+                    now: Copy.Transcript.labelChecking, past: Copy.Transcript.labelChecked, plain: Copy.Transcript.labelCheck,
+                    link: Copy.Transcript.labelToolsFor, name: query, after: server.map { Copy.Transcript.labelOn("\($0)") }
                 )
             }
             if let server {
-                return Doing(now: "Checking", past: "Checked", plain: "check", link: "tools on", name: server)
+                return Doing(now: Copy.Transcript.labelChecking, past: Copy.Transcript.labelChecked, plain: Copy.Transcript.labelCheck, link: Copy.Transcript.labelToolsOn, name: server)
             }
-            return Doing(now: "Checking", past: "Checked", plain: "check", any: "tools")
+            return Doing(now: Copy.Transcript.labelChecking, past: Copy.Transcript.labelChecked, plain: Copy.Transcript.labelCheck, any: Copy.Transcript.labelTools)
         case "call_tool":
             let server = trimmed(arguments, "server")
             let toolName = trimmed(arguments, "tool")
             if let toolName {
                 return Doing(
-                    now: "Using", past: "Used", plain: "use",
-                    name: toolName, after: server.map { " on \($0)" }
+                    now: Copy.Transcript.labelUsing, past: Copy.Transcript.labelUsed, plain: Copy.Transcript.labelUse,
+                    name: toolName, after: server.map { Copy.Transcript.labelOn("\($0)") }
                 )
             }
             if let server {
-                return Doing(now: "Using", past: "Used", plain: "use", link: "a tool on", name: server)
+                return Doing(now: Copy.Transcript.labelUsing, past: Copy.Transcript.labelUsed, plain: Copy.Transcript.labelUse, link: Copy.Transcript.labelAToolOn, name: server)
             }
-            return Doing(now: "Using", past: "Used", plain: "use", any: "a tool")
+            return Doing(now: Copy.Transcript.labelUsing, past: Copy.Transcript.labelUsed, plain: Copy.Transcript.labelUse, any: Copy.Transcript.labelATool)
         case "use_skill":
             let skillName = trimmed(arguments, "name")
             if let skillFile = skillFileName(arguments) {
                 return Doing(
-                    now: "Loading", past: "Loaded", plain: "load",
-                    name: skillFile, after: " from \(skillName ?? "a skill")"
+                    now: Copy.Transcript.labelLoading, past: Copy.Transcript.labelLoaded, plain: Copy.Transcript.labelLoad,
+                    name: skillFile, after: Copy.Transcript.labelFrom("\(skillName ?? "a skill")")
                 )
             }
             if let skillName {
-                return Doing(now: "Loading", past: "Loaded", plain: "load", link: "skill", name: skillName)
+                return Doing(now: Copy.Transcript.labelLoading, past: Copy.Transcript.labelLoaded, plain: Copy.Transcript.labelLoad, link: Copy.Transcript.labelSkill, name: skillName)
             }
             if let query = trimmed(arguments, "query") {
-                return Doing(now: "Searching", past: "Searched", plain: "search", link: "skills for", name: query)
+                return Doing(now: Copy.Transcript.labelSearching, past: Copy.Transcript.labelSearched, plain: Copy.Transcript.labelSearch, link: Copy.Transcript.labelSkillsFor, name: query)
             }
-            return Doing(now: "Loading", past: "Loaded", plain: "load", any: "a skill")
+            return Doing(now: Copy.Transcript.labelLoading, past: Copy.Transcript.labelLoaded, plain: Copy.Transcript.labelLoad, any: Copy.Transcript.labelASkill)
         case "helper":
             return Doing(
-                now: "Using another agent", past: "Used another agent", plain: "use another agent",
-                link: "for", name: value("task").map(shortCommand)
+                now: Copy.Transcript.labelUsingAnotherAgent, past: Copy.Transcript.labelUsedAnotherAgent, plain: Copy.Transcript.labelUseAnotherAgent,
+                link: Copy.Transcript.labelFor, name: value("task").map(shortCommand)
             )
         default:
             let name = value("tool") ?? tool.name.replacingOccurrences(of: "_", with: " ")
-            return Doing(now: "Using", past: "Used", plain: "use", name: name)
+            return Doing(now: Copy.Transcript.labelUsing, past: Copy.Transcript.labelUsed, plain: Copy.Transcript.labelUse, name: name)
         }
     }
 
     /// "3 failed", where the output of a command says how many.
     private static func failures(_ tool: ToolCallItem) -> String? {
         (tool.output ?? "").matches(of: #/\b(\d{1,6}) (failed|failures?|errors?)\b/#).first { Int($0.1) != 0 }
-            .map { "\($0.1) failed" }
+            .map { Copy.Transcript.labelFailed2("\($0.1)") }
     }
 
     /// The server and the page, without what a program needs in between.
@@ -418,8 +429,8 @@ enum StepWords {
     }
 
     private static func thinking(_ thoughts: [Thought]) -> StepText {
-        if thoughts.contains(where: \.isRunning) { return StepText(words: "Thinking") }
-        var text = StepText(words: "Thought")
+        if thoughts.contains(where: \.isRunning) { return StepText(words: Copy.Transcript.labelThinking) }
+        var text = StepText(words: Copy.Transcript.labelThought)
         let seconds = thoughts.compactMap(\.seconds).reduce(0, +)
         if seconds >= 1 { text.trailing = .duration(seconds) }
         return text
@@ -431,7 +442,7 @@ enum StepWords {
         let endings = tools.compactMap(Ending.init)
         var rest: String = Ending.allCases.compactMap { ending -> String? in
             let count = endings.filter { $0 == ending }.count
-            return count > 0 ? ", \(count) \(ending.rawValue)" : nil
+            return count > 0 ? ", \(count) \(ending.title)" : nil
         }.joined()
         guard endings.count < tools.count else {
             var text = describe(tools[0])
@@ -448,16 +459,16 @@ enum StepWords {
         var parts: [String] = []
         func count(_ names: String...) -> Int { done.filter { names.contains($0.name) }.count }
         let read = Set(done.filter { $0.name == "read_file" || $0.name == "read_document" }.map { $0.parsedArguments["path"] as? String ?? $0.id }).count
-        if read > 0 { parts.append("read \(CountWords.files(read))") }
+        if read > 0 { parts.append(Copy.Transcript.labelRead3("\(CountWords.files(read))")) }
         let folders = count("list_dir")
-        if folders > 0 { parts.append("looked in \(CountWords.number(folders, "folder", "folders"))") }
-        if count("web_search", "web_fetch") > 0 { parts.append("checked the web") }
+        if folders > 0 { parts.append(Copy.Transcript.labelLookedIn("\(trPlural("CountWords.folder", folders, "{1} folder", "{1} folders", CountWords.number(folders)))")) }
+        if count("web_search", "web_fetch") > 0 { parts.append(Copy.Transcript.labelCheckedTheWeb) }
         let searches = count("search_files", "find_files")
-        if searches > 0 { parts.append(searches == 1 ? "searched once" : "searched \(CountWords.number(searches)) times") }
-        if count("git_status", "git_diff") > 0 { parts.append("checked changes") }
-        if count("update_plan", "update_focus") > 0 { parts.append("updated plan") }
+        if searches > 0 { parts.append(searches == 1 ? Copy.Transcript.labelSearchedOnce : Copy.Transcript.labelSearchedTimes("\(CountWords.number(searches))")) }
+        if count("git_status", "git_diff") > 0 { parts.append(Copy.Transcript.labelCheckedChanges) }
+        if count("update_plan", "update_focus") > 0 { parts.append(Copy.Transcript.labelUpdatedPlan) }
         let described = count("describe_tool")
-        if described > 0 { parts.append("checked \(CountWords.number(described, "tool", "tools"))") }
+        if described > 0 { parts.append(Copy.Transcript.labelChecked2("\(trPlural("CountWords.tool", described, "{1} tool", "{1} tools", CountWords.number(described)))")) }
         var skillNames: Set<String> = []
         var unnamedSkillFiles = 0
         var skillSearches = 0
@@ -475,10 +486,10 @@ enum StepWords {
             }
         }
         let loadedSkills = skillNames.count + bareSkills
-        if loadedSkills > 0 { parts.append("loaded \(CountWords.number(loadedSkills, "skill", "skills"))") }
-        if unnamedSkillFiles > 0 { parts.append("loaded \(CountWords.number(unnamedSkillFiles, "skill file", "skill files"))") }
+        if loadedSkills > 0 { parts.append(Copy.Transcript.labelLoaded2("\(trPlural("CountWords.skill", loadedSkills, "{1} skill", "{1} skills", CountWords.number(loadedSkills)))")) }
+        if unnamedSkillFiles > 0 { parts.append(Copy.Transcript.labelLoaded2("\(trPlural("CountWords.skill_file", unnamedSkillFiles, "{1} skill file", "{1} skill files", CountWords.number(unnamedSkillFiles)))")) }
         if skillSearches > 0 {
-            parts.append(skillSearches == 1 ? "searched skills" : "searched skills \(CountWords.number(skillSearches)) times")
+            parts.append(skillSearches == 1 ? Copy.Transcript.labelSearchedSkills : Copy.Transcript.labelSearchedSkillsTimes("\(CountWords.number(skillSearches))"))
         }
         let words = parts.joined(separator: ", ")
         return StepText(words: words.prefix(1).uppercased() + words.dropFirst(), rest: rest)
@@ -558,7 +569,7 @@ struct StepList: View {
                 Button { showsAll = true } label: {
                     HStack(spacing: 12) {
                         StepDot(width: markWidth)
-                        Text("\(hidden) earlier steps")
+                        Text(Copy.Screen.labelEarlierSteps("\(hidden)"))
                     }
                 }
                 .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
@@ -647,9 +658,9 @@ struct StepRow: View {
     private var rowHint: String {
         guard step.hasDetails else { return "" }
         if opensSubAgentsFromRow {
-            return isSubAgentsOpen ? "Hides other agent steps" : "Shows other agent steps" // words: draft
+            return isSubAgentsOpen ? Copy.Screen.labelHidesOtherAgentSteps : Copy.Screen.labelShowsOtherAgentSteps // words: draft
         }
-        return isOpen ? "Hides details" : "Shows details"
+        return isOpen ? Copy.Transcript.labelHidesDetails : Copy.Transcript.labelShowsDetails
     }
 
     var body: some View {
@@ -668,8 +679,8 @@ struct StepRow: View {
                         .buttonStyle(.row)
                         .disabled(!step.hasDetails)
                         .accessibilityLabel(opensSubAgentsFromRow
-                            ? (isSubAgentsOpen ? "Hide other agent steps" : "Show other agent steps") // words: draft
-                            : (isOpen ? "Hide details" : "Show details"))
+                            ? (isSubAgentsOpen ? Copy.Screen.labelHideOtherAgentSteps : Copy.Screen.labelShowOtherAgentSteps) // words: draft
+                            : (isOpen ? Copy.Transcript.labelHideDetails : Copy.Transcript.labelShowDetails))
                 }
                 .accessibilityElement(children: .contain)
             } else {
@@ -695,7 +706,7 @@ struct StepRow: View {
                 .buttonStyle(.row)
                 .padding(.leading, markWidth + 12)
                 .padding(.bottom, 8)
-                .accessibilityHint("Shows full thought")
+                .accessibilityHint(Copy.Screen.labelShowsFullThought)
             }
 
             if isOpen, step.hasOwnDetails {
@@ -814,7 +825,7 @@ private struct StepTrailing: View {
                     .type(.monoSmall)
                     .foregroundStyle(HG.dim)
                     .fixedSize()
-                    .accessibilityLabel("took \(DurationFormatter.spoken(seconds: seconds.rounded()))")
+                    .accessibilityLabel(Copy.Screen.labelTook("\(DurationFormatter.spoken(seconds: seconds.rounded()))"))
             case .none:
                 EmptyView()
             }
@@ -863,7 +874,7 @@ struct RunningClock: View {
                     .type(.monoSmall)
                     .foregroundStyle(color)
                     .fixedSize()
-                    .accessibilityLabel("for \(DurationFormatter.spoken(seconds: seconds))")
+                    .accessibilityLabel(Copy.Screen.labelFor("\(DurationFormatter.spoken(seconds: seconds))"))
             }
         }
     }
@@ -878,7 +889,7 @@ struct StepDetails: View {
             ForEach(step.thoughts) { thought in
                 VStack(alignment: .leading, spacing: 4) {
                     if !step.tools.isEmpty {
-                        Text(thought.seconds.map { "Thought for \(DurationFormatter.short(seconds: $0))" } ?? "Thought")
+                        Text(thought.seconds.map { Copy.Screen.labelThoughtFor("\(DurationFormatter.short(seconds: $0))") } ?? Copy.Screen.labelThought)
                             .type(.label)
                             .foregroundStyle(HG.dim)
                     }
@@ -942,7 +953,7 @@ private struct SubAgentsBlock: View {
                     .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .leading)
             }
             .buttonStyle(.row)
-            .accessibilityHint(isOpen ? "Hides other agent steps" : "Shows other agent steps") // words: draft
+            .accessibilityHint(isOpen ? Copy.Screen.labelHidesOtherAgentSteps : Copy.Screen.labelShowsOtherAgentSteps) // words: draft
 
             if isOpen {
                 VStack(alignment: .leading, spacing: 0) {
@@ -996,9 +1007,9 @@ private struct SubAgentSection: View {
         let hint: String = {
             guard canExpand else { return "" }
             if agent.tools.isEmpty {
-                return isOpen ? "Hides details" : "Shows details"
+                return isOpen ? Copy.Transcript.labelHidesDetails : Copy.Transcript.labelShowsDetails
             }
-            return isOpen ? "Hides steps" : "Shows steps" // words: draft
+            return isOpen ? Copy.Screen.labelHidesSteps : Copy.Screen.labelShowsSteps // words: draft
         }()
         // StatusMark hides .arrived and .unfinished from VoiceOver, so announce them here only.
         let statusValue = agent.statusKind == .arrived || agent.statusKind == .unfinished
@@ -1088,7 +1099,7 @@ private struct SubAgentToolRow: View {
             .buttonStyle(.row)
             .disabled(!hasDetails)
             .accessibilityElement(children: .combine)
-            .accessibilityHint(hasDetails ? (isOpen ? "Hides details" : "Shows details") : "")
+            .accessibilityHint(hasDetails ? (isOpen ? Copy.Screen.labelHidesDetails : Copy.Screen.labelShowsDetails) : "")
 
             if isOpen, hasDetails {
                 ToolDetails(tool: tool, showsTitle: false)
@@ -1129,6 +1140,6 @@ struct CommandBox: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
             .codeSurface()
-            .accessibilityLabel("Command: \(command)")
+            .accessibilityLabel(Copy.Screen.labelCommand("\(command)"))
     }
 }

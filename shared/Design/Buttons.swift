@@ -28,7 +28,7 @@ struct PillButtonStyle: ButtonStyle {
                 .type(style.height <= 44 && !style.fillsWidth ? .smallStrong : .button)
                 .multilineTextAlignment(.center)
                 // A short word must not break in the middle when the text is set large.
-                .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                .lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
                 .minimumScaleFactor(0.7)
                 .foregroundStyle(words)
                 .padding(.horizontal, style.fillsWidth ? 12 : 16)

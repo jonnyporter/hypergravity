@@ -13,7 +13,7 @@ enum WorkerFormatting {
             return "\(thousands)K"
         }
         let millions = Double(value) / 1_000_000.0
-        let text = millions.formatted(.number.precision(.fractionLength(0...1)).locale(CountWords.english))
+        let text = millions.formatted(.number.precision(.fractionLength(0...1)).locale(AppLanguage.locale))
         return "\(text)M"
     }
 
@@ -21,7 +21,7 @@ enum WorkerFormatting {
     static func usd(_ value: Double) -> String {
         let clamped = max(0, value)
         if clamped == 0 { return "$0" }
-        return String(format: "$%.2f", locale: CountWords.english, clamped)
+        return String(format: "$%.2f", locale: AppLanguage.locale, clamped)
     }
 
     /// "at 4:00 PM" today, "on Monday" within a week, or "on Jan 4" later. `nil` if in the past.
@@ -29,13 +29,13 @@ enum WorkerFormatting {
         let date = Date(timeIntervalSince1970: timestamp)
         guard date > now else { return nil }
         if calendar.isDate(date, inSameDayAs: now) {
-            return "at " + date.formatted(date: .omitted, time: .shortened)
+            return Copy.Screen.labelAt(date.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(AppLanguage.locale)))
         }
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day ?? 8
         if days < 7 {
-            return "on " + date.formatted(.dateTime.weekday(.wide))
+            return Copy.Screen.labelOn3(date.formatted(.dateTime.weekday(.wide).locale(AppLanguage.locale)))
         }
-        return "on " + date.formatted(.dateTime.month(.abbreviated).day())
+        return Copy.Screen.labelOn3(date.formatted(.dateTime.month(.abbreviated).day().locale(AppLanguage.locale)))
     }
 }
 

@@ -291,7 +291,7 @@ private struct FileRow: View {
         }
         .buttonStyle(.row)
         .accessibilityElement(children: .combine)
-        .accessibilityHint(row.file.isFolder ? (isOpen ? "Closes the folder" : "Opens the folder") : "Opens the file")
+        .accessibilityHint(row.file.isFolder ? (isOpen ? Copy.Screen.labelClosesTheFolder : Copy.Screen.labelOpensTheFolder) : Copy.Screen.labelOpensTheFile)
     }
 
     /// What Git leaves out is seldom meant, except for the files with keys.

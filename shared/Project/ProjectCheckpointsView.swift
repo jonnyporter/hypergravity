@@ -271,7 +271,7 @@ struct ProjectCheckpointsWords: Equatable, Sendable {
     static func movedAsideNote(for restore: ProjectCheckpointRestore) -> String? {
         guard !restore.movedAside.isEmpty else { return nil }
         let trimmed = restore.movedTo?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let folder = (trimmed?.isEmpty == false ? trimmed.map(PathWords.short) : nil) ?? "Quarantine"
+        let folder = (trimmed?.isEmpty == false ? trimmed.map(PathWords.short) : nil) ?? Copy.Screen.labelQuarantine
         return Copy.Project.movedAside(restore.movedAside.count, folder)
     }
 

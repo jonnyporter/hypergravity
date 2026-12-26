@@ -26,14 +26,14 @@ struct LoginTrouble: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        if let text = app.login.state == .needsApproval ? "macOS requires approval under Login Items." : app.login.problem {
+        if let text = app.login.state == .needsApproval ? Copy.Screen.labelMacosRequiresApprovalUnderLoginItems : app.login.problem {
             HStack(spacing: 12) {
                 Text(text)
                     .type(.macNote)
                     .foregroundStyle(HG.bad)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Button("Open Login Items") { app.login.openSettings() }
+                Button(Copy.Screen.labelOpenLoginItems) { app.login.openSettings() }
                     .buttonStyle(.macPill(isFilled: false, height: 28))
             }
             .padding(.bottom, 10)
@@ -49,7 +49,7 @@ struct ReachHint: View {
         if !app.phones.isEmpty, !app.login.isOn, !app.preferences.hidesReachHint {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 16) {
-                    Text("Your phone can reach this Mac only while Hypergravity is open.")
+                    Text(Copy.Screen.labelYourPhoneCanReachThisMacOnly)
                         .type(.macRow)
                         .foregroundStyle(HG.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -58,7 +58,7 @@ struct ReachHint: View {
                         Button(MacWords.opensAtStart) { app.login.set(true) }
                             .buttonStyle(.macPill(isFilled: false))
                     }
-                    CloseButton(label: "Dismiss") { app.preferences.hidesReachHint = true }
+                    CloseButton(label: Copy.Screen.labelDismiss) { app.preferences.hidesReachHint = true }
                 }
                 LoginTrouble().padding(.top, 6)
             }

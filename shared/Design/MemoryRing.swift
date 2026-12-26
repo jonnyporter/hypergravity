@@ -49,10 +49,10 @@ struct MemoryShare: Equatable, Sendable {
 
     var spoken: String {
         let model = isModelKnown
-            ? "\(MemoryWords.gigabytes(model)) of \(MemoryWords.gigabytes(total)) used by model"
-            : "Model share of \(MemoryWords.gigabytes(total)) unknown"
-        let disk = isModelMostlyOnDisk ? ", \(MemoryWords.gigabytes(modelOnDisk)) of the model moved to disk" : ""
-        return model + disk + ", \(MemoryWords.gigabytes(apps)) used by apps, \(MemoryWords.gigabytes(free)) free"
+            ? Copy.Screen.labelOfUsedByModel("\(MemoryWords.gigabytes(model))", "\(MemoryWords.gigabytes(total))")
+            : Copy.Screen.labelModelShareOfUnknown("\(MemoryWords.gigabytes(total))")
+        let disk = isModelMostlyOnDisk ? Copy.Screen.labelOfTheModelMovedToDisk("\(MemoryWords.gigabytes(modelOnDisk))") : ""
+        return model + disk + Copy.Screen.labelUsedByAppsFree("\(MemoryWords.gigabytes(apps))", "\(MemoryWords.gigabytes(free))")
     }
 }
 
@@ -82,7 +82,7 @@ struct MemoryRing: View {
         .aspectRatio(1, contentMode: .fit)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.6), value: share)
         .accessibilityElement()
-        .accessibilityLabel("Memory")
+        .accessibilityLabel(Copy.Screen.labelMemory)
         .accessibilityValue(share.spoken)
     }
 
@@ -171,8 +171,8 @@ struct LoadingHole: View {
         .frame(width: size, height: size)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.4), value: progress)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Loading")
-        .accessibilityValue(progress.map { "\(Int(($0 * 100).rounded())) percent" } ?? "")
+        .accessibilityLabel(Copy.Screen.labelLoading2)
+        .accessibilityValue(progress.map { Copy.Screen.labelPercent("\(Int(($0 * 100).rounded()))") } ?? "")
         .accessibilityAddTraits(.updatesFrequently)
     }
 }
@@ -195,6 +195,6 @@ struct QuietHole: View {
         }
         .frame(width: size, height: size)
         .accessibilityElement()
-        .accessibilityLabel("No connection")
+        .accessibilityLabel(Copy.Screen.labelNoConnection)
     }
 }

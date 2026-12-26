@@ -1258,14 +1258,14 @@ struct GuestLink: Codable, Equatable, Identifiable, Sendable {
         if remaining <= 0 { return Copy.Places.expired }
         let days = Int(remaining / 86_400)
         if days >= 1 {
-            return Copy.Places.expiresIn(CountWords.number(days, "day", "days"))
+            return Copy.Places.expiresIn(trPlural("CountWords.day", days, "{1} day", "{1} days", CountWords.number(days)))
         }
         let hours = Int(remaining / 3_600)
         if hours >= 1 {
-            return Copy.Places.expiresIn(CountWords.number(hours, "hour", "hours"))
+            return Copy.Places.expiresIn(trPlural("CountWords.hour", hours, "{1} hour", "{1} hours", CountWords.number(hours)))
         }
         let minutes = max(1, Int((remaining / 60).rounded()))
-        return Copy.Places.expiresIn(CountWords.number(minutes, "minute", "minutes"))
+        return Copy.Places.expiresIn(trPlural("CountWords.minute", minutes, "{1} minute", "{1} minutes", CountWords.number(minutes)))
     }
 }
 

@@ -111,7 +111,7 @@ struct ChangesScreen: View {
                                     if answer.isGitRepo, canRestore {
                                         Button { navigator.open(.chatRestore(chat)) } label: {
                                             LinkRowLabel(
-                                                title: Copy.Restore.name, note: "Back to before an earlier message",
+                                                title: Copy.Restore.name, note: Copy.Screen.labelBackToBeforeAnEarlierMessage,
                                                 hasRule: !filteredFiles.isEmpty && filteredFiles.last?.path != openPath
                                             )
                                         }
@@ -244,7 +244,7 @@ struct ChangesScreen: View {
     private var offlineRow: some View {
         VStack(alignment: .leading, spacing: 6) {
             if let updatedAt = chat.changesUpdatedAt {
-                Text(Copy.Changes.asOf(updatedAt.formatted(date: .omitted, time: .shortened)))
+                Text(Copy.Changes.asOf(updatedAt.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(AppLanguage.locale))))
                     .type(Sized.note)
                     .foregroundStyle(HG.muted)
             }
@@ -697,7 +697,7 @@ struct ChangesScreen: View {
                         ButtonPair(spacing: 12) {
                             Button(ChoiceWords.askAgent) { navigator.ask(ChoiceWords.aboutChanges, in: chat) }
                                 .buttonStyle(.pill(.outlined))
-                            Button("Commit") { navigator.open(.chatCommit(chat)) }
+                            Button(Copy.Screen.labelCommit) { navigator.open(.chatCommit(chat)) }
                                 .buttonStyle(.pill(.outlined))
                                 .disabled(!chat.isInReach)
                         }
@@ -706,7 +706,7 @@ struct ChangesScreen: View {
                     ButtonPair(spacing: 12) {
                         Button(ChoiceWords.askAgent) { navigator.ask(ChoiceWords.aboutChanges, in: chat) }
                             .buttonStyle(.pill(.outlined))
-                        Button("Commit") { navigator.open(.chatCommit(chat)) }
+                        Button(Copy.Screen.labelCommit) { navigator.open(.chatCommit(chat)) }
                             .buttonStyle(.pill())
                             .disabled(!chat.isInReach)
                     }
@@ -722,9 +722,9 @@ struct ChangesScreen: View {
     private func next(_ state: GitState) -> some View {
         let action: (title: String, isMerge: Bool)? = {
             switch state.next(hasChanges: false) {
-            case .push: return ("Push", false)
-            case .pullRequest: return ("Open pull request", false)
-            case let .bringBack(into: branch): return ("Merge into \(branch)", true)
+            case .push: return (Copy.Screen.labelPush, false)
+            case .pullRequest: return (Copy.Screen.labelOpenPullRequest, false)
+            case let .bringBack(into: branch): return (Copy.Screen.labelMergeInto("\(branch)"), true)
             case .branch, .commit, .nothing: return nil
             }
         }()
@@ -733,31 +733,37 @@ struct ChangesScreen: View {
                 .buttonStyle(.pill(.outlined))
                 .disabled(action.isMerge && !chat.isInReach)
         } else if let made = state.pullRequest, let page = URL(string: made.url) {
-            Button("Pull request \(made.number)") { openURL(page) }.buttonStyle(.pill(.outlined))
+            Button(Copy.Screen.labelPullRequest("\(made.number)")) { openURL(page) }.buttonStyle(.pill(.outlined))
         }
     }
 
     private var title: String {
-        guard let answer else { return chat.changesProblem == nil ? Copy.Changes.checking : "Couldn’t load changes" }
-        if !answer.isGitRepo { return "No Git here" }
-        if answer.files.isEmpty { return "No changes" }
-        return "\(CountWords.files(answer.files.count)) changed"
+        guard let answer else { return chat.changesProblem == nil ? Copy.Changes.checking : Copy.Screen.labelCouldnTLoadChanges }
+        if !answer.isGitRepo { return Copy.Screen.labelNoGitHere }
+        if answer.files.isEmpty { return Copy.Screen.labelNoChanges }
+        return Copy.Screen.labelChanged("\(CountWords.files(answer.files.count))")
+    }
+
+    private func withCode(_ value: String, _ message: (String) -> String) -> Text {
+        let marker = "\u{FFFC}"
+        let parts = message(marker).components(separatedBy: marker)
+        guard parts.count == 2 else { return Text(message(value)) }
+        return Text(parts[0]) + Text.code(value) + Text(parts[1])
     }
 
     private var note: Text? {
         guard let answer else { return nil }
         guard answer.isGitRepo else {
-            return Text("Hypergravity shows changes with Git. ")
-                + Text.code(PathWords.short(chat.session.workspacePath)) + Text(" isn’t a Git project.")
+            return withCode(PathWords.short(chat.session.workspacePath), Copy.Screen.labelHypergravityShowsChangesWithGit)
         }
         if answer.files.isEmpty {
-            guard let branch = answer.branch else { return Text("All changes are committed.") }
-            return Text("All changes are committed to ") + Text.code(branch) + Text(".")
+            guard let branch = answer.branch else { return Text(Copy.Screen.labelAllChangesAreCommitted) }
+            return withCode(branch, Copy.Screen.labelAllChangesAreCommittedTo)
         }
         let diffs = answer.files.map { FileDiff.cached($0.diff) }
         let sum = CountWords.changes(added: diffs.reduce(0) { $0 + $1.added }, removed: diffs.reduce(0) { $0 + $1.removed })
-        guard let branch = answer.branch else { return Text("Uncommitted changes. \(sum).") }
-        return Text("Uncommitted changes on ") + Text.code(branch) + Text(". \(sum).")
+        guard let branch = answer.branch else { return Text(Copy.Screen.labelUncommittedChanges("\(sum)")) }
+        return withCode(branch) { Copy.Screen.labelUncommittedChangesOn($0, sum) }
     }
 
     private func load() async {
@@ -870,7 +876,7 @@ struct FileRow: View {
             }
             .buttonStyle(.row)
             .accessibilityElement(children: .combine)
-            .accessibilityHint(isOpen ? "Hides changes" : "Shows changes")
+            .accessibilityHint(isOpen ? Copy.Screen.labelHidesChanges : Copy.Screen.labelShowsChanges)
             if isOpen {
                 OpenFile(
                     file: file,
@@ -903,16 +909,16 @@ struct FileRow: View {
         var what: String
         let status = file.status.trimmingCharacters(in: .whitespaces)
         if status == "??" || status.contains("A") {
-            what = "New"
+            what = Copy.Screen.labelNew
         } else if status.contains("D") {
-            what = "Deleted"
+            what = Copy.Screen.labelDeleted
         } else if status.contains("R") {
-            what = "Renamed"
+            what = Copy.Screen.labelRenamed
         } else {
-            what = diff.stops.count > 1 ? "Changed in \(CountWords.number(diff.stops.count)) places" : "Changed"
+            what = diff.stops.count > 1 ? Copy.Screen.labelChangedInPlaces("\(CountWords.number(diff.stops.count))") : Copy.Screen.labelChanged2
         }
         if file.isOwn == false { what = Copy.Changes.byOthers(what) }
-        return file.parentDir.isEmpty ? what : "\(what), in \(file.parentDir)"
+        return file.parentDir.isEmpty ? what : Copy.Screen.labelIn("\(what)", "\(file.parentDir)")
     }
 }
 
@@ -1108,7 +1114,7 @@ private struct OpenFile: View {
             .padding(.top, 2)
             .padding(.bottom, isCut ? 0 : 10)
             if isCut {
-                Button("Show \(CountWords.number(lineTotal - step3Limit)) more lines") { showsAll = true }
+                Button(Copy.Screen.labelShowMoreLines("\(CountWords.number(lineTotal - step3Limit))")) { showsAll = true }
                     .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
                     .padding(.horizontal, Space.side)
             }
@@ -1125,7 +1131,7 @@ private struct OpenFile: View {
                 .padding(.top, 2)
                 .padding(.bottom, isCut ? 0 : 14)
             if isCut {
-                Button("Show \(place.lines.count - legacyLimit) more lines") { showsAll = true }
+                Button(Copy.Screen.labelShowMoreLines("\(place.lines.count - legacyLimit)")) { showsAll = true }
                     .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
                     .padding(.horizontal, Space.side)
             }
@@ -1153,7 +1159,7 @@ private struct OpenFile: View {
     private var emptyDiffText: some View {
         // The sentences of a document say what changed.
         if file.docLines.isEmpty {
-            Text("No line changes to show for this file.")
+            Text(Copy.Screen.labelNoLineChangesToShowForThis)
                 .type(.small)
                 .foregroundStyle(HG.muted)
                 .padding(.horizontal, Space.side)
@@ -1175,7 +1181,7 @@ private struct OpenFile: View {
                 : AnyLayout(HStackLayout(spacing: 14))
             layout {
                 if hasFile {
-                    Button("Show full file", action: onShowFile)
+                    Button(Copy.Screen.labelShowFullFile, action: onShowFile)
                         .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
                 }
                 if canMarkFine {
@@ -1193,13 +1199,13 @@ private struct OpenFile: View {
                         showsAll = usesStep3Diff
                     } label: {
                         HStack(spacing: 8) {
-                            Text("\(CountWords.number(safeIndex + 1)) of \(CountWords.number(diff.stops.count)) places")
+                            Text(Copy.Screen.labelOfPlaces("\(CountWords.number(safeIndex + 1))", "\(CountWords.number(diff.stops.count))"))
                             Chevron().foregroundStyle(HG.dim)
                         }
                     }
                     .buttonStyle(.quiet(HG.muted, .label, alignment: .trailing))
                     .accessibilityValue(diff.stops[safeIndex].lines.first?.number.map(Copy.Review.noteOnLine) ?? "")
-                    .accessibilityHint("Shows next change")
+                    .accessibilityHint(Copy.Screen.labelShowsNextChange)
                 }
             }
             .padding(.horizontal, Space.side)
