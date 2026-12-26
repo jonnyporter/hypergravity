@@ -205,15 +205,17 @@ def _pieces(value: str) -> Iterator[str]:
 
 
 _IN_JSON = re.compile(r'"([\w.-]+)"\s*:\s*"((?:\\.|[^"\\\n])*)"', re.ASCII)
+# Start only at the first character of an assignment name. Retrying every
+# suffix on long document lines without an equals sign takes quadratic time.
 _QUOTED_WITH_A_NAME = re.compile(
-    r'([\w.-]+)[ \t]*=[ \t]*(?:"((?:\\.|[^"\\\n])*)"|\'((?:\\.|[^\'\\\n])*)\'|`((?:\\.|[^`\\\n])*)`)',
+    r'(?<![\w.-])([\w.-]+)[ \t]*=[ \t]*(?:"((?:\\.|[^"\\\n])*)"|\'((?:\\.|[^\'\\\n])*)\'|`((?:\\.|[^`\\\n])*)`)',
     re.ASCII,
 )
 _EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}\b", re.ASCII)
 _MAYBE_WITH_A_NAME = re.compile(r"(?:([\w.-]+)=)?([^\s\"'`,;<>()=“”‘’\[\]{}=]{6,}=*)", re.ASCII)
 _PRIVATE_KEY_HEADER = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----")
 _QUERY_PARAM = re.compile(r"[?&;]([\w.-]+)=([^&;\s\"'`<>()]+)", re.ASCII)
-_INLINE_ASSIGN = re.compile(r"([\w.-]+)[ \t]*=[ \t]*([^\s\"'`,;<>()=“”‘’\[\]{}=]{6,}=*)", re.ASCII)
+_INLINE_ASSIGN = re.compile(r"(?<![\w.-])([\w.-]+)[ \t]*=[ \t]*([^\s\"'`,;<>()=“”‘’\[\]{}=]{6,}=*)", re.ASCII)
 # Excludes short `sk_`/`rk_` so paths like `src/sk_utils.py` stay allowed.
 _TOKEN_PREFIX_IN_TEXT = re.compile(
     r"(?<![A-Za-z0-9_-])(?:sk_live_|sk_test_|rk_live_|rk_test_|sk-|whsec_|gh[opsu]_|github_pat_|glpat-|xox[abepr]-|shpat_|npm_|AKIA|SG\.)"

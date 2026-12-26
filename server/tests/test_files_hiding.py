@@ -394,3 +394,19 @@ async def test_keys_in_commits_of_an_agent_stay_out_of_main(repo: Path, is_taken
     with pytest.raises(git_work.LooksSecret):
         await git_work.bring_back(copy, str(repo))
     assert git(repo, "log", "--format=%s") == "First"
+
+
+def test_long_document_word_does_not_stall_secret_filtering() -> None:
+    import time
+
+    from hypergravity_server.files.hiding import has_secret
+
+    word = "a" * 18_000
+    start = time.process_time()
+    assert not has_secret(word)
+    assert without_secrets(word) == word
+    assert time.process_time() - start < 1
+    for suffix in (f'API_KEY="{KEY}"', f"API_KEY={KEY}"):
+        text = f"{word} {suffix}"
+        assert has_secret(text)
+        assert KEY not in without_secrets(text)
