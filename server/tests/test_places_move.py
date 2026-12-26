@@ -1074,11 +1074,18 @@ async def test_guarded_work_and_tools_routes_enforce_auth_before_409(tmp_path: P
             assert (await phone_look.request("DELETE", f"/api/sessions/{sid}/review")).status == 403
             assert (await phone_look.request("DELETE", f"/api/sessions/{sid}/checks")).status == 403
             assert (await phone_look.request("DELETE", f"/api/sessions/{sid}/land")).status == 403
-            # Callers admitted by the route get 409 when locked (reset-care has require_auth only).
+            assert (await phone_look.request("POST", f"/api/sessions/{sid}/reset-care")).status == 403
             assert (await phone_look.request("POST", f"/api/sessions/{sid}/seen")).status == 409
-            assert (await phone_look.request("POST", f"/api/sessions/{sid}/reset-care")).status == 409
         finally:
             await phone_look.leave()
+
+        # Only a phone allowed to reset care can see the move lock on that route.
+        p_all = await mac.post("/api/pairing", json={"kind": "phone", "rights": "all"})
+        phone_all = await DoorPhone.connect(Keys.from_code(p_all.json()["pairing_uri"]), port)
+        try:
+            assert (await phone_all.request("POST", f"/api/sessions/{sid}/reset-care")).status == 409
+        finally:
+            await phone_all.leave()
 
 
 async def test_receive_rejects_equal_epoch_non_owner_and_aborted_replay(tmp_path: Path) -> None:
