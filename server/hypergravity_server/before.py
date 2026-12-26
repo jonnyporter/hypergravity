@@ -113,6 +113,7 @@ class RoomBefore(Room):
     def came(self, peer: str, text: str) -> None:
         try:
             told = json.loads(text)
+            talk: _Talk | None
             if told.get("type") == "wormhole_hello":
                 self.left(peer)
                 while len(self._talks) >= MAX_PEERS:
