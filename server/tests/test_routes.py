@@ -148,6 +148,8 @@ _ROUTES = {
     f"POST {_SESSION}/parts/undo": 404,
     f"PATCH {_SESSION}/parts/include": 404,
     f"PUT {_SESSION}/fine": 404,
+    f"POST {_SESSION}/review": 404,
+    f"DELETE {_SESSION}/review": 404,
     f"GET {_SESSION}/checks": 404,
     f"POST {_SESSION}/checks": 404,
     f"DELETE {_SESSION}/checks": 404,

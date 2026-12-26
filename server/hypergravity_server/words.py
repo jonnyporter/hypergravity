@@ -1641,6 +1641,41 @@ AGENT_RUNNING_UNDO: Sentence = "The agent is still working. Stop it first."
 BAD_FILE_PATH: Sentence = "This path isn’t valid in this project."
 
 
+# ------------------------------------------------------------ second-agent review
+
+# No ready agent is available to run a second-agent review.
+# words: draft
+NO_REVIEW_AGENT: Sentence = "No ready agent on this Mac to review these changes."
+
+# No local model is available when reviewing locally.
+# words: draft
+NO_LOCAL_MODEL: Sentence = "No local model is ready to review these changes."
+
+# The session has no non-secret changes for a reviewer to inspect.
+# words: draft
+NO_CHANGES_TO_REVIEW: Sentence = "No changes to review yet."
+
+# Only secret files changed, so nothing is sent to a reviewer.
+# words: draft
+REVIEW_SECRET_ONLY: Sentence = "Only secret files changed, so nothing was sent for review."
+
+# Generic failure sentence when a second-agent review cannot finish.
+# words: draft
+REVIEW_FAILED: Sentence = "Couldn’t complete the review."
+
+# The review exceeded its time limit.
+# words: draft
+REVIEW_TIMED_OUT: Sentence = "The review timed out. Try again."
+
+# The reviewer completed without returning any text.
+# words: draft
+REVIEW_EMPTY_REPLY: Sentence = "The reviewer returned no feedback."
+
+# A newer review request or cancel arrived before this review started.
+# words: draft
+REVIEW_SUPERSEDED: Sentence = "This review was replaced or stopped before it started."
+
+
 # ------------------------------------------------------ custom endpoints
 
 # A custom endpoint address does not use https:// and is not on this Mac.

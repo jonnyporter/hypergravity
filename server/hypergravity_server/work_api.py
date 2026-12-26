@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Coroutine
+from collections.abc import AsyncIterator, Callable, Coroutine
+from contextlib import asynccontextmanager
 from pathlib import Path
 import sqlite3
 from typing import Annotated, Any, Literal
@@ -21,7 +22,7 @@ from .git_api import Session
 from .git_run import GitProblem
 from .git_work import project_of
 from .local_api import require_this_mac
-from .models import CommentSide, LineComment, SessionSummary, Work
+from .models import AgentID, CommentSide, LineComment, SessionSummary, Work
 from .races import (
     CreateRaceRequest,
     KeepRaceRequest,
@@ -67,10 +68,13 @@ from .work_projects import (
 from .work_review import (
     ReviewConflict,
     ReviewForbidden,
+    ReviewMissing,
+    WorkReviewer,
     set_fine,
     set_part_included,
     undo_part,
 )
+from .work import ChangeReview
 from .work_steps import StepRefused, StepRequest, WorkSteps
 
 
@@ -155,6 +159,10 @@ class FineMarkRequest(BaseModel):
     fine: bool
 
 
+class ReviewRequest(BaseModel):
+    agent_id: AgentID | None = None
+
+
 async def _checked_project(path: str, request: Request) -> str:
     folder = Path(path).expanduser()
     if not folder.is_absolute():
@@ -194,6 +202,17 @@ async def as_it_is_now(session: SessionSummary, request: Request) -> SessionSumm
 
 
 def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
+    orig_lifespan = app.router.lifespan_context
+
+    @asynccontextmanager
+    async def _review_lifespan(target: FastAPI) -> AsyncIterator[Any]:
+        async with orig_lifespan(target) as state:
+            if hasattr(target.state, "agent") and hasattr(target.state, "work"):
+                await _reviewer_of_app(target).reconcile_startup()
+            yield state
+
+    app.router.lifespan_context = _review_lifespan
+
     look_guards = [Depends(require_auth), allow("look")]
     answer_guards = [Depends(require_auth), allow("answer")]
     all_guards = [Depends(require_auth), allow("all")]
@@ -362,6 +381,32 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
         except (ReviewConflict, GitProblem) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
+    @app.post("/api/sessions/{session_id}/review", dependencies=all_guards, status_code=202)
+    async def start_session_review(
+        session: Session, request: Request, body: ReviewRequest | None = None
+    ) -> ChangeReview:
+        try:
+            return await _reviewer_of(request).start(
+                session, agent_id=body.agent_id if body is not None else None
+            )
+        except ReviewMissing as exc:
+            raise HTTPException(status_code=404, detail="Session not found") from exc
+        except ReviewForbidden as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except (ReviewConflict, GitProblem) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.delete("/api/sessions/{session_id}/review", dependencies=answer_guards)
+    async def cancel_session_review(
+        session: Session, request: Request
+    ) -> ChangeReview:
+        try:
+            return await _reviewer_of(request).cancel(session)
+        except ReviewMissing as exc:
+            raise HTTPException(status_code=404, detail="Session not found") from exc
+        except (ReviewConflict, GitProblem) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
     @app.get("/api/sessions/{session_id}/checks", dependencies=look_guards)
     async def get_checks(session: Session, request: Request) -> CheckAnswer:
         """What can be run in its project, how it stands, and what counts."""
@@ -522,6 +567,19 @@ def _agreed_of(request: Request) -> WorkAgreed:
         agreed = WorkAgreed(state.agent, state.projects, state.work)
         state.agreed = agreed
     return agreed
+
+
+def _reviewer_of_app(app: FastAPI) -> WorkReviewer:
+    state = app.state
+    reviewer: WorkReviewer | None = getattr(state, "reviewer", None)
+    if reviewer is None:
+        reviewer = WorkReviewer(state.agent, state.work)
+        state.reviewer = reviewer
+    return reviewer
+
+
+def _reviewer_of(request: Request) -> WorkReviewer:
+    return _reviewer_of_app(request.app)
 
 
 async def _comment_scrubber(
