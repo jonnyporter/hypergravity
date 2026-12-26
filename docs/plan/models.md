@@ -265,7 +265,7 @@ Every line is one JSON object. Orders have a number `id`, and each event carries
 - When they can't give enough, macOS takes parts of the model's files out of memory and reads them from the drive again for every word. That is a hundred times slower, and slows down the whole Mac, while macOS still says that memory is free. So it is looked every 15 seconds whether parts of the model went out of memory. After three times in a row an answer ends with "The model ran out of memory", and a model that nobody uses is unloaded.
 - What a loaded model takes (`memory_bytes`) is counted, not estimated: the own memory of its program, and as much of the model's files as is in memory, those of the helper model included. That is what macOS keeps locked for it, within 0.4 GB, and it is the same whether the files were in memory before or not. Gemma 4 31B with weights of 18.7 GB: 22.3 GB after loading and 22.4 GB after an answer, while the locked memory of the Mac grew by 21.9 and 22.3 GB. An MLX model copies its weights, so all of it is the program's own: 8.2 GB, and 8.0 GB locked.
 - The Activity Monitor and `footprint` leave out files that are used where they are. For the same Gemma 4 they show 3.6 GB.
-- Models of the Inkling 2 family need working memory for each pair of words in llama.cpp, 9.8 GB for 65,536 tokens. They read 128 or 256 tokens at once instead of 512 where there is no room for that.
+- Models of the Inkling 2 family look at the distance of each two words. llama.cpp writes that into a table for each step, 7.1 GB with 65,536 tokens and twice as much with 131,072. With our change the graphics chip looks the distance up while it reads: 0.8 GB, for any length.
 
 ## Safety
 
