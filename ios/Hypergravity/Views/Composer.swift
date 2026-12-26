@@ -209,7 +209,7 @@ struct ComposerBar: View {
             }
         }
         .looksForKeys(in: chat.draft, keys)
-        .onChange(of: picksPictures || showsReach || pendingTrustAction != nil) { _, covered in
+        .onChange(of: picksPictures || pendingTrustAction != nil) { _, covered in
             if covered { chat.voice.cancelAll() }
         }
         .task(id: chat.socket.agentState.isActive) {

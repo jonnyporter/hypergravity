@@ -38,6 +38,11 @@ struct ChatScreen: View {
 
     private var isOnTop: Bool { navigator.path.last == .chat(chat) }
 
+    private var showsComposer: Bool {
+        isOnTop && isWritableHere && !showsTip && !showsShareSheet && !showsMoveSheet && !showsReach
+            && !confirmsFork && !confirmsResetCare && navigator.workersSheet == nil && presentedTerminal.wrappedValue == nil
+    }
+
     /// While the keyboard is open on a small phone, or with very large text.
     private var isTight: Bool { isTyping && (typeSize.isAccessibilitySize || height < 440) }
 
@@ -140,7 +145,7 @@ struct ChatScreen: View {
                 )
             }
             if !isTight, !chat.agreed.isUnsupported, chat.agreed.agreed != nil {
-                AgreedStrip(agreed: chat.agreed, isInReach: chat.isInReach)
+                AgreedStrip(agreed: chat.agreed, isInReach: chat.isInReach, onEdit: chat.voice.cancelAll)
             }
             if !isTight {
                 if let move = activeMove {
@@ -209,7 +214,7 @@ struct ChatScreen: View {
         .screen()
         .environment(\.isMacInReach, chat.isInReach)
         .onAppear { chat.open() }
-        .onChange(of: isOnTop && isWritableHere && !showsTip && !showsShareSheet && !showsMoveSheet && navigator.workersSheet == nil) { _, visible in
+        .onChange(of: showsComposer) { _, visible in
             if !visible { chat.voice.cancelAll() }
         }
         .onChange(of: scenePhase) { _, phase in
@@ -830,6 +835,7 @@ private struct SetupStatusStrip: View {
 struct AgreedStrip: View {
     @ObservedObject var agreed: AgreedWork
     let isInReach: Bool
+    let onEdit: () -> Void
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var isExpanded = false
@@ -878,7 +884,10 @@ struct AgreedStrip: View {
             .accessibilityElement(children: .combine)
             .accessibilityHint(Copy.Agreed.opensDetails)
 
-            Button(Copy.Agreed.edit) { isEditing = true }
+            Button(Copy.Agreed.edit) {
+                onEdit()
+                isEditing = true
+            }
                 .plainButton()
                 .disabled(!isInReach)
         }
@@ -1393,7 +1402,10 @@ private struct Conversation: View {
                 )
                 .contextMenu {
                     Button("Copy") { UIPasteboard.general.string = message.content }
-                    Button("Restore files to before this") { restoring = message }
+                    Button("Restore files to before this") {
+                        chat.voice.cancelAll()
+                        restoring = message
+                    }
                 }
             }
         case let .activity(activity):

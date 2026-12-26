@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -19,6 +20,10 @@ struct MessageBox<Choices: View, Actions: View>: View {
     var pins: Binding<[PreviewPin]>? = nil
     /// Optional voice controls for on-device dictation and guarded audio clip recording.
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.isInFront) private var isInFront
+    @Environment(WindowModel.self) private var window
+    @State private var hostID: ObjectIdentifier?
+    @State private var sheetPresented = false
     var voice: VoiceControlsModel? = nil
     var voiceSource: DictationSource? = nil
     var acceptsAudio = false
@@ -41,6 +46,11 @@ struct MessageBox<Choices: View, Actions: View>: View {
     static var mostPictures: Int { 6 }
 
     private var activeCapture: WindowCapture { windowCapture ?? ownedCapture }
+
+    private var showsVoice: Bool {
+        hostID != nil && isInFront && scenePhase == .active && !window.isSearching && window.finding == nil
+            && !window.isImporting && window.ask == nil && !sheetPresented
+    }
 
     private var dictionaryTaskID: String {
         guard let voice, let voiceSource else { return "" }
@@ -150,8 +160,18 @@ struct MessageBox<Choices: View, Actions: View>: View {
             }
             chipIDs.sync(count: new)
         }
-        .onChange(of: scenePhase) { _, phase in
-            if phase != .active { voice?.cancelAll() }
+        .background(WindowReader { host in
+            hostID = host.map(ObjectIdentifier.init)
+            sheetPresented = host?.attachedSheet != nil
+        })
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willBeginSheetNotification)) { note in
+            if let host = note.object as? NSWindow, ObjectIdentifier(host) == hostID { sheetPresented = true }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEndSheetNotification)) { note in
+            if let host = note.object as? NSWindow, ObjectIdentifier(host) == hostID { sheetPresented = false }
+        }
+        .onChange(of: showsVoice, initial: true) { _, visible in
+            window.setVoiceVisible(voice, visible)
         }
         .onChange(of: voiceSource?.identityKey) { _, _ in voice?.cancelAll() }
         .onChange(of: acceptsAudio) { _, new in
@@ -172,7 +192,7 @@ struct MessageBox<Choices: View, Actions: View>: View {
         .onChange(of: ObjectIdentifier(activeCapture)) { _, _ in bindCaptureCallback() }
         .onDisappear {
             activeCapture.disarm()
-            voice?.cancelAll()
+            window.setVoiceVisible(voice, false)
         }
         .sheet(
             isPresented: Binding(
@@ -207,7 +227,7 @@ struct MessageBox<Choices: View, Actions: View>: View {
                     isImportedPhoneSession: isImportedPhoneSession,
                     showModeMenu: showAudioModePicker
                 )
-                .disabled(isImportedPhoneSession || (voice.state.mode == .recordAudio && voice.state.attachedClip != nil))
+                .disabled(!showsVoice || isImportedPhoneSession || (voice.state.mode == .recordAudio && voice.state.attachedClip != nil))
             }
             actions
         }

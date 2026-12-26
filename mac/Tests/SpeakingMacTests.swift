@@ -408,6 +408,32 @@ final class SpeakingMacTests: XCTestCase {
         XCTAssertNil(model.state.attachedClip)
     }
 
+    func testCoveringTheComposerStopsCaptureWithoutDiscardingTheDraft() async {
+        let window = WindowModel()
+        let (model, input, recorder, _, _) = makeModel()
+        window.setVoiceVisible(model, true)
+        await model.startRecording(acceptsAudio: true, isImportedPhoneSession: false)
+        XCTAssertTrue(recorder.isRecording)
+        window.setVoiceVisible(model, false)
+        XCTAssertFalse(recorder.isRecording)
+        XCTAssertNil(window.visibleVoice)
+        XCTAssertNil(model.state.attachedClip)
+
+        let clip = AudioPayload(id: "saved", rawData: Data([1]), durationSeconds: 1)
+        model.state.attachedClip = clip
+        window.setVoiceVisible(model, true)
+        var draft = "Typed"
+        await model.startDictation(origin: .userDictateTap, source: nil,
+                                   currentDraft: { draft }, onDraftChange: { draft = $0 })
+        XCTAssertTrue(input.isListening)
+        let late = input.onFinal
+        window.setVoiceVisible(model, false)
+        late?("ignored")
+        XCTAssertFalse(input.isListening)
+        XCTAssertEqual(draft, "Typed")
+        XCTAssertEqual(model.state.attachedClip, clip)
+    }
+
     func testSilentStopAndLateWordsAfterCancellationLeaveDraftAlone() async {
         let (model, input, _, _, playback) = makeModel()
         var draft = "Typed"

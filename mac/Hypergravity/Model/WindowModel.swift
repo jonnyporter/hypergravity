@@ -172,6 +172,19 @@ final class WindowModel {
     var isImporting = false
     var ask: Ask?
     @ObservationIgnored lazy var startVoice = VoiceControlsModel()
+    @ObservationIgnored private(set) weak var visibleVoice: VoiceControlsModel?
+
+    func setVoiceVisible(_ model: VoiceControlsModel?, _ visible: Bool) {
+        guard let model else { return }
+        if visible {
+            if visibleVoice !== model { visibleVoice?.cancelAll() }
+            visibleVoice = model
+        } else if visibleVoice === model {
+            visibleVoice = nil
+            model.cancelAll()
+        }
+    }
+
     var new = NewSession() {
         didSet {
             if new.text.isEmpty { preparedSource = nil }

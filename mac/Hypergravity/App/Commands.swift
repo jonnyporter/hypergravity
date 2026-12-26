@@ -40,7 +40,8 @@ extension Desk {
             if command == .readAloud {
                 return VoiceControlsModel.lastAssistantAnswer(in: conversation.socket.messages) != nil
             }
-            return !session.isImportedPhone && !conversation.sendingDraft && conversation.voice.state.attachedClip == nil
+            return current.visibleVoice === conversation.voice && !session.isImportedPhone
+                && !conversation.sendingDraft && conversation.voice.state.attachedClip == nil
         case .nextWaiting: return !app.groups.waiting.isEmpty
         case .previousSession, .nextSession:
             guard let first = app.groups.all.first else { return false }
@@ -171,6 +172,7 @@ extension Desk {
             read = { [weak conversation] in conversation?.draft ?? "" }
             write = { [weak conversation] in conversation?.draft = $0 }
         } else { return }
+        guard window.visibleVoice === voice else { return }
         if voice.isBusy { voice.stopActiveCapture(); return }
         guard voice.setMode(.dictate, acceptsAudio: false, isImportedPhoneSession: false) else { return }
         voice.toggleMic(source: source, currentDraft: read, onDraftChange: write,
