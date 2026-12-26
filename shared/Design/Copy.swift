@@ -5958,6 +5958,72 @@ enum Copy {
         static let openMacView = "Open Preview on your Mac to use the browser."
         // words: draft
         static let updateMac = "Update Hypergravity on your Mac to use Preview and Proof."
+        // words: draft
+        static let reloadFailed = "Reload failed"
+        // words: draft
+        static let showOlder = "Show older"
+        // words: draft
+        static let showAll200 = "Show all 200"
+        // words: draft
+        static let clear = "Clear"
+        // words: draft
+        static let back = "Back"
+        // words: draft
+        static let forward = "Forward"
+        // words: draft
+        static let cancel = "Cancel"
+        // words: draft
+        static let confirmSignIn = "Sign in"
+        // words: draft
+        static let signInOriginLabel = "Site origin"
+        // words: draft
+        static let signInActiveHeading = "Signed-in sites"
+        // words: draft
+        static let signInNoActive = "No active sign-ins for this project."
+        // words: draft
+        static let signInInvalidOrigin = "Enter an exact https:// address or a running port on this Mac."
+        // words: draft
+        static let signInMacAppMissing = "Restart Hypergravity to connect Preview sign-in and proof controls."
+        // words: draft
+        static let signInBlocked = "Couldn’t clear the sign-in flag because Preview data is still present."
+        // words: draft
+        static let recording = "Recording"
+        // words: draft
+        static let recordingLimit = "Recording reached the 60-second limit."
+        // words: draft
+        static let recordingTooLarge = "Recording reached the 20 MB limit and stopped."
+        // words: draft
+        static let recordingFailed = "Couldn’t record preview."
+        // words: draft
+        static let captureFailed = "Couldn’t capture preview."
+        // words: draft
+        static let findPlaceholder = "Find on page"
+        // words: draft
+        static let previousMatch = "Previous match"
+        // words: draft
+        static let nextMatch = "Next match"
+        // words: draft
+        static let closeFind = "Close find"
+        // words: draft
+        static let consoleTitle = "Console"
+        // words: draft
+        static let networkTitle = "Network"
+        // words: draft
+        static let helperUnavailable = "Helper isn’t reachable. Showing last frame."
+        // words: draft
+        static let connectionRefused = "Couldn’t reach this address. Check that the app is running."
+        // words: draft
+        static let openPreviewForProof = "Open a running app in Preview to capture a picture."
+        // words: draft
+        static let sizeLabel = "Preview size"
+        // words: draft
+        static let zoomLabel = "Zoom"
+        // words: draft
+        static let modeLabel = "Preview mode"
+        // words: draft
+        static let pinHint = "Hold Option and click an element to point at it."
+        // words: draft
+        static func afterReading(_ host: String) -> String { "After reading \(host)" }
     }
 
     enum Proof {
