@@ -104,6 +104,8 @@ from .tools import (
     get_workspace_git_changes,
     read_workspace_file_raw,
 )
+from .tools_api import prune_allowed_tools, register_tools_routes
+from .tools_store import ToolsStore
 from .work_api import register_work_routes
 from .workers_api import register_worker_routes
 from .work_keeper import WorkKeeper
@@ -718,6 +720,11 @@ def create_app(
         await search.start()
         app.state.live_sockets = set()
         app.state.model_memory = ModelMemory()
+        tools_store = ToolsStore(
+            on_prune_tools=lambda server_id, names: prune_allowed_tools(database, projects, server_id, names)
+        )
+        await tools_store.start()
+        app.state.tools = tools_store
         lm_client.tell_everyone(broadcaster.broadcast_all)
 
         should_mdns = (
@@ -777,6 +784,7 @@ def create_app(
             await finder.close()
             await files.close()
             await steps.close()
+            await tools_store.close()
             await agent.shutdown()
             await races.close()
             events.close_all()
@@ -828,6 +836,7 @@ def create_app(
     register_work_routes(app, require_auth)
     register_file_routes(app, require_auth, socket_is_allowed)
     register_model_routes(app, require_auth, require_this_mac)
+    register_tools_routes(app, require_auth, require_this_mac)
     register_first_start_routes(app, require_auth)
 
     @app.get("/health")
