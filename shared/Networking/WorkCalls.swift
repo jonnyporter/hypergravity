@@ -529,7 +529,7 @@ struct StepRequestBody: Encodable, Equatable, Sendable {
     }
 }
 
-extension APIClient: AgreedHelper, ChecksHelper, MergeQueueHelper, PullRequestHelper, WhyLineHelper {
+extension APIClient: AgreedHelper, ChecksHelper, MergeQueueHelper, PullRequestHelper, WhyLineHelper, MultiRepoHelper {
     /// Everything that waits for an answer, over all sessions.
     func fetchPending() async throws -> PendingWork {
         try await send(method: "GET", path: "/api/pending", timeout: 15)
@@ -926,5 +926,67 @@ extension APIClient: AgreedHelper, ChecksHelper, MergeQueueHelper, PullRequestHe
             query.append(URLQueryItem(name: "session_id", value: sessionID))
         }
         return try await send(method: "GET", path: "/api/project/why-line", queryItems: query, timeout: 30)
+    }
+
+    // MARK: - Multi-repository projects
+
+    func fetchProjectRepos(path: String) async throws -> ProjectReposSnapshot {
+        try await send(
+            method: "GET", path: "/api/project",
+            queryItems: [URLQueryItem(name: "path", value: path)], timeout: 30
+        )
+    }
+
+    func updateProjectRepos(_ choices: [ProjectRepoChoice], path: String) async throws -> ProjectReposSnapshot {
+        try await send(
+            method: "PATCH", path: "/api/project",
+            queryItems: [URLQueryItem(name: "path", value: path)],
+            body: UpdateProjectReposRequest(repos: choices), timeout: 30
+        )
+    }
+
+    func fetchMultiRepoChanges(sessionID: String, ignoreSpace: Bool = false) async throws -> MultiRepoChangesResponse {
+        let query = ignoreSpace ? [URLQueryItem(name: "ignore_space", value: "true")] : []
+        let path = "/api/sessions/\(try ProjectPath.segment(sessionID))/changes"
+        return try await send(method: "GET", path: path, queryItems: query, timeout: 20)
+    }
+
+    func fetchMultiRepoChecks(sessionID: String) async throws -> MultiRepoChecksResponse {
+        let path = "/api/sessions/\(try ProjectPath.segment(sessionID))/checks"
+        return try await send(method: "GET", path: path, timeout: 40)
+    }
+
+    func fetchClash(sessionID: String, repo: String?, with other: String?) async throws -> ClashDetail {
+        var query: [URLQueryItem] = []
+        if let repo, !repo.isEmpty { query.append(URLQueryItem(name: "repo", value: repo)) }
+        if let other, !other.isEmpty { query.append(URLQueryItem(name: "with", value: other)) }
+        let path = "/api/sessions/\(try ProjectPath.segment(sessionID))/clash"
+        return try await send(method: "GET", path: path, queryItems: query, timeout: 60)
+    }
+
+    func commitRepos(sessionID: String, _ request: MultiRepoCommitRequest) async throws -> MultiRepoCommitResponse {
+        let path = "/api/sessions/\(try ProjectPath.segment(sessionID))/git/commit"
+        return try await send(method: "POST", path: path, body: request, timeout: 900)
+    }
+
+    func pushAll(sessionID: String, _ request: PushAllRequest) async throws -> PushAllResponse {
+        let path = "/api/sessions/\(try ProjectPath.segment(sessionID))/push-all"
+        return try await send(method: "POST", path: path, body: request, timeout: 320)
+    }
+
+    func openPullRequests(sessionID: String, _ request: MultiRepoPullRequestsRequest) async throws -> MultiRepoPullRequestsResponse {
+        let path = "/api/sessions/\(try ProjectPath.segment(sessionID))/pull-requests"
+        return try await send(method: "POST", path: path, body: request, timeout: 400)
+    }
+
+    func undoMerge(sessionID: String, _ request: UndoMergeRequest) async throws -> UndoMergeResponse {
+        let path = "/api/sessions/\(try ProjectPath.segment(sessionID))/undo-merge"
+        return try await send(method: "POST", path: path, body: request, timeout: 120)
+    }
+
+    func landRepos(sessionID: String, _ request: MultiRepoLandRequest) async throws -> Work? {
+        let path = "/api/sessions/\(try ProjectPath.segment(sessionID))/land"
+        let answer: WorkAnswer = try await send(method: "POST", path: path, body: request, timeout: 900)
+        return answer.work
     }
 }

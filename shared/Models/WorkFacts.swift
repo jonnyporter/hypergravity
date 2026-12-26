@@ -23,11 +23,11 @@ extension Work {
     func steps(on place: WorkPlace, besides others: Set<Action> = []) -> [Step] {
         let own: Set<Action>
         switch place {
-        case .changes: own = []
+        case .changes: own = [.pushAll]
         case .checks: own = [.fixChecks]
         case .clash: own = [.fixClash]
         // What stands in the way belongs here as well, so that nobody has to look for the next step.
-        case .main: own = [.land, .stop, .pullRequest, .openRequest, .push, .cleanUp, .fixClash, .showClash, .fixChecks, .showChecks]
+        case .main: own = [.land, .stop, .pullRequest, .openRequest, .push, .pushAll, .undoMerge, .cleanUp, .fixClash, .showClash, .fixChecks, .showChecks]
         }
         return steps.filter { step in step.action.map { own.contains($0) && !others.contains($0) } ?? false }
     }
@@ -54,8 +54,25 @@ struct WorkFact: Equatable, Identifiable, Sendable {
 
     /// A session that changed nothing has none.
     static func all(_ work: Work) -> [WorkFact] {
-        guard let changes = work.changes, changes.files > 0 || changes.commits > 0 else { return [] }
-        let facts = [Self.changes(changes), work.checks.map(checks), clash(work), work.main.map(main)].compactMap { $0 }
+        let changes: Work.Changes?
+        if let direct = work.changes {
+            changes = direct
+        } else if work.isMultiRepo, let repos = work.repos {
+            let combined = MultiRepo.combinedChanges(in: repos)
+            changes = (combined.files > 0 || combined.commits > 0) ? combined : nil
+        } else {
+            changes = nil
+        }
+        guard let changes, changes.files > 0 || changes.commits > 0 else { return [] }
+        let checkSource = work.checks ?? (work.isMultiRepo ? work.repos.flatMap(MultiRepo.weakestChecks) : nil)
+        let mainSource = work.main ?? (work.isMultiRepo ? work.repos.flatMap(MultiRepo.weakestRepo)?.main : nil)
+        let participatingCount = work.isMultiRepo ? (work.repos.map(MultiRepo.participatingRepos)?.count ?? 0) : 0
+        let facts = [
+            Self.changes(changes),
+            checkSource.map(Self.checks),
+            clash(work, main: mainSource),
+            mainSource.map { main($0, participatingCount: participatingCount) },
+        ].compactMap { $0 }
         // It takes a moment to find these out. One by one they would need a second line on a
         // phone, and give it back right after.
         guard facts.filter(\.isOpen).count > 1 else { return facts }
@@ -91,12 +108,13 @@ struct WorkFact: Equatable, Identifiable, Sendable {
         }
     }
 
-    private static func clash(_ work: Work) -> WorkFact? {
+    private static func clash(_ work: Work, main: Work.Main?) -> WorkFact? {
         // What has arrived has nothing left to clash with.
-        guard let clash = work.clash, work.main?.state != .inMain else { return nil }
+        let clash = work.clash ?? (work.isMultiRepo ? work.repos.flatMap(MultiRepo.weakestClash) : nil)
+        guard let clash, main?.state != .inMain else { return nil }
         func fact(_ tone: Tone, _ words: (String) -> String, orElse nameless: String) -> WorkFact {
             guard let other = clash.first(clash.state) else { return WorkFact(id: "clash", words: .text(nameless), tone: tone, opens: .clash) }
-            let name = other.isMain ? work.main?.branch ?? other.title : other.title
+            let name = other.isMain ? main?.branch ?? other.title : other.title
             let short = name.cut(to: 24)
             return WorkFact(id: "clash", words: .text(words(short)), tone: tone, opens: .clash, inFull: short == name ? nil : words(name))
         }
@@ -109,12 +127,14 @@ struct WorkFact: Equatable, Identifiable, Sendable {
         }
     }
 
-    private static func main(_ main: Work.Main) -> WorkFact {
+    private static func main(_ main: Work.Main, participatingCount: Int) -> WorkFact {
         func fact(_ text: String, _ tone: Tone = .quiet) -> WorkFact {
             WorkFact(id: "main", words: .text(text), tone: tone, opens: .main)
         }
         switch main.state {
-        case .open: return fact(Copy.Fact.notIn(main.branch))
+        case .open:
+            let text = participatingCount >= 2 ? Copy.Multi.notInCount(main.branch, count: participatingCount) : Copy.Fact.notIn(main.branch)
+            return fact(text)
         case .inMain: return fact(Copy.Fact.isIn(main.branch), .strong)
         case .lost: return fact(Copy.Fact.lost(main.missing), .bad)
         case .unclear: return fact(Copy.Fact.notFound(main.missing))

@@ -10,7 +10,7 @@ struct MainTests {
     @Test func everyStepSaysHowFarItIs() {
         let words = MainWords(Made.work("landing"))
         #expect(words.title == Copy.Main.landing("main"))
-        #expect(words.steps.map(\.step) == Work.Landing.Step.allCases)
+        #expect(words.steps.map(\.step) == [.commit, .compare, .takeIn, .check, .merge, .prove])
         #expect(marks(words)[.merge] == .arrived)
         #expect(marks(words)[.prove] == .working)
         #expect(words.since != nil)

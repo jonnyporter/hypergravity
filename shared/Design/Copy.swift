@@ -3574,6 +3574,152 @@ enum Copy {
         }
     }
 
+    // MARK: - Several repositories in one project
+
+    enum Multi {
+        // words: draft
+        static func repositories(_ count: Int) -> String {
+            CountWords.number(count, "repository", "repositories")
+        }
+        // words: draft
+        static func inCopy(_ place: String, count: Int) -> String {
+            "\(place), \(repositories(count)) in copy"
+        }
+        // words: draft
+        static func plainHeader(_ place: String, count: Int) -> String {
+            "\(place), \(repositories(count))"
+        }
+        // words: draft
+        static func changesSummary(changed: Int, unchanged: Int) -> String {
+            if changed == 0 { return noChanges }
+            if unchanged == 0 { return "\(repositories(changed)) changed" }
+            return "\(repositories(changed)) changed, \(CountWords.number(unchanged)) unchanged"
+        }
+        // words: draft
+        static func readyToMerge(ready: Int, total: Int, branch: String = "main") -> String {
+            "\(CountWords.number(ready)) of \(CountWords.number(total)) ready to merge into \(branch)"
+        }
+        // words: draft
+        static func commitMessageFor(_ name: String) -> String { "Commit message for \(name)" }
+        // words: draft
+        static func cleanRow(_ name: String, branch: String?) -> String {
+            branch.map { "\(name), \($0), no changes" } ?? "\(name), no changes"
+        }
+        // words: draft
+        static let noRemote = "No remote, local only"
+        // words: draft
+        static func plainRow(_ name: String, files: Int) -> String {
+            "\(name), \(CountWords.files(files)) changed"
+        }
+        // words: draft
+        static func readOnlyRow(_ name: String) -> String {
+            "\(name), read only, excluded from merges"
+        }
+        // words: draft
+        static let readOnlyNote = "Read only, excluded from merges"
+        // words: draft
+        static let commitAll = "Commit all"
+        // words: draft
+        static let pushAll = "Push all"
+        // words: draft
+        static let openPullRequests = "Open pull requests"
+        // words: draft
+        static let noChanges = "No changes"
+        // words: draft
+        static func commitPartial(committed: [String], failedName: String, detail: String) -> String {
+            let trimmed = detail.trimmingCharacters(in: .whitespacesAndNewlines)
+            let suffix = trimmed.isEmpty ? "" : (trimmed.hasSuffix(".") || trimmed.hasSuffix("…") ? "" : ".")
+            let reason = trimmed.isEmpty ? "failed." : "\(trimmed)\(suffix)"
+            if committed.isEmpty {
+                return "Not committed. \(failedName) stopped: \(reason)"
+            }
+            return "Committed \(committed.joined(separator: ", ")). \(failedName) stopped: \(reason)"
+        }
+        // words: draft
+        static func notInCount(_ branch: String, count: Int) -> String {
+            count >= 2 ? "not in \(branch) (\(CountWords.number(count)))" : "not in \(branch)"
+        }
+        // words: draft
+        static func allInMain(_ lines: Int, branch: String, repos: Int) -> String {
+            guard repos >= 2 else { return Copy.Main.isIn(lines, branch) }
+            return lines > 1
+                ? "All \(CountWords.lines(lines)) in \(branch) across \(repositories(repos))"
+                : "Merged into \(branch) across \(repositories(repos))"
+        }
+        // words: draft
+        static func unclearIn(_ repo: String) -> String {
+            "Merged, couldn’t verify all lines in \(repo)"
+        }
+        // words: draft
+        static func lostIn(_ missing: Int, branch: String, repo: String) -> String {
+            "\(CountWords.lines(missing)) missing from \(branch) in \(repo)"
+        }
+        // words: draft
+        static let prepareMerges = "Prepare merges"
+        // words: draft
+        static func confirmMergeTitle(_ count: Int, branch: String = "main") -> String {
+            "Merge \(repositories(count)) into \(branch)?"
+        }
+        // words: draft
+        static let confirmMergeNote = "Merges all or none, verifying every added line."
+        // words: draft
+        static func confirmMergeButton(_ count: Int) -> String { "Merge \(CountWords.number(count))" }
+        // words: draft
+        static func confirmPushTitle(_ count: Int) -> String { "Push \(repositories(count))?" }
+        // words: draft
+        static let confirmPushNote = "Pushes each repository with a remote in order. Never force-pushes."
+        // words: draft
+        static func confirmPushButton(_ count: Int) -> String { "Push \(CountWords.number(count))" }
+        // words: draft
+        static let undoMerge = "Undo merge"
+        // words: draft
+        static let undoMergeTitle = "Undo merge across all repositories?"
+        // words: draft
+        static let undoMergeSafeTitle = "Revert merged repositories?"
+        // words: draft
+        static let undoMergeNote = "Restores every repository to where it stood before this merge if nothing moved."
+        // words: draft
+        static let undoMergeSafeNote = "Reverts only repositories that haven’t moved or changed since this merge."
+        // words: draft
+        static func undoBlockedPushed(repo: String, remote: String? = nil) -> String {
+            remote.map { "Can’t undo after pushing \(repo) to \($0)." } ?? "Can’t undo after pushing \(repo)."
+        }
+        // words: draft
+        static let undoNothingMerged = "Nothing merged to undo."
+        // words: draft
+        static let undoWhileWorking = "Wait until the current step finishes."
+        // words: draft
+        static let undoWhileVerifying = "Wait until line verification finishes."
+        // words: draft
+        static let undoNotMultiRepo = "This session uses a single repository."
+        // words: draft
+        static func undoRefusedMoved(repo: String, branch: String = "main") -> String {
+            "Couldn’t undo merge because \(branch) moved in \(repo). Nothing changed."
+        }
+        // words: draft
+        static let relatedPullRequests = "Related pull requests"
+        // words: draft
+        static let repositoriesHeading = "Repositories"
+        // words: draft
+        static let saveRepositories = "Save repositories"
+        // words: draft
+        static func discoveryNote(_ count: Int) -> String {
+            "\(repositories(count)) found in this folder. Choose which ones sessions copy."
+        }
+        // words: draft
+        static let readOnlySwitch = "Read only, never copy or merge"
+        // words: draft
+        static let changeOnMac = "Change on your Mac."
+        // words: draft
+        static func unchangedShowAll(_ count: Int) -> String {
+            "\(CountWords.number(count)) unchanged, show all"
+        }
+        // words: draft
+        static func showAll(_ count: Int) -> String { "Show all \(CountWords.number(count))" }
+        // words: draft
+        static let showFewer = "Show fewer"
+    }
+
     // MARK: - Documents, media, formulas, and sandboxed previews
 
     enum Docs {

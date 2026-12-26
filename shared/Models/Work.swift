@@ -51,6 +51,8 @@ struct Work: Codable, Equatable, Hashable, Sendable {
     var handover: Handover? = nil
     var race: Race? = nil
     var group: Group? = nil
+    /// Per-repository status for multi-repository projects; `nil` for single-repository projects.
+    var repos: [WorkRepo]? = nil
     /// Files changed by hand since the last message. The next message takes them along.
     var byHand: [String] = []
     /// Stable identifier for deduplicating and clearing notifications across devices.
@@ -91,6 +93,8 @@ struct Work: Codable, Equatable, Hashable, Sendable {
         case splitPlan = "split_plan"
         case startGroup = "start_group"
         case landGroup = "land_group"
+        case undoMerge = "undo_merge"
+        case pushAll = "push_all"
     }
 
     struct Step: Codable, Equatable, Hashable, Identifiable, Sendable {
@@ -318,7 +322,11 @@ struct Work: Codable, Equatable, Hashable, Sendable {
         enum Step: String, CaseIterable, Sendable {
             case commit, compare
             case takeIn = "take_in"
-            case check, merge, prove
+            case check
+            case prepareMerges = "prepare_merges"
+            case merge
+            case applyLocal = "apply_local"
+            case prove
         }
 
         /// Step name sent while a session waits behind another in the merge queue.
@@ -330,6 +338,8 @@ struct Work: Codable, Equatable, Hashable, Sendable {
         /// Its place in the line of those that want into the same branch. 1 is its turn.
         var place = 1
         var at: String?
+        /// Multi-repository landing ID passed to `POST /api/sessions/{id}/undo-merge`.
+        var landingID: String? = nil
 
         var known: Step? { Step(rawValue: step) }
         var isWaiting: Bool { step == Self.waitStep || place > 1 }
@@ -418,7 +428,7 @@ private struct Kindly<T: Decodable>: Decodable {
 extension Work {
     enum CodingKeys: String, CodingKey {
         case state, why, line, next, also, order, asks, changes, checks, clash, main, request, limit, landing
-        case `guard`, handover, race, group
+        case `guard`, handover, race, group, repos
         case isSeen = "seen"
         case byHand = "by_hand"
         case eventID = "event_id"
@@ -446,6 +456,13 @@ extension Work {
         handover = c.kindly(.handover)
         race = c.kindly(.race)
         group = c.kindly(.group)
+        if c.contains(.repos), (try? c.decodeNil(forKey: .repos)) != true,
+           let rawRepos: [Kindly<WorkRepo>] = c.kindly(.repos) {
+            let decoded = rawRepos.compactMap(\.value)
+            repos = (decoded.isEmpty && !rawRepos.isEmpty) ? nil : decoded
+        } else {
+            repos = nil
+        }
         byHand = (c.kindly(all: .byHand) as [String]).filter { !$0.isEmpty }
         eventID = c.kindly(.eventID)
         outsideRead = (c.kindly(all: .outsideRead) as [String])
@@ -544,7 +561,10 @@ extension Work.Limit {
 }
 
 extension Work.Landing {
-    enum CodingKeys: CodingKey { case step, line, place, at }
+    enum CodingKeys: String, CodingKey {
+        case step, line, place, at
+        case landingID = "landing_id"
+    }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -552,6 +572,7 @@ extension Work.Landing {
         line = c.kindly(.line) ?? ""
         place = c.kindly(.place) ?? 1
         at = c.kindly(.at)
+        landingID = c.kindly(.landingID)
     }
 }
 

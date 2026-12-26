@@ -61,7 +61,22 @@ struct MainWords: Equatable, Sendable {
 
     /// - Parameter isOwnCopy: whether the work has a folder of its own.
     init(_ work: Work, piece: WorkPiece? = nil, isOwnCopy: Bool = false) {
-        let main = work.main
+        let isMulti = work.isMultiRepo
+        let repos = work.repos ?? []
+        let participating = isMulti ? MultiRepo.participatingRepos(in: repos) : []
+        let participatingCount = participating.count
+        let changes: Work.Changes?
+        if let direct = work.changes {
+            changes = direct
+        } else if isMulti {
+            let combined = MultiRepo.combinedChanges(in: repos)
+            changes = (combined.files > 0 || combined.commits > 0 || combined.openFiles > 0) ? combined : nil
+        } else {
+            changes = nil
+        }
+        let checks = work.checks ?? (isMulti ? MultiRepo.weakestChecks(in: repos) : nil)
+        let weakestRepo = isMulti ? MultiRepo.weakestRepo(in: repos) : nil
+        let main = work.main ?? weakestRepo?.main
         let branch = main?.branch ?? "main"
         if let landing = work.landing, work.state == .working {
             title = Copy.Main.landing(branch)
@@ -69,15 +84,25 @@ struct MainWords: Equatable, Sendable {
             notes = [landing.line].filter { !$0.isEmpty }
             since = landing.at.flatMap(TimestampFormatter.parse)
             // It looks at both sides first, but what is not committed yet does not take part.
-            let isOpen = landing.known == .compare && (work.changes?.openFiles ?? 0) > 0
-            steps = Self.steps(work, branch, at: isOpen ? .commit : landing.known, isWaiting: landing.place > 1)
+            let isOpen = landing.known == .compare && (changes?.openFiles ?? 0) > 0
+            steps = Self.steps(work, branch, changes: changes, checks: checks, at: isOpen ? .commit : landing.known, isWaiting: landing.place > 1)
             return
         }
+        let repoNames = isMulti ? MultiRepo.displayNames(for: repos) : [:]
+        let weakestName = weakestRepo.map { repoNames[$0.id] ?? $0.name }
         switch main?.state {
         case .inMain?:
-            title = Copy.Main.isIn(main?.lines ?? 0, branch)
+            let totalLines = work.main?.lines
+                ?? (participatingCount >= 2 ? participating.reduce(0) { $0 + ($1.main?.lines ?? 0) } : (main?.lines ?? 0))
+            if isMulti, work.reason == .notLanded, !work.line.isEmpty {
+                title = work.line
+            } else if participatingCount >= 2 {
+                title = Copy.Multi.allInMain(totalLines, branch: branch, repos: participatingCount)
+            } else {
+                title = Copy.Main.isIn(totalLines, branch)
+            }
             if let at = main?.at ?? piece?.landedBy?.at { facts.append(Fact(title: Copy.Main.merged, value: TimestampFormatter.short(at))) }
-            if let checks = work.checks, checks.state == .passed {
+            if let checks, checks.state == .passed {
                 facts.append(Fact(title: Copy.Main.checked, value: Copy.Main.checkedValue(checks.passed)))
             }
             if let changed = main?.changed, changed > 0 { facts.append(Fact(title: Copy.Main.changedLater, value: CountWords.lines(changed))) }
@@ -85,15 +110,32 @@ struct MainWords: Equatable, Sendable {
                 facts.append(Fact(title: Copy.Main.leftOver, value: work.offers(.cleanUp) == nil ? Copy.Main.nothingLeft : Copy.Main.copyLeft))
             }
         case .lost?:
-            title = Copy.Main.lost(main?.missing ?? 0, branch)
-            let missing = main?.missing ?? 0
+            let missing = (participatingCount >= 2 ? weakestRepo?.main?.missing : nil) ?? main?.missing ?? 0
+            if let weakestName, participatingCount >= 2 {
+                title = Copy.Multi.lostIn(missing, branch: branch, repo: weakestName)
+            } else {
+                title = Copy.Main.lost(missing, branch)
+            }
             notes = [piece?.lost.isEmpty == false ? Copy.Main.lostNoteWithLines(missing) : Copy.Main.lostNote(missing)]
         case .unclear?:
-            title = Copy.Main.unclear(main?.missing ?? 0, branch)
+            if let weakestName, participatingCount >= 2 {
+                title = Copy.Multi.unclearIn(weakestName)
+            } else {
+                title = Copy.Main.unclear(main?.missing ?? 0, branch)
+            }
             notes = [Copy.Main.unclearNote(main?.missing ?? 0)]
         case .looking?:
             title = Copy.Main.looking(branch)
         case .open?, nil:
+            let hasMovedRepo = isMulti && work.reason == .notLanded && participating.contains {
+                guard let state = $0.main?.state else { return false }
+                return state == .inMain || state == .unclear || state == .lost
+            }
+            if hasMovedRepo {
+                title = work.line.isEmpty ? Copy.Main.open(branch) : work.line
+                notes = []
+                return
+            }
             title = Copy.Main.open(branch)
             // Something stands in the way. With a clash or a failed check, that comes first, and merging
             // only after it.
@@ -101,23 +143,32 @@ struct MainWords: Equatable, Sendable {
                 notes = [Self.reason(work.line, after: title), Copy.Main.unchangedNote(branch)].filter { !$0.isEmpty }
                 guard work.reason == .notLanded else { return }
             } else {
-                let changes = work.changes
                 notes = [Copy.Main.openNote(commits: changes?.commits ?? main?.ahead ?? 0, files: changes?.openFiles ?? 0, branch)]
                 if let behind = main?.behind, behind > 0 { notes.append(Copy.Main.behindNote(behind, branch)) }
                 notes = notes.filter { !$0.isEmpty }
             }
-            steps = Self.steps(work, branch, at: nil, isWaiting: true)
+            steps = Self.steps(work, branch, changes: changes, checks: checks, at: nil, isWaiting: true)
         }
     }
 
     /// The steps as they stand while it is at one of them, or without marks before it begins.
-    private static func steps(_ work: Work, _ branch: String, at current: Work.Landing.Step?, isWaiting: Bool) -> [Step] {
+    private static func steps(
+        _ work: Work,
+        _ branch: String,
+        changes: Work.Changes?,
+        checks: Work.Checks?,
+        at current: Work.Landing.Step?,
+        isWaiting: Bool
+    ) -> [Step] {
         let isUnderWay = work.landing != nil && work.state == .working
+        let isMulti = work.isMultiRepo
         let all = Work.Landing.Step.allCases.filter { step in
             switch step {
             // Nothing is said about checks where none are chosen.
-            case .check: return work.checks.map { $0.state != .none } ?? false
-            case .commit: return isUnderWay || (work.changes?.openFiles ?? 0) > 0
+            case .check: return checks.map { $0.state != .none } ?? false
+            case .commit: return isUnderWay || (changes?.openFiles ?? 0) > 0
+            case .prepareMerges, .applyLocal: return isMulti || current == step
+            case .merge: return !isMulti || current == step
             default: return true
             }
         }
@@ -141,7 +192,8 @@ struct MainWords: Equatable, Sendable {
         case .compare: return Copy.Main.compare(branch)
         case .takeIn: return Copy.Main.takeIn
         case .check: return Copy.Main.check
-        case .merge: return Copy.Main.merge(branch)
+        case .prepareMerges: return Copy.Multi.prepareMerges
+        case .merge, .applyLocal: return Copy.Main.merge(branch)
         case .prove: return Copy.Main.prove(branch)
         }
     }

@@ -26,6 +26,25 @@ final class WorkSteps: ObservableObject {
         case web(URL)
     }
 
+    /// Confirm sheets for multi-repo actions that call dedicated endpoints instead of `/do`.
+    /// Kept outside `Place` because Mac and iPhone switch exhaustively on `Place` in later pieces.
+    enum ConfirmSheet: Equatable, Sendable {
+        case undoMerge
+        case pushAll
+    }
+
+    nonisolated static let undoMergePlace: Place = .work(.main)
+    nonisolated static let pushAllPlace: Place = .work(.changes)
+
+    /// Returns the confirm sheet required by `step`, or `nil` for actions without a dedicated sheet.
+    nonisolated static func confirmSheet(of step: Work.Step, in work: Work?) -> ConfirmSheet? {
+        switch step.action {
+        case .undoMerge: return .undoMerge
+        case .pushAll: return .pushAll
+        default: return nil
+        }
+    }
+
     /// `nil` for what is done without another look.
     nonisolated static func place(of step: Work.Step, in work: Work?) -> Place? {
         switch step.action {
@@ -36,6 +55,8 @@ final class WorkSteps: ObservableObject {
         case .showLost: return .work(.main)
         case .goBack: return .goBack
         case .pullRequest, .openRequest: return .pullRequest
+        case .undoMerge: return Self.undoMergePlace
+        case .pushAll: return Self.pushAllPlace
         default: return nil
         }
     }
@@ -117,6 +138,9 @@ final class WorkSteps: ObservableObject {
         case .stop where socket.agentState.isActive:
             await socket.stopGeneration()
             return true
+        case .undoMerge, .pushAll:
+            // Confirm sheets call `/undo-merge` and `/push-all` directly, keeping `StepRequest` unchanged.
+            return false
         default:
             // Whatever it is at by now, stopping it is what was meant.
             let shown = step == .stop ? nil : work
