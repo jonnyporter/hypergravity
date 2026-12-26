@@ -115,7 +115,13 @@ final class PairingTests: XCTestCase {
         mac.end()
         let key = String(repeating: "k", count: 43)
         mac = try await RealHelper(settings: ["token": key, "server_id": "mac-1"])
-        try await mac.newSession("From before")
+        let id = try await mac.newSession("From before")
+        let file = FileKey(place: .session(id), path: "notes.txt")
+        let folder = mac.folder.appendingPathComponent("Drafts")
+        let drafts = FileDrafts(folder: folder)
+        drafts.keep(.init(key: file, text: "unfinished", base: "", version: "first"))
+        XCTAssertEqual(drafts.all(), [file])
+        ColorStore(defaults: defaults).settings.accent = .teal
         try ConnectionConfigStore.save(ConnectionConfig(
             macName: "Studio", lanURL: mac.address, tailscaleURL: nil, token: key, activeRoute: .lan, serverID: "mac-1"
         ))
@@ -139,6 +145,45 @@ final class PairingTests: XCTestCase {
         XCTAssertTrue(again.isPaired)
         XCTAssertNil(again.macBefore)
         try await assertItStays(again, as: try await mac.phones)
+        let session = try XCTUnwrap(again.sessions.first)
+        XCTAssertEqual(session.id, id)
+        let workspace = URL(fileURLWithPath: session.workspacePath)
+        XCTAssertEqual(workspace.resolvingSymlinksInPath().path, mac.project.resolvingSymlinksInPath().path)
+        XCTAssertEqual(FileDrafts(folder: folder).draft(for: file)?.text, "unfinished")
+        XCTAssertEqual(ColorStore(defaults: defaults).settings.accent, .teal)
+
+        let socket = SessionSocket(sessionID: id, apiClient: try XCTUnwrap(again.apiClient))
+        socket.start()
+        defer { socket.disconnect() }
+        try await wait(for: "session connected") { socket.connectionState.isConnected }
+        let sent = await socket.sendMessage(content: "After the scan", images: [])
+        XCTAssertTrue(sent)
+        try await wait(for: "the first message on the Mac") {
+            let saved = try await mac.ask("GET", "/api/sessions/\(id)")
+            return (saved["messages"] as? [[String: Any]])?.contains {
+                $0["role"] as? String == "user" && $0["content"] as? String == "After the scan"
+            } == true
+        }
+    }
+
+    func testAnOpenFileOnThePhone() async throws {
+        let id = try await mac.newSession("Files")
+        let key = FileKey(place: .session(id), path: "notes.txt")
+        try "on disk".write(to: mac.project.appendingPathComponent(key.path), atomically: true, encoding: .utf8)
+        let app = open()
+        try await scan(try await mac.code(), with: app)
+        let socket = FilesSocket(try XCTUnwrap(app.apiClient))
+        let news = await socket.news()
+        var changed = false
+        let reading = Task {
+            for await event in news {
+                if case .about(key, .changed) = event { changed = true }
+            }
+        }
+        defer { reading.cancel() }
+        await socket.watch([key: "older"])
+        try await wait(for: "the version on the Mac") { changed }
+        await socket.watch([:])
     }
 
     func testTheCodeOfAMacFromBefore() async throws {

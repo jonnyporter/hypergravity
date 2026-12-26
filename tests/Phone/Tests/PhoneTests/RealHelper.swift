@@ -4,7 +4,9 @@ import XCTest
 /// The helper of the Mac in a process and a folder of its own. Phones reach it at [::1], so nobody else finds it.
 final class RealHelper {
     let port: Int
-    private let folder = FileManager.default.temporaryDirectory.appendingPathComponent("hg-phone-\(UUID().uuidString)")
+    let folder = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TMPDIR"] ?? NSTemporaryDirectory())
+        .appendingPathComponent("hg-phone-\(UUID().uuidString)")
+    var project: URL { folder.appendingPathComponent("project") }
     private let process = Process()
     private var token = ""
 
@@ -19,7 +21,7 @@ final class RealHelper {
             throw XCTSkip("Set HYPERGRAVITY_PYTHON to a Python that has the packages of the helper")
         }
         port = Self.freePort()
-        for name in ["programs", "Trash"] {
+        for name in ["programs", "Trash", "project"] {
             try FileManager.default.createDirectory(at: folder.appendingPathComponent(name), withIntermediateDirectories: true)
         }
         let file = folder.appendingPathComponent("config.json")
@@ -27,8 +29,10 @@ final class RealHelper {
         process.executableURL = URL(fileURLWithPath: python)
         process.arguments = ["-m", "hypergravity_server.cli", "--port", "\(port)", "--no-lms-autostart", "--no-qr"]
         process.currentDirectoryURL = folder
+        let tools = ProcessInfo.processInfo.environment["DEVELOPER_DIR"].map { "\($0)/usr/bin:" } ?? ""
         process.environment = [
-            "HOME": folder.path, "PATH": "/usr/bin:/bin", "TMPDIR": folder.path, "PYTHONPATH": server.path,
+            "HOME": folder.path, "PATH": tools + "/usr/bin:/bin", "SHELL": "/bin/false",
+            "TMPDIR": folder.path, "PYTHONPATH": server.path,
             "PYTHONDONTWRITEBYTECODE": "1", "HYPERGRAVITY_CONFIG": file.path, "HYPERGRAVITY_HOST": "0:0:0:0:0:0:0:1",
             "HYPERGRAVITY_DB": folder.appendingPathComponent("helper.db").path, "HYPERGRAVITY_LMS_BIN": "none",
             "HYPERGRAVITY_AGENTS_IN": folder.appendingPathComponent("programs").path, "HYPERGRAVITY_ENGINE": "none",
@@ -63,7 +67,11 @@ final class RealHelper {
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
         let (data, answer) = try await URLSession.shared.data(for: request)
-        guard (answer as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        let status = (answer as? HTTPURLResponse)?.statusCode
+        guard status == 200 else {
+            XCTFail("\(method) \(path) returned \(status ?? 0)")
+            throw URLError(.badServerResponse)
+        }
         return try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
     }
 
@@ -79,8 +87,9 @@ final class RealHelper {
         return link.string!
     }
 
-    func newSession(_ title: String) async throws {
-        try await ask("POST", "/api/sessions", ["title": title, "workspace_path": folder.path, "model_id": "model"])
+    func newSession(_ title: String) async throws -> String {
+        let session = try await ask("POST", "/api/sessions", ["title": title, "workspace_path": project.path, "model_id": "model"])
+        return try XCTUnwrap(session["id"] as? String)
     }
 
     private static func freePort() -> Int {
