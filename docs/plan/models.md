@@ -216,7 +216,7 @@ Everything is in `server/hypergravity_server/localmodels/`.
 
 ## Running
 
-- One process for each loaded model, one model at a time. The engine runs in a sandbox: no network, reading only the folder of its model and its own program, writing only its private folder. `trust_remote_code` is never on.
+- One process for each loaded model, one model at a time. The engine runs in a sandbox: no network, reading only the folder of its model and its own program, writing only its private folder and what macOS builds for the graphics chip and the Neural Engine. The engine for MLX has folders of its own for that, `net.oovra.hypergravity.engine` among the caches and the temporary files of the user. `trust_remote_code` is never on.
 - `llama-server` listens on a socket file in a folder that only this user can open, with a random key.
 - The MLX worker talks in JSON lines over its input and output.
 - When the helper ends, for whatever reason, the engine notices and ends too.

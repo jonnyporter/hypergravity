@@ -32,21 +32,30 @@ def _quoted(path: str) -> str:
     return '"' + path.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def shader_cache() -> Path:
-    """Where Metal keeps programs for the graphics chip, so that they are not built every time."""
-    # _CS_DARWIN_USER_CACHE_DIR, which Python has no name for.
-    return Path(os.path.realpath(os.confstr(65538) or "/private/var/empty"))
+# The user's folders for temporary files and for caches. Python has no names for these numbers.
+_TEMPORARY, _CACHES = 65537, 65538
+
+
+def built_by_macos(program: Path, own_name: str = "") -> list[Path]:
+    """Where macOS keeps what it has built for the graphics chip, so that it is not built every time.
+    With `own_name` a program has folders of that name to itself, one among the caches and one among
+    the temporary files, where macOS also builds programs for the Neural Engine."""
+    temporary, caches = (
+        Path(os.path.realpath(os.confstr(which) or "/private/var/empty")) for which in (_TEMPORARY, _CACHES)
+    )
+    if own_name:
+        return [temporary / own_name, caches / own_name]
+    return [caches / name for name in (program.name, "com.apple.metal", "com.apple.metalfe")]
 
 
 def profile(
-    program: Path, *, folders: Iterable[Path], files: Iterable[Path], own: Path, cache_name: str
+    program: Path, *, folders: Iterable[Path], files: Iterable[Path], own: Path,
+    built: Iterable[Path] = (),
 ) -> str:
-    """`own` is the private folder of the engine, the only place it may write to."""
+    """`own` is the private folder of the engine, the only place it may write to beside those that
+    macOS needs for what it builds, `built`."""
     real = {os.path.realpath(p) for p in folders} | {os.path.realpath(own)}
-    cache = shader_cache()
-    caches = " ".join(
-        f"(subpath {_quoted(str(cache / name))})" for name in (cache_name, "com.apple.metal", "com.apple.metalfe")
-    )
+    caches = " ".join(f"(subpath {_quoted(str(folder))})" for folder in built)
     read = " ".join(f"(subpath {_quoted(p)})" for p in sorted(real))
     single = " ".join(
         f"(literal {_quoted(p)})"
