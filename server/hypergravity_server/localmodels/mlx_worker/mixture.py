@@ -39,6 +39,8 @@ RING = 64
 # How many outputs of a matrix one SIMD group computes. Never by the number of tokens: the sums of
 # squares come in these parts, and in another order the last digits would differ.
 EACH = 4
+# From so many tokens on, each expert is read once for all of them that ask it.
+SHARING = 2
 # How many tokens more get a place at once when the kept words need more room.
 ROOM = 1024
 # The kept words are looked through in parts of so many, and the first ones each by a group of threads of
@@ -133,7 +135,31 @@ _AS_IT_IS = r"""
     }
 """
 
-# Each SIMD group takes one of the chosen experts, and finds out by itself which that is.
+# Whom token n asks: the experts with the highest wishes, and how much each of them counts. With a tie the
+# lower number is asked.
+_CHOICE = r"""
+    int asked[SLOTS - 1];
+    float worth[SLOTS - 1], all = 0.0f;
+    {
+        float wish[(EXPERTS + 31) / 32], first = 0.0f;
+        UNROLL for (int i = 0; i < (EXPERTS + 31) / 32; ++i) wish[i] = i * 32 + lane < EXPERTS ? wishes[n * EXPERTS + i * 32 + lane] : -INFINITY;
+        UNROLL for (int k = 0; k < SLOTS - 1; ++k) {
+            float most = -INFINITY;
+            int where = EXPERTS - 1;
+            UNROLL for (int i = 0; i < (EXPERTS + 31) / 32; ++i) if (wish[i] > most) { most = wish[i]; where = i * 32 + lane; }
+            const float best = simd_max(most);
+            const int one = simd_min(most == best ? where : EXPERTS - 1);
+            UNROLL for (int i = 0; i < (EXPERTS + 31) / 32; ++i) if (i * 32 + lane == one) wish[i] = -INFINITY;
+            if (k == 0) first = best;
+            asked[k] = one;
+            worth[k] = precise::exp((best - first) * by);
+            all += worth[k];
+        }
+    }
+"""
+
+# Each SIMD group takes one of the chosen experts, the one with the lowest number first, and finds out by
+# itself which that is.
 _ASKED = r"""
     const int lane = int(thread_index_in_simdgroup), begin = int(thread_position_in_grid.y) * EACH;
     const int n = int(thread_position_in_grid.z) / SLOTS, slot = int(thread_position_in_grid.z) % SLOTS;
@@ -145,42 +171,20 @@ _ASKED = r"""
         if (lane == 0 && begin == 0) shares[n * SLOTS + slot] = door(shared_door[n] * by);
         return;
     }
-    float wish[(EXPERTS + 31) / 32];
-    UNROLL for (int i = 0; i < (EXPERTS + 31) / 32; ++i) wish[i] = i * 32 + lane < EXPERTS ? wishes[n * EXPERTS + i * 32 + lane] : -INFINITY;
+"""
+_ASKED_ALONE = r"""
     int expert = 0;
-    float first = 0.0f, share = 0.0f, all = 0.0f;
-    for (int k = 0; k < SLOTS - 1; ++k) {
-        float most = -INFINITY;
-        int where = EXPERTS - 1;
-        UNROLL for (int i = 0; i < (EXPERTS + 31) / 32; ++i) if (wish[i] > most) { most = wish[i]; where = i * 32 + lane; }
-        const float best = simd_max(most);
-        // With a tie the lower number is asked.
-        const int one = simd_min(most == best ? where : EXPERTS - 1);
-        UNROLL for (int i = 0; i < (EXPERTS + 31) / 32; ++i) if (i * 32 + lane == one) wish[i] = -INFINITY;
-        if (k == 0) first = best;
-        const float value = precise::exp((best - first) * by);
-        all += value;
-        if (k == slot) { expert = one; share = value; }
+    float share = 0.0f;
+    UNROLL for (int k = 0; k < SLOTS - 1; ++k) {
+        int before = 0;
+        UNROLL for (int j = 0; j < SLOTS - 1; ++j) before += asked[j] < asked[k];
+        if (before == slot) { expert = asked[k]; share = worth[k]; }
     }
-    float open[EACH], up[EACH];
-    UNROLL for (int e = 0; e < EACH; ++e) open[e] = up[e] = 0.0f;
-    for (int at = lane * 16; at < SIZE; at += 512) {
-        UNROLL for (int two = 0; two < 2; ++two) {
-            const device vec<T, 4>* from = (const device vec<T, 4>*)(x + size_t(n) * SIZE + at + 8 * two);
-            const float4 a = float4(from[0]), b = float4(from[1]);
-            UNROLL for (int e = 0; e < EACH; ++e) {
-                const size_t row = size_t(expert) * WIDE + begin + e, group = row * (SIZE / 64) + at / 64;
-                const size_t place = row * (SIZE / 32 * BITS) + (at / 8 + two) * BITS / 4;
-                float weights[8];
-                eight<BITS>(gate_w + place, float(gate_scales[group]), float(gate_biases[group]), weights);
-                open[e] = chain(weights, a, b, open[e]);
-                eight<BITS>(up_w + place, float(up_scales[group]), float(up_biases[group]), weights);
-                up[e] = chain(weights, a, b, up[e]);
-            }
-        }
-    }
+    float open[EACH][1], up[EACH][1];
+    const int who[1] = {n};
+    curls<T, BITS, SIZE, WIDE, EACH, 1>(x, who, expert, begin, lane, gate_w, gate_scales, gate_biases, up_w, up_scales, up_biases, open, up);
     UNROLL for (int e = 0; e < EACH; ++e) {
-        const float one = simd_sum(open[e]) * by, other = simd_sum(up[e]) * by;
+        const float one = simd_sum(open[e][0]) * by, other = simd_sum(up[e][0]) * by;
         if (lane == 0) out[to + e] = T(opened(one) * other);
     }
     if (lane == 0 && begin == 0) {
@@ -189,7 +193,114 @@ _ASKED = r"""
     }
 """
 
-# One token. All experts it asked, one after the other, each with its share.
+# Some tokens, of which several often ask the same expert. First the list of experts that anybody asks, by
+# their numbers, and which token has which of them at which place.
+_ROUTES = r"""
+    const int lane = int(thread_index_in_simdgroup), n = int(simdgroup_index_in_threadgroup);
+    const float by = to_size(parts + size_t(n) * PARTS, PARTS, SIZE, eps, lane);
+"""
+_LISTED = r"""
+    threadgroup int chosen[TOKENS * (SLOTS - 1)];
+    threadgroup float given[TOKENS * (SLOTS - 1)];
+    if (lane < SLOTS - 1) UNROLL for (int k = 0; k < SLOTS - 1; ++k) if (k == lane) {
+        chosen[n * (SLOTS - 1) + k] = asked[k];
+        given[n * (SLOTS - 1) + k] = worth[k] / all;
+    }
+    if (lane == 0) shares[n * SLOTS + SLOTS - 1] = door(shared_door[n] * by);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (n) return;
+    int many = 0, taken[TOKENS];
+    UNROLL for (int r = 0; r < TOKENS; ++r) taken[r] = 0;
+    for (int i = 0; i < EXPERTS; i += 32) {
+        const int expert = i + lane;
+        int who = 0;
+        float share[TOKENS];
+        UNROLL for (int r = 0; r < TOKENS; ++r) {
+            share[r] = 0.0f;
+            UNROLL for (int k = 0; k < SLOTS - 1; ++k) if (chosen[r * (SLOTS - 1) + k] == expert) { who |= 1 << r; share[r] = given[r * (SLOTS - 1) + k]; }
+        }
+        const int spot = many + simd_prefix_exclusive_sum(int(who != 0));
+        many += simd_sum(int(who != 0));
+        if (who) { experts[spot] = expert; asks[spot] = who; }
+        UNROLL for (int r = 0; r < TOKENS; ++r) {
+            const int mine = who >> r & 1, slot = taken[r] + simd_prefix_exclusive_sum(mine);
+            taken[r] += simd_sum(mine);
+            if (mine) { places[spot * TOKENS + r] = slot; shares[r * SLOTS + slot] = share[r]; }
+        }
+    }
+    // The rest of the list says that nobody is there.
+    for (int i = many + lane; i < TOKENS * (SLOTS - 1); i += 32) asks[i] = 0;
+"""
+
+# Each group of threads takes one expert of that list, with all tokens that ask it.
+_ASKED_BY_SOME = r"""
+    const int lane = int(thread_index_in_simdgroup), begin = int(thread_position_in_grid.y) * EACH, spot = int(thread_position_in_grid.z);
+    if (spot >= TOKENS * (SLOTS - 1)) {
+        // The one that everybody asks.
+        const int n = spot - TOKENS * (SLOTS - 1);
+        const float by = to_size(parts + size_t(n) * PARTS, PARTS, SIZE, eps, lane);
+        const size_t from = size_t(n) * WIDE + begin + lane;
+        if (lane < EACH) out[size_t(n * SLOTS + SLOTS - 1) * WIDE + begin + lane] = T(opened(shared_gate[from] * by) * (shared_up[from] * by));
+        return;
+    }
+    const int all = asks[spot], expert = experts[spot];
+    for (int left = all; left;) {
+        // Up to four tokens at once.
+        int who[4], many = 0;
+        UNROLL for (int i = 0; i < 4; ++i) {
+            who[i] = left ? int(ctz(uint(left))) : i ? who[i - 1] : 0;
+            many += left != 0;
+            left &= left - 1;
+        }
+        float open[EACH][4], up[EACH][4];
+        #define CURLS(MANY) { float a[EACH][MANY], b[EACH][MANY]; \
+            curls<T, BITS, SIZE, WIDE, EACH, MANY>(x, who, expert, begin, lane, gate_w, gate_scales, gate_biases, up_w, up_scales, up_biases, a, b); \
+            UNROLL for (int e = 0; e < EACH; ++e) UNROLL for (int i = 0; i < MANY; ++i) { open[e][i] = a[e][i]; up[e][i] = b[e][i]; } }
+        if (many == 1) CURLS(1) else if (many == 2) CURLS(2) else CURLS(4)
+        UNROLL for (int i = 0; i < 4; ++i) {
+            if (i >= many) break;
+            const int n = who[i];
+            const float by = to_size(parts + size_t(n) * PARTS, PARTS, SIZE, eps, lane);
+            const size_t to = size_t(n * SLOTS + places[spot * TOKENS + n]) * WIDE + begin;
+            UNROLL for (int e = 0; e < EACH; ++e) {
+                const float one = simd_sum(open[e][i]) * by, other = simd_sum(up[e][i]) * by;
+                if (lane == 0) out[to + e] = T(opened(one) * other);
+            }
+        }
+    }
+"""
+
+# What one expert's first two matrices make of some tokens, up to the sum over the lanes.
+_CURLS = r"""
+template <typename T, int BITS, int SIZE, int WIDE, int EACH, int MANY> inline void curls(
+    const device T* x, thread const int* who, int expert, int begin, int lane,
+    const device uint32_t* gate_w, const device T* gate_scales, const device T* gate_biases,
+    const device uint32_t* up_w, const device T* up_scales, const device T* up_biases,
+    thread float (&open)[EACH][MANY], thread float (&up)[EACH][MANY]) {
+    UNROLL for (int e = 0; e < EACH; ++e) UNROLL for (int i = 0; i < MANY; ++i) open[e][i] = up[e][i] = 0.0f;
+    for (int at = lane * 16; at < SIZE; at += 512) {
+        UNROLL for (int two = 0; two < 2; ++two) {
+            float4 a[MANY], b[MANY];
+            UNROLL for (int i = 0; i < MANY; ++i) {
+                const device vec<T, 4>* from = (const device vec<T, 4>*)(x + size_t(who[i]) * SIZE + at + 8 * two);
+                a[i] = float4(from[0]);
+                b[i] = float4(from[1]);
+            }
+            UNROLL for (int e = 0; e < EACH; ++e) {
+                const size_t row = size_t(expert) * WIDE + begin + e, group = row * (SIZE / 64) + at / 64;
+                const size_t place = row * (SIZE / 32 * BITS) + (at / 8 + two) * BITS / 4;
+                float weights[8];
+                eight<BITS>(gate_w + place, float(gate_scales[group]), float(gate_biases[group]), weights);
+                UNROLL for (int i = 0; i < MANY; ++i) open[e][i] = chain(weights, a[i], b[i], open[e][i]);
+                eight<BITS>(up_w + place, float(up_scales[group]), float(up_biases[group]), weights);
+                UNROLL for (int i = 0; i < MANY; ++i) up[e][i] = chain(weights, a[i], b[i], up[e][i]);
+            }
+        }
+    }
+}
+"""
+
+# One token. All experts it asked, by their numbers, each with its share.
 _ANSWERED = r"""
     const int lane = int(thread_index_in_simdgroup), begin = int(thread_position_in_grid.y) * EACH;
     const int FIRST = int(thread_position_in_grid.z);
@@ -212,6 +323,39 @@ _ANSWERED = r"""
                     float weights[8];
                     eight<BITS>(w + row * (SIZE / 32 * BITS) + (at / 8 + two) * BITS / 4, float(scales[group]), float(biases[group]), weights);
                     sum[e][0] = chain(weights, a, b, sum[e][0]);
+                }
+            }
+        }
+    }
+"""
+
+# The same for some tokens, where each expert is read only once.
+_ANSWERED_TO_SOME = r"""
+    const int lane = int(thread_index_in_simdgroup), begin = int(thread_position_in_grid.y) * EACH;
+    constexpr int FIRST = 0;
+    float sum[EACH][TOKENS];
+    UNROLL for (int e = 0; e < EACH; ++e) UNROLL for (int n = 0; n < TOKENS; ++n) sum[e][n] = 0.0f;
+    for (int spot = 0; spot <= TOKENS * (SLOTS - 1); ++spot) {
+        const bool last = spot == TOKENS * (SLOTS - 1);
+        const int who = last ? (1 << TOKENS) - 1 : asks[spot];
+        if (!who) { spot = TOKENS * (SLOTS - 1) - 1; continue; }
+        const device uint32_t* w = last ? shared_w : down_w;
+        const device T* scales = last ? shared_scales : down_scales;
+        const device T* biases = last ? shared_biases : down_biases;
+        const size_t first = (last ? 0 : size_t(experts[spot]) * WIDE) + begin;
+        for (int at = lane * 16; at < SIZE; at += 512) {
+            UNROLL for (int two = 0; two < 2; ++two) {
+                float weights[EACH][8];
+                UNROLL for (int e = 0; e < EACH; ++e) {
+                    const size_t row = first + e, group = row * (SIZE / 64) + at / 64;
+                    eight<BITS>(w + row * (SIZE / 32 * BITS) + (at / 8 + two) * BITS / 4, float(scales[group]), float(biases[group]), weights[e]);
+                }
+                UNROLL for (int n = 0; n < TOKENS; ++n) if (who >> n & 1) {
+                    const int slot = n * SLOTS + (last ? SLOTS - 1 : places[spot * TOKENS + n]);
+                    const float share = shares[slot];
+                    const device vec<T, 4>* from = (const device vec<T, 4>*)(x + size_t(slot) * SIZE + at + 8 * two);
+                    const float4 a = float4(from[0]) * share, b = float4(from[1]) * share;
+                    UNROLL for (int e = 0; e < EACH; ++e) sum[e][n] = chain(weights[e], a, b, sum[e][n]);
                 }
             }
         }
@@ -539,33 +683,46 @@ def ask(token: Token, mlp: Any, eps: float, norm: Any) -> Token:
     tokens, size = x.shape
     slots, count = mlp.top_k + 1, many.num_experts
     wide = shared.gate_proj.weight.shape[0]
-    wishes, gate, up, last = (product(x, layer) for layer in (mlp.gate, shared.gate_proj, shared.up_proj, mlp.shared_expert_gate))
-    found, experts, shares = _kernel(
-        "asked", "x parts wishes shared_gate shared_up shared_door gate_w gate_scales gate_biases up_w up_scales up_biases eps",
-        "out experts shares", _ASKED,
+    wishes, *beside = (product(x, layer) for layer in (mlp.gate, shared.gate_proj, shared.up_proj, mlp.shared_expert_gate))
+    experts = [a for layer in (many.gate_proj, many.up_proj) for a in (layer.weight, layer.scales, layer.biases)]
+    down = [a for layer in (many.down_proj, shared.down_proj) for a in (layer.weight, layer.scales, layer.biases)]
+    kind = [("T", x.dtype), ("BITS", many.gate_proj.bits), ("EACH", EACH), ("SLOTS", slots), ("TOKENS", tokens)]
+    before = [*kind, ("SIZE", size), ("WIDE", wide), ("EXPERTS", count), ("PARTS", size // EACH)]
+    behind = [*kind, ("SIZE", wide), ("WIDE", size)]
+    into = "gate_w gate_scales gate_biases up_w up_scales up_biases"
+    out_of = "down_w down_scales down_biases shared_w shared_scales shared_biases before norm"
+    given: dict[str, Any] = {
+        "output_shapes": [x.shape, x.shape, (tokens, size // EACH)], "output_dtypes": [x.dtype, x.dtype, mx.float32],
+    }
+    if tokens < SHARING:
+        found, whom, shares = _kernel(
+            "asked", f"x parts wishes shared_gate shared_up shared_door {into} eps", "out experts shares", _ASKED, _CHOICE, _ASKED_ALONE, head=_CURLS,
+        )(
+            inputs=[x, token.parts, wishes, *beside, *experts, eps], template=before,
+            grid=(32, wide // EACH, slots * tokens), threadgroup=(32, 8, 1),
+            output_shapes=[(tokens, slots, wide), (tokens, slots), (tokens, slots)], output_dtypes=[x.dtype, mx.int32, mx.float32],
+        )
+        return Token(*_kernel("answered", f"x experts shares {out_of}", "after next parts", _ANSWERED, _ADD)(
+            inputs=[found, whom, shares, *down, token.now, norm.weight], template=[one for one in behind if one[0] != "TOKENS"],
+            grid=(32, size // EACH, tokens), threadgroup=(32, 8, 1), **given,
+        ))
+    most = tokens * (slots - 1)
+    whom, asks, places, shares = _kernel(
+        "routes", "parts wishes shared_door eps", "experts asks places shares", _ROUTES, _CHOICE, _LISTED,
     )(
-        inputs=[
-            x, token.parts, wishes, gate, up, last, many.gate_proj.weight, many.gate_proj.scales, many.gate_proj.biases,
-            many.up_proj.weight, many.up_proj.scales, many.up_proj.biases, eps,
-        ],
-        template=[
-            ("T", x.dtype), ("BITS", many.gate_proj.bits), ("SIZE", size), ("WIDE", wide), ("EACH", EACH), ("SLOTS", slots),
-            ("EXPERTS", count), ("PARTS", size // EACH),
-        ],
-        grid=(32, wide // EACH, slots * tokens), threadgroup=(32, 8, 1),
-        output_shapes=[(tokens, slots, wide), (tokens, slots), (tokens, slots)], output_dtypes=[x.dtype, mx.int32, mx.float32],
+        inputs=[token.parts, wishes, beside[2], eps], template=before, grid=(32 * tokens, 1, 1), threadgroup=(32 * tokens, 1, 1),
+        output_shapes=[(most,), (most,), (most, tokens), (tokens, slots)], output_dtypes=[mx.int32, mx.int32, mx.int32, mx.float32],
     )
-    down, own = many.down_proj, shared.down_proj
-    after = _kernel(
-        "answered", "x experts shares down_w down_scales down_biases shared_w shared_scales shared_biases before norm",
-        "after next parts", _ANSWERED, _ADD,
+    found = _kernel(
+        "asked_by_some", f"x parts experts asks places shared_gate shared_up {into} eps", "out", _ASKED_BY_SOME, head=_CURLS,
     )(
-        inputs=[found, experts, shares, down.weight, down.scales, down.biases, own.weight, own.scales, own.biases, token.now, norm.weight],
-        template=[("T", x.dtype), ("BITS", down.bits), ("SIZE", wide), ("WIDE", size), ("EACH", EACH), ("SLOTS", slots)],
-        grid=(32, size // EACH, tokens), threadgroup=(32, 8, 1),
-        output_shapes=[x.shape, x.shape, (tokens, size // EACH)], output_dtypes=[x.dtype, x.dtype, mx.float32],
-    )
-    return Token(*after)
+        inputs=[x, token.parts, whom, asks, places, *beside[:2], *experts, eps], template=before,
+        grid=(32, wide // EACH, most + tokens), threadgroup=(32, 8, 1), output_shapes=[(tokens, slots, wide)], output_dtypes=[x.dtype],
+    )[0]
+    return Token(*_kernel("answered_to_some", f"x experts asks places shares {out_of}", "after next parts", _ANSWERED_TO_SOME, _ADD)(
+        inputs=[found, whom, asks, places, shares, *down, token.now, norm.weight], template=behind,
+        grid=(32, size // EACH, 1), threadgroup=(32, 8, 1), **given,
+    ))
 
 
 class Summary(ArraysCache):
