@@ -6,12 +6,13 @@ import itertools
 import types
 import typing
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from hypergravity_server import words
+from hypergravity_server import words, work
 from hypergravity_server.models import (
     ApprovalRequest,
     ClashWith,
@@ -39,9 +40,18 @@ from hypergravity_server.work_details import (
 )
 
 NOW = datetime(2026, 12, 25, 11, 0).astimezone()
-# Still today, also when the tests run late in the evening: "tomorrow" makes the line longer.
-SOON = min(datetime.now().astimezone() + timedelta(hours=3), datetime.now().astimezone().replace(hour=23, minute=59, second=59))
-SOON = SOON.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+SOON = (NOW + timedelta(hours=3)).isoformat()
+
+
+@pytest.fixture
+def fixed_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> datetime:
+            return NOW.astimezone(tz) if tz else NOW.replace(tzinfo=None)
+
+    monkeypatch.setattr(work, "datetime", Clock)
+    monkeypatch.setattr(work, "clock", partial(clock, now=NOW))
 
 
 def session(outcome: str | None = "completed", detail: str | None = None, **more: Any) -> SessionSummary:
@@ -99,7 +109,7 @@ PLAN = [
 WRITES = Now(step=ToolCallItem(id="t", name="write_file", arguments_json='{"path": "src/importer.py"}'))
 LIMIT = Limit(agent="claude", name="Claude Code", until=SOON)
 OTHERS = Now(helpers=[("codex", "Codex", 0.71)])
-AT = clock(SOON) or ""
+AT = words.at_a_time("2:00 PM", None)
 TESTS = ChosenCheck(id="t", name="pytest", command="pytest -q")
 BUILD = ChosenCheck(id="b", name="npm run build", command="npm run build")
 WEB = ChosenCheck(id="w", name="types (web)", command="npx tsc", folder="web")
@@ -150,7 +160,7 @@ CASES: list[tuple[str, SessionSummary, WorkRecord | None, Now, tuple[str, str, s
      ("needs_you", "limit", words.limit_starts_again("Claude Code", AT), "wait", [])),
     ("limit without a time", session("error"), record(limit=Limit(agent="codex", name="Codex")), Now(),
      ("needs_you", "limit", words.limit_used_up("Codex"), "retry", [])),
-    ("limit is over", session("error"), record(limit=Limit(agent="codex", name="Codex", until="2026-12-25T10:00:00Z")), OTHERS,
+    ("limit is over", session("error"), record(limit=Limit(agent="codex", name="Codex", until=(NOW - timedelta(hours=1)).isoformat())), OTHERS,
      ("needs_you", "limit", words.limit_is_over("Codex"), "go_on", [])),
     ("waits for the limit", session("error"), record(limit=LIMIT.model_copy(update={"goes_on": True})), OTHERS,
      ("working", "waiting", words.goes_on_at(AT), "stop", [])),
@@ -308,6 +318,7 @@ CASES: list[tuple[str, SessionSummary, WorkRecord | None, Now, tuple[str, str, s
 
 
 @pytest.mark.parametrize(("made", "known", "now", "expected"), [case[1:] for case in CASES], ids=[case[0] for case in CASES])
+@pytest.mark.usefixtures("fixed_clock")
 def test_every_case(made: SessionSummary, known: WorkRecord | None, now: Now, expected: Any) -> None:
     assert told(work_of(made, known, now)) == expected
 
@@ -455,6 +466,7 @@ def test_every_text_fits(name: str, kind: str, text: str) -> None:
         assert len(text) <= 160 and text.endswith("." if kind == "Sentence" else "?")
 
 
+@pytest.mark.usefixtures("fixed_clock")
 def test_the_order_puts_what_needs_a_person_first() -> None:
     old = {"updated_at": "2026-12-20T10:00:00.000Z"}
     listed = [

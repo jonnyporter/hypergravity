@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from datetime import datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -34,13 +35,13 @@ from hypergravity_server.tools import (
 from hypergravity_server.work import _ORDER, Facts, Landed, Now, WorkRecord, work_of
 from hypergravity_server.work_details import Guard, Limit, clock
 
-NOW = datetime.now().astimezone().replace(hour=2, minute=14, second=0, microsecond=0)
+NOW = datetime(2026, 12, 25, 2, 14).astimezone()
 STAMP = NOW.isoformat()
-AT = clock(STAMP, past=True) or ""
+AT = clock(STAMP, NOW, past=True) or ""
 YESTERDAY_STAMP = (NOW - timedelta(days=1)).isoformat()
-YESTERDAY_AT = clock(YESTERDAY_STAMP, past=True) or ""
+YESTERDAY_AT = clock(YESTERDAY_STAMP, NOW, past=True) or ""
 OLD_STAMP = (NOW - timedelta(days=10)).isoformat()
-OLD_AT = clock(OLD_STAMP, past=True) or ""
+OLD_AT = clock(OLD_STAMP, NOW, past=True) or ""
 
 
 def _session(outcome: str | None = "stopped", **more: Any) -> SessionSummary:
@@ -430,7 +431,9 @@ def test_work_of_renders_every_guard_kind(
     expected_line: str,
     expected_saved: bool,
     expected_also: list[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr("hypergravity_server.work.clock", partial(clock, now=NOW))
     record = WorkRecord(guard=guard, can_go_back=can_go_back, facts=_facts())
     work = work_of(_session(), record, Now())
     assert work.state == "needs_you"
