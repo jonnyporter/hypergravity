@@ -663,7 +663,7 @@ def _head(**about: Any) -> bytes:
     [(b"H", 1, b"no json")], [(b"H", 1, b"[]")], [(b"H", 1, _head(path="no slash"))],
     [(b"H", 1, _head(path="/\u00e4"))], [(b"H", 1, _head(headers={"a": "\u20ac"}))], [(b"H", 1, _head(headers=[1]))],
     [(b"H", 1, b"[" * 60_000)],
-    [(b"W", 1, "/\u00e4".encode())],
+    [(b"W", 1, b"/\xff")],
     [(b"W", 1, b"/"), (b"D", 1, b"")],
     [(b"W", 1, b"/"), (b"T", 1, b"\xff")],
     [(b"N", 0, b"{}")],

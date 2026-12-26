@@ -64,6 +64,28 @@ class PhoneLeft(ConnectionError):
     """There is nobody any more who could read this."""
 
 
+def _parse_headers(raw: Any) -> list[tuple[bytes, bytes]]:
+    if raw is None:
+        return []
+    if isinstance(raw, dict):
+        items = list(raw.items())
+    elif isinstance(raw, list):
+        items = []
+        for entry in raw:
+            if not isinstance(entry, list) or len(entry) != 2:
+                raise ValueError("Invalid header entry")
+            name, value = entry
+            if not isinstance(name, str) or not isinstance(value, str):
+                raise ValueError("Invalid header entry")
+            items.append((name, value))
+    else:
+        raise ValueError("Invalid headers")
+    return [
+        (str(name).lower().encode("latin-1"), str(value).encode("latin-1"))
+        for name, value in items
+    ]
+
+
 class _Stream:
     """One request or one open session, as the app sees it: an ASGI connection."""
 
@@ -100,7 +122,7 @@ class _Stream:
             self._can_send.set()
         elif kind == b"X":
             self.leave(int.from_bytes(data[:2]) or WENT_AWAY)
-        elif kind in b"DEMT":
+        elif kind in b"DEMTBF":
             self._may_come -= FRAME + len(data)
             if self._may_come < 0:
                 raise ValueError("More than was allowed")
@@ -193,6 +215,8 @@ class _Request(_Stream):
         self._complete = not told.get("body")
         if self._complete:
             self._put({"type": "http.request", "body": b"", "more_body": False})
+        raw_headers = told.get("raw_headers")
+        headers = _parse_headers(told.get("headers") if raw_headers is None else raw_headers)
         self.start({
             **phone.scope,
             "type": "http",
@@ -202,10 +226,7 @@ class _Request(_Stream):
             "path": unquote(path),
             "raw_path": path.encode("ascii"),
             "query_string": query.encode("ascii"),
-            "headers": [
-                (str(name).lower().encode("latin-1"), str(value).encode("latin-1"))
-                for name, value in dict(told.get("headers") or {}).items()
-            ],
+            "headers": headers,
         })
 
     def _part(self, kind: bytes, data: bytes) -> None:
@@ -222,11 +243,32 @@ class _Request(_Stream):
             if self.left:
                 raise PhoneLeft
             if message["type"] == "http.response.start":
-                head = {
+                pairs = [
+                    [k.decode("latin-1").lower(), v.decode("latin-1")]
+                    for k, v in message.get("headers", [])
+                ]
+                header_dict = {k: v for k, v in pairs}
+                head: dict[str, Any] = {
                     "status": message["status"],
-                    "headers": {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in message.get("headers", [])},
+                    "headers": header_dict,
                 }
-                self.phone.put(b"H", self.number, json.dumps(head).encode())
+                if len(pairs) != len(header_dict):
+                    head["raw_headers"] = pairs
+                encoded = json.dumps(head).encode()
+                if len(encoded) > CHUNK:
+                    detail = b'{"detail":"Response headers are too large."}'  # words: draft
+                    fallback = {
+                        "status": 502,
+                        "headers": {
+                            "content-type": "application/json",
+                            "content-length": str(len(detail)),
+                        },
+                    }
+                    self.phone.put(b"H", self.number, json.dumps(fallback).encode())
+                    await self._write(detail, b"D", b"E")
+                    self.leave()
+                    return
+                self.phone.put(b"H", self.number, encoded)
             elif message["type"] == "http.response.body":
                 body, more = message.get("body", b""), message.get("more_body", False)
                 if body or not more:
@@ -236,33 +278,62 @@ class _Request(_Stream):
 
 
 class _Session(_Stream):
-    def __init__(self, phone: Phone, number: int, path: bytes) -> None:
+    def __init__(self, phone: Phone, number: int, data: bytes) -> None:
         super().__init__(phone, number)
         self._text = bytearray()
+        self._is_binary: bool | None = None
         self._put({"type": "websocket.connect"})
-        name = path.decode("ascii")
+        if data.startswith(b"{"):
+            told = json.loads(data)
+            if not isinstance(told, dict) or not isinstance(told.get("path"), str):
+                raise ValueError("Invalid websocket open frame")
+            raw_target = told["path"]
+            raw_headers = told.get("raw_headers")
+            headers = _parse_headers(told.get("headers") if raw_headers is None else raw_headers)
+            raw_subprotocols = told.get("subprotocols")
+            if raw_subprotocols is None:
+                subprotocols: list[str] = []
+            elif isinstance(raw_subprotocols, list) and all(isinstance(p, str) for p in raw_subprotocols):
+                subprotocols = raw_subprotocols
+            else:
+                raise ValueError("Invalid subprotocols")
+        else:
+            raw_target = data.decode("utf-8")
+            headers = []
+            subprotocols = []
+        path_part, _, query_part = raw_target.partition("?")
+        if not path_part.startswith("/"):
+            raise ValueError("Not a path")
         self.start({
             **phone.scope,
             "type": "websocket",
             "http_version": "1.1",
             "scheme": "ws",
-            "path": unquote(name),
-            "raw_path": path,
-            "query_string": b"",
-            "headers": [],
-            "subprotocols": [],
+            "path": unquote(path_part),
+            "raw_path": path_part.encode("utf-8"),
+            "query_string": query_part.encode("utf-8"),
+            "headers": headers,
+            "subprotocols": subprotocols,
         })
 
     def _part(self, kind: bytes, data: bytes) -> None:
-        if kind not in b"MT" or len(self._text) + len(data) > MAX_TEXT:
-            raise ValueError("Unexpected part of a text")
+        if kind not in b"MTBF" or len(self._text) + len(data) > MAX_TEXT:
+            raise ValueError("Unexpected part of a message")
+        is_binary = kind in b"BF"
+        if self._is_binary is None:
+            self._is_binary = is_binary
+        elif self._is_binary != is_binary:
+            raise ValueError("Mixed text and binary frame parts")
         self._text += data
         self._held += FRAME + len(data)
-        if kind == b"T":
-            text, self._text = self._text.decode(), bytearray()
-            self._put({"type": "websocket.receive", "text": text}, self._held)
+        if kind in b"TF":
+            payload, self._text, self._is_binary = bytes(self._text), bytearray(), None
+            if is_binary:
+                self._put({"type": "websocket.receive", "bytes": payload}, self._held)
+            else:
+                self._put({"type": "websocket.receive", "text": payload.decode("utf-8")}, self._held)
         elif not self._inbox:
-            # A text may be longer than what can be on its way at once.
+            # A message may be longer than what can be on its way at once.
             self._took(self._held)
         else:
             return
@@ -276,10 +347,18 @@ class _Session(_Stream):
             if self.left:
                 raise PhoneLeft
             if message["type"] == "websocket.accept":
-                self.phone.put(b"W", self.number)
+                subprotocol = message.get("subprotocol")
+                extra = json.dumps({"subprotocol": subprotocol}).encode() if subprotocol else b""
+                self.phone.put(b"W", self.number, extra)
             elif message["type"] == "websocket.send":
+                raw = message.get("bytes")
                 text = message.get("text")
-                await self._write(message["bytes"] if text is None else text.encode(), b"M", b"T")
+                if raw is not None:
+                    await self._write(bytes(raw), b"B", b"F")
+                elif text is not None:
+                    await self._write(text.encode("utf-8"), b"M", b"T")
+                else:
+                    raise ValueError("Empty websocket send")
             elif message["type"] == "websocket.close":
                 self.close(message.get("code") or 1000, message.get("reason") or "")
 
