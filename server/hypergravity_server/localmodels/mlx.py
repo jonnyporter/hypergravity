@@ -79,7 +79,7 @@ class MlxEngine(Engine):
             folders=[Path(sys.base_prefix), self._packages, _PROGRAM.parent, *folders],
             # In some folders the files are only links to another place.
             files=[file for folder in folders if folder.is_dir() for file in folder.iterdir()],
-            cache_name=python.name,
+            user_folders="net.oovra.hypergravity.engine",
         )
 
     def _arguments(self, own: Path) -> list[str]:

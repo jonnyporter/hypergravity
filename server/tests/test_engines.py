@@ -86,12 +86,44 @@ async def test_an_engine_can_only_touch_what_it_is_given(tmp_path: Path) -> None
 
 def test_a_path_can_not_break_out_of_the_rules(tmp_path: Path) -> None:
     odd = tmp_path / 'a" b)(allow network*)\\'
-    rules = sandbox.profile(Path("/bin/ls"), folders=[odd], files=[], own=tmp_path, cache_name="x")
+    rules = sandbox.profile(Path("/bin/ls"), folders=[odd], files=[], own=tmp_path)
     done = subprocess.run([sandbox.SANDBOX_EXEC, "-p", rules, "/bin/ls", "/usr"], capture_output=True)
     assert done.returncode == 0
     assert '\\"' in rules and "\\\\" in rules
     with pytest.raises(ValueError):
-        sandbox.profile(Path("/bin/ls"), folders=[tmp_path / "a\nb"], files=[], own=tmp_path, cache_name="x")
+        sandbox.profile(Path("/bin/ls"), folders=[tmp_path / "a\nb"], files=[], own=tmp_path)
+
+
+async def test_what_macos_builds_for_a_program_can_have_folders_of_its_own(tmp_path: Path) -> None:
+    program, name = Path(os.path.realpath(sys.executable)), f"net.oovra.hypergravity.test-{os.getpid()}"
+    temporary, caches = (Path(os.path.realpath(os.confstr(which) or "")) for which in (65537, 65538))
+    code = (
+        "import os\n"
+        "for folder in [os.path.realpath(os.confstr(which)) for which in (65537, 65538)]:\n"
+        "    for place in (folder, os.path.dirname(folder)):\n"
+        "        try:\n"
+        "            with open(place + '/hg-try', 'w') as made: made.write('x')\n"
+        "            os.unlink(place + '/hg-try')\n"
+        "            print(place)\n"
+        "        except OSError:\n"
+        "            print('refused')\n"
+    )
+    child = Child(
+        program, lambda own: ["-I", "-B", "-S", "-c", code], base=tmp_path,
+        folders=[Path(sys.base_prefix)], user_folders=name,
+    )
+    try:
+        assert await output_of(child) == [
+            str(temporary / name), "refused", str(caches / name), "refused",
+        ], child.complaints
+    finally:
+        await child.end()
+        for folder in (temporary / name, caches / name):
+            folder.rmdir()
+    # Any other program only gets at what Metal keeps for it.
+    assert sandbox.built_by_macos(Path("/x/llama-server")) == [
+        caches / "llama-server", caches / "com.apple.metal", caches / "com.apple.metalfe",
+    ]
 
 
 # --- Starting and ending -----------------------------------------------------------------------
