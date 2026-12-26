@@ -206,6 +206,7 @@ struct ChatScreen: View {
                         .buttonStyle(.quiet(HG.accentText))
                 }.padding(.horizontal, Space.side)
             }
+            QuoteLinks(text: chat.draft) { chat.jump(to: $0) }
             ComposerBar(chat: chat, showsReach: $showsReach, isTyping: $isTyping, isTight: isTight)
                 .disabled(!isWritableHere)
                 .opacity(isWritableHere ? 1 : 0.6)
@@ -1209,6 +1210,7 @@ private struct Conversation: View {
     @State private var end = PageEnd()
     @State private var window = TranscriptWindow()
     @State private var expandedActivityIDs: Set<String> = []
+    @State private var quoting: ChatMessage?
     @State private var restoring: ChatMessage?
 
     private struct JumpKey: Equatable {
@@ -1297,6 +1299,12 @@ private struct Conversation: View {
                 .task(id: jumpKey) {
                     await jumpToTargetMessage(in: items, proxy: proxy)
                 }
+                .sheet(item: $quoting) { message in
+                    QuoteSheet(message: message) { quote in
+                        guard message.sessionID == chat.session.id else { return }
+                        chat.draft = quote.appending(to: chat.draft)
+                    }
+                }
                 .sheet(item: $restoring) { RestoreSheet(chat: chat, message: $0) }
             }
         }
@@ -1377,8 +1385,8 @@ private struct Conversation: View {
                             .disabled(chat.voice.isBusy)
                     }
                 }
-                // The last one has its own button; the others are held to.
                 .contextMenu {
+                    Button(Copy.Screen.quote) { quoting = message }
                     if lastAnswer != message.id {
                         Button(Copy.Speaking.readAloud) { chat.readAnswer(message.content) }
                         Button(Copy.Screen.labelCopy) { UIPasteboard.general.string = message.content }
@@ -1392,6 +1400,7 @@ private struct Conversation: View {
                     agents: appState.agents
                 )
             } else {
+                QuoteLinks(text: message.content) { chat.jump(to: $0) }
                 SentMessage(
                     message: message,
                     note: message.role == .steer ? Copy.Screen.labelSentWhileWorking("\(TimestampFormatter.short(message.createdAt))") : nil

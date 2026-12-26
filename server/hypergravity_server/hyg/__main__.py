@@ -56,6 +56,7 @@ hyg, Hypergravity in Terminal
   hyg plan "split the importer"   make a plan without changing files
   hyg                             start an interactive session
   hyg go "now the docs too"       continue the last session in this folder
+  /quote TEXT          quote words from an answer, /unquote clears quotes
 {go_extra}
   git diff | hyg "review this"    include piped input with your message
 
@@ -564,6 +565,19 @@ def talk(first: argparse.Namespace, screen: Screen) -> int:
     screen.say(screen.dim(i18n.t("hyg.__main__.talk", "Type a message. /help for commands, /new for a new session, Ctrl-D to exit.")))
     session: str | None = None
     parsers = None
+    quotes: list[str] = []
+
+    async def quote(desk: c.Desk) -> int:
+        if session and rest:
+            detail = await desk.mac.get(f"/api/sessions/{session}")
+            for message in reversed(detail["messages"]):
+                if message["role"] == "assistant" and rest[0] in message["content"]:
+                    lines = "\n".join("> " + line for line in rest[0].split("\n"))
+                    quotes.append(f"> [message {message['id']}]\n{lines}")
+                    screen.say(hyg_words.plain(quotes[-1]))
+                    return c.DONE
+        screen.say(i18n.t("hyg.quote.choose", "Choose words from an answer in this session."))  # words: draft
+        return c.FAILED
 
     async def turn(desk: c.Desk) -> int:
         nonlocal session
@@ -590,7 +604,12 @@ def talk(first: argparse.Namespace, screen: Screen) -> int:
             return c.DONE
         if name == "help":
             screen.say(_help())
+        elif name == "quote":
+            _start(first, quote, screen)
+        elif name == "unquote":
+            quotes.clear()
         elif name == "new":
+            quotes.clear()
             session = None
             screen.say(screen.dim(i18n.t("hyg.__main__.talk.1", "The next message starts a new session.")))
         elif parsers and name in parsers and name not in (*_STARTS, "go"):
@@ -617,8 +636,9 @@ def talk(first: argparse.Namespace, screen: Screen) -> int:
                     args.session = session
             _start(args, command, screen)
         else:
-            first.text = words
-            _start(first, turn, screen)
+            first.text = "\n\n".join([*quotes, words])
+            if _start(first, turn, screen) == c.DONE:
+                quotes.clear()
 
 
 def main(argv: list[str] | None = None) -> int:

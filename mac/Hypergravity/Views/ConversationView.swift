@@ -18,6 +18,7 @@ struct ConversationView: View {
     @State private var expandedActivityIDs: Set<String> = []
     @State private var isResettingCare = false
     @State private var resetCareProblem: String?
+    @State private var quoting: ChatMessage?
     @State private var showsStartRace = false
     private var voice: VoiceControlsModel { conversation.voice }
     @State private var answerProviderToken: UUID?
@@ -159,6 +160,12 @@ struct ConversationView: View {
         .onChange(of: now.work?.outsideRead.isEmpty ?? true) { _, isEmpty in
             if isEmpty {
                 resetCareProblem = nil
+            }
+        }
+        .sheet(item: $quoting) { message in
+            QuoteSheet(message: message) { quote in
+                guard message.sessionID == conversation.id else { return }
+                conversation.draft = quote.appending(to: conversation.draft)
             }
         }
         .sheet(isPresented: $showsStartRace) {
@@ -445,6 +452,7 @@ struct ConversationView: View {
                         TranscriptItemView(
                             sessionID: session.id,
                             item: item,
+                            quote: { quoting = $0 },
                             seconds: conversation.seconds,
                             visibleStepCount: visibleSteps,
                             handover: now.work?.handover,
@@ -699,6 +707,7 @@ struct ConversationView: View {
                 if let secret = socket.secret { SecretCard(secret: secret, env: env) { socket.secret = nil }.id(secret.id) }
                 KeyNotice(text: Bindable(conversation).draft, keys: window.keys, env: env) { send(now: false) }.padding(.horizontal, 4)
             }
+            QuoteLinks(text: conversation.draft) { window.setTargetMessage($0) }
             box(now)
                 .looksForKeys(in: conversation.draft, window.keys)
                 .task(id: isWorking) { app.files?.runChanged(in: .session(session.id), isWorking: isWorking) }
@@ -1457,6 +1466,7 @@ private struct TranscriptItemView: View {
 
     let sessionID: String
     let item: TranscriptItem
+    let quote: (ChatMessage) -> Void
     let seconds: [String: Double]
     var visibleStepCount: Int = ConversationView.defaultVisibleStepCount
     var handover: Work.Handover? = nil
@@ -1473,6 +1483,7 @@ private struct TranscriptItemView: View {
                 if isLastAnswer { AnswerVoice(text: message.content, sessionID: sessionID) }
             }
                 .contextMenu {
+                    Button(Copy.Screen.quote) { quote(message) }
                     Button(Copy.Screen.labelCopyAnswer) { Clipboard.copy(message.content) }
                     Button(Copy.Speaking.readAloud) {
                         _ = MacSpeechPlayback.shared.toggleAnswer(message.content, sessionID: sessionID)
@@ -1488,6 +1499,7 @@ private struct TranscriptItemView: View {
                     agents: agents
                 )
             } else {
+                QuoteLinks(text: message.content) { window.setTargetMessage($0) }
                 SentMessage(
                     message: message,
                     note: message.role == .steer ? Copy.Screen.labelSentWhileWorking2 : nil,

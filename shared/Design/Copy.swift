@@ -10108,6 +10108,7 @@ extension Copy {
         static var labelCopied: String { tr("Screen.labelCopied", "Copied") }
         static var labelCopy: String { tr("Screen.labelCopy", "Copy") }
         static var labelCopyAllChanges: String { tr("Screen.labelCopyAllChanges", "Copy all changes") }
+        static var quote: String { tr("Screen.quote", "Quote") } // words: draft
         static var labelCopyAnswer: String { tr("Screen.labelCopyAnswer", "Copy answer") }
         static var labelCopyChanges: String { tr("Screen.labelCopyChanges", "Copy changes") }
         static var labelCopyCommand: String { tr("Screen.labelCopyCommand", "Copy command") }

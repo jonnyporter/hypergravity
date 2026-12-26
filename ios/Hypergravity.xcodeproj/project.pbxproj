@@ -255,6 +255,7 @@
 		B818C2564706A4C09E4E8C33 /* LiveActivityController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53F80B877B353F9512F6C2CE /* LiveActivityController.swift */; };
 		BB3D54BBD3269FD9C29DB768 /* LineStarts.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7D644861F9DBDFD74AA5A36 /* LineStarts.swift */; };
 		BB7C7BE8BA9E6CB802EE34AC /* VTGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBC85DB70B0EBA443A9E49EA /* VTGrid.swift */; };
+		BBE98090858C9ACEC69F7448 /* AnswerQuote.swift in Sources */ = {isa = PBXBuildFile; fileRef = B92EA4F90055BDCDFAE0FDD5 /* AnswerQuote.swift */; };
 		BBFA8E3AF4C23541BF8E8CAB /* WeekReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2CE4C71ECF29F58DA5E9233 /* WeekReport.swift */; };
 		BC45F766173E094F7890337D /* ComputerWork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F048E8DA5162B235374377D /* ComputerWork.swift */; };
 		BC81458828F3193340B75C8D /* PushCalls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5038544123A8C0C8B5378A21 /* PushCalls.swift */; };
@@ -613,6 +614,7 @@
 		B748150C376739BCCCCD26B0 /* swiftmath.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = swiftmath.txt; sourceTree = "<group>"; };
 		B8C0A8A4A4C452440D45A3AD /* FileWork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileWork.swift; sourceTree = "<group>"; };
 		B8EFB050004796BC40E87CBC /* WidgetIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetIntents.swift; sourceTree = "<group>"; };
+		B92EA4F90055BDCDFAE0FDD5 /* AnswerQuote.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnswerQuote.swift; sourceTree = "<group>"; };
 		BA2D88E120D1D7152460BFAB /* MathImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MathImage.swift; sourceTree = "<group>"; };
 		BAE9BE4D9F3873A3A9B2877F /* FilesSocket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesSocket.swift; sourceTree = "<group>"; };
 		BCDAAEE570DC634B13DDA6F7 /* Workers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Workers.swift; sourceTree = "<group>"; };
@@ -1209,6 +1211,7 @@
 			isa = PBXGroup;
 			children = (
 				2F8BAC37E63A38098ADBEF0E /* AgentSetup.swift */,
+				B92EA4F90055BDCDFAE0FDD5 /* AnswerQuote.swift */,
 				2DA54D07E230B9C96E8B28CF /* Approval.swift */,
 				EAA931F477308EF00D084F22 /* ApprovalBox.swift */,
 				5FF17DF566BABC83553F87D4 /* Bubbles.swift */,
@@ -1517,6 +1520,7 @@
 				2A4E6B1A57CC07264E781823 /* AgentWidget.swift in Sources */,
 				E803B95B1A4C1241395D5915 /* Agents.swift in Sources */,
 				DD1C38A44FA1EE321385789A /* AgreedWork.swift in Sources */,
+				BBE98090858C9ACEC69F7448 /* AnswerQuote.swift in Sources */,
 				467CD2BE09187998F558661C /* AppState.swift in Sources */,
 				0799E940E60CF7A33DF953EC /* AppleModelRunner.swift in Sources */,
 				13CD314F1FFAB25CDD13EB11 /* Approval.swift in Sources */,

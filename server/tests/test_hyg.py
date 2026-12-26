@@ -514,6 +514,27 @@ def test_events_for_scripts(home: Home) -> None:
     assert events[-1] == {"type": "ended", "session_id": home.last()["id"], "outcome": "completed", "exit_code": 0}
 
 
+def test_quote_in_the_next_message(home: Home) -> None:
+    there = home.terminal(home.folder("quote"))
+    there.sees("Ctrl-D to exit.")
+    there.type("hello again\n")
+    there.sees("Done")
+    path = f"/api/sessions/{home.last()['id']}"
+    source = home.api("GET", path)["messages"][-1]["id"]
+    there.type("/quote absent\n")
+    there.sees("Choose words")
+    there.type("/quote hello\n")
+    there.sees(f"[message {source}]")
+    there.type("why?\n")
+    there.sees("Done")
+    messages = home.api("GET", path)["messages"]
+    assert [m["content"] for m in messages if m["role"] == "user"] == [
+        "hello again", f"> [message {source}]\n> hello\n\nwhy?"
+    ]
+    there.type("\x04")
+    assert there.ends() == 0
+
+
 def test_a_conversation(home: Home) -> None:
     there = home.terminal(home.folder("talk"))
     there.sees("Ctrl-D to exit.")

@@ -36219,6 +36219,18 @@
       },
       "comment": "ConversationView.swift"
     },
+    "Screen.quote": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quote"
+          }
+        }
+      },
+      "comment": "Select part of an answer for a reply"
+    },
     "Screen.labelCopyAnswer": {
       "extractionState": "manual",
       "localizations": {
