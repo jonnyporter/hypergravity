@@ -81,8 +81,14 @@ _FAILED = 2**64 - 1
 
 
 def in_memory(file: Path) -> int:
-    """About how many bytes of a file are in memory, whoever has read them. That takes no longer for
-    a large file, and reads nothing from the disk."""
+    """About how many bytes of a file are in memory, whoever has read them."""
+    size, seen = look_at(file)
+    return size * sum(seen) // max(1, len(seen))
+
+
+def look_at(file: Path) -> tuple[int, bytes]:
+    """The size of a file, and for many places in it, always the same ones, 1 when they are in memory
+    and 0 when they are not. That takes no longer for a large file, and reads nothing from the disk."""
     lib = ctypes.CDLL(None)
     lib.mmap.restype = c_void_p
     lib.mmap.argtypes = [c_void_p, c_size_t, c_int, c_int, c_int, c_longlong]
@@ -92,14 +98,15 @@ def in_memory(file: Path) -> int:
         size = os.fstat(there.fileno()).st_size
         start = lib.mmap(None, size, mmap.PROT_READ, mmap.MAP_SHARED, there.fileno(), 0) if size else None
     if start in (None, _FAILED):
-        return 0
-    pages, says, found = (size + mmap.PAGESIZE - 1) // mmap.PAGESIZE, ctypes.create_string_buffer(1), 0
+        return size, b""
+    pages, says, seen = (size + mmap.PAGESIZE - 1) // mmap.PAGESIZE, ctypes.create_string_buffer(1), bytearray()
     looks = min(_LOOKS, pages)
     for look in range(looks):
         page = look * pages // looks
-        found += lib.mincore(start + page * mmap.PAGESIZE, 1, says) == 0 and says.raw[0] & 1
+        is_there = lib.mincore(start + page * mmap.PAGESIZE, 1, says) == 0 and says.raw[0] & 1
+        seen.append(1 if is_there else 0)
     lib.munmap(start, size)
-    return size * found // looks
+    return size, bytes(seen)
 
 
 def is_beside(path: Path, other: Path) -> bool:

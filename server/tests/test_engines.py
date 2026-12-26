@@ -168,6 +168,30 @@ def test_how_much_of_a_file_is_in_memory(tmp_path: Path) -> None:
     assert in_memory(tmp_path / "empty") == 0
 
 
+def test_what_macos_takes_out_of_memory_is_noticed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Engine(process.Engine):
+        def _used_in_place(self) -> list[str]:
+            return ["weights", "helper"]
+
+    said = {"weights": (1000, bytes([1, 1, 1, 0])), "helper": (100, bytes([1, 1]))}
+    monkeypatch.setattr(process, "look_at", lambda file: said[file.name])
+    engine = Engine(Found(str(tmp_path), "gguf"), 8192)
+    engine.look()
+    assert (engine._from_files, engine.pushed_out) == (850, 0)
+    said["weights"] = (1000, bytes([0, 1, 0, 1]))
+    engine.look()
+    assert (engine._from_files, engine.pushed_out) == (600, 500)
+    engine.look()
+    assert (engine._from_files, engine.pushed_out) == (600, 0)
+    # The file was taken away. What is known of it stays.
+    said.clear()
+    monkeypatch.setattr(process, "look_at", lambda file: file.stat())
+    engine.look()
+    assert (engine._from_files, engine.pushed_out) == (600, 0)
+
+
 # --- llama.cpp ---------------------------------------------------------------------------------
 
 

@@ -36,14 +36,20 @@ _PER_PAIR = 13
 _FEWER_AT_ONCE = (512, 256, 128)
 # Kept for macOS and the files it holds ready.
 _RESERVE = int(1.5 * GIB)
+# Other apps give back about this share of what they use when a model needs it: what nobody looks at is
+# compressed or goes to the disk. On a Mac with 36 GB, 18 of them in use, a model of 22 GB got its room.
+# One of 28 GB did not, and read its files from the drive for ten minutes without an answer.
+_GIVEN_BACK = 0.5
 
 
 @dataclass(frozen=True)
 class Room:
-    """What this Mac can give a model: ever, and without pushing other apps aside."""
+    """What this Mac can give a model: ever, without pushing other apps aside, and what those can
+    give back besides."""
 
     limit: int
     free: int
+    from_others: int = 0
 
 
 def conversation_bytes(found: Found, tokens: int) -> int:
@@ -130,7 +136,8 @@ def fits(found: Found, tokens: int, room: Room) -> Literal["yes", "tight", "no"]
 
 def longest(found: Found, room: Room) -> int:
     """What a model gets by itself: as much as is free now. A short conversation, or one that needs
-    memory from other apps, only where nothing better fits. 0 when nothing does."""
+    memory from other apps, only where nothing better fits, and then no more than they can give, or
+    the least there is. 0 when nothing fits."""
     most = found.context or STEPS[0]
     steps = [s for s in STEPS if s <= most] or [most]
     for step in steps:
@@ -138,10 +145,9 @@ def longest(found: Found, room: Room) -> int:
         both = Room(room.limit, room.free - _another(found)) if step > PLENTY else room
         if step >= USEFUL and fits(found, step, both) == "yes":
             return step
-    for step in steps:
-        if step <= USEFUL and fits(found, step, room) != "no":
-            return step
-    return 0
+    tight = [step for step in steps if step <= USEFUL and fits(found, step, room) != "no"]
+    given = (step for step in tight if needed(found, step) <= room.free + room.from_others)
+    return next(given, tight[-1] if tight else 0)
 
 
 def most_possible(found: Found, room: Room) -> int:
@@ -255,4 +261,5 @@ def room_now(given_back: int = 0) -> Room:
     limit = graphics_limit()
     seen = get_memory_telemetry()
     free = int(seen["memory_available_gb"] * GIB) - _RESERVE + given_back
-    return Room(limit=limit, free=max(0, min(limit, free)))
+    others = int(seen["memory_used_gb"] * GIB) - given_back
+    return Room(limit, max(0, min(limit, free)), max(0, int(others * _GIVEN_BACK)))

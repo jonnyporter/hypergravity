@@ -69,6 +69,9 @@ LONGEST_LOAD = 600.0
 STUCK = 60.0
 # How often it is looked whether the loaded model is still used, and still there.
 CHECK_EVERY = 15.0
+# Another app may need memory for a moment. After so many checks in a row an answer ends.
+TIMES_PUSHED_OUT = 3
+_A_LITTLE = 0.02
 # A list that is older is read again in the background when somebody asks for it.
 LOOK_AGAIN_AFTER = 30.0
 # Seconds that others wait for a session whose tool runs. After that it loses its turn.
@@ -178,6 +181,8 @@ class Loaded:
     write_per_second: float | None = None
     # By conversation, the last one at the end.
     read: dict[str, Read] = field(default_factory=dict)
+    # So many times in a row macOS had taken a part of it out of memory.
+    pushed_out: int = 0
 
     def note(self, event: StreamEvent) -> None:
         if event.kind == "reading":
@@ -723,8 +728,7 @@ class LocalModels(LMStudioClient):
             await asyncio.sleep(CHECK_EVERY)
             try:
                 await self.unload_if_unused()
-                if self._loaded is not None:
-                    await asyncio.to_thread(self._loaded.engine.look)
+                await self.look_after_memory()
             except Exception:
                 logger.exception("The loaded model could not be looked after")
 
@@ -741,13 +745,26 @@ class LocalModels(LMStudioClient):
             rest = self._rest_of(loaded)
             if rest is not None and rest <= 0:
                 return words.unloaded_after(self.library.settings["idle_minutes"])
-            unused = _now() - loaded.used_at
-            return words.UNLOADED_FOR_MEMORY if self._short_of_memory > 1 and unused > 60 else ""
+            is_short = max(self._short_of_memory, loaded.pushed_out) > 1
+            return words.UNLOADED_FOR_MEMORY if is_short and _now() - loaded.used_at > 60 else ""
 
         if why():
             async with self._exclusive_model_op():
                 if line := why():
                     await self._end_engine(line)
+
+    async def look_after_memory(self) -> None:
+        """A model that has no room beside everything else that runs is read from its drive again and
+        again. It is a hundred times slower then, and slows down the whole Mac. macOS does not call that
+        short memory, because it can take a file out of it at any time. So the answer ends, and says why."""
+        loaded = self._loaded
+        if loaded is None:
+            return
+        await asyncio.to_thread(loaded.engine.look)
+        is_locked = loaded.engine.pushed_out < loaded.entry.found.size * _A_LITTLE
+        loaded.pushed_out = 0 if is_locked else loaded.pushed_out + 1
+        if loaded.pushed_out >= TIMES_PUSHED_OUT and loaded.doing:
+            loaded.engine.give_up(words.OUT_OF_MEMORY)
 
     # --- Answers ---
 
@@ -860,7 +877,7 @@ class LocalModels(LMStudioClient):
             loaded.doing = loaded.session = None
             loaded.used_at = _now()
             if not loaded.engine.alive:
-                await self._end_engine(words.ENGINE_STOPPED)
+                await self._end_engine(str(loaded.engine.why_ended()))
 
     # --- What was read already ---
 

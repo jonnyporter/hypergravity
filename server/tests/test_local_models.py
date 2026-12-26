@@ -6,6 +6,7 @@ import json
 import os
 import struct
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -427,7 +428,10 @@ def test_the_length_of_a_conversation_follows_the_free_memory() -> None:
     assert fit.longest(model, much) == 131072
     assert fit.longest(model, some) == 65536
     # Other apps have to give memory back, so it is no longer than what an agent needs.
-    assert fit.longest(model, little) == 32768 and fit.fits(model, 32768, little) == "tight"
+    given = fit.Room(limit=30 * GB, free=12 * GB, from_others=10 * GB)
+    assert fit.longest(model, given) == 32768 and fit.fits(model, 32768, given) == "tight"
+    # They can't give that much, or nobody knows. So it asks them for as little as possible.
+    assert fit.longest(model, replace(given, from_others=8 * GB)) == 8192 == fit.longest(model, little)
     assert fit.longest(model, fit.Room(limit=18 * GB, free=18 * GB)) == 0
     assert 160_000 < fit.most_possible(model, some) < 180_000
     model.context = 4096
