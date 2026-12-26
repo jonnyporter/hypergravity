@@ -37,3 +37,4 @@ relay/.wrangler/
 /vendor/*
 !/vendor/README.md
 !/vendor/get.sh
+!/vendor/one-object.sh
