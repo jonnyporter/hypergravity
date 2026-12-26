@@ -8,6 +8,7 @@ struct NewSessionScreen: View {
     @EnvironmentObject private var tipJar: TipJarManager
     @EnvironmentObject private var navigator: Navigator
 
+    @State private var keys = KeyWatch()
     @State private var folders: [String] = []
     @State private var suggestedFolders: [SuggestedFolder] = []
     @State private var hasLoadedFolders = false
@@ -20,6 +21,22 @@ struct NewSessionScreen: View {
             ScreenHead(title: "New session")
             ScreenPage {
                 VStack(alignment: .leading, spacing: 0) {
+                    if let source = draft.source {
+                        NoteBox(text: source)
+                        if let warning = draft.projectWarning { ProblemText(warning) }
+                        TextField("Message", text: $draft.prompt, axis: .vertical) // words: draft
+                            .lineLimit(2...8).padding(.vertical, 12)
+                            .looksForKeys(in: draft.prompt, keys)
+                        if keys.found != nil {
+                            ProblemText("This draft may contain a key. Check it before sending.") // words: draft
+                        }
+                        Button(GlanceCopy.linkClear) {
+                            draft.prompt = ""
+                            draft.source = nil
+                            draft.projectWarning = nil
+                        }.buttonStyle(.quiet(HG.accentText))
+                        Rule()
+                    }
                     SectionLabel("Folder on your Mac").padding(.top, 12).padding(.bottom, folders.isEmpty ? 0 : 8)
                     ForEach(Array(folders.enumerated()), id: \.element) { index, folder in
                         let note = suggestedFolders.first(where: { $0.path == folder })
@@ -183,6 +200,8 @@ struct NewSessionScreen: View {
                 )
                 guard navigator.path.last == .newSession(draft),
                       let chat = ChatModel(session: session, appState: appState, tipJar: tipJar) else { return }
+                chat.draft = draft.prompt
+                chat.linkSource = draft.source
                 navigator.replaceTop(with: .chat(chat))
             } catch {
                 problem = appState.message(for: error)

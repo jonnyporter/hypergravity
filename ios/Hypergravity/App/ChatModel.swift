@@ -11,6 +11,7 @@ final class ChatModel: ObservableObject, Hashable {
 
     /// With the choices just made, whether the Mac has confirmed them or not.
     @Published private(set) var session: SessionSummary
+    @Published var linkSource: String?
     @Published var draft = ""
     @Published var pictures: [String] = []
     @Published var isAddingPictures = false
@@ -1051,7 +1052,8 @@ final class ChatModel: ObservableObject, Hashable {
     /// Sends what was typed, and puts it back if it did not arrive.
     func send(_ steer: SteerMode? = nil) {
         guard canSend else { return }
-        let words = draft, sentPictures = pictures
+        let words = draft, sentPictures = pictures, source = linkSource
+        linkSource = nil
         draft = ""
         pictures = []
         resetTargetRefresh()
@@ -1065,7 +1067,7 @@ final class ChatModel: ObservableObject, Hashable {
                 arrived = await socket.sendMessage(content: words, images: sentPictures)
             }
             if arrived { return }
-            if draft.isEmpty { draft = words }
+            if draft.isEmpty { draft = words; linkSource = source }
             if pictures.isEmpty { pictures = sentPictures }
         }
     }

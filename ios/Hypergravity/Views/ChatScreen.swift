@@ -190,6 +190,13 @@ struct ChatScreen: View {
                 }
                 QuickAnswerStrip(chat: chat)
             }
+            if let source = chat.linkSource {
+                HStack {
+                    Text(source).type(.small).foregroundStyle(HG.muted)
+                    Button(GlanceCopy.linkClear) { chat.draft = ""; chat.linkSource = nil }
+                        .buttonStyle(.quiet(HG.accentText))
+                }.padding(.horizontal, Space.side)
+            }
             ComposerBar(chat: chat, showsReach: $showsReach, isTyping: $isTyping, isTight: isTight)
                 .disabled(!isWritableHere)
                 .opacity(isWritableHere ? 1 : 0.6)

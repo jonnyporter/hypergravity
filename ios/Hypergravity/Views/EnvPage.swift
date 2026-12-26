@@ -4,11 +4,12 @@ import SwiftUI
 /// The names with values of a session's project. On the way this is the page one needs most.
 struct EnvScreen: View {
     @ObservedObject var chat: ChatModel
+    var only: String?
 
     var body: some View {
         VStack(spacing: 0) {
             ScreenHead(title: Copy.Env.title).overlay(alignment: .bottom) { Rule() }
-            EnvContent(chat: chat)
+            EnvContent(chat: chat, only: only)
         }
         .screen()
     }

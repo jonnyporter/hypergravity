@@ -3,6 +3,9 @@ import SwiftUI
 /// What a new session will be started with. Shared by the screens that set it.
 @MainActor
 final class NewSessionDraft: ObservableObject, Hashable {
+    @Published var prompt = ""
+    @Published var source: String?
+    @Published var projectWarning: String?
     @Published var folder: String?
     @Published var mode: AgentMode = .agent
     /// `nil` follows whatever is ready.

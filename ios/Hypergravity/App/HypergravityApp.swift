@@ -17,20 +17,54 @@ struct HypergravityApp: App {
                 .environmentObject(tipJar)
                 .environmentObject(navigator)
                 .environmentObject(pairing)
-                .onOpenURL { url in
-                    switch DeepLinkRouter.route(for: url) {
-                    case let .pair(pairURL):
-                        appState.handleIncomingURL(pairURL)
-                    case let .session(sessionID):
-                        openSessionDeepLink(sessionID)
-                    case .ignore:
-                        break
-                    }
-                }
-                // A tap on a session in the iPhone's own search.
                 .onContinueUserActivity(CSSearchableItemActionType) { activity in
-                    openSessionDeepLink(activity.userInfo?[CSSearchableItemActivityIdentifier] as? String)
+                    guard let id = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String,
+                          let url = SpotlightIndex.sessionURL(for: id),
+                          let link = GlanceDeepLink.parse(url) else { return }
+                    receive(link)
                 }
+                .onOpenURL { url in
+                    guard let link = GlanceDeepLink.parse(url) else {
+                        linkError = GlanceCopy.linkInvalid
+                        return
+                    }
+                    receive(link)
+                }
+                .task(id: pendingID) {
+                    guard deferred != nil else { return }
+                    do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                    guard deferred != nil else { return }
+                    deferred = nil
+                    linkError = GlanceCopy.linkMacUnreachable
+                }
+                .onChange(of: appState.hasLoadedSessions) { _, loaded in
+                    if loaded, let link = deferred { receive(link) }
+                }
+                .onChange(of: appState.connectionIssue != nil) { _, offline in
+                    if offline, let link = deferred { receive(link) }
+                }
+                .onChange(of: appState.pairingGeneration) { _, _ in
+                    deferred = nil
+                    replacement = nil
+                }
+                .alert(GlanceCopy.linkReplaceDraftTitle, isPresented: Binding(
+                    get: { replacement != nil },
+                    set: { if !$0 { replacement = nil } }
+                ), presenting: replacement) { draft in
+                    Button(GlanceCopy.linkKeepDraft, role: .cancel) {}
+                    Button(GlanceCopy.linkReplaceDraft, role: .destructive) { prepare(draft) }
+                }
+                .alert("Open guest link in your browser?", isPresented: Binding( // words: draft
+                    get: { guestURL != nil },
+                    set: { if !$0 { guestURL = nil } }
+                ), presenting: guestURL) { url in
+                    Button("Open") { UIApplication.shared.open(url) } // words: draft
+                    Button("Cancel", role: .cancel) {} // words: draft
+                }
+                .alert(linkError ?? "", isPresented: Binding(
+                    get: { linkError != nil },
+                    set: { if !$0 { linkError = nil } }
+                )) {}
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
             switch phase {
@@ -41,13 +75,89 @@ struct HypergravityApp: App {
         }
     }
 
-    private func openSessionDeepLink(_ sessionID: String?) {
-        guard appState.isPaired else { return }
-        guard let sessionID, !sessionID.isEmpty else {
+    @State private var pendingID = UUID()
+    @State private var deferred: GlanceDeepLink?
+    @State private var replacement: PreparedPrompt?
+    @State private var guestURL: URL?
+    @State private var linkError: String?
+
+    private func receive(_ link: GlanceDeepLink) {
+        pendingID = UUID()
+        deferred = nil
+        replacement = nil
+        guestURL = nil
+        linkError = nil
+        navigator.cancelSessionOpen()
+        if case let .pair(url) = link {
+            appState.handleIncomingURL(url)
+            return
+        }
+        if case let .guest(guest) = link {
+            guestURL = guest.browserURL
+            return
+        }
+        guard appState.isPaired else {
+            linkError = GlanceCopy.intentNotPaired
+            return
+        }
+        if case .sessionList = link {
             navigator.home()
             return
         }
-        openChat(sessionID: sessionID, then: nil)
+        if !appState.hasLoadedSessions && appState.connectionIssue == nil {
+            deferred = link
+            return
+        }
+        switch link {
+        case .pair, .guest, .sessionList: return
+        case .decisions: navigator.open(.decisions(nil))
+        case let .project(path):
+            guard knownPaths.contains(path) else { linkError = GlanceCopy.linkInvalid; return }
+            navigator.open(.project(path))
+        case let .newPrompt(project, prompt, from):
+            let prepared = PreparedPrompt(project: project, prompt: prompt, from: from, paths: knownPaths)
+            if let existing = openDraft, !existing.prompt.isEmpty || existing.folder != nil || existing.worker != nil {
+                replacement = prepared
+            } else {
+                prepare(prepared)
+            }
+        case let .session(id, message, file):
+            guard appState.isConnected else { navigator.home(); linkError = GlanceCopy.linkMacUnreachable; return }
+            openChat(sessionID: id, refresh: true) { chat in
+                switch file {
+                case .none: chat.jump(to: message)
+                case let .secret(path): navigator.open(.chatEnv(chat, only: path))
+                case let .file(path, line):
+                    // Only the Mac can resolve links on its disk. Its file handler checks containment.
+                    navigator.open(.chatFile(chat, path: path, line: line))
+                }
+            }
+        }
+    }
+
+    private var knownPaths: [String] {
+        appState.projects.map(\.path) + appState.sessions.map(\.workspacePath)
+    }
+
+    private var openDraft: NewSessionDraft? {
+        for route in navigator.path.reversed() {
+            if case let .newSession(draft) = route { return draft }
+        }
+        return nil
+    }
+
+    private func prepare(_ prompt: PreparedPrompt) {
+        let draft = NewSessionDraft()
+        draft.folder = prompt.folder ?? openDraft?.folder
+        draft.prompt = prompt.text
+        draft.source = prompt.source
+        draft.projectWarning = prompt.warning
+        if let existing = openDraft {
+            navigator.back(to: { $0 == .newSession(existing) })
+            navigator.replaceTop(with: .newSession(draft))
+        } else {
+            navigator.open(.newSession(draft))
+        }
     }
 
     private func openNotification(_ target: NotificationNavigationTarget) {
@@ -73,7 +183,7 @@ struct HypergravityApp: App {
         }
     }
 
-    private func openChat(sessionID: String, then followUp: ((ChatModel) -> Void)?) {
+    private func openChat(sessionID: String, refresh: Bool = false, then followUp: ((ChatModel) -> Void)?) {
         if followUp == nil, case .chat = navigator.path.last, navigator.path.last?.chat?.session.id == sessionID {
             navigator.cancelSessionOpen()
             return
@@ -86,7 +196,7 @@ struct HypergravityApp: App {
             followUp?(openChat)
             return
         }
-        if let existing = appState.sessions.first(where: { $0.id == sessionID }),
+        if !refresh, let existing = appState.sessions.first(where: { $0.id == sessionID }),
            let chat = ChatModel(session: existing, appState: appState, tipJar: tipJar) {
             navigator.cancelSessionOpen()
             navigator.open(.chat(chat))
@@ -120,6 +230,8 @@ struct HypergravityApp: App {
                     return
                 }
                 navigator.home()
+                linkError = (error as? APIError)?.statusCode == 404
+                    ? GlanceCopy.linkSessionGone : GlanceCopy.linkMacUnreachable
             }
         }
         navigator.replaceSessionOpen(with: task)
@@ -235,7 +347,7 @@ struct RouteScreen: View {
         case let .chatFiles(chat): FilesScreen(chat: chat)
         case let .chatFile(chat, path, line, word, isAsText):
             FileScreen(chat: chat, path: path, target: line == nil && word == nil ? nil : FileTarget(line: line, word: word), isAsText: isAsText)
-        case let .chatEnv(chat): EnvScreen(chat: chat)
+        case let .chatEnv(chat, only): EnvScreen(chat: chat, only: only)
         case let .chatWork(chat, place): WorkScreen(chat: chat, place: place)
         case let .chatModels(chat): ChatModelsScreen(chat: chat)
         case let .chatLoading(chat): ChatLoadingScreen(chat: chat)
