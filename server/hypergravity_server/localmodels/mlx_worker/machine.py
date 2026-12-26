@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 import mlx.core as mx
 
-from . import mixture, muse
+from . import experts, mixture, muse
 from .drafts import Costs
 from .helper import Helper
 from .networks import open_networks
@@ -37,8 +37,9 @@ class Machine:
         self._quick = muse.QuickMuse(holder) if muse.fits(holder) else None
         if self._quick:
             self.words.model = self._quick
-        # The same for a few tokens at once.
+        # The same for a few tokens at once, and for the experts when a long text is read.
         self._few = mixture.QuickMixture(self.words) if mixture.fits(self.words) else None
+        experts.teach(holder["layers"])
         self.helper: Helper | None = None
         self.eyes: Eyes | None = None
         # These count rows and columns of pictures too, and want to be told the positions.

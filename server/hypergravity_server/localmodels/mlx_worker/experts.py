@@ -16,9 +16,12 @@ How a token is computed does not depend on the others in its block.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from functools import lru_cache
 from typing import Any
 
 import mlx.core as mx
+from mlx.utils import tree_flatten
 
 from .mixture import CHOICE, kernel
 
@@ -193,3 +196,84 @@ def answers(mlp: Any, x: mx.array) -> mx.array:
         template=[("T", kind), ("WIDE", size), ("SLOTS", slots)],
         grid=(size // 4, count, 1), threadgroup=(min(256, size // 4), 1, 1), output_shapes=[given.shape], output_dtypes=[kind],
     )[0].reshape(x.shape)
+
+
+def _base(mlp: Any) -> type:
+    cls = type(mlp)
+    return getattr(cls, "_taught_base", cls)
+
+
+def _packed(layer: Any) -> bool:
+    return (
+        isinstance(layer, dict) and getattr(layer, "bits", 0) in (4, 8) and getattr(layer, "group_size", 0) == 64
+        and getattr(layer, "mode", "affine") == "affine" and layer.get("biases") is not None and "bias" not in layer
+    )
+
+
+def _fits(mlp: Any) -> bool:
+    if mlp is None or _base(mlp).__module__ != "mlx_vlm.models.qwen3_5_moe.language":
+        return False
+    many = getattr(mlp, "switch_mlp", None)
+    gate, shared, shared_gate = (getattr(mlp, name, None) for name in ("gate", "shared_expert", "shared_expert_gate"))
+    if many is None or gate is None or shared is None or shared_gate is None or not getattr(mlp, "norm_topk_prob", False):
+        return False
+    top_k, count = getattr(mlp, "top_k", 0), getattr(many, "num_experts", 0)
+    if not (isinstance(top_k, int) and isinstance(count, int) and 1 <= top_k <= min(32, count) and count <= 1024):
+        return False
+    projs = tuple(getattr(many, name, None) for name in ("gate_proj", "up_proj", "down_proj"))
+    if not all(_packed(one) for one in projs):
+        return False
+    bits = projs[0].bits
+    if any(one.bits != bits or one.weight.ndim != 3 or one.weight.shape[0] != count for one in projs):
+        return False
+    wide, size = projs[0].weight.shape[1], projs[2].weight.shape[1]
+    if not (
+        wide > 0 and wide % 64 == 0 and size > 0 and size % 64 == 0
+        and projs[1].weight.shape == projs[0].weight.shape
+        and projs[0].weight.shape[2] == size * bits // 32 and projs[2].weight.shape[2] == wide * bits // 32
+        and projs[0].scales.shape == projs[1].scales.shape == (count, wide, size // 64)
+        and projs[2].scales.shape == (count, size, wide // 64)
+        and all(one.biases.shape == one.scales.shape for one in projs)
+    ):
+        return False
+    shared_down = getattr(shared, "down_proj", None)
+    if (
+        getattr(gate, "weight", None) is None or gate.weight.shape[0] != count
+        or getattr(shared_gate, "weight", None) is None or shared_gate.weight.shape[0] != 1
+        or getattr(shared_down, "weight", None) is None or shared_down.weight.shape[0] != size
+    ):
+        return False
+    kinds = {a.dtype for _, a in tree_flatten(mlp.parameters()) if mx.issubdtype(a.dtype, mx.floating)}
+    return len(kinds) == 1 and next(iter(kinds)) in (mx.bfloat16, mx.float16, mx.float32)
+
+
+@lru_cache
+def _subclass(base: type) -> type:
+    class _Experts(base):  # type: ignore[valid-type, misc]
+        __slots__ = ()
+        _taught_base = base
+
+        def __call__(self, x: mx.array, *given: Any, **named: Any) -> mx.array:
+            if (
+                not self.training and not given and not named and x.ndim == 3 and x.shape[0] == 1
+                and x.shape[1] >= LEAST and x.shape[-1] == self.switch_mlp.down_proj.weight.shape[1]
+                and x.dtype == self.switch_mlp.gate_proj.scales.dtype and mx.default_device() == mx.gpu
+            ):
+                return answers(self, x)
+            return super().__call__(x, *given, **named)
+
+    _Experts.__name__ = base.__name__
+    _Experts.__qualname__ = base.__qualname__
+    return _Experts
+
+
+def teach(layers: Sequence[Any]) -> bool:
+    """Gives each layer's experts a subclass that uses these kernels for long texts."""
+    if not layers or mx.default_device() != mx.gpu:
+        return False
+    mlps = [getattr(layer, "mlp", None) for layer in layers]
+    if not all(_fits(mlp) for mlp in mlps):
+        return False
+    for mlp in mlps:
+        mlp.__class__ = _subclass(_base(mlp))
+    return True
