@@ -9,6 +9,7 @@ struct Sidebar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
 
+    @FocusState private var focusedSession: String?
     @State private var freeze = MacListFreeze()
     @State private var workOverrides = MacWorkOverrides()
     @State private var expandedGroups: Set<String> = []
@@ -59,52 +60,54 @@ struct Sidebar: View {
                     .padding(.horizontal, 20).padding(.vertical, 8)
             }
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    scrollProbe
-                    if let summary = app.rulesSummary, rulesOnTop(summary) {
-                        Button { window.showRules() } label: {
-                            HStack {
-                                Text(Copy.Rules.title)
-                                Spacer()
-                                Text(summary).type(.macNote).foregroundStyle(HG.muted)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        scrollProbe
+                        if let summary = app.rulesSummary, rulesOnTop(summary) {
+                            Button { window.showRules() } label: {
+                                HStack {
+                                    Text(Copy.Rules.title)
+                                    Spacer()
+                                    Text(summary).type(.macNote).foregroundStyle(HG.muted)
+                                }
                             }
+                            .buttonStyle(.macQuiet(HG.ink, .macRowStrong))
+                            .padding(.horizontal, 20)
+                            .padding(.bottom, 12)
                         }
-                        .buttonStyle(.macQuiet(HG.ink, .macRowStrong))
-                        .padding(.horizontal, 20)
-                        .padding(.bottom, 12)
-                    }
-                    if app.groups.waiting.count >= 2 {
-                        Button(Copy.Decisions.summary(app.groups.waiting.count, seconds: app.groups.waiting.count * 20)) {
-                            window.showDecisions()
+                        if app.groups.waiting.count >= 2 {
+                            Button(Copy.Decisions.summary(app.groups.waiting.count, seconds: app.groups.waiting.count * 20)) {
+                                window.showDecisions()
+                            }
+                            .buttonStyle(.macQuiet(HG.accentText, .macRowStrong))
+                            .padding(.horizontal, 20)
                         }
-                        .buttonStyle(.macQuiet(HG.accentText, .macRowStrong))
-                        .padding(.horizontal, 20)
+                        lists(displayed, proxy: proxy)
+                        // By project, the projects without a session still have their place.
+                        if app.preferences.listOrder == .project, app.supportsProjects, !quietProjects.isEmpty {
+                            projects
+                                .padding(.top, 18)
+                        }
+                        if showsFooterDisclosures {
+                            footerDisclosures
+                                .padding(.top, displayed.isEmpty ? 0 : 18)
+                        }
                     }
-                    lists(displayed)
-                    // By project, the projects without a session still have their place.
-                    if app.preferences.listOrder == .project, app.supportsProjects, !quietProjects.isEmpty {
-                        projects
-                            .padding(.top, 18)
-                    }
-                    if showsFooterDisclosures {
-                        footerDisclosures
-                            .padding(.top, displayed.isEmpty ? 0 : 18)
-                    }
+                    .padding(.bottom, app.listUndo.current != nil ? 64 : 16)
                 }
-                .padding(.bottom, app.listUndo.current != nil ? 64 : 16)
-            }
-            .coordinateSpace(name: "sidebarScroll")
-            .onPreferenceChange(SidebarScrollOffsetKey.self) { offset in
-                if let previous = lastScrollOffset, abs(offset - previous) > 0.5 {
-                    freeze.beganScrolling()
+                .coordinateSpace(name: "sidebarScroll")
+                .onPreferenceChange(SidebarScrollOffsetKey.self) { offset in
+                    if let previous = lastScrollOffset, abs(offset - previous) > 0.5 {
+                        freeze.beganScrolling()
+                    }
+                    lastScrollOffset = offset
                 }
-                lastScrollOffset = offset
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .overlay(alignment: .bottom) {
-                if let entry = app.listUndo.current {
-                    undoStrip(entry)
+                .scrollBounceBehavior(.basedOnSize)
+                .overlay(alignment: .bottom) {
+                    if let entry = app.listUndo.current {
+                        undoStrip(entry)
+                    }
                 }
             }
 
@@ -286,7 +289,45 @@ struct Sidebar: View {
 
     // MARK: - Sessions
 
-    private func lists(_ displayed: [SessionGroups.Group]) -> some View {
+    private func entries(in group: SessionGroups.Group) -> [SessionGroups.Entry] {
+        return freeze.hasDisplayed
+            ? FoldedPlanEntries.resolve(
+                in: group,
+                from: freeze.foldedPlans,
+                openID: window.sessionID,
+                expanded: expandedGroups.contains(group.id)
+            )
+            : FoldedPlanEntries.resolve(
+                in: group,
+                from: app.groups,
+                openID: window.sessionID,
+                expanded: expandedGroups.contains(group.id)
+            )
+    }
+
+    private func move(from id: String, by offset: Int, proxy: ScrollViewProxy) {
+        let groups = freeze.hasDisplayed ? freeze.groups : app.groups.groups
+        let visible = groups.filter { !collapsedProjects.contains($0.id) }.flatMap { entries(in: $0) }
+        guard let next = Self.neighbor(of: id, by: offset, in: visible, expanded: expandedPlanGroups) else { return }
+        freeze.touch()
+        proxy.scrollTo(next)
+        focusedSession = next
+    }
+
+    static func neighbor(
+        of id: String, by offset: Int, in entries: [SessionGroups.Entry], expanded: Set<String>
+    ) -> String? {
+        let ids = entries.flatMap { entry -> [String] in
+            switch entry {
+            case let .session(session): return [session.id]
+            case let .plan(roof): return expanded.contains(roof.id) ? roof.sessions.map(\.id) : []
+            }
+        }
+        guard let index = ids.firstIndex(of: id), ids.indices.contains(index + offset) else { return nil }
+        return ids[index + offset]
+    }
+
+    private func lists(_ displayed: [SessionGroups.Group], proxy: ScrollViewProxy) -> some View {
         VStack(alignment: .leading, spacing: 18) {
             ForEach(displayed) { group in
                 let isProject: Bool = {
@@ -294,19 +335,7 @@ struct Sidebar: View {
                     return false
                 }()
                 let isCollapsed = isProject && collapsedProjects.contains(group.id)
-                let entries = freeze.hasDisplayed
-                    ? FoldedPlanEntries.resolve(
-                        in: group,
-                        from: freeze.foldedPlans,
-                        openID: window.sessionID,
-                        expanded: expandedGroups.contains(group.id)
-                    )
-                    : FoldedPlanEntries.resolve(
-                        in: group,
-                        from: app.groups,
-                        openID: window.sessionID,
-                        expanded: expandedGroups.contains(group.id)
-                    )
+                let entries = entries(in: group)
                 if !entries.isEmpty {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         groupHeading(group, isProject: isProject, isCollapsed: isCollapsed)
@@ -316,7 +345,7 @@ struct Sidebar: View {
                             ForEach(entries) { entry in
                                 switch entry {
                                 case let .session(session):
-                                    sidebarSessionRow(session, indent: 0, showsFolder: !isProject)
+                                    sidebarSessionRow(session, indent: 0, showsFolder: !isProject, proxy: proxy)
                                 case let .plan(roof):
                                     let isPlanOpen = expandedPlanGroups.contains(roof.id)
                                     let liveLine = app.group(id: roof.id)?.line
@@ -336,7 +365,7 @@ struct Sidebar: View {
                                     .padding(.horizontal, 10)
                                     if isPlanOpen {
                                         ForEach(roof.sessions) { child in
-                                            sidebarSessionRow(child, indent: 18, showsFolder: !isProject)
+                                            sidebarSessionRow(child, indent: 18, showsFolder: !isProject, proxy: proxy)
                                         }
                                     }
                                 }
@@ -371,7 +400,7 @@ struct Sidebar: View {
         .padding(.top, 4)
     }
 
-    private func sidebarSessionRow(_ session: SessionSummary, indent: CGFloat, showsFolder: Bool) -> some View {
+    private func sidebarSessionRow(_ session: SessionSummary, indent: CGFloat, showsFolder: Bool, proxy: ScrollViewProxy) -> some View {
         let effective = workOverrides.effective(session)
         let isDone = effective.work.map { $0.state == .done } ?? (!effective.isActive && !effective.isWaiting)
         return SessionRow(
@@ -420,11 +449,14 @@ struct Sidebar: View {
             onUserChange: { sessionID in
                 freeze.applyUserChange(app.groups, sessionID: sessionID)
             },
+            rowFocus: $focusedSession,
+            moveRow: { move(from: session.id, by: $0, proxy: proxy) },
             onOpen: {
                 freeze.touch()
                 window.show(session.id)
             }
         )
+        .id(session.id)
         .padding(.leading, indent)
         .padding(.horizontal, 10)
     }
@@ -1066,7 +1098,12 @@ struct SessionRow: View {
     var onOpenRace: (() -> Void)?
     var onOpenPlan: (() -> Void)?
     var onUserChange: ((String) -> Void)?
+    var rowFocus: FocusState<String?>.Binding?
+    var moveRow: ((Int) -> Void)?
     let onOpen: () -> Void
+
+    @FocusState private var localFocus: String?
+    @FocusState private var hasFocus: Bool
 
     @State private var isOver = false
     @State private var isStopping = false
@@ -1158,6 +1195,13 @@ struct SessionRow: View {
                     }
                 }
                 .buttonStyle(.row)
+                .focused(rowFocus ?? $localFocus, equals: session.id)
+                .onKeyPress(keys: [.upArrow, .downArrow]) { key in
+                    guard key.modifiers.intersection([.command, .control, .option, .shift]).isEmpty,
+                          let moveRow else { return .ignored }
+                    moveRow(key.key == .upArrow ? -1 : 1)
+                    return .handled
+                }
                 .help(helpText)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(spokenTitle)
@@ -1165,7 +1209,7 @@ struct SessionRow: View {
                 .accessibilityAddTraits(isOpen ? [.isButton, .isSelected] : .isButton)
             }
             .overlay(alignment: .topTrailing) {
-                if trailingStop && (isOver || isStopping) {
+                if trailingStop && (isOver || hasFocus || isStopping) {
                     Button(isStopping ? Copy.List.stopping : Copy.Row.stop) {
                         stopSession()
                     }
@@ -1189,7 +1233,7 @@ struct SessionRow: View {
                     actions: actions,
                     indent: 24,
                     isFirstFilled: isFirstFilled,
-                    isHovered: isOver,
+                    isHovered: isOver || hasFocus,
                     showsDiffCounts: true,
                     pillHeight: typeSize.isAccessibilitySize ? 44 : 26,
                     problem: rowProblem,
@@ -1230,11 +1274,14 @@ struct SessionRow: View {
         .frame(minHeight: 48)
         .background { RoundedRectangle(cornerRadius: 9).fill(isOpen ? HG.accentSoft : isOver ? HG.raised : .clear) }
         .contentShape(Rectangle())
+        .focused($hasFocus)
         .onHover { isOver = $0 }
         .contextMenu { SessionMenu(session: session, onUserChange: onUserChange) }
         .accessibilityElement(children: .contain)
-        .accessibilityAction(named: Copy.Row.stopSpoken) {
-            if trailingStop && !isStopping { stopSession() }
+        .accessibilityActions {
+            if trailingStop && !isStopping {
+                Button(Copy.Row.stopSpoken) { stopSession() }
+            }
         }
     }
 

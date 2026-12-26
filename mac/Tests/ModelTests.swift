@@ -4059,6 +4059,19 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(switchedToLocal.modelID, Worker.anyModel)
     }
 
+    func testSidebarArrowsFollowVisibleSessionsAndStopAtTheEnds() {
+        let roof = SessionGroups.PlanRoof(
+            id: "plan", title: "Plan", state: .working, summary: "",
+            sessions: [session("a"), session("b")], totalParts: 2
+        )
+        let rows: [SessionGroups.Entry] = [.session(session("first")), .plan(roof), .session(session("last"))]
+        XCTAssertNil(Sidebar.neighbor(of: "first", by: -1, in: rows, expanded: []))
+        XCTAssertEqual(Sidebar.neighbor(of: "first", by: 1, in: rows, expanded: []), "last")
+        XCTAssertEqual(Sidebar.neighbor(of: "first", by: 1, in: rows, expanded: ["plan"]), "a")
+        XCTAssertEqual(Sidebar.neighbor(of: "last", by: -1, in: rows, expanded: ["plan"]), "b")
+        XCTAssertNil(Sidebar.neighbor(of: "last", by: 1, in: rows, expanded: []))
+    }
+
     func testFoldedPlanEntriesHandlesUnsupportedSingleAndMultiPartGroups() {
         let row = WorkRow(
             mark: .waiting,
