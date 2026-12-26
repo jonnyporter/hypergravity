@@ -101,3 +101,15 @@ def test_default_selection_checks_and_stale_push(client: TestClient, tmp_path: P
     private = client.post(url + "/git/commit", json={"repo_commits": [{"repo_id": ids["api"], "message": secret}]})
     assert private.status_code == 409 and secret not in private.text
     assert git(folder / "api", "status", "--porcelain")
+
+
+def test_project_headline_counts_selected_repositories(client: TestClient, tmp_path: Path) -> None:
+    root = tmp_path / "suite"
+    for name in ("api", "app", "docs"):
+        make_repo(root / name)
+    path = {"path": str(root)}
+    choices = [{"rel_path": name, "target": "main"} for name in ("api", "app")]
+    saved = client.patch("/api/project", params=path, json={"repos": choices})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["headline"] == "2 repositories selected"
+    assert client.get("/api/project", params=path).json()["headline"] == "2 repositories selected"

@@ -404,6 +404,8 @@ class WorkProjects:
         except (multi_repos.RepoError, GitProblem, OSError):
             pass
         if has_git is None:
+            if picture.repos:
+                picture.headline = words.selected_repositories(len(picture.repos))
             return picture
         if not tip or not self._engine.is_there:
             picture.headline = words.NOTHING_COMMITTED_HERE if not tip else words.LOOKS_AT_NOTHING

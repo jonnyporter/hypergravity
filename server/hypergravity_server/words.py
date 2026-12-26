@@ -703,6 +703,10 @@ LOOKS_AT_PROJECT: Line = "Scanning project"
 # On top, for a folder that Git does not know.
 NO_GIT_HERE: Line = "No Git in this folder"
 
+
+def selected_repositories(total: int) -> Line:
+    return f"{count(total, 'repository', 'repositories')} selected"  # words: draft
+
 # On top, for a folder with Git in which nobody has made a commit.
 NOTHING_COMMITTED_HERE: Line = "No commits yet"
 
