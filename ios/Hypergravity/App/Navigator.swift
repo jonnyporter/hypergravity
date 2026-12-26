@@ -44,6 +44,8 @@ enum Route: Hashable {
     case chatWork(ChatModel, WorkPlace)
     case chatFiles(ChatModel)
     case chatFile(ChatModel, path: String, line: Int? = nil, word: String? = nil, isAsText: Bool = false)
+    /// A table as text, on a screen of its own so that Back leads to the table.
+    case tableText(ChatModel, path: String)
     case chatEnv(ChatModel, only: String? = nil)
     case chatPreview(ChatModel)
     case chatModels(ChatModel)

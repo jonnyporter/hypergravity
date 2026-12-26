@@ -23,11 +23,11 @@ struct FileScreen: View {
     /// A file with keys as it is. Somebody has looked into the phone for that.
     var isAsText = false
 
-    /// A table that is typed in as text. It has no keys, so it stays where it is.
-    @State private var isTableText = false
+    /// A table that is typed in as text. It has no keys, so it stays when the app is left.
+    var isTableText = false
 
     var body: some View {
-        OneFile(chat: chat, path: path, target: target, isAsText: isAsText, isTableText: $isTableText).id(isTableText)
+        OneFile(chat: chat, path: path, target: target, isAsText: isAsText, isTableText: isTableText)
     }
 }
 
@@ -36,14 +36,14 @@ private struct OneFile: View {
     let path: String
     let target: FileTarget?
     let isAsText: Bool
-    @Binding var isTableText: Bool
+    let isTableText: Bool
 
     @EnvironmentObject private var navigator: Navigator
     @Environment(\.scenePhase) private var scenePhase
     @State private var isTyping = false
 
     var body: some View {
-        let files = PhoneFiles.of(chat.client), work = files.work(FileKey(place: .session(chat.session.id), path: path), asText: isAsText || isTableText)
+        let files = PhoneFiles.of(chat.client), work = files.work(FileKey(place: .session(chat.session.id), path: path), asText: isAsText || isTableText, isTable: isTableText)
         VStack(spacing: 0) {
             ScreenHead(title: work.key.name) {
                 HStack(spacing: 14) {
@@ -55,7 +55,19 @@ private struct OneFile: View {
             }
             .overlay(alignment: .bottom) { Rule() }
             FileNotices(work: work) { navigator.back() }
-            FileContent(chat: chat, work: work, files: files, isTyping: $isTyping) { isTableText = true }
+            // Back from the text, and it could not be written: say so and lead back to it.
+            if !work.isAsText, let typed = files.typed(work.key), typed.hasUnsaved {
+                HStack {
+                    Text(Copy.Files.notSaved).type(.small).foregroundStyle(HG.bad)
+                    Spacer()
+                    Button(Copy.Docs.editAsText) { navigator.open(.tableText(chat, path: work.key.path)) }
+                        .buttonStyle(.quiet(HG.accentText, .small))
+                }
+                .padding(.horizontal, Space.side)
+            }
+            FileContent(chat: chat, work: work, files: files, isTyping: $isTyping) {
+                navigator.open(.tableText(chat, path: work.key.path))
+            }
         }
         .screen()
         .hiddenInPictures(isAsText)

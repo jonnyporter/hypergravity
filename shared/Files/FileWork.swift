@@ -649,14 +649,15 @@ final class OpenFiles {
         return env
     }
 
-    func work(_ key: FileKey, asText: Bool = false) -> FileWork {
+    /// A table typed in as text holds no keys, so what was typed is kept as for any file.
+    func work(_ key: FileKey, asText: Bool = false, isTable: Bool = false) -> FileWork {
         if let index = works.firstIndex(where: { $0.key == key && $0.isAsText == asText }) {
             let work = works.remove(at: index)
             works.append(work)
             return work
         }
         // Keys are never written to a second place, also not to be safe.
-        let work = FileWork(key, asText: asText, service: service, drafts: asText ? nil : drafts, pause: pause) { [look] in look(key) }
+        let work = FileWork(key, asText: asText, service: service, drafts: asText && !isTable ? nil : drafts, pause: pause) { [look] in look(key) }
         work.onSave = { [weak self] in self?.lastSave = Save(place: key.place) }
         work.onVersion = { [weak self] in self?.tellWatched() }
         work.onDropped = { [weak self] in self?.lookForDropped(in: key.place) }
@@ -664,12 +665,24 @@ final class OpenFiles {
         return work
     }
 
+    /// The same file as it was typed in as text, when there is such.
+    func typed(_ key: FileKey) -> FileWork? { works.last { $0.key == key && $0.isAsText } }
+
     /// A page shows it. From now on the helper says when somebody writes into it.
     func show(_ work: FileWork) {
         shown[work.id, default: 0] += 1
         guard shown[work.id] == 1 else { return }
         listen()
-        work.open()
+        // Coming back to a table from its text: what was typed is written before it is read.
+        if !work.isAsText, let typed = typed(work.key), typed.hasUnsaved {
+            typed.save()
+            Task {
+                await typed.settled()
+                work.open()
+            }
+        } else {
+            work.open()
+        }
         tellWatched()
         lookForDropped(in: work.key.place)
     }

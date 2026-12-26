@@ -362,6 +362,7 @@ struct RouteScreen: View {
         case let .chatQuestion(chat, questionID): QuestionScreen(chat: chat, questionID: questionID)
         case let .chatChanges(chat): ChangesScreen(chat: chat)
         case let .chatFiles(chat): FilesScreen(chat: chat)
+        case let .tableText(chat, path): FileScreen(chat: chat, path: path, isTableText: true)
         case let .chatFile(chat, path, line, word, isAsText):
             FileScreen(chat: chat, path: path, target: line == nil && word == nil ? nil : FileTarget(line: line, word: word), isAsText: isAsText)
         case let .chatEnv(chat, only): EnvScreen(chat: chat, only: only)

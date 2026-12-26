@@ -13,11 +13,11 @@ final class OpenPage {
     private(set) var page: CodePage!
     private var window: NSWindow?
 
-    init(_ text: String, drafts: FileDrafts? = nil, helper: MadeUpFiles? = nil, _ change: (inout MadeUpFiles.File) -> Void = { _ in }) async {
+    init(_ text: String, drafts: FileDrafts? = nil, helper: MadeUpFiles? = nil, isTableText: Bool = false, _ change: (inout MadeUpFiles.File) -> Void = { _ in }) async {
         Editor.prepare
         self.helper = helper ?? MadeUpFiles([Self.key: MadeUpFiles.file(text, change)])
         files = OpenFiles(self.helper, MadeUpEnv(), drafts: drafts, pause: .milliseconds(4)) { _ in Editor.look(false) }
-        work = files.work(Self.key)
+        work = files.work(Self.key, asText: isTableText, isTable: isTableText)
         await show()
     }
 
@@ -69,6 +69,20 @@ final class OpenPage {
 
 @MainActor
 @Suite(.serialized) struct FileWorkTests {
+    @Test func backFromTheTextTheTableHasWhatWasTyped() async {
+        let page = await OpenPage("a,b\n", isTableText: true)
+        page.type("c,", line: 1)
+        #expect(page.work.hasUnsaved)
+        // The table comes up before the text has gone away, and reads only what is written.
+        let table = page.files.work(OpenPage.key)
+        page.files.show(table)
+        await page.work.settled()
+        await page.until { table.text != nil }
+        #expect(table.text?.string == "c,a,b\n")
+        #expect(!page.work.hasUnsaved && page.files.typed(OpenPage.key) === page.work)
+        page.close()
+    }
+
     @Test func typingIsSavedAfterAPause() async {
         let page = await OpenPage("one\ntwo\n")
         #expect(page.work.saving == .saved && page.work.canType)
