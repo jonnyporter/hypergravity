@@ -4,19 +4,11 @@ extension SessionSummary {
     var startedAt: Date? { activeStartedAt.flatMap(TimestampFormatter.parse) }
 }
 
-/// Words about a session that a view has no room for.
-enum SessionWords {
+extension SessionWords {
     /// What an approval is about, for a notification.
     static func sentence(_ approval: ApprovalRequest) -> String {
         let text = ApprovalText(approval)
         return text.wants + (text.wantsCode.map { " " + $0 } ?? "")
-    }
-
-    /// Looks in titles, folders and what is under way, without regard to case or accents.
-    static func matches(_ session: SessionSummary, _ search: String) -> Bool {
-        let words = search.split(whereSeparator: \.isWhitespace)
-        let text = [session.title, session.workspaceName, session.currentFocus ?? ""].joined(separator: " ")
-        return words.allSatisfy { text.localizedStandardContains($0) }
     }
 }
 
