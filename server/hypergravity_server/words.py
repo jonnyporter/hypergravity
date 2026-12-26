@@ -1395,3 +1395,38 @@ NO_SUCH_SECRET: Sentence = "This request is no longer waiting for an answer."
 # Someone sent a blank value for a requested key instead of entering one or declining.
 # words: draft
 EMPTY_SECRET: Sentence = "Enter a value, or decline the request."
+
+
+# ------------------------------------------------------ custom endpoints
+
+# A custom endpoint address does not use https:// and is not on this Mac.
+# words: draft
+ENDPOINT_NEEDS_HTTPS: Sentence = "Endpoint address must use https:// unless it’s on this Mac."
+
+# A custom endpoint address is missing, malformed, or contains unsafe characters.
+# words: draft
+ENDPOINT_INVALID_URL: Sentence = "Enter a valid endpoint address."
+
+# A custom endpoint address uses a scheme other than https or http.
+# words: draft
+ENDPOINT_UNSUPPORTED_SCHEME: Sentence = "Endpoint address must use https:// or http://."
+
+# A custom endpoint address includes a username, password, or @ in the host part.
+# words: draft
+ENDPOINT_NO_CREDENTIALS: Sentence = "Endpoint address can’t include credentials."
+
+# A custom endpoint address includes a query string or fragment.
+# words: draft
+ENDPOINT_NO_QUERY_OR_FRAGMENT: Sentence = "Endpoint address can’t include a query or fragment."
+
+# A custom endpoint address has no domain or IP address.
+# words: draft
+ENDPOINT_NO_HOST: Sentence = "Endpoint address needs a domain or IP."
+
+# A custom endpoint address has an invalid port number.
+# words: draft
+ENDPOINT_INVALID_PORT: Sentence = "Invalid port in endpoint address."
+
+# A custom endpoint address includes dot segments such as `.` or `..`.
+# words: draft
+ENDPOINT_NO_RELATIVE_PATH: Sentence = "Endpoint address can’t include relative path segments."
