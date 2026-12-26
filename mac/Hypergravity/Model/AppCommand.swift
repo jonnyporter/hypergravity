@@ -8,7 +8,7 @@ enum AppCommand: String, CaseIterable, Identifiable {
     case rename, delete, pin, later, archive, copyDiff, showInFinder, openTerminal
     case findFile, findWords, goToLine, save
     case search, nextWaiting, previousSession, nextSession, project, thisMac
-    case sidebar, listOrder, changes, checks, files, env, plan
+    case sidebar, listOrder, changes, checks, files, env, plan, terminal
     case pair, keyboard
 
     var id: String { rawValue }
@@ -27,7 +27,7 @@ enum AppCommand: String, CaseIterable, Identifiable {
             case .sessions: return [.newSession, .openFolder, .ownWindow, .search, .nextWaiting, .previousSession, .nextSession, .pin, .later, .archive, .rename, .delete]
             case .message: return [.send, .steerNow, .stop, .approve, .reject]
             case .files: return [.findFile, .findWords, .goToLine, .save]
-            case .window: return [.sidebar, .listOrder, .changes, .checks, .files, .env, .plan, .copyDiff]
+            case .window: return [.sidebar, .listOrder, .changes, .checks, .files, .env, .plan, .terminal, .copyDiff]
             case .more: return [.showInFinder, .openTerminal, .project, .thisMac, .pair, .keyboard]
             }
         }
@@ -50,6 +50,7 @@ enum AppCommand: String, CaseIterable, Identifiable {
         case .archive: return Copy.List.archive
         case .copyDiff: return "Copy all changes"
         case .showInFinder: return "Show folder in Finder"
+        case .terminal: return Copy.Terminal.title
         case .openTerminal: return "Open Terminal in folder"
         case .findFile: return Copy.Files.goToFile + "…"
         case .findWords: return Copy.Files.findWords + "…"
@@ -91,6 +92,7 @@ enum AppCommand: String, CaseIterable, Identifiable {
         case .archive: return "Archive or unarchive session" // words: draft
         case .copyDiff: return "Copy all changes"
         case .showInFinder: return "Show folder in Finder"
+        case .terminal: return Copy.Terminal.title
         case .openTerminal: return "Open Terminal in folder"
         case .findFile: return Copy.Files.goToFile
         case .findWords: return Copy.Files.findWords
@@ -135,6 +137,7 @@ enum AppCommand: String, CaseIterable, Identifiable {
         case .findWords: return .init("f", modifiers: [.command, .shift])
         case .goToLine: return .init("l")
         case .save: return .init("s")
+        case .terminal: return .init("`", modifiers: [.control])
         case .openTerminal: return .init("t", modifiers: [.command, .shift])
         case .search: return .init("k")
         case .nextWaiting: return .init("j")

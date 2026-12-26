@@ -117,7 +117,12 @@ final class WindowModel {
         var id: Self { self }
     }
 
-    private(set) var place: Place = .start
+    private(set) var place: Place = .start {
+        didSet {
+            if oldValue != place { terminal = MacTerminal() }
+        }
+    }
+    private(set) var terminal = MacTerminal()
     var macPage: MacPage = .overview
     /// The panel that was asked for.
     var side: Side?

@@ -579,11 +579,27 @@ struct SetupStatus: Codable, Equatable, Sendable {
     var line: String
     var missing: [String]
     var terminalID: String?
+    struct Pending: Codable, Equatable, Sendable {
+        var command: String
+        var trustHash: String
+        var previewURL: String?
+
+        enum CodingKeys: String, CodingKey {
+            case command
+            case trustHash = "trust_hash"
+            case previewURL = "preview_url"
+        }
+    }
+
+    var pending: [Pending]?
+    var copyPath: String?
     var trustHashes: [String]
     var updatedAt: String?
 
     enum CodingKeys: String, CodingKey {
         case state, step, line, missing
+        case pending = "pending_commands"
+        case copyPath = "copy_path"
         case terminalID = "terminal_id"
         case trustHashes = "trust_hashes"
         case updatedAt = "updated_at"
@@ -614,6 +630,8 @@ struct SetupStatus: Codable, Equatable, Sendable {
         line = c.kindly(.line) ?? ""
         missing = c.kindly(all: .missing)
         terminalID = c.kindly(.terminalID)
+        pending = c.kindly(.pending)
+        copyPath = c.kindly(.copyPath)
         trustHashes = c.kindly(all: .trustHashes)
         updatedAt = c.kindly(.updatedAt)
     }

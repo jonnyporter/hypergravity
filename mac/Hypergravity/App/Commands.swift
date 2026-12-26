@@ -41,7 +41,7 @@ extension Desk {
         case .archive:
             guard let session, app.supportsOrganization else { return false }
             return session.isArchived || ListRowActions.canArchive(session)
-        case .rename, .delete, .showInFinder, .openTerminal, .changes, .files, .env: return session != nil
+        case .rename, .delete, .showInFinder, .openTerminal, .terminal, .changes, .files, .env: return session != nil
         case .checks: return standing?.work?.checks != nil
         case .plan: return session != nil
         case .copyDiff: return conversation?.changes?.files.isEmpty == false
@@ -100,6 +100,7 @@ extension Desk {
         case .rename: if let session { current?.ask = .rename(session.id) }
         case .delete: if let session { current?.ask = .delete(session.id) }
         case .showInFinder: if let session { Outside.showInFinder(session.workspacePath) }
+        case .terminal: current?.terminal.toggle()
         case .openTerminal: if let session { Outside.openTerminal(in: session.workspacePath) }
         case .findFile: find(.files)
         case .findWords: find(.words)
@@ -245,6 +246,8 @@ extension WindowModel {
             guard let session = app.session(id), let conversation = app.conversation(id), conversation.hasDraft else { return }
             if SlashCommand.run(conversation.draft, session: session, window: self, app: app) {
                 conversation.draft = ""
+            } else if terminal.pick(conversation.draft) {
+                return
             } else if keys.maySend(conversation.draft) {
                 Task { await conversation.send(now: now) }
             }

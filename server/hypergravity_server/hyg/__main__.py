@@ -86,7 +86,7 @@ Places
   hyg places           list computers, -P NAME to inspect one
   hyg places --ssh HOST    check and add an SSH computer
   hyg places --install NAME    install its helper after confirmation
-  hyg move PLACE       move work after confirmation, -s SESSION, --target-path PATH
+  hyg move PLACE       confirm move, -s SESSION, --target-path PATH
   hyg move --fork      make a separate copy here after an interrupted move
   hyg share            print a guest link once, --ttl day or week
 
@@ -452,13 +452,6 @@ def talk(first: argparse.Namespace, screen: Screen) -> int:
     screen.say(screen.dim("Type a message. /help for commands, /new for a new session, Ctrl-D to exit."))
     session: str | None = None
     parsers = _parsers()
-    if argv and argv[0] in ("-P", "--place"):
-        if len(argv) < 2:
-            raise HygProblem("Name a computer after --place.")  # words: draft
-        target = argv[2] if len(argv) > 2 else "places"
-        if target not in ("places", "move"):
-            raise HygProblem("Use --place with places or move.")  # words: draft
-        argv = [target, *argv[:2], *argv[3:]]
 
     async def turn(desk: c.Desk) -> int:
         nonlocal session

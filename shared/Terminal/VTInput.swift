@@ -82,7 +82,7 @@ final class VTText: NSTextView {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard event.modifierFlags.contains(.command), let display else { return false }
+        guard window?.firstResponder === self, event.modifierFlags.contains(.command), let display else { return false }
         switch event.charactersIgnoringModifiers?.lowercased() {
         case "c": copy(nil)
         case "v": paste(nil)

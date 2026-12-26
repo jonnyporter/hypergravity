@@ -31,6 +31,7 @@ struct ConversationView: View {
         let look = WorkSteps.Look(now.work, isHere: isInFront && scenePhase == .active)
         VStack(spacing: 0) {
             header(now)
+            TerminalSetup(terminal: window.terminal, session: session).id(session.id + "TerminalSetup")
             if let work = now.work, let notice = ToolsText.outsideReadNotice(for: work) {
                 TaintBanner(
                     notice: notice,
@@ -68,7 +69,9 @@ struct ConversationView: View {
             if let move = session.move, move.moveState.locksWrites || move.moveState == .committed {
                 Text(Copy.Places.moved).type(.macNote).padding()
             } else {
+                TerminalChoices(terminal: window.terminal, conversation: conversation, session: session).id(session.id + "TerminalChoices")
                 foot(now)
+                TerminalPane(terminal: window.terminal, conversation: conversation, session: session).id(session.id + "TerminalPane")
             }
         }
         .environment(\.isMacInReach, app.isConnected)
@@ -1420,6 +1423,8 @@ enum SlashCommand {
         let parts = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().split(separator: " ").map(String.init)
         guard let word = parts.first, word.hasPrefix("/"), parts.count <= 2 else { return false }
         switch word {
+        case "/term" where parts.count == 1:
+            window.terminal.toggle()
         case "/diff" where parts.count == 1:
             window.open(.changes)
         case "/model" where parts.count == 1:

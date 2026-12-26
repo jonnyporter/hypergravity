@@ -112,11 +112,13 @@ struct TerminalRouteTests {
         var buffer = TerminalOutputBuffer(maxBytes: 4)
         buffer.append(Data("héllo".utf8), for: "t1") // h(1) é(2) l(1) l(1) o(1)
         #expect(String(decoding: buffer.data(for: "t1"), as: UTF8.self) == "llo")
+        #expect(buffer.offsets["t1"] == 3)
         #expect(buffer.data(for: "t2").isEmpty)
 
         buffer.set(Data("ok".utf8), for: "t2")
         #expect(String(decoding: buffer.data(for: "t2"), as: UTF8.self) == "ok")
         buffer.remove(id: "t1")
+        #expect(buffer.offsets["t1"] == nil)
         #expect(buffer.data(for: "t1").isEmpty)
         buffer.clear()
         #expect(buffer.data(for: "t2").isEmpty)

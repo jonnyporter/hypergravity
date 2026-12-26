@@ -8571,6 +8571,7 @@ struct TerminalScreenState: Equatable, Sendable {
 /// Keeps bounded per-tab scrollback bytes trimmed on UTF-8 lead-byte boundaries.
 struct TerminalOutputBuffer: Equatable, Sendable {
     let maxBytes: Int
+    private(set) var offsets: [String: Int] = [:]
     private(set) var byTabID: [String: Data] = [:]
 
     init(maxBytes: Int = TerminalANSI.maxDisplayBytes) {
@@ -8582,21 +8583,27 @@ struct TerminalOutputBuffer: Equatable, Sendable {
     }
 
     mutating func set(_ data: Data, for id: String) {
-        byTabID[id] = Self.trimmed(data, maxBytes: maxBytes)
+        let kept = Self.trimmed(data, maxBytes: maxBytes)
+        offsets[id] = data.count - kept.count
+        byTabID[id] = kept
     }
 
     mutating func append(_ chunk: Data, for id: String) {
         guard !chunk.isEmpty else { return }
         var combined = byTabID[id] ?? Data()
         combined.append(chunk)
-        byTabID[id] = Self.trimmed(combined, maxBytes: maxBytes)
+        let kept = Self.trimmed(combined, maxBytes: maxBytes)
+        offsets[id, default: 0] += combined.count - kept.count
+        byTabID[id] = kept
     }
 
     mutating func remove(id: String) {
+        offsets.removeValue(forKey: id)
         byTabID.removeValue(forKey: id)
     }
 
     mutating func clear() {
+        offsets = [:]
         byTabID = [:]
     }
 

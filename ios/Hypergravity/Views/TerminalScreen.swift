@@ -3,7 +3,7 @@ import SwiftUI
 import UIKit
 
 /// Full-screen terminal for one session on the iPhone, backed by `TerminalEmulatorView`
-/// (`PlainTerminalView` stand-in until `SwiftTerm` is installed) and `TerminalKeyBar`.
+/// (Ghostty or plain text) and `TerminalKeyBar`.
 struct TerminalScreen: View {
     @ObservedObject var chat: ChatModel
     var initialTabID: String?
@@ -25,7 +25,6 @@ struct TerminalScreen: View {
     @State private var activeSocket: TerminalSocket?
     @State private var connectedSocketTabID: String?
     @State private var socketTask: Task<Void, Never>?
-    @State private var logTask: Task<Void, Never>?
     @State private var actionGeneration: UInt64 = 0
     @State private var didApplyInitialTab = false
     @State private var offlineIssue: ConnectionIssue?
@@ -428,11 +427,12 @@ struct TerminalScreen: View {
         } else if let tab = selectedTab {
             TerminalEmulatorView(
                 output: currentOutput,
+                outputOffset: buffer.offsets[tab.id] ?? 0,
                 sessionKey: tab.id,
                 isEditable: screen.isInputEnabled,
                 accessibilityLabel: tab.displayTitle(),
                 focusTrigger: focusTrigger,
-                onInput: { handleInput($0) },
+                onInput: { if screen.selectedTab?.id == tab.id { handleInput($0) } },
                 onResize: { handleResize(cols: $0, rows: $1) },
                 onSelectionChange: { screen.selection = $0 }
             )
@@ -450,11 +450,10 @@ struct TerminalScreen: View {
     private func tearDown() {
         actionGeneration &+= 1
         disconnectSocket()
-        logTask?.cancel()
-        logTask = nil
     }
 
     private func disconnectSocket() {
+        screen.isLoadingSavedLog = false
         socketTask?.cancel()
         socketTask = nil
         let existing = activeSocket
@@ -529,8 +528,6 @@ struct TerminalScreen: View {
     }
 
     private func syncConnectionForSelectedTab() {
-        logTask?.cancel()
-        logTask = nil
         guard screen.phase == .ready, let tab = screen.selectedTab else {
             disconnectSocket()
             return
@@ -543,19 +540,18 @@ struct TerminalScreen: View {
             ) {
                 return
             }
-            connectLiveTab(tab)
-        } else {
-            disconnectSocket()
-            loadSavedLog(for: tab)
         }
+        // Live and ended tabs both receive raw replay after the ready frame.
+        connectTab(tab)
     }
 
-    private func connectLiveTab(_ tab: TerminalTab) {
+    private func connectTab(_ tab: TerminalTab) {
         disconnectSocket()
         let expectedGeneration = appState.pairingGeneration
         let client = chat.client
         let tabID = tab.id
         let socket = TerminalSocket(terminalID: tabID, api: client)
+        screen.isLoadingSavedLog = !tab.isLive
         activeSocket = socket
         connectedSocketTabID = tabID
 
@@ -572,6 +568,8 @@ struct TerminalScreen: View {
                     case let .output(bytes):
                         buffer.append(bytes, for: tabID)
                     case let .ready(isHistory):
+                        buffer.remove(id: tabID)
+                        screen.isLoadingSavedLog = false
                         screen.isDisconnected = false
                         screen.problem = nil
                         if isHistory {
@@ -623,48 +621,6 @@ struct TerminalScreen: View {
                 connectTask.cancel()
             }
             connectTask.cancel()
-        }
-    }
-
-    private func loadSavedLog(for tab: TerminalTab) {
-        let expectedGeneration = appState.pairingGeneration
-        let client = chat.client
-        let tabID = tab.id
-        screen.isLoadingSavedLog = true
-        logTask = Task { @MainActor in
-            defer {
-                if screen.selectedTab?.id == tabID {
-                    screen.isLoadingSavedLog = false
-                }
-            }
-            do {
-                let log = try await client.fetchTerminalLog(id: tabID, tailBytes: TerminalANSI.maxDisplayBytes)
-                guard !Task.isCancelled,
-                      appState.pairingGeneration == expectedGeneration,
-                      appState.apiClient === client,
-                      screen.selectedTab?.id == tabID else { return }
-                buffer.set(log.decodedData, for: tabID)
-                screen.problem = nil
-            } catch {
-                guard !Task.isCancelled,
-                      !error.isCancellation,
-                      appState.pairingGeneration == expectedGeneration,
-                      appState.apiClient === client,
-                      screen.selectedTab?.id == tabID else { return }
-                let support = TerminalRouteSupport.classify(error)
-                switch support {
-                case .unsupported:
-                    buffer.clear()
-                    screen.applyUnsupported()
-                    appState.setTerminalSupport(.unsupported)
-                case let .phoneNotAllowed(reason):
-                    buffer.clear()
-                    screen.applyPhoneNotAllowed(reason)
-                    appState.setTerminalSupport(.phoneNotAllowed(reason))
-                case .unknown, .supported, .unavailable:
-                    screen.problem = appState.message(for: error)
-                }
-            }
         }
     }
 

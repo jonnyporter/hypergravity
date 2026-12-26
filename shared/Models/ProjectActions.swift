@@ -387,7 +387,7 @@ struct ProjectActionRunResponse: Decodable, Equatable, Sendable {
     var line: String
 
     enum CodingKeys: String, CodingKey {
-        case action, running, line
+        case action, running, line, output
         case terminalID = "terminal_id"
         case exitCode = "exit_code"
     }
@@ -412,7 +412,7 @@ struct ProjectActionRunResponse: Decodable, Equatable, Sendable {
         running = c.kindly(.running)
         terminalID = c.kindly(.terminalID)
         exitCode = c.kindly(.exitCode)
-        line = c.kindly(.line) ?? ""
+        line = c.kindly(.line) ?? c.kindly(.output) ?? ""
     }
 }
 
