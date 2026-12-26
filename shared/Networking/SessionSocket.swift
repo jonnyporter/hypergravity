@@ -143,6 +143,7 @@ final class SessionSocket: ObservableObject {
     var onPendingQuestionsChanged: ((Bool) -> Void)?
     var onModelLoaded: ((String) -> Void)?
     var onModelLoadFailed: ((String) -> Void)?
+    var onDownloadUpdated: ((ModelDownload) -> Void)?
 
     init(sessionID: String, apiClient: APIClient, initialActivityStartedAt: Date? = nil) {
         self.sessionID = sessionID
@@ -365,6 +366,7 @@ final class SessionSocket: ObservableObject {
         onPendingQuestionsChanged = nil
         onModelLoaded = nil
         onModelLoadFailed = nil
+        onDownloadUpdated = nil
     }
 
     func reloadHistory() async {
@@ -1821,6 +1823,9 @@ final class SessionSocket: ObservableObject {
 
         case let .checkOutput(check, text):
             checkOutput.add(text, to: check)
+
+        case let .downloadUpdated(download):
+            onDownloadUpdated?(download)
 
         case let .error(message):
             flushPendingDeltas()

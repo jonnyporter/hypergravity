@@ -7,6 +7,7 @@ import json
 import sqlite3
 import uuid
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, TypeVar
@@ -138,6 +139,23 @@ CREATE TABLE IF NOT EXISTS typed_by_hand (
     file TEXT PRIMARY KEY,
     kept BLOB NOT NULL
 );
+
+-- What an agent changed or deleted in files with keys, and runs still under way. Names only, never values.
+CREATE TABLE IF NOT EXISTS kept_keys (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    kept_id TEXT NOT NULL,
+    file TEXT NOT NULL,
+    names_json TEXT NOT NULL,
+    who TEXT,
+    at TEXT NOT NULL,
+    is_gone INTEGER NOT NULL DEFAULT 0,
+    is_open INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_kept_keys_open
+    ON kept_keys(is_open, session_id, run_id);
 """
 
 _SESSION_MIGRATIONS: list[tuple[str, str]] = [
@@ -183,6 +201,58 @@ _MESSAGE_MIGRATIONS: tuple[tuple[str, str], ...] = (
 
 def _instructions(stored: str | None) -> Instructions | None:
     return Instructions.model_validate_json(stored) if stored else None
+
+
+@dataclass
+class KeptKey:
+    """One file whose keys changed during a run, or an open run still under way. Names only, never values."""
+
+    id: str
+    session_id: str
+    run_id: str
+    kept_id: str
+    file: str
+    names: list[str]
+    who: str | None
+    at: str
+    is_gone: bool = False
+    is_open: bool = False
+    ignored: dict[str, list[str]] = field(default_factory=dict)
+    roots: list[str] = field(default_factory=list)
+
+
+def _row_to_kept_key(row: aiosqlite.Row) -> KeptKey:
+    is_open = bool(row["is_open"])
+    raw = json.loads(row["names_json"] or ("{}" if is_open else "[]"))
+    names = [str(name) for name in raw] if not is_open and isinstance(raw, list) else []
+    ignored = (
+        {str(path): [str(name) for name in items] for path, items in raw.items() if isinstance(items, list)}
+        if is_open and isinstance(raw, dict)
+        else {}
+    )
+    roots: list[str] = []
+    file_col = str(row["file"])
+    if is_open and file_col:
+        try:
+            parsed_roots = json.loads(file_col)
+            if isinstance(parsed_roots, list):
+                roots = [str(item) for item in parsed_roots]
+        except ValueError:
+            pass
+    return KeptKey(
+        id=str(row["id"]),
+        session_id=str(row["session_id"]),
+        run_id=str(row["run_id"]),
+        kept_id=str(row["kept_id"]),
+        file="" if is_open else file_col,
+        names=names,
+        who=row["who"],
+        at=str(row["at"]),
+        is_gone=bool(row["is_gone"]),
+        is_open=is_open,
+        ignored=ignored,
+        roots=roots,
+    )
 
 
 class Database:
@@ -610,6 +680,203 @@ class Database:
             await self._save_pair("DELETE FROM typed_by_hand WHERE file = ?", (file,))
         else:
             await self._save_pair("INSERT OR REPLACE INTO typed_by_hand (file, kept) VALUES (?, ?)", (file, kept))
+
+    async def save_open_kept_run(
+        self, session_id: str, run_id: str, kept_id: str, at: str, roots: list[str] | None = None
+    ) -> str:
+        row_id = uuid.uuid4().hex
+        roots_json = json.dumps(roots or [])
+
+        async def _op() -> str:
+            async with self._connect(isolation_level=None) as conn:
+                await self._configure_conn(conn)
+                await conn.execute("BEGIN IMMEDIATE")
+                try:
+                    await conn.execute(
+                        "DELETE FROM kept_keys WHERE is_open = 1 AND session_id = ? AND run_id = ?",
+                        (session_id, run_id),
+                    )
+                    await conn.execute(
+                        """
+                        INSERT INTO kept_keys (
+                            id, session_id, run_id, kept_id, file, names_json, who, at, is_gone, is_open
+                        ) VALUES (?, ?, ?, ?, ?, '{}', NULL, ?, 0, 1)
+                        """,
+                        (row_id, session_id, run_id, kept_id, roots_json, at),
+                    )
+                    await conn.execute("COMMIT")
+                except Exception:
+                    await conn.execute("ROLLBACK")
+                    raise
+            return row_id
+
+        return await self._run_write(_op)
+
+    async def load_open_kept_runs(self) -> list[KeptKey]:
+        async with self._connect() as conn:
+            conn.row_factory = aiosqlite.Row
+            await self._configure_conn(conn)
+            async with conn.execute("SELECT * FROM kept_keys WHERE is_open = 1 ORDER BY rowid ASC") as cur:
+                return [_row_to_kept_key(row) for row in await cur.fetchall()]
+
+    async def get_open_kept_run(self, session_id: str, run_id: str) -> KeptKey | None:
+        async with self._connect() as conn:
+            conn.row_factory = aiosqlite.Row
+            await self._configure_conn(conn)
+            async with conn.execute(
+                "SELECT * FROM kept_keys WHERE is_open = 1 AND session_id = ? AND run_id = ? LIMIT 1",
+                (session_id, run_id),
+            ) as cur:
+                row = await cur.fetchone()
+            return _row_to_kept_key(row) if row is not None else None
+
+    async def update_open_kept_run(
+        self, row_id: str, kept_id: str, ignored: dict[str, list[str]] | None = None
+    ) -> None:
+        async def _op() -> None:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                if ignored is None:
+                    await conn.execute(
+                        "UPDATE kept_keys SET kept_id = ? WHERE id = ? AND is_open = 1",
+                        (kept_id, row_id),
+                    )
+                else:
+                    await conn.execute(
+                        "UPDATE kept_keys SET kept_id = ?, names_json = ? WHERE id = ? AND is_open = 1",
+                        (kept_id, json.dumps(ignored), row_id),
+                    )
+                await conn.commit()
+
+        await self._run_write(_op)
+
+    async def finish_open_kept_run(self, open_id: str, losses: list[KeptKey]) -> None:
+        async def _op() -> None:
+            async with self._connect(isolation_level=None) as conn:
+                await self._configure_conn(conn)
+                await conn.execute("BEGIN IMMEDIATE")
+                try:
+                    await conn.execute("DELETE FROM kept_keys WHERE id = ? AND is_open = 1", (open_id,))
+                    for loss in losses:
+                        await conn.execute(
+                            """
+                            INSERT INTO kept_keys (
+                                id, session_id, run_id, kept_id, file, names_json, who, at, is_gone, is_open
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                            """,
+                            (
+                                loss.id,
+                                loss.session_id,
+                                loss.run_id,
+                                loss.kept_id,
+                                loss.file,
+                                json.dumps(loss.names),
+                                loss.who,
+                                loss.at,
+                                int(loss.is_gone),
+                            ),
+                        )
+                    await conn.execute("COMMIT")
+                except Exception:
+                    await conn.execute("ROLLBACK")
+                    raise
+
+        await self._run_write(_op)
+
+    async def add_kept_keys(self, losses: list[KeptKey]) -> None:
+        if not losses:
+            return
+
+        async def _op() -> None:
+            async with self._connect(isolation_level=None) as conn:
+                await self._configure_conn(conn)
+                await conn.execute("BEGIN IMMEDIATE")
+                try:
+                    for loss in losses:
+                        await conn.execute(
+                            """
+                            INSERT INTO kept_keys (
+                                id, session_id, run_id, kept_id, file, names_json, who, at, is_gone, is_open
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                            """,
+                            (
+                                loss.id,
+                                loss.session_id,
+                                loss.run_id,
+                                loss.kept_id,
+                                loss.file,
+                                json.dumps(loss.names),
+                                loss.who,
+                                loss.at,
+                                int(loss.is_gone),
+                            ),
+                        )
+                    await conn.execute("COMMIT")
+                except Exception:
+                    await conn.execute("ROLLBACK")
+                    raise
+
+        await self._run_write(_op)
+
+    async def list_kept_keys(self) -> list[KeptKey]:
+        async with self._connect() as conn:
+            conn.row_factory = aiosqlite.Row
+            await self._configure_conn(conn)
+            async with conn.execute(
+                "SELECT * FROM kept_keys WHERE is_open = 0 ORDER BY at DESC, rowid DESC"
+            ) as cur:
+                return [_row_to_kept_key(row) for row in await cur.fetchall()]
+
+    async def get_kept_key(self, loss_id: str) -> KeptKey | None:
+        async with self._connect() as conn:
+            conn.row_factory = aiosqlite.Row
+            await self._configure_conn(conn)
+            async with conn.execute("SELECT * FROM kept_keys WHERE id = ?", (loss_id,)) as cur:
+                row = await cur.fetchone()
+            return _row_to_kept_key(row) if row is not None else None
+
+    async def update_kept_key(self, loss_id: str, names: list[str], *, is_gone: bool) -> None:
+        async def _op() -> None:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                await conn.execute(
+                    "UPDATE kept_keys SET names_json = ?, is_gone = ? WHERE id = ? AND is_open = 0",
+                    (json.dumps(names), int(is_gone), loss_id),
+                )
+                await conn.commit()
+
+        await self._run_write(_op)
+
+    async def delete_kept_key(self, loss_id: str) -> None:
+        async def _op() -> None:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                await conn.execute("DELETE FROM kept_keys WHERE id = ?", (loss_id,))
+                await conn.commit()
+
+        await self._run_write(_op)
+
+    async def delete_kept_keys(self, loss_ids: list[str]) -> None:
+        if not loss_ids:
+            return
+
+        async def _op() -> None:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                placeholders = ", ".join("?" for _ in loss_ids)
+                await conn.execute(f"DELETE FROM kept_keys WHERE id IN ({placeholders})", loss_ids)
+                await conn.commit()
+
+        await self._run_write(_op)
+
+    async def prune_kept_keys(self, before_at: str) -> None:
+        async def _op() -> None:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                await conn.execute("DELETE FROM kept_keys WHERE is_open = 0 AND at < ?", (before_at,))
+                await conn.commit()
+
+        await self._run_write(_op)
 
     async def _load_pairs(self, question: str) -> dict[str, str]:
         async with self._connect() as conn:

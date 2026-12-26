@@ -1078,6 +1078,10 @@ struct ServerStatus: Codable, Equatable, Sendable {
     let modelMemoryGB: Double?
     /// The part of that which the Mac has moved out of memory because nobody used it.
     let modelMovedOutGB: Double?
+    /// What the loaded or loading model does at this moment. `nil` when none or from an older helper.
+    let model: ModelNow?
+    /// The model that was loaded before, and why it went out of memory.
+    let lastModel: LastModel?
 
     enum CodingKeys: String, CodingKey {
         case serverID = "server_id"
@@ -1095,6 +1099,8 @@ struct ServerStatus: Codable, Equatable, Sendable {
         case swapUsedGB = "swap_used_gb"
         case modelMemoryGB = "model_memory_gb"
         case modelMovedOutGB = "model_moved_out_gb"
+        case model
+        case lastModel = "last_model"
     }
 
     init(from decoder: Decoder) throws {
@@ -1116,6 +1122,8 @@ struct ServerStatus: Codable, Equatable, Sendable {
         swapUsedGB = try c.decodeIfPresent(Double.self, forKey: .swapUsedGB) ?? 0
         modelMemoryGB = try c.decodeIfPresent(Double.self, forKey: .modelMemoryGB)
         modelMovedOutGB = try c.decodeIfPresent(Double.self, forKey: .modelMovedOutGB)
+        model = c.kindly(.model)
+        lastModel = c.kindly(.lastModel)
     }
 
     var hasMemoryTelemetry: Bool {
@@ -1125,114 +1133,6 @@ struct ServerStatus: Codable, Equatable, Sendable {
     var memoryUsageRatio: Double {
         guard memoryTotalGB > 0 else { return 0 }
         return min(max(memoryUsedGB / memoryTotalGB, 0), 1)
-    }
-}
-
-struct ModelsResponse: Codable, Sendable {
-    let models: [ModelInfo]
-}
-
-/// What a model needs in memory with a full conversation of this length.
-struct ContextMemory: Codable, Equatable, Sendable {
-    let tokens: Int
-    let bytes: Int64
-}
-
-struct ModelInfo: Codable, Identifiable, Equatable, Sendable {
-    let id: String
-    let displayName: String
-    let architecture: String
-    let paramsLabel: String
-    let quantFormat: String
-    let sizeBytes: Int64
-    let loaded: Bool
-    let isAbliterated: Bool
-    let isVision: Bool
-    let fitsInMemory: Bool
-    let contextMax: Int?
-    let contextAuto: Int?
-    let contextPossible: Int?
-    let contextMemory: [ContextMemory]
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case displayName = "display_name"
-        case architecture
-        case paramsLabel = "params_label"
-        case quantFormat = "quant_format"
-        case sizeBytes = "size_bytes"
-        case loaded
-        case isAbliterated = "is_abliterated"
-        case isVision = "is_vision"
-        case fitsInMemory = "fits_in_memory"
-        case contextMax = "context_max"
-        case contextAuto = "context_auto"
-        case contextPossible = "context_possible"
-        case contextMemory = "context_memory"
-    }
-
-    init(
-        id: String,
-        displayName: String,
-        architecture: String = "",
-        paramsLabel: String = "",
-        quantFormat: String = "",
-        sizeBytes: Int64 = 0,
-        loaded: Bool = false,
-        isAbliterated: Bool = false,
-        isVision: Bool = false,
-        fitsInMemory: Bool = true,
-        contextMax: Int? = nil,
-        contextAuto: Int? = nil,
-        contextPossible: Int? = nil,
-        contextMemory: [ContextMemory] = []
-    ) {
-        self.id = id
-        self.displayName = displayName
-        self.architecture = architecture
-        self.paramsLabel = paramsLabel
-        self.quantFormat = quantFormat
-        self.sizeBytes = sizeBytes
-        self.loaded = loaded
-        self.isAbliterated = isAbliterated
-        self.isVision = isVision
-        self.fitsInMemory = fitsInMemory
-        self.contextMax = contextMax
-        self.contextAuto = contextAuto
-        self.contextPossible = contextPossible
-        self.contextMemory = contextMemory
-    }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(String.self, forKey: .id)
-        displayName = try c.decodeIfPresent(String.self, forKey: .displayName) ?? id
-        architecture = try c.decodeIfPresent(String.self, forKey: .architecture) ?? ""
-        paramsLabel = try c.decodeIfPresent(String.self, forKey: .paramsLabel) ?? ""
-        quantFormat = try c.decodeIfPresent(String.self, forKey: .quantFormat) ?? ""
-        sizeBytes = try c.decodeIfPresent(Int64.self, forKey: .sizeBytes) ?? 0
-        loaded = try c.decodeIfPresent(Bool.self, forKey: .loaded) ?? false
-        isAbliterated = try c.decodeIfPresent(Bool.self, forKey: .isAbliterated) ?? false
-        isVision = try c.decodeIfPresent(Bool.self, forKey: .isVision) ?? false
-        fitsInMemory = try c.decodeIfPresent(Bool.self, forKey: .fitsInMemory) ?? true
-        contextMax = c.kindly(.contextMax)
-        contextAuto = c.kindly(.contextAuto)
-        contextPossible = c.kindly(.contextPossible)
-        contextMemory = c.kindly(all: .contextMemory)
-    }
-
-    var formattedSize: String {
-        guard sizeBytes > 0 else { return "" }
-        let formatter = ByteCountFormatter()
-        formatter.allowedUnits = [.useGB, .useMB]
-        formatter.countStyle = .file
-        return formatter.string(fromByteCount: sizeBytes)
-    }
-
-    var isMuseGlimmer: Bool {
-        id.localizedCaseInsensitiveContains("muse") ||
-        displayName.localizedCaseInsensitiveContains("muse") ||
-        architecture.localizedCaseInsensitiveContains("muse")
     }
 }
 
@@ -1998,6 +1898,7 @@ enum ServerEvent: Decodable, Sendable {
     case turnCompleted(message: ChatMessage, outcome: String?)
     case workUpdated(Work)
     case checkOutput(check: String, text: String)
+    case downloadUpdated(ModelDownload)
     case error(message: String)
     case pong
     case unknown(String)
@@ -2024,7 +1925,7 @@ enum ServerEvent: Decodable, Sendable {
         case questionID = "question_id"
         case outcome
         case lastRun = "last_run"
-        case work, check, text
+        case work, check, text, download
     }
 
     init(from decoder: Decoder) throws {
@@ -2114,6 +2015,8 @@ enum ServerEvent: Decodable, Sendable {
         case "check_output":
             let check = try c.decodeIfPresent(String.self, forKey: .check) ?? ""
             self = .checkOutput(check: check, text: try c.decodeIfPresent(String.self, forKey: .text) ?? "")
+        case "download_updated":
+            self = .downloadUpdated(try c.decode(ModelDownload.self, forKey: .download))
         case "error":
             let message = try c.decodeIfPresent(String.self, forKey: .message) ?? "Failed with no details."
             self = .error(message: message)

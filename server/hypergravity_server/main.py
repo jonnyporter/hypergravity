@@ -50,6 +50,7 @@ from .files.api import register_file_routes
 from .files.disk import clear_workshop
 from .files.finding import Finder
 from .files.keys import Keys
+from .files.losses import Losses
 from .files.pages import Files
 from .files.where import bring_keys
 from .git_api import register_git_routes
@@ -368,6 +369,10 @@ def create_app(
         app.state.files = files
         app.state.finder = Finder(files, work)
         app.state.keys = keys = Keys(files, database)
+        app.state.losses = losses = Losses(database, keys, files)
+        agent.losses = losses
+        keys.on_change = losses.by_person
+        await losses.start()
         app.state.wormhole = None
         app.state.clients = ClientTracker()
         app.state.live_sockets = set()
@@ -404,6 +409,7 @@ def create_app(
             yield
         finally:
             await relay.stop()
+            await losses.close()
             await keys.close()
             await files.close()
             await steps.close()

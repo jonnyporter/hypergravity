@@ -55,4 +55,106 @@ enum Made {
     static func decode<T: Decodable>(_ type: T.Type, _ fields: [String: Any]) throws -> T {
         try JSONDecoder().decode(type, from: JSONSerialization.data(withJSONObject: fields))
     }
+
+    static func model(
+        _ id: String = "m1",
+        name: String? = nil,
+        state: String = "ready",
+        line: String? = nil,
+        _ more: [String: Any] = [:]
+    ) throws -> ModelInfo {
+        var all: [String: Any] = [
+            "id": id,
+            "display_name": name ?? id,
+            "state": state,
+            "loaded": state == "loaded",
+            "fits_in_memory": state != "too_large",
+        ]
+        if let line { all["line"] = line }
+        all.merge(more) { $1 }
+        return try decode(ModelInfo.self, all)
+    }
+
+    /// Only the ten fields an older helper sent before built-in model management.
+    static func oldModel(
+        _ id: String = "m1",
+        name: String? = nil,
+        loaded: Bool = false,
+        fits: Bool = true,
+        _ more: [String: Any] = [:]
+    ) throws -> ModelInfo {
+        var all: [String: Any] = [
+            "id": id,
+            "display_name": name ?? id,
+            "architecture": "qwen2",
+            "params_label": "30B",
+            "quant_format": "MLX",
+            "size_bytes": 18_000_000_000,
+            "loaded": loaded,
+            "is_abliterated": false,
+            "is_vision": false,
+            "fits_in_memory": fits,
+        ]
+        all.merge(more) { $1 }
+        return try decode(ModelInfo.self, all)
+    }
+
+    static func download(
+        _ id: String = "d1",
+        repo: String = "org/model",
+        name: String = "Model",
+        state: String = "running",
+        _ more: [String: Any] = [:]
+    ) throws -> ModelDownload {
+        var all: [String: Any] = [
+            "id": id,
+            "repo": repo,
+            "variant": "4bit",
+            "display_name": name,
+            "state": state,
+            "line": state == "paused" ? "Download paused" : "Downloading, 1.0 of 10.0 GB",
+            "done_bytes": 1_000_000_000,
+            "total_bytes": 10_000_000_000,
+            "progress": 0.1,
+        ]
+        all.merge(more) { $1 }
+        return try decode(ModelDownload.self, all)
+    }
+
+    static func offer(
+        _ repo: String = "org/model",
+        name: String = "Model",
+        _ more: [String: Any] = [:]
+    ) throws -> ModelOffer {
+        var all: [String: Any] = [
+            "repo": repo,
+            "display_name": name,
+            "publisher": String(repo.split(separator: "/").first ?? "org"),
+            "architecture": "qwen3",
+            "params_label": "30B",
+            "engine": "mlx",
+            "variant": "4bit",
+            "quant_format": "4-bit",
+            "size_bytes": 17_000_000_000,
+            "fit": "yes",
+            "have": "no",
+        ]
+        all.merge(more) { $1 }
+        return try decode(ModelOffer.self, all)
+    }
+
+    static func status(_ more: [String: Any] = [:]) throws -> ServerStatus {
+        var all: [String: Any] = [
+            "hostname": "Studio",
+            "lm_studio_online": true,
+            "loaded_models": [],
+            "default_workspace": "/Users/sam/Developer",
+            "memory_total_gb": 64.0,
+            "memory_used_gb": 30.0,
+            "memory_available_gb": 34.0,
+            "swap_used_gb": 0.0,
+        ]
+        all.merge(more) { $1 }
+        return try decode(ServerStatus.self, all)
+    }
 }

@@ -19,7 +19,7 @@ import httpx
 from fastapi import WebSocket
 
 from . import conversation, instructions
-from .agents import LOCAL_AGENT, AgentCatalog
+from .agents import AGENT_NAMES, LOCAL_AGENT, AgentCatalog
 from .agents.run import run_agent
 from .db import Database, utc_now
 from .drafts import DraftFollower
@@ -59,6 +59,7 @@ from .tools import (
 )
 
 if TYPE_CHECKING:
+    from .files.losses import Losses
     from .work_keeper import WorkKeeper
 
 logger = logging.getLogger(__name__)
@@ -554,6 +555,8 @@ class AgentRunner:
         self._closing: set[asyncio.Task[None]] = set()
         # Takes notes on what each session changes, when there is one.
         self.keeper: WorkKeeper | None = None
+        # Keeps encrypted snapshots of files with keys before each run, when there is one.
+        self.losses: Losses | None = None
         # No value of a file with keys gets to the apps or into the database, whoever has said it.
         self.nets = broadcaster.nets = Nets()
         db.without_values = self.nets.out_of
@@ -669,11 +672,30 @@ class AgentRunner:
             )
 
     async def _end_run(
-        self, session_id: str, outcome: RunOutcome, detail: str | None = None
+        self,
+        session_id: str,
+        outcome: RunOutcome,
+        detail: str | None = None,
+        *,
+        run_id: str | None = None,
     ) -> dict[str, Any] | None:
         """Stores why the work ended, and gives it back for the status that tells everyone."""
+        active_run_id = run_id or self._rt(session_id).active_run_id
         run = await self.db.end_run(session_id, outcome, detail)
+        if run is not None and active_run_id is not None:
+            await self._after_run(session_id, active_run_id)
         return run.model_dump() if run is not None else None
+
+    async def _after_run(self, session_id: str, run_id: str) -> None:
+        if self.losses is None:
+            return
+        try:
+            session = await self.db.get_session(session_id)
+            who = AGENT_NAMES.get(session.agent_id) if session is not None else None
+            async with asyncio.timeout(MAX_SNAPSHOT_SECONDS):
+                await self.losses.after(session_id, run_id, who)
+        except Exception as exc:
+            logger.warning("Could not check files with keys after run: %s", type(exc).__name__)
 
     async def finish_run(
         self, session_id: str, run_id: str, outcome: RunOutcome, detail: str | None
@@ -684,7 +706,7 @@ class AgentRunner:
             # After an error the message stays in line. It goes out with the next one.
             if rt.steer_queue and outcome != "error":
                 return False
-            last_run = await self._end_run(session_id, outcome, detail)
+            last_run = await self._end_run(session_id, outcome, detail, run_id=run_id)
             if rt.active_run_id == run_id:
                 rt.active_run_id = None
                 rt.active_task = None
@@ -786,7 +808,7 @@ class AgentRunner:
             )
 
         # Before a new message can come in, which is refused until the lines below.
-        last_run = await self._end_run(session_id, outcome)
+        last_run = await self._end_run(session_id, outcome, run_id=target_run_id)
         async with rt.lock:
             if rt.active_run_id == target_run_id:
                 rt.active_run_id = None
@@ -1172,7 +1194,9 @@ class AgentRunner:
             await self._note_files(session, applied[-1].id, begins_run=False)
         return applied
 
-    async def _note_files(self, session: SessionSummary, message_id: str, *, begins_run: bool) -> None:
+    async def _note_files(
+        self, session: SessionSummary, message_id: str, *, begins_run: bool, run_id: str | None = None
+    ) -> None:
         """So that the files can be put back to how they were before a message, and that its own
         changes can be told from others."""
 
@@ -1188,7 +1212,15 @@ class AgentRunner:
                 folders = [folder for folder in (session.workspace_path, session.copy_of) if folder]
                 await self.nets.begin(session.id, *folders)
 
-        notes = [snapshot(), learn_keys()]
+        async def keep_keys() -> None:
+            if self.losses is None or not begins_run:
+                return
+            current = run_id or self._rt(session.id).active_run_id or message_id
+            async with asyncio.timeout(MAX_SNAPSHOT_SECONDS):
+                folders = [folder for folder in (session.workspace_path, session.copy_of) if folder]
+                await self.losses.before(session.id, current, *folders)
+
+        notes = [snapshot(), learn_keys(), keep_keys()]
         if self.keeper is not None:
             notes.append(self.keeper.before_message(session, begins_run=begins_run))
         for problem in await asyncio.gather(*notes, return_exceptions=True):
@@ -1306,24 +1338,29 @@ class AgentRunner:
                 session_id,
                 {"type": "message_created", "message": user_msg.model_dump()},
             )
-            await self._note_files(session, user_msg.id, begins_run=True)
+            await self._note_files(session, user_msg.id, begins_run=True, run_id=run_id)
 
             async with rt.lock:
                 if rt.active_run_id != run_id or rt.stopping_run_id == run_id:
-                    return
-                task = asyncio.create_task(
-                    self._run_loop(session_id, run_id),
-                    name=f"hypergravity-agent-{session_id}",
-                )
-                rt.active_task = task
-                task.add_done_callback(
-                    lambda t, sid=session_id, rid=run_id: self._cleanup_task(sid, rid, t)
-                )
+                    stopped = True
+                else:
+                    stopped = False
+                    task = asyncio.create_task(
+                        self._run_loop(session_id, run_id),
+                        name=f"hypergravity-agent-{session_id}",
+                    )
+                    rt.active_task = task
+                    task.add_done_callback(
+                        lambda t, sid=session_id, rid=run_id: self._cleanup_task(sid, rid, t)
+                    )
+            if stopped:
+                await self._after_run(session_id, run_id)
+                return
         except GitProblem as exc:
             # Without a folder of its own it must not begin.
             await self.finish_run(session_id, run_id, "error", str(exc))
         except Exception:
-            await self._end_run(session_id, "error")
+            await self._end_run(session_id, "error", run_id=run_id)
             async with rt.lock:
                 if rt.active_run_id == run_id:
                     rt.active_run_id = None
@@ -1839,7 +1876,7 @@ class AgentRunner:
                             ):
                                 max_turns += 1
                         else:
-                            last_run = await self._end_run(session_id, outcome)
+                            last_run = await self._end_run(session_id, outcome, run_id=run_id)
                             if rt.active_run_id == run_id:
                                 rt.active_run_id = None
                                 rt.active_task = None
@@ -1941,7 +1978,7 @@ class AgentRunner:
                             leftover_steers = list(rt.steer_queue)
                             rt.steer_queue.clear()
                             last_run = await self._end_run(
-                                session_id, "turn_limit", str(turn + 1)
+                                session_id, "turn_limit", str(turn + 1), run_id=run_id
                             )
                             if rt.active_run_id == run_id:
                                 rt.active_run_id = None
@@ -2022,7 +2059,7 @@ class AgentRunner:
                     },
                 )
             words = in_words(exc)[:500]
-            last_run = await self._end_run(session_id, "error", words)
+            last_run = await self._end_run(session_id, "error", words, run_id=run_id)
             async with rt.lock:
                 if rt.active_run_id == run_id:
                     rt.active_run_id = None

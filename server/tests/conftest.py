@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import secrets
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,7 @@ def _on_its_own(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.Mo
     (home / "Trash").mkdir()
     monkeypatch.setenv("HYPERGRAVITY_TRASH", str(home / "Trash"))
     monkeypatch.setenv("HYPERGRAVITY_ENGINE", "none")
+    monkeypatch.setenv("HYPERGRAVITY_KEEP_KEY", secrets.token_hex(32))
 
 
 @pytest.fixture(autouse=True)

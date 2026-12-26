@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from . import git_merge, git_work, words
+from .agents import AGENT_NAMES
 from .db import utc_now
 from .files.where import bring_keys
 from .git_run import GitProblem
@@ -108,8 +109,21 @@ class WorkLander:
         if program := next((program for program in programs if program.session == session.id), None):
             raise GitProblem(words.still_runs_there(program.name, program.ports[0] if program.ports else None))
         await self._agent.closed()
-        removed = await git_work.remove_copy(root, has_landed=True)
+        kept_ids: list[str] = []
+        if self._agent.losses is not None:
+            who = AGENT_NAMES.get(session.agent_id)
+            kept_ids = await self._agent.losses.from_copy(
+                session.id, root, record.project or session.copy_of, who
+            )
+        try:
+            removed = await git_work.remove_copy(root, has_landed=True)
+        except BaseException:
+            if self._agent.losses is not None and kept_ids:
+                await self._agent.losses.drop(kept_ids)
+            raise
         if removed is None:
+            if self._agent.losses is not None and kept_ids:
+                await self._agent.losses.drop(kept_ids)
             raise GitProblem(words.copy_stays(facts.target or "main"))
         await git_work.forget_snapshots(session.copy_of, session.id)
         await self._agent.db.update_session(session.id, workspace_path=session.copy_of)

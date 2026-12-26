@@ -4,9 +4,10 @@ its copies. A value leaves here only when a person asks for that one."""
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -35,6 +36,8 @@ _PATIENCE, _PATIENCE_AGAIN = 0.4, 2.0
 What = Callable[[env.Env], tuple[dict[str, str], list[str]]]
 
 
+logger = logging.getLogger(__name__)
+
 @dataclass
 class _Known:
     """What was found in the code of a folder, and the search that is under way."""
@@ -57,6 +60,7 @@ class Keys:
     def __init__(self, files: Files, database: Database) -> None:
         self._files, self._db = files, database
         self._known: dict[str, _Known] = {}
+        self.on_change: Callable[[str, env.Env, env.Env], Awaitable[None]] | None = None
 
     async def close(self) -> None:
         searches = [known.search for known in self._known.values() if known.search is not None]
@@ -256,7 +260,17 @@ class Keys:
             before, now, written = await asyncio.to_thread(write, spot)
             if written is not None:
                 await self._files.was_written(place, spot, *written, is_here=is_here)
+                await self._tell(spot.full, before, now)
         return spot, before, now, written is not None and written[0] is None
+
+    async def _tell(self, full: str, before: env.Env, now: env.Env) -> None:
+        """The file is written already, so what goes wrong here must not look like a save that failed."""
+        if self.on_change is None:
+            return
+        try:
+            await self.on_change(full, before, now)
+        except Exception as exc:
+            logger.warning("Could not note a change by the person: %s", type(exc).__name__)
 
     # Copies
 
@@ -292,10 +306,15 @@ class Keys:
             same = {name: value for name, value in values.items() if is_same(name)}
             return same | wanted, [name for name in gone if is_same(name)]
 
+        before_for_clone = (
+            env.Env([entry for entry in before.entries if entry.name not in wanted], []) if wanted else before
+        )
         went: list[str] = []
         for name, other in await self._others(place, spot.root):
             try:
                 if await asyncio.to_thread(clone, spot.root, other.folder, spot.path):
+                    cloned = await asyncio.to_thread(find, other.folder, spot.path, follows=False)
+                    await self._tell(cloned.full, before_for_clone, now)
                     went.append(name)
                     continue
                 _, had, has, _ = await self._change(other, spot.path, what, is_here=False)

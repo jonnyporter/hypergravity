@@ -17,6 +17,7 @@ from .. import words
 from ..clients import RELAY_HOST, is_this_mac
 from .finding import Finder
 from .keys import Keys
+from .losses import Losses
 from .pages import Files, Place
 from .spots import Refused
 
@@ -83,6 +84,10 @@ class MakeKeysRequest(BaseModel):
     path: _Path | None = None
 
 
+class PutBackKeysRequest(BaseModel):
+    names: _Names | None = None
+
+
 def may_see_keys(host: str | None) -> bool:
     """On this Mac, or through the relay, where nobody in between can read it. In a network at home others can."""
     return is_this_mac(host) or host == RELAY_HOST
@@ -120,18 +125,51 @@ AnyPlace = Annotated[Place, Depends(_place)]
 OwnPlace = Annotated[Place, Depends(_own_place)]
 
 
+_LONGEST_FOR_WATCHES = 1.0
+
+
+def _hearing(state: Any) -> set[asyncio.Event]:
+    active: set[asyncio.Event] | None = getattr(state, "_hearing", None)
+    if active is None:
+        active = set()
+        state._hearing = active
+    return active
+
+
+async def _wait_for_watches(state: Any) -> None:
+    """Lets any watch update already received on `/ws/files` finish before a write runs."""
+    for _ in range(8):
+        await asyncio.sleep(0)
+        pending = list(_hearing(state))
+        if not pending:
+            return
+        try:
+            async with asyncio.timeout(_LONGEST_FOR_WATCHES):
+                await asyncio.gather(*(done.wait() for done in pending))
+        except TimeoutError:
+            # A slow folder of another file is no reason to hold back what somebody has written.
+            return
+
+
 async def hear(state: Any, page: str, host: str | None, payload: Any) -> None:
     """What a page says over its socket: everything that it shows now."""
-    wanted: list[tuple[Place, str, str | None]] = []
-    for one in payload.get("watch", []) if isinstance(payload, dict) else []:
-        path, version = one.get("path"), one.get("version")
-        if not isinstance(path, str) or not isinstance(version, str | None):
-            continue
-        try:
-            wanted.append((await place_for(state, host, one.get("session"), one.get("project")), path, version))
-        except Refused:
-            continue
-    await state.files.watch(page, wanted)
+    done = asyncio.Event()
+    active = _hearing(state)
+    active.add(done)
+    try:
+        wanted: list[tuple[Place, str, str | None]] = []
+        for one in payload.get("watch", []) if isinstance(payload, dict) else []:
+            path, version = one.get("path"), one.get("version")
+            if not isinstance(path, str) or not isinstance(version, str | None):
+                continue
+            try:
+                wanted.append((await place_for(state, host, one.get("session"), one.get("project")), path, version))
+            except Refused:
+                continue
+        await state.files.watch(page, wanted)
+    finally:
+        active.discard(done)
+        done.set()
 
 
 def register_file_routes(
@@ -161,6 +199,10 @@ def register_file_routes(
         found: Keys = request.app.state.keys
         return found
 
+    def losses(request: Request) -> Losses:
+        found: Losses = request.app.state.losses
+        return found
+
     def is_safe(request: Request) -> bool:
         return may_see_keys(request.client.host if request.client else None)
 
@@ -182,6 +224,7 @@ def register_file_routes(
 
     @app.put("/api/files/save", dependencies=guards)
     async def save_file(place: AnyPlace, body: SaveRequest, request: Request) -> dict[str, Any]:
+        await _wait_for_watches(request.app.state)
         return await files(request).save(
             place, body.path, body.text, body.based_on, body.base, may_see=is_safe(request)
         )
@@ -216,6 +259,7 @@ def register_file_routes(
 
     @app.post("/api/files/dropped/{id}/back", dependencies=guards)
     async def bring_lines_back(place: OwnPlace, id: str, request: Request) -> dict[str, Any]:
+        await _wait_for_watches(request.app.state)
         return await files(request).bring_back(place, id)
 
     @app.delete("/api/files/dropped/{id}", dependencies=guards)
@@ -253,6 +297,7 @@ def register_file_routes(
     async def save_values(place: OwnPlace, body: SaveKeysRequest, request: Request) -> dict[str, Any]:
         if body.set:
             need_a_safe_way(request)
+        await _wait_for_watches(request.app.state)
         return await keys(request).save(
             place, body.path, body.set, remove=body.remove, take=body.take, everywhere=body.everywhere,
             only_new=body.only_new,
@@ -260,11 +305,24 @@ def register_file_routes(
 
     @app.post("/api/env/paste", dependencies=with_values)
     async def paste_values(place: OwnPlace, body: PasteKeysRequest, request: Request) -> dict[str, Any]:
+        await _wait_for_watches(request.app.state)
         return await keys(request).paste(place, body.path, body.text, body.replaces)
 
     @app.post("/api/env/make", dependencies=guards)
     async def make_from_example(place: OwnPlace, body: MakeKeysRequest, request: Request) -> dict[str, Any]:
+        await _wait_for_watches(request.app.state)
         return await keys(request).make(place, body.path)
+
+    @app.get("/api/env/kept", dependencies=guards)
+    async def kept_keys(place: OwnPlace, request: Request) -> list[dict[str, Any]]:
+        return await losses(request).list(place)
+
+    @app.post("/api/env/kept/{id}/back", dependencies=guards)
+    async def put_back_keys(
+        place: OwnPlace, id: str, body: PutBackKeysRequest, request: Request
+    ) -> dict[str, Any]:
+        await _wait_for_watches(request.app.state)
+        return await losses(request).back(place, id, body.names)
 
     @app.websocket(FILES_SOCKET)
     async def files_socket(websocket: WebSocket) -> None:

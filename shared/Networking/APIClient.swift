@@ -721,6 +721,42 @@ actor APIClient {
         return try await sendRaw(method: method, path: path, queryItems: queryItems, bodyData: bodyData, timeout: timeout)
     }
 
+    /// Sends a mutation and returns the HTTP status with its raw body so callers can read
+    /// non-2xx answers that carry structured questions, such as Trash confirmation.
+    func sendStatus<Body: Encodable>(
+        method: String,
+        path: String,
+        queryItems: [URLQueryItem] = [],
+        body: Body,
+        timeout: TimeInterval = 30
+    ) async throws -> (statusCode: Int, data: Data) {
+        let bodyData = try encoder.encode(body)
+        let routes = orderedRoutes()
+        guard !routes.isEmpty, !config.token.isEmpty else {
+            throw APIError.notConfigured
+        }
+
+        let targetCandidate: RouteCandidate
+        if let first = routes.first, await isCandidateVerified(first) {
+            targetCandidate = first
+        } else {
+            let (verifiedRoute, _) = try await probeFastestRoute(timeout: min(timeout, 3.5))
+            guard let resolved = orderedRoutes().first(where: { $0.route == verifiedRoute }) else {
+                throw APIError.notConfigured
+            }
+            targetCandidate = resolved
+        }
+
+        return try await executeCandidateRaw(
+            targetCandidate,
+            method: method,
+            path: path,
+            queryItems: queryItems,
+            bodyData: bodyData,
+            timeout: timeout
+        )
+    }
+
     private func sendRaw<Response: Decodable>(
         method: String,
         path: String,
@@ -828,9 +864,35 @@ actor APIClient {
         bodyData: Data?,
         timeout: TimeInterval
     ) async throws -> Response {
+        let (statusCode, data) = try await executeCandidateRaw(
+            candidate,
+            method: method,
+            path: path,
+            queryItems: queryItems,
+            bodyData: bodyData,
+            timeout: timeout
+        )
+        guard (200...299).contains(statusCode) else {
+            throw failure(statusCode, data)
+        }
+        do {
+            return try decoder.decode(Response.self, from: data)
+        } catch {
+            throw APIError.decodingError(error.localizedDescription)
+        }
+    }
+
+    private func executeCandidateRaw(
+        _ candidate: RouteCandidate,
+        method: String,
+        path: String,
+        queryItems: [URLQueryItem],
+        bodyData: Data?,
+        timeout: TimeInterval
+    ) async throws -> (statusCode: Int, data: Data) {
         switch candidate {
         case let .http(_, baseURL):
-            return try await executeSingle(
+            return try await executeSingleRaw(
                 baseURL: baseURL,
                 method: method,
                 path: path,
@@ -839,7 +901,7 @@ actor APIClient {
                 timeout: timeout
             )
         case .wormhole:
-            return try await executeSingleViaWormhole(
+            return try await executeSingleViaWormholeRaw(
                 method: method,
                 path: path,
                 queryItems: queryItems,
@@ -849,13 +911,13 @@ actor APIClient {
         }
     }
 
-    private func executeSingleViaWormhole<Response: Decodable>(
+    private func executeSingleViaWormholeRaw(
         method: String,
         path: String,
         queryItems: [URLQueryItem],
         bodyData: Data?,
         timeout: TimeInterval
-    ) async throws -> Response {
+    ) async throws -> (statusCode: Int, data: Data) {
         let client = try getOrCreateWormholeClient()
 
         var components = URLComponents()
@@ -899,25 +961,17 @@ actor APIClient {
             throw APIError.forbidden(extractErrorMessage(from: result.body))
         }
 
-        guard (200...299).contains(result.statusCode) else {
-            throw failure(result.statusCode, result.body)
-        }
-
-        do {
-            return try decoder.decode(Response.self, from: result.body)
-        } catch {
-            throw APIError.decodingError(error.localizedDescription)
-        }
+        return (result.statusCode, result.body)
     }
 
-    private func executeSingle<Response: Decodable>(
+    private func executeSingleRaw(
         baseURL: String,
         method: String,
         path: String,
         queryItems: [URLQueryItem],
         bodyData: Data?,
         timeout: TimeInterval
-    ) async throws -> Response {
+    ) async throws -> (statusCode: Int, data: Data) {
         guard var components = URLComponents(string: "\(baseURL)\(path)") else {
             throw APIError.invalidURL("\(baseURL)\(path)")
         }
@@ -960,15 +1014,7 @@ actor APIClient {
             throw APIError.forbidden(extractErrorMessage(from: data))
         }
 
-        guard (200...299).contains(http.statusCode) else {
-            throw failure(http.statusCode, data)
-        }
-
-        do {
-            return try decoder.decode(Response.self, from: data)
-        } catch {
-            throw APIError.decodingError(error.localizedDescription)
-        }
+        return (http.statusCode, data)
     }
 
     /// Cancellation stays a `CancellationError`. It is something this app did, not a connection
@@ -988,7 +1034,7 @@ actor APIClient {
         }
     }
 
-    private func failure(_ statusCode: Int, _ data: Data) -> APIError {
+    func failure(_ statusCode: Int, _ data: Data) -> APIError {
         let message = extractErrorMessage(from: data)
         if statusCode == 409, let work = (try? decoder.decode(FastAPIErrorBody.self, from: data))?.work {
             return .refused(message, work)

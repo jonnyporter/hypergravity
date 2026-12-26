@@ -1,0 +1,1025 @@
+import Foundation
+import Observation
+
+/// Everything about models on this Mac, shared across all model screens of the app.
+@MainActor @Observable
+final class ModelsWork {
+    /// What a row or its helper model offers to do. The first entry is the main action.
+    enum Offer: Equatable, Hashable, Sendable {
+        case load(modelID: String, contextLength: Int = 0)
+        case unload(modelID: String)
+        case cancelLoad(modelID: String)
+        case pauseDownload(id: String, rowID: String)
+        case resumeDownload(id: String, rowID: String)
+        case cancelDownload(id: String, rowID: String)
+        case downloadRest(modelID: String, repo: String)
+        case openAccessSetting(modelID: String)
+        case getHelper(modelID: String)
+
+        var rowID: String {
+            switch self {
+            case let .load(modelID, _),
+                 let .unload(modelID),
+                 let .cancelLoad(modelID),
+                 let .downloadRest(modelID, _),
+                 let .openAccessSetting(modelID),
+                 let .getHelper(modelID):
+                return modelID
+            case let .pauseDownload(_, rowID),
+                 let .resumeDownload(_, rowID),
+                 let .cancelDownload(_, rowID):
+                return rowID
+            }
+        }
+    }
+
+    /// How long `search(_:)` waits after the last letter before asking the helper.
+    nonisolated static let searchDelay = Duration.milliseconds(400)
+    /// How often downloads are polled while a screen that shows them is open.
+    nonisolated static let pollInterval = Duration.seconds(1)
+    /// How often the list is checked again while the helper scans folders in the background.
+    nonisolated static let lookInterval = Duration.milliseconds(500)
+
+    private(set) var downloads: [ModelDownload] = []
+    private(set) var places: [ModelPlace] = []
+    private(set) var engines: [String: EngineStatus] = [:]
+    private(set) var isLooking = false
+    private(set) var hasLoaded = false
+
+    private(set) var suggested: [ModelOffer] = []
+    private(set) var suggestedLine: String?
+    private(set) var onOffer: [ModelOffer] = []
+    private(set) var onOfferLine: String?
+    private(set) var query = ""
+    private(set) var isSearching = false
+
+    private(set) var settings: ModelSettings?
+    /// What the loaded or loading model does at this moment, from `/api/status`.
+    private(set) var now: ModelNow?
+    /// The model that was loaded before, and why it was unloaded.
+    private(set) var lastModel: LastModel?
+    /// Open Trash confirmation question, held until the person answers.
+    private(set) var question: TrashQuestion?
+
+    /// Rows currently running an action. Nothing on a busy row can be started twice.
+    private(set) var busy: Set<String> = []
+    /// One-line error belonging to no single row.
+    var problem: String?
+    /// One-line errors per row.
+    private(set) var rowProblems: [String: String] = [:]
+
+    /// Called when the person activates `.openAccessSetting` on a `no_access` row.
+    @ObservationIgnored var onOpenAccessSetting: (() -> Void)?
+
+    private struct ActiveLoad {
+        let id: UUID
+        let modelID: String
+    }
+
+    private struct ActiveCancelLoad {
+        let id: UUID
+        let loadID: UUID?
+        let task: Task<Bool, Never>
+    }
+
+    private var rawModels: [ModelInfo] = []
+    private var cancelledDownloadIDs: Set<String> = []
+    private var listClock: UInt64 = 0
+    private var nowClock: UInt64 = 0
+    private var statusSaysNothingLoaded = false
+
+    @ObservationIgnored private let helper: any ModelsHelper
+    @ObservationIgnored private let searchDelay: Duration
+    @ObservationIgnored private let pollInterval: Duration
+    @ObservationIgnored private let lookInterval: Duration
+
+    @ObservationIgnored private var hasLoadedSuggested = false
+    @ObservationIgnored private var hasLoadedDownloads = false
+    @ObservationIgnored private var completedDownloadIDs: Set<String> = []
+    @ObservationIgnored private var activeLoad: ActiveLoad?
+    @ObservationIgnored private var cancelledLoads: Set<UUID> = []
+    @ObservationIgnored private var activeCancelLoad: ActiveCancelLoad?
+    @ObservationIgnored private var busyOffers: Set<String> = []
+    @ObservationIgnored private var busyPlaces: Set<String> = []
+    @ObservationIgnored private var isChangingSettings = false
+
+    @ObservationIgnored private var watchers = 0
+    @ObservationIgnored private var pollTask: Task<Void, Never>?
+    @ObservationIgnored private var pollGeneration: UInt64 = 0
+    @ObservationIgnored private var lookingTask: Task<Void, Never>?
+    @ObservationIgnored private var lookingGeneration: UInt64 = 0
+    @ObservationIgnored private var searchTask: Task<Void, Never>?
+    @ObservationIgnored private var searchGeneration: UInt64 = 0
+    @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    @ObservationIgnored private var needsAnotherRefresh = false
+    @ObservationIgnored private var modelsGeneration: UInt64 = 0
+    @ObservationIgnored private var downloadsGeneration: UInt64 = 0
+
+    init(
+        _ helper: any ModelsHelper,
+        searchDelay: Duration = ModelsWork.searchDelay,
+        pollInterval: Duration = ModelsWork.pollInterval,
+        lookInterval: Duration = ModelsWork.lookInterval
+    ) {
+        self.helper = helper
+        self.searchDelay = searchDelay
+        self.pollInterval = pollInterval
+        self.lookInterval = lookInterval
+    }
+
+    deinit {
+        pollTask?.cancel()
+        lookingTask?.cancel()
+        searchTask?.cancel()
+        refreshTask?.cancel()
+    }
+
+    /// True when the helper runs models on this Mac itself, false for older or LM Studio only helpers.
+    var supportsLocalModels: Bool { !engines.isEmpty }
+
+    var hasUnfinishedDownloads: Bool {
+        if downloads.contains(where: { !$0.state.isFinished }) { return true }
+        return rawModels.contains { model in
+            if model.state == .downloading, let id = downloadID(for: model), !cancelledDownloadIDs.contains(id) {
+                return download(id: id) == nil
+            }
+            if model.helper?.state == .downloading, let id = model.helper?.downloadID, !cancelledDownloadIDs.contains(id) {
+                return download(id: id) == nil
+            }
+            return false
+        }
+    }
+
+    func isBusy(_ rowID: String) -> Bool { busy.contains(rowID) }
+    func isBusy(_ model: ModelInfo) -> Bool { busy.contains(model.id) }
+
+    func problem(for rowID: String) -> String? { rowProblems[rowID] }
+    func problem(for model: ModelInfo) -> String? { rowProblems[model.id] }
+
+    func dismissProblem() { problem = nil }
+    func dismissProblem(for rowID: String) { rowProblems[rowID] = nil }
+
+    func download(id: String) -> ModelDownload? {
+        downloads.first { $0.id == id }
+    }
+
+    func download(for model: ModelInfo) -> ModelDownload? {
+        guard let id = downloadID(for: model) else { return nil }
+        return download(id: id)
+    }
+
+    func helperDownload(for model: ModelInfo) -> ModelDownload? {
+        guard let id = model.helper?.downloadID else { return nil }
+        return download(id: id)
+    }
+
+    // MARK: - List and order
+
+    /// Models in the order a person looks for them: loaded and loading first, then downloads,
+    /// then ready by name, then unavailable now, then too large and unsupported last.
+    var rows: [ModelInfo] {
+        let downloadsByID = Dictionary(downloads.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+        let helperDownloadsByModel = Dictionary(
+            downloads.compactMap { dl in dl.helperOf.map { ($0, dl) } },
+            uniquingKeysWith: { _, latest in latest }
+        )
+        let modelIDs = Set(rawModels.map(\.id))
+        var representedDownloads: Set<String> = []
+        var combined: [ModelInfo] = []
+        combined.reserveCapacity(rawModels.count + downloads.count)
+
+        for var model in rawModels {
+            if let helperDownload = helperDownloadsByModel[model.id] {
+                apply(helperDownload: helperDownload, to: &model)
+                representedDownloads.insert(helperDownload.id)
+            } else if let helperDownloadID = model.helper?.downloadID, cancelledDownloadIDs.contains(helperDownloadID) {
+                model.helper = ModelHelper(
+                    state: .missing,
+                    used: false,
+                    sizeBytes: model.helper?.sizeBytes ?? 0,
+                    line: model.helper?.line ?? "",
+                    downloadID: nil
+                )
+            }
+
+            if model.state == .downloading {
+                let id = downloadID(for: model)
+                if let id, cancelledDownloadIDs.contains(id) { continue }
+                if let id, let dl = downloadsByID[id] {
+                    representedDownloads.insert(dl.id)
+                    if dl.state == .cancelled { continue }
+                    if dl.state == .done, let arrivedID = dl.modelID, modelIDs.contains(arrivedID) { continue }
+                    apply(download: dl, to: &model)
+                }
+            } else if model.state == .incomplete,
+                      let dl = matchingDownload(for: model, excluded: representedDownloads) {
+                representedDownloads.insert(dl.id)
+                model.state = .downloading
+                apply(download: dl, to: &model)
+            } else {
+                for dl in downloads where dl.helperOf == nil && dl.modelID == model.id {
+                    representedDownloads.insert(dl.id)
+                }
+            }
+
+            if nowClock > listClock {
+                if let now {
+                    if now.modelID == model.id {
+                        apply(now: now, to: &model)
+                    } else if model.state == .loaded || model.state == .loading {
+                        demoteToReady(&model)
+                    }
+                } else if statusSaysNothingLoaded, model.state == .loaded || model.state == .loading {
+                    demoteToReady(&model)
+                }
+            }
+
+            combined.append(model)
+        }
+
+        for dl in downloads where dl.helperOf == nil && !dl.state.isFinished && !representedDownloads.contains(dl.id) {
+            if let arrivedID = dl.modelID, modelIDs.contains(arrivedID) { continue }
+            combined.append(Self.row(for: dl))
+        }
+
+        return combined.sorted(by: Self.comesBefore)
+    }
+
+    private func matchingDownload(for incomplete: ModelInfo, excluded: Set<String>) -> ModelDownload? {
+        downloads.first { dl in
+            guard dl.helperOf == nil, !dl.state.isFinished, !excluded.contains(dl.id) else { return false }
+            if let repo = incomplete.repo, !repo.isEmpty, dl.repo == repo { return true }
+            if let folder = incomplete.folder, !folder.isEmpty, dl.folder == folder { return true }
+            return false
+        }
+    }
+
+    private func apply(download: ModelDownload, to model: inout ModelInfo) {
+        model.downloadID = download.id
+        model.line = download.line
+        model.progress = download.progress
+        if download.totalBytes > 0 { model.sizeBytes = download.totalBytes }
+    }
+
+    private func apply(helperDownload: ModelDownload, to model: inout ModelInfo) {
+        if helperDownload.state == .cancelled {
+            if model.helper?.downloadID == helperDownload.id {
+                model.helper = ModelHelper(
+                    state: .missing,
+                    used: false,
+                    sizeBytes: model.helper?.sizeBytes ?? helperDownload.totalBytes,
+                    line: model.helper?.line ?? "",
+                    downloadID: nil
+                )
+            }
+            return
+        }
+        if !helperDownload.state.isFinished {
+            model.helper = ModelHelper(
+                state: .downloading,
+                used: false,
+                sizeBytes: helperDownload.totalBytes > 0 ? helperDownload.totalBytes : (model.helper?.sizeBytes ?? 0),
+                line: helperDownload.line,
+                downloadID: helperDownload.id
+            )
+        }
+    }
+
+    private func apply(now: ModelNow, to model: inout ModelInfo) {
+        switch now.state {
+        case .loading:
+            model.state = .loading
+            model.loaded = false
+            model.progress = now.progress
+            if let line = now.line { model.line = line }
+        case .loaded:
+            model.state = .loaded
+            model.loaded = true
+            model.progress = nil
+            if let line = now.line { model.line = line }
+            if let memory = now.memoryBytes { model.memoryBytes = memory }
+            if let length = now.contextLength { model.contextLength = length }
+        }
+    }
+
+    private func demoteToReady(_ model: inout ModelInfo) {
+        model.state = model.fitsInMemory ? .ready : .tooLarge
+        model.loaded = false
+        model.progress = nil
+        model.line = nil
+    }
+
+    private static func row(for download: ModelDownload) -> ModelInfo {
+        let publisher = download.repo.split(separator: "/").first.map(String.init)
+        return ModelInfo(
+            id: "download:\(download.id)",
+            displayName: download.displayName,
+            sizeBytes: download.totalBytes,
+            state: .downloading,
+            line: download.line,
+            progress: download.progress,
+            folder: download.folder,
+            publisher: publisher,
+            repo: download.repo,
+            downloadID: download.id
+        )
+    }
+
+    private static func comesBefore(_ lhs: ModelInfo, _ rhs: ModelInfo) -> Bool {
+        let leftRank = rank(lhs.state)
+        let rightRank = rank(rhs.state)
+        if leftRank != rightRank { return leftRank < rightRank }
+        let nameOrder = lhs.displayName.localizedCaseInsensitiveCompare(rhs.displayName)
+        if nameOrder != .orderedSame { return nameOrder == .orderedAscending }
+        return lhs.id < rhs.id
+    }
+
+    private static func rank(_ state: ModelState) -> Int {
+        switch state {
+        case .loaded: return 0
+        case .loading: return 1
+        case .downloading: return 2
+        case .ready: return 3
+        case .driveMissing, .noAccess, .incomplete: return 4
+        case .tooLarge: return 5
+        case .unsupported: return 6
+        }
+    }
+
+    // MARK: - Offers
+
+    /// What a row offers in its current state, matching the "States" table of the contract.
+    func offers(for model: ModelInfo) -> [Offer] {
+        switch model.state {
+        case .loaded:
+            return [.unload(modelID: model.id)]
+        case .loading:
+            return [.cancelLoad(modelID: model.id)]
+        case .ready:
+            return [.load(modelID: model.id)]
+        case .downloading:
+            guard let id = downloadID(for: model) else { return [] }
+            return downloadOffers(id: id, rowID: model.id, fallbackLine: model.line)
+        case .incomplete:
+            guard let repo = model.repo, !repo.isEmpty else { return [] }
+            return [.downloadRest(modelID: model.id, repo: repo)]
+        case .noAccess:
+            return [.openAccessSetting(modelID: model.id)]
+        case .tooLarge, .driveMissing, .unsupported:
+            return []
+        }
+    }
+
+    /// What a model's helper offers, matching the "Helper models" table of the contract.
+    func helperOffer(for model: ModelInfo) -> [Offer] {
+        guard let helper = model.helper else { return [] }
+        switch helper.state {
+        case .there, .builtIn:
+            return []
+        case .missing:
+            return [.getHelper(modelID: model.id)]
+        case .downloading:
+            guard let id = helper.downloadID, !id.isEmpty else { return [] }
+            return downloadOffers(id: id, rowID: model.id, fallbackLine: helper.line)
+        }
+    }
+
+    private func downloadOffers(id: String, rowID: String, fallbackLine: String?) -> [Offer] {
+        let shouldResume: Bool
+        if let dl = download(id: id) {
+            if dl.state.isFinished { return [] }
+            shouldResume = dl.state.canResume
+        } else if let line = fallbackLine {
+            shouldResume = line.localizedCaseInsensitiveContains("paused")
+                || line.localizedCaseInsensitiveContains("failed")
+        } else {
+            shouldResume = false
+        }
+        let primary: Offer = shouldResume
+            ? .resumeDownload(id: id, rowID: rowID)
+            : .pauseDownload(id: id, rowID: rowID)
+        return [primary, .cancelDownload(id: id, rowID: rowID)]
+    }
+
+    private func downloadID(for model: ModelInfo) -> String? {
+        if let id = model.downloadID, !id.isEmpty { return id }
+        if model.id.hasPrefix("download:") {
+            let suffix = String(model.id.dropFirst("download:".count))
+            return suffix.isEmpty ? nil : suffix
+        }
+        return nil
+    }
+
+    // MARK: - Running offers
+
+    /// Runs an offer from `offers(for:)` or `helperOffer(for:)`.
+    func `do`(_ offer: Offer) async {
+        switch offer {
+        case let .openAccessSetting(modelID):
+            rowProblems[modelID] = nil
+            onOpenAccessSetting?()
+
+        case let .cancelLoad(modelID):
+            guard activeCancelLoad == nil else { return }
+            let addedBusy = busy.insert(modelID).inserted
+            defer { if addedBusy { busy.remove(modelID) } }
+            rowProblems[modelID] = nil
+            let cancelID = UUID()
+            let targetLoadID = activeLoad?.modelID == modelID ? activeLoad?.id : nil
+            let helper = self.helper
+            let cancelTask = Task<Bool, Never> { [weak self] in
+                do {
+                    let stopped = try await helper.cancelModelLoad()
+                    guard let self else { return stopped }
+                    if stopped, let targetLoadID, self.activeLoad?.id == targetLoadID {
+                        self.cancelledLoads.insert(targetLoadID)
+                        self.activeLoad = nil
+                    }
+                    return stopped
+                } catch {
+                    if let self, !error.isCancellation {
+                        self.rowProblems[modelID] = Self.errorLine(error)
+                    }
+                    return false
+                }
+            }
+            activeCancelLoad = ActiveCancelLoad(id: cancelID, loadID: targetLoadID, task: cancelTask)
+            let stopped = await cancelTask.value
+            if activeCancelLoad?.id == cancelID {
+                activeCancelLoad = nil
+            }
+            if stopped {
+                if now?.state == .loading && now?.modelID == modelID { now = nil }
+                await refreshModels(again: false)
+            }
+
+        case let .load(modelID, contextLength):
+            guard activeLoad == nil else { return }
+            let loadID = UUID()
+            await runOnRow(modelID) {
+                activeLoad = ActiveLoad(id: loadID, modelID: modelID)
+                defer {
+                    if activeLoad?.id == loadID {
+                        activeLoad = nil
+                    }
+                    cancelledLoads.remove(loadID)
+                }
+                do {
+                    let response = try await helper.loadModel(modelID: modelID, contextLength: contextLength)
+                    if now?.modelID != modelID || now?.state != .loaded
+                        || (response.contextLength != nil && now?.contextLength != response.contextLength) {
+                        now = nil
+                    }
+                    if lastModel?.modelID == modelID {
+                        lastModel = nil
+                    }
+                    await refreshModels(again: false)
+                } catch {
+                    var wasCancelled = cancelledLoads.remove(loadID) != nil
+                    if !wasCancelled, let pending = activeCancelLoad, pending.loadID == loadID {
+                        wasCancelled = await pending.task.value
+                        cancelledLoads.remove(loadID)
+                    }
+                    if now?.state == .loading && now?.modelID == modelID {
+                        now = nil
+                    }
+                    if wasCancelled {
+                        await refreshModels(again: false)
+                        return
+                    }
+                    if rawModels.contains(where: { $0.id == modelID && $0.state == .loading }) {
+                        scheduleRefresh()
+                    }
+                    throw error
+                }
+            }
+
+        case let .unload(modelID):
+            await runOnRow(modelID) {
+                _ = try await helper.unloadModels()
+                if now?.modelID == modelID || now?.state == .loaded { now = nil }
+                await refreshModels(again: false)
+            }
+
+        case let .pauseDownload(id, rowID):
+            await runOnRow(rowID) {
+                let updated = try await helper.changeDownload(id: id, action: .pause)
+                applyDownloadUpdate(updated, refreshOnFinish: true)
+            }
+
+        case let .resumeDownload(id, rowID):
+            await runOnRow(rowID) {
+                let updated = try await helper.changeDownload(id: id, action: .resume)
+                applyDownloadUpdate(updated, refreshOnFinish: true)
+            }
+
+        case let .cancelDownload(id, rowID):
+            await runOnRow(rowID) {
+                do {
+                    let updated = try await helper.changeDownload(id: id, action: .cancel)
+                    applyDownloadUpdate(updated, refreshOnFinish: false)
+                    await refreshModels(again: false)
+                } catch {
+                    await refreshDownloads()
+                    throw error
+                }
+            }
+
+        case let .downloadRest(modelID, repo):
+            await runOnRow(modelID) {
+                let started = try await helper.startDownload(repo: repo, variant: nil)
+                applyDownloadUpdate(started, refreshOnFinish: true)
+            }
+
+        case let .getHelper(modelID):
+            await runOnRow(modelID) {
+                let started = try await helper.downloadHelper(modelID: modelID)
+                applyDownloadUpdate(started, refreshOnFinish: true)
+            }
+        }
+    }
+
+    private func runOnRow(_ rowID: String, _ work: () async throws -> Void) async {
+        guard busy.insert(rowID).inserted else { return }
+        defer { busy.remove(rowID) }
+        rowProblems[rowID] = nil
+        do {
+            try await work()
+        } catch {
+            guard !error.isCancellation else { return }
+            rowProblems[rowID] = Self.errorLine(error)
+        }
+    }
+
+    // MARK: - Refreshing and status
+
+    /// Reads the list of models, places, engines and downloads from the helper.
+    func refresh(again: Bool = false) async {
+        modelsGeneration &+= 1
+        let generation = modelsGeneration
+        do {
+            let response = try await helper.fetchModelList(again: again)
+            if modelsGeneration == generation {
+                applyModelList(response)
+                problem = nil
+            }
+            await refreshDownloads()
+        } catch {
+            guard !error.isCancellation else { return }
+            if modelsGeneration == generation {
+                problem = Self.errorLine(error)
+            }
+        }
+    }
+
+    /// Takes what `/api/status` says about the currently loaded or loading model.
+    func take(_ status: ServerStatus?) {
+        let previousNow = now
+        let nextNow = status?.model
+        let nextLast = status?.lastModel
+        if now != nextNow { now = nextNow }
+        if lastModel != nextLast { lastModel = nextLast }
+
+        guard let status else {
+            statusSaysNothingLoaded = false
+            return
+        }
+
+        nowClock = max(nowClock, listClock) + 1
+        let reportsEmpty = nextNow == nil
+            && status.loadedModels.isEmpty
+            && (supportsLocalModels || nextLast != nil || previousNow != nil)
+        statusSaysNothingLoaded = reportsEmpty
+
+        guard hasLoaded else { return }
+        let nowChanged = previousNow?.modelID != nextNow?.modelID || previousNow?.state != nextNow?.state
+        let staleLoadedInList = reportsEmpty
+            && rawModels.contains(where: { $0.state == .loaded || $0.state == .loading })
+        if nowChanged || staleLoadedInList {
+            scheduleRefresh()
+        }
+    }
+
+    @discardableResult
+    private func refreshModels(again: Bool) async -> Bool {
+        modelsGeneration &+= 1
+        let generation = modelsGeneration
+        do {
+            let response = try await helper.fetchModelList(again: again)
+            guard modelsGeneration == generation else { return true }
+            applyModelList(response)
+            return true
+        } catch {
+            guard !error.isCancellation else { return false }
+            if modelsGeneration == generation {
+                problem = Self.errorLine(error)
+            }
+            return false
+        }
+    }
+
+    private func applyModelList(_ response: ModelsResponse) {
+        rawModels = response.models
+        places = response.places
+        engines = response.engines
+        isLooking = response.looking
+        hasLoaded = true
+        listClock = max(listClock, nowClock) + 1
+        statusSaysNothingLoaded = false
+        let listedDownloadIDs = Set(
+            response.models.compactMap(downloadID(for:)) + response.models.compactMap { $0.helper?.downloadID }
+        )
+        cancelledDownloadIDs = cancelledDownloadIDs.intersection(listedDownloadIDs)
+        updateLooking()
+        updatePolling()
+    }
+
+    private func updateLooking() {
+        guard isLooking else {
+            lookingGeneration &+= 1
+            lookingTask?.cancel()
+            lookingTask = nil
+            return
+        }
+        guard lookingTask == nil else { return }
+        lookingGeneration &+= 1
+        let generation = lookingGeneration
+        lookingTask = Task { [weak self, lookInterval] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: lookInterval)
+                guard !Task.isCancelled, let self, self.lookingGeneration == generation,
+                      self.isLooking else { break }
+                let succeeded = await self.refreshModels(again: false)
+                if !succeeded { break }
+            }
+            if self?.lookingGeneration == generation {
+                self?.lookingTask = nil
+            }
+        }
+    }
+
+    private func scheduleRefresh() {
+        if refreshTask != nil {
+            needsAnotherRefresh = true
+            return
+        }
+        refreshTask = Task { [weak self] in
+            while let self, !Task.isCancelled {
+                self.needsAnotherRefresh = false
+                await self.refreshModels(again: false)
+                if !self.needsAnotherRefresh { break }
+            }
+            self?.refreshTask = nil
+        }
+    }
+
+    // MARK: - Trash
+
+    /// First step of moving a model to the Trash. Keeps the helper's question in `question`
+    /// until the person confirms or cancels.
+    func trash(_ modelID: String) async {
+        await runOnRow(modelID) {
+            switch try await helper.trashModel(modelID: modelID, confirmed: false) {
+            case .inTrash:
+                if question?.modelID == modelID { question = nil }
+                await refreshModels(again: false)
+            case let .asks(text, apps):
+                question = TrashQuestion(modelID: modelID, question: text, apps: apps)
+            }
+        }
+    }
+
+    func confirmTrash() async {
+        guard let pending = question else { return }
+        guard busy.insert(pending.modelID).inserted else { return }
+        defer { busy.remove(pending.modelID) }
+        question = nil
+        rowProblems[pending.modelID] = nil
+        do {
+            switch try await helper.trashModel(modelID: pending.modelID, confirmed: true) {
+            case .inTrash:
+                await refreshModels(again: false)
+            case let .asks(text, apps):
+                question = TrashQuestion(modelID: pending.modelID, question: text, apps: apps)
+            }
+        } catch {
+            guard !error.isCancellation else { return }
+            rowProblems[pending.modelID] = Self.errorLine(error)
+        }
+    }
+
+    func cancelTrash() {
+        question = nil
+    }
+
+    func reveal(_ modelID: String) async {
+        await runOnRow(modelID) {
+            try await helper.revealModel(modelID: modelID)
+        }
+    }
+
+    // MARK: - Search and suggestions
+
+    func loadSuggested() async {
+        do {
+            let response = try await helper.fetchSuggestedModels()
+            suggested = response.models
+            suggestedLine = response.line
+            hasLoadedSuggested = true
+            if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                onOffer = suggested
+                onOfferLine = suggestedLine
+            }
+        } catch {
+            guard !error.isCancellation else { return }
+            if Self.isUnsupportedRoute(error), !supportsLocalModels { return }
+            problem = Self.errorLine(error)
+        }
+    }
+
+    /// Searches huggingface.co after a 0.4 second pause. Empty search shows `suggested`.
+    /// Late answers from an earlier search are forgotten.
+    func search(_ text: String) {
+        query = text
+        searchGeneration &+= 1
+        let generation = searchGeneration
+        searchTask?.cancel()
+        searchTask = nil
+
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            if hasLoadedSuggested {
+                onOffer = suggested
+                onOfferLine = suggestedLine
+                isSearching = false
+                return
+            }
+            isSearching = true
+            searchTask = Task { [weak self] in
+                guard let self else { return }
+                defer {
+                    if self.searchGeneration == generation {
+                        self.isSearching = false
+                        self.searchTask = nil
+                    }
+                }
+                do {
+                    let response = try await self.helper.fetchSuggestedModels()
+                    self.suggested = response.models
+                    self.suggestedLine = response.line
+                    self.hasLoadedSuggested = true
+                    guard !Task.isCancelled, self.searchGeneration == generation else { return }
+                    self.onOffer = response.models
+                    self.onOfferLine = response.line
+                } catch {
+                    guard !error.isCancellation, self.searchGeneration == generation else { return }
+                    self.problem = Self.errorLine(error)
+                }
+            }
+            return
+        }
+
+        isSearching = true
+        searchTask = Task { [weak self, searchDelay] in
+            try? await Task.sleep(for: searchDelay)
+            guard let self, !Task.isCancelled, self.searchGeneration == generation else { return }
+            defer {
+                if self.searchGeneration == generation {
+                    self.isSearching = false
+                    self.searchTask = nil
+                }
+            }
+            do {
+                let response = try await self.helper.searchModels(query: trimmed)
+                guard !Task.isCancelled, self.searchGeneration == generation else { return }
+                self.onOffer = response.models
+                self.onOfferLine = response.line
+            } catch {
+                guard !error.isCancellation, self.searchGeneration == generation else { return }
+                self.problem = Self.errorLine(error)
+            }
+        }
+    }
+
+    /// Starts fetching a model from search or suggestions.
+    @discardableResult
+    func download(repo: String, variant: String? = nil) async -> ModelDownload? {
+        let key = "\(repo)::\(variant ?? "")"
+        guard busyOffers.insert(key).inserted else { return nil }
+        defer { busyOffers.remove(key) }
+        problem = nil
+        do {
+            let started = try await helper.startDownload(repo: repo, variant: variant)
+            applyDownloadUpdate(started, refreshOnFinish: true)
+            return started
+        } catch {
+            guard !error.isCancellation else { return nil }
+            problem = Self.errorLine(error)
+            return nil
+        }
+    }
+
+    // MARK: - Downloads watching and live updates
+
+    /// A screen that shows downloads opened. Polls once a second while any download is unfinished.
+    func watch() {
+        watchers += 1
+        updatePolling()
+    }
+
+    /// A screen that shows downloads closed.
+    func leave() {
+        watchers = max(0, watchers - 1)
+        updatePolling()
+    }
+
+    /// Takes a `download_updated` event from an open session.
+    func take(_ download: ModelDownload) {
+        applyDownloadUpdate(download, refreshOnFinish: true)
+    }
+
+    private func applyDownloadUpdate(_ download: ModelDownload, refreshOnFinish: Bool) {
+        downloadsGeneration &+= 1
+        let previous = downloads.first { $0.id == download.id }
+        switch download.state {
+        case .cancelled:
+            downloads.removeAll { $0.id == download.id }
+            completedDownloadIDs.remove(download.id)
+            cancelledDownloadIDs.insert(download.id)
+            updatePolling()
+            if refreshOnFinish { scheduleRefresh() }
+
+        case .done:
+            upsertDownload(download)
+            let newlyDone = !completedDownloadIDs.contains(download.id) && previous?.state != .done
+            completedDownloadIDs.insert(download.id)
+            updatePolling()
+            if refreshOnFinish, newlyDone { scheduleRefresh() }
+
+        case .waiting, .running, .paused, .offline, .checking, .failed:
+            cancelledDownloadIDs.remove(download.id)
+            completedDownloadIDs.remove(download.id)
+            upsertDownload(download)
+            updatePolling()
+        }
+    }
+
+    private func upsertDownload(_ download: ModelDownload) {
+        if let index = downloads.firstIndex(where: { $0.id == download.id }) {
+            downloads[index] = download
+        } else {
+            downloads.append(download)
+        }
+    }
+
+    private func updatePolling() {
+        guard watchers > 0, hasUnfinishedDownloads else {
+            pollGeneration &+= 1
+            pollTask?.cancel()
+            pollTask = nil
+            return
+        }
+        guard pollTask == nil else { return }
+        pollGeneration &+= 1
+        let generation = pollGeneration
+        pollTask = Task { [weak self, pollInterval] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: pollInterval)
+                guard !Task.isCancelled, let self, self.pollGeneration == generation,
+                      self.watchers > 0, self.hasUnfinishedDownloads else { break }
+                await self.refreshDownloads()
+            }
+            if self?.pollGeneration == generation {
+                self?.pollTask = nil
+            }
+        }
+    }
+
+    private func refreshDownloads() async {
+        downloadsGeneration &+= 1
+        let generation = downloadsGeneration
+        do {
+            let fresh = try await helper.fetchDownloads()
+            guard downloadsGeneration == generation else { return }
+            let wasFirstLoad = !hasLoadedDownloads
+            hasLoadedDownloads = true
+
+            let previousUnfinished = Set(downloads.filter { !$0.state.isFinished }.map(\.id))
+            let freshIDs = Set(fresh.map(\.id))
+            var shouldRefreshModels = false
+
+            for dl in fresh {
+                if dl.state == .done {
+                    if previousUnfinished.contains(dl.id) || (!wasFirstLoad && !completedDownloadIDs.contains(dl.id)) {
+                        shouldRefreshModels = true
+                    }
+                    completedDownloadIDs.insert(dl.id)
+                } else if !dl.state.isFinished {
+                    completedDownloadIDs.remove(dl.id)
+                    cancelledDownloadIDs.remove(dl.id)
+                }
+            }
+            if !wasFirstLoad, !previousUnfinished.subtracting(freshIDs).isEmpty {
+                shouldRefreshModels = true
+            }
+
+            downloads = fresh.filter { $0.state != .cancelled }
+            updatePolling()
+            if shouldRefreshModels {
+                scheduleRefresh()
+            }
+        } catch {
+            guard !error.isCancellation else { return }
+        }
+    }
+
+    // MARK: - Places and settings
+
+    func addPlace(_ path: String) async {
+        guard busyPlaces.insert(path).inserted else { return }
+        defer { busyPlaces.remove(path) }
+        problem = nil
+        do {
+            try await helper.addModelPlace(path: path)
+            await refreshModels(again: false)
+        } catch {
+            guard !error.isCancellation else { return }
+            problem = Self.errorLine(error)
+        }
+    }
+
+    func forgetPlace(_ path: String) async {
+        guard busyPlaces.insert(path).inserted else { return }
+        defer { busyPlaces.remove(path) }
+        problem = nil
+        do {
+            try await helper.forgetModelPlace(path: path)
+            await refreshModels(again: false)
+        } catch {
+            guard !error.isCancellation else { return }
+            problem = Self.errorLine(error)
+        }
+    }
+
+    func loadSettings() async {
+        do {
+            settings = try await helper.fetchModelSettings()
+        } catch {
+            guard !error.isCancellation else { return }
+            if Self.isUnsupportedRoute(error), !supportsLocalModels { return }
+            problem = Self.errorLine(error)
+        }
+    }
+
+    func changeSettings(_ change: ModelSettingsChange) async {
+        guard !isChangingSettings else { return }
+        isChangingSettings = true
+        defer { isChangingSettings = false }
+        problem = nil
+        do {
+            settings = try await helper.changeModelSettings(change)
+            if change.runWith != nil {
+                now = nil
+            }
+            if change.runWith != nil || change.folder != nil {
+                await refreshModels(again: false)
+            }
+        } catch {
+            guard !error.isCancellation else { return }
+            problem = Self.errorLine(error)
+        }
+    }
+
+    /// Waits until in-flight background refreshes and searches finish.
+    func settled() async {
+        while let task = refreshTask {
+            await task.value
+            if task == refreshTask { break }
+        }
+        while let task = searchTask {
+            await task.value
+            if task == searchTask { break }
+        }
+    }
+
+    // MARK: - Errors
+
+    private static func isUnsupportedRoute(_ error: Error) -> Bool {
+        guard let code = (error as? APIError)?.statusCode else { return false }
+        return code == 404 || code == 405 || code == 409
+    }
+
+    private static func errorLine(_ error: Error) -> String {
+        let raw: String
+        if case let APIError.serverError(_, message)? = error as? APIError, !message.isEmpty {
+            raw = message
+        } else {
+            raw = error.localizedDescription
+        }
+        return raw
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+}
