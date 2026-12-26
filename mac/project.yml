@@ -69,6 +69,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: net.oovra.hypergravity.mac.tests
         GENERATE_INFOPLIST_FILE: YES
+        # What only the tests may reach.
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "DEBUG HG_TESTING"
 schemes:
   Hypergravity:
     build:
