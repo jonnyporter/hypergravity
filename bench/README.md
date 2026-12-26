@@ -60,3 +60,23 @@ PYTHONPATH=<folder with mlx>/lib/python3.13/site-packages \
 
 - `alone` reads with the graphics chip alone and writes without guesses. `both` reads with both chips. `guesses` reads with both chips (when available) and writes with the helper. Any way this model or Mac cannot run is left out and reported.
 - It prints one summary line per way (`right`, `wrong`, `made up`, `gave up`, `no answer`, and share right), then for each pair of ways the questions only one got right with McNemar's exact two-sided chance, followed by every question whose answer differs. `--out` writes the same along with all questions as JSON.
+
+## Long conversations (`long.py`)
+
+`long.py` measures our own engine directly (`Machine`, `State`, `Writer`) at conversation lengths up to a million tokens without waiting to read a million tokens first. It reads about 8,192 tokens of this repository's files, fills the full-attention layers in pieces by repeating those rows, moves every layer's position (including sliding windows) to the length being measured, and then times:
+
+- reading 2,048 more tokens
+- the first word after a 200-token question
+- writing 64 words one at a time without guesses
+- active and peak MLX memory, plus Mac memory and GPU clock and watts
+
+```sh
+cd server
+PYTHONPATH=$PWD:<folder with mlx> .venv/bin/python -B ../bench/long.py "<folder of the model>" --out ../long.json
+PYTHONPATH=$PWD:<folder with mlx> .venv/bin/python -B ../bench/long.py "<folder of the model>" --lengths 32K,128K,256K,512K,745K,1M --rows long
+PYTHONPATH=$PWD:<folder with mlx> .venv/bin/python -B ../bench/long.py "<folder of the model>" --check
+```
+
+- `--rows usual` keeps 16-bit rows; `--rows long` packs older full-attention rows in 8-bit parts (available for QuickMuse models on the GPU). The default uses `usual` up to 131,072 tokens and `long` above when supported.
+- Before a length whose rows would not fit in free memory minus 2 GB, it prints one line and stops. If free memory falls below 1.5 GB in the middle, it exits with 75 so other apps are never pushed out of memory.
+- `--check` reads about 40,000 tokens of this repository's files twice, with `usual` and with `long` using a small `PART` so nearly all of it is packed, and prints three numbers over the last 2,000 places: how often the top next word matches, the mean log-probability difference of the true next word, and the largest difference.
