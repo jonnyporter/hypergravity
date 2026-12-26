@@ -4363,3 +4363,9 @@ def multi_progress(step: str, name: str) -> str:
         "prove": "Verifying lines",  # words: draft
     }[step]
     return f"{action} {name}".strip()[:60]
+
+RELATED_REQUESTS = "Related pull requests"  # words: draft
+MULTI_PRIVATE = "Remove private values first."  # words: draft
+MULTI_REQUEST_FAILED = "Pushed, couldn’t open the pull request."  # words: draft
+MULTI_PUSH_FAILED = "Couldn’t push. Check the remote branch."  # words: draft
+MULTI_LINK_FAILED = "Opened, couldn’t add links to the other requests."  # words: draft

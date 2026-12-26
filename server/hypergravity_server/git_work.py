@@ -1456,12 +1456,21 @@ async def _push_base(folder: str, branch: str, server: str) -> str | None:
     return None
 
 
+async def push_destination(folder: str, server: str) -> str | None:
+    urls = await _ask(folder, "remote", "get-url", "--push", "--all", "--", server)
+    if not urls or len(urls.splitlines()) != 1:
+        return None
+    return _plain_remote(urls)
+
+
 async def push(
     folder: str,
     branch: str | None = None,
     *,
     approved_hooks: Mapping[str, str] | None = None,
     skip_hooks: bool = False,
+    expected_tip: str | None = None,
+    expected_remote: str | None = None,
 ) -> str:
     """Never by force. The branch the folder is on, or another one. Gives back where it went."""
     branch = branch or await current_branch(folder)
@@ -1472,10 +1481,16 @@ async def push(
     if remote is None:
         raise GitProblem("No remote is set for this project. Add one with `git remote add origin`.")
     ref = f"refs/heads/{branch}"
-    if await tip_of(folder, ref) is not None:
-        await refuse_keys_in(folder, await _push_base(folder, branch, server), ref)
+    current = await tip_of(folder, ref)
+    if expected_tip is not None:
+        url = await push_destination(folder, server)
+        if not expected_tip or current != expected_tip or not url or expected_remote != url:
+            raise GitProblem("The branch or its destination changed.")  # words: draft
+    if current is not None:
+        await refuse_keys_in(folder, await _push_base(folder, branch, server), expected_tip or ref)
     hook_args = await hooks_args(folder, PUSH_HOOKS, approved_hooks=approved_hooks, skip_hooks=skip_hooks)
-    await _do(folder, *hook_args, "push", "--set-upstream", server, f"{ref}:{ref}", limit=300)
+    options = ("--no-follow-tags", "--recurse-submodules=no") if expected_tip else ("--set-upstream",)
+    await _do(folder, *hook_args, "push", *options, "--", server, f"{expected_tip or ref}:{ref}", limit=300)
     return f"{remote}, {branch}"
 
 
