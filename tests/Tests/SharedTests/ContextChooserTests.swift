@@ -317,6 +317,215 @@ import Testing
     @Test func fieldTargetMeetsTouchMinimumOnPhone() {
         #expect(ContextChooserModel.fieldMinHeight(for: .phone) >= 44)
         #expect(ContextChooserModel.fieldMinHeight(for: .mac) == 26)
+        #expect(ContextChooserModel.buttonMinWidth(for: .phone) >= 44)
+        #expect(ContextChooserModel.buttonMinWidth(for: .mac) == 0)
+    }
+
+    @Test func quickButtonsStayTouchWideAndFitSixLengthsOnSmallPhone() throws {
+        // 375 pt iPhone minus Space.side on both sides, 3 pt padding on both sides, and five 4 pt gaps.
+        let room: CGFloat = 375 - 2 * Space.side - 6 - 5 * 4
+
+        // Default text size for 32K..1M: equal widths, all at least 44 pt.
+        let normal = try #require(
+            ContextChooserModel.buttonWidths([33.2, 33.2, 41.6, 41.6, 41.6, 24.8], in: room, minWidth: 44)
+        )
+        #expect(normal.count == 6)
+        #expect(normal.allSatisfy { $0 >= 44 && abs($0 - room / 6) < 0.01 })
+
+        // Larger text (xxxLarge) still fits six lengths in one row with no button below 44 pt or its text width.
+        let largerNeeds: [CGFloat] = [44.9, 44.9, 57.2, 57.2, 57.2, 32.6]
+        let larger = try #require(ContextChooserModel.buttonWidths(largerNeeds, in: room, minWidth: 44))
+        #expect(abs(larger.reduce(0, +) - room) < 0.01)
+        for (width, need) in zip(larger, largerNeeds) {
+            #expect(width >= 44)
+            #expect(width >= need)
+        }
+
+        // Bold larger text uses gentle scaling while staying above 44 pt and well above truncation.
+        let boldNeeds: [CGFloat] = [50.4, 50.4, 64.6, 64.6, 64.6, 36.3]
+        let bold = try #require(ContextChooserModel.buttonWidths(boldNeeds, in: room, minWidth: 44))
+        #expect(abs(bold.reduce(0, +) - room) < 0.01)
+        for (width, need) in zip(bold, boldNeeds) {
+            #expect(width >= 44)
+            #expect(width >= need * 0.82 - 0.01)
+        }
+
+        // When six labels cannot fit without cutting or dropping below 44 pt, the layout stacks vertically.
+        #expect(ContextChooserModel.buttonWidths([65, 65, 80, 80, 80, 50], in: room, minWidth: 44) == nil)
+        #expect(ContextChooserModel.buttonWidths([40, 40, 40, 40, 40, 40], in: 250, minWidth: 44) == nil)
+    }
+
+    @Test func lengthTextFormatsAutomaticAndNumbers() {
+        let us = Locale(identifier: "en_US")
+        #expect(ContextChooserModel.lengthText(for: 0, locale: us) == Copy.Length.automatic.lowercased())
+        #expect(ContextChooserModel.lengthText(for: 32_768, locale: us) == "32K")
+        #expect(ContextChooserModel.lengthText(for: 262_144, locale: us) == "256K")
+        #expect(ContextChooserModel.lengthText(for: 1_048_576, locale: us) == "1M")
+        #expect(ContextChooserModel.lengthText(for: 300_000, locale: us) == "300,000")
+    }
+
+    @Test func cancelledSliderDragEmitsNoReleaseFeedback() {
+        let model = ContextChooserModel(context: 131_072, scale: capped)
+        var committed = 131_072
+
+        model.perform(.drag(capped.place(of: 524_288)), current: committed, scale: capped) { committed = $0 }
+        model.perform(.endDrag(committed: false), current: committed, scale: capped) { committed = $0 }
+        #expect(committed == 131_072)
+        #expect(model.dragEndFeedbackCount == 0)
+
+        model.perform(.drag(capped.place(of: 524_288)), current: committed, scale: capped) { committed = $0 }
+        model.perform(.endDrag(committed: true), current: committed, scale: capped) { committed = $0 }
+        #expect(committed == 524_288)
+        #expect(model.dragEndFeedbackCount == 1)
+    }
+
+    @Test func loadedContextDecodesFromModelInfoAndServerStatus() throws {
+        let modelJSON = #"{"id": "m", "display_name": "M", "loaded": true, "context_length": 262144}"#
+        let model = try JSONDecoder().decode(ModelInfo.self, from: Data(modelJSON.utf8))
+        #expect(model.contextLength == 262_144)
+
+        let olderModel = try JSONDecoder().decode(ModelInfo.self, from: Data(#"{"id": "m", "display_name": "M"}"#.utf8))
+        #expect(olderModel.contextLength == nil)
+
+        let statusJSON = #"{"hostname": "Mac", "model": {"model_id": "m", "display_name": "M", "state": "loaded", "context_length": 262144}}"#
+        let status = try JSONDecoder().decode(ServerStatus.self, from: Data(statusJSON.utf8))
+        #expect(status.model?.modelID == "m")
+        #expect(status.model?.contextLength == 262_144)
+
+        let olderStatus = try JSONDecoder().decode(ServerStatus.self, from: Data(#"{"hostname": "Mac"}"#.utf8))
+        #expect(olderStatus.model == nil)
+    }
+
+    @Test func sliderOnlyBeginsOnSidewaysDrag() {
+        #expect(!ContextChooserModel.isHorizontalSlide(translation: .zero, velocity: .zero))
+        #expect(!ContextChooserModel.isHorizontalSlide(translation: CGPoint(x: 0, y: 14), velocity: CGPoint(x: 0, y: 120)))
+        #expect(!ContextChooserModel.isHorizontalSlide(translation: CGPoint(x: 6, y: 10), velocity: CGPoint(x: 30, y: 80)))
+        #expect(!ContextChooserModel.isHorizontalSlide(translation: CGPoint(x: 10, y: 10), velocity: CGPoint(x: 40, y: 40)))
+        #expect(!ContextChooserModel.isHorizontalSlide(translation: CGPoint(x: 2, y: 12), velocity: CGPoint(x: 40, y: 10)))
+
+        #expect(ContextChooserModel.isHorizontalSlide(translation: CGPoint(x: 12, y: 0), velocity: CGPoint(x: 120, y: 0)))
+        #expect(ContextChooserModel.isHorizontalSlide(translation: CGPoint(x: -12, y: 0), velocity: CGPoint(x: -120, y: 0)))
+        #expect(ContextChooserModel.isHorizontalSlide(translation: CGPoint(x: 12, y: 5), velocity: CGPoint(x: 80, y: 25)))
+        #expect(ContextChooserModel.isHorizontalSlide(translation: CGPoint(x: 12, y: 2), velocity: .zero))
+
+        // Falls back to velocity only when translation is zero.
+        #expect(ContextChooserModel.isHorizontalSlide(translation: .zero, velocity: CGPoint(x: 20, y: 5)))
+        #expect(!ContextChooserModel.isHorizontalSlide(translation: .zero, velocity: CGPoint(x: 5, y: 20)))
+    }
+
+    @Test func externalSessionModelLoadClearsStaleLoadedContext() throws {
+        let plainStatus = try JSONDecoder().decode(
+            ServerStatus.self,
+            from: Data(#"{"hostname": "Mac", "loaded_models": ["m"]}"#.utf8)
+        )
+        let plainModels = [ModelInfo(id: "m", displayName: "M", loaded: true)]
+        var tracker = LoadedContextTracker()
+
+        tracker.noteLoad(modelID: "m", actual: 262_144, wished: 262_144)
+        tracker.applySnapshot(epoch: tracker.epoch, status: plainStatus, models: plainModels, modelsRefreshed: true)
+        #expect(tracker.loadedContext(of: "m", status: plainStatus, models: plainModels) == 262_144)
+        #expect(tracker.requestedContext(of: "m") == 262_144)
+
+        // When a chat session reloads the same model at another length, MacScreen falls back instead of keeping 256K.
+        tracker.noteExternalModelLoad()
+        tracker.applySnapshot(epoch: tracker.epoch, status: plainStatus, models: plainModels, modelsRefreshed: true)
+        #expect(tracker.loadedContext(of: "m", status: plainStatus, models: plainModels) == nil)
+        #expect(tracker.requestedContext(of: "m") == nil)
+        #expect(ContextChooserModel.needsReload(
+            chosen: 262_144,
+            loaded: tracker.loadedContext(of: "m", status: plainStatus, models: plainModels),
+            automatic: nil,
+            most: nil,
+            lastRequested: tracker.requestedContext(of: "m"),
+            changedHere: true
+        ))
+    }
+
+    @Test func fresherStatusAndUnrefreshedLoadsOverrideStaleModels() throws {
+        let status256 = try JSONDecoder().decode(
+            ServerStatus.self,
+            from: Data(#"{"hostname": "Mac", "loaded_models": ["m"], "model": {"model_id": "m", "display_name": "M", "state": "loaded", "context_length": 262144}}"#.utf8)
+        )
+        let status64 = try JSONDecoder().decode(
+            ServerStatus.self,
+            from: Data(#"{"hostname": "Mac", "loaded_models": ["m"], "model": {"model_id": "m", "display_name": "M", "state": "loaded", "context_length": 65536}}"#.utf8)
+        )
+        let plainStatus = try JSONDecoder().decode(
+            ServerStatus.self,
+            from: Data(#"{"hostname": "Mac", "loaded_models": ["m"]}"#.utf8)
+        )
+        let models128 = [ModelInfo(id: "m", displayName: "M", loaded: true, contextLength: 131_072)]
+        let models256 = [ModelInfo(id: "m", displayName: "M", loaded: true, contextLength: 262_144)]
+        let models64 = [ModelInfo(id: "m", displayName: "M", loaded: true, contextLength: 65_536)]
+
+        // Status updated to 256K while fetchModels fails transiently: prefer status.model and keep retrying models.
+        var tracker = LoadedContextTracker()
+        tracker.markModelsDirty()
+        tracker.applySnapshot(epoch: tracker.epoch, status: status256, models: models128, modelsRefreshed: false)
+        #expect(tracker.needsModelsSync)
+        #expect(tracker.loadedContext(of: "m", status: status256, models: models128) == 262_144)
+        #expect(tracker.loadedContext(of: "m", status: plainStatus, models: models128) == nil)
+
+        tracker.applySnapshot(epoch: tracker.epoch, status: status256, models: models256, modelsRefreshed: true)
+        #expect(!tracker.needsModelsSync)
+        #expect(tracker.loadedContext(of: "m", status: status256, models: models256) == 262_144)
+
+        // Reload to 256K succeeded, then follow-up refresh failed: do not report stale 64K from cached status/models.
+        tracker.noteLoad(modelID: "m", actual: 262_144, wished: 262_144)
+        #expect(tracker.loadedContext(of: "m", status: status64, models: models64) == 262_144)
+        #expect(!ContextChooserModel.needsReload(
+            chosen: 262_144,
+            loaded: tracker.loadedContext(of: "m", status: status64, models: models64),
+            automatic: 131_072,
+            most: 1_048_576,
+            lastRequested: tracker.requestedContext(of: "m"),
+            changedHere: false
+        ))
+
+        // Older helper that returns no context_length on load also hides stale pre-load lengths until refreshed.
+        tracker.noteLoad(modelID: "m", actual: nil, wished: 262_144)
+        #expect(tracker.loadedContext(of: "m", status: status64, models: models64) == nil)
+        #expect(tracker.requestedContext(of: "m") == 262_144)
+
+        // Unload with failed follow-up refresh hides stale pre-unload length as well.
+        tracker.noteUnload()
+        #expect(tracker.loadedContext(of: "m", status: status64, models: models64) == nil)
+    }
+
+    @Test func stalePollSnapshotsDoNotOverwriteNewerLoadsOrUnloads() throws {
+        let emptyStatus = try JSONDecoder().decode(ServerStatus.self, from: Data(#"{"hostname": "Mac"}"#.utf8))
+        let loadedStatus = try JSONDecoder().decode(
+            ServerStatus.self,
+            from: Data(#"{"hostname": "Mac", "loaded_models": ["m"], "model": {"model_id": "m", "display_name": "M", "state": "loaded", "context_length": 262144}}"#.utf8)
+        )
+        let unloadedModels = [ModelInfo(id: "m", displayName: "M", loaded: false)]
+        let loadedModels = [ModelInfo(id: "m", displayName: "M", loaded: true, contextLength: 262_144)]
+
+        var tracker = LoadedContextTracker()
+        let beforeLoad = tracker.epoch
+        tracker.noteLoad(modelID: "m", actual: 262_144, wished: 262_144)
+        #expect(!tracker.canApply(epoch: beforeLoad))
+
+        // Pre-load poll finishes after loadModel: must not clear lastLoaded or needsModelsSync.
+        tracker.applySnapshot(epoch: beforeLoad, status: emptyStatus, models: unloadedModels, modelsRefreshed: true)
+        #expect(tracker.needsModelsSync)
+        #expect(tracker.loadedContext(of: "m", status: emptyStatus, models: unloadedModels) == 262_144)
+        #expect(tracker.requestedContext(of: "m") == 262_144)
+
+        // Pre-unload poll finishes after unloadModels: must not clear needsModelsSync or restore old loaded length.
+        let beforeUnload = tracker.epoch
+        tracker.noteUnload()
+        #expect(!tracker.canApply(epoch: beforeUnload))
+        tracker.applySnapshot(epoch: beforeUnload, status: loadedStatus, models: loadedModels, modelsRefreshed: true)
+        #expect(tracker.needsModelsSync)
+        #expect(tracker.loadedContext(of: "m", status: loadedStatus, models: loadedModels) == nil)
+
+        // Fresh poll captured after the unload applies cleanly.
+        let afterUnload = tracker.epoch
+        #expect(tracker.canApply(epoch: afterUnload))
+        tracker.applySnapshot(epoch: afterUnload, status: emptyStatus, models: unloadedModels, modelsRefreshed: true)
+        #expect(!tracker.needsModelsSync)
+        #expect(tracker.loadedContext(of: "m", status: emptyStatus, models: unloadedModels) == nil)
     }
 
     @Test func buttonHapticsFireOnlyOnDirectChoicesNotDragOrExternalSync() {
@@ -389,6 +598,7 @@ import Testing
             Copy.Length.reload("256K"),
             Copy.Length.spoken("256K", memory: "23.4 GB"),
             Copy.Length.exceedsHint("745K"),
+            ContextChooserModel.lengthText(for: 0),
         ]
         for text in samples {
             #expect(!text.contains("\u{2014}"))

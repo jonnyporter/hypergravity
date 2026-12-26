@@ -36,7 +36,9 @@ from hypergravity_server.work_details import (
 )
 
 NOW = datetime(2026, 12, 25, 11, 0).astimezone()
-SOON = (datetime.now(UTC) + timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
+# Still today, also when the tests run late in the evening: "tomorrow" makes the line longer.
+SOON = min(datetime.now().astimezone() + timedelta(hours=3), datetime.now().astimezone().replace(hour=23, minute=59, second=59))
+SOON = SOON.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def session(outcome: str | None = "completed", detail: str | None = None, **more: Any) -> SessionSummary:

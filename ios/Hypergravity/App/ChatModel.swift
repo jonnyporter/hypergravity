@@ -457,6 +457,7 @@ final class ChatModel: ObservableObject, Hashable {
     func forgetLoadProblem() { loadProblem = nil }
 
     private func modelLoaded(_ id: String) {
+        appState.noteExternalModelLoad()
         Task {
             if let wanted = wantedModel, wanted.id == id {
                 await update(SessionChanges(context: wanted.context, worker: Worker(modelID: wanted.id)))

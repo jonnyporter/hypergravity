@@ -746,30 +746,6 @@ enum ReasoningEffort: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 }
 
-enum ContextLengthOption: Int, CaseIterable, Identifiable, Sendable {
-    case k8 = 8192
-    case k16 = 16384
-    case k32 = 32768
-    case k64 = 65536
-    case k128 = 131072
-
-    var id: Int { rawValue }
-
-    var label: String {
-        switch self {
-        case .k8: return "8K"
-        case .k16: return "16K"
-        case .k32: return "32K"
-        case .k64: return "64K"
-        case .k128: return "128K"
-        }
-    }
-
-    static func nearest(to value: Int) -> ContextLengthOption {
-        allCases.min(by: { abs($0.rawValue - value) < abs($1.rawValue - value) }) ?? .k32
-    }
-}
-
 enum MessageRole: String, Codable, Sendable {
     case user
     case assistant

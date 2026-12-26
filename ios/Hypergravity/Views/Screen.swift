@@ -127,50 +127,6 @@ private struct ScreenModifier: ViewModifier {
     }
 }
 
-/// The parts of a screen that belong to writing. A tap anywhere else puts the keyboard away.
-@MainActor
-final class WritingArea {
-    fileprivate let views = NSHashTable<UIView>.weakObjects()
-
-    fileprivate func contains(_ touch: UITouch) -> Bool {
-        var view = touch.view
-        while let current = view {
-            if current is UITextInput { return true }
-            view = current.superview
-        }
-        return views.allObjects.contains { $0.window != nil && $0.bounds.contains(touch.location(in: $0)) }
-    }
-}
-
-extension EnvironmentValues {
-    @Entry fileprivate var writingArea: WritingArea?
-}
-
-extension View {
-    /// Taps in here leave the keyboard open.
-    func keepsKeyboard() -> some View { modifier(KeepsKeyboard()) }
-}
-
-private struct KeepsKeyboard: ViewModifier {
-    @Environment(\.writingArea) private var writing
-
-    func body(content: Content) -> some View {
-        content.background(Marker(writing: writing).accessibilityHidden(true))
-    }
-
-    private struct Marker: UIViewRepresentable {
-        let writing: WritingArea?
-
-        func makeUIView(context: Context) -> UIView {
-            let view = UIView()
-            view.isUserInteractionEnabled = false
-            return view
-        }
-
-        func updateUIView(_ view: UIView, context: Context) { writing?.views.add(view) }
-    }
-}
-
 /// Sees every touch on a screen and takes none away: the black hole follows the finger, and a
 /// tap beside the text puts the keyboard away.
 private struct ScreenTouches: UIViewRepresentable {

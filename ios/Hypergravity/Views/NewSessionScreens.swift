@@ -121,7 +121,7 @@ struct NewSessionScreen: View {
                 let session = try await appState.createSession(
                     workspacePath: folder, worker: worker, ownCopy: draft.ownCopy, reasoningEffort: draft.effort,
                     agentMode: draft.mode, sandboxPolicy: draft.sandbox,
-                    contextLength: draft.context.rawValue, autoApprove: draft.approvesEverything
+                    contextLength: draft.context, autoApprove: draft.approvesEverything
                 )
                 guard navigator.path.last == .newSession(draft),
                       let chat = ChatModel(session: session, appState: appState, tipJar: tipJar) else { return }

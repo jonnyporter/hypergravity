@@ -1,5 +1,7 @@
 #if os(macOS)
 import AppKit
+#elseif canImport(UIKit)
+import UIKit
 #endif
 import Observation
 import SwiftUI
@@ -31,6 +33,8 @@ final class ContextChooserModel {
     /// Incremented only on direct tap/step choices so dragging and external updates never fire
     /// button haptics.
     private(set) var tapFeedbackCount = 0
+    /// Incremented only when a slider drag ends with a commit, not when scrolling cancels it.
+    private(set) var dragEndFeedbackCount = 0
 
     @ObservationIgnored private var editStart: String?
     @ObservationIgnored private var lastBounds: (most: Int?, possible: Int?)?
@@ -55,6 +59,63 @@ final class ContextChooserModel {
     /// Minimum height of the mono length field: 44 pt for touch on iPhone, 26 pt on Mac.
     static func fieldMinHeight(for device: AgentInfo.Device = .this) -> CGFloat {
         device == .mac ? 26 : 44
+    }
+
+    /// Minimum width of a quick button: 44 pt for touch on iPhone, unconstrained on Mac.
+    static func buttonMinWidth(for device: AgentInfo.Device = .this) -> CGFloat {
+        device == .mac ? 0 : 44
+    }
+
+    /// Widths for one horizontal row of quick buttons, or `nil` when they should stack vertically
+    /// so nothing shrinks past `minScale` or gets narrower than `minWidth`.
+    static func buttonWidths(
+        _ needs: [CGFloat],
+        in room: CGFloat,
+        minWidth: CGFloat = buttonMinWidth(),
+        minScale: CGFloat = 0.82
+    ) -> [CGFloat]? {
+        guard !needs.isEmpty else { return [] }
+        guard room > 0 else { return nil }
+        let count = CGFloat(needs.count)
+        let floors = needs.map { max($0, minWidth) }
+        let total = floors.reduce(0, +)
+        if total <= room {
+            let share = room / count
+            if floors.allSatisfy({ $0 <= share }) {
+                return Array(repeating: share, count: needs.count)
+            }
+            let beside = (room - total) / count
+            return floors.map { $0 + beside }
+        }
+        // Keep one row when gentle scaling leaves every label legible and at least `minWidth`.
+        let scaled = needs.map { max($0 * minScale, minWidth) }
+        let scaledTotal = scaled.reduce(0, +)
+        guard scaledTotal <= room else { return nil }
+        let spare = room - scaledTotal
+        let unmet = zip(floors, scaled).map { max(0, $0 - $1) }
+        let unmetTotal = unmet.reduce(0, +)
+        guard unmetTotal > 0 else {
+            let beside = spare / count
+            return scaled.map { $0 + beside }
+        }
+        return zip(scaled, unmet).map { base, gap in
+            base + spare * (gap / unmetTotal)
+        }
+    }
+
+    /// Plain length wording for buttons and sheets: "256K", or "automatic" for 0.
+    static func lengthText(for tokens: Int, locale: Locale = .current) -> String {
+        tokens > 0 ? ContextScale.label(tokens, locale: locale) : Copy.Length.automatic.lowercased()
+    }
+
+    /// `true` only when a touch drag begins sideways rather than vertically or in place.
+    static func isHorizontalSlide(translation: CGPoint, velocity: CGPoint) -> Bool {
+        let dx = abs(translation.x)
+        let dy = abs(translation.y)
+        if dx > 0 || dy > 0 {
+            return dx > dy
+        }
+        return abs(velocity.x) > abs(velocity.y)
     }
 
     /// `true` when this Mac's memory caps the model below its own limit.
@@ -188,8 +249,12 @@ final class ContextChooserModel {
         case let .drag(position):
             drag(to: position, scale: scale)
         case let .endDrag(committed):
+            let wasDragging = isDragging
             let next = endDrag(committed: committed, current: current, scale: scale)
-            if committed, next != current { commit(next) }
+            if committed {
+                if wasDragging { dragEndFeedbackCount += 1 }
+                if next != current { commit(next) }
+            }
         case .commitField:
             let next = commitField(current: current, scale: scale)
             if next != current { commit(next) }
@@ -413,9 +478,7 @@ struct ContextChooser: View {
         .sensoryFeedback(trigger: model.draftTokens) { old, new in
             new == nil || old == new ? nil : .selection
         }
-        .sensoryFeedback(trigger: model.isDragging) { was, isNow in
-            was && !isNow ? .impact(weight: .light) : nil
-        }
+        .sensoryFeedback(.impact(weight: .light), trigger: model.dragEndFeedbackCount)
         .onChange(of: context) { _, new in model.sync(context: new, scale: scale) }
         .onChange(of: scale) { _, new in model.sync(context: context, scale: new) }
         .onDisappear {
@@ -533,6 +596,7 @@ struct ContextChooser: View {
                     .strokeBorder(isFieldFocused ? HG.accent : HG.rule, lineWidth: 1)
                     .allowsHitTesting(false)
             }
+            .keepsKeyboard()
             .onSubmit {
                 run(.commitField)
                 isFieldFocused = false
@@ -584,7 +648,8 @@ struct ContextChooser: View {
     }
 }
 
-/// Quick round-number buttons using `SegmentLayout`, dimming choices above what fits on this Mac.
+/// Quick round-number buttons that keep touch width at least 44 pt on iPhone, dimming choices
+/// above what fits on this Mac.
 private struct ContextButtons: View {
     let choices: [Int]
     let selected: Int?
@@ -594,8 +659,7 @@ private struct ContextButtons: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(SegmentLayout())
-        layout {
+        ContextButtonsLayout(stacked: typeSize.isAccessibilitySize) {
             ForEach(choices, id: \.self) { option in
                 let isOn = option == selected
                 let fits = scale.fits(option)
@@ -606,7 +670,7 @@ private struct ContextButtons: View {
                         .minimumScaleFactor(0.75)
                         .foregroundStyle(isOn ? HG.ink : (fits ? HG.muted : HG.dim))
                         .opacity(fits || isOn ? 1 : 0.55)
-                        .padding(.horizontal, 5)
+                        .padding(.horizontal, 4)
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .background {
                             if isOn { RoundedRectangle(cornerRadius: 10).fill(HG.accentSoft) }
@@ -627,6 +691,50 @@ private struct ContextButtons: View {
     private func hint(for option: Int, fits: Bool) -> String {
         guard !fits, let possible = scale.possible else { return "" }
         return Copy.Length.exceedsHint(ContextScale.label(possible))
+    }
+}
+
+/// Places quick buttons in one row when every button fits at full touch width and legibility,
+/// and stacks them vertically otherwise.
+private struct ContextButtonsLayout: Layout {
+    var spacing: CGFloat = 4
+    var stacked = false
+    var minWidth: CGFloat = ContextChooserModel.buttonMinWidth()
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard !subviews.isEmpty else { return .zero }
+        let needs = subviews.map { $0.sizeThatFits(.unspecified).width }
+        let gaps = spacing * CGFloat(max(0, subviews.count - 1))
+        let ideal = (needs.map { max($0, minWidth) }.max() ?? 0) * CGFloat(subviews.count) + gaps
+        let width = proposal.width.map { $0.isFinite ? $0 : ideal } ?? ideal
+        if !stacked, let widths = ContextChooserModel.buttonWidths(needs, in: max(0, width - gaps), minWidth: minWidth) {
+            let heights = zip(subviews, widths).map {
+                $0.sizeThatFits(ProposedViewSize(width: $1, height: nil)).height
+            }
+            return CGSize(width: width, height: heights.max() ?? 0)
+        }
+        let heights = subviews.map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)).height }
+        return CGSize(width: width, height: heights.reduce(0, +) + gaps)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard !subviews.isEmpty else { return }
+        let needs = subviews.map { $0.sizeThatFits(.unspecified).width }
+        let gaps = spacing * CGFloat(max(0, subviews.count - 1))
+        if !stacked, let widths = ContextChooserModel.buttonWidths(needs, in: max(0, bounds.width - gaps), minWidth: minWidth) {
+            var x = bounds.minX
+            for (view, width) in zip(subviews, widths) {
+                view.place(at: CGPoint(x: x, y: bounds.minY), proposal: ProposedViewSize(width: width, height: bounds.height))
+                x += width + spacing
+            }
+            return
+        }
+        var y = bounds.minY
+        for view in subviews {
+            let height = view.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil)).height
+            view.place(at: CGPoint(x: bounds.minX, y: y), proposal: ProposedViewSize(width: bounds.width, height: height))
+            y += height + spacing
+        }
     }
 }
 
@@ -686,7 +794,7 @@ private struct ContextSlider: View {
                         .frame(width: Self.handleSize, height: Self.handleSize)
                         .scaleEffect(isDragging ? 1.2 : 1)
                         .position(x: handleX, y: Self.trackY)
-                    SlideArea(inset: Self.inset, onMove: onDrag, onEnd: onEnd)
+                    ContextSlideArea(inset: Self.inset, onMove: onDrag, onEnd: onEnd)
                 }
                 .animation(reduceMotion || isDragging ? nil : .snappy(duration: 0.2), value: handlePlace)
                 .animation(reduceMotion ? nil : .snappy(duration: 0.16), value: isDragging)
@@ -778,6 +886,299 @@ private struct SliderLabelsLayout: Layout {
         }
     }
 }
+
+// MARK: - Loaded context tracking
+
+/// Tracks loaded and requested conversation lengths across polls, reloads, unloads, and session
+/// loads so stale responses never overwrite newer loads.
+struct LoadedContextTracker: Equatable, Sendable {
+    struct Entry: Equatable, Sendable {
+        let modelID: String
+        let length: Int?
+        let wished: Int?
+    }
+
+    private(set) var epoch = 0
+    private(set) var lastLoaded: Entry?
+    /// `true` while a local load, unload, or session load is newer than the cached snapshot.
+    private(set) var hasUnrefreshedChange = false
+    /// `true` when status showed a model change whose `/api/models` fetch has not succeeded yet.
+    private(set) var needsModelsSync = false
+
+    func canApply(epoch captured: Int) -> Bool {
+        captured == epoch
+    }
+
+    mutating func reset() {
+        epoch += 1
+        lastLoaded = nil
+        hasUnrefreshedChange = false
+        needsModelsSync = false
+    }
+
+    mutating func noteUnload() {
+        epoch += 1
+        lastLoaded = nil
+        hasUnrefreshedChange = true
+        needsModelsSync = true
+    }
+
+    mutating func noteLoad(modelID: String, actual: Int?, wished: Int) {
+        epoch += 1
+        let known = actual.flatMap { $0 > 0 ? $0 : nil }
+        lastLoaded = Entry(modelID: modelID, length: known, wished: wished)
+        hasUnrefreshedChange = true
+        needsModelsSync = true
+    }
+
+    mutating func noteExternalModelLoad() {
+        epoch += 1
+        lastLoaded = nil
+        hasUnrefreshedChange = true
+        needsModelsSync = true
+    }
+
+    mutating func markModelsDirty() {
+        needsModelsSync = true
+    }
+
+    mutating func applySnapshot(
+        epoch captured: Int,
+        status: ServerStatus?,
+        models: [ModelInfo],
+        modelsRefreshed: Bool
+    ) {
+        guard canApply(epoch: captured) else { return }
+        if modelsRefreshed {
+            needsModelsSync = false
+            hasUnrefreshedChange = false
+        } else if status != nil {
+            hasUnrefreshedChange = false
+        }
+        reconcile(status: status, models: models, modelsRefreshed: modelsRefreshed)
+    }
+
+    /// Loaded conversation length for `id`, preferring fresher sources over stale cached ones.
+    func loadedContext(of id: String, status: ServerStatus?, models: [ModelInfo]) -> Int? {
+        if hasUnrefreshedChange {
+            guard lastLoaded?.modelID == id, let known = lastLoaded?.length, known > 0 else { return nil }
+            return known
+        }
+        if let known = reportedContext(of: id, status: status, models: models) {
+            return known
+        }
+        if lastLoaded?.modelID == id, let known = lastLoaded?.length, known > 0 {
+            return known
+        }
+        return nil
+    }
+
+    /// What this device last asked to load `id` with, for helpers that omit loaded lengths.
+    func requestedContext(of id: String) -> Int? {
+        lastLoaded?.modelID == id ? lastLoaded?.wished : nil
+    }
+
+    private func reportedContext(of id: String, status: ServerStatus?, models: [ModelInfo]) -> Int? {
+        if status?.model?.modelID == id, let known = status?.model?.contextLength, known > 0 {
+            return known
+        }
+        if !needsModelsSync,
+           let known = models.first(where: { $0.id == id && $0.loaded })?.contextLength, known > 0 {
+            return known
+        }
+        return nil
+    }
+
+    private mutating func reconcile(status: ServerStatus?, models: [ModelInfo], modelsRefreshed: Bool) {
+        guard let last = lastLoaded else { return }
+        let stillLoaded: Bool
+        if modelsRefreshed {
+            stillLoaded = models.contains { $0.id == last.modelID && $0.loaded }
+                || status?.loadedModels.contains(last.modelID) == true
+        } else if let status {
+            stillLoaded = status.loadedModels.contains(last.modelID)
+                || status.model?.modelID == last.modelID
+        } else {
+            stillLoaded = true
+        }
+        let reported = reportedContext(of: last.modelID, status: status, models: models)
+        if !stillLoaded || (reported != nil && last.length != nil && reported != last.length) {
+            lastLoaded = nil
+            hasUnrefreshedChange = false
+        }
+    }
+}
+
+// MARK: - Slider gesture and iOS keyboard area
+
+#if canImport(UIKit)
+/// Turns a sideways drag into a place along a line, 0...1, without stealing taps or vertical
+/// scrolling from the page around it.
+private struct ContextSlideArea: UIViewRepresentable {
+    let inset: CGFloat
+    let onMove: (Double) -> Void
+    let onEnd: (Bool) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .clear
+        view.isAccessibilityElement = false
+        let enabled = context.environment.isEnabled
+        view.isUserInteractionEnabled = enabled
+        let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.panned(_:)))
+        pan.maximumNumberOfTouches = 1
+        pan.isEnabled = enabled
+        pan.delegate = context.coordinator
+        view.addGestureRecognizer(pan)
+        context.coordinator.pan = pan
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        let enabled = context.environment.isEnabled
+        context.coordinator.parent = self
+        view.isUserInteractionEnabled = enabled
+        if let pan = context.coordinator.pan, pan.isEnabled != enabled {
+            context.coordinator.isUpdating = true
+            pan.isEnabled = enabled
+            context.coordinator.isUpdating = false
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var parent: ContextSlideArea
+        weak var pan: UIPanGestureRecognizer?
+        var isUpdating = false
+        private var isTracking = false
+
+        init(_ parent: ContextSlideArea) { self.parent = parent }
+
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard recognizer === pan, let pan = recognizer as? UIPanGestureRecognizer, let view = pan.view else {
+                return true
+            }
+            return ContextChooserModel.isHorizontalSlide(
+                translation: pan.translation(in: view),
+                velocity: pan.velocity(in: view)
+            )
+        }
+
+        func gestureRecognizer(
+            _ recognizer: UIGestureRecognizer,
+            shouldBeRequiredToFailBy other: UIGestureRecognizer
+        ) -> Bool {
+            // Ancestor scroll-view and back-swipe pans wait for our direction check so sideways
+            // drags belong to the slider and vertical drags fall through at once.
+            recognizer === pan && other is UIPanGestureRecognizer && other.view !== recognizer.view
+        }
+
+        @objc func panned(_ recognizer: UIPanGestureRecognizer) {
+            guard let view = recognizer.view else { return }
+            let place = SlideArea.place(x: recognizer.location(in: view).x, width: view.bounds.width, inset: parent.inset)
+            switch recognizer.state {
+            case .began:
+                isTracking = true
+                parent.onMove(place)
+            case .changed:
+                guard isTracking else { return }
+                parent.onMove(place)
+            case .ended:
+                guard isTracking else { return }
+                isTracking = false
+                parent.onMove(place)
+                parent.onEnd(true)
+            case .cancelled, .failed:
+                guard isTracking else { return }
+                isTracking = false
+                if isUpdating {
+                    let end = parent.onEnd
+                    DispatchQueue.main.async { end(false) }
+                } else {
+                    parent.onEnd(false)
+                }
+            default:
+                break
+            }
+        }
+    }
+}
+
+/// The parts of a screen that belong to writing. A tap anywhere else puts the keyboard away.
+@MainActor
+final class WritingArea {
+    fileprivate let views = NSHashTable<UIView>.weakObjects()
+
+    func contains(_ touch: UITouch) -> Bool {
+        var view = touch.view
+        while let current = view {
+            if current is UITextInput { return true }
+            view = current.superview
+        }
+        return views.allObjects.contains {
+            $0.window != nil && !$0.isHidden && $0.bounds.contains(touch.location(in: $0))
+        }
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var writingArea: WritingArea?
+}
+
+extension View {
+    /// Taps in here leave the keyboard open.
+    func keepsKeyboard() -> some View { modifier(KeepsKeyboard()) }
+}
+
+private struct KeepsKeyboard: ViewModifier {
+    @Environment(\.writingArea) private var writing
+
+    func body(content: Content) -> some View {
+        content.background(Marker(writing: writing).accessibilityHidden(true))
+    }
+
+    private struct Marker: UIViewRepresentable {
+        let writing: WritingArea?
+
+        func makeUIView(context: Context) -> UIView {
+            let view = UIView()
+            view.isUserInteractionEnabled = false
+            writing?.views.add(view)
+            return view
+        }
+
+        func updateUIView(_ view: UIView, context: Context) { writing?.views.add(view) }
+    }
+}
+#else
+private struct ContextSlideArea: View {
+    let inset: CGFloat
+    let onMove: (Double) -> Void
+    let onEnd: (Bool) -> Void
+
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        GeometryReader { proxy in
+            Color.clear
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged {
+                            guard isEnabled else { return }
+                            onMove(SlideArea.place(x: $0.location.x, width: proxy.size.width, inset: inset))
+                        }
+                        .onEnded { _ in
+                            guard isEnabled else { return }
+                            onEnd(true)
+                        }
+                )
+        }
+    }
+}
+#endif
 
 // MARK: - macOS text field and click-outside commit
 

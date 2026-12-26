@@ -7,7 +7,7 @@ struct WorkerPicker: View {
     /// While it works, only a model of the same agent can take over.
     var isWorking = false
     @Binding var effort: ReasoningEffort
-    @Binding var context: ContextLengthOption
+    @Binding var context: Int
     let onChooseLocal: (ModelInfo) -> Void
     let onChooseAgent: (Worker) -> Void
 
@@ -46,7 +46,8 @@ struct WorkerPicker: View {
                     AgentModelList(agent: agent, worker: worker, onChoose: onChooseAgent)
                 } else {
                     // The other agents look after their own memory.
-                    ContextPicker(context: $context).padding(.bottom, 14)
+                    let model = worker?.isLocal == true ? appState.models.first { $0.id == worker?.modelID } : nil
+                    ContextChooser(context: $context, scale: ContextScale(model)).padding(.bottom, 14)
                     ModelList(selectedID: worker?.isLocal == true ? worker?.modelID : nil, onChoose: onChooseLocal) { _ in EmptyView() }
                 }
             }

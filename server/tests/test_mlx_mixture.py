@@ -43,8 +43,9 @@ TINY: dict[str, Any] = {
 }
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture(scope="module", autouse=True)
 def chip() -> Iterator[None]:
+    """For the whole module, because its model has to be made for this chip too."""
     if not mx.metal.is_available():
         pytest.skip("no graphics chip")
     before = mx.default_device()

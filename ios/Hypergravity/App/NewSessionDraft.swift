@@ -10,7 +10,7 @@ final class NewSessionDraft: ObservableObject, Hashable {
     @Published var ownCopy = false
     @Published var sandbox: SandboxPolicy = .workspace
     @Published var effort: ReasoningEffort = .medium
-    @Published var context: ContextLengthOption = .k32
+    @Published var context = 0
     @Published var approvesEverything = false
 
     nonisolated static func == (lhs: NewSessionDraft, rhs: NewSessionDraft) -> Bool { lhs === rhs }

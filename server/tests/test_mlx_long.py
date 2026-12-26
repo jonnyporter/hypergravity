@@ -337,6 +337,8 @@ def test_peak_memory_for_long_chunk() -> None:
     del k, v
     mx.eval(cache.arrays(), q)
     mx.synchronize()
+    # What earlier tests left there would be used again, and counts with its whole size.
+    mx.clear_cache()
     mx.reset_peak_memory()
     before = mx.get_active_memory()
     out = cache.find(q, size**-0.5)

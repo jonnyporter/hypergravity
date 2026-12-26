@@ -9,8 +9,6 @@ struct ChatModelsScreen: View {
     @EnvironmentObject private var navigator: Navigator
     @State private var asked: ModelInfo?
 
-    private var context: ContextLengthOption { .nearest(to: chat.session.contextLength) }
-
     var body: some View {
         VStack(spacing: 0) {
             ScreenHead(title: "Agent and model")
@@ -22,7 +20,7 @@ struct ChatModelsScreen: View {
                     WorkerPicker(
                         worker: chat.session.worker, isWorking: chat.isWorking,
                         effort: Binding(get: { chat.session.reasoningEffort }, set: { chat.choose(SessionChanges(effort: $0)) }),
-                        context: Binding(get: { context }, set: { chat.choose(SessionChanges(context: $0.rawValue)) })
+                        context: Binding(get: { chat.session.contextLength }, set: { chat.choose(SessionChanges(context: $0)) })
                     ) { asked = $0 } onChooseAgent: { worker in
                         chat.choose(SessionChanges(worker: worker))
                         navigator.back(to: { $0 == .chat(chat) })
@@ -39,9 +37,9 @@ struct ChatModelsScreen: View {
         .task { await appState.refreshModelsAndStatus() }
         .task { await appState.watchAgents() }
         .sheet(item: $asked) { model in
-            ModelSheet(appState: appState, model: model, context: context, isForSession: true) { choice in
+            ModelSheet(appState: appState, model: model, context: chat.session.contextLength, isForSession: true) { choice in
                 if choice == .load, !model.loaded {
-                    chat.loadModel(id: model.id, context: context.rawValue)
+                    chat.loadModel(id: model.id, context: chat.session.contextLength)
                     navigator.replaceTop(with: .chatLoading(chat))
                 } else {
                     chat.choose(SessionChanges(worker: Worker(modelID: model.id)))

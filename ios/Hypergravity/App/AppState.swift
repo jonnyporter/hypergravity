@@ -7,6 +7,7 @@ final class AppState: ObservableObject {
     @Published var connectionConfig: ConnectionConfig?
     @Published var serverStatus: ServerStatus?
     @Published var models: [ModelInfo] = []
+    @Published private var loadedContexts = LoadedContextTracker()
     /// Claude Code, Codex and Antigravity on the Mac, whether they can work or not.
     @Published private(set) var agents: [AgentInfo] = []
     @Published var sessions: [SessionSummary] = []
@@ -222,6 +223,21 @@ final class AppState: ObservableObject {
         return modelID
     }
 
+    /// The loaded conversation length reported for a model, when known.
+    func loadedContext(of id: String) -> Int? {
+        loadedContexts.loadedContext(of: id, status: serverStatus, models: models)
+    }
+
+    /// What this app last asked to load `id` with, for helpers that don't report loaded lengths.
+    func requestedContext(of id: String) -> Int? {
+        loadedContexts.requestedContext(of: id)
+    }
+
+    /// Clears cached load assumptions when a session loads a model over its own socket.
+    func noteExternalModelLoad() {
+        loadedContexts.noteExternalModelLoad()
+    }
+
     // MARK: - Pairing & Deep Links
 
     func handleIncomingURL(_ url: URL) {
@@ -366,6 +382,7 @@ final class AppState: ObservableObject {
         self.connectionConfig = updated
         self.serverStatus = status
         self.models = []
+        self.loadedContexts.reset()
         self.agents = []
         self.sessions = []
         self.needs = [:]
@@ -398,6 +415,7 @@ final class AppState: ObservableObject {
         connectionConfig = nil
         serverStatus = nil
         models = []
+        loadedContexts.reset()
         agents = []
         sessions = []
         needs = [:]
@@ -463,6 +481,7 @@ final class AppState: ObservableObject {
                     }
                 }
 
+                let epoch = self.loadedContexts.epoch
                 async let statusTask = client.fetchStatus()
                 async let modelsTask = client.fetchModels()
                 async let sessionsTask = client.fetchSessions()
@@ -480,8 +499,16 @@ final class AppState: ObservableObject {
                     throw APIError.untrustedServer("Your Mac’s identity changed unexpectedly.")
                 }
 
-                self.serverStatus = status
-                self.models = fetchedModels
+                if self.loadedContexts.canApply(epoch: epoch) {
+                    self.serverStatus = status
+                    self.models = fetchedModels
+                    self.loadedContexts.applySnapshot(
+                        epoch: epoch,
+                        status: status,
+                        models: fetchedModels,
+                        modelsRefreshed: true
+                    )
+                }
                 self.sessions = fetchedSessions
                 self.connectionSucceeded()
                 self.lastError = nil
@@ -633,6 +660,7 @@ final class AppState: ObservableObject {
                 }
             }
 
+            let epoch = loadedContexts.epoch
             async let statusTask = client.fetchStatus()
             async let sessionsTask = client.fetchSessions()
             let (status, fetchedSessions) = try await (statusTask, sessionsTask)
@@ -650,20 +678,55 @@ final class AppState: ObservableObject {
                 return
             }
 
-            let hasOtherModel = serverStatus.map { $0.loadedModels != status.loadedModels || $0.lmStudioOnline != status.lmStudioOnline } ?? true
-            if serverStatus != status {
-                serverStatus = status
+            var shouldFetchModels = false
+            if loadedContexts.canApply(epoch: epoch) {
+                let hasOtherModel = serverStatus.map {
+                    $0.loadedModels != status.loadedModels
+                        || $0.lmStudioOnline != status.lmStudioOnline
+                        || $0.model?.modelID != status.model?.modelID
+                        || $0.model?.contextLength != status.model?.contextLength
+                        || $0.model?.state != status.model?.state
+                } ?? true
+                if hasOtherModel {
+                    loadedContexts.markModelsDirty()
+                }
+                if serverStatus != status {
+                    serverStatus = status
+                }
+                shouldFetchModels = hasOtherModel
+                    || loadedContexts.needsModelsSync
+                    || models.isEmpty
+                    || models.contains(where: { $0.loaded && $0.sizeBytes == 0 })
             }
             if sessions != fetchedSessions {
                 sessions = fetchedSessions
             }
             connectionSucceeded()
             await refreshNeeds()
+            guard !Task.isCancelled,
+                  pairingGeneration == expectedGeneration,
+                  apiClient === client,
+                  !isRefreshing,
+                  loadedContexts.canApply(epoch: epoch) else {
+                return
+            }
             // Which one is loaded can change on the Mac as well.
-            if hasOtherModel || models.isEmpty || models.contains(where: { $0.loaded && $0.sizeBytes == 0 }),
+            var modelsRefreshed = false
+            if shouldFetchModels,
                let fetchedModels = try? await client.fetchModels(),
-               !Task.isCancelled, pairingGeneration == expectedGeneration, apiClient === client, fetchedModels != models {
-                models = fetchedModels
+               !Task.isCancelled, pairingGeneration == expectedGeneration, apiClient === client,
+               !isRefreshing,
+               loadedContexts.canApply(epoch: epoch) {
+                if fetchedModels != models { models = fetchedModels }
+                modelsRefreshed = true
+            }
+            if loadedContexts.canApply(epoch: epoch) {
+                loadedContexts.applySnapshot(
+                    epoch: epoch,
+                    status: status,
+                    models: models,
+                    modelsRefreshed: modelsRefreshed
+                )
             }
         } catch {
             guard !error.isCancellation,
@@ -746,7 +809,7 @@ final class AppState: ObservableObject {
     // MARK: - Loading a model
 
     /// Loads a model and keeps `load` up to date while it does.
-    func startLoading(modelID: String, contextLength: Int) {
+    func startLoading(modelID: String, contextLength: Int, reloading: Bool = false) {
         guard let client = apiClient, load?.phase != .running else { return }
         let others = models.filter { $0.loaded && $0.id != modelID }.map(\.displayName)
         load = ModelLoad(modelID: modelID, contextLength: contextLength, makesRoom: others)
@@ -756,7 +819,7 @@ final class AppState: ObservableObject {
             let watch = Task { [weak self] in await self?.watchLoading(client) }
             defer { watch.cancel() }
             do {
-                try await self?.loadModel(modelID: modelID, contextLength: contextLength)
+                try await self?.loadModel(modelID: modelID, contextLength: contextLength, reloading: reloading)
                 guard !Task.isCancelled else { return }
                 self?.finishLoading(.done)
             } catch {
@@ -810,6 +873,7 @@ final class AppState: ObservableObject {
     func refreshModelsAndStatus() async {
         guard let client = apiClient else { return }
         let expectedGeneration = pairingGeneration
+        let epoch = loadedContexts.epoch
         do {
             let (status, fetchedModels) = try await patiently {
                 async let statusTask = client.fetchStatus()
@@ -819,8 +883,16 @@ final class AppState: ObservableObject {
             guard !Task.isCancelled,
                   pairingGeneration == expectedGeneration,
                   apiClient === client else { return }
-            self.serverStatus = status
-            self.models = fetchedModels
+            if loadedContexts.canApply(epoch: epoch) {
+                self.serverStatus = status
+                self.models = fetchedModels
+                self.loadedContexts.applySnapshot(
+                    epoch: epoch,
+                    status: status,
+                    models: fetchedModels,
+                    modelsRefreshed: true
+                )
+            }
             connectionSucceeded()
         } catch {
             guard pairingGeneration == expectedGeneration, apiClient === client else { return }
@@ -836,7 +908,7 @@ final class AppState: ObservableObject {
         reasoningEffort: ReasoningEffort,
         agentMode: AgentMode = .agent,
         sandboxPolicy: SandboxPolicy = .workspace,
-        contextLength: Int = 32768,
+        contextLength: Int = 0,
         autoApprove: Bool
     ) async throws -> SessionSummary {
         guard let client = apiClient else { throw APIError.notConfigured }
@@ -913,15 +985,27 @@ final class AppState: ObservableObject {
         }
     }
 
-    func loadModel(modelID: String, contextLength: Int = 32768) async throws {
+    func loadModel(modelID: String, contextLength: Int = 0, reloading: Bool = false) async throws {
         guard let client = apiClient else { throw APIError.notConfigured }
         let expectedGeneration = pairingGeneration
         isSwitchingModel = true
         defer { isSwitchingModel = false }
-        _ = try await client.loadModel(modelID: modelID, contextLength: contextLength)
+        if reloading, ContextChooserModel.shouldUnloadBeforeReload(
+            chosen: contextLength,
+            loaded: loadedContext(of: modelID),
+            most: models.first { $0.id == modelID }?.contextMax
+        ) {
+            _ = try await client.unloadModels()
+            guard pairingGeneration == expectedGeneration, apiClient === client else {
+                throw CancellationError()
+            }
+            loadedContexts.noteUnload()
+        }
+        let answer = try await client.loadModel(modelID: modelID, contextLength: contextLength)
         guard pairingGeneration == expectedGeneration, apiClient === client else {
             throw CancellationError()
         }
+        loadedContexts.noteLoad(modelID: modelID, actual: answer.contextLength, wished: contextLength)
         await refreshModelsAndStatus()
     }
 
@@ -934,6 +1018,7 @@ final class AppState: ObservableObject {
         guard pairingGeneration == expectedGeneration, apiClient === client else {
             throw CancellationError()
         }
+        loadedContexts.noteUnload()
         await refreshModelsAndStatus()
     }
 

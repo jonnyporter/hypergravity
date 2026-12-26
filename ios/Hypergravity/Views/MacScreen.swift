@@ -6,7 +6,9 @@ struct MacScreen: View {
     @EnvironmentObject private var navigator: Navigator
     @Environment(\.scenePhase) private var scenePhase
 
-    @State private var context: ContextLengthOption = .k32
+    @State private var context = 0
+    /// Fallback when an older helper doesn't report the loaded model's length.
+    @State private var isOtherAmount = false
     @State private var asked: ModelInfo?
     @State private var asksToUnload = false
     @State private var isUnloading = false
@@ -46,10 +48,12 @@ struct MacScreen: View {
         .sheet(item: $asked) { model in
             ModelSheet(appState: appState, model: model, context: context) { choice in
                 guard choice == .load else { return }
-                appState.startLoading(modelID: model.id, contextLength: context.rawValue)
+                appState.startLoading(modelID: model.id, contextLength: context, reloading: model.loaded)
                 navigator.open(.loading)
             }
         }
+        .onChange(of: context) { _, _ in isOtherAmount = true }
+        .onChange(of: appState.load?.phase) { _, phase in if phase == .done { isOtherAmount = false } }
         .confirmationDialog(Copy.Unload.question(sessions: workingCount), isPresented: $asksToUnload, titleVisibility: .visible) {
             Button(Copy.Unload.action(models: loadedCount), role: .destructive, action: unload)
             Button("Cancel", role: .cancel) {}
@@ -68,10 +72,19 @@ struct MacScreen: View {
             VStack(spacing: 0) {
                 memory
                 VStack(alignment: .leading, spacing: 0) {
-                    ContextPicker(context: $context)
+                    ContextChooser(context: $context, scale: ContextScale(all: appState.models))
                         .padding(.top, 24)
-                    if let loaded = appState.models.first(where: \.loaded), context != .k32 {
-                        Button("Reload \(loaded.displayName) with \(context.label)") { asked = loaded }
+                    if appState.load?.phase != .running,
+                       let loaded = appState.models.first(where: \.loaded),
+                       ContextChooserModel.needsReload(
+                           chosen: context,
+                           loaded: appState.loadedContext(of: loaded.id),
+                           automatic: loaded.contextAuto,
+                           most: loaded.contextMax,
+                           lastRequested: appState.requestedContext(of: loaded.id),
+                           changedHere: isOtherAmount
+                       ) {
+                        Button("Reload \(loaded.displayName) with \(ContextChooserModel.lengthText(for: context))") { asked = loaded }
                             .buttonStyle(.quiet(HG.accentText, .label, alignment: .leading))
                     }
                     if let load = appState.load, load.phase == .running {
@@ -188,21 +201,6 @@ struct OutOfReach: View {
                     .buttonStyle(.pill())
                     .disabled(appState.isRefreshing)
             }
-        }
-    }
-}
-
-/// How many tokens a model keeps in mind.
-struct ContextPicker: View {
-    @Binding var context: ContextLengthOption
-
-    var body: some View {
-        VStack(spacing: 6) {
-            SectionLabel("Conversation length")
-            SegmentRow(
-                label: "Conversation length",
-                options: ContextLengthOption.allCases, selection: $context, isMono: true
-            ) { $0.label }
         }
     }
 }
@@ -395,7 +393,7 @@ struct ModelSheet: View {
     enum Choice { case load, useWithoutLoading }
 
     let model: ModelInfo
-    let context: ContextLengthOption
+    let context: Int
     /// In a session the model is also chosen for it.
     var isForSession = false
     /// For a session that does not exist yet nothing loads now.
@@ -451,13 +449,15 @@ struct ModelSheet: View {
         if model.loaded {
             return isForSession
                 ? "Already loaded. This session will use it."
-                : "Already loaded. Reloading sets conversation length to \(context.label)."
+                : "Already loaded. Reloading sets conversation length to \(lengthText)."
         }
         let others = appState.models.filter(\.loaded).map(\.displayName)
         let room = others.isEmpty ? "" : " \(others.formatted(.list(type: .and))) will be unloaded first to make room."
         let size = model.sizeText.isEmpty ? "Your \(mac) didn’t report the size." : "This model uses \(model.sizeText)."
-        return "\(size) Conversation length is \(context.label).\(room)"
+        return "\(size) Conversation length is \(lengthText).\(room)"
     }
+
+    private var lengthText: String { ContextChooserModel.lengthText(for: context) }
 
     private var loadTitle: String {
         guard model.loaded else { return isForSession ? "Load and use" : "Load" }
