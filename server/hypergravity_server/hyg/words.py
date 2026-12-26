@@ -303,6 +303,10 @@ class Wish:
 
 def wish_of(approval: dict[str, Any]) -> Wish:
     name, args = approval.get("tool_name", ""), given(approval.get("arguments_json", ""))
+    if name == "git_hook":
+        hook = plain(str(approval.get("hook_name") or "Git hook"), strict=True)  # words: draft
+        summary = plain(str(approval.get("hook_summary") or approval.get("summary") or ""), strict=True)
+        return Wish(f"Run {hook}?", command=summary)  # words: draft
     path = plain(str(args.get("path") or ""), strict=True)
     if name == "run_command":
         command = approval.get("command") or str(args.get("command") or "")

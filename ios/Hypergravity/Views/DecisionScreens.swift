@@ -37,7 +37,12 @@ struct ApprovalScreen: View {
                 } bottom: {
                     VStack(spacing: 12) {
                         if let problem { ProblemText(problem) }
-                        if isStillOpen {
+                        if isStillOpen && approval.isHook {
+                            HookApprovalRow(approval: approval, work: work, isSending: isSending) { action in
+                                if action == .alwaysAllow { onDecide(approval, .approveHook) }
+                                else if let decision = action.decision { onDecide(approval, decision) }
+                            }
+                        } else if isStillOpen {
                             ApprovalFoot(
                                 approval: approval, work: work, isSending: isSending,
                                 onStep: { step in if let decision = step.decision { onDecide(approval, decision) } },
@@ -175,7 +180,7 @@ struct HomeApprovalScreen: View {
                     }
                 }
                 problem = nil
-                if requiresFaceID && decision != .reject {
+                if (requiresFaceID || currentApproval.isHook) && decision != .reject {
                     isCheckingFace = true
                     let checker = FaceCheck(
                         reason: NotificationCopy.faceReason,
@@ -209,7 +214,7 @@ struct HomeApprovalScreen: View {
                       isStillOpen else {
                     return
                 }
-                problem = await appState.decide(currentApproval, decision)
+                problem = await appState.decide(currentApproval, decision, authenticatedHook: currentApproval.isHook)
                 guard problem == nil,
                       appState.pairingGeneration == expectedGeneration,
                       navigator.path.last == expectedRoute else {

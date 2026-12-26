@@ -498,6 +498,29 @@ struct LimitsTests {
         #expect(limitRow.also.compactMap(\.action) == [.wait, .cleanSwitch])
     }
 
+    @Test func hookAnswersWithoutAnOpenChatPinTheReviewedFile() async throws {
+        let port = 19489
+        let (client, log) = makeClient(port: port) { request in
+            if request.url?.path == "/health" {
+                return (200, Data(#"{"status":"ok","app":"Hypergravity","hostname":"Test","version":"1.0"}"#.utf8))
+            }
+            return (200, Data(#"{"state":"working","why":"writing","line":"Working"}"#.utf8))
+        }
+        defer { StubURLProtocol.unregister(port: port) }
+        let hook = ApprovalRequest(id: "a7", sessionID: "s1", toolCallID: "t7", toolName: "git_hook",
+                                   summary: "Review", argumentsJSON: "{}", hookName: "pre-commit", hookSHA256: "abc")
+        try await client.submitDecision(.approve, for: hook)
+        try await client.submitDecision(.approveHook, for: hook)
+        try await client.submitDecision(.reject, for: hook)
+        let requests = log.snapshot().filter { $0.method == "POST" }
+        #expect(requests.compactMap { $0.jsonBody?["do"] as? String } == ["allow", "always_allow", "refuse"])
+        for request in requests {
+            #expect(request.path == "/api/sessions/s1/do")
+            #expect(request.jsonBody?["hook_sha256"] as? String == "abc")
+            #expect(request.jsonBody?["asks"] as? String == "a7")
+        }
+    }
+
     // MARK: - APIClient probe before sending agent/clean
 
     @Test func apiClientProbesWorkersBeforeSendingAgentOrClean() async throws {

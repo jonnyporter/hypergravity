@@ -157,6 +157,11 @@ struct MergeQueueTests {
         ])
         #expect(hook.isHook)
         #expect(hook.hasHookSHA256)
+        #expect(ApprovalDecision.approve.hookAction == .allow)
+        #expect(ApprovalDecision.approveHook.hookAction == .alwaysAllow)
+        #expect(ApprovalDecision.reject.hookAction == .refuse)
+        #expect(ApprovalDecision.approveSession.hookAction == nil)
+        #expect(ApprovalDecision.approveAlways.hookAction == nil)
         #expect(hook.trimmedHookSHA256 == "deadbeef")
         #expect(hook.hookName == "pre-commit")
         #expect(hook.hookSummary == "npm run lint")
@@ -181,6 +186,10 @@ struct MergeQueueTests {
         #expect(WorkSteps.hookPlan(for: .alwaysAllow, approval: blankHashHook) == .rejectMissingHash)
         #expect(WorkSteps.hookPlan(for: .allow, approval: blankHashHook) == .rejectMissingHash)
         #expect(WorkSteps.hookPlan(for: .refuse, approval: blankHashHook) == .sendApproval(.reject))
+
+        let unnamed = ApprovalRequest(id: "a12", sessionID: "s1", toolCallID: "t12",
+                                      toolName: "git_hook", summary: "Review", argumentsJSON: "{}")
+        #expect(WorkSteps.hookPlan(for: .allow, approval: unnamed) == .rejectMissingHash)
 
         let blankName = ApprovalRequest(
             id: "a11",

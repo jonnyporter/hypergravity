@@ -61,7 +61,14 @@ final class ChatModel: ObservableObject, Hashable {
     /// Commits and pull requests. It stays when the screen for them is closed.
     private(set) lazy var git = GitWork(sessionID: session.id, client: client)
     /// Carries out what the row above the message field offers.
-    private(set) lazy var steps = WorkSteps(socket: socket, git: git, client: client)
+    private(set) lazy var steps = WorkSteps(socket: socket, git: git, client: client) { [weak self] approval in
+        guard let self else { return false }
+        let generation = self.appState.pairingGeneration
+        guard try await FaceCheck.confirmHook(), self.appState.pairingGeneration == generation else { return false }
+        return self.socket.pendingApprovals.contains {
+            $0.id == approval.id && $0.trimmedHookSHA256 == approval.trimmedHookSHA256
+        }
+    }
     private(set) lazy var checks = ChecksWork(socket: socket, client: client)
     private(set) lazy var clash = ClashWork(sessionID: session.id, client: client)
     private(set) lazy var main = MainWork(client: client)
@@ -1094,7 +1101,11 @@ final class ChatModel: ObservableObject, Hashable {
     func stop() { run(Work.Step(.stop, Copy.Row.stop)) }
 
     func decide(_ approval: ApprovalRequest, _ decision: ApprovalDecision) async -> Bool {
-        await socket.sendApproval(approvalID: approval.id, decision: decision)
+        if approval.isHook {
+            guard let action = decision.hookAction else { return false }
+            return await steps.run(action, work: work, approval: approval)
+        }
+        return await socket.sendApproval(approvalID: approval.id, decision: decision)
     }
 
     // MARK: - Choices

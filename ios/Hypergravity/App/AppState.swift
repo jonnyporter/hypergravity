@@ -1928,10 +1928,11 @@ final class AppState: ObservableObject {
 
     /// Answers one approval, or a batch of matching sandboxed commands in the same project.
     /// Returns what went wrong, if anything did.
-    func decide(_ approval: ApprovalRequest, _ decision: ApprovalDecision, alsoAsks: [String] = []) async -> String? {
+    func decide(_ approval: ApprovalRequest, _ decision: ApprovalDecision,
+                alsoAsks: [String] = [], authenticatedHook: Bool = false) async -> String? {
         guard let client = apiClient, !submittingApprovalIDs.contains(approval.id) else { return nil }
         let extras: [String]
-        if decision == .approve {
+        if decision == .approve, !approval.isHook {
             var seen = Set([approval.id])
             extras = Array(
                 alsoAsks
@@ -1957,7 +1958,7 @@ final class AppState: ObservableObject {
                 }
             } catch let error as APIError where error.isUnknownCall {
                 do {
-                    _ = try await client.submitApproval(approvalID: approval.id, decision: decision)
+                    try await client.submitDecision(decision, for: approval)
                 } catch let fallbackError as APIError where fallbackError.statusCode == 409 {
                     guard pairingGeneration == expectedGeneration, apiClient === client else { return nil }
                     removeSameCommandReferences(to: approval.id)
@@ -1990,9 +1991,19 @@ final class AppState: ObservableObject {
             return nil
         }
         do {
-            _ = try await client.submitApproval(approvalID: approval.id, decision: decision)
+            if approval.isHook && decision != .reject && !authenticatedHook {
+                guard try await FaceCheck.confirmHook(), !Task.isCancelled,
+                      pairingGeneration == expectedGeneration, apiClient === client else {
+                    return Copy.Row.changedMeanwhile
+                }
+            }
+            try await client.submitDecision(decision, for: approval)
         } catch let error as APIError where error.statusCode == 409 {
             guard pairingGeneration == expectedGeneration, apiClient === client else { return nil }
+            if approval.isHook {
+                await refreshLiveSilently()
+                return Copy.Row.changedMeanwhile
+            }
             removeSameCommandReferences(to: approval.id)
             await settle(approval)
             return "Already answered. Nothing changed."

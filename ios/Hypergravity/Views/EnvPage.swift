@@ -57,6 +57,11 @@ struct EnvContent: View {
 /// Asks for the face, the finger or the code of the phone, optionally cached while a page stays open.
 @MainActor
 final class FaceCheck {
+    static func confirmHook() async throws -> Bool {
+        try await FaceCheck(reason: NotificationCopy.faceReason, noPasscode: NotificationCopy.noPasscode,
+                            cachesResult: false).ask()
+    }
+
     private let gate: FaceCheckGate
 
     init(

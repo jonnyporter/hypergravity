@@ -2265,7 +2265,9 @@ struct ApprovalRequest: Codable, Identifiable, Equatable, Sendable {
         return trimmed
     }
     var hasHookSHA256: Bool { trimmedHookSHA256 != nil }
-    var isHook: Bool { !(hookName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "").isEmpty || hasHookSHA256 }
+    var isHook: Bool {
+        toolName == "git_hook" || !(hookName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "").isEmpty || hasHookSHA256
+    }
 
     enum CodingKeys: String, CodingKey {
         case id

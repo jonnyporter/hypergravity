@@ -215,7 +215,8 @@ extension WindowModel {
         case nil:
             guard let action = step.action else { return }
             if let approval = now.approval, let decision = action.decision {
-                Task { await app.decide(approval, decision) }
+                let answer: ApprovalDecision = approval.isHook && action == .alwaysAllow ? .approveHook : decision
+                Task { await app.decide(approval, answer) }
             } else {
                 Task { await conversation.steps.run(action, work: now.work) }
             }

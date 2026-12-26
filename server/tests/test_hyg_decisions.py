@@ -1027,3 +1027,25 @@ async def test_held_rule_question_reaches_the_waiting_step(tmp_path: Path) -> No
         after = await store.get_step(sid)
         assert after["state"] == "succeeded", (out.getvalue(), err.getvalue())
         assert json.loads(after["result_json"])["answer"] == "CSV"
+
+
+@pytest.mark.parametrize(("key", "step"), [("y", "allow"), ("n", "refuse")])
+async def test_follow_answers_the_reviewed_git_hook(key: str, step: str) -> None:
+    from unittest.mock import AsyncMock
+
+    from hypergravity_server.hyg.follow import Follower
+    from hypergravity_server.hyg.screen import Screen
+
+    mac, keyboard = AsyncMock(), AsyncMock()
+    keyboard.key.return_value = key
+    stream = io.StringIO()
+    follower = Follower(mac, Screen(stream, stream), keyboard, "s1")
+    hook = {
+        "id": "a1", "tool_name": "git_hook", "hook_name": "pre-commit",
+        "hook_summary": "run checks", "hook_sha256": "a" * 64,
+    }
+    await follower._approve(hook)
+    assert "pre-commit" in stream.getvalue() and "run checks" in stream.getvalue()
+    mac.post.assert_awaited_once_with("/api/sessions/s1/do", {
+        "do": step, "why": "approval", "asks": "a1", "hook_sha256": "a" * 64,
+    })

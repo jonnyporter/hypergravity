@@ -13,7 +13,11 @@ final class WorkSteps: ObservableObject {
     /// How it stood when the Mac was told that someone has looked.
     private var seen: String?
 
-    init(socket: SessionSocket, git: GitWork, client: APIClient) {
+    private let confirmHook: (@MainActor (ApprovalRequest) async throws -> Bool)?
+
+    init(socket: SessionSocket, git: GitWork, client: APIClient,
+         confirmHook: (@MainActor (ApprovalRequest) async throws -> Bool)? = nil) {
+        self.confirmHook = confirmHook
         self.socket = socket
         self.git = git
         self.client = client
@@ -152,6 +156,9 @@ final class WorkSteps: ObservableObject {
     private func carryOutHook(_ step: Work.Action, work: Work?, approval: ApprovalRequest, hookSHA256: String) async -> Bool {
         guard !socket.submittingApprovalIDs.contains(approval.id) else { return false }
         do {
+            if step != .refuse, let confirmHook {
+                guard try await confirmHook(approval), !Task.isCancelled else { return false }
+            }
             let new = try await client.carryOut(
                 step,
                 sessionID: socket.sessionID,
@@ -270,6 +277,40 @@ extension Work.Action {
         case .alwaysAllow: return .approveAlways
         case .allowSite: return .allowSite
         default: return nil
+        }
+    }
+}
+
+extension ApprovalDecision {
+    var hookAction: Work.Action? {
+        switch self {
+        case .approve: return .allow
+        case .reject: return .refuse
+        case .approveHook: return .alwaysAllow
+        default: return nil
+        }
+    }
+}
+
+extension APIClient {
+    /// Notifications and lists can answer without an open conversation.
+    func submitDecision(_ decision: ApprovalDecision, for approval: ApprovalRequest) async throws {
+        guard approval.isHook else {
+            _ = try await submitApproval(approvalID: approval.id, decision: decision)
+            return
+        }
+        guard let action = decision.hookAction,
+              let plan = WorkSteps.hookPlan(for: action, approval: approval) else {
+            throw APIError.forbidden(Copy.Row.changedMeanwhile)
+        }
+        switch plan {
+        case let .sendStep(hash):
+            _ = try await carryOut(action, sessionID: approval.sessionID, shown: nil,
+                                   hookSHA256: hash, asksID: approval.id)
+        case let .sendApproval(answer):
+            _ = try await submitApproval(approvalID: approval.id, decision: answer)
+        case .rejectMissingHash:
+            throw APIError.forbidden(Copy.Hook.missingHash)
         }
     }
 }

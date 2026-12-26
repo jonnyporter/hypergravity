@@ -387,6 +387,16 @@ class Follower:
         if key == "r":
             # A message in between takes the question back, and goes on from there.
             return await self._say_instead(reason)
+        if approval.get("tool_name") == "git_hook":
+            digest = str(approval.get("hook_sha256") or "").strip()
+            if digest:
+                await self._reply(f"/api/sessions/{self._id}/do", {
+                    "do": "allow" if key == "y" else "refuse", "why": "approval",
+                    "asks": approval["id"], "hook_sha256": digest,
+                })
+                return
+            if key != "n":
+                return self._note(_ELSEWHERE, "asked")
         decision = {"y": "approve", "n": "reject", "a": "approve_session"}[key]
         await self._reply(f"/api/approvals/{approval['id']}", {"decision": decision})
 

@@ -2714,7 +2714,7 @@ final class AppModel {
     func decide(_ approval: ApprovalRequest, _ decision: ApprovalDecision, alsoAsks: [String] = []) async -> Bool {
         guard deciding.insert(approval.id).inserted else { return false }
         let extras: [String]
-        if decision == .approve {
+        if decision == .approve, !approval.isHook {
             var seen = Set([approval.id])
             extras = Array(alsoAsks.filter { !deciding.contains($0) && seen.insert($0).inserted }.prefix(ListRowActions.maxBatchApprovals))
         } else {
@@ -2745,7 +2745,7 @@ final class AppModel {
                 clearRequestProblem()
             } catch let error as APIError where error.statusCode == 404 || error.statusCode == 405 {
                 do {
-                    _ = try await client.submitApproval(approvalID: approval.id, decision: decision)
+                    try await client.submitDecision(decision, for: approval)
                     clearRequestProblem()
                 } catch {
                     say(error)
@@ -2763,7 +2763,7 @@ final class AppModel {
                 refresh()
                 return false
             }
-        } else if let conversation = conversations[approval.sessionID], conversation.socket.connectionState.isConnected {
+        } else if !approval.isHook, let conversation = conversations[approval.sessionID], conversation.socket.connectionState.isConnected {
             guard await conversation.socket.sendApproval(approvalID: approval.id, decision: decision) else {
                 refresh()
                 return false
@@ -2771,7 +2771,7 @@ final class AppModel {
         } else {
             do {
                 guard let client else { return false }
-                _ = try await client.submitApproval(approvalID: approval.id, decision: decision)
+                try await client.submitDecision(decision, for: approval)
                 clearRequestProblem()
             } catch {
                 say(error)
@@ -2794,12 +2794,14 @@ final class AppModel {
         defer { deciding.remove(approval.id) }
         guard let client else { return .failed }
         do {
-            _ = try await client.submitApproval(approvalID: approval.id, decision: decision)
+            try await client.submitDecision(decision, for: approval)
             removeResolvedApproval(approval.id, in: approval.sessionID, decision: decision)
             refresh()
             return .sent
         } catch let error as APIError where error.statusCode == 409 {
-            removeResolvedApproval(approval.id, in: approval.sessionID, decision: decision)
+            if !approval.isHook {
+                removeResolvedApproval(approval.id, in: approval.sessionID, decision: decision)
+            }
             refresh()
             return .conflict
         } catch {
