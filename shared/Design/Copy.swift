@@ -1682,6 +1682,9 @@ enum Copy {
         /// Where: quiet action on a running port or root web page on Mac. Longest: 16.
         static let openInBrowser = "Open"
         // words: draft
+        /// Where: quiet action for one port when a running program listens on several. Longest: 16.
+        static func openPort(_ port: Int) -> String { "Open \(port)" }
+        // words: draft
         /// Where: second-press stop action on a program that did not exit. Longest each: 16.
         static let forceStop = "Force stop"
         // words: draft
@@ -1737,5 +1740,62 @@ enum Copy {
         // words: draft
         /// Where: iPhone fallback when the Mac helper predates project routes. Longest: 80.
         static let updateMac = "Update Hypergravity on your Mac to view projects."
+
+        // words: draft
+        /// Where: filled main button when any piece has missing lines. Longest: 20.
+        static let showMissingLines = "Show missing lines"
+        // words: draft
+        /// Where: quiet status beside the orbit ring while scanning a project. Longest: 24.
+        static let scanning = "Scanning project"
+        // words: draft
+        /// Where: fallback button when a project folder no longer exists. Longest: 12.
+        static let back = "Back"
+        // words: draft
+        /// Where: section heading for root HTML files when no programs run. Longest: 16.
+        static let webPages = "Pages"
+        // words: draft
+        /// Where: inline save button for a new checkpoint. Longest: 12.
+        static let save = "Save"
+        // words: draft
+        /// Where: save button in the inline project checks picker. Longest: 16.
+        static let saveChecks = "Save checks"
+        // words: draft
+        /// Where: shown when the project graph filter matches nothing. Longest: 30.
+        static let noMatches = "No matching items."
+        // words: draft
+        /// Where: clash note when no file names were returned. Longest: 60.
+        static func clashesWithTitle(_ title: String) -> String { "Clashes with \(title)" }
+        // words: draft
+        /// Where: running program port label without thousands separators. Longest: 16.
+        static func port(_ port: Int) -> String { "port \(port)" }
+        // words: draft
+        /// Where: running program ports label without thousands separators. Longest: 32.
+        static func ports(_ ports: String) -> String { "ports \(ports)" }
+        // words: draft
+        /// Where: running program process identifier label. Longest: 18.
+        static func pid(_ pid: Int) -> String { "PID \(pid)" }
+        // words: draft
+        /// Where: quiet notice above a cached project when the Mac cannot be reached. Longest: 70.
+        static let offlineNote = "Mac isn’t reachable. Showing last known state."
+        // words: draft
+        /// Where: timestamp below the offline notice. Longest: 40.
+        static func lastUpdated(_ time: String) -> String { "Last updated \(time)" }
+        // words: draft
+        /// Where: VoiceOver container label for the main-branch picture.
+        static func graphLabel(_ target: String, in project: String) -> String { "Work heading to \(target) in \(project)" }
+        // words: draft
+        /// Where: VoiceOver hint on a piece row in the main-branch picture.
+        static let pieceHint = "Shows details"
+        // words: draft
+        /// Where: VoiceOver stage words for piece rows.
+        static let stageLost = "missing lines"
+        // words: draft
+        static let stageCommitted = "committed"
+        // words: draft
+        static let stageWorking = "in progress"
+        // words: draft
+        static func stageUnclear(_ target: String) -> String { "unclear in \(target)" }
+        // words: draft
+        static func stageLanded(_ target: String) -> String { "in \(target)" }
     }
 }
