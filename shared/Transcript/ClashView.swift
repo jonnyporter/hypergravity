@@ -122,12 +122,15 @@ struct ClashPlace: View {
     @State private var width: CGFloat = 0
 
     var body: some View {
+        let marks = Self.marks(place.ours.lines, place.theirs.lines)
+        let hasMarks = marks.ours.contains { !$0.isEmpty } || marks.theirs.contains { !$0.isEmpty }
+        let mark = hasMarks ? Self.markColor(for: ColorStore.shared.palette.added, ink: ColorStore.shared.palette.ink).color : nil
         Sideways {
             VStack(alignment: .leading, spacing: 12) {
                 if !place.above.isEmpty { lines(place.above) }
                 part(Copy.Clash.before, place.base, place.base.isEmpty ? Copy.Clash.bothAdded : nil)
-                part(ourName, place.ours.lines, place.ours.words)
-                part(otherName, place.theirs.lines, place.theirs.words)
+                part(ourName, place.ours.lines, place.ours.words, marks: marks.ours, mark: mark)
+                part(otherName, place.theirs.lines, place.theirs.words, marks: marks.theirs, mark: mark)
                 if !place.below.isEmpty { lines(place.below) }
             }
             .padding(.top, 4)
@@ -143,7 +146,22 @@ struct ClashPlace: View {
         }
     }
 
-    private func part(_ name: String, _ lines: [DiffLine], _ words: String?) -> some View {
+    /// Differing letter ranges for both sides, only when they have equally many lines.
+    static func marks(_ ours: [DiffLine], _ theirs: [DiffLine]) -> (ours: [Range<String.Index>], theirs: [Range<String.Index>]) {
+        guard ours.count == theirs.count else { return ([], []) }
+        let pairs = zip(ours, theirs).map { LineChange.difference($0.text, $1.text) }
+        return (pairs.map(\.0), pairs.map(\.1))
+    }
+
+    /// A stronger tone of a line's colour, still dark enough that the letters on it read clearly.
+    static func markColor(for line: Palette.Line, ink: RGB) -> RGB {
+        stride(from: 0.3, to: 0, by: -0.02)
+            .lazy
+            .map { RGB(line.back.mixed(with: line.sign, $0).hex) }
+            .first { ink.contrast(with: $0) >= 4.5 } ?? line.back
+    }
+
+    private func part(_ name: String, _ lines: [DiffLine], _ words: String?, marks: [Range<String.Index>] = [], mark: Color? = nil) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Group {
                 Text(name).type(Sized.note).foregroundStyle(HG.muted)
@@ -152,15 +170,117 @@ struct ClashPlace: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, Sized.side)
             .frame(width: width > 0 ? width : nil, alignment: .leading)
-            if !lines.isEmpty { self.lines(lines) }
+            if !lines.isEmpty { self.lines(lines, marks: marks, mark: mark) }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(([name, words].compactMap { $0 } + lines.map(\.spoken)).joined(separator: "\n"))
     }
 
-    private func lines(_ lines: [DiffLine]) -> some View {
-        DiffBlock(
-            lines: lines, pitch: pitch, numberWidth: DiffLines.numberWidth(place.highestNumber, at: numberWidth), signWidth: signWidth, minWidth: width
-        )
+    @ViewBuilder
+    private func lines(_ lines: [DiffLine], marks: [Range<String.Index>] = [], mark: Color? = nil) -> some View {
+        let numbers = DiffLines.numberWidth(place.highestNumber, at: numberWidth)
+        if let mark, marks.contains(where: { !$0.isEmpty }) {
+            ClashBlock(lines: lines, marks: marks, mark: mark, pitch: pitch, numberWidth: numbers, signWidth: signWidth, minWidth: width)
+        } else {
+            DiffBlock(lines: lines, pitch: pitch, numberWidth: numbers, signWidth: signWidth, minWidth: width)
+        }
+    }
+}
+
+/// Lines of one side of a clash, with a stronger background behind the letters that differ.
+/// Both sides only carry `.added` and `.context` lines (`ClashWords.side`).
+private struct ClashBlock: View {
+    let lines: [DiffLine]
+    let marks: [Range<String.Index>]
+    let mark: Color
+    let pitch: CGFloat
+    let numberWidth: CGFloat
+    let signWidth: CGFloat
+    let minWidth: CGFloat
+
+    @ScaledMetric(relativeTo: .footnote) private var natural: CGFloat = 13 * 1.3
+
+    var body: some View {
+        let added = HG.addedBack
+        HStack(alignment: .top, spacing: 0) {
+            column(numbers).frame(width: numberWidth, alignment: .trailing)
+            column(signs).frame(width: signWidth)
+            column(code).padding(.trailing, 20)
+        }
+        .frame(minWidth: minWidth, alignment: .leading)
+        .frame(height: pitch * CGFloat(lines.count), alignment: .top)
+        .background(alignment: .topLeading) {
+            Canvas { context, size in
+                for (row, line) in lines.enumerated() where line.kind == .added {
+                    // Half a point of overlap, so no hairline shows between two rows.
+                    let rect = CGRect(x: 0, y: CGFloat(row) * pitch, width: size.width, height: pitch + 0.5)
+                    context.fill(Path(rect), with: .color(added))
+                }
+            }
+        }
+    }
+
+    private func column(_ text: AttributedString) -> some View {
+        Text(text)
+            .font(TypeStyle.monoSmall.font)
+            .lineSpacing(max(0, pitch - natural))
+            .multilineTextAlignment(.leading)
+            .fixedSize()
+            .textSelection(.enabled)
+            .padding(.top, max(0, pitch - natural) / 2)
+    }
+
+    private func join(_ part: (DiffLine) -> (String, Color)) -> AttributedString {
+        var result = AttributedString()
+        for (index, line) in lines.enumerated() {
+            let (string, color) = part(line)
+            var piece = AttributedString((string.isEmpty ? " " : string) + (index + 1 < lines.count ? "\n" : ""))
+            piece.foregroundColor = color
+            result += piece
+        }
+        return result
+    }
+
+    private var numbers: AttributedString {
+        let quiet = HG.dim, onColor = HG.muted
+        return join { line in
+            (line.number.map(String.init) ?? "", line.kind == .added ? onColor : quiet)
+        }
+    }
+
+    private var signs: AttributedString {
+        let added = HG.added
+        return join { line in
+            (line.kind == .added ? "+" : "", added)
+        }
+    }
+
+    private var code: AttributedString {
+        let ink = HG.ink, muted = HG.muted
+        var result = AttributedString()
+        for (index, line) in lines.enumerated() {
+            let color = line.kind == .added ? ink : muted
+            let range = index < marks.count ? marks[index] : nil
+            if let range, !range.isEmpty {
+                let parts: [(Substring, Color, Color?)] = [
+                    (line.text[..<range.lowerBound], color, nil),
+                    (line.text[range], ink, mark),
+                    (line.text[range.upperBound...], color, nil),
+                ]
+                for (part, foreground, background) in parts where !part.isEmpty {
+                    var piece = AttributedString(String(part).replacingOccurrences(of: "\t", with: "    "))
+                    piece.foregroundColor = foreground
+                    if let background { piece.backgroundColor = background }
+                    result += piece
+                }
+            } else {
+                let text = line.text.replacingOccurrences(of: "\t", with: "    ")
+                var piece = AttributedString(text.isEmpty ? " " : text)
+                piece.foregroundColor = color
+                result += piece
+            }
+            if index + 1 < lines.count { result += AttributedString("\n") }
+        }
+        return result
     }
 }

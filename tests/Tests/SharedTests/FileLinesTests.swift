@@ -132,6 +132,167 @@ struct Dice: RandomNumberGenerator {
         }
     }
 
+    // MARK: - Where two lines differ
+
+    @Test func equalLinesHaveNoDifference() {
+        let same = "let timeout = 30"
+        let (a, b) = LineChange.difference(same, same)
+        #expect(a.isEmpty && b.isEmpty)
+        let (emptyA, emptyB) = LineChange.difference("", "")
+        #expect(emptyA.isEmpty && emptyB.isEmpty)
+    }
+
+    @Test func oneLetterMoreOrLessMarksOnlyThatLetter() {
+        let base = "let a = 1", longer = "let a = 12"
+        let (moreA, moreB) = LineChange.difference(base, longer)
+        #expect(moreA.isEmpty)
+        #expect(longer[moreB] == "2")
+
+        let shortMid = "ac", longMid = "abc"
+        let (midA, midB) = LineChange.difference(shortMid, longMid)
+        #expect(midA.isEmpty)
+        #expect(longMid[midB] == "b")
+
+        let (lessA, lessB) = LineChange.difference(longer, base)
+        #expect(longer[lessA] == "2")
+        #expect(lessB.isEmpty)
+
+        let prefixed = "xabc", plain = "abc"
+        let (startA, startB) = LineChange.difference(prefixed, plain)
+        #expect(prefixed[startA] == "x")
+        #expect(startB.isEmpty)
+    }
+
+    @Test func everythingDifferentOrEmptyMarksWholeLine() {
+        let left = "abc", right = "xyz"
+        let (a, b) = LineChange.difference(left, right)
+        #expect(left[a] == "abc")
+        #expect(right[b] == "xyz")
+
+        let empty = "", word = "hello"
+        let (emptyFirstA, emptyFirstB) = LineChange.difference(empty, word)
+        #expect(emptyFirstA.isEmpty)
+        #expect(word[emptyFirstB] == "hello")
+
+        let (emptySecondA, emptySecondB) = LineChange.difference(word, empty)
+        #expect(word[emptySecondA] == "hello")
+        #expect(emptySecondB.isEmpty)
+    }
+
+    @Test func emojiMadeOfSeveralCharactersIsNeverCut() {
+        let first = "let b = \"👨‍👩‍👧\"", second = "let b = \"👨‍👩‍👦\""
+        let (a, b) = LineChange.difference(first, second)
+        #expect(first[a] == "👨‍👩‍👧")
+        #expect(second[b] == "👨‍👩‍👦")
+
+        let tailFirst = "a👨‍👩‍👧b", tailSecond = "a👩‍👩‍👧b"
+        let (c, d) = LineChange.difference(tailFirst, tailSecond)
+        #expect(tailFirst[c] == "👨‍👩‍👧")
+        #expect(tailSecond[d] == "👩‍👩‍👧")
+
+        let toneFirst = "ok 👍", toneSecond = "ok 👍🏽"
+        let (e, f) = LineChange.difference(toneFirst, toneSecond)
+        #expect(toneFirst[e] == "👍")
+        #expect(toneSecond[f] == "👍🏽")
+
+        let flagFirst = "🇺🇸", flagSecond = "🇺🇰"
+        let (g, h) = LineChange.difference(flagFirst, flagSecond)
+        #expect(flagFirst[g] == "🇺🇸")
+        #expect(flagSecond[h] == "🇺🇰")
+    }
+
+    @Test func aLetterWithASeparateAccentIsNeverCut() {
+        let first = "cafe\u{301}s", second = "cafes"
+        let (a, b) = LineChange.difference(first, second)
+        #expect(first[a] == "e\u{301}")
+        #expect(second[b] == "e")
+
+        let acute = "cafe\u{301}", grave = "cafe\u{300}"
+        let (c, d) = LineChange.difference(acute, grave)
+        #expect(acute[c] == "e\u{301}")
+        #expect(grave[d] == "e\u{300}")
+
+        let sharedEndA = "a\u{301}", sharedEndB = "o\u{301}"
+        let (e, f) = LineChange.difference(sharedEndA, sharedEndB)
+        #expect(sharedEndA[e] == "a\u{301}")
+        #expect(sharedEndB[f] == "o\u{301}")
+
+        let suffixKeptA = "ab\u{301}b", suffixKeptB = "ab"
+        let (g, h) = LineChange.difference(suffixKeptA, suffixKeptB)
+        #expect(suffixKeptA[g] == "b\u{301}")
+        #expect(h.isEmpty)
+
+        let nfc = "caf\u{E9}", nfd = "cafe\u{301}"
+        let (i, j) = LineChange.difference(nfc, nfd)
+        #expect(Array(nfc[i].utf8) == Array("\u{E9}".utf8))
+        #expect(Array(nfd[j].utf8) == Array("e\u{301}".utf8))
+    }
+
+    @Test func aLineOfTenThousandLettersIsQuick() {
+        let first = String(repeating: "a", count: 5_000) + "X" + String(repeating: "b", count: 4_999)
+        let second = String(repeating: "a", count: 5_000) + "Y" + String(repeating: "b", count: 4_999)
+        let start = ContinuousClock.now
+        let (a, b) = LineChange.difference(first, second)
+        let elapsed = ContinuousClock.now - start
+        #expect(first[a] == "X")
+        #expect(second[b] == "Y")
+        #expect(elapsed < .milliseconds(5))
+    }
+
+    @MainActor
+    @Test func clashMarksOnlyWhenBothSidesHaveEquallyManyLines() {
+        let ours = [DiffLine(id: 0, kind: .added, text: "let timeout = 30", number: 1)]
+        let theirs = [DiffLine(id: 0, kind: .added, text: "let timeout = 60", number: 1)]
+        let equal = ClashPlace.marks(ours, theirs)
+        #expect(equal.ours.count == 1 && ours[0].text[equal.ours[0]] == "3")
+        #expect(equal.theirs.count == 1 && theirs[0].text[equal.theirs[0]] == "6")
+
+        let longer = theirs + [DiffLine(id: 1, kind: .added, text: "let retries = 3", number: 2)]
+        let unequal = ClashPlace.marks(ours, longer)
+        #expect(unequal.ours.isEmpty && unequal.theirs.isEmpty)
+
+        let deleted = ClashPlace.marks([], theirs)
+        #expect(deleted.ours.isEmpty && deleted.theirs.isEmpty)
+    }
+
+    @MainActor
+    @Test func markColorStandsOutAndReadsClearlyAcrossPalettes() {
+        let extremes: [UInt32] = [
+            0x000000, 0xffffff, 0x808080, 0x0a0a0e, 0x14171c, 0xff0000, 0x00ff00, 0x0000ff, 0xffff00,
+            0x00ffff, 0xff00ff, 0xff7a60, 0xffb545, 0xff86c8, 0x3b191b, 0x11301f, 0x200000, 0x000020,
+        ]
+        var all: [ColorSettings] = []
+        for background in ColorSettings.Background.allCases {
+            for changed in ColorSettings.ChangedLines.allCases {
+                for accent in ColorSettings.Accent.allCases where accent != .own {
+                    var settings = ColorSettings()
+                    settings.background = background
+                    settings.changedLines = changed
+                    settings.accent = accent
+                    all.append(settings)
+                }
+                for (index, own) in extremes.enumerated() {
+                    var settings = ColorSettings()
+                    settings.background = background
+                    settings.changedLines = changed
+                    settings.accent = .own
+                    settings.ownAccent = RGB(own)
+                    settings.ownAdded = RGB(own)
+                    settings.ownRemoved = RGB(extremes[(index + 7) % extremes.count])
+                    all.append(settings)
+                }
+            }
+        }
+        for settings in all {
+            let palette = Palette(settings)
+            for line in [palette.added, palette.removed] {
+                let mark = ClashPlace.markColor(for: line, ink: palette.ink)
+                #expect(mark.distance(to: line.back) > 0.02, "\(settings)")
+                #expect(palette.ink.contrast(with: mark) >= 4.5, "\(settings)")
+            }
+        }
+    }
+
     static func text(_ dice: inout Dice) -> [String] {
         (0..<Int.random(in: 1...14, using: &dice)).map { _ in ["", "a", "b", "c", "}", "x \(Int.random(in: 0...9, using: &dice))"].randomElement(using: &dice)! }
     }
