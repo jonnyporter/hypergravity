@@ -11,19 +11,21 @@ import os
 import time
 from collections import Counter
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-from . import words
+from . import copy_setup, words
 from .db import utc_now
-from .engine import Engine, EngineProblem
+from .engine import Engine, EngineGone, EngineProblem
 from .files.hiding import has_secret
 from .files.net import combine_values, get_global_values
 from .git_run import GitProblem, ask, do
 from .git_work import project_of, takes_pull_requests
 from .models import NEW_SESSION_TITLE
+from .project_config import read_t3_config
 from .outcomes import load_project_values
 from .projects import MAX_ROUNDS, Project, Projects, clamp_rounds
 from .work_checks import CheckProblem, ListedCheck, WrittenCheck
@@ -54,6 +56,20 @@ def _validate_allowed_command(command: str) -> str:
     if "(hidden:" in command or has_secret(command):
         raise ValueError(words.ALWAYS_ALLOWED_HAS_SECRET)
     return command
+
+
+UNVERIFIED_STARTED_PREFIX = "approx:"
+
+
+def matches_launch(program: Program, folder: str, stamp: str) -> bool:
+    """The fallback timestamp was taken just after spawn. Never adopt a later PID reuse."""
+    try:
+        launched = datetime.fromisoformat(stamp.removeprefix(UNVERIFIED_STARTED_PREFIX))
+        started = datetime.fromisoformat(program.started_at)
+        delay = (launched - started).total_seconds()
+    except (ValueError, TypeError):
+        return False
+    return 0 <= delay <= 2 and os.path.realpath(program.folder) == os.path.realpath(folder)
 
 
 class ProjectForbidden(RuntimeError):
@@ -236,6 +252,7 @@ class ProjectPicture(BaseModel):
     # Whether pull requests can be made here.
     takes_requests: bool = False
     always_allowed: list[str] = Field(default_factory=list)
+    default_env_mode: Literal["copy", "folder"] | None = None
 
 
 @dataclass
@@ -284,13 +301,22 @@ class WorkProjects:
         )
         if tip and self._engine.is_there:
             await self._look_if_needed(root, seen, wait)
-        programs, checks, takes_requests, web_pages = await asyncio.gather(
-            self.running([root]), self._checks(root), takes_pull_requests(root), asyncio.to_thread(_web_pages, root)
+        programs, checks, takes_requests, web_pages, t3_cfg = await asyncio.gather(
+            self.running([root]),
+            self._checks(root),
+            takes_pull_requests(root),
+            asyncio.to_thread(_web_pages, root),
+            asyncio.to_thread(read_t3_config, root),
+        )
+        default_env_mode = (
+            t3_cfg.default_env_mode
+            if t3_cfg.default_env_mode is not None
+            else chosen.default_env_mode
         )
         picture = ProjectPicture(
             path=root, name=Path(root).name, has_git=has_git is not None, headline=words.NO_GIT_HERE, programs=programs,
             web_pages=web_pages, checks=checks, checks_by_itself=chosen.checks_by_itself, rounds=chosen.rounds, lands_by=chosen.lands_by,
-            takes_requests=takes_requests, always_allowed=chosen.always_allowed,
+            takes_requests=takes_requests, always_allowed=chosen.always_allowed, default_env_mode=default_env_mode,
         )  # fmt: skip
         if has_git is None:
             return picture
@@ -382,16 +408,27 @@ class WorkProjects:
 
     # What runs
 
+    async def running_strict(self, projects: list[str] | None = None) -> list[Program]:
+        """Like `running`, but raises `EngineProblem` when the engine is absent or fails."""
+        if not self._engine.is_there:
+            raise EngineGone(words.NO_ENGINE)
+        folders = await self._folders(projects)
+        if not folders:
+            return []
+        answer = await self._engine.ask("running", paths=list(folders), limit=20)
+        return self._programs(answer, folders)
+
     async def running(self, projects: list[str] | None = None) -> list[Program]:
         """In these projects, or in all that have sessions. Without the agents of the sessions, since
         those say themselves that they work."""
-        folders = await self._folders(projects)
-        if not folders or not self._engine.is_there:
-            return []
         try:
-            answer = await self._engine.ask("running", paths=list(folders), limit=20)
+            return await self.running_strict(projects)
         except EngineProblem:
             return []
+
+    def _programs(
+        self, answer: dict[str, Any], folders: dict[str, tuple[str, str | None]]
+    ) -> list[Program]:
         found = []
         for entry in answer["programs"]:
             project, session = folders[entry["folder"]]
@@ -403,14 +440,67 @@ class WorkProjects:
 
     async def stop(self, wanted: StopRequest) -> Stopped:
         folders = await self._folders(None)
-        try:
-            answer = await self._engine.ask("stop", paths=list(folders), limit=30, **wanted.model_dump())
-        except EngineProblem as exc:
-            if exc.why == "not_running":
+        if wanted.started_at.startswith(UNVERIFIED_STARTED_PREFIX):
+            rows = [
+                row
+                for row in await self._agent.db.list_running_actions()
+                if row.pid == wanted.pid and row.started_at == wanted.started_at
+            ]
+            if not rows:
                 return Stopped(has_ended=True, line=words.HAD_ENDED)
-            raise
-        if not answer["has_ended"]:
-            return Stopped(has_ended=False, line=words.does_not_end(answer["name"]))
+            row = rows[0]
+            programs = await self.running_strict(None)
+            matched = next(
+                (
+                    prog
+                    for prog in programs
+                    if prog.pid == wanted.pid and matches_launch(prog, row.folder, row.started_at)
+                ),
+                None,
+            )
+            if matched is None:
+                await self._agent.db.delete_running_action(row.id)
+                return Stopped(has_ended=True, line=words.HAD_ENDED)
+            payload = wanted.model_copy(update={"started_at": matched.started_at})
+            try:
+                answer = await self._engine.ask(
+                    "stop", paths=list(folders), limit=30, **payload.model_dump()
+                )
+            except EngineProblem as exc:
+                if exc.why == "not_running":
+                    await self._agent.db.delete_running_action(row.id)
+                    return Stopped(has_ended=True, line=words.HAD_ENDED)
+                raise
+            if not answer["has_ended"]:
+                await self._agent.db.save_running_action(
+                    id=row.id,
+                    project=row.project,
+                    session_id=row.session_id,
+                    folder=row.folder,
+                    action_id=row.action_id,
+                    name=row.name,
+                    command=row.command,
+                    preview_url=row.preview_url,
+                    pid=row.pid,
+                    started_at=matched.started_at,
+                    created_at=row.created_at,
+                )
+                return Stopped(has_ended=False, line=words.does_not_end(answer["name"]))
+            await self._agent.db.delete_running_action(row.id)
+            await self._agent.db.delete_running_action_by_pid(wanted.pid, matched.started_at)
+        else:
+            try:
+                answer = await self._engine.ask(
+                    "stop", paths=list(folders), limit=30, **wanted.model_dump()
+                )
+            except EngineProblem as exc:
+                if exc.why == "not_running":
+                    await self._agent.db.delete_running_action_by_pid(wanted.pid, wanted.started_at)
+                    return Stopped(has_ended=True, line=words.HAD_ENDED)
+                raise
+            if not answer["has_ended"]:
+                return Stopped(has_ended=False, line=words.does_not_end(answer["name"]))
+            await self._agent.db.delete_running_action_by_pid(wanted.pid, wanted.started_at)
         taken = [port for port in answer["ports"] if not port["is_free"]]
         if taken:
             line = words.ended_but_port_is_used(answer["name"], taken[0]["port"], taken[0].get("held_by") or "")
@@ -421,16 +511,31 @@ class WorkProjects:
     async def _folders(self, projects: list[str] | None) -> dict[str, tuple[str, str | None]]:
         """Every folder of the projects, with its project and the session that has it as its copy."""
         found: dict[str, tuple[str, str | None]] = {path: (path, None) for path in projects or ()}
-        for session in await self._agent.db.list_sessions():
+        for session in await self._agent.db.list_sessions(include_deleted=True):
             project = self._keeper.project_of(session)
             if projects is None or project in projects:
                 found.setdefault(project, (project, None))
                 if session.is_in_copy:
                     found[session.workspace_path] = (project, session.id)
+        for action in await self._agent.db.list_running_actions():
+            if projects is None or action.project in projects:
+                found.setdefault(action.folder, (action.project, action.session_id))
         for project, seen in self._seen.items():
             for piece in (seen.answer or {}).get("pieces", ()) if project in found else ():
                 if folder := piece.get("folder"):
                     found.setdefault(folder, (project, None))
+        target_projects = (
+            set(projects) if projects is not None else {project for project, _ in found.values()}
+        )
+        for proj in target_projects:
+            if not os.path.isdir(proj):
+                continue
+            raw_copies = await copy_setup._project_copies(os.path.realpath(proj))
+            if raw_copies is None:
+                continue
+            _, copy_map = raw_copies
+            for copy_real in copy_map.values():
+                found.setdefault(copy_real, (proj, None))
         # Everything that a person has open runs somewhere below the home folder.
         home = Path.home()
         return {folder: whose for folder, whose in found.items() if not home.is_relative_to(folder)}

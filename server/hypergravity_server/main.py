@@ -31,6 +31,7 @@ from fastapi.requests import HTTPConnection
 from pydantic import BaseModel, ValidationError
 
 from . import __version__, words
+from .actions_api import register_actions_routes
 from .agent import (
     MAX_WS_FRAME_BYTES,
     AgentRunner,
@@ -74,7 +75,6 @@ from .files.finding import Finder
 from .files.keys import Keys
 from .files.losses import Losses
 from .files.pages import Files
-from .files.where import bring_keys
 from .first_start import register_first_start_routes
 from .git_api import register_git_routes
 from .glance import WidgetScrubber
@@ -207,7 +207,11 @@ async def _precheck_copy(session: SessionSummary) -> tuple[str | None, str | Non
 
 
 async def _remove_session_files(
-    session: SessionSummary, agent: AgentRunner
+    session: SessionSummary,
+    agent: AgentRunner,
+    *,
+    project_root: str | None = None,
+    projects: Projects | None = None,
 ) -> tuple[str | None, str | None]:
     kept: str | None = None
     note: str | None = None
@@ -216,11 +220,26 @@ async def _remove_session_files(
             await agent.closed()
             if reason := await why_keep_copy(session.workspace_path):
                 kept = f"The copy was kept at {session.workspace_path} because {reason}."
-            elif (removed := await remove_copy(session.workspace_path)) is None:
-                # words: draft
-                kept = f"The copy couldn’t be removed. It’s still at {session.workspace_path}."
-            elif removed.only_there:
-                note = words.copy_in_trash(removed.only_there)
+            else:
+                root = project_root or session.copy_of
+                approved_layout = (
+                    projects.of(os.path.realpath(root)).approved_layout
+                    if projects is not None
+                    else None
+                )
+                removed = await remove_copy(
+                    session.workspace_path,
+                    project_root=root,
+                    approved_layout=approved_layout,
+                )
+                if removed is None:
+                    # words: draft
+                    kept = f"The copy couldn’t be removed. It’s still at {session.workspace_path}."
+                else:
+                    if removed.only_there and removed.in_trash:
+                        note = words.copy_in_trash(removed.only_there)
+                    if removed.layout_warning:
+                        note = f"{note} {removed.layout_warning}" if note else removed.layout_warning
         except (GitProblem, OSError):
             if Path(session.workspace_path).exists():
                 # words: draft
@@ -262,7 +281,13 @@ async def _purge_session(
     await app.state.terminal_sockets.close_session(session_id)
     await app.state.terminals.close_session(session_id, remove_logs=True)
     await database.delete_session_terminals(session_id)
-    kept, note = await _remove_session_files(session, agent)
+    await work.cancel_setup(session_id, session.workspace_path if session.is_in_copy else None)
+    kept, note = await _remove_session_files(
+        session,
+        agent,
+        project_root=work.project_of(session),
+        projects=app.state.projects,
+    )
     guests = getattr(app.state, "guests", None)
     guest_proof_hashes = (
         await guests.collect_session_proof_hashes(session_id) if guests is not None else []
@@ -1169,6 +1194,7 @@ def create_app(
         app.state.purging_sessions = set()
         app.state.active_purges = set()
         terminals = TerminalManager(logs_dir=None if db is None else database.db_path.parent / "terminals")
+        work.terminals = terminals
         terminal_sockets = TerminalSocketHub()
         previous_terminal_revoke = devices.on_terminal_revoke
 
@@ -1337,6 +1363,7 @@ def create_app(
     register_places_routes(app, require_auth, require_this_mac, socket_is_allowed)
     register_terminal_routes(app, require_auth)
     register_guest_routes(app, require_auth)
+    register_actions_routes(app, require_auth)
 
     @app.get("/health", dependencies=[allow("public")])
     async def health(request: Request) -> dict[str, str]:
@@ -1537,21 +1564,28 @@ def create_app(
                 folder = await make_copy(folder, session_id)
             except GitProblem as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
-            await bring_keys(copy_of, folder)
+            await request.app.state.work.setup_copy(
+                copy_of, folder, session_id=session_id, allow_missing=True
+            )
 
-        session = await database.create_session(
-            session_id=session_id,
-            title=(body.title or "").strip() or NEW_SESSION_TITLE,
-            workspace_path=folder,
-            copy_of=copy_of,
-            agent_id=body.agent_id,
-            model_id=body.model_id or await default_model_of(body.agent_id, request.app),
-            reasoning_effort=body.reasoning_effort,
-            agent_mode=body.agent_mode,
-            sandbox_policy=body.sandbox_policy,
-            context_length=body.context_length,
-            auto_approve=body.auto_approve,
-        )
+        try:
+            session = await database.create_session(
+                session_id=session_id,
+                title=(body.title or "").strip() or NEW_SESSION_TITLE,
+                workspace_path=folder,
+                copy_of=copy_of,
+                agent_id=body.agent_id,
+                model_id=body.model_id or await default_model_of(body.agent_id, request.app),
+                reasoning_effort=body.reasoning_effort,
+                agent_mode=body.agent_mode,
+                sandbox_policy=body.sandbox_policy,
+                context_length=body.context_length,
+                auto_approve=body.auto_approve,
+            )
+        except BaseException:
+            if copy_of is not None:
+                await request.app.state.work.cancel_setup(session_id, folder)
+            raise
         await request.app.state.work.created(session)
         return _as_it_is_now(session, request)
 
@@ -1726,6 +1760,10 @@ def create_app(
             deleted = await database.delete_session(session_id, only_live=True)
             if not deleted:
                 raise HTTPException(status_code=404, detail="Session not found")
+            project_root = work.project_of(session)
+            await work.cancel_setup(
+                session_id, session.workspace_path if session.is_in_copy else None
+            )
             work.forget(session_id)
             if (simulators := getattr(request.app.state, "simulators", None)) is not None:
                 simulators.release_session(session_id)
@@ -1739,7 +1777,12 @@ def create_app(
             await request.app.state.terminal_sockets.close_session(session_id)
             await request.app.state.terminals.close_session(session_id, remove_logs=True)
             await database.delete_session_terminals(session_id)
-            kept, note = await _remove_session_files(session, agent)
+            kept, note = await _remove_session_files(
+                session,
+                agent,
+                project_root=project_root,
+                projects=request.app.state.projects,
+            )
             return {
                 "deleted": True,
                 **({"kept": kept} if kept else {}),

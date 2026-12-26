@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
-from . import words
+from . import copy_setup, git_run, words
 from .agents.catalog import AGENT_NAMES
 from .agents.external_mcp import ExternalMcpServer
 from .docs.tools import document_taint_source
@@ -49,7 +49,9 @@ from .preview.browser_tools import (
 )
 from .preview.sign_in import SignInStore
 from .preview.store import add_allowed_origin, normalize_origin
+from .project_config import read_t3_config
 from .projects import AllowedTool, ChosenCheck, Project, Projects
+from .terminal import TerminalManager
 from .week_report import WeekStore
 from .work import (
     GOES_TO_ITS_END,
@@ -76,7 +78,7 @@ from .work_checks import WorkChecker
 from .work_clashes import WorkClashes
 from .work_details import Guard, Limit, fits_banner, is_at_stake, limit_of, line_of, question_of, stake_of
 from .work_landing import WorkLander
-from .work_projects import WorkProjects
+from .work_projects import StopRequest, WorkProjects
 from .work_requests import WorkRequests
 from .work_review import run_read_first
 
@@ -218,6 +220,10 @@ class WorkKeeper:
         self._doc_at_stake: dict[str, bool] = {}
         self.sign_ins = SignInStore(self._db)
         self.browser_commands = browser_commands
+        self.terminals: TerminalManager | None = None
+        self._settle_locks: dict[str, asyncio.Lock] = {}
+        self._setup_tasks: dict[str, set[asyncio.Task[None]]] = {}
+        self._cancelled_setup: set[str] = set()
         from .work_agreed import WorkAgreed
 
         self.agreed = WorkAgreed(agent, projects, self)
@@ -1467,8 +1473,18 @@ class WorkKeeper:
         self.browser_commands.detach(session_id)
         self.lander.drop(session_id)
         self.checker.drop(session_id)
+        self._cancelled_setup.add(session_id)
+        for task in list(self._setup_tasks.pop(session_id, ())):
+            task.cancel()
         record = self._records.pop(session_id, None)
         live = self._lives.pop(session_id, None)
+        if record is not None:
+            for candidate in (record.root, record.folder):
+                if candidate:
+                    real = os.path.realpath(candidate)
+                    lock = self._settle_locks.get(real)
+                    if lock is not None and not lock.locked():
+                        self._settle_locks.pop(real, None)
         for aid in [aid for aid, (owner, _) in self._approval_digests.items() if owner == session_id]:
             self._approval_digests.pop(aid, None)
         if live is not None:
@@ -2099,6 +2115,190 @@ class WorkKeeper:
         usage = [(entry.used, entry.resets_at) for entry in info.usage]
         return limit_of(run.detail, info.id, AGENT_NAMES.get(info.id, info.name), usage)
 
+    async def setup_copy(
+        self,
+        project_root: str,
+        copy_path: str,
+        *,
+        session_id: str,
+        allow_missing: bool = False,
+    ) -> copy_setup.SetupRun:
+        """Runs copy setup hooks after `make_copy` and persists progress."""
+        project = await project_of(project_root)
+        resolved_copy = (
+            await git_run.ask(copy_path, "rev-parse", "--show-toplevel")
+            if os.path.isdir(copy_path)
+            else None
+        )
+        worktree_root = os.path.realpath(resolved_copy or copy_path)
+        chosen = self._chosen.of(project)
+
+        async def on_update(run: copy_setup.SetupRun) -> None:
+            if session_id in self._cancelled_setup or session_id in self._paused:
+                return
+            if not allow_missing and await self._db.get_session(session_id) is None:
+                return
+            if run.state == "failed" and self.terminals:
+                text = "\n".join([*run.missing, run.failure_output])
+                try:
+                    info = self.terminals.save_history(session_id, text)
+                    run.terminal_id = info.id
+                    await self._db.save_terminal(
+                        id=info.id, session_id=session_id, cwd=worktree_root,
+                        title="Setup", status="exited", log_path=info.log_path,  # words: draft
+                    )
+                except (OSError, ValueError):
+                    logger.warning("Could not save setup history.")
+            await self._db.save_copy_setup_run(
+                copy_path=run.copy_path,
+                session_id=run.session_id or session_id,
+                state=run.state,
+                step=run.step,
+                line=run.line,
+                missing=run.missing,
+                terminal_id=run.terminal_id,
+                updated_at=run.updated_at,
+            )
+
+        def on_background(task: asyncio.Task[None]) -> None:
+            self._work.add(task)
+            bucket = self._setup_tasks.setdefault(session_id, set())
+            bucket.add(task)
+
+            def _done(finished: asyncio.Task[None]) -> None:
+                self._work.discard(finished)
+                tasks = self._setup_tasks.get(session_id)
+                if tasks is not None:
+                    tasks.discard(finished)
+                    if not tasks:
+                        self._setup_tasks.pop(session_id, None)
+
+            task.add_done_callback(_done)
+
+        return await copy_setup.run_after_make(
+            project,
+            worktree_root,
+            session_id=session_id,
+            approved_actions=chosen.approved_actions,
+            approved_layout=chosen.approved_layout,
+            on_update=on_update,
+            on_background=on_background,
+        )
+
+    async def cancel_setup(self, session_id: str, copy_path: str | None = None) -> None:
+        """Cancels in-flight setup tasks for `session_id` and removes its persisted setup rows."""
+        self._cancelled_setup.add(session_id)
+        tasks = list(self._setup_tasks.pop(session_id, ()))
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        await copy_setup.cancel_background_tasks(session_id)
+
+        paths_to_clear: set[str] = set()
+        if copy_path:
+            paths_to_clear.add(os.path.realpath(copy_path))
+            if os.path.isdir(copy_path):
+                top = await git_run.ask(copy_path, "rev-parse", "--show-toplevel")
+                if top:
+                    paths_to_clear.add(os.path.realpath(top))
+        record = self._records.get(session_id)
+        if record is not None:
+            for candidate in (record.root, record.folder):
+                if candidate:
+                    paths_to_clear.add(os.path.realpath(candidate))
+        while (row := await self._db.get_copy_setup_run_for_session(session_id)) is not None:
+            paths_to_clear.add(os.path.realpath(row.copy_path))
+            await self._db.delete_copy_setup_run(row.copy_path)
+        for path in paths_to_clear:
+            await self._db.delete_copy_setup_run(path)
+            lock = self._settle_locks.get(path)
+            if lock is not None and not lock.locked():
+                self._settle_locks.pop(path, None)
+
+    async def run_on_settled(
+        self,
+        session_id: str,
+        project_root: str,
+        copy_path: str,
+        *,
+        landed_tip: str | None = None,
+    ) -> copy_setup.SettleResult:
+        """Runs `stopOnSettle` and trusted `runOnSettle` once per landed commit tip."""
+        real_project = os.path.realpath(await project_of(project_root))
+        resolved_copy = (
+            await git_run.ask(copy_path, "rev-parse", "--show-toplevel")
+            if os.path.isdir(copy_path)
+            else None
+        )
+        real_copy = os.path.realpath(resolved_copy or copy_path)
+        lock = self._settle_locks.setdefault(real_copy, asyncio.Lock())
+        async with lock:
+            previous = await self._db.get_copy_setup_run(real_copy)
+            previous_tip = previous.settled_tip if previous is not None else None
+            if landed_tip and previous_tip == landed_tip:
+                return copy_setup.SettleResult(
+                    ran=False, already_settled=True, settled_tip=landed_tip
+                )
+            config = await asyncio.to_thread(read_t3_config, real_project)
+            if config.malformed:
+                logger.warning("Copy settle note for %s: %s", session_id, words.BAD_T3_JSON)
+                return copy_setup.SettleResult(
+                    ran=False, settled_tip=previous_tip, warnings=[words.BAD_T3_JSON]
+                )
+
+            stop_ids = {script.id for script in config.scripts if script.stop_on_settle}
+            stopped_pids: list[int] = []
+            stop_errors: list[str] = []
+            stop_failed = False
+            if stop_ids:
+                rows = await self._db.list_running_actions(session_id=session_id)
+                values = await copy_setup._load_project_values(real_project)
+                for row in rows:
+                    if row.action_id not in stop_ids:
+                        continue
+                    if not await _is_in_worktree(row.folder, real_copy):
+                        continue
+                    try:
+                        stopped = await self.projects.stop(
+                            StopRequest(pid=row.pid, started_at=row.started_at)
+                        )
+                        if stopped.has_ended:
+                            stopped_pids.append(row.pid)
+                        else:
+                            stop_failed = True
+                            stop_errors.append(copy_setup._scrub(stopped.line, values))
+                    except Exception as exc:
+                        stop_failed = True
+                        stop_errors.append(copy_setup._scrub(str(exc), values))
+                if stop_failed:
+                    for error in stop_errors:
+                        logger.warning("Copy settle error for %s: %s", session_id, error)
+                    return copy_setup.SettleResult(
+                        ran=True,
+                        settled_tip=previous_tip,
+                        stopped_pids=stopped_pids,
+                        errors=stop_errors,
+                    )
+
+            result = await copy_setup.on_settled(
+                real_project,
+                real_copy,
+                session_id=session_id,
+                landed_tip=landed_tip,
+                previous_settled_tip=previous_tip,
+                approved_actions=self._chosen.of(real_project).approved_actions,
+                running_actions=(),
+                stop_action=None,
+            )
+            if stopped_pids:
+                result.stopped_pids = [*stopped_pids, *result.stopped_pids]
+            if result.warnings or result.errors:
+                logger.warning("One or more settle steps were skipped or failed for %s.", session_id)
+            if result.ran and landed_tip:
+                await self._db.set_copy_settled_tip(real_copy, landed_tip, session_id=session_id)
+            return result
+
     async def _record_landed(self, session_id: str) -> None:
         try:
             await self._agent.outcomes.record_landed(session_id)
@@ -2421,10 +2621,11 @@ class WorkKeeper:
                     and not was_in_main
                     and (merged_tip is None or merged_tip != prev_proven)
                 )
+                landed_tip = facts.landed.tip or facts.tip
                 if (
                     facts.is_in_main
                     and not was_in_main
-                    and (facts.landed.tip or facts.tip) != prev_proven
+                    and landed_tip != prev_proven
                 ):
                     await self._record_landed(session_id)
                     if session_id in self._paused or self._records.get(session_id) is not record:
@@ -2437,6 +2638,18 @@ class WorkKeeper:
                         return None
                 live.unseen -= seen
                 _remember_proof(record, facts)
+                if facts.is_in_main and not was_in_main and record.is_copy and landed_tip:
+                    settle_copy = record.root or record.folder
+                    settle_project = answer.get("project") or record.project or settle_copy
+                    if settle_copy and settle_project:
+                        self.in_background(
+                            self.run_on_settled(
+                                session_id,
+                                settle_project,
+                                settle_copy,
+                                landed_tip=landed_tip,
+                            )
+                        )
                 if facts.is_in_main and live.landing is None:
                     # The helper ended after the merge and before it could say so.
                     record.landing_pending = False
@@ -2851,6 +3064,22 @@ def _below(root: str, folder: str, path: str) -> str | None:
     if not whole.startswith(root.rstrip("/") + "/"):
         return None
     return unicodedata.normalize("NFC", whole[len(root.rstrip("/")) + 1 :])
+
+
+async def _is_in_worktree(folder: str, worktree_root: str) -> bool:
+    if not folder:
+        return False
+    real_folder = os.path.realpath(folder)
+    real_root = os.path.realpath(worktree_root)
+    if real_folder == real_root:
+        return True
+    if not Path(real_folder).is_relative_to(Path(real_root)):
+        return False
+    if os.path.isdir(real_folder):
+        top = await git_run.ask(real_folder, "rev-parse", "--show-toplevel")
+        if top is not None:
+            return os.path.realpath(top) == real_root
+    return True
 
 
 def _facts_in(answer: dict[str, Any]) -> Facts:

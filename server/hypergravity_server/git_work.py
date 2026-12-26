@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
@@ -37,6 +38,8 @@ from .git_run import start as _start
 from .git_run import with_store
 from .hyg.words import span
 from .words import HOOK_CHANGED, files_named, hook_runs, strip_escapes
+
+logger = logging.getLogger(__name__)
 
 _MARK = re.compile(rb"^(?:<{7}|\|{7}|>{7}) ", re.MULTILINE)
 _SNAPSHOTS = "refs/hypergravity"
@@ -1823,6 +1826,8 @@ class Removed(BaseModel):
     only_there: str | None = None
     # Whether the copy was moved to the Trash rather than deleted.
     in_trash: bool = False
+    # Warning when worktreeLayout.remove was skipped or failed.
+    layout_warning: str | None = None
 
 
 async def _original_of(common: str, original: str | None = None) -> Path:
@@ -1879,6 +1884,8 @@ async def remove_copy(
     always_trash: bool = False,
     original: str | None = None,
     ignore: Collection[str] = (),
+    project_root: str | None = None,
+    approved_layout: Mapping[str, str] | None = None,
 ) -> Removed | None:
     """Only if nothing is lost with it, otherwise `None`. The branch stays when it has commits of its
     own, also when what is in them was merged in another way. With `always_trash`, moves the copy to
@@ -1894,20 +1901,36 @@ async def remove_copy(
         return None
     only_there, made = await _ignored_only_here(root, common, original=original, ignore=ignore)
     move_to_trash = always_trash or only_there is not None
+    if await _ask(root, "status", "--porcelain", "--ignore-submodules=none") != "":
+        return None
+    # copy_setup itself uses the copy helpers in this module.
+    from .copy_setup import run_layout_remove
+    from .project_config import read_t3_config
+
+    project = project_root or str(Path(common).parent if Path(common).name == ".git" else common)
+    layout_warning: str | None = None
     if move_to_trash:
-        if await _ask(root, "status", "--porcelain", "--ignore-submodules=none") != "":
-            return None
+        layout = (await asyncio.to_thread(read_t3_config, project)).worktree_layout
+        if layout and layout.remove:
+            layout_warning = "Skipped worktreeLayout.remove to keep the copy in the Trash."  # words: draft
+            logger.warning("%s", layout_warning)
         for place in made:
             await asyncio.to_thread(shutil.rmtree, place, ignore_errors=True)
         if not await to_trash(root):
             return None
-    # Without force, so git itself refuses if something was written in the meantime. If the folder is in the
-    # Trash already, this only takes the entry out of the list of folders.
-    if await _ask(common, f"--git-dir={common}", "worktree", "remove", root) is None and not move_to_trash:
+    else:
+        result = await run_layout_remove(project, root, approved_layout=approved_layout)
+        if result.error:
+            logger.warning("The layout removal command failed.")
+            return None
+        layout_warning = result.warning
+    # Remove only this registration, even when the hook already removed its folder.
+    gone = not os.path.lexists(root)
+    if await _ask(common, f"--git-dir={common}", "worktree", "remove", root) is None and not gone:
         return None
     if branch and branch.startswith(f"{_BRANCHES}/"):
         await _ask(common, f"--git-dir={common}", "branch", "--delete", branch)
-    return Removed(only_there=only_there, in_trash=move_to_trash)
+    return Removed(only_there=only_there, in_trash=move_to_trash, layout_warning=layout_warning)
 
 
 # The way back

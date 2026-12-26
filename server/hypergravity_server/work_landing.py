@@ -306,7 +306,11 @@ class WorkLander:
         root = record.root or record.folder
         if await git_work.holds_repositories(root):
             raise GitProblem(words.REPOSITORY_IN_COPY)
-        programs = await self._keeper.projects.running([record.project or root])
+        project = record.project or session.copy_of
+        await self._keeper.run_on_settled(
+            session.id, project, root, landed_tip=facts.landed.tip or facts.tip
+        )
+        programs = await self._keeper.projects.running([project])
         if program := next((program for program in programs if program.session == session.id), None):
             raise GitProblem(words.still_runs_there(program.name, program.ports[0] if program.ports else None))
         await self._agent.closed()
@@ -314,10 +318,15 @@ class WorkLander:
         if self._agent.losses is not None:
             who = AGENT_NAMES.get(session.agent_id)
             kept_ids = await self._agent.losses.from_copy(
-                session.id, root, record.project or session.copy_of, who
+                session.id, root, project, who
             )
         try:
-            removed = await git_work.remove_copy(root, has_landed=True)
+            removed = await git_work.remove_copy(
+                root,
+                has_landed=True,
+                project_root=project,
+                approved_layout=self._projects.of(project).approved_layout,
+            )
         except BaseException:
             if self._agent.losses is not None and kept_ids:
                 await self._agent.losses.drop(kept_ids)
@@ -328,7 +337,7 @@ class WorkLander:
             raise GitProblem(words.copy_stays(facts.target or "main"))
         await git_work.forget_snapshots(session.copy_of, session.id)
         await self._agent.db.update_session(session.id, workspace_path=session.copy_of)
-        await self._keeper.has_no_copy(session.id, session.copy_of, in_trash=removed.only_there is not None)
+        await self._keeper.has_no_copy(session.id, session.copy_of, in_trash=removed.in_trash)
 
     async def made_ready(self, session: SessionSummary) -> SessionSummary:
         """Before a new message. Work that changes again does not go into main, and work whose copy was
@@ -339,7 +348,7 @@ class WorkLander:
         if session.copy_of is None or session.is_in_copy:
             return session
         folder = await git_work.make_copy(session.copy_of, session.id)
-        await bring_keys(session.copy_of, folder)
+        await self._keeper.setup_copy(session.copy_of, folder, session_id=session.id)
         await git_work.name_copy(folder, session.id, session.title)
         return await self._agent.db.update_session(session.id, workspace_path=folder) or session
 

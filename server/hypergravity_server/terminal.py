@@ -928,6 +928,16 @@ class TerminalManager:
             raise ValueError("Invalid terminal log path.")
         return candidate
 
+    def save_history(self, session_id: str, scrubbed: str) -> TerminalInfo:
+        """Keep a completed setup step alongside shell history without starting a shell."""
+        tid = uuid.uuid4().hex
+        path = self._log_path(session_id, tid)
+        _make_private_dir(self.logs_dir, chmod_existing=self._chmod_root)
+        _make_private_dir(path.parent)
+        data = _skip_utf8_continuation(scrubbed.encode()[-self._max_log_bytes:])
+        _write_ring_log_atomic(path, data)
+        return self._history_info(session_id, tid, path)
+
     def _active_count(self, session_id: str) -> int:
         return sum(1 for item in self._sessions.values() if item.session_id == session_id and item.status == "running")
 

@@ -155,6 +155,11 @@ _ROUTES = {
     "PATCH /api/project/issues/{number}": 422,
     "POST /api/project/publish": _HERE,
     "POST /api/project/init": _HERE,
+    "GET /api/project/actions": 422,
+    "POST /api/project/actions": _HERE,
+    "POST /api/project/actions/{action_id}/run": 403,
+    "GET /api/project/space": 422,
+    "POST /api/project/space/clear": 403,
     "GET /api/project/checkpoints": 422,
     "POST /api/project/checkpoints": 422,
     "POST /api/project/checkpoints/{id}/preview": 422,
@@ -219,6 +224,8 @@ _ROUTES = {
     f"POST {_SESSION}/land": 404,
     f"DELETE {_SESSION}/land": 404,
     f"POST {_SESSION}/clean-up": 404,
+    f"GET {_SESSION}/setup": 404,
+    f"POST {_SESSION}/setup/retry": 403,
     f"POST {_SESSION}/reset-care": 404,
     f"GET {_SESSION}/preview": 404,
     f"POST {_SESSION}/browser/result": _HERE,
@@ -298,6 +305,9 @@ _TERMINAL_OFF = frozenset({
     "GET /api/terminals/{terminal_id}/log",
     "POST /api/terminals/{terminal_id}/excerpt",
     "DELETE /api/terminals/{terminal_id}",
+    "POST /api/project/actions/{action_id}/run",
+    "POST /api/project/space/clear",
+    "POST /api/sessions/{session_id}/setup/retry",
 })
 
 _GUEST_ROUTES = frozenset(

@@ -487,7 +487,7 @@ def client(tmp_path: Path, repo: Path) -> Iterator[TestClient]:
         enable_mdns=False,
         enable_wormhole=False,
     )
-    with TestClient(app) as client:
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
         client.headers["Authorization"] = f"Bearer {KEY}"
         yield client
 
@@ -520,7 +520,7 @@ def test_over_the_api(client: TestClient, repo: Path) -> None:
 def test_says_that_a_copy_is_still_there(client: TestClient, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     made = client.post("/api/sessions", json={"workspace_path": str(repo), "own_copy": True}).json()
 
-    async def nothing(*args: object) -> None:
+    async def nothing(*args: object, **kwargs: object) -> None:
         return None
 
     monkeypatch.setattr("hypergravity_server.main.remove_copy", nothing)

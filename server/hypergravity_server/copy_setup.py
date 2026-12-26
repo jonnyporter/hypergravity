@@ -90,6 +90,7 @@ class SetupRun(BaseModel):
     warnings: list[str] = Field(default_factory=list)
     settled_tip: str | None = None
     terminal_id: str | None = None
+    failure_output: str = Field(default="", exclude=True, repr=False)
     updated_at: str = ""
 
 
@@ -436,10 +437,13 @@ async def run_after_make(
     real_copy = os.path.realpath(copy_path)
     config = read_t3_config(real_project)
     values = await _load_project_values(real_project)
+    if os.path.isdir(real_copy):
+        values.merge(await _load_project_values(real_copy))
 
     missing: list[str] = []
     warnings: list[str] = list(config.warnings)
     first_step: str | None = None
+    failure_output = ""
 
     def record_failure(step: str, reason: str) -> None:
         nonlocal first_step
@@ -449,14 +453,21 @@ async def run_after_make(
         if cleaned and cleaned not in missing:
             missing.append(cleaned)
 
+    def failed_command(step: str, outcome: _CommandOutcome) -> None:
+        nonlocal failure_output
+        record_failure(step, outcome.error or step)
+        text = "\n".join(part for part in (outcome.stdout, outcome.stderr) if part)
+        failure_output = (failure_output + "\n" + _scrub(text, values))[-_MAX_SCRIPT_OUTPUT_BYTES:]
+
     def snapshot(state: SetupState, step: str | None, line: str) -> SetupRun:
         return SetupRun(
             copy_path=real_copy,
             session_id=session_id,
             state=state,
-            step=step,
+            step=_scrub(step, values) if step else None,
             line=_scrub(line, values) if line else "",
             missing=list(missing),
+            failure_output=failure_output,
             warnings=list(warnings),
             updated_at=utc_now(),
         )
@@ -475,7 +486,7 @@ async def run_after_make(
             await _emit_update(on_update, snapshot("running", "worktreeLayout.create", "Setting up copy, running layout create"))  # words: draft
             outcome = await _run_shell_command(
                 layout.create,
-                cwd=real_copy if os.path.isdir(real_copy) else real_project,
+                cwd=real_copy,
                 project_root=real_project,
                 copy_path=real_copy,
                 label="worktreeLayout.create",
@@ -483,7 +494,7 @@ async def run_after_make(
                 timeout=script_timeout,
             )
             if outcome.error:
-                record_failure("worktreeLayout.create", outcome.error)
+                failed_command("worktreeLayout.create", outcome)
         else:
             warnings.append("Skipped untrusted worktreeLayout.create command.")  # words: draft
 
@@ -542,7 +553,7 @@ async def run_after_make(
             timeout=script_timeout,
         )
         if outcome.error:
-            record_failure(script.name, outcome.error)
+            failed_command(script.name, outcome)
 
     if missing:
         result = snapshot("failed", first_step, _failed_line(missing[0]))
@@ -561,7 +572,7 @@ async def run_after_make(
                     except Exception as exc:
                         logger.warning(
                             "Failed to report async setup update for %s: %s",
-                            target_script.name,
+                            _scrub(target_script.name, values),
                             _scrub(str(exc), values),
                         )
                 return
@@ -575,15 +586,15 @@ async def run_after_make(
                 timeout=script_timeout,
             )
             if outcome.error:
-                record_failure(target_script.name, outcome.error)
-                logger.warning("Async copy setup script %s failed: %s", target_script.name, _scrub(outcome.error, values))
+                failed_command(target_script.name, outcome)
+                logger.warning("Async copy setup script failed.")
                 if missing:
                     try:
                         await _emit_update(on_update, snapshot("failed", first_step, _failed_line(missing[0])))
                     except Exception as exc:
                         logger.warning(
                             "Failed to report async setup update for %s: %s",
-                            target_script.name,
+                            _scrub(target_script.name, values),
                             _scrub(str(exc), values),
                         )
 
@@ -618,6 +629,8 @@ async def run_layout_remove(
         logger.warning(warning)
         return LayoutRemoveResult(ran=False, warning=warning)
     values = await _load_project_values(real_project)
+    if os.path.isdir(real_copy):
+        values.merge(await _load_project_values(real_copy))
     outcome = await _run_shell_command(
         layout.remove,
         cwd=real_project,
@@ -653,6 +666,8 @@ async def on_settled(
         return SettleResult(ran=True, settled_tip=landed_tip or previous_settled_tip, warnings=[words.BAD_T3_JSON])
 
     values = await _load_project_values(real_project)
+    if os.path.isdir(real_copy):
+        values.merge(await _load_project_values(real_copy))
     result = SettleResult(settled_tip=landed_tip or previous_settled_tip)
 
     stop_ids = {script.id for script in config.scripts if script.stop_on_settle}
@@ -1318,6 +1333,9 @@ async def _run_shell_command(
 
     if code == 0:
         return _CommandOutcome(0, stdout, stderr, None)
+    for folder in {project_root, copy_path}:
+        if os.path.isdir(folder):
+            values.merge(await _load_project_values(folder))
     return _CommandOutcome(code, stdout, stderr, _failure_reason(label, code, stdout, stderr, values))
 
 
