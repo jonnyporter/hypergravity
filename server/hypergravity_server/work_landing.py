@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from . import git_merge, git_work, words
 from .db import utc_now
+from .files.where import bring_keys
 from .git_run import GitProblem
 from .models import SessionSummary, WorkLanding
 from .projects import Projects
@@ -121,6 +122,7 @@ class WorkLander:
         if session.copy_of is None or session.is_in_copy:
             return session
         folder = await git_work.make_copy(session.copy_of, session.id)
+        await bring_keys(session.copy_of, folder)
         await git_work.name_copy(folder, session.id, session.title)
         return await self._agent.db.update_session(session.id, workspace_path=folder) or session
 
@@ -211,6 +213,8 @@ class WorkLander:
                 facts = await self._look(id)
             if facts.behind or facts.open_files or facts.target != branch:
                 continue
+            if facts.target_tip and facts.tip:
+                await git_work.refuse_keys_in(root, facts.target_tip, facts.tip)
             checked = await self._checked(entry, facts)
             if checked is None:
                 return

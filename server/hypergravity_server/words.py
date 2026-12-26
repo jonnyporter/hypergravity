@@ -1258,3 +1258,88 @@ ENGINE_SAYS: dict[str, Sentence] = {
     # Two branches or folders that Git cannot put next to each other.
     "not_comparable": "Git couldn’t compare these.",
 }
+
+
+# ------------------------------------------------------------- files by hand
+
+# A person has a file open, or makes, renames or deletes one. Each of these is the answer when that was not
+# done, and stands on the page of the file. Nothing was written then, and what they typed is still there.
+
+# There is no such file. Somebody has deleted or renamed it, or the name leads nowhere.
+# words: draft
+NO_SUCH_FILE: Sentence = "This file wasn’t found."
+
+# It is a folder, or something that only programs use, such as a pipe.
+# words: draft
+NOT_A_FILE: Sentence = "This can’t be opened as a file."
+
+# The path leads to a place outside of the project, for example through a link.
+# words: draft
+FILE_LEADS_OUT: Sentence = "This is outside the project, so it wasn’t opened."
+
+# It lies in `.git`, where Git keeps what it knows about the project.
+# words: draft
+FILE_IN_GIT: Sentence = "This belongs to Git. Hypergravity doesn’t open or change it."
+
+# The person has no right to read or change it, or it is locked in Finder.
+# words: draft
+FILE_NOT_ALLOWED: Sentence = "macOS denied access to this file. Nothing was changed."
+
+# words: draft
+DISK_IS_FULL: Sentence = "Not saved, the disk is full. The file is as it was."
+
+# The disk did not do what it was asked to, and nobody knows more.
+# words: draft
+FILE_TROUBLE: Sentence = "Not saved, the disk reported an error. The file is as it was."
+
+# For a new file, or a new name for one.
+# words: draft
+NAME_IS_TAKEN: Sentence = "A file or folder with this name already exists."
+
+# The new name has a line break or signs that nobody sees, or a folder was to go into itself.
+# words: draft
+NAME_DOES_NOT_WORK: Sentence = "This name can’t be used. Try another one."
+
+# More than 2 MB. Such a file can be looked at, but not changed.
+# words: draft
+FILE_TOO_LARGE: Sentence = "Files over 2 MB can’t be changed here. The file is as it was."
+
+# It is not a text any more, or one that would come out different when it is written.
+# words: draft
+NOT_A_TEXT: Sentence = "Not saved, this can’t be written as text. The file is as it was."
+
+# A program writes to the same file so often that nothing of the person fits in between.
+# words: draft
+SOMEBODY_ELSE_WRITES: Sentence = "Not saved, another program keeps writing this file. Try again in a moment."
+
+# The iPhone asked for a file with keys or sent one, on a way that others in the same network could listen to.
+# words: draft
+KEYS_NEED_A_SAFE_WAY: Sentence = "Keys are only shown or changed on your Mac, or over an encrypted connection."
+
+# The iPhone asked for a file outside of all projects. Also when somebody looks for files there.
+# words: draft
+NO_KNOWN_PROJECT: Sentence = "This folder isn’t one of your projects."
+
+# Hypergravity was started again since, or macOS does not let it take a folder out of the Trash.
+# words: draft
+CANNOT_UNDO: Sentence = "Couldn’t bring it back. It may still be in the Trash."
+
+# Somebody looks for words with a pattern that has a mistake in it.
+# words: draft
+BAD_PATTERN: Sentence = "This search pattern isn’t valid."
+
+# Somebody asks to see, copy or take over a value, and the name is not in the file any more.
+# words: draft
+NO_SUCH_KEY: Sentence = "This name isn’t in the file anymore. Nothing was changed."
+
+# Stands on the page with names and values instead of them: the file is no text, or far too large for keys.
+# words: draft
+NO_NAMES_IN_THERE: Sentence = "This file can’t be read as names and values."
+
+# A new name for `.env` with a space, a hyphen, an accent or a digit at the start.
+# words: draft
+NOT_A_NAME_FOR_KEYS: Sentence = "Names can only have letters, digits, and underscores, and can’t start with a digit."
+
+# Too odd a mix of quotes and signs for one line. Nothing was written, and the page of the file as text can do it.
+# words: draft
+KEYS_NEED_THE_TEXT: Sentence = "Nothing was saved, programs could misread this value. Edit the file as text instead."

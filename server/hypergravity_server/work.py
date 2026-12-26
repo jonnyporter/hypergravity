@@ -160,6 +160,9 @@ class WorkRecord(BaseModel):
     in_trash: bool = False
     # Files in which the agent had to bring two changes together. Both sides must not be left in them.
     sorted_out: list[str] = Field(default_factory=list)
+    # Files that the person changed by hand since the last message, as seen from `folder`, the last one at the end,
+    # each with its version before that. `None` when it was not there.
+    by_hand: dict[str, str | None] = Field(default_factory=dict)
 
     @property
     def is_in_main(self) -> bool:
@@ -260,6 +263,7 @@ def work_of(session: SessionSummary, record: WorkRecord | None, now: Now) -> Wor
     work = _case(session, known, now, is_from_before=record is None)
     work.order = order_of(work.state, work.why, session.updated_at)
     work.seen = known.seen
+    work.by_hand = list(known.by_hand)
     work.line = line_of(work.line)
     if work.next is not None and work.also:
         work.also = [other for other in work.also if other.do != work.next.do][:2]
@@ -280,13 +284,14 @@ def _case(session: SessionSummary, record: WorkRecord, now: Now, *, is_from_befo
         )  # fmt: skip
     if now.checking is not None:
         return _checking(now.checking, facts)
-    if session.last_run is None:
+    if session.last_run is None and session.message_count:
         # Older helpers did not write down how it ended.
-        if session.message_count == 0:
-            return Work(state="done", why="new", line=words.NOTHING_ASKED)
         return Work(state="done", why="answered", line=words.ANSWERED)
+    if session.last_run is None and not (record.by_hand and record.facts and record.facts.files):
+        return Work(state="done", why="new", line=words.NOTHING_ASKED)
 
-    outcome = session.last_run.outcome
+    # Without a run it is what the person has changed by hand.
+    outcome = session.last_run.outcome if session.last_run else "completed"
     if record.limit is not None and record.limit.goes_on:
         return _waiting_for_limit(record.limit, facts)
     if work := _lost(record, facts):
@@ -297,7 +302,7 @@ def _case(session: SessionSummary, record: WorkRecord, now: Now, *, is_from_befo
         return _limit(record.limit, now, facts)
     if work := _clash_with_main(record, facts) or _failed_checks(record, now, facts):
         return work
-    if outcome in ("error", "cut_off", "turn_limit", "interrupted", "empty"):
+    if session.last_run and outcome in ("error", "cut_off", "turn_limit", "interrupted", "empty"):
         line, is_retry = failure(session.last_run)
         step = _RETRY if is_retry else _GO_ON
         if is_from_before:

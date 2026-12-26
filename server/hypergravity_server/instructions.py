@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .conversation import as_told
-from .git_work import looks_secret
+from .files.hiding import looks_secret
 from .models import Instructions
 
 # Of each folder only the first that is there. The others say the same to another agent.

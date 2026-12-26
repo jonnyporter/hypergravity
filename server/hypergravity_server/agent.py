@@ -23,6 +23,8 @@ from .agents import LOCAL_AGENT, AgentCatalog
 from .agents.run import run_agent
 from .db import Database, utc_now
 from .drafts import DraftFollower
+from .files.hiding import without_secrets
+from .files.net import Nets
 from .git_work import GitProblem, name_copy, take_snapshot
 from .lmstudio import DEFAULT_CONTEXT, AccumulatedToolCall, LMStudioClient, StreamEvent
 from .localmodels import words as model_words
@@ -343,6 +345,8 @@ class SessionBroadcaster:
         self._subscribers: dict[str, dict[WebSocket, _Subscriber]] = {}
         # Hears every event before the clients do, also when there are none.
         self.on_event: Callable[[str, dict[str, Any]], None] = lambda session_id, event: None
+        # Takes the values of `.env` out of everything that is said.
+        self.nets: Nets | None = None
 
     def has_listeners(self, session_id: str) -> bool:
         return bool(self._subscribers.get(session_id))
@@ -365,6 +369,10 @@ class SessionBroadcaster:
             self._subscribers.pop(session_id, None)
 
     async def broadcast(self, session_id: str, event: dict[str, Any]) -> None:
+        for told in [event] if self.nets is None else list(self.nets.events(session_id, event)):
+            await self._send(session_id, told)
+
+    async def _send(self, session_id: str, event: dict[str, Any]) -> None:
         self.on_event(session_id, event)
         subs = list(self._subscribers.get(session_id, {}).values())
         if not subs:
@@ -546,6 +554,9 @@ class AgentRunner:
         self._closing: set[asyncio.Task[None]] = set()
         # Takes notes on what each session changes, when there is one.
         self.keeper: WorkKeeper | None = None
+        # No value of a file with keys gets to the apps or into the database, whoever has said it.
+        self.nets = broadcaster.nets = Nets()
+        db.without_values = self.nets.out_of
 
     def _rt(self, session_id: str) -> _SessionRuntime:
         rt = self._runtimes.get(session_id)
@@ -875,7 +886,8 @@ class AgentRunner:
 
     def is_always_allowed(self, session: SessionSummary, command: str | None) -> bool:
         """Whether a person said once that this project may run exactly this command."""
-        return bool(command) and self.keeper is not None and self.keeper.is_always_allowed(session, str(command))
+        asked = self.nets.out_of(session.id, command or "")  # As it stood in the question.
+        return bool(asked) and self.keeper is not None and self.keeper.is_always_allowed(session, asked)
 
     async def resolve_question(
         self,
@@ -1134,6 +1146,7 @@ class AgentRunner:
 
         applied: list[ChatMessage] = []
         session = await self.db.get_session(session_id)
+        by_hand = self.keeper.take_by_hand(session_id) if self.keeper is not None else []
         for steer in pending:
             steer_msg = ChatMessage(
                 id=str(uuid.uuid4()),
@@ -1143,6 +1156,7 @@ class AgentRunner:
                 image_data_urls=list(steer.image_data_urls),
                 agent_mode=session.agent_mode if session else None,
                 created_at=utc_now(),
+                by_hand=by_hand if steer is pending[0] else [],
             )
             await self.db.add_message(steer_msg)
             await self.broadcaster.broadcast(
@@ -1169,7 +1183,12 @@ class AgentRunner:
             async with asyncio.timeout(MAX_SNAPSHOT_SECONDS):
                 is_noted = await take_snapshot(session.workspace_path, session.id, message_id) is not None
 
-        notes = [snapshot()]
+        async def learn_keys() -> None:
+            async with asyncio.timeout(MAX_SNAPSHOT_SECONDS):
+                folders = [folder for folder in (session.workspace_path, session.copy_of) if folder]
+                await self.nets.begin(session.id, *folders)
+
+        notes = [snapshot(), learn_keys()]
         if self.keeper is not None:
             notes.append(self.keeper.before_message(session, begins_run=begins_run))
         for problem in await asyncio.gather(*notes, return_exceptions=True):
@@ -1270,11 +1289,12 @@ class AgentRunner:
                 created_at=utc_now(),
                 asked=asked,
                 instructions=await self._new_instructions(session),
+                by_hand=self.keeper.take_by_hand(session_id) if self.keeper is not None else [],
             )
             await self.db.add_message(user_msg)
 
             if session.title in UNNAMED_TITLES and content.strip():
-                new_title = title_for(content)
+                new_title = title_for(without_secrets(content))
                 await self.db.update_session(session_id, title=new_title)
                 if session.copy_of:
                     try:
@@ -1855,6 +1875,8 @@ class AgentRunner:
                     )
                     for call in accumulated_calls
                 ]
+                for call in accumulated_calls:
+                    self.nets.hear(session_id, call.arguments_json)
                 await self.db.update_message(assistant_msg)
 
                 any_tool_interrupted = False

@@ -153,6 +153,9 @@ class ChatMessage(BaseModel):
     asked: Asked | None = None
     # What the model was told along with it. `None` when it knew that already.
     instructions: Instructions | None = None
+    # Files that the person had changed by hand since the message before, as seen from the folder of the session.
+    # The agent is told their names.
+    by_hand: list[str] = Field(default_factory=list)
 
 
 class ApprovalRequest(BaseModel):
@@ -337,6 +340,8 @@ class Work(BaseModel):
     request: WorkRequest | None = None
     limit: WorkLimit | None = None
     landing: WorkLanding | None = None
+    # Files that the person has changed by hand since the last message. The next one takes them along.
+    by_hand: list[str] = Field(default_factory=list)
 
 
 class SessionSummary(BaseModel):

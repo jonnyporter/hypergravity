@@ -45,6 +45,12 @@ from .config import (
 )
 from .db import Database
 from .engine import Engine
+from .files.api import register_file_routes
+from .files.disk import clear_workshop
+from .files.finding import Finder
+from .files.keys import Keys
+from .files.pages import Files
+from .files.where import bring_keys
 from .git_api import register_git_routes
 from .git_work import (
     GitProblem,
@@ -343,6 +349,9 @@ def create_app(
         await work.start()
         steps = WorkSteps(agent, work, lambda agent_id: default_model_of(agent_id, app))
         await steps.start()
+        await asyncio.to_thread(clear_workshop)
+        files = Files(agent, work)
+        await files.start()
 
         app.state.config = cfg
         app.state.db = database
@@ -354,6 +363,9 @@ def create_app(
         app.state.projects = projects
         app.state.work = work
         app.state.steps = steps
+        app.state.files = files
+        app.state.finder = Finder(files, work)
+        app.state.keys = keys = Keys(files, database)
         app.state.wormhole = None
         app.state.clients = ClientTracker()
         app.state.live_sockets = set()
@@ -390,6 +402,8 @@ def create_app(
             yield
         finally:
             await relay.stop()
+            await keys.close()
+            await files.close()
             await steps.close()
             await agent.shutdown()
             await work.close()
@@ -418,6 +432,13 @@ def create_app(
             allow_headers=["*"],
         )
 
+    def socket_is_allowed(websocket: WebSocket) -> bool:
+        # Prefer Authorization: Bearer header; keep query param fallback only for older clients.
+        token = _extract_bearer(
+            websocket.headers.get("authorization")
+        ) or websocket.query_params.get("token")
+        return _token_matches(token, websocket.app.state.config.token)
+
     async def require_auth(
         request: Request,
         authorization: str | None = Header(default=None),
@@ -433,6 +454,7 @@ def create_app(
     register_git_routes(app, require_auth)
     register_agent_routes(app, require_auth)
     register_work_routes(app, require_auth)
+    register_file_routes(app, require_auth, socket_is_allowed)
     register_model_routes(app, require_auth, require_this_mac)
 
     @app.get("/health")
@@ -619,6 +641,7 @@ def create_app(
                 folder = await make_copy(folder, session_id)
             except GitProblem as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
+            await bring_keys(copy_of, folder)
 
         session = await database.create_session(
             session_id=session_id,
@@ -739,6 +762,7 @@ def create_app(
         if session is None or not deleted:
             raise HTTPException(status_code=404, detail="Session not found")
         request.app.state.work.forget(session_id)
+        agent.nets.forget(session_id)
         await request.app.state.lmstudio.forget(session_id)
         kept: str | None = None
         note: str | None = None
@@ -834,16 +858,11 @@ def create_app(
 
     @app.websocket("/ws/sessions/{session_id}")
     async def session_websocket(websocket: WebSocket, session_id: str) -> None:
-        cfg: ServerConfig = websocket.app.state.config
         database: Database = websocket.app.state.db
         broadcaster: SessionBroadcaster = websocket.app.state.broadcaster
         agent: AgentRunner = websocket.app.state.agent
 
-        # Prefer Authorization: Bearer header; keep query param fallback only for older clients.
-        token = _extract_bearer(
-            websocket.headers.get("authorization")
-        ) or websocket.query_params.get("token")
-        if not _token_matches(token, cfg.token):
+        if not socket_is_allowed(websocket):
             await websocket.close(code=4401)
             return
 

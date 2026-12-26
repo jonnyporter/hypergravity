@@ -36,7 +36,9 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
+from .clients import RELAY_HOST
 from .config import normalize_wormhole_url
+from .files.api import FILES_SOCKET, hear as hear_page
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -541,6 +543,8 @@ class _WormholeVirtualSocket:
         self.peer_session_id = peer_session_id
         self.channel_id = channel_id
         self.session_id = session_id
+        # Set when it is for open files and not for a session.
+        self.page: str | None = None
         self._closed = False
         self.event_queue: asyncio.Queue[Any] = asyncio.Queue(
             maxsize=WORMHOLE_CHANNEL_QUEUE_MAXSIZE
@@ -689,7 +693,7 @@ class WormholeHostBridge:
     def _get_asgi_client(self) -> httpx.AsyncClient:
         if self._asgi_client is None:
             self._asgi_client = httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=self.app, client=("wormhole", 0)),
+                transport=httpx.ASGITransport(app=self.app, client=(RELAY_HOST, 0)),
                 base_url="http://wormhole.local",
             )
         return self._asgi_client
@@ -1193,6 +1197,8 @@ class WormholeHostBridge:
     ) -> None:
         channel_id = str(msg.get("channel_id") or "").strip()
         session_id = str(msg.get("session_id") or "").strip()
+        # The files that a page has open, which can be in several sessions.
+        is_for_files = msg.get("path") == FILES_SOCKET
         if not channel_id:
             return
 
@@ -1210,8 +1216,7 @@ class WormholeHostBridge:
                 return
 
             db = self.app.state.db
-            session = await db.get_session(session_id)
-            if session is None:
+            if not is_for_files and await db.get_session(session_id) is None:
                 await self._send_ws_closed(
                     peer_id,
                     channel_id,
@@ -1237,7 +1242,10 @@ class WormholeHostBridge:
             )
             self._channels[(peer_id, channel_id)] = vsock
             self._peer_channels.setdefault(peer_id, set()).add(channel_id)
-            self.app.state.broadcaster.connect(session_id, vsock)
+            if is_for_files:
+                vsock.page = self.app.state.files.connect(vsock)
+            else:
+                self.app.state.broadcaster.connect(session_id, vsock)
             vsock.worker_task = asyncio.create_task(
                 self._channel_worker(vsock),
                 name=f"hg-wormhole-chan-{channel_id[:8]}",
@@ -1279,6 +1287,9 @@ class WormholeHostBridge:
                 if vsock._closed:
                     break
                 try:
+                    if vsock.page is not None:
+                        await hear_page(self.app.state, vsock.page, RELAY_HOST, payload)
+                        continue
                     await self._dispatch_client_event(
                         session_id=vsock.session_id,
                         payload=payload,
@@ -1362,7 +1373,9 @@ class WormholeHostBridge:
         if vsock is not None:
             vsock._closed = True
             broadcaster = getattr(self.app.state, "broadcaster", None)
-            if broadcaster is not None:
+            if vsock.page is not None:
+                self.app.state.files.disconnect(vsock.page, vsock)
+            elif broadcaster is not None:
                 broadcaster.disconnect(vsock.session_id, vsock)
             worker = vsock.worker_task
             if worker is not None and not worker.done() and worker is not asyncio.current_task():

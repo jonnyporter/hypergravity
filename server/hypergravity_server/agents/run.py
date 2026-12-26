@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING
 
+from ..conversation import told_by_hand
 from ..models import ChatMessage, SessionSummary
 from .catalog import AGENT_NAMES, Driver
 from .process import SessionGone
@@ -59,7 +60,7 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
 
     async def prompt(new: list[ChatMessage], before: list[ChatMessage]) -> Ending:
         nonlocal driver
-        words = "\n\n".join(m.content for m in new if m.content)
+        words = "\n\n".join(part for m in new for part in (told_by_hand(m), m.content) if part)
         images = [url for m in new for url in m.image_data_urls]
         try:
             return await driver.prompt(catching_up(before, seen) + words, images)

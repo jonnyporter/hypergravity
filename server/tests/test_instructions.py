@@ -6,6 +6,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -341,7 +342,7 @@ async def test_a_model_is_told_once_and_again_when_it_changes(home: Path) -> Non
 
 def test_lm_studio_gets_them_too_when_the_beginning_is_cut_off() -> None:
     runner = AgentRunner(
-        db=None, lmstudio=Model([]), broadcaster=SessionBroadcaster(), approvals=ApprovalManager(), questions=QuestionManager()  # type: ignore[arg-type]
+        db=SimpleNamespace(), lmstudio=Model([]), broadcaster=SessionBroadcaster(), approvals=ApprovalManager(), questions=QuestionManager()  # type: ignore[arg-type]
     )
     history = [said("user", "First", "Use tabs."), *(m for n in range(9) for m in (step(9000), said("user", f"More {n}")))]
     short = runner._build_openai_messages(session(context_length=ROOM), history)

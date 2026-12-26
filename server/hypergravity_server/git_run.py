@@ -31,18 +31,13 @@ def with_store(store: Path, folder: Path) -> Iterator[None]:
         _elsewhere.reset(before)
 
 
-async def run(
-    argv: list[str],
-    folder: str | Path,
-    *,
-    limit: float = 30,
-    given: str | None = None,
-    env: dict[str, str] | None = None,
-) -> tuple[int, str, str]:
+async def start(
+    argv: list[str], folder: str | Path, *, takes_input: bool = False, env: dict[str, str] | None = None
+) -> asyncio.subprocess.Process:
     if argv[0] == "git":
         # That setting names a program, and what is in a folder must not start one by itself.
         argv = ["git", "-c", "core.fsmonitor=false", *argv[1:]]
-    process = await asyncio.create_subprocess_exec(
+    return await asyncio.create_subprocess_exec(
         *argv,
         cwd=str(folder),
         env={
@@ -55,27 +50,42 @@ async def run(
             **(_elsewhere.get() or {}),
             **(env or {}),
         },
-        stdin=asyncio.subprocess.PIPE if given is not None else asyncio.subprocess.DEVNULL,
+        stdin=asyncio.subprocess.PIPE if takes_input else asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         start_new_session=True,
     )
+
+
+async def end(process: asyncio.subprocess.Process) -> None:
+    """Asked to end, git takes its lock files away. Killed, it leaves them behind."""
+    for how, patience in ((signal.SIGTERM, 2.0), (signal.SIGKILL, None)):
+        try:
+            os.killpg(process.pid, how)
+        except OSError:
+            pass
+        try:
+            await asyncio.wait_for(process.wait(), patience)
+            break
+        except TimeoutError:
+            continue
+
+
+async def run(
+    argv: list[str],
+    folder: str | Path,
+    *,
+    limit: float = 30,
+    given: str | None = None,
+    env: dict[str, str] | None = None,
+) -> tuple[int, str, str]:
+    process = await start(argv, folder, takes_input=given is not None, env=env)
     try:
         out, err = await asyncio.wait_for(
             process.communicate(given.encode() if given is not None else None), limit
         )
     except BaseException as exc:
-        # Asked to end, git takes its lock files away. Killed, it leaves them behind.
-        for how, patience in ((signal.SIGTERM, 2.0), (signal.SIGKILL, None)):
-            try:
-                os.killpg(process.pid, how)
-            except OSError:
-                pass
-            try:
-                await asyncio.wait_for(process.wait(), patience)
-                break
-            except TimeoutError:
-                continue
+        await end(process)
         if isinstance(exc, TimeoutError):
             raise GitProblem(f"{argv[0]} timed out after {limit:.0f} seconds.") from exc
         raise
