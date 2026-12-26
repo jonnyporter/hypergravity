@@ -116,6 +116,10 @@ the helper also asks macOS which program holds the other end of the connection (
 helper has started, and everything that was started from there, also what has left its parent, gets `403`. That goes for
 `hyg` in the hands of an agent too. The Mac app and what the person starts in Terminal come in as before.
 
+Commands run by the helper's own shell tool and project checks get rules that deny access to the settings file,
+even when they may write outside the project. If macOS cannot apply the rules, or the file has another hard link,
+the helper does not start them. External agents run their own tools and have their own rules.
+
 This stops an agent that tries what is near. It does not stop a program that is made to get around it:
 
 - It can let somebody else work for it: Terminal (`open x.command`), launchd, Docker, or a proxy that runs already.

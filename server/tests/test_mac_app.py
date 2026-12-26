@@ -725,6 +725,37 @@ async def test_a_relay_that_does_not_answer_a_close_does_not_hold_up_quitting(
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="only macOS has this sandbox")
+@pytest.mark.parametrize("policy", ["workspace", "read_only", "unrestricted"])
+async def test_commands_stop_if_the_key_cannot_be_protected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, policy: str,
+) -> None:
+    from hypergravity_server import tools
+
+    load_or_create_config()
+    monkeypatch.setattr(tools, "_sandbox_probe_cache", False)
+    with pytest.raises(tools.WorkspaceSecurityError):
+        await tools.run_command_detailed(tmp_path, "touch started", sandbox_policy=policy)
+    assert not (tmp_path / "started").exists()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="only macOS has this sandbox")
+def test_even_outside_the_workspace_the_key_is_private(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from hypergravity_server import tools
+
+    key = tmp_path / "settings.json"
+    key.write_text("private")
+    monkeypatch.setenv("HYPERGRAVITY_CONFIG", str(key))
+    monkeypatch.setattr(tools, "_sandbox_probe_cache", True)
+    for folder in (tmp_path, None):
+        profile = tools.command_profile("unrestricted", folder)
+        assert profile and "(deny file-read* file-write*" in profile and str(key.resolve()) in profile
+        assert "(deny file-write*)" not in profile
+    (tmp_path / "another.json").hardlink_to(key)
+    with pytest.raises(tools.WorkspaceSecurityError):
+        tools.command_profile("workspace", tmp_path)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="only macOS has this sandbox")
 async def test_commands_stay_in_the_project_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

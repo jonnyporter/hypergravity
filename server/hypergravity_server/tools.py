@@ -1643,6 +1643,10 @@ def _key_rules() -> str:
     return "(deny file-read* file-write*\n" + "\n".join(f"    (literal {_quoted(p)})" for p in places) + ")\n"
 
 
+def _key_only_profile() -> str:
+    return "(version 1)\n(allow default)\n" + _key_rules()
+
+
 def _git_rules(folder: str) -> str:
     """Hooks and settings of git start programs outside of this sandbox later on."""
     git = Path(folder) / ".git"
@@ -1662,7 +1666,7 @@ def _build_sandbox_profile(
     is_alone: bool = False,
 ) -> str:
     if policy == "unrestricted":
-        return "(version 1)\n(allow default)\n"
+        return _key_only_profile()
     if policy == "read_only":
         return _write_only_here([])
 
@@ -1670,6 +1674,28 @@ def _build_sandbox_profile(
     return _write_only_here([f"(subpath {_quoted(ws_resolved)})", *_shared_places()]) + (
         _git_rules(ws_resolved) if is_alone else ""
     )
+
+
+def command_profile(policy: str, workspace: Path | None = None, *, is_alone: bool = False) -> str | None:
+    """A check runs in the engine's copy. Other commands run in their workspace."""
+    if sys.platform != "darwin":
+        return None
+    try:
+        settings = get_config_path().stat()
+    except FileNotFoundError:
+        settings = None
+    except OSError as exc:
+        raise WorkspaceSecurityError("This Mac can’t check the permissions of its pairing key.") from exc
+
+    # Even a command allowed outside the workspace must leave the key alone.
+    # Rules for its name cannot cover a second hard link.
+    if settings and (settings.st_nlink > 1 or not _probe_sandbox_exec()):
+        raise WorkspaceSecurityError("This Mac can’t protect its pairing key, so the command didn’t run.")
+    if not is_shell_sandbox_enabled(policy):
+        return _key_only_profile() if settings else None
+    if workspace is not None:
+        return _build_sandbox_profile(workspace, policy, is_alone=is_alone)
+    return check_sandbox_profile()
 
 
 def check_sandbox_profile() -> str:
@@ -1825,8 +1851,8 @@ async def run_command_detailed(
     timeout = max(1, min(300, int(timeout_seconds)))
     env = _build_sanitized_env()
 
-    if is_shell_sandbox_enabled(sandbox_policy):
-        profile = _build_sandbox_profile(root, policy=sandbox_policy, is_alone=is_alone)
+    profile = command_profile(sandbox_policy, root, is_alone=is_alone)
+    if profile is not None:
         exec_args = [
             "/usr/bin/sandbox-exec",
             "-p",

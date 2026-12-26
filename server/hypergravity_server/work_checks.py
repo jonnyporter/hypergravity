@@ -19,7 +19,7 @@ from .db import utc_now
 from .engine import Engine, EngineProblem
 from .models import Asked, SessionSummary
 from .projects import ChosenCheck, Projects
-from .tools import check_sandbox_profile, is_shell_sandbox_enabled
+from .tools import WorkspaceSecurityError, command_profile
 from .work import Checking, CheckResult, said_by
 
 if TYPE_CHECKING:
@@ -273,13 +273,12 @@ class WorkChecker:
             self._keeper.tell(session.id)
 
         # It may do what the commands of the session may do, and write only into its copy.
-        rules = check_sandbox_profile() if is_shell_sandbox_enabled(session.sandbox_policy) else None
         try:
             answer = await self._engine.ask(
                 "run_check", limit=None, on_event=heard, path=session.workspace_path, check=check.id, name=check.name,
-                command=check.command, folder=check.folder, sandbox=rules,
+                command=check.command, folder=check.folder, sandbox=command_profile(session.sandbox_policy),
             )  # fmt: skip
-        except EngineProblem as exc:
+        except (EngineProblem, WorkspaceSecurityError) as exc:
             logger.warning("%s did not run: %s", check.name, exc)
             checking.waiting.discard(check.id)
             answer = {"check": check.id, "name": check.name, "state": "blocked"}
