@@ -410,7 +410,7 @@ def _texts() -> list[tuple[str, str, str]]:
         wanted = [key for key in function.__annotations__ if key != "return"]
         given = {**GIVEN, **SPECIAL.get(name, {})}
         choices = [given[key] if key in given else _example(str(function.__annotations__[key])) for key in wanted]
-        texts += [(name, kind, function(*values)) for values in itertools.product(*choices)]
+        texts += [(name, kind, function(**dict(zip(wanted, values, strict=True)))) for values in itertools.product(*choices)]
     return texts
 
 
