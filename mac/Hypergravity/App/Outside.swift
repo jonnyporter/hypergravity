@@ -29,4 +29,13 @@ enum Outside {
     }
 
     static func open(_ page: URL) { NSWorkspace.shared.open(page) }
+
+    /// Opens Privacy & Security -> Files and Folders in System Settings when macOS blocks a folder.
+    static func openPrivacyFilesAndFolders() {
+        #if !HG_TESTING
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders") {
+            NSWorkspace.shared.open(url)
+        }
+        #endif
+    }
 }

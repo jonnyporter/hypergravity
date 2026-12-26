@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Observation
 
@@ -16,11 +17,17 @@ final class AppModel {
         let wished: Int?
     }
 
+    private struct ReadingProgress: Equatable {
+        let sessionID: String
+        let progress: Double
+    }
+
     private(set) var status: ServerStatus?
     private(set) var models: [ModelInfo] = []
     private var modelLoadedContexts: [String: Int] = [:]
     private var statusLoadedContext: LoadedContext?
     private var lastLoadedContext: LoadedContext?
+    private var reading: ReadingProgress?
     /// Claude Code, Codex and Antigravity, whether they can work here or not.
     private(set) var agents: [AgentInfo] = []
     /// With the choices just made, whether the helper has confirmed them or not.
@@ -57,8 +64,11 @@ final class AppModel {
     @ObservationIgnored private(set) var client: APIClient?
     /// The files that people have open, in all windows.
     private(set) var files: OpenFiles?
+    /// Everything about models on this Mac: list, downloads, places, helpers, and Trash.
+    private(set) var modelsWork: ModelsWork?
     @ObservationIgnored private var connected: HelperSupervisor.Running?
     @ObservationIgnored private var conversations: [String: Conversation] = [:]
+    @ObservationIgnored private var statusDetailWatches: [String: AnyCancellable] = [:]
     @ObservationIgnored private var holders: [String: Int] = [:]
     /// How a session stood when it was opened. It keeps its place in the list while it is read.
     @ObservationIgnored private var kept: [String: Work] = [:]
@@ -104,6 +114,8 @@ final class AppModel {
         loop?.cancel()
         pause?.cancel()
         keepAwake.update(false)
+        statusDetailWatches.removeAll()
+        reading = nil
         for conversation in conversations.values { conversation.socket.disconnect() }
         conversations = [:]
         await supervisor.stop()
@@ -164,6 +176,11 @@ final class AppModel {
             client = APIClient(config: config)
         }
         if files == nil, let client { files = .onMac(client) }
+        if modelsWork == nil, let client {
+            let work = ModelsWork(client)
+            work.onOpenAccessSetting = { Outside.openPrivacyFilesAndFolders() }
+            modelsWork = work
+        }
         connected = running
         isOldHelper = false
         overviewAt = nil
@@ -271,44 +288,72 @@ final class AppModel {
         if loading != nil, !isOldHelper {
             let new = try? await client.fetchLoading()
             if new == nil { overviewAt = nil }
-            if new != nil || !isLoadingHere { loading = new }
+            if new != nil || !isLoadingHere {
+                loading = new
+                modelsWork?.take(loading: new.map { LoadingModel(modelID: $0.modelID, progress: $0.progress) })
+            }
         }
-        let limit: Double = visibleWindows > 0 ? 10 : 60
+        let limit: Double = visibleWindows > 0 ? (status?.model?.doing != nil ? 2 : 10) : 60
         if let overviewAt, ContinuousClock.now - overviewAt < .seconds(limit) { return }
         overviewAt = .now
         let epoch = modelEpoch
-        async let statusReply: StatusEnvelope = client.send(method: "GET", path: "/api/status", timeout: 10)
-        async let modelsReply: ModelsEnvelope = client.send(method: "GET", path: "/api/models", timeout: 20)
+        async let statusReply = client.fetchStatus()
+        async let modelsReply = client.fetchModelList(again: false)
         async let agents = client.fetchAgents()
         let statusResult = try? await statusReply
         let modelsResult = try? await modelsReply
         if epoch == modelEpoch {
-            if let reply = statusResult {
-                if reply.status != self.status { self.status = reply.status }
-                let next: LoadedContext? = reply.model.flatMap { loaded in
-                    guard let id = loaded.modelID, let length = loaded.contextLength, length > 0 else { return nil }
-                    return LoadedContext(modelID: id, length: length, wished: nil)
+            var readingSessionToFetch: String?
+            if let status = statusResult {
+                if status != self.status { self.status = status }
+                modelsWork?.take(status)
+                if status.model?.state == .loading, !isLoadingHere, let active = status.model {
+                    let nextLoading = ModelLoading(modelID: active.modelID, progress: active.progress ?? 0)
+                    if nextLoading != self.loading { self.loading = nextLoading }
+                } else if status.model?.state != .loading, !isLoadingHere, self.loading != nil {
+                    self.loading = nil
+                }
+                let next: LoadedContext? = status.model.flatMap { loaded in
+                    guard let length = loaded.contextLength, length > 0 else { return nil }
+                    return LoadedContext(modelID: loaded.modelID, length: length, wished: nil)
                 }
                 if next != statusLoadedContext { statusLoadedContext = next }
-                if reply.status.loadedModels.isEmpty, next == nil, lastLoadedContext != nil {
+                if status.loadedModels.isEmpty, next == nil, lastLoadedContext != nil {
                     lastLoadedContext = nil
+                }
+                if status.model?.state == .loaded, status.model?.doing == .reading,
+                   let sessionID = status.model?.sessionID {
+                    if let open = conversations[sessionID], open.socket.connectionState.isConnected {
+                        takeReadingDetail(open.socket.statusDetail, for: sessionID)
+                    } else if visibleWindows > 0 {
+                        readingSessionToFetch = sessionID
+                    }
+                } else if reading != nil {
+                    reading = nil
                 }
             }
             if let reply = modelsResult {
-                let newModels = reply.models.map(\.model)
+                modelsWork?.take(reply)
+                let newModels = modelsWork?.rows ?? reply.models
                 if newModels != self.models { self.models = newModels }
                 var lengths: [String: Int] = [:]
-                for entry in reply.models where entry.model.loaded {
-                    if let length = entry.contextLength, length > 0 { lengths[entry.model.id] = length }
+                for model in reply.models where model.loaded {
+                    if let length = model.contextLength, length > 0 { lengths[model.id] = length }
                 }
                 if lengths != modelLoadedContexts { modelLoadedContexts = lengths }
                 if let last = lastLoadedContext {
-                    let stillLoaded = newModels.contains { $0.id == last.modelID && $0.loaded }
+                    let stillLoaded = reply.models.contains { $0.id == last.modelID && $0.loaded }
                     let reported = lengths[last.modelID] ?? (statusLoadedContext?.modelID == last.modelID ? statusLoadedContext?.length : nil)
                     if !stillLoaded || (reported != nil && last.length != nil && reported != last.length) {
                         lastLoadedContext = nil
                     }
                 }
+            }
+            if let sessionID = readingSessionToFetch,
+               let detail = try? await client.fetchSessionDetail(id: sessionID),
+               self.status?.model?.doing == .reading,
+               self.status?.model?.sessionID == sessionID {
+                takeReadingDetail(detail.activeDetail, for: sessionID)
             }
         } else {
             // A load, unload, or session switch finished mid-flight; poll again with fresh state.
@@ -321,7 +366,10 @@ final class AppModel {
         async let loading = client.fetchLoading()
         if let new = try? await settings, new != self.settings { self.settings = new }
         if let new = try? await phones, new != self.phones { self.phones = new }
-        if let new = try? await loading, new != self.loading { self.loading = new }
+        if let new = try? await loading, (new != nil || !isLoadingHere), new != self.loading {
+            self.loading = new
+            modelsWork?.take(loading: self.loading.map { LoadingModel(modelID: $0.modelID, progress: $0.progress) })
+        }
     }
 
     private func take(_ new: [AgentInfo]) {
@@ -399,6 +447,23 @@ final class AppModel {
         lastLoadedContext?.modelID == id ? lastLoadedContext?.wished : nil
     }
 
+    /// Live reading progress (0...1) for the loaded model's active session, if known.
+    func readingProgress(for now: ModelNow?) -> Double? {
+        guard let now, now.state == .loaded, now.doing == .reading else { return nil }
+        if let progress = now.progress { return progress }
+        guard let reading, let sessionID = now.sessionID, reading.sessionID == sessionID else { return nil }
+        return reading.progress
+    }
+
+    private func takeReadingDetail(_ detail: String?, for sessionID: String) {
+        if let progress = ModelNowLine.readingProgress(from: detail) {
+            let next = ReadingProgress(sessionID: sessionID, progress: progress)
+            if reading != next { reading = next }
+        } else if reading?.sessionID == sessionID {
+            reading = nil
+        }
+    }
+
     var memory: MemoryShare? { MemoryShare(status: status, models: models) }
 
     var modelServer: ModelServer {
@@ -443,8 +508,12 @@ final class AppModel {
     func hold(_ conversation: Conversation) {
         holders[conversation.id, default: 0] += 1
         let socket = conversation.socket
+        let id = conversation.id
         // Disconnecting takes these away, so they are set again each time.
-        socket.onTurnCompleted = { [weak self] _, _ in self?.refresh() }
+        socket.onTurnCompleted = { [weak self] _, _ in
+            if self?.reading?.sessionID == id { self?.reading = nil }
+            self?.refresh()
+        }
         socket.onSessionUpdated = { [weak self] in self?.follow($0) }
         socket.onPendingApprovalsChanged = { [weak self] _ in self?.refresh() }
         socket.onPendingQuestionsChanged = { [weak self] _ in self?.refresh() }
@@ -454,8 +523,14 @@ final class AppModel {
             self.lastLoadedContext = nil
             self.refresh(all: true)
         }
-        let id = conversation.id
+        socket.onDownloadUpdated = { [weak self] download in
+            self?.modelsWork?.take(download)
+            self?.syncModelsFromWork()
+        }
         socket.onWorkUpdated = { [weak self] in self?.take($0, for: id) }
+        statusDetailWatches[id] = socket.$statusDetail.sink { [weak self] detail in
+            self?.takeReadingDetail(detail, for: id)
+        }
         socket.start()
     }
 
@@ -476,6 +551,8 @@ final class AppModel {
     }
 
     private func drop(_ id: String) {
+        statusDetailWatches.removeValue(forKey: id)
+        if reading?.sessionID == id { reading = nil }
         conversations.removeValue(forKey: id)?.socket.disconnect()
         holders[id] = nil
     }
@@ -617,9 +694,12 @@ final class AppModel {
 
     @ObservationIgnored private var isLoadingHere = false
     @ObservationIgnored private var hasCancelledLoading = false
+    @ObservationIgnored private var loadToken: UUID?
 
     func load(_ model: String, contextLength: Int, reloading: Bool = false) async {
         guard let client, loading == nil else { return }
+        let token = UUID()
+        loadToken = token
         problem = nil
         isLoadingHere = true
         hasCancelledLoading = false
@@ -639,34 +719,161 @@ final class AppModel {
                 statusLoadedContext = nil
             }
             let answer = try await client.loadModel(modelID: model, contextLength: contextLength)
-            let actual = answer.contextLength.flatMap { $0 > 0 ? $0 : nil }
-            modelEpoch += 1
-            lastLoadedContext = LoadedContext(modelID: model, length: actual, wished: contextLength)
-            statusLoadedContext = nil
-            modelLoadedContexts = actual.map { [model: $0] } ?? [:]
+            if loadToken == token {
+                let actual = answer.contextLength.flatMap { $0 > 0 ? $0 : nil }
+                modelEpoch += 1
+                lastLoadedContext = LoadedContext(modelID: model, length: actual, wished: contextLength)
+                statusLoadedContext = nil
+                modelLoadedContexts = actual.map { [model: $0] } ?? [:]
+            }
         } catch {
             // Stopping it is an answer, not a mistake.
             if !hasCancelledLoading { say(error) }
         }
-        isLoadingHere = false
-        loading = nil
-        refresh(all: true)
+        if loadToken == token {
+            loadToken = nil
+            isLoadingHere = false
+            loading = nil
+            refresh(all: true)
+        }
     }
 
     func cancelLoading() async {
+        let token = loadToken
         hasCancelledLoading = true
+        if let work = modelsWork, let id = loading?.modelID ?? work.loadingModelID ?? work.now?.modelID {
+            let stopped = await work.cancelLoad(for: id)
+            if stopped {
+                if loadToken == token {
+                    loadToken = nil
+                    isLoadingHere = false
+                    loading = nil
+                }
+                modelEpoch += 1
+                syncModelsFromWork()
+                refresh(all: true)
+            } else {
+                hasCancelledLoading = false
+                syncModelsFromWork()
+            }
+            return
+        }
         await attempt { try await $0.cancelLoading() }
     }
 
     func unloadModels() async {
+        if let work = modelsWork,
+           let loadedID = work.now?.modelID ?? work.rows.first(where: { $0.state == .loaded })?.id {
+            await performModelOffer(.unload(modelID: loadedID))
+            return
+        }
         await attempt {
             _ = try await $0.unloadModels()
             self.modelEpoch += 1
             self.lastLoadedContext = nil
             self.modelLoadedContexts = [:]
             self.statusLoadedContext = nil
+            self.reading = nil
+            self.modelsWork?.clearNow()
         }
+        await modelsWork?.refresh()
+        syncModelsFromWork()
         refresh(all: true)
+    }
+
+    func refreshModels(again: Bool = false) async {
+        guard let work = modelsWork else {
+            refresh(all: true)
+            return
+        }
+        await work.refresh(again: again)
+        syncModelsFromWork()
+        refresh(all: true)
+    }
+
+    func performModelOffer(_ offer: ModelsWork.Offer) async {
+        guard let work = modelsWork else { return }
+        switch offer {
+        case let .load(modelID, contextLength):
+            guard loading == nil, !work.isAnyModelLoading else { return }
+            let token = UUID()
+            loadToken = token
+            problem = nil
+            isLoadingHere = true
+            hasCancelledLoading = false
+            loading = ModelLoading(modelID: modelID, progress: 0)
+            refresh()
+            await work.do(offer)
+            let isCurrent = loadToken == token
+            if isCurrent {
+                loadToken = nil
+                isLoadingHere = false
+                loading = nil
+                modelEpoch += 1
+                let actual = work.currentLoadedContext(for: modelID)
+                if work.rows.contains(where: { $0.id == modelID && $0.state == .loaded }) {
+                    lastLoadedContext = LoadedContext(modelID: modelID, length: actual, wished: contextLength)
+                    statusLoadedContext = nil
+                    modelLoadedContexts = actual.map { [modelID: $0] } ?? [:]
+                }
+            }
+            syncModelsFromWork()
+            if isCurrent { refresh(all: true) }
+
+        case let .cancelLoad(modelID):
+            let token = loadToken
+            hasCancelledLoading = true
+            let stopped = await work.cancelLoad(for: modelID)
+            if stopped {
+                if loadToken == token {
+                    loadToken = nil
+                    isLoadingHere = false
+                    loading = nil
+                }
+                modelEpoch += 1
+                syncModelsFromWork()
+                refresh(all: true)
+            } else {
+                hasCancelledLoading = false
+                syncModelsFromWork()
+            }
+
+        case .unload:
+            await work.do(offer)
+            modelEpoch += 1
+            lastLoadedContext = nil
+            modelLoadedContexts = [:]
+            statusLoadedContext = nil
+            reading = nil
+            syncModelsFromWork()
+            refresh(all: true)
+
+        default:
+            await work.do(offer)
+            syncModelsFromWork()
+        }
+    }
+
+    func confirmTrashModel() async {
+        guard let work = modelsWork else { return }
+        await work.confirmTrash()
+        modelEpoch += 1
+        syncModelsFromWork()
+        refresh(all: true)
+    }
+
+    func revealModel(_ model: ModelInfo) async {
+        if let work = modelsWork, work.supportsLocalModels {
+            await work.reveal(model.id)
+        } else if let folder = model.folder, !folder.isEmpty {
+            Outside.showInFinder(folder)
+        }
+    }
+
+    func syncModelsFromWork() {
+        guard let work = modelsWork, work.hasLoaded else { return }
+        let rows = work.rows
+        if rows != models { models = rows }
     }
 
     /// Asks the helper to start LM Studio's server, or opens the app when that is not enough.
@@ -763,46 +970,4 @@ struct NewSession: Equatable {
     var approvesAll = false
 
     var isReady: Bool { !pictures.isEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-}
-
-private struct StatusEnvelope: Decodable, Sendable {
-    struct Loaded: Decodable, Sendable {
-        let modelID: String?
-        let contextLength: Int?
-
-        private enum CodingKeys: String, CodingKey {
-            case modelID = "model_id"
-            case contextLength = "context_length"
-        }
-    }
-
-    let status: ServerStatus
-    let model: Loaded?
-
-    private enum CodingKeys: String, CodingKey { case model }
-
-    init(from decoder: Decoder) throws {
-        status = try ServerStatus(from: decoder)
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        model = c.kindly(.model)
-    }
-}
-
-private struct ModelsEnvelope: Decodable, Sendable {
-    struct Entry: Decodable, Sendable {
-        let model: ModelInfo
-        let contextLength: Int?
-
-        private enum CodingKeys: String, CodingKey {
-            case contextLength = "context_length"
-        }
-
-        init(from decoder: Decoder) throws {
-            model = try ModelInfo(from: decoder)
-            let c = try decoder.container(keyedBy: CodingKeys.self)
-            contextLength = c.kindly(.contextLength)
-        }
-    }
-
-    let models: [Entry]
 }

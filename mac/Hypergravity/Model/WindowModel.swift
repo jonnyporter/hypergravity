@@ -13,6 +13,13 @@ final class WindowModel {
         case mac
     }
 
+    /// Which page is open inside "This Mac".
+    enum MacPage: Equatable, Sendable {
+        case overview
+        case model(String)
+        case getModel
+    }
+
     enum Side: String, CaseIterable, Sendable {
         case changes, checks, files, env, plan
         /// These two have a tab only while they are open. Something else leads there.
@@ -81,6 +88,7 @@ final class WindowModel {
     }
 
     private(set) var place: Place = .start
+    var macPage: MacPage = .overview
     /// The panel that was asked for.
     var side: Side?
     var gitForm: GitForm = .commit
@@ -154,9 +162,10 @@ final class WindowModel {
         focus()
     }
 
-    func showMac() {
+    func showMac(_ page: MacPage = .overview) {
         isSearching = false
         guard !isSingle else { return }
+        macPage = page
         place = .mac
     }
 

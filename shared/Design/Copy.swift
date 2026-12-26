@@ -1208,4 +1208,173 @@ enum Copy {
         /// Where: VoiceOver hint on a quick button that is longer than what fits on this Mac.
         static func exceedsHint(_ possible: String) -> String { "Uses \(possible), the most that fits" }
     }
+
+    // MARK: - Models on this Mac
+
+    /// The page for this Mac and the page of one model. Helper sentences (`line`, `notes`,
+    /// `left_line`, `room_line`, `memory_note`, Trash questions) are shown as the helper sends them.
+    enum Models {
+        // words: draft
+        /// Where: back button at the top of a model's page and the get-a-model page. Longest: 16.
+        static let back = "This Mac"
+        // words: draft
+        /// Where: heading above the list of models. Longest: 24.
+        static func listHeading(on device: AgentInfo.Device = .this) -> String {
+            device == .mac ? "Models on this Mac" : "Models on your Mac"
+        }
+        // words: draft
+        /// Where: quiet prompt in the search field above the list when there are more than six.
+        /// Longest: 12.
+        static let search = "Search"
+        // words: draft
+        /// Where: VoiceOver label for the search field. Longest: 20.
+        static let searchLabel = "Search models"
+        // words: draft
+        /// Where: in place of the list when search matches nothing. Longest: 30.
+        static let noMatch = "No matching models."
+        // words: draft
+        /// Where: in place of the list when there are no models on this Mac at all. Longest: 40.
+        static let none = "No models on this Mac yet."
+        // words: draft
+        /// Where: in place of the list while the helper is still looking for the first time.
+        /// Longest: 30.
+        static let looking = "Looking for models"
+        // words: draft
+        /// Where: filled button when there are no models on this Mac yet. Longest: 16.
+        static let getAModel = "Get a model"
+        // words: draft
+        /// Where: placeholder page until the get-a-model page is built. Longest: 60.
+        static let getModelNote = "Downloading models from here isn’t available yet."
+        // words: draft
+        /// Where: quiet word beside the places line below the list. Opens model settings.
+        /// Longest: 12.
+        static let folders = "Folders"
+
+        // MARK: Offers
+
+        // words: draft
+        /// Where: quiet word in a row and filled button on a model's page. Longest each: 20.
+        static let load = "Load"
+        // words: draft
+        static let unload = "Unload"
+        // words: draft
+        static let cancel = "Cancel"
+        // words: draft
+        static let pause = "Pause"
+        // words: draft
+        static let resume = "Resume"
+        // words: draft
+        static let downloadRest = "Download the rest"
+        // words: draft
+        static let openSetting = "Open the setting"
+        // words: draft
+        /// Where: quiet word in the helper section when a helper model can be fetched.
+        /// `size` is like "1.1 GB", or nil if unknown. Longest: 18.
+        static func getHelper(_ size: String?) -> String {
+            size.map { "Get it, \($0)" } ?? "Get it"
+        }
+
+        // MARK: Now line
+
+        // words: draft
+        /// Where: the line under the memory numbers when a model is loaded or loading.
+        static let loaded = "Loaded"
+        // words: draft
+        static let loading = "Loading"
+        // words: draft
+        static func loading(percent: Int) -> String { "Loading, \(percent)%" }
+        // words: draft
+        static let reading = "Reading"
+        // words: draft
+        static func reading(percent: Int) -> String { "Reading, \(percent)%" }
+        // words: draft
+        static let writing = "Writing"
+        // words: draft
+        static func writing(wordsPerSecond: Int) -> String {
+            wordsPerSecond == 1 ? "Writing, 1 word a second" : "Writing, \(CountWords.number(wordsPerSecond)) words a second"
+        }
+        // words: draft
+        static let preparing = "Preparing"
+        // words: draft
+        static func unloadsIn(minutes: Int) -> String {
+            minutes == 1 ? "Unloads in 1 minute without use" : "Unloads in \(CountWords.number(minutes)) minutes without use"
+        }
+        // words: draft
+        static let unloadsSoon = "Unloads in less than a minute without use"
+
+        // MARK: Fallback state lines (when a helper sends no `line`)
+
+        // words: draft
+        static let downloading = "Downloading"
+        // words: draft
+        static let incomplete = "Download stopped, missing files"
+        // words: draft
+        static let driveMissing = "Drive disconnected"
+        // words: draft
+        static let noAccess = "macOS doesn’t allow access to its folder"
+        // words: draft
+        static let unsupported = "Not supported in this version"
+
+        // MARK: Facts on a model's page
+
+        // words: draft
+        static let sizeOnDisk = "Size on disk"
+        // words: draft
+        static let memoryWhenLoaded = "Memory when loaded"
+        // words: draft
+        static let longestConversation = "Longest conversation"
+        // words: draft
+        static let canUseTools = "Can use tools"
+        // words: draft
+        static let thinksFirst = "Thinks first"
+        // words: draft
+        static let canReadImages = "Can read images"
+        // words: draft
+        static let location = "Where it is"
+        // words: draft
+        static let sharedWith = "Also used by"
+        // words: draft
+        static let showInFinder = "Show in Finder"
+        // words: draft
+        static let yes = "Yes"
+        // words: draft
+        static let no = "No"
+        // words: draft
+        /// Where: value of Longest conversation when this Mac fits less than the model's limit.
+        static func longestCapped(max: String, possible: String) -> String { "\(max), \(possible) fits" }
+        // words: draft
+        /// Where: value of Longest conversation when the model lists no limit of its own.
+        static func longestPossible(_ possible: String) -> String { "\(possible) fits" }
+
+        // MARK: Helper model
+
+        // words: draft
+        /// Where: heading above the helper model section on a model's page. Longest: 20.
+        static let helperHeading = "Helper model"
+        // words: draft
+        /// Where: one sentence under the heading explaining what a helper model does. Longest: 120.
+        static let helperNote = "A small second model guesses the next words ahead so replies arrive faster. Answers stay the same."
+
+        // MARK: Trash
+
+        // words: draft
+        /// Where: quiet red word at the bottom of a model's page, and confirming button in its sheet.
+        static let moveToTrash = "Move to Trash"
+        // words: draft
+        /// Where: fallback title of the confirmation sheet if the helper's question has no question mark.
+        static let trashTitle = "Move to Trash?"
+
+        // MARK: Places summary
+
+        // words: draft
+        /// Where: quiet line below the list of models. `places` is like "LM Studio and Hugging Face".
+        static func lookedIn(_ places: String) -> String { "Looked in \(places)." }
+        // words: draft
+        /// Where: second sentence of that quiet line when non-chat files were skipped.
+        static func leftOut(_ count: Int) -> String {
+            count == 1
+                ? "1 file left out because it isn’t a chat model."
+                : "\(CountWords.files(count)) left out because they aren’t chat models."
+        }
+    }
 }

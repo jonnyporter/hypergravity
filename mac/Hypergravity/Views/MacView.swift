@@ -1,34 +1,106 @@
 import SwiftUI
 
-/// This Mac: how its memory is shared out, and its models.
+/// This Mac: how its memory is shared out, its models, and pages for each model.
 struct MacView: View {
     @Environment(AppModel.self) private var app
+    @Environment(WindowModel.self) private var window
 
-    @AppStorage("ContextLength") private var context = 0
+    var body: some View {
+        Group {
+            switch window.macPage {
+            case .overview:
+                MacOverview()
+            case let .model(id):
+                ModelPage(modelID: id)
+                    .id(id)
+            case .getModel:
+                GetModelPlaceholder()
+            }
+        }
+        .background {
+            if let work = app.modelsWork {
+                ModelsWorkWatcher(work: work)
+            }
+        }
+    }
+}
+
+/// Balances `watch()` and `leave()` for one `ModelsWork` lifetime while This Mac is open.
+private struct ModelsWorkWatcher: View {
+    @Environment(AppModel.self) private var app
+    let work: ModelsWork
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+            .onAppear {
+                work.watch()
+                Task { await app.refreshModels() }
+            }
+            .onDisappear {
+                work.leave()
+            }
+    }
+}
+
+private struct MacOverview: View {
+    @Environment(AppModel.self) private var app
+    @Environment(WindowModel.self) private var window
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     @State private var search = ""
-    /// Fallback when an older helper doesn't report the loaded model's length.
-    @State private var isOtherAmount = false
+
+    private var work: ModelsWork? { app.modelsWork }
+
+    private var rows: [ModelInfo] {
+        work?.rows ?? app.models
+    }
+
+    private var filtered: [ModelInfo] {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return rows }
+        return rows.filter { model in
+            [model.displayName, model.id, model.architecture, model.paramsLabel, model.quantFormat]
+                .contains { $0.localizedStandardContains(query) }
+        }
+    }
+
+    private var topProblem: String? {
+        work?.problem ?? app.problem
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             TopBar(hasRule: false) {
-                Text("This Mac").type(.macBar).foregroundStyle(HG.ink)
+                Text(Copy.Models.back).type(.macBar).foregroundStyle(HG.ink)
                 Spacer()
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     VStack(spacing: 18) {
                         HoleOfThisMac(size: 250, touch: .turnAndRipple)
-                        if let loading = app.loading { loadingWords(loading) } else { legend }
+                        if let loading = app.loading {
+                            loadingWords(loading)
+                        } else {
+                            legend
+                            nowLine
+                        }
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.bottom, 28)
-                    ModelNotice().padding(.bottom, 20)
-                    if let problem = app.problem {
-                        ProblemLine(text: problem) { app.problem = nil }.padding(.bottom, 20)
+
+                    if let work, work.hasLoaded, !work.supportsLocalModels, app.modelServer != .noModels {
+                        ModelNotice().padding(.bottom, 20)
                     }
-                    ContextChooser(context: $context, scale: ContextScale(all: app.models)).padding(.bottom, 26)
-                    models
+                    if let problem = topProblem {
+                        ProblemLine(text: problem) {
+                            work?.dismissProblem()
+                            app.problem = nil
+                        }
+                        .padding(.bottom, 20)
+                    }
+                    modelsSection
                 }
                 .frame(maxWidth: 560)
                 .padding(.horizontal, 24)
@@ -38,18 +110,26 @@ struct MacView: View {
             }
         }
         .onAppear { app.refresh(all: true) }
-        .onChange(of: context) { _, _ in isOtherAmount = true }
-        .onChange(of: app.loading) { _, _ in isOtherAmount = false }
+    }
+
+    // MARK: - Memory and live status
+
+    private var currentNow: ModelNow? {
+        work != nil ? work?.now : app.status?.model
+    }
+
+    private var previousModel: LastModel? {
+        work != nil ? work?.lastModel : app.status?.lastModel
     }
 
     @ViewBuilder
     private var legend: some View {
         if let share = app.memory {
+            let memoryNote = currentNow?.memoryNote
             VStack(spacing: 14) {
-                HStack(spacing: 20) {
-                    part("Model", share.modelText, HG.accent)
-                    part("Apps", MemoryWords.gigabytes(share.apps), HG.dim)
-                    part("Free", MemoryWords.gigabytes(share.free), HG.rule)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 20) { parts(share, memoryNote: memoryNote) }
+                    VStack(alignment: .leading, spacing: 6) { parts(share, memoryNote: memoryNote) }
                 }
                 .accessibilityHidden(true)
                 if let note = MemoryWords.note(status: app.status, share: share) {
@@ -64,21 +144,49 @@ struct MacView: View {
         }
     }
 
+    @ViewBuilder
+    private func parts(_ share: MemoryShare, memoryNote: String?) -> some View {
+        part("Model", share.modelText, HG.accent)
+            .help(memoryNote ?? "")
+        part("Apps", MemoryWords.gigabytes(share.apps), HG.dim)
+        part("Free", MemoryWords.gigabytes(share.free), HG.rule)
+    }
+
     private func part(_ name: String, _ amount: String, _ color: Color) -> some View {
         HStack(spacing: 8) {
             Circle().fill(color).frame(width: 8, height: 8)
             Text(name).type(.macRow).foregroundStyle(HG.muted)
             Text(amount).type(.macMono).foregroundStyle(HG.ink)
         }
+        .fixedSize()
+    }
+
+    @ViewBuilder
+    private var nowLine: some View {
+        let current = currentNow
+        let previous = previousModel
+        if current != nil || previous != nil {
+            TimelineView(.periodic(from: .now, by: 30)) { context in
+                if let line = ModelNowLine.make(
+                    now: current,
+                    lastModel: previous,
+                    readingProgress: app.readingProgress(for: current),
+                    at: context.date
+                ) {
+                    ModelNowText(line: line)
+                        .frame(maxWidth: 440)
+                }
+            }
+        }
     }
 
     private func loadingWords(_ loading: ModelLoading) -> some View {
         VStack(spacing: 6) {
             Text("Loading \(app.modelName(loading.modelID))").type(.macTitle).foregroundStyle(HG.ink)
-            Text(loading.progress > 0 ? "\(Int((loading.progress * 100).rounded()))%" : "Preparing")
+            Text(loading.progress > 0 ? "\(ModelRowWords.percent(loading.progress))%" : Copy.Models.preparing)
                 .type(.macBody)
                 .foregroundStyle(HG.muted)
-            Button("Cancel") { Task { await app.cancelLoading() } }
+            Button(Copy.Models.cancel) { Task { await app.cancelLoading() } }
                 .buttonStyle(.macPill(isFilled: false))
                 .padding(.top, 8)
         }
@@ -86,85 +194,179 @@ struct MacView: View {
 
     // MARK: - Models
 
-    private var models: some View {
-        let found = app.models.filter { search.isEmpty || $0.displayName.localizedStandardContains(search) || $0.id.localizedStandardContains(search) }
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                MacLabel("Models on this Mac")
-                if app.models.count > 6 {
-                    TextField("", text: $search, prompt: Text("Search").foregroundStyle(HG.dim))
+    @ViewBuilder
+    private var modelsSection: some View {
+        let list = rows
+        let found = filtered
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline) {
+                MacLabel(Copy.Models.listHeading(on: .mac))
+                if list.count > 6 {
+                    TextField("", text: $search, prompt: Text(Copy.Models.search).foregroundStyle(HG.dim))
                         .textFieldStyle(.plain)
                         .type(.macRow)
                         .foregroundStyle(HG.ink)
                         .multilineTextAlignment(.trailing)
                         .frame(width: 160)
-                        .accessibilityLabel("Search models")
+                        .accessibilityLabel(Copy.Models.searchLabel)
                 }
             }
             .padding(.bottom, 8)
-            ForEach(found) { model in
-                ModelRow(
-                    model: model,
-                    context: $context,
-                    canLoadAgain: ContextChooserModel.needsReload(
-                        chosen: context,
-                        loaded: app.loadedContext(of: model.id),
-                        automatic: model.contextAuto,
-                        most: model.contextMax,
-                        lastRequested: app.requestedContext(of: model.id),
-                        changedHere: isOtherAmount
+
+            if list.isEmpty {
+                emptyModels
+            } else {
+                ForEach(found) { model in
+                    let offer = rowOffer(for: model)
+                    ModelListRow(
+                        model: model,
+                        download: work?.download(for: model),
+                        offer: offer,
+                        isOfferDisabled: offer.map { !canRun($0) } ?? false,
+                        problem: work?.problem(for: model),
+                        onOpen: { window.macPage = .model(model.id) },
+                        onOffer: { run($0) },
+                        onDismissProblem: { work?.dismissProblem(for: model.id) }
                     )
-                )
+                }
+                if !found.isEmpty {
+                    Rule()
+                } else {
+                    Text(Copy.Models.noMatch)
+                        .type(.macRow)
+                        .foregroundStyle(HG.muted)
+                        .padding(.vertical, 12)
+                }
             }
-            if !app.models.isEmpty, found.isEmpty {
-                Text("No matching models.").type(.macRow).foregroundStyle(HG.muted).padding(.vertical, 12)
+
+            if let work, !work.places.isEmpty || work.supportsLocalModels {
+                placesFooter(work.places)
+                    .padding(.top, 14)
             }
+        }
+    }
+
+    @ViewBuilder
+    private var emptyModels: some View {
+        let isWaitingForFirstScan = work?.isLooking == true
+            || (work?.hasLoaded != true && app.status == nil)
+        if isWaitingForFirstScan {
+            Text(Copy.Models.looking)
+                .type(.macRow)
+                .foregroundStyle(HG.muted)
+                .padding(.vertical, 12)
+                .overlay(alignment: .top) { Rule() }
+        } else {
+            VStack(alignment: .leading, spacing: 14) {
+                Text(Copy.Models.none)
+                    .type(.macRow)
+                    .foregroundStyle(HG.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(Copy.Models.getAModel) { window.macPage = .getModel }
+                    .buttonStyle(.macPill())
+            }
+            .padding(.vertical, 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .top) { Rule() }
+            .overlay(alignment: .bottom) { Rule() }
+        }
+    }
+
+    @ViewBuilder
+    private func placesFooter(_ places: [ModelPlace]) -> some View {
+        let summary = ModelPlacesSummary.line(places: places)
+        let foldersButton = Button(Copy.Models.folders) { Desk.shared.openSettings() }
+            .buttonStyle(.macQuiet(HG.accentText))
+            .fixedSize()
+
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 4) {
+                if let summary {
+                    Text(summary)
+                        .type(.macNote)
+                        .foregroundStyle(HG.dim)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                foldersButton
+            }
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                if let summary {
+                    Text(summary)
+                        .type(.macNote)
+                        .foregroundStyle(HG.dim)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    Spacer(minLength: 0)
+                }
+                foldersButton
+            }
+        }
+    }
+
+    private func canRun(_ offer: ModelsWork.Offer) -> Bool {
+        if case .load = offer, app.loading != nil { return false }
+        if let work { return work.canRun(offer) }
+        if case .cancelLoad = offer { return true }
+        return app.loading == nil
+    }
+
+    private func rowOffer(for model: ModelInfo) -> ModelsWork.Offer? {
+        if let work { return work.offers(for: model).first }
+        if model.loaded { return .unload(modelID: model.id) }
+        if model.fitsInMemory { return .load(modelID: model.id, contextLength: 0) }
+        return nil
+    }
+
+    private func run(_ offer: ModelsWork.Offer) {
+        if case .unload = offer, app.sessions.contains(where: \.usesLoadedModel) {
+            window.ask = .unload
+            return
+        }
+        if app.modelsWork != nil {
+            Task { await app.performModelOffer(offer) }
+            return
+        }
+        switch offer {
+        case let .load(modelID, contextLength):
+            Task { await app.load(modelID, contextLength: contextLength) }
+        case .unload:
+            Task { await app.unloadModels() }
+        case .cancelLoad:
+            Task { await app.cancelLoading() }
+        default:
+            break
         }
     }
 }
 
-private struct ModelRow: View {
-    @Environment(AppModel.self) private var app
+/// Placeholder until the get-a-model piece replaces it.
+private struct GetModelPlaceholder: View {
     @Environment(WindowModel.self) private var window
-    let model: ModelInfo
-    @Binding var context: Int
-    let canLoadAgain: Bool
-
-    private var loadedNote: String {
-        app.memory?.isModelMostlyOnDisk == true ? "Loaded, mostly moved to disk" : "Loaded"
-    }
 
     var body: some View {
-        HStack(spacing: 14) {
-            ChoiceMark(isOn: model.loaded, size: 15)
-            MacRowText(title: model.displayName, note: model.loaded ? loadedNote : model.fitText, isStrong: model.loaded)
-            if app.loading == nil {
-                if model.loaded {
-                    if canLoadAgain {
-                        Button(Copy.Length.reload(context == 0 ? nil : ContextScale.label(context))) {
-                            Task { await app.load(model.id, contextLength: context, reloading: true) }
-                        }
-                        .buttonStyle(.macQuiet(HG.accentText))
-                    }
-                    // All that are loaded go at once, so one button is enough.
-                    let loaded = app.models.filter(\.loaded)
-                    if loaded.first?.id == model.id {
-                        Button(Copy.Unload.action(models: loaded.count)) {
-                            if app.sessions.contains(where: \.usesLoadedModel) { window.ask = .unload } else { Task { await app.unloadModels() } }
-                        }
-                        .buttonStyle(.macQuiet(HG.accentText))
-                    }
-                } else if model.fitsInMemory {
-                    Button("Load") { Task { await app.load(model.id, contextLength: context) } }
-                        .buttonStyle(.macQuiet(HG.accentText))
-                        .accessibilityLabel("Load \(model.displayName)")
-                }
+        VStack(spacing: 0) {
+            TopBar(hasRule: false) {
+                BackBarButton(title: Copy.Models.back) { window.macPage = .overview }
+                Spacer()
             }
-            Text(model.sizeText).type(.macMono).foregroundStyle(HG.dim).frame(width: 58, alignment: .trailing)
+            Spacer()
+            VStack(spacing: 8) {
+                Text(Copy.Models.getAModel)
+                    .type(.macTitle)
+                    .foregroundStyle(HG.ink)
+                    .accessibilityAddTraits(.isHeader)
+                Text(Copy.Models.getModelNote)
+                    .type(.macBody)
+                    .foregroundStyle(HG.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .multilineTextAlignment(.center)
+            .padding(40)
+            Spacer()
+            Spacer()
         }
-        .frame(minHeight: 54)
-        .overlay(alignment: .top) { Rule() }
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .contain)
+        .frame(maxWidth: .infinity)
     }
 }

@@ -63,6 +63,10 @@ final class ModelsWork {
 
     /// Rows currently running an action. Nothing on a busy row can be started twice.
     private(set) var busy: Set<String> = []
+    /// Model currently being loaded through `do(.load)`, if any.
+    private(set) var loadingModelID: String?
+    /// True while a load-cancel request is in flight.
+    private(set) var isCancellingLoad = false
     /// One-line error belonging to no single row.
     var problem: String?
     /// One-line errors per row.
@@ -86,6 +90,8 @@ final class ModelsWork {
     private var cancelledDownloadIDs: Set<String> = []
     private var listClock: UInt64 = 0
     private var nowClock: UInt64 = 0
+    private var liveLoading: LoadingModel?
+    private var liveLoadingClock: UInt64 = 0
     private var statusSaysNothingLoaded = false
 
     @ObservationIgnored private let helper: any ModelsHelper
@@ -152,6 +158,26 @@ final class ModelsWork {
 
     func isBusy(_ rowID: String) -> Bool { busy.contains(rowID) }
     func isBusy(_ model: ModelInfo) -> Bool { busy.contains(model.id) }
+
+    /// True while any model is going into memory, whether started here or on another device.
+    var isAnyModelLoading: Bool {
+        loadingModelID != nil
+            || liveLoading != nil
+            || now?.state == .loading
+            || rows.contains { $0.state == .loading }
+    }
+
+    /// Whether an offer can run right now. Cancelling a load stays enabled while the load runs.
+    func canRun(_ offer: Offer) -> Bool {
+        switch offer {
+        case .cancelLoad:
+            return !isCancellingLoad
+        case .load:
+            return !isAnyModelLoading && !busy.contains(offer.rowID)
+        default:
+            return !busy.contains(offer.rowID)
+        }
+    }
 
     func problem(for rowID: String) -> String? { rowProblems[rowID] }
     func problem(for model: ModelInfo) -> String? { rowProblems[model.id] }
@@ -230,6 +256,17 @@ final class ModelsWork {
                         demoteToReady(&model)
                     }
                 } else if statusSaysNothingLoaded, model.state == .loaded || model.state == .loading {
+                    demoteToReady(&model)
+                }
+            }
+
+            if let liveLoading, liveLoadingClock > listClock, liveLoadingClock >= nowClock {
+                if liveLoading.modelID == model.id {
+                    model.state = .loading
+                    model.loaded = false
+                    model.progress = liveLoading.progress
+                    model.line = Copy.Models.loading(percent: ModelRowWords.percent(liveLoading.progress))
+                } else if model.state == .loading {
                     demoteToReady(&model)
                 }
             }
@@ -420,51 +457,37 @@ final class ModelsWork {
             onOpenAccessSetting?()
 
         case let .cancelLoad(modelID):
-            guard activeCancelLoad == nil else { return }
-            let addedBusy = busy.insert(modelID).inserted
-            defer { if addedBusy { busy.remove(modelID) } }
-            rowProblems[modelID] = nil
-            let cancelID = UUID()
-            let targetLoadID = activeLoad?.modelID == modelID ? activeLoad?.id : nil
-            let helper = self.helper
-            let cancelTask = Task<Bool, Never> { [weak self] in
-                do {
-                    let stopped = try await helper.cancelModelLoad()
-                    guard let self else { return stopped }
-                    if stopped, let targetLoadID, self.activeLoad?.id == targetLoadID {
-                        self.cancelledLoads.insert(targetLoadID)
-                        self.activeLoad = nil
-                    }
-                    return stopped
-                } catch {
-                    if let self, !error.isCancellation {
-                        self.rowProblems[modelID] = Self.errorLine(error)
-                    }
-                    return false
-                }
-            }
-            activeCancelLoad = ActiveCancelLoad(id: cancelID, loadID: targetLoadID, task: cancelTask)
-            let stopped = await cancelTask.value
-            if activeCancelLoad?.id == cancelID {
-                activeCancelLoad = nil
-            }
-            if stopped {
-                if now?.state == .loading && now?.modelID == modelID { now = nil }
-                await refreshModels(again: false)
-            }
+            _ = await cancelLoad(for: modelID)
 
         case let .load(modelID, contextLength):
             guard activeLoad == nil else { return }
             let loadID = UUID()
+            let raw = rawModels.first { $0.id == modelID }
+            let loadedContext = (now?.modelID == modelID ? now?.contextLength : nil) ?? raw?.contextLength
+            let shouldUnloadFirst = isModelLoadedWithoutLiveLoading(modelID)
+                && ContextChooserModel.shouldUnloadBeforeReload(
+                    chosen: contextLength,
+                    loaded: loadedContext,
+                    most: raw?.contextMax
+                )
             await runOnRow(modelID) {
                 activeLoad = ActiveLoad(id: loadID, modelID: modelID)
+                loadingModelID = modelID
+                if liveLoading?.modelID != modelID {
+                    take(loading: LoadingModel(modelID: modelID, contextLength: contextLength, progress: 0))
+                }
                 defer {
                     if activeLoad?.id == loadID {
                         activeLoad = nil
+                        loadingModelID = nil
+                        if liveLoading?.modelID == modelID { liveLoading = nil }
                     }
                     cancelledLoads.remove(loadID)
                 }
                 do {
+                    if shouldUnloadFirst {
+                        _ = try await helper.unloadModels()
+                    }
                     let response = try await helper.loadModel(modelID: modelID, contextLength: contextLength)
                     if now?.modelID != modelID || now?.state != .loaded
                         || (response.contextLength != nil && now?.contextLength != response.contextLength) {
@@ -480,14 +503,14 @@ final class ModelsWork {
                         wasCancelled = await pending.task.value
                         cancelledLoads.remove(loadID)
                     }
-                    if now?.state == .loading && now?.modelID == modelID {
+                    if (now?.state == .loading || shouldUnloadFirst) && now?.modelID == modelID {
                         now = nil
                     }
                     if wasCancelled {
                         await refreshModels(again: false)
                         return
                     }
-                    if rawModels.contains(where: { $0.id == modelID && $0.state == .loading }) {
+                    if shouldUnloadFirst || rawModels.contains(where: { $0.id == modelID && $0.state == .loading }) {
                         scheduleRefresh()
                     }
                     throw error
@@ -539,6 +562,58 @@ final class ModelsWork {
         }
     }
 
+    /// Cancels an active load and reports whether the helper confirmed that loading stopped.
+    @discardableResult
+    func cancelLoad(for modelID: String) async -> Bool {
+        guard activeCancelLoad == nil else { return false }
+        isCancellingLoad = true
+        let addedBusy = busy.insert(modelID).inserted
+        defer {
+            isCancellingLoad = false
+            if addedBusy { busy.remove(modelID) }
+        }
+        rowProblems[modelID] = nil
+        let cancelID = UUID()
+        let targetLoadID = activeLoad?.modelID == modelID ? activeLoad?.id : nil
+        let helper = self.helper
+        let cancelTask = Task<Bool, Never> { [weak self] in
+            do {
+                let stopped = try await helper.cancelModelLoad()
+                guard let self else { return stopped }
+                if stopped, let targetLoadID, self.activeLoad?.id == targetLoadID {
+                    self.cancelledLoads.insert(targetLoadID)
+                    self.activeLoad = nil
+                    self.loadingModelID = nil
+                }
+                return stopped
+            } catch {
+                if let self, !error.isCancellation {
+                    self.rowProblems[modelID] = Self.errorLine(error)
+                }
+                return false
+            }
+        }
+        activeCancelLoad = ActiveCancelLoad(id: cancelID, loadID: targetLoadID, task: cancelTask)
+        let stopped = await cancelTask.value
+        if activeCancelLoad?.id == cancelID {
+            activeCancelLoad = nil
+        }
+        if stopped {
+            if now?.state == .loading && now?.modelID == modelID { now = nil }
+            if liveLoading?.modelID == modelID { liveLoading = nil }
+            await refreshModels(again: false)
+        }
+        return stopped
+    }
+
+    private func isModelLoadedWithoutLiveLoading(_ modelID: String) -> Bool {
+        if nowClock > listClock {
+            if let now { return now.modelID == modelID && now.state == .loaded }
+            if statusSaysNothingLoaded { return false }
+        }
+        return rawModels.first { $0.id == modelID }?.state == .loaded
+    }
+
     private func runOnRow(_ rowID: String, _ work: () async throws -> Void) async {
         guard busy.insert(rowID).inserted else { return }
         defer { busy.remove(rowID) }
@@ -572,6 +647,39 @@ final class ModelsWork {
         }
     }
 
+    /// Takes a model list already fetched elsewhere, keeping places, engines and rows in sync.
+    func take(_ response: ModelsResponse) {
+        modelsGeneration &+= 1
+        applyModelList(response)
+    }
+
+    /// Takes live loading progress from `/api/models/loading` while a model goes into memory.
+    func take(loading: LoadingModel?) {
+        if let loading {
+            liveLoading = loading
+            liveLoadingClock = max(liveLoadingClock, max(listClock, nowClock)) + 1
+        } else if activeLoad == nil {
+            liveLoading = nil
+        }
+    }
+
+    /// Clears cached loaded status immediately after an unload initiated outside `do(.unload)`.
+    func clearNow() {
+        now = nil
+        if activeLoad == nil {
+            liveLoading = nil
+            statusSaysNothingLoaded = true
+            nowClock = max(nowClock, max(listClock, liveLoadingClock)) + 1
+        }
+    }
+
+    /// The loaded conversation length reported for `modelID`, when known.
+    func currentLoadedContext(for modelID: String) -> Int? {
+        if now?.modelID == modelID, let length = now?.contextLength, length > 0 { return length }
+        if let row = rows.first(where: { $0.id == modelID }), let length = row.contextLength, length > 0 { return length }
+        return nil
+    }
+
     /// Takes what `/api/status` says about the currently loaded or loading model.
     func take(_ status: ServerStatus?) {
         let previousNow = now
@@ -579,13 +687,23 @@ final class ModelsWork {
         let nextLast = status?.lastModel
         if now != nextNow { now = nextNow }
         if lastModel != nextLast { lastModel = nextLast }
+        if nextNow?.state != .loading && activeLoad == nil {
+            liveLoading = nil
+        }
 
         guard let status else {
             statusSaysNothingLoaded = false
             return
         }
 
-        nowClock = max(nowClock, listClock) + 1
+        if activeLoad != nil && nextNow?.state != .loading {
+            nowClock = max(nowClock, listClock) + 1
+            if liveLoading != nil {
+                liveLoadingClock = max(liveLoadingClock, nowClock + 1)
+            }
+        } else {
+            nowClock = max(nowClock, max(listClock, liveLoadingClock)) + 1
+        }
         let reportsEmpty = nextNow == nil
             && status.loadedModels.isEmpty
             && (supportsLocalModels || nextLast != nil || previousNow != nil)
@@ -624,8 +742,20 @@ final class ModelsWork {
         engines = response.engines
         isLooking = response.looking
         hasLoaded = true
-        listClock = max(listClock, nowClock) + 1
+        listClock = max(listClock, max(nowClock, liveLoadingClock)) + 1
         statusSaysNothingLoaded = false
+        if let active = activeLoad {
+            if let listed = response.models.first(where: { $0.id == active.modelID }), listed.state == .loading {
+                if let progress = listed.progress, progress > (liveLoading?.progress ?? -1) {
+                    liveLoading = LoadingModel(modelID: active.modelID, progress: progress)
+                }
+            } else if liveLoading?.modelID == active.modelID {
+                // Keep the optimistic loading row visible while a stale list arrives before the helper publishes the load.
+                liveLoadingClock = listClock + 1
+            }
+        } else if !response.models.contains(where: { $0.state == .loading }) {
+            liveLoading = nil
+        }
         let listedDownloadIDs = Set(
             response.models.compactMap(downloadID(for:)) + response.models.compactMap { $0.helper?.downloadID }
         )
