@@ -66,6 +66,10 @@ New files in the thousands are counted and not read
   CheckpointKit/CheckpointService.swift, CheckpointKit/WorktreeSnapshot.swift
   GitWorkspace/GitWorkspaceService.swift
 
+Secret files stay out of checkpoints, Vault, Quarantine, preview and restore; scoped undo
+  CheckpointKit/WorktreeSnapshot.swift  looksSecret matching server/hypergravity_server/files/hiding.py, containsSecret, excludingSecrets flag on snapshot (no `git add -A` when excluding secrets), captureStaging strips secrets
+  CheckpointKit/CheckpointService.swift empty ignoredPatterns/backupIgnoredPatterns defaults, excludingSecrets on currentWorktreeTreeOID, looksSecret and collision checks in cloneSelectedIgnoredFiles, makePlan, preview, requireKnownPaths, restore and count; publishStaging keeps secret index entries and flags and drops stale ones
+
 Checks (Deckel calls them gates)
   GateRunner/CheckFinder.swift         new: finds many more of them, also further down in a project
   GateRunner/CheckRoom.swift           new: two at a time on the whole Mac, one when it is busy

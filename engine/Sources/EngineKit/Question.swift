@@ -27,6 +27,8 @@ struct Question: Decodable, Sendable {
     var tree: String?
     var state: String?
     var label: String?
+    /// Scoped undo of a restore: skips requiring every selected path to still exist.
+    var isUndo: Bool?
     /// Seconds since 1970, for what happened between two moments.
     var since: Double?
     var until: Double?

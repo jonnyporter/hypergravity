@@ -62,7 +62,7 @@ extension Engine {
 
     func save(_ question: Question) async throws -> Answer {
         let folder = try await core.git.folder(at: question.place()).worktree
-        return SavedStateAnswer(try await core.checkpoints.capture(worktree: folder, label: question.label))
+        return SavedStateAnswer(try await core.checkpoints.capture(worktree: folder, label: question.label, ignoredPatterns: []))
     }
 
     func lookBack(_ question: Question) async throws -> Answer {
@@ -83,7 +83,13 @@ extension Engine {
 
     func goBack(_ question: Question) async throws -> Answer {
         let (folder, state) = try await savedState(question)
-        let result = try await core.checkpoints.restore(worktree: folder, target: state, paths: question.files)
+        let result = try await core.checkpoints.restore(
+            worktree: folder,
+            target: state,
+            paths: question.files,
+            backupIgnoredPatterns: [],
+            isUndo: question.isUndo == true
+        )
         return GoBackAnswer(
             files: result.restoredPaths, movedAside: result.quarantinedPaths, movedTo: result.quarantineDirectory,
             before: SavedStateAnswer(result.safetyCheckpoint)

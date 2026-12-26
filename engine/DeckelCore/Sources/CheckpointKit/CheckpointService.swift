@@ -19,11 +19,21 @@ public actor CheckpointService {
     /// Captures the current full worktree tree OID (tracked + staged + non-ignored untracked)
     /// into a private temporary GIT_INDEX_FILE without modifying the live index or HEAD.
     /// New objects go to `objectDirectory` when the caller wants to use them, otherwise they are thrown away.
-    public func currentWorktreeTreeOID(worktree: Worktree, objectDirectory: URL? = nil, withoutHeaps: Bool = false) async throws -> String {
+    public func currentWorktreeTreeOID(
+        worktree: Worktree,
+        objectDirectory: URL? = nil,
+        withoutHeaps: Bool = false,
+        excludingSecrets: Bool = true
+    ) async throws -> String {
         try await inspect(worktree) { snapshotter, scratch in
             var snapshotter = snapshotter
             if let objectDirectory { snapshotter.baseEnvironment["GIT_OBJECT_DIRECTORY"] = objectDirectory.path }
-            return try await snapshotter.snapshot(in: scratch, detailed: false, withoutHeaps: withoutHeaps).treeOID
+            return try await snapshotter.snapshot(
+                in: scratch,
+                detailed: false,
+                withoutHeaps: withoutHeaps,
+                excludingSecrets: excludingSecrets
+            ).treeOID
         }
     }
 
@@ -58,7 +68,7 @@ public actor CheckpointService {
         worktree: Worktree,
         trigger: CheckpointTrigger = .manual,
         label: String? = nil,
-        ignoredPatterns: [String] = [".env", ".env.local"],
+        ignoredPatterns: [String] = [],
         isPinned: Bool = false
     ) async throws -> Checkpoint {
         try await sealCheckpoint(
@@ -121,9 +131,11 @@ public actor CheckpointService {
                 // 5. Count changed files against HEAD
                 let countArgs = headOID.map { ["diff-tree", "-r", "--name-only", "-z", $0, snapshot.treeOID] }
                     ?? ["ls-tree", "-r", "--name-only", "-z", snapshot.treeOID]
-                let changedCount = try await snapshotter.gitPaths(countArgs).count
+                let changedCount = try await snapshotter.gitPaths(countArgs)
+                    .filter { !WorktreeSnapshotter.looksSecret($0) }
+                    .count
 
-                // 6. Optional APFS clonefile(2) backup of selected ignored files (e.g. .env, .env.local)
+                // 6. Optional APFS clonefile(2) backup of selected non-secret ignored files
                 let ignoredClones = try await cloneSelectedIgnoredFiles(
                     worktreeRoot: worktree.rootURL,
                     checkpointID: checkpointID,
@@ -234,6 +246,8 @@ public actor CheckpointService {
         var removals: [String] = []
         /// Submodules or nested repositories that differ. They are reported and never touched.
         var nestedRepositories: [String] = []
+        /// Secret paths or folders containing secrets that a restore would displace. They are left untouched.
+        var skippedSecrets: Set<String> = []
 
         var isEmpty: Bool { installs.isEmpty && removals.isEmpty }
         var touchedPaths: [String] { installs.map(\.path) + removals }
@@ -273,12 +287,14 @@ public actor CheckpointService {
         for position in stride(from: 0, to: fields.count - 1, by: 2) {
             let columns = fields[position].dropFirst().split(separator: " ").map(String.init)
             let path = fields[position + 1]
-            guard columns.count == 5, selection?.contains(path) ?? true else { continue }
+            guard columns.count == 5, !WorktreeSnapshotter.looksSecret(path), selection?.contains(path) ?? true else { continue }
             planned.insert(path)
             if columns[0] == "160000" || columns[1] == "160000" {
                 plan.nestedRepositories.append(path)
             } else if columns[4] == "D" {
                 plan.removals.append(path)
+            } else if let secret = Self.secretCollision(for: path, in: snapshotter.worktree.rootPath) {
+                plan.skippedSecrets.insert(secret)
             } else {
                 plan.installs.append(PlannedInstall(
                     path: path,
@@ -299,12 +315,17 @@ public actor CheckpointService {
             subtle.formUnion(Set(modes.keys).union(live.modes.keys).filter { modes[$0] != live.modes[$0] })
         }
         subtle.subtract(planned)
+        subtle = subtle.filter { !WorktreeSnapshotter.looksSecret($0) }
         if let selection { subtle = subtle.filter(selection.contains) }
         if !subtle.isEmpty {
             for line in try await snapshotter.gitPaths(["ls-tree", "-r", "-z", target.treeOID]) {
                 guard let tab = line.firstIndex(of: "\t") else { continue }
                 let path = String(line[line.index(after: tab)...])
                 guard subtle.contains(path) else { continue }
+                if let secret = Self.secretCollision(for: path, in: snapshotter.worktree.rootPath) {
+                    plan.skippedSecrets.insert(secret)
+                    continue
+                }
                 plan.installs.append(PlannedInstall(
                     path: path,
                     gitMode: String(line.prefix(6)),
@@ -315,6 +336,24 @@ public actor CheckpointService {
             }
         }
         return plan
+    }
+
+    /// Returns the secret file or folder holding a secret that installing `path` would displace, or nil when safe.
+    private static func secretCollision(for path: String, in root: String) -> String? {
+        let parts = path.split(separator: "/").map(String.init)
+        var parent = ""
+        for part in parts.dropLast() {
+            parent = parent.isEmpty ? part : parent + "/" + part
+            let live = root + "/" + parent
+            if WorktreeSnapshotter.looksSecret(parent), WorktreeSnapshotter.exists(live), !WorktreeSnapshotter.isDirectory(live) {
+                return parent
+            }
+        }
+        let live = root + "/" + path
+        if WorktreeSnapshotter.isDirectory(live), WorktreeSnapshotter.containsSecret(in: live, relativeTo: path) {
+            return path
+        }
+        return nil
     }
 
     /// Files or folders chosen for a partial restore.
@@ -390,7 +429,7 @@ public actor CheckpointService {
             selectedPaths: paths,
             changes: changes.sorted { $0.path < $1.path },
             headChangedSinceCheckpoint: liveHead != target.headOID,
-            ignoredClonesAvailable: target.ignoredClones,
+            ignoredClonesAvailable: target.ignoredClones.filter { !WorktreeSnapshotter.looksSecret($0.relativePath) },
             notes: notes
         )
     }
@@ -399,9 +438,14 @@ public actor CheckpointService {
         "The staging area stays as it is, because commits, a merge or a rebase changed since this checkpoint."
 
     private static func notes(for plan: RestorePlan) -> [String] {
-        plan.nestedRepositories.isEmpty ? [] : [
-            "Submodules and nested repositories were left as they are: \(plan.nestedRepositories.sorted().joined(separator: ", "))",
-        ]
+        var result: [String] = []
+        if !plan.nestedRepositories.isEmpty {
+            result.append("Submodules and nested repositories were left as they are: \(plan.nestedRepositories.sorted().joined(separator: ", "))")
+        }
+        if !plan.skippedSecrets.isEmpty {
+            result.append("Secret files and folders containing them were left as they are: \(plan.skippedSecrets.sorted().joined(separator: ", "))")
+        }
+        return result
     }
 
     /// A checkpoint of one worktree must never be written over another one.
@@ -418,7 +462,9 @@ public actor CheckpointService {
         live: WorktreeSnapshot,
         snapshotter: WorktreeSnapshotter
     ) async throws {
-        var unknown = selection.paths.subtracting(checkpoint.ignoredClones.map(\.relativePath))
+        var unknown = selection.paths
+            .subtracting(checkpoint.ignoredClones.map(\.relativePath))
+            .filter { !WorktreeSnapshotter.looksSecret($0) }
         for tree in [checkpoint.treeOID, live.treeOID] where !unknown.isEmpty {
             for path in try await snapshotter.gitPaths(["ls-tree", "-r", "-z", "--name-only", tree]) {
                 unknown.subtract(PathSelection.withParents(path))
@@ -440,7 +486,9 @@ public actor CheckpointService {
         paths: [String]? = nil,
         restoreIgnoredClones: Bool = false,
         useTrashForRemovals: Bool = false,
-        simulateSafetyFailure: Bool = false
+        simulateSafetyFailure: Bool = false,
+        backupIgnoredPatterns: [String] = [],
+        isUndo: Bool = false
     ) async throws -> RestoreResult {
         try await performRestore(
             worktree: worktree,
@@ -449,7 +497,9 @@ public actor CheckpointService {
             restoreStaging: paths == nil,
             restoreIgnoredClones: restoreIgnoredClones,
             useTrashForRemovals: useTrashForRemovals,
-            simulateSafetyFailure: simulateSafetyFailure
+            simulateSafetyFailure: simulateSafetyFailure,
+            backupIgnoredPatterns: backupIgnoredPatterns,
+            isUndo: isUndo
         )
     }
 
@@ -464,6 +514,7 @@ public actor CheckpointService {
             restoreIgnoredClones: result.ignoredFilesRestored,
             useTrashForRemovals: false,
             simulateSafetyFailure: false,
+            backupIgnoredPatterns: [],
             isUndo: true
         )
     }
@@ -476,6 +527,7 @@ public actor CheckpointService {
         restoreIgnoredClones: Bool,
         useTrashForRemovals: Bool,
         simulateSafetyFailure: Bool,
+        backupIgnoredPatterns: [String] = [],
         isUndo: Bool = false
     ) async throws -> RestoreResult {
         try requireSameWorktree(worktree, target)
@@ -502,12 +554,19 @@ public actor CheckpointService {
                 if simulateSafetyFailure {
                     throw DeckelError.safetyCheckpointFailed("Simulated safety capture failure")
                 }
+                let overwrittenClones = target.ignoredClones
+                    .filter { $0.wasDisplaced == true || restoreIgnoredClones }
+                    .map(\.relativePath)
+                let safetyPatterns = Array(
+                    Set(backupIgnoredPatterns + overwrittenClones)
+                        .filter { !WorktreeSnapshotter.looksSecret($0) }
+                ).sorted()
                 sealed = try await sealCheckpoint(
                     worktree: worktree,
                     trigger: .preRestore,
                     label: "Safety backup before restoring '\(target.label)'",
-                    // Whatever ignored file this restore may overwrite has to be in the backup too.
-                    ignoredPatterns: Array(Set([".env", ".env.local"] + target.ignoredClones.map(\.relativePath))).sorted(),
+                    // Whatever non-secret ignored file this restore may overwrite has to be in the backup too.
+                    ignoredPatterns: safetyPatterns,
                     isPinned: true
                 )
             } catch {
@@ -566,7 +625,7 @@ public actor CheckpointService {
             }
             for entry in target.ignoredClones {
                 let selected = selection?.contains(entry.relativePath) ?? true
-                guard selected, entry.wasDisplaced == true || restoreIgnoredClones else { continue }
+                guard selected, !WorktreeSnapshotter.looksSecret(entry.relativePath), entry.wasDisplaced == true || restoreIgnoredClones else { continue }
                 if try writer.putBack(entry) { ignoredFilesRestored = ignoredFilesRestored || entry.wasDisplaced != true }
             }
             // Record moved files with the backup before anything else can fail, so undo always finds them.
@@ -665,6 +724,41 @@ public actor CheckpointService {
         guard let sidecar = target.sidecarCommitOID, let form = loaded.staging else { return }
         try await IndexPublisher.update(worktree: snapshotter.worktree) { path in
             let index = URL(fileURLWithPath: path)
+            // Keep current secret index entries and their flags intact because checkpoints omit them.
+            var secretEntries: [String] = []
+            var assumedSecrets: [String] = []
+            var skippedSecrets: [String] = []
+            var intentToAddSecrets: [String] = []
+            if WorktreeSnapshotter.exists(path) {
+                secretEntries = try await snapshotter.gitPaths(["ls-files", "-s", "-z"], index: index).filter { line in
+                    guard let tab = line.firstIndex(of: "\t") else { return false }
+                    return WorktreeSnapshotter.looksSecret(String(line[line.index(after: tab)...]))
+                }
+                let secretTags = try await snapshotter.taggedEntries(in: index).filter { WorktreeSnapshotter.looksSecret($0.path) }
+                assumedSecrets = Array(Set(secretTags.filter { $0.tag.isLowercase }.map(\.path))).sorted()
+                skippedSecrets = Array(Set(secretTags.filter { $0.tag == "S" || $0.tag == "s" }.map(\.path))).sorted()
+                let status = try await snapshotter.gitPaths(["--no-optional-locks", "status", "--porcelain=v2", "-z", "-uno"], index: index)
+                var idx = 0
+                while idx < status.count {
+                    let entry = status[idx]
+                    if entry.hasPrefix("2 ") {
+                        idx += 2
+                        continue
+                    }
+                    if entry.hasPrefix("1 .A ") {
+                        let fields = entry.split(separator: " ", maxSplits: 8, omittingEmptySubsequences: false)
+                        if fields.count == 9 {
+                            let filePath = String(fields[8])
+                            if WorktreeSnapshotter.looksSecret(filePath) { intentToAddSecrets.append(filePath) }
+                        }
+                    }
+                    idx += 1
+                }
+            }
+            if form == .tree, !secretEntries.isEmpty {
+                // Drop secret entries before read-tree --reset so skip-worktree entries do not fail up-to-date checks.
+                try await snapshotter.removeSecrets(in: index)
+            }
             switch form {
             case .raw:
                 try await snapshotter.git(["cat-file", "blob", "\(sidecar):index"]).write(to: index)
@@ -673,6 +767,22 @@ public actor CheckpointService {
                 try await snapshotter.git(["read-tree", "--reset", "\(sidecar):staged"], index: index)
             case .empty:
                 try await snapshotter.git(["read-tree", "--empty"], index: index)
+            }
+            try await snapshotter.removeSecrets(in: index)
+            if !secretEntries.isEmpty {
+                try await snapshotter.git(["update-index", "-z", "--index-info"], index: index, stdin: WorktreeSnapshotter.joinNUL(secretEntries))
+            }
+            if !intentToAddSecrets.isEmpty {
+                try await snapshotter.git(["update-index", "--force-remove", "-z", "--stdin"], index: index, stdin: WorktreeSnapshotter.joinNUL(intentToAddSecrets))
+                for secretPath in intentToAddSecrets where WorktreeSnapshotter.exists(snapshotter.absolutePath(secretPath)) {
+                    try await snapshotter.git(["add", "-f", "-N", "--", secretPath], index: index)
+                }
+            }
+            if !assumedSecrets.isEmpty {
+                try await snapshotter.git(["update-index", "--assume-unchanged", "-z", "--stdin"], index: index, stdin: WorktreeSnapshotter.joinNUL(assumedSecrets))
+            }
+            if !skippedSecrets.isEmpty {
+                try await snapshotter.git(["update-index", "--skip-worktree", "-z", "--stdin"], index: index, stdin: WorktreeSnapshotter.joinNUL(skippedSecrets))
             }
             // Exits with 1 when files have unstaged edits, which is expected here.
             _ = try await snapshotter.runner.runGit(
@@ -795,7 +905,8 @@ public actor CheckpointService {
             guard !trimmed.isEmpty,
                   !trimmed.contains(".."),
                   !trimmed.hasPrefix("/"),
-                  !trimmed.hasPrefix(".git") else { continue }
+                  !trimmed.hasPrefix(".git"),
+                  !WorktreeSnapshotter.looksSecret(trimmed) else { continue }
 
             let srcURL = worktreeRoot.appendingPathComponent(trimmed)
             var isDir: ObjCBool = false

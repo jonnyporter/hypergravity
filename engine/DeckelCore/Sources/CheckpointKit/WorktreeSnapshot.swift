@@ -130,12 +130,45 @@ struct WorktreeSnapshotter: Sendable {
 
     // MARK: - Files
 
+    private static let envPattern = try! NSRegularExpression(
+        pattern: #"(^|/)(\.envrc|\.env(\.(?!([^/]*\.)?(example|sample|template|dist|defaults|schema)(\.|$))[^/]*)?|(?!([^/]*\.)?(example|sample|template|dist|defaults|schema)(\.|$))[^/]+\.env)$"#,
+        options: [.caseInsensitive]
+    )
+    private static let secretPattern = try! NSRegularExpression(
+        pattern: #"(^|/)(id_(rsa|dsa|ecdsa|ed25519)|[^/]*\.(pem|p12|pfx|key|keystore|jks|kdbx)|\.netrc|\.npmrc|\.pypirc|\.git-credentials|credentials(\.json)?|secrets?\.(json|ya?ml|toml))$"#,
+        options: [.caseInsensitive]
+    )
+
+    /// Matches `looks_secret` in `server/hypergravity_server/files/hiding.py` so secret files never enter snapshots or refs.
+    static func looksSecret(_ path: String) -> Bool {
+        let range = NSRange(path.startIndex..<path.endIndex, in: path)
+        return envPattern.firstMatch(in: path, range: range) != nil
+            || secretPattern.firstMatch(in: path, range: range) != nil
+    }
+
+    /// True when `folder` contains any entry whose relative path matches `looksSecret`.
+    static func containsSecret(in folder: String, relativeTo path: String) -> Bool {
+        guard let walker = FileManager.default.enumerator(atPath: folder) else { return false }
+        for case let item as String in walker {
+            let relative = path.isEmpty ? item : path + "/" + item
+            if looksSecret(relative) { return true }
+        }
+        return false
+    }
+
     /// Writes the current files into a private index and returns their tree.
     /// With `detailed`, also records what a Git tree cannot hold. The index stays when the caller says where.
-    func snapshot(in scratch: URL, detailed: Bool = true, withoutHeaps: Bool = false, keptIndex: URL? = nil) async throws -> WorktreeSnapshot {
+    func snapshot(
+        in scratch: URL,
+        detailed: Bool = true,
+        withoutHeaps: Bool = false,
+        keptIndex: URL? = nil,
+        excludingSecrets: Bool = true
+    ) async throws -> WorktreeSnapshot {
         let index = keptIndex ?? scratch.appendingPathComponent("worktree-\(UUID().uuidString).index")
         defer { if keptIndex == nil { try? FileManager.default.removeItem(at: index) } }
-        if FileManager.default.fileExists(atPath: liveIndexURL.path) {
+        let hasLiveIndex = FileManager.default.fileExists(atPath: liveIndexURL.path)
+        if hasLiveIndex {
             // Not a clone: macOS reports cloning as an event on the original, and the watcher would take that for a change.
             // The time has to stay the same, because Git uses it to notice files that were edited in the same moment.
             guard copyfile(liveIndexURL.path, index.path, nil, copyfile_flags_t(COPYFILE_DATA | COPYFILE_STAT)) == 0 else {
@@ -143,15 +176,23 @@ struct WorktreeSnapshotter: Sendable {
             }
             try await clearHidingFlags(in: index)
         }
+        // Drop secret entries before `git add` so their bytes are never read or hashed into objects.
+        if excludingSecrets {
+            try await removeSecrets(in: index)
+        }
 
         // Git reports a nested repository as one path that ends in a slash. Adding it would store only
         // a pointer to its HEAD (or fail when it has no commits), so it is left out and reported instead.
         let untracked = try await gitPaths(["ls-files", "-o", "--exclude-standard", "-z"], index: index)
         let nested = untracked.filter { $0.hasSuffix("/") }
-        let heaps = withoutHeaps ? FileHeaps(among: untracked, below: worktree.rootPath) : FileHeaps()
-        if !heaps.isEmpty {
-            try await git(["add", "-u", "--sparse"], index: index)
-            let wanted = untracked.filter { !$0.hasSuffix("/") && !heaps.contains($0) }
+        let visibleUntracked = untracked.filter { !$0.hasSuffix("/") && (!excludingSecrets || !Self.looksSecret($0)) }
+        let heaps = withoutHeaps ? FileHeaps(among: visibleUntracked, below: worktree.rootPath) : FileHeaps()
+        // Never run `git add -A` when excluding secrets, or a secret created after `ls-files` would be hashed.
+        if excludingSecrets || !heaps.isEmpty {
+            if hasLiveIndex {
+                try await git(["add", "-u", "--sparse"], index: index)
+            }
+            let wanted = visibleUntracked.filter { !heaps.contains($0) }
             if !wanted.isEmpty {
                 try await git(["add", "--sparse", "--pathspec-from-file=-", "--pathspec-file-nul"], index: index, stdin: Self.joinNUL(wanted))
             }
@@ -179,6 +220,16 @@ struct WorktreeSnapshotter: Sendable {
         return result
     }
 
+    /// Removes secret entries from a private index copy so staged secrets never reach checkpoint refs.
+    @discardableResult
+    func removeSecrets(in index: URL) async throws -> Bool {
+        guard FileManager.default.fileExists(atPath: index.path) else { return false }
+        let secrets = Set(try await gitPaths(["ls-files", "-z"], index: index).filter(Self.looksSecret)).sorted()
+        guard !secrets.isEmpty else { return false }
+        try await git(["update-index", "--force-remove", "-z", "--stdin"], index: index, stdin: Self.joinNUL(secrets))
+        return true
+    }
+
     /// `git add` skips files marked assume-unchanged or skip-worktree. In a private index that would
     /// silently leave a user's local edits out of the checkpoint, so the marks are dropped there.
     private func clearHidingFlags(in index: URL) async throws {
@@ -197,7 +248,7 @@ struct WorktreeSnapshotter: Sendable {
     }
 
     /// Entries of `git ls-files -v`: a status letter and a path.
-    private func taggedEntries(in index: URL) async throws -> [(tag: Character, path: String)] {
+    func taggedEntries(in index: URL) async throws -> [(tag: Character, path: String)] {
         try await gitPaths(["ls-files", "-v", "-z"], index: index).compactMap { line in
             guard let tag = line.first, line.count > 2 else { return nil }
             return (tag, String(line.dropFirst(2)))
@@ -314,6 +365,7 @@ struct WorktreeSnapshotter: Sendable {
         if gitDirNames.contains(where: { $0.hasPrefix("sharedindex.") }) {
             try await git(["update-index", "--no-split-index"], index: index)
         }
+        try await removeSecrets(in: index)
 
         let conflicts = try await gitPaths(["ls-files", "-u", "-z"], index: index)
         if conflicts.isEmpty {
