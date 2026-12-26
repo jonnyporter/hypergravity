@@ -5,20 +5,22 @@ from __future__ import annotations
 import os
 from collections.abc import Callable, Coroutine
 from pathlib import Path
+import sqlite3
 from typing import Annotated, Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi import Path as PathParam
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from . import words
 from .clients import is_this_mac
+from .conversation import is_secret_path, normalize_comment_path
 from .engine import EngineProblem
 from .git_api import Session
 from .git_run import GitProblem
 from .git_work import project_of
-from .models import SessionSummary, Work
+from .models import CommentSide, LineComment, SessionSummary, Work
 from .work_checkpoints import (
     Checkpoint,
     CheckpointConflict,
@@ -30,7 +32,15 @@ from .work_checkpoints import (
     RestoreCheckpointRequest,
     SaveCheckpointRequest,
 )
-from .work_agreed import AgreedAnswer, AgreedConflict, AgreedMissing, AgreedPatch, WorkAgreed
+from .work_agreed import (
+    AgreedAnswer,
+    AgreedConflict,
+    AgreedMissing,
+    AgreedPatch,
+    WorkAgreed,
+    _fresh_values,
+    _merge_net_values,
+)
 from .work_checks import CheckList, CheckProblem, WrittenCheck
 from .work_clashes import ClashPlaces
 from .work_keeper import WorkKeeper
@@ -65,6 +75,49 @@ class FixRequest(BaseModel):
 class LandRequest(BaseModel):
     # For the commit, if something is open. Otherwise it is the title.
     message: str | None = Field(default=None, max_length=20_000)
+
+
+class CreateCommentRequest(BaseModel):
+    path: str = Field(min_length=1, max_length=4096)
+    line: int | None = Field(default=None, ge=1)
+    side: CommentSide = "new"
+    excerpt: str = Field(default="", max_length=2000)
+    body: str = Field(min_length=1, max_length=4000)
+
+    @field_validator("path")
+    @classmethod
+    def _non_blank_path(cls, value: str) -> str:
+        cleaned = normalize_comment_path(value)
+        if not cleaned:
+            raise ValueError("Path cannot be empty.")
+        return cleaned
+
+    @field_validator("body")
+    @classmethod
+    def _non_blank_body(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Comment cannot be empty.")
+        return cleaned
+
+    @field_validator("line", mode="before")
+    @classmethod
+    def _reject_bool_line(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError("line must be an integer")
+        return value
+
+
+class UpdateCommentRequest(BaseModel):
+    body: str = Field(min_length=1, max_length=4000)
+
+    @field_validator("body")
+    @classmethod
+    def _non_blank_body(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Comment cannot be empty.")
+        return cleaned
 
 
 async def _folder(path: Annotated[str, Query(min_length=1, max_length=4096)], request: Request) -> str:
@@ -151,6 +204,65 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
             raise HTTPException(status_code=409, detail=words.NO_SUCH_FOLDER) from exc
         except (CheckProblem, EngineProblem, GitProblem) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/api/sessions/{session_id}/comments", dependencies=guards)
+    async def create_comment(
+        session: Session, body: CreateCommentRequest, request: Request
+    ) -> LineComment:
+        try:
+            scrub = await _comment_scrubber(session, request)
+        except GitProblem as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        is_secret = is_secret_path(body.path)
+        clean_path = scrub(body.path)
+        excerpt = "" if is_secret else scrub(body.excerpt)
+        clean_body = scrub(body.body)
+        try:
+            return await request.app.state.db.add_line_comment(
+                session.id,
+                path=clean_path,
+                line=body.line,
+                side=body.side,
+                excerpt=excerpt,
+                body=clean_body,
+            )
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(status_code=404, detail="Session not found") from exc
+
+    @app.patch("/api/sessions/{session_id}/comments/{cid}", dependencies=guards)
+    async def update_comment(
+        session: Session, cid: str, body: UpdateCommentRequest, request: Request
+    ) -> LineComment:
+        # Check the row before scanning secret files or touching `.git/info/exclude`.
+        state = await request.app.state.db.get_line_comment_state(session.id, cid)
+        if state == "not_found":
+            raise HTTPException(status_code=404, detail="Comment not found")
+        if state == "sent":
+            raise HTTPException(status_code=409, detail=words.COMMENT_ALREADY_SENT)
+        try:
+            scrub = await _comment_scrubber(session, request)
+        except GitProblem as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        status, updated = await request.app.state.db.update_line_comment(
+            session.id, cid, scrub(body.body)
+        )
+        if status == "not_found":
+            raise HTTPException(status_code=404, detail="Comment not found")
+        if status == "sent":
+            raise HTTPException(status_code=409, detail=words.COMMENT_ALREADY_SENT)
+        assert updated is not None
+        return updated
+
+    @app.delete("/api/sessions/{session_id}/comments/{cid}", dependencies=guards)
+    async def delete_comment(
+        session: Session, cid: str, request: Request
+    ) -> dict[str, bool]:
+        status = await request.app.state.db.delete_line_comment(session.id, cid)
+        if status == "not_found":
+            raise HTTPException(status_code=404, detail="Comment not found")
+        if status == "sent":
+            raise HTTPException(status_code=409, detail=words.COMMENT_ALREADY_SENT)
+        return {"deleted": True}
 
     @app.get("/api/sessions/{session_id}/checks", dependencies=guards)
     async def get_checks(session: Session, request: Request) -> CheckAnswer:
@@ -277,6 +389,43 @@ def _agreed_of(request: Request) -> WorkAgreed:
         agreed = WorkAgreed(state.agent, state.projects, state.work)
         state.agreed = agreed
     return agreed
+
+
+async def _comment_scrubber(
+    session: SessionSummary, request: Request
+) -> Callable[[str], str]:
+    agent = request.app.state.agent
+    db = request.app.state.db
+    record = request.app.state.work.record_of(session.id)
+    candidates = (session.workspace_path, session.copy_of, record.project if record else None)
+    folders = tuple(
+        dict.fromkeys(folder for folder in candidates if folder and os.path.isdir(folder))
+    )
+    if not agent.nets.knows(session.id) and folders:
+        try:
+            await agent.nets.begin(session.id, *folders)
+        except Exception:
+            if await db.get_session(session.id) is None:
+                agent.nets.forget(session.id)
+            raise
+        if await db.get_session(session.id) is None:
+            agent.nets.forget(session.id)
+            raise HTTPException(status_code=404, detail="Session not found")
+    try:
+        merged = await _fresh_values(folders)
+    except Exception:
+        if await db.get_session(session.id) is None:
+            agent.nets.forget(session.id)
+        raise
+    _merge_net_values(merged, agent.nets, session.id)
+    if await db.get_session(session.id) is None:
+        agent.nets.forget(session.id)
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    def scrub(text: str) -> str:
+        return agent.nets.out_of(session.id, merged.out_of(text))
+
+    return scrub
 
 
 async def _checks(session: SessionSummary, request: Request) -> CheckAnswer:

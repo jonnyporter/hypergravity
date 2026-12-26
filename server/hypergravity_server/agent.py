@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import math
+import os
 import re
 import time
 import uuid
@@ -26,8 +27,9 @@ from .agents.run import run_agent
 from .db import Database, utc_now
 from .drafts import DraftFollower
 from .files import env
-from .files.hiding import without_secrets
+from .files.hiding import Values, without_secrets
 from .files.net import Nets
+from .work_agreed import _fresh_values, _merge_net_values
 from .git_work import GitProblem, name_copy, take_snapshot
 from .lmstudio import DEFAULT_CONTEXT, AccumulatedToolCall, LMStudioClient, LMStudioError, StreamEvent
 from .localmodels import words as model_words
@@ -65,6 +67,7 @@ from .tools import (
 if TYPE_CHECKING:
     from .files import asked as secret_asked
     from .files.losses import Losses
+    from .work import Agreed
     from .work_keeper import WorkKeeper
 
 logger = logging.getLogger(__name__)
@@ -1247,11 +1250,29 @@ class AgentRunner:
         async with rt.lock:
             if not rt.steer_queue:
                 return []
+
+        session = await self.db.get_session(session_id)
+        attach_comments = False
+        scrub_comment: Callable[[str], str] | None = None
+        # Refresh before clearing `rt.steer_queue` so Stop or cancellation never drops queued steers.
+        if session is not None and await self.db.list_line_comments(session_id):
+            fresh_values = await self._refresh_comment_nets(session)
+            if await self.db.get_session(session_id) is None:
+                self.nets.forget(session_id)
+                async with rt.lock:
+                    rt.steer_queue.clear()
+                return []
+            if fresh_values is not None:
+                attach_comments = True
+                scrub_comment = lambda text: self.nets.out_of(session_id, fresh_values.out_of(text))
+
+        async with rt.lock:
+            if not rt.steer_queue:
+                return []
             pending = list(rt.steer_queue)
             rt.steer_queue.clear()
 
         applied: list[ChatMessage] = []
-        session = await self.db.get_session(session_id)
         by_hand = self.keeper.take_by_hand(session_id) if self.keeper is not None else []
         for steer in pending:
             steer_msg = ChatMessage(
@@ -1264,17 +1285,23 @@ class AgentRunner:
                 created_at=utc_now(),
                 by_hand=by_hand if steer is pending[0] else [],
             )
-            await self.db.add_message(steer_msg)
+            saved = await self.db.add_message(
+                steer_msg,
+                attach_comments=attach_comments and steer is pending[0],
+                scrub=scrub_comment,
+            )
+            if saved is None:
+                break
             await self.broadcaster.broadcast(
                 session_id,
                 {
                     "type": "steer_applied",
                     "steer_id": steer.id,
-                    "message": steer_msg.model_dump(),
+                    "message": saved.model_dump(),
                 },
             )
-            applied.append(steer_msg)
-        if session := await self.db.get_session(session_id):
+            applied.append(saved)
+        if applied and (session := await self.db.get_session(session_id)):
             await self._note_files(session, applied[-1].id, begins_run=False)
         return applied
 
@@ -1349,12 +1376,46 @@ class AgentRunner:
         if not await asyncio.to_thread(instructions.below, session.workspace_path, path, lambda heading: False):
             return ""
         history = await self.db.list_messages(session.id)
-        known = [str(m["content"]) for m in self._write_out(session, history, is_vision=False, nudge=False)]
+        known = [
+            str(m["content"])
+            for m in self._write_out(
+                session, history, is_vision=False, nudge=False, agreed=None, agreed_loaded=True
+            )
+        ]
 
         def is_told(heading: str) -> bool:
             return any(heading in text and conversation.INSTRUCTIONS_BEGIN in text for text in known)
 
         return await asyncio.to_thread(instructions.below, session.workspace_path, path, is_told)
+
+    async def _refresh_comment_nets(
+        self, session: SessionSummary, *, skip_begin: bool = False
+    ) -> Values | None:
+        """Initializes and refreshes secret values; returns None when scanning fails."""
+        record = self.keeper.record_of(session.id) if self.keeper is not None else None
+        candidates = (session.workspace_path, session.copy_of, record.project if record else None)
+        folders = tuple(
+            dict.fromkeys(folder for folder in candidates if folder and os.path.isdir(folder))
+        )
+        if not folders:
+            merged = Values()
+            _merge_net_values(merged, self.nets, session.id)
+            return merged
+        if not skip_begin or not self.nets.knows(session.id):
+            try:
+                async with asyncio.timeout(MAX_SNAPSHOT_SECONDS):
+                    await self.nets.begin(session.id, *folders)
+            except Exception as exc:
+                logger.info("Could not refresh secret net before message: %s", type(exc).__name__)
+                return None
+        try:
+            async with asyncio.timeout(MAX_SNAPSHOT_SECONDS):
+                merged = await _fresh_values(folders)
+        except Exception as exc:
+            logger.info("Could not scan secret files before message: %s", type(exc).__name__)
+            return None
+        _merge_net_values(merged, self.nets, session.id)
+        return merged
 
     async def handle_user_message(
         self,
@@ -1414,6 +1475,27 @@ class AgentRunner:
 
             # Learn `.env` values before db.add_message so search indexing and session titles scrub them.
             keys_learned = await self._learn_keys(session)
+            attach_comments = False
+            scrub_comment: Callable[[str], str] | None = None
+            if asked is None and await self.db.list_line_comments(session_id):
+                record = self.keeper.record_of(session_id) if self.keeper is not None else None
+                known_folders = {folder for folder in (session.workspace_path, session.copy_of) if folder}
+                skip_begin = keys_learned and (
+                    record is None or not record.project or record.project in known_folders
+                )
+                fresh_values = await self._refresh_comment_nets(session, skip_begin=skip_begin)
+                if await self.db.get_session(session_id) is None:
+                    self.nets.forget(session_id)
+                    async with rt.lock:
+                        if rt.active_run_id == run_id:
+                            rt.active_run_id = None
+                            rt.active_state = "idle"
+                            rt.active_started_at = None
+                    return
+                if fresh_values is not None:
+                    attach_comments = True
+                    scrub_comment = lambda text: self.nets.out_of(session_id, fresh_values.out_of(text))
+
             cleaned_images = [img for img in (images or []) if isinstance(img, str) and img]
             user_msg = ChatMessage(
                 id=str(uuid.uuid4()),
@@ -1427,7 +1509,17 @@ class AgentRunner:
                 instructions=await self._new_instructions(session),
                 by_hand=self.keeper.take_by_hand(session_id) if self.keeper is not None else [],
             )
-            await self.db.add_message(user_msg)
+            saved = await self.db.add_message(
+                user_msg, attach_comments=attach_comments, scrub=scrub_comment
+            )
+            if saved is None:
+                async with rt.lock:
+                    if rt.active_run_id == run_id:
+                        rt.active_run_id = None
+                        rt.active_state = "idle"
+                        rt.active_started_at = None
+                return
+            user_msg = saved
 
             if session.title in UNNAMED_TITLES and content.strip():
                 if not keys_learned or not self.nets.knows(session_id):
@@ -1519,22 +1611,82 @@ class AgentRunner:
     def _estimate_group_tokens(group: list[dict[str, Any]]) -> int:
         return conversation.estimate(group)
 
+    def _agreed_of(
+        self,
+        session: SessionSummary,
+        *,
+        scrubber: Callable[[str], str] | None = None,
+    ) -> Agreed | None:
+        if self.keeper is None:
+            return None
+        record = self.keeper.record_of(session.id)
+        if record is None or record.agreed is None:
+            return None
+        scrub = scrubber or (lambda text: self.nets.out_of(session.id, text))
+        chosen = getattr(self.keeper, "_chosen", None)
+        if chosen is None:
+            checks = [scrub(name) for name in record.agreed.checks]
+        else:
+            project = (
+                record.project
+                or (
+                    self.keeper.project_of(session)
+                    if hasattr(self.keeper, "project_of")
+                    else os.path.realpath(session.copy_of or session.workspace_path)
+                )
+            )
+            checks = [scrub(check.name) for check in chosen.of(project).checks]
+        return record.agreed.model_copy(
+            update={
+                "goal": scrub(record.agreed.goal),
+                "decisions": [scrub(item) for item in record.agreed.decisions],
+                "boundaries": [scrub(item) for item in record.agreed.boundaries],
+                "checks": checks,
+            }
+        )
+
+    async def _prepare_agreed(self, session: SessionSummary) -> Agreed | None:
+        if self.keeper is None:
+            return None
+        record = self.keeper.record_of(session.id)
+        if record is None or record.agreed is None:
+            return None
+        fresh_values = await self._refresh_comment_nets(session)
+        if await self.db.get_session(session.id) is None:
+            self.nets.forget(session.id)
+            return None
+        if fresh_values is None:
+            logger.info("Omitting agreed state from prompt because secret scan failed.")
+            return None
+        return self._agreed_of(
+            session,
+            scrubber=lambda text: self.nets.out_of(session.id, fresh_values.out_of(text)),
+        )
+
     def _build_openai_messages(
         self,
         session: SessionSummary,
         history: list[ChatMessage],
         *,
         is_vision: bool = True,
+        agreed: Agreed | None = None,
     ) -> list[dict[str, Any]]:
+        system_content = build_system_prompt(session)
+        ctx_limit = max(1024, int(session.context_length or DEFAULT_CONTEXT))
+        reserve = max(512, min(4096, ctx_limit // 4))
+        base_tokens = self._estimate_group_tokens([{"role": "system", "content": system_content}])
+        base_available = max(256, ctx_limit - reserve - base_tokens)
+        if agreed_text := conversation.told_agreed(
+            agreed, max_chars=conversation.agreed_budget(base_available)
+        ):
+            system_content += f"\n\n{agreed_text}"
         system_msg: dict[str, Any] = {
             "role": "system",
-            "content": build_system_prompt(session),
+            "content": system_content,
         }
         groups = conversation.groups_of(history, is_vision=is_vision)
 
         # Budget history against session.context_length, trimming oldest complete groups (M16).
-        ctx_limit = max(1024, int(session.context_length or DEFAULT_CONTEXT))
-        reserve = max(512, min(4096, ctx_limit // 4))
         system_tokens = self._estimate_group_tokens([system_msg])
         available = max(256, ctx_limit - reserve - system_tokens)
         first = conversation.first_that_fits(groups, available)
@@ -1545,18 +1697,29 @@ class AgentRunner:
         return [system_msg, *(entry for group in groups[first:] for entry in group)]
 
     def _write_out(
-        self, session: SessionSummary, history: list[ChatMessage], *, is_vision: bool, nudge: bool
+        self,
+        session: SessionSummary,
+        history: list[ChatMessage],
+        *,
+        is_vision: bool,
+        nudge: bool,
+        agreed: Agreed | None = None,
+        agreed_loaded: bool = False,
     ) -> list[dict[str, Any]]:
         """The conversation as the model reads it, as long as there is room for."""
         room = self.lmstudio.context_in_use(session.context_length)
+        if not agreed_loaded:
+            agreed = self._agreed_of(session)
         if self.lmstudio.is_ours(session.model_id):
             messages = conversation.write_out(
                 session, history, modes=MODE_INSTRUCTIONS, room=room,
-                stretch=self._rt(session.id).stretch, is_vision=is_vision,
+                stretch=self._rt(session.id).stretch, is_vision=is_vision, agreed=agreed,
             )
         else:
             session = session.model_copy(update={"context_length": room})
-            messages = self._build_openai_messages(session, history, is_vision=is_vision)
+            messages = self._build_openai_messages(
+                session, history, is_vision=is_vision, agreed=agreed
+            )
         return [*messages, {"role": "user", "content": EMPTY_REPLY_NUDGE}] if nudge else messages
 
     async def _ensure_model_loaded(self, session: SessionSummary) -> None:
@@ -1665,7 +1828,12 @@ class AgentRunner:
                 rt.stretch = _steady(rt.stretch, exc.used / estimated)
 
     def _read_ahead(
-        self, session: SessionSummary, history: list[ChatMessage], is_vision: bool
+        self,
+        session: SessionSummary,
+        history: list[ChatMessage],
+        is_vision: bool,
+        *,
+        agreed: Agreed | None = None,
     ) -> None:
         """Lets the model read the conversation as it will be when the next message comes."""
         coming = ChatMessage(
@@ -1675,7 +1843,14 @@ class AgentRunner:
         self.lmstudio.prepare(
             model_id=session.model_id, tools=TOOL_DEFINITIONS, conversation=session.id,
             effort=session.reasoning_effort,
-            messages=self._write_out(session, [*history, coming], is_vision=is_vision, nudge=False),
+            messages=self._write_out(
+                session,
+                [*history, coming],
+                is_vision=is_vision,
+                nudge=False,
+                agreed=agreed,
+                agreed_loaded=True,
+            ),
         )
 
     async def _run_cancellable_step(
@@ -1889,9 +2064,11 @@ class AgentRunner:
                 is_vision = await self._is_model_vision_capable(session.model_id)
 
                 history = await self.db.list_messages(session_id)
+                agreed = await self._prepare_agreed(session)
                 write_out = partial(
                     self._write_out, session, history,
                     is_vision=is_vision, nudge=bool(empty_replies),
+                    agreed=agreed, agreed_loaded=True,
                 )
 
                 # Our own engines say how far they are with reading, LM Studio does not.
@@ -2019,7 +2196,7 @@ class AgentRunner:
                         },
                     )
                     if is_ours:
-                        self._read_ahead(session, [*history, assistant_msg], is_vision)
+                        self._read_ahead(session, [*history, assistant_msg], is_vision, agreed=agreed)
                     return
 
                 empty_replies = 0

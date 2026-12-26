@@ -1543,6 +1543,10 @@ AGREED_CHANGED: Sentence = "Agreed state changed elsewhere. Reload before saving
 # words: draft
 CHECK_HAS_SECRET: Sentence = "Check commands and folders can’t include secret values."
 
+# Someone tried to edit or delete a line comment that was already sent in a message.
+# words: draft
+COMMENT_ALREADY_SENT: Sentence = "This comment was already sent and can’t be changed."
+
 
 # ------------------------------------------------------ custom endpoints
 

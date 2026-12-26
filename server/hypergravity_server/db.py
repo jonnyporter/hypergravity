@@ -10,11 +10,12 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, Literal, TypeVar
 
 import aiosqlite
 
 from .config import get_db_path
+from .conversation import is_secret_path
 from .files.hiding import looks_secret, without_secrets
 from .models import (
     Asked,
@@ -22,13 +23,15 @@ from .models import (
     ApprovalRequest,
     CatalogSnapshot,
     ChatMessage,
+    CommentSide,
     Instructions,
     LastRun,
+    LineComment,
     PlanStep,
     ReasoningEffort,
     RunOutcome,
-    SandboxPolicy,
     SessionSummary,
+    SandboxPolicy,
     ToolCallItem,
     UserQuestion,
 )
@@ -85,6 +88,22 @@ CREATE TABLE IF NOT EXISTS messages (
 
 CREATE INDEX IF NOT EXISTS idx_messages_session_seq
     ON messages(session_id, seq);
+
+CREATE TABLE IF NOT EXISTS line_comments (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    path TEXT NOT NULL,
+    line INTEGER,
+    side TEXT NOT NULL,
+    excerpt TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    sent_in_message_id TEXT,
+    FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_line_comments_session_sent
+    ON line_comments(session_id, sent_in_message_id);
 
 CREATE TABLE IF NOT EXISTS approvals (
     id TEXT PRIMARY KEY,
@@ -487,6 +506,19 @@ def _index_sessions_sync(
 
 def _catalog(stored: str | None) -> CatalogSnapshot | None:
     return CatalogSnapshot.model_validate_json(stored) if stored else None
+
+
+def _row_to_line_comment(row: aiosqlite.Row) -> LineComment:
+    raw_line = row["line"]
+    return LineComment(
+        id=str(row["id"]),
+        path=str(row["path"]),
+        line=int(raw_line) if raw_line is not None else None,
+        side=row["side"],
+        excerpt=str(row["excerpt"]),
+        body=str(row["body"]),
+        created_at=str(row["created_at"]),
+    )
 
 
 @dataclass
@@ -1412,7 +1444,179 @@ class Database:
             said = self.without_values(msg.session_id, said)
         return said[0], said[1], json.dumps(said[2])
 
-    async def add_message(self, msg: ChatMessage) -> ChatMessage | None:
+    async def add_line_comment(
+        self,
+        session_id: str,
+        *,
+        path: str,
+        line: int | None = None,
+        side: CommentSide = "new",
+        excerpt: str = "",
+        body: str,
+        comment_id: str | None = None,
+        created_at: str | None = None,
+    ) -> LineComment:
+        cid = comment_id or str(uuid.uuid4())
+        stamp = created_at or utc_now()
+        is_secret = is_secret_path(path)
+        clean_path = self.without_values(session_id, path)
+        clean_excerpt = "" if is_secret else self.without_values(session_id, excerpt)
+        clean_body = self.without_values(session_id, body)
+        comment = LineComment(
+            id=cid,
+            path=clean_path,
+            line=line,
+            side=side,
+            excerpt=clean_excerpt,
+            body=clean_body,
+            created_at=stamp,
+        )
+
+        async def _op() -> LineComment:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                await conn.execute(
+                    """
+                    INSERT INTO line_comments (
+                        id, session_id, path, line, side, excerpt, body, created_at, sent_in_message_id
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)
+                    """,
+                    (
+                        comment.id,
+                        session_id,
+                        comment.path,
+                        comment.line,
+                        comment.side,
+                        comment.excerpt,
+                        comment.body,
+                        comment.created_at,
+                    ),
+                )
+                await conn.commit()
+            return comment
+
+        return await self._run_write(_op)
+
+    async def list_line_comments(
+        self, session_id: str, *, pending_only: bool = True
+    ) -> list[LineComment]:
+        query = (
+            """
+            SELECT * FROM line_comments
+            WHERE session_id = ? AND sent_in_message_id IS NULL
+            ORDER BY created_at ASC, rowid ASC
+            """
+            if pending_only
+            else """
+            SELECT * FROM line_comments
+            WHERE session_id = ?
+            ORDER BY created_at ASC, rowid ASC
+            """
+        )
+        async with self._connect() as conn:
+            conn.row_factory = aiosqlite.Row
+            await self._configure_conn(conn)
+            async with conn.execute(query, (session_id,)) as cur:
+                rows = await cur.fetchall()
+        return [_row_to_line_comment(row) for row in rows]
+
+    async def get_line_comment_state(
+        self, session_id: str, comment_id: str
+    ) -> Literal["draft", "sent", "not_found"]:
+        async with self._connect() as conn:
+            conn.row_factory = aiosqlite.Row
+            await self._configure_conn(conn)
+            async with conn.execute(
+                "SELECT sent_in_message_id FROM line_comments WHERE id = ? AND session_id = ?",
+                (comment_id, session_id),
+            ) as cur:
+                row = await cur.fetchone()
+        if row is None:
+            return "not_found"
+        return "sent" if row["sent_in_message_id"] is not None else "draft"
+
+    async def update_line_comment(
+        self, session_id: str, comment_id: str, body: str
+    ) -> tuple[Literal["updated", "not_found", "sent"], LineComment | None]:
+        clean_body = self.without_values(session_id, body)
+
+        async def _op() -> tuple[Literal["updated", "not_found", "sent"], LineComment | None]:
+            async with self._connect(isolation_level=None) as conn:
+                conn.row_factory = aiosqlite.Row
+                await self._configure_conn(conn)
+                await conn.execute("BEGIN IMMEDIATE")
+                try:
+                    async with conn.execute(
+                        "SELECT * FROM line_comments WHERE id = ? AND session_id = ?",
+                        (comment_id, session_id),
+                    ) as cur:
+                        row = await cur.fetchone()
+                    if row is None:
+                        await conn.execute("COMMIT")
+                        return "not_found", None
+                    if row["sent_in_message_id"] is not None:
+                        await conn.execute("COMMIT")
+                        return "sent", None
+                    await conn.execute(
+                        """
+                        UPDATE line_comments
+                        SET body = ?
+                        WHERE id = ? AND session_id = ? AND sent_in_message_id IS NULL
+                        """,
+                        (clean_body, comment_id, session_id),
+                    )
+                    async with conn.execute(
+                        "SELECT * FROM line_comments WHERE id = ? AND session_id = ?",
+                        (comment_id, session_id),
+                    ) as cur:
+                        updated = await cur.fetchone()
+                    await conn.execute("COMMIT")
+                    return ("updated", _row_to_line_comment(updated)) if updated is not None else ("not_found", None)
+                except Exception:
+                    await conn.execute("ROLLBACK")
+                    raise
+
+        return await self._run_write(_op)
+
+    async def delete_line_comment(
+        self, session_id: str, comment_id: str
+    ) -> Literal["deleted", "not_found", "sent"]:
+        async def _op() -> Literal["deleted", "not_found", "sent"]:
+            async with self._connect(isolation_level=None) as conn:
+                conn.row_factory = aiosqlite.Row
+                await self._configure_conn(conn)
+                await conn.execute("BEGIN IMMEDIATE")
+                try:
+                    async with conn.execute(
+                        "SELECT sent_in_message_id FROM line_comments WHERE id = ? AND session_id = ?",
+                        (comment_id, session_id),
+                    ) as cur:
+                        row = await cur.fetchone()
+                    if row is None:
+                        await conn.execute("COMMIT")
+                        return "not_found"
+                    if row["sent_in_message_id"] is not None:
+                        await conn.execute("COMMIT")
+                        return "sent"
+                    await conn.execute(
+                        "DELETE FROM line_comments WHERE id = ? AND session_id = ? AND sent_in_message_id IS NULL",
+                        (comment_id, session_id),
+                    )
+                    await conn.execute("COMMIT")
+                    return "deleted"
+                except Exception:
+                    await conn.execute("ROLLBACK")
+                    raise
+
+        return await self._run_write(_op)
+
+    async def add_message(
+        self,
+        msg: ChatMessage,
+        *,
+        attach_comments: bool = False,
+        scrub: Callable[[str], str] | None = None,
+    ) -> ChatMessage | None:
         if self.prepare_search is not None and msg.role in ("user", "assistant"):
             await self.prepare_search(msg.session_id)
         content, reasoning, tool_calls = self._said(msg)
@@ -1429,6 +1633,7 @@ class Database:
 
         async def _op() -> ChatMessage | None:
             async with self._connect(isolation_level=None) as conn:
+                conn.row_factory = aiosqlite.Row
                 await self._configure_conn(conn)
                 await conn.execute("BEGIN IMMEDIATE")
                 try:
@@ -1473,6 +1678,47 @@ class Database:
                             json.dumps(msg.by_hand) if msg.by_hand else None,
                         ),
                     )
+                    attached: list[LineComment] = []
+                    if attach_comments:
+                        async with conn.execute(
+                            """
+                            SELECT * FROM line_comments
+                            WHERE session_id = ? AND sent_in_message_id IS NULL
+                            ORDER BY created_at ASC, rowid ASC
+                            """,
+                            (msg.session_id,),
+                        ) as cur:
+                            draft_rows = await cur.fetchall()
+                        if draft_rows:
+                            scrubber = scrub or (lambda text: self.without_values(msg.session_id, text))
+                            updates: list[tuple[str, str, str, str, str, str]] = []
+                            for draft in draft_rows:
+                                comment = _row_to_line_comment(draft)
+                                is_secret = is_secret_path(comment.path)
+                                clean_path = scrubber(comment.path)
+                                clean_excerpt = "" if is_secret else scrubber(comment.excerpt)
+                                clean_body = scrubber(comment.body)
+                                attached.append(
+                                    comment.model_copy(
+                                        update={
+                                            "path": clean_path,
+                                            "excerpt": clean_excerpt,
+                                            "body": clean_body,
+                                        }
+                                    )
+                                )
+                                updates.append(
+                                    (clean_path, clean_excerpt, clean_body, msg.id, comment.id, msg.session_id)
+                                )
+                            # Persist redacted text back to SQLite so list_messages and later prompts never see raw secrets.
+                            await conn.executemany(
+                                """
+                                UPDATE line_comments
+                                SET path = ?, excerpt = ?, body = ?, sent_in_message_id = ?
+                                WHERE id = ? AND session_id = ? AND sent_in_message_id IS NULL
+                                """,
+                                updates,
+                            )
                     if msg.role in ("user", "assistant"):
                         indexed_body = self.scrub_search(msg.session_id, msg.content)
                         if indexed_body.strip():
@@ -1493,7 +1739,7 @@ class Database:
                 except Exception:
                     await conn.execute("ROLLBACK")
                     raise
-            return msg
+            return msg.model_copy(update={"comments": attached}) if attach_comments else msg
 
         return await self._run_write(_op)
 
@@ -1535,7 +1781,10 @@ class Database:
         await self._run_write(_op)
 
     @staticmethod
-    def _row_to_message(row: aiosqlite.Row) -> ChatMessage:
+    def _row_to_message(
+        row: aiosqlite.Row,
+        comments: list[LineComment] | None = None,
+    ) -> ChatMessage:
         raw_images = json.loads(row["image_data_urls_json"] or "[]")
         raw_tools = json.loads(row["tool_calls_json"] or "[]")
         raw_thinking = row["thinking_seconds"]
@@ -1554,6 +1803,7 @@ class Database:
             instructions=_instructions(row["instructions_json"]),
             catalog=_catalog(row["catalog_json"]),
             by_hand=json.loads(row["by_hand_json"] or "[]"),
+            comments=list(comments) if comments is not None else [],
         )
 
     async def last_instructions(self, session_id: str) -> Instructions | None:
@@ -1587,20 +1837,42 @@ class Database:
         return _catalog(row[0]) if row else None
 
     async def list_messages(self, session_id: str) -> list[ChatMessage]:
-        async with self._connect() as conn:
+        async with self._connect(isolation_level=None) as conn:
             conn.row_factory = aiosqlite.Row
             await self._configure_conn(conn)
-            async with conn.execute(
-                """
-                SELECT * FROM messages
-                WHERE session_id = ?
-                ORDER BY seq ASC, rowid ASC
-                """,
-                (session_id,),
-            ) as cur:
-                rows = await cur.fetchall()
+            await conn.execute("BEGIN")
+            try:
+                async with conn.execute(
+                    """
+                    SELECT * FROM messages
+                    WHERE session_id = ?
+                    ORDER BY seq ASC, rowid ASC
+                    """,
+                    (session_id,),
+                ) as cur:
+                    rows = await cur.fetchall()
+                comments_by_msg: dict[str, list[LineComment]] = {}
+                if rows:
+                    async with conn.execute(
+                        """
+                        SELECT * FROM line_comments
+                        WHERE session_id = ? AND sent_in_message_id IS NOT NULL
+                        ORDER BY created_at ASC, rowid ASC
+                        """,
+                        (session_id,),
+                    ) as cur:
+                        for crow in await cur.fetchall():
+                            mid = str(crow["sent_in_message_id"])
+                            comments_by_msg.setdefault(mid, []).append(_row_to_line_comment(crow))
+                await conn.execute("COMMIT")
+            except Exception:
+                await conn.execute("ROLLBACK")
+                raise
 
-        return [self._row_to_message(row) for row in rows]
+        return [
+            self._row_to_message(row, comments=comments_by_msg.get(str(row["id"])))
+            for row in rows
+        ]
 
     async def find_message_for_step(self, session_id: str, step: str) -> str | None:
         """Return the message containing `step` as a tool call ID, or matching `step` as its ID."""

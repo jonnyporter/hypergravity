@@ -10,13 +10,18 @@ from __future__ import annotations
 
 import hashlib
 import json
+import posixpath
+import re
 import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .files.hiding import looks_secret
 from .models import CatalogSnapshot, ChatMessage, Instructions, SessionSummary
+
+if TYPE_CHECKING:
+    from .work import Agreed
 
 # So many names of files that a person changed by hand are told. The rest is a number.
 _MOST_NAMES = 30
@@ -38,6 +43,9 @@ BEGINNING = (
 
 INSTRUCTIONS_BEGIN = "<project_instructions>"
 INSTRUCTIONS_END = "</project_instructions>"
+AGREED_BEGIN = "<agreed>"
+AGREED_END = "</agreed>"
+_AGREED_TRUNCATED = "[...]"
 _NO_INSTRUCTIONS = "This project has no instructions of its own any more."
 
 CATALOG_BEGIN = "<catalog>"
@@ -72,6 +80,8 @@ class CatalogSkill:
 _ANSWER = 8192
 # How much of a request stays when the conversation has grown far beyond it, in letters.
 _REMINDER = 6000
+AGREED_MAX_CHARS = _REMINDER
+_AGREED_TAG_OPEN_RE = re.compile(r"<(?=\s*/?\s*agreed\b)", re.IGNORECASE)
 
 
 def groups_of(
@@ -277,6 +287,99 @@ def told_by_hand(msg: ChatMessage) -> str:
     return f"[{' '.join(said)}]" if said else ""
 
 
+def agreed_budget(available_tokens: int, limit: int = _REMINDER) -> int:
+    """Caps agreed text to at most one quarter of `available_tokens` (at ~4 chars/token) and `limit`."""
+    return min(limit, max(256, available_tokens))
+
+
+def normalize_comment_path(path: str) -> str:
+    """Normalizes slashes, dot segments, trailing slashes, and invisible characters in a comment path."""
+    cleaned = "".join(
+        ch for ch in path if unicodedata.category(ch) not in ("Cc", "Cf", "Cs", "Co", "Cn")
+    )
+    cleaned = cleaned.replace("\\", "/").strip().rstrip("/").strip()
+    if not cleaned:
+        return ""
+    return posixpath.normpath(cleaned)
+
+
+def is_secret_path(path: str) -> bool:
+    """Whether `path` points to a secret file even with slashes, dot segments, or invisible chars."""
+    if looks_secret(path):
+        return True
+    normalized = normalize_comment_path(path)
+    return bool(normalized) and looks_secret(normalized)
+
+
+def _clean_agreed_text(value: str) -> str:
+    """Drops control and bidi chars, collapses lines, and neutralizes `<agreed>` tags."""
+    spaced = "".join(" " if ch.isspace() else ch for ch in value)
+    cleaned = "".join(
+        ch
+        for ch in spaced
+        if unicodedata.category(ch) not in ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp")
+    )
+    single = " ".join(cleaned.split())
+    return _AGREED_TAG_OPEN_RE.sub("&lt;", single)
+
+
+def told_agreed(agreed: Agreed | None, *, max_chars: int | None = None) -> str:
+    """What was agreed for this piece of work, for every kind of agent."""
+    if agreed is None:
+        return ""
+    lines: list[str] = []
+    if goal := _clean_agreed_text(agreed.goal):
+        lines.append(f"Goal: {goal}")
+    if decisions := [item for raw in agreed.decisions if (item := _clean_agreed_text(raw))]:
+        lines.append("Decisions:\n" + "\n".join(f"- {item}" for item in decisions))
+    if boundaries := [item for raw in agreed.boundaries if (item := _clean_agreed_text(raw))]:
+        lines.append("Boundaries:\n" + "\n".join(f"- {item}" for item in boundaries))
+    if checks := [
+        item for raw in agreed.checks if (item := _clean_catalog_text(raw, _CATALOG_NAME_MAX_CHARS))
+    ]:
+        lines.append("Checks: " + ", ".join(checks))
+    if not lines:
+        return ""
+    full = f"{AGREED_BEGIN}\n" + "\n".join(lines) + f"\n{AGREED_END}"
+    if max_chars is None or len(full) <= max_chars:
+        return full
+    overhead = len(AGREED_BEGIN) + len(AGREED_END) + len(_AGREED_TRUNCATED) + 4
+    budget = max(0, max_chars - overhead)
+    kept: list[str] = []
+    used = 0
+    for line in (sub for block in lines for sub in block.splitlines()):
+        need = len(line) + (1 if kept else 0)
+        if used + need <= budget:
+            kept.append(line)
+            used += need
+        elif not kept and budget > 0:
+            kept.append(line[:budget].rstrip())
+            break
+        else:
+            break
+    if kept and kept[-1] in ("Decisions:", "Boundaries:"):
+        kept.pop()
+    kept.append(_AGREED_TRUNCATED)
+    return f"{AGREED_BEGIN}\n" + "\n".join(kept) + f"\n{AGREED_END}"
+
+
+def told_comments(msg: ChatMessage) -> str:
+    """Line comments sent with this message, for every kind of agent. Never includes secret file excerpts."""
+    if not msg.comments:
+        return ""
+    items: list[str] = []
+    for comment in msg.comments:
+        where = quoted(comment.path)
+        if comment.line is not None:
+            where = f"{where} line {comment.line} ({comment.side})"
+        excerpt = "" if is_secret_path(comment.path) else comment.excerpt.strip()
+        if excerpt:
+            items.append(f"- {where}: {comment.body}\n  Line: {quoted(excerpt)}")
+        else:
+            items.append(f"- {where}: {comment.body}")
+    return "Line comments from the person on the changes:\n" + "\n".join(items)
+
+
 def _some(paths: list[str]) -> str:
     more = f" and {left} more" if (left := len(paths) - _MOST_NAMES) > 0 else ""
     return ", ".join(quoted(path) for path in paths[:_MOST_NAMES]) + more
@@ -319,7 +422,7 @@ def _said(msg: ChatMessage, is_vision: bool) -> str | list[dict[str, Any]]:
     text = msg.content
     if msg.role == "steer":
         text = f"[User steering update]: {text}" if text else "[User steering update]"
-    text = _below_each_other(told_by_hand(msg), text)
+    text = _below_each_other(told_by_hand(msg), told_comments(msg), text)
     if msg.catalog is not None:
         text = _below_each_other(catalog_as_told(msg.catalog), text)
     if msg.instructions is not None:
@@ -376,6 +479,7 @@ def write_out(
     room: int,
     stretch: float = 1.0,
     is_vision: bool = True,
+    agreed: Agreed | None = None,
 ) -> Group:
     """`room` is the longest conversation in tokens, `stretch` how many real tokens there are for
     each one that is estimated here, and `modes` what to tell the model about each mode."""
@@ -385,11 +489,13 @@ def write_out(
     available = max(256, int((room - reserve) / stretch) - estimate([beginning]))
     first, reminder = 0, min(_REMINDER, room // 2)
     said = [m for m in history if m.role in ("user", "steer")]
-    if sum(map(estimate, groups)) > available:
+    agreed_text = told_agreed(agreed, max_chars=agreed_budget(available, reminder))
+    agreed_tokens = len(agreed_text) // 4 if agreed_text else 0
+    if sum(map(estimate, groups)) + agreed_tokens > available:
         _forget_old_thoughts(groups)
         # What the project asks for and its catalog are told again when they were cut off.
         again = last_told(history)
-        base_free = reminder // 4 + 200 + (len(again.text) // 4 if again else 0)
+        base_free = reminder // 4 + 200 + (len(again.text) // 4 if again else 0) + agreed_tokens
         first = first_that_fits(groups, max(256, available - base_free))
         cat_number = next(
             (n for n in range(len(said) - 1, -1, -1) if said[n].catalog is not None),
@@ -400,7 +506,7 @@ def write_out(
             if user_groups[cat_number] < first:
                 cat_free = (len(again_catalog.text) + len(CATALOG_BEGIN) + len(CATALOG_END)) // 4
                 first = first_that_fits(groups, max(256, available - base_free - cat_free))
-    kept = _with_notes(session, groups, said, modes, first, reminder)
+    kept = _with_notes(session, groups, said, modes, first, reminder, agreed_text)
     return [beginning, *(entry for group in kept for entry in group)]
 
 
@@ -425,7 +531,7 @@ def _forget_old_thoughts(groups: list[Group]) -> None:
 
 def _with_notes(
     session: SessionSummary, groups: list[Group], said: list[ChatMessage],
-    modes: Mapping[str, str], first: int, reminder: int,
+    modes: Mapping[str, str], first: int, reminder: int, agreed_text: str = "",
 ) -> list[Group]:
     """Tells the folder, mode, instructions, and catalog where they are new or were cut off."""
     kept, told, number = [], None, -1
@@ -448,12 +554,13 @@ def _with_notes(
                 # The model works on this right now, so it must not forget it.
                 again = as_told(asks) if asks and asks.text else ""
                 again_catalog = catalog_as_told(catalog) if catalog and catalog.text else ""
+                note = _below_each_other(_note(session, mode, modes, True), agreed_text)
                 kept.append(
                     _reminder(
                         group,
                         again,
                         again_catalog,
-                        _note(session, mode, modes, True),
+                        note,
                         reminder,
                         has_catalog=own_catalog is not None,
                     )
@@ -464,9 +571,13 @@ def _with_notes(
             told is None and first > 0 and own_catalog is None and bool(catalog and catalog.text)
         )
         if told is None or mode != told:
+            note = _note(session, mode, modes, first > 0 and told is None)
+            # Place agreed on the first kept user message so later turns stay append-only.
+            if agreed_text and told is None:
+                note = _below_each_other(note, agreed_text)
             group = _headed(
                 group,
-                _note(session, mode, modes, first > 0 and told is None),
+                note,
                 has_catalog=own_catalog is not None,
                 instructions_note=as_told(asks) if needs_instructions and asks else "",
                 catalog_note=catalog_as_told(catalog) if needs_catalog and catalog else "",

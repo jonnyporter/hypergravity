@@ -194,6 +194,21 @@ class CatalogSnapshot(BaseModel):
     text: str = Field(default="", exclude=True)
 
 
+CommentSide = Literal["new", "old", "context"]
+
+
+class LineComment(BaseModel):
+    """A comment left on a line in Changes, sent with the next message from the person."""
+
+    id: str
+    path: str
+    line: int | None = None
+    side: CommentSide = "new"
+    excerpt: str = ""
+    body: str
+    created_at: str
+
+
 class ChatMessage(BaseModel):
     id: str
     session_id: str
@@ -215,6 +230,8 @@ class ChatMessage(BaseModel):
     # Files that the person had changed by hand since the message before, as seen from the folder of the session.
     # The agent is told their names.
     by_hand: list[str] = Field(default_factory=list)
+    # Comments left on changed lines that were sent with this message.
+    comments: list[LineComment] = Field(default_factory=list)
 
 
 class ApprovalRequest(BaseModel):
