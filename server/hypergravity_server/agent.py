@@ -19,10 +19,12 @@ import httpx
 from fastapi import WebSocket
 
 from . import conversation, instructions
+from . import words as app_words
 from .agents import AGENT_NAMES, LOCAL_AGENT, AgentCatalog
 from .agents.run import run_agent
 from .db import Database, utc_now
 from .drafts import DraftFollower
+from .files import env
 from .files.hiding import without_secrets
 from .files.net import Nets
 from .git_work import GitProblem, name_copy, take_snapshot
@@ -59,6 +61,7 @@ from .tools import (
 )
 
 if TYPE_CHECKING:
+    from .files import asked as secret_asked
     from .files.losses import Losses
     from .work_keeper import WorkKeeper
 
@@ -198,6 +201,7 @@ def build_system_prompt(session: SessionSummary) -> str:
         "- Use read-only tools (list_dir, find_files, read_file, search_files, git_status, git_diff) to inspect before editing.\n"
         "- Use update_plan to maintain a clear checklist and update_focus to update the live status pill.\n"
         "- Use ask_user when you need an explicit decision from the user.\n"
+        "- Use ask_for_key when you need a secret or API key from the user; it goes straight to .env.\n"
         "- Use edit_file for surgical changes, write_file for new or full files, and run_command for shell tasks.\n"
         "- Keep answers clear, concise, and grounded in actual tool outputs."
     )
@@ -346,6 +350,8 @@ class SessionBroadcaster:
         self._subscribers: dict[str, dict[WebSocket, _Subscriber]] = {}
         # Hears every event before the clients do, also when there are none.
         self.on_event: Callable[[str, dict[str, Any]], None] = lambda session_id, event: None
+        # What a newly connected socket needs to know right away.
+        self.on_connect: Callable[[str], list[dict[str, Any]]] = lambda session_id: []
         # Takes the values of `.env` out of everything that is said.
         self.nets: Nets | None = None
 
@@ -357,7 +363,10 @@ class SessionBroadcaster:
         existing = subs.get(ws)
         if existing is not None:
             existing.stop()
-        subs[ws] = _Subscriber(session_id, ws, self.disconnect)
+        sub = _Subscriber(session_id, ws, self.disconnect)
+        subs[ws] = sub
+        for event in self.on_connect(session_id):
+            sub.enqueue(event if self.nets is None else self.nets.out_of(session_id, event))
 
     def disconnect(self, session_id: str, ws: WebSocket) -> None:
         subs = self._subscribers.get(session_id)
@@ -557,6 +566,8 @@ class AgentRunner:
         self.keeper: WorkKeeper | None = None
         # Keeps encrypted snapshots of files with keys before each run, when there is one.
         self.losses: Losses | None = None
+        # Open requests for keys from agents, when there is one.
+        self.asked: secret_asked.Asked | None = None
         # No value of a file with keys gets to the apps or into the database, whoever has said it.
         self.nets = broadcaster.nets = Nets()
         db.without_values = self.nets.out_of
@@ -664,11 +675,21 @@ class AgentRunner:
         async with rt.lock:
             rt.policy_revision += 1
             fut_ids = self.approvals.invalidate_for_session(session_id)
+            fut_secret_ids = (
+                self.asked.cancel_for_session(session_id, "Workspace changed before the person answered.")
+                if workspace_changed and self.asked is not None
+                else []
+            )
         db_ids = await self.db.cancel_pending_approvals(session_id)
         for aid in sorted(set(fut_ids) | set(db_ids)):
             await self.broadcaster.broadcast(
                 session_id,
                 {"type": "approval_cancelled", "approval_id": aid},
+            )
+        for sid in fut_secret_ids:
+            await self.broadcaster.broadcast(
+                session_id,
+                {"type": "secret_cancelled", "id": sid},
             )
 
     async def _end_run(
@@ -682,8 +703,11 @@ class AgentRunner:
         """Stores why the work ended, and gives it back for the status that tells everyone."""
         active_run_id = run_id or self._rt(session_id).active_run_id
         run = await self.db.end_run(session_id, outcome, detail)
-        if run is not None and active_run_id is not None:
-            await self._after_run(session_id, active_run_id)
+        if run is not None:
+            if self.asked is not None:
+                await self.asked.stop(session_id)
+            if active_run_id is not None:
+                await self._after_run(session_id, active_run_id)
         return run.model_dump() if run is not None else None
 
     async def _after_run(self, session_id: str, run_id: str) -> None:
@@ -764,6 +788,7 @@ class AgentRunner:
             if target_task is not None and not target_task.done():
                 target_task.cancel()
 
+            fut_secret_ids = self.asked.cancel_for_session(session_id) if self.asked is not None else []
             commit_task = rt.in_flight_commit
 
         if load_task is not None:
@@ -801,6 +826,13 @@ class AgentRunner:
                 session_id,
                 {"type": "question_cancelled", "question_id": qid},
             )
+        for sid in fut_secret_ids:
+            await self.broadcaster.broadcast(
+                session_id,
+                {"type": "secret_cancelled", "id": sid},
+            )
+        if self.asked is not None:
+            await self.asked.stop(session_id)
         for steer in cancelled_steers:
             await self.broadcaster.broadcast(
                 session_id,
@@ -1085,6 +1117,7 @@ class AgentRunner:
         steer_mode = "interrupt" if mode == "interrupt" else "queue"
         fut_app_ids: list[str] = []
         fut_q_ids: list[str] = []
+        fut_secret_ids: list[str] = []
         start_fresh = False
 
         async with rt.lock:
@@ -1118,6 +1151,7 @@ class AgentRunner:
                         rt.active_step_task.cancel()
                     fut_app_ids = self.approvals.cancel_for_session(session_id)
                     fut_q_ids = self.questions.cancel_for_session(session_id)
+                    fut_secret_ids = self.asked.cancel_for_session(session_id) if self.asked is not None else []
 
         if start_fresh:
             await self.handle_user_message(session_id, cleaned, images=cleaned_images)
@@ -1140,6 +1174,11 @@ class AgentRunner:
                 await self.broadcaster.broadcast(
                     session_id,
                     {"type": "question_cancelled", "question_id": qid},
+                )
+            for sid in fut_secret_ids:
+                await self.broadcaster.broadcast(
+                    session_id,
+                    {"type": "secret_cancelled", "id": sid},
                 )
 
     async def cancel_steer(self, session_id: str, steer_id: str) -> bool:
@@ -2224,6 +2263,54 @@ class AgentRunner:
 
             tc.status = "completed"
             tc.output = f"User answered: {answer}"
+            await self.db.update_message(assistant_msg)
+            await self.broadcaster.broadcast(
+                session_id,
+                {
+                    "type": "tool_call_updated",
+                    "message_id": assistant_msg.id,
+                    "tool_call": tc.model_dump(),
+                },
+            )
+            return
+
+        if tc.name == "ask_for_key":
+            if self.asked is None:
+                await self._emit_tool_validation_error(
+                    session_id, assistant_msg, tc, "Asking for keys is not available."
+                )
+                return
+
+            name = arguments["name"]
+            why = arguments["why"]
+            allowed = env.may_be_new(name) and not env.is_risky(name)
+
+            rt = self._rt(session_id)
+            async with rt.lock:
+                if rt.stopping_run_id == run_id:
+                    raise asyncio.CancelledError()
+
+            tc.status = "waiting_answer" if allowed else "running"
+            await self.db.update_message(assistant_msg)
+            await self.broadcaster.broadcast(
+                session_id,
+                {
+                    "type": "tool_call_started",
+                    "message_id": assistant_msg.id,
+                    "tool_call": tc.model_dump(),
+                },
+            )
+            if allowed:
+                await self._set_status_and_broadcast(
+                    session_id, "waiting_answer", app_words.wants_a_key(name)
+                )
+
+            session = await self.db.get_session(session_id)
+            who = AGENT_NAMES.get(session.agent_id) if session is not None else None
+            answer = await self.asked.ask(session_id, name, why, who)
+
+            tc.status = "completed"
+            tc.output = answer
             await self.db.update_message(assistant_msg)
             await self.broadcaster.broadcast(
                 session_id,

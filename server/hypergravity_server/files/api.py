@@ -11,10 +11,11 @@ from fastapi import Depends, FastAPI, Query, Request, Response, WebSocket, WebSo
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from .. import words
 from ..clients import RELAY_HOST, is_this_mac
+from .asked import Asked
 from .finding import Finder
 from .keys import Keys
 from .losses import Losses
@@ -86,6 +87,17 @@ class MakeKeysRequest(BaseModel):
 
 class PutBackKeysRequest(BaseModel):
     names: _Names | None = None
+
+
+class AnswerSecretRequest(BaseModel):
+    value: Annotated[str, Field(max_length=64 * 1024)] | None = Field(default=None, repr=False)
+    refused: bool = False
+
+    @model_validator(mode="after")
+    def _one_of_two(self) -> AnswerSecretRequest:
+        if (self.value is not None) == self.refused:
+            raise ValueError("Give a value or refuse, one of the two.")
+        return self
 
 
 def may_see_keys(host: str | None) -> bool:
@@ -201,6 +213,10 @@ def register_file_routes(
 
     def losses(request: Request) -> Losses:
         found: Losses = request.app.state.losses
+        return found
+
+    def asked(request: Request) -> Asked:
+        found: Asked = request.app.state.asked
         return found
 
     def is_safe(request: Request) -> bool:
@@ -323,6 +339,12 @@ def register_file_routes(
     ) -> dict[str, Any]:
         await _wait_for_watches(request.app.state)
         return await losses(request).back(place, id, body.names)
+
+    @app.post("/api/secrets/{id}", dependencies=with_values)
+    async def answer_secret(id: str, body: AnswerSecretRequest, request: Request) -> dict[str, Any]:
+        await _wait_for_watches(request.app.state)
+        await asked(request).answer(id, body.value, refused=body.refused)
+        return {}
 
     @app.websocket(FILES_SOCKET)
     async def files_socket(websocket: WebSocket) -> None:

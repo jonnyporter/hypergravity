@@ -1334,3 +1334,18 @@ NOT_A_NAME_FOR_KEYS: Sentence = "Names can only have letters, digits, and unders
 # Too odd a mix of quotes and signs for one line. Nothing was written, and the page of the file as text can do it.
 # words: draft
 KEYS_NEED_THE_TEXT: Sentence = "Nothing was saved, programs could misread this value. Edit the file as text instead."
+
+
+# An agent asked for a key to put into `.env` and waits for the person to enter or decline it.
+# words: draft
+def wants_a_key(name: str) -> Line:
+    return f"Waiting for {name}"
+
+
+# Someone answered a request for a key that is no longer open, for example on another device.
+# words: draft
+NO_SUCH_SECRET: Sentence = "This request is no longer waiting for an answer."
+
+# Someone sent a blank value for a requested key instead of entering one or declining.
+# words: draft
+EMPTY_SECRET: Sentence = "Enter a value, or decline the request."

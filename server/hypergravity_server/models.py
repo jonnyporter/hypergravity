@@ -241,7 +241,7 @@ class OtherStep(BaseModel):
 
 
 class WorkAsks(BaseModel):
-    kind: Literal["approval", "question"]
+    kind: Literal["approval", "question", "secret"]
     id: str
 
 

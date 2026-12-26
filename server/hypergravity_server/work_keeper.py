@@ -17,6 +17,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from . import words
 from .agents.catalog import AGENT_NAMES
 from .engine import Engine, EngineProblem
 from .git_merge import with_marks
@@ -40,8 +41,8 @@ logger = logging.getLogger(__name__)
 
 # Steps that change nothing. Everything else that is not a named change of a file may change any file.
 _ONLY_LOOKS = {
-    "ask_user", "find_files", "git_diff", "git_status", "list_dir", "read_file", "search_files", "update_focus",
-    "update_plan", "web_fetch", "web_search",
+    "ask_for_key", "ask_user", "find_files", "git_diff", "git_status", "list_dir", "read_file", "search_files",
+    "update_focus", "update_plan", "web_fetch", "web_search",
 }  # fmt: skip
 _CHANGES = {"edit_file", "write_file"}
 # Writing a file and telling about it are not the same moment.
@@ -253,6 +254,8 @@ class WorkKeeper:
         await self.save(session_id)
 
     def _is_open(self, asks: WorkAsks) -> bool:
+        if asks.kind == "secret":
+            return self._agent.asked is not None and self._agent.asked.has_live_waiter(asks.id)
         waiters = self._agent.approvals if asks.kind == "approval" else self._agent.questions
         return waiters.has_live_waiter(asks.id)[0]
 
@@ -435,8 +438,15 @@ class WorkKeeper:
                 asks = WorkAsks(kind="question", id=question["id"])
                 self.live(session_id).asking[asks.id] = (asks, question_of(question["question"]), False)
                 self.is_news(session_id)
+            case "secret_required":
+                secret = event["secret"]
+                asks = WorkAsks(kind="secret", id=secret["id"])
+                self.live(session_id).asking[asks.id] = (asks, words.wants_a_key(secret["name"]), False)
+                self.is_news(session_id)
             case "approval_cancelled" | "question_cancelled":
                 self.live(session_id).asking.pop(event.get("approval_id") or event.get("question_id") or "", None)
+            case "secret_cancelled":
+                self.live(session_id).asking.pop(event.get("id") or "", None)
             case "plan_updated" | "message_created":
                 pass
             case _:

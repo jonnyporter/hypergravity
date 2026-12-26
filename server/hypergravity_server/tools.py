@@ -63,7 +63,7 @@ READ_ONLY_TOOLS = frozenset(
         "git_diff",
     }
 )
-COORDINATION_TOOLS = frozenset({"update_plan", "update_focus", "ask_user"})
+COORDINATION_TOOLS = frozenset({"update_plan", "update_focus", "ask_user", "ask_for_key"})
 APPROVAL_REQUIRED_TOOLS = frozenset({"edit_file", "write_file", "run_command"})
 ALL_TOOLS = READ_ONLY_TOOLS | COORDINATION_TOOLS | APPROVAL_REQUIRED_TOOLS
 
@@ -369,6 +369,29 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "ask_for_key",
+            "description": (
+                "Ask the user for a secret or API key. The value is saved directly to .env and never shown to you."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "Environment variable name, such as STRIPE_KEY.",
+                    },
+                    "why": {
+                        "type": "string",
+                        "description": "Short reason why this key is needed.",
+                    },
+                },
+                "required": ["name", "why"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "edit_file",
             "description": "Replace exact target text in an existing file inside the workspace. Blocked in ask/plan modes; requires approval in agent mode unless auto-approve is enabled.",
             "parameters": {
@@ -572,6 +595,15 @@ def validate_tool_arguments(tool_name: str, arguments: dict[str, Any]) -> dict[s
             "options": options,
             "allow_custom": allow_custom,
         }
+
+    if tool_name == "ask_for_key":
+        name = arguments.get("name")
+        why = arguments.get("why")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("ask_for_key requires a non-empty string 'name'")
+        if not isinstance(why, str) or not why.strip():
+            raise ValueError("ask_for_key requires a non-empty string 'why'")
+        return {"name": name.strip(), "why": why.strip()}
 
     raise ValueError(f"Unknown tool: {tool_name}")
 

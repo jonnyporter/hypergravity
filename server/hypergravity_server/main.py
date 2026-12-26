@@ -47,6 +47,7 @@ from .config import (
 from .db import Database
 from .engine import Engine
 from .files.api import register_file_routes
+from .files.asked import Asked
 from .files.disk import clear_workshop
 from .files.finding import Finder
 from .files.keys import Keys
@@ -373,6 +374,8 @@ def create_app(
         agent.losses = losses
         keys.on_change = losses.by_person
         await losses.start()
+        app.state.asked = asked = Asked(agent, keys)
+        agent.asked = asked
         app.state.wormhole = None
         app.state.clients = ClientTracker()
         app.state.live_sockets = set()
@@ -414,6 +417,7 @@ def create_app(
             await files.close()
             await steps.close()
             await agent.shutdown()
+            await asked.close()
             await work.close()
             await lm_client.close()
             await app.state.model_memory.close()

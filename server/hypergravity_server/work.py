@@ -225,7 +225,7 @@ class Now:
 
 
 _ORDER = (
-    "approval", "question", "limit", "lost", "not_landed", "clash", "checks_failed", "failed", "stopped",
+    "approval", "question", "secret", "limit", "lost", "not_landed", "clash", "checks_failed", "failed", "stopped",
 )  # fmt: skip
 _READY, _WORKING, _DONE = len(_ORDER), len(_ORDER) + 1, len(_ORDER) + 2
 _FAR = 10**13
@@ -345,9 +345,9 @@ def _quiet(step: WorkStep) -> WorkStep:
 def _asking(record: WorkRecord, now: Now) -> Work:
     assert now.asks is not None
     facts = _facts(record, now)
-    if now.asks.kind == "question":
+    if now.asks.kind in ("question", "secret"):
         return Work(
-            state="needs_you", why="question", line=now.asks_line, asks=now.asks,
+            state="needs_you", why=now.asks.kind, line=now.asks_line, asks=now.asks,
             next=WorkStep(do="answer", title=words.ANSWER), **facts,
         )  # fmt: skip
     also = [OtherStep(do="refuse", title=words.REFUSE)]
