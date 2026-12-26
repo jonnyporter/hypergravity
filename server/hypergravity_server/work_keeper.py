@@ -1020,6 +1020,12 @@ class WorkKeeper:
         usage = [(entry.used, entry.resets_at) for entry in info.usage]
         return limit_of(run.detail, info.id, AGENT_NAMES.get(info.id, info.name), usage)
 
+    async def _record_landed(self, session_id: str) -> None:
+        try:
+            await self._agent.outcomes.record_landed(session_id)
+        except Exception as exc:
+            logger.warning("Could not record landed outcome: %s", type(exc).__name__)
+
     # Asking the engine
 
     def _look_later(self, session_id: str) -> None:
@@ -1093,7 +1099,15 @@ class WorkKeeper:
                 if 0 < live.too_short <= _LONG_LOOKS:
                     self._look_later(session_id)
                 live.unseen -= seen
+                prev_proven = record.proven
+                was_in_main = record.facts is not None and record.facts.is_in_main
                 _remember_proof(record, facts)
+                if (
+                    facts.is_in_main
+                    and not was_in_main
+                    and (facts.landed.tip or facts.tip) != prev_proven
+                ):
+                    await self._record_landed(session_id)
                 if facts.is_in_main and live.landing is None:
                     # The helper ended after the merge and before it could say so.
                     record.landing_pending = False

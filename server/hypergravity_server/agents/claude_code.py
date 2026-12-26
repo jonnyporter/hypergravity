@@ -16,7 +16,8 @@ from typing import Any
 from ..config import get_config_path
 from ..efforts import nearest
 from ..files.rules import claude_config_folder, for_claude_code
-from ..models import PlanStep, SessionSummary
+from ..models import PlanStep, RunOutcome, SessionSummary
+from ..outcomes import record_ending
 from ..tools import _make_unified_diff
 from ..words import clean_error, clean_said, program_failed, sign_in_first
 from ..work_details import limit_of, moment
@@ -68,6 +69,7 @@ class ClaudeCode:
         self._provisional: set[str] = set()
         self._provisional_children: defaultdict[str, set[str]] = defaultdict(set)
         self._helper_names: dict[str, str] = {}
+        self._last_model: str | None = None
         # The steps that its output has told of. The question about one comes over another line.
         self._told: defaultdict[str, asyncio.Event] = defaultdict(asyncio.Event)
 
@@ -184,10 +186,12 @@ class ClaudeCode:
                 "parent_tool_use_id": None,
             }
         )
+        self._last_model = None
+        ending: Ending | None = None
         try:
             while (message := await process.read()) is not None:
                 if ending := await self._take(message):
-                    return ending
+                    break
         except asyncio.CancelledError:
             self._turn.close_prompt()
             # It writes down what it has done until then, and goes on from there next time.
@@ -195,6 +199,9 @@ class ClaudeCode:
             self._process = None
             await asyncio.shield(process.stop(patience=2.0))
             raise
+        if ending is not None:
+            await record_ending(self._turn, ending, model_id=self._last_model)
+            return ending
         self._process = None
         await process.stop()
         detail = process.last_error()
@@ -382,25 +389,37 @@ class ClaudeCode:
 
     def _ending(self, message: dict[str, Any]) -> Ending:
         self.ref = message.get("session_id") or self.ref
+        tokens_in, tokens_cached, tokens_out, resolved_model = _usage_counts(message)
+        self._last_model = resolved_model
+
+        def done(outcome: RunOutcome, detail: str | None = None) -> Ending:
+            return Ending(
+                outcome=outcome,
+                detail=detail,
+                tokens_in=tokens_in,
+                tokens_cached=tokens_cached,
+                tokens_out=tokens_out,
+            )
+
         words = str(message.get("result") or "").strip()
         if not message.get("is_error"):
-            return Ending("completed" if self._turn.has_spoken or words else "empty")
+            return done("completed" if self._turn.has_spoken or words else "empty")
         subtype = message.get("subtype")
         if subtype == "error_max_turns":
-            return Ending("turn_limit", str(message.get("num_turns") or ""))
+            return done("turn_limit", str(message.get("num_turns") or ""))
         errors = "; ".join(
             part for e in message.get("errors") or [] if (part := clean_said(str(e)))
         )
         detail = clean_said(words) or errors
         if not detail:
-            return Ending("error", "Claude Code couldn’t finish the turn and gave no details.")  # words: draft
+            return done("error", "Claude Code couldn’t finish the turn and gave no details.")  # words: draft
         if "/login" in detail or "authentication" in detail.lower():
-            return Ending("error", sign_in_first("Claude Code"))
+            return done("error", sign_in_first("Claude Code"))
         if (hit := limit_of(detail, "", "", [])) is not None:
             parsed = moment(hit.until) if hit.until else None
             self._note_limit(parsed.timestamp() if parsed is not None else None)
-            return Ending("error", clean_error(detail))
-        return Ending(
+            return done("error", clean_error(detail))
+        return done(
             "error",
             program_failed(
                 "Claude Code couldn’t finish the turn.",  # words: draft
@@ -622,3 +641,63 @@ def _usage(info: dict[str, Any]) -> list[dict[str, Any]]:
         for key, window in (info.get("unifiedWindows") or {}).items()
         if isinstance(window, dict) and window.get("utilization") is not None
     ]  # fmt: skip
+
+
+def _non_neg_int(value: Any) -> int:
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _usage_counts(message: dict[str, Any]) -> tuple[int | None, int | None, int | None, str | None]:
+    """Extract (tokens_in, tokens_cached, tokens_out, resolved_model) from a Claude Code result."""
+    resolved_model: str | None = None
+    model_usage = message.get("modelUsage")
+    model_items: list[tuple[str, dict[str, Any]]] = []
+    if isinstance(model_usage, dict):
+        model_items = [
+            (str(name), data) for name, data in model_usage.items() if isinstance(data, dict)
+        ]
+        if model_items:
+            def _weight(item: tuple[str, dict[str, Any]]) -> int:
+                data = item[1]
+                return (
+                    _non_neg_int(data.get("inputTokens"))
+                    + _non_neg_int(data.get("cacheCreationInputTokens"))
+                    + _non_neg_int(data.get("cacheReadInputTokens"))
+                    + _non_neg_int(data.get("outputTokens"))
+                )
+
+            resolved_model = max(model_items, key=_weight)[0]
+
+    usage = message.get("usage")
+    usage_keys = (
+        "input_tokens",
+        "cache_creation_input_tokens",
+        "cache_read_input_tokens",
+        "output_tokens",
+    )
+    if isinstance(usage, dict) and any(usage.get(k) is not None for k in usage_keys):
+        uncached = _non_neg_int(usage.get("input_tokens"))
+        cache_create = _non_neg_int(usage.get("cache_creation_input_tokens"))
+        cache_read = _non_neg_int(usage.get("cache_read_input_tokens"))
+        out = _non_neg_int(usage.get("output_tokens"))
+        return (uncached + cache_create + cache_read, cache_read, out, resolved_model)
+
+    model_keys = (
+        "inputTokens",
+        "cacheCreationInputTokens",
+        "cacheReadInputTokens",
+        "outputTokens",
+    )
+    if model_items and any(
+        data.get(k) is not None for _, data in model_items for k in model_keys
+    ):
+        uncached = sum(_non_neg_int(d.get("inputTokens")) for _, d in model_items)
+        cache_create = sum(_non_neg_int(d.get("cacheCreationInputTokens")) for _, d in model_items)
+        cache_read = sum(_non_neg_int(d.get("cacheReadInputTokens")) for _, d in model_items)
+        out = sum(_non_neg_int(d.get("outputTokens")) for _, d in model_items)
+        return (uncached + cache_create + cache_read, cache_read, out, resolved_model)
+
+    return (None, None, None, resolved_model)

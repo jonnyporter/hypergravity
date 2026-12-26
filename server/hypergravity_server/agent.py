@@ -34,6 +34,7 @@ from .git_work import GitProblem, name_copy, take_snapshot
 from .lmstudio import DEFAULT_CONTEXT, AccumulatedToolCall, LMStudioClient, LMStudioError, StreamEvent
 from .localmodels import words as model_words
 from .localmodels.process import ConversationTooLong, EngineError
+from .outcomes import Outcomes
 from .work_details import limit_of
 from .models import (
     Asked,
@@ -42,6 +43,7 @@ from .models import (
     ApprovalRequest,
     ChatMessage,
     Instructions,
+    LastRun,
     LoadModelRequest,
     PlanStep,
     PlanStepStatus,
@@ -578,6 +580,10 @@ class _SessionRuntime:
     steer_queue: list[QueuedSteer] = field(default_factory=list)
     # How many tokens its conversation really has for each one that is estimated.
     stretch: float = 1.0
+    run_tokens_in: int = 0
+    run_tokens_cached: int = 0
+    run_tokens_out: int = 0
+    run_saw_usage: bool = False
 
 
 class AgentRunner:
@@ -612,6 +618,7 @@ class AgentRunner:
         # No value of a file with keys gets to the apps or into the database, whoever has said it.
         self.nets = broadcaster.nets = Nets()
         db.without_values = self.nets.out_of
+        self.outcomes = Outcomes(db)
 
     def _rt(self, session_id: str) -> _SessionRuntime:
         rt = self._runtimes.get(session_id)
@@ -733,6 +740,63 @@ class AgentRunner:
                 {"type": "secret_cancelled", "id": sid},
             )
 
+    def _take_run_usage(self, session_id: str) -> tuple[int | None, int | None, int | None]:
+        rt = self._rt(session_id)
+        usage = (
+            (rt.run_tokens_in, rt.run_tokens_cached, rt.run_tokens_out)
+            if rt.run_saw_usage
+            else (None, None, None)
+        )
+        rt.run_tokens_in = 0
+        rt.run_tokens_cached = 0
+        rt.run_tokens_out = 0
+        rt.run_saw_usage = False
+        return usage
+
+    async def _close_run(
+        self,
+        session_id: str,
+        outcome: RunOutcome,
+        detail: str | None = None,
+        *,
+        run_id: str | None = None,
+    ) -> tuple[LastRun | None, str | None, tuple[int | None, int | None, int | None]]:
+        active_run_id = run_id or self._rt(session_id).active_run_id
+        run = await self.db.end_run(session_id, outcome, detail)
+        usage = self._take_run_usage(session_id) if run is not None else (None, None, None)
+        return run, active_run_id, usage
+
+    def _spawn_end_run(
+        self,
+        session_id: str,
+        run: LastRun | None,
+        active_run_id: str | None,
+        usage: tuple[int | None, int | None, int | None],
+    ) -> asyncio.Task[None] | None:
+        if run is None:
+            return None
+        task = asyncio.create_task(
+            self._finish_end_run(session_id, run, active_run_id, usage)
+        )
+        self._closing.add(task)
+        task.add_done_callback(self._closing.discard)
+        return task
+
+    async def _finish_end_run(
+        self,
+        session_id: str,
+        run: LastRun | None,
+        active_run_id: str | None,
+        usage: tuple[int | None, int | None, int | None],
+    ) -> None:
+        if run is None:
+            return
+        if self.asked is not None:
+            await self.asked.stop(session_id)
+        if active_run_id is not None:
+            await self._after_run(session_id, active_run_id)
+            await self._record_outcome(session_id, active_run_id, run, usage)
+
     async def _end_run(
         self,
         session_id: str,
@@ -742,14 +806,50 @@ class AgentRunner:
         run_id: str | None = None,
     ) -> dict[str, Any] | None:
         """Stores why the work ended, and gives it back for the status that tells everyone."""
-        active_run_id = run_id or self._rt(session_id).active_run_id
-        run = await self.db.end_run(session_id, outcome, detail)
-        if run is not None:
-            if self.asked is not None:
-                await self.asked.stop(session_id)
-            if active_run_id is not None:
-                await self._after_run(session_id, active_run_id)
+        run, active_run_id, usage = await self._close_run(
+            session_id, outcome, detail, run_id=run_id
+        )
+        await self._finish_end_run(session_id, run, active_run_id, usage)
         return run.model_dump() if run is not None else None
+
+    async def _record_outcome(
+        self,
+        session_id: str,
+        run_id: str,
+        run: LastRun,
+        usage: tuple[int | None, int | None, int | None],
+    ) -> None:
+        tokens_in, tokens_cached, tokens_out = usage
+        try:
+            session = await self.db.get_session(session_id, include_deleted=True)
+            if session is None:
+                return
+            project_path = (
+                self.keeper.project_of(session)
+                if self.keeper is not None
+                else os.path.realpath(session.copy_of or session.workspace_path)
+            )
+            extra = [session.workspace_path]
+            if session.copy_of:
+                extra.append(session.copy_of)
+            async with asyncio.timeout(MAX_SNAPSHOT_SECONDS):
+                await self.outcomes.finish_run(
+                    session_id=session_id,
+                    run_id=run_id,
+                    project_path=project_path,
+                    agent_id=session.agent_id,
+                    model_id=session.model_id,
+                    outcome=run.outcome,
+                    detail=run.detail,
+                    started_at=run.started_at,
+                    ended_at=run.ended_at,
+                    tokens_in=tokens_in,
+                    tokens_cached=tokens_cached,
+                    tokens_out=tokens_out,
+                    extra_folders=extra,
+                )
+        except Exception as exc:
+            logger.warning("Could not record outcome for run: %s", type(exc).__name__)
 
     async def _after_run(self, session_id: str, run_id: str) -> None:
         if self.losses is None:
@@ -771,12 +871,16 @@ class AgentRunner:
             # After an error the message stays in line. It goes out with the next one.
             if rt.steer_queue and outcome != "error":
                 return False
-            last_run = await self._end_run(session_id, outcome, detail, run_id=run_id)
+            run, active_run_id, usage = await self._close_run(
+                session_id, outcome, detail, run_id=run_id
+            )
             if rt.active_run_id == run_id:
                 rt.active_run_id = None
                 rt.active_task = None
                 rt.active_state = "idle"
                 rt.active_started_at = None
+        end_task = self._spawn_end_run(session_id, run, active_run_id, usage)
+        last_run = run.model_dump() if run is not None else None
         if outcome == "error" and detail:
             await self.broadcaster.broadcast(session_id, {"type": "error", "message": detail})
         await self.broadcaster.broadcast(
@@ -789,6 +893,8 @@ class AgentRunner:
                 "last_run": last_run,
             },
         )
+        if end_task is not None:
+            await asyncio.shield(end_task)
         return True
 
     async def wait_for_approval(
@@ -1456,6 +1562,10 @@ class AgentRunner:
             rt.active_started_at = started_at
             rt.pending_interrupt = False
             rt.interrupted_step_gen = 0
+            rt.run_tokens_in = 0
+            rt.run_tokens_cached = 0
+            rt.run_tokens_out = 0
+            rt.run_saw_usage = False
 
         try:
             await self.db.begin_run(session_id, started_at)
@@ -1949,6 +2059,14 @@ class AgentRunner:
                 if event.kind in ("waiting", "loading", "remembering", "reading"):
                     await self._tell_before_words(session, event)
                 elif event.kind == "speed":
+                    rt = self._rt(session.id)
+                    kept = max(0, int(event.figures.get("kept") or 0))
+                    read = max(0, int(event.figures.get("read") or 0))
+                    written = max(0, int(event.figures.get("written") or 0))
+                    rt.run_tokens_in += kept + read
+                    rt.run_tokens_cached += kept
+                    rt.run_tokens_out += written
+                    rt.run_saw_usage = True
                     await self.broadcaster.broadcast(
                         session.id,
                         {"type": "model_speed", "message_id": assistant_msg.id, **event.figures},
@@ -2164,7 +2282,9 @@ class AgentRunner:
 
                     # Atomically check steer queue before transitioning running -> idle (M01).
                     should_continue = False
-                    last_run = None
+                    run: LastRun | None = None
+                    active_run_id: str | None = None
+                    usage: tuple[int | None, int | None, int | None] = (None, None, None)
                     async with rt.lock:
                         if rt.steer_queue:
                             should_continue = True
@@ -2174,7 +2294,9 @@ class AgentRunner:
                             ):
                                 max_turns += 1
                         else:
-                            last_run = await self._end_run(session_id, outcome, run_id=run_id)
+                            run, active_run_id, usage = await self._close_run(
+                                session_id, outcome, run_id=run_id
+                            )
                             if rt.active_run_id == run_id:
                                 rt.active_run_id = None
                                 rt.active_task = None
@@ -2184,6 +2306,9 @@ class AgentRunner:
                         empty_replies = 0
                         turn += 1
                         continue
+
+                    end_task = self._spawn_end_run(session_id, run, active_run_id, usage)
+                    last_run = run.model_dump() if run is not None else None
 
                     await self.broadcaster.broadcast(
                         session_id,
@@ -2195,6 +2320,8 @@ class AgentRunner:
                             "last_run": last_run,
                         },
                     )
+                    if end_task is not None:
+                        await asyncio.shield(end_task)
                     if is_ours:
                         self._read_ahead(session, [*history, assistant_msg], is_vision, agreed=agreed)
                     return
@@ -2266,7 +2393,9 @@ class AgentRunner:
 
                 # If at turn limit with queued steers, extend up to cap or reject steers cleanly (M01).
                 if turn + 1 >= max_turns:
-                    last_run = None
+                    run = None
+                    active_run_id = None
+                    usage = (None, None, None)
                     async with rt.lock:
                         has_steers = bool(rt.steer_queue)
                         if has_steers and max_turns < MAX_TOOL_TURNS + MAX_STEER_EXTENSION_TURNS:
@@ -2275,7 +2404,7 @@ class AgentRunner:
                         else:
                             leftover_steers = list(rt.steer_queue)
                             rt.steer_queue.clear()
-                            last_run = await self._end_run(
+                            run, active_run_id, usage = await self._close_run(
                                 session_id, "turn_limit", str(turn + 1), run_id=run_id
                             )
                             if rt.active_run_id == run_id:
@@ -2286,6 +2415,8 @@ class AgentRunner:
                     if turn + 1 < max_turns:
                         turn += 1
                         continue
+                    end_task = self._spawn_end_run(session_id, run, active_run_id, usage)
+                    last_run = run.model_dump() if run is not None else None
                     for st in leftover_steers:
                         await self.broadcaster.broadcast(
                             session_id,
@@ -2314,6 +2445,8 @@ class AgentRunner:
                             "last_run": last_run,
                         },
                     )
+                    if end_task is not None:
+                        await asyncio.shield(end_task)
                     return
 
                 turn += 1

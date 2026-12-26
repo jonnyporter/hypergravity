@@ -12,6 +12,7 @@ from .. import __version__
 from ..efforts import nearest
 from ..files.rules import FOR_AGENTS
 from ..models import PlanStep, SessionSummary
+from ..outcomes import record_ending
 from ..tools import _make_unified_diff
 from ..words import clean_error, program_failed, sign_in_first
 from ..work_details import limit_of, moment
@@ -75,6 +76,11 @@ class Codex:
         # Maps spawned child thread IDs to the collabAgentToolCall that started them.
         self._child_parents: dict[str, str] = {}
         self._helper_names: dict[str, str] = {}
+        self._turn_usage: dict[str, list[int]] = {}
+        self._turn_totals: dict[str, tuple[int, int, int]] = {}
+        self._last_total: tuple[int, int, int] | None = None
+        self._turn_start_total: tuple[int, int, int] | None = None
+        self._started_resumed = bool(ref)
 
     async def open(self) -> None:
         await self._bridge.start()
@@ -144,6 +150,9 @@ class Codex:
         self._done = asyncio.get_running_loop().create_future()
         self._turn_id = None
         self._ended.clear()
+        self._turn_usage.clear()
+        self._turn_totals.clear()
+        self._turn_start_total = self._last_total
         await self._turn.status("thinking", "Thinking")
         try:
             turn_params: dict[str, Any] = {
@@ -159,13 +168,16 @@ class Codex:
                 turn_params["effort"] = effort
             started = await self._ask("turn/start", turn_params)
             self._turn_id = str(started["turn"]["id"])
+            self._fold_pending_usage(self._turn_id)
             if early := self._ended.get(self._turn_id):
                 self._complete(early)
-            return await peer.until(self._done)
+            ending = await peer.until(self._done)
         except asyncio.CancelledError:
             self._turn.close_prompt()
             await asyncio.shield(self._interrupt())
             raise
+        await record_ending(self._turn, ending)
+        return ending
 
     def _mcp_configs(self) -> list[dict[str, Any]]:
         if not self._bridge.is_running:
@@ -293,11 +305,48 @@ class Codex:
                 )
             case "account/rateLimits/updated":
                 self._note_usage(usage_of(params.get("rateLimits") or {}))
+            case "thread/tokenUsage/updated":
+                self._note_token_usage(params)
             case "error":
                 if params.get("willRetry"):
                     await turn.status("thinking", "Retrying")
             case "turn/completed":
                 self._complete(params.get("turn") or {})
+
+    def _fold_pending_usage(self, turn_id: str) -> None:
+        pending = self._turn_usage.pop("", None)
+        if pending is not None:
+            current = self._turn_usage.get(turn_id)
+            if current is None:
+                self._turn_usage[turn_id] = pending
+            else:
+                current[0] += pending[0]
+                current[1] += pending[1]
+                current[2] += pending[2]
+        pending_total = self._turn_totals.pop("", None)
+        if pending_total is not None:
+            existing_total = self._turn_totals.get(turn_id)
+            if existing_total is None or sum(pending_total) >= sum(existing_total):
+                self._turn_totals[turn_id] = pending_total
+
+    def _note_token_usage(self, params: dict[str, Any]) -> None:
+        token_usage = params.get("tokenUsage")
+        if not isinstance(token_usage, dict):
+            return
+        key = str(params.get("turnId") or self._turn_id or "")
+        last = _token_counts(token_usage.get("last"))
+        total = _token_counts(token_usage.get("total"))
+        if total is not None:
+            self._last_total = total
+            self._turn_totals[key] = total
+        if last is not None:
+            current = self._turn_usage.get(key)
+            if current is None:
+                self._turn_usage[key] = list(last)
+            else:
+                current[0] += last[0]
+                current[1] += last[1]
+                current[2] += last[2]
 
     def _complete(self, turn: dict[str, Any]) -> None:
         if self._done is None or self._done.done():
@@ -308,14 +357,46 @@ class Codex:
             return
         if turn.get("id") not in (None, self._turn_id):
             return
+        key = str(turn.get("id") or self._turn_id or "")
+        self._fold_pending_usage(key)
+        usage = self._turn_usage.pop(key, None)
+        latest_total = self._turn_totals.pop(key, None)
+        start_total = self._turn_start_total
+        if (
+            latest_total is not None
+            and start_total is not None
+            and all(latest_total[i] >= start_total[i] for i in range(3))
+        ):
+            # Prefer cumulative delta so mixed total-only and last updates stay exact.
+            tokens_in = latest_total[0] - start_total[0]
+            tokens_cached = latest_total[1] - start_total[1]
+            tokens_out = latest_total[2] - start_total[2]
+        elif usage is not None:
+            tokens_in, tokens_cached, tokens_out = usage[0], usage[1], usage[2]
+        elif latest_total is not None and not self._started_resumed:
+            tokens_in, tokens_cached, tokens_out = latest_total
+        else:
+            fallback = _token_counts(turn.get("usage"))
+            tokens_in, tokens_cached, tokens_out = fallback if fallback is not None else (None, None, None)
         if turn.get("status") == "failed":
             detail = _in_words(str((turn.get("error") or {}).get("message") or ""))
             self._note_limit_if_hit(detail)
-            self._done.set_result(Ending("error", detail))
+            self._done.set_result(
+                Ending("error", detail, tokens_in=tokens_in, tokens_cached=tokens_cached, tokens_out=tokens_out)
+            )
         elif turn.get("status") == "interrupted":
-            self._done.set_result(Ending("stopped"))
+            self._done.set_result(
+                Ending("stopped", tokens_in=tokens_in, tokens_cached=tokens_cached, tokens_out=tokens_out)
+            )
         else:
-            self._done.set_result(Ending("completed" if self._turn.has_spoken else "empty"))
+            self._done.set_result(
+                Ending(
+                    "completed" if self._turn.has_spoken else "empty",
+                    tokens_in=tokens_in,
+                    tokens_cached=tokens_cached,
+                    tokens_out=tokens_out,
+                )
+            )
 
     def _record_child_threads(self, item: dict[str, Any], step_id: str) -> None:
         receivers = item.get("receiverThreadIds")
@@ -600,3 +681,33 @@ def usage_of(limits: dict[str, Any]) -> list[dict[str, Any]]:
             }
         )
     return found
+
+
+def _non_neg_int(value: Any) -> int:
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _token_counts(raw: Any) -> tuple[int, int, int] | None:
+    """Extract (tokens_in, tokens_cached, tokens_out) from a Codex usage object."""
+    if not isinstance(raw, dict):
+        return None
+    keys = (
+        "inputTokens",
+        "outputTokens",
+        "cachedInputTokens",
+        "input_tokens",
+        "output_tokens",
+        "cached_input_tokens",
+    )
+    if not any(raw.get(k) is not None for k in keys):
+        return None
+    inp = _non_neg_int(raw["inputTokens"] if raw.get("inputTokens") is not None else raw.get("input_tokens"))
+    cached = _non_neg_int(
+        raw["cachedInputTokens"] if raw.get("cachedInputTokens") is not None else raw.get("cached_input_tokens")
+    )
+    out = _non_neg_int(raw["outputTokens"] if raw.get("outputTokens") is not None else raw.get("output_tokens"))
+    # OpenAI/Codex reports cached tokens as a subset of input tokens; guard against separate counts.
+    return (max(inp, cached), cached, out)

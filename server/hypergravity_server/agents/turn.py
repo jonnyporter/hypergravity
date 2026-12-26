@@ -43,6 +43,9 @@ class Ending:
 
     outcome: RunOutcome = "completed"
     detail: str | None = None
+    tokens_in: int | None = None
+    tokens_cached: int | None = None
+    tokens_out: int | None = None
 
 
 class AgentTurn:

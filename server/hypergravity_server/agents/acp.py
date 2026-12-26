@@ -12,6 +12,7 @@ from .. import __version__
 from ..efforts import nearest
 from ..files.rules import FOR_AGENTS
 from ..models import PlanStep, SessionSummary
+from ..outcomes import record_ending
 from ..tools import _make_unified_diff
 from ..words import clean_error, program_failed
 from ..work_details import limit_of
@@ -228,12 +229,36 @@ class AcpAgent:
         finally:
             follows.cancel()
             await asyncio.gather(follows, return_exceptions=True)
+        tokens_in, tokens_cached, tokens_out = _usage_of(answer)
         reason = str((answer or {}).get("stopReason") or "end_turn")
         if reason == "refusal":
-            return Ending("error", f"{self._name} refused this request.")
-        if outcome := _ENDINGS.get(reason):
-            return Ending(outcome)  # type: ignore[arg-type]
-        return Ending("completed" if self._turn.has_spoken else "empty")
+            ending = Ending(
+                "error",
+                f"{self._name} refused this request.",
+                tokens_in=tokens_in,
+                tokens_cached=tokens_cached,
+                tokens_out=tokens_out,
+            )
+        elif outcome := _ENDINGS.get(reason):
+            ending = Ending(
+                outcome,  # type: ignore[arg-type]
+                tokens_in=tokens_in,
+                tokens_cached=tokens_cached,
+                tokens_out=tokens_out,
+            )
+        else:
+            ending = Ending(
+                "completed" if self._turn.has_spoken else "empty",
+                tokens_in=tokens_in,
+                tokens_cached=tokens_cached,
+                tokens_out=tokens_out,
+            )
+        await record_ending(
+            self._turn,
+            ending,
+            model_id=self._set.get("model") or self._default_model,
+        )
+        return ending
 
     async def _settle_choices(self, session: SessionSummary) -> None:
         await self._settle_mode(session)
@@ -486,3 +511,63 @@ def _output(step: dict[str, Any]) -> str | None:
     if isinstance(raw, dict):
         return next((str(raw[k]) for k in ("output", "stdout", "text", "result") if raw.get(k)), None)
     return None
+
+
+def _non_neg_int(value: Any) -> int:
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _first_present(mapping: dict[str, Any], *keys: str) -> Any:
+    for key in keys:
+        if mapping.get(key) is not None:
+            return mapping[key]
+    return None
+
+
+def _usage_of(answer: Any) -> tuple[int | None, int | None, int | None]:
+    """Extract (tokens_in, tokens_cached, tokens_out) from an ACP session/prompt response."""
+    usage = answer.get("usage") if isinstance(answer, dict) else None
+    if not isinstance(usage, dict):
+        return (None, None, None)
+    raw_in = _first_present(usage, "inputTokens", "input_tokens")
+    raw_out = _first_present(usage, "outputTokens", "output_tokens")
+    raw_cached_read = _first_present(usage, "cachedReadTokens", "cached_read_tokens")
+    raw_cached_write = _first_present(
+        usage, "cachedWriteTokens", "cached_write_tokens", "cacheCreationTokens", "cache_creation_tokens"
+    )
+    raw_cached_in = _first_present(usage, "cachedInputTokens", "cached_input_tokens")
+    if all(v is None for v in (raw_in, raw_out, raw_cached_read, raw_cached_write, raw_cached_in)):
+        return (None, None, None)
+    inp = _non_neg_int(raw_in)
+    out = _non_neg_int(raw_out)
+    thought = _non_neg_int(
+        _first_present(usage, "thoughtTokens", "thought_tokens", "reasoningTokens", "reasoning_tokens")
+    )
+    if raw_cached_read is not None or raw_cached_write is not None:
+        cached_read = _non_neg_int(raw_cached_read)
+        cached_write = _non_neg_int(raw_cached_write)
+        raw_total = _first_present(usage, "totalTokens", "total_tokens")
+        if raw_total is not None:
+            total = _non_neg_int(raw_total)
+            if total == inp + out + thought:
+                return (max(inp, cached_read), cached_read, out)
+            if total == inp + cached_write + out + thought:
+                return (max(inp, cached_read) + cached_write, cached_read, out)
+            if total == inp + cached_read + cached_write + out + thought:
+                return (inp + cached_read + cached_write, cached_read, out)
+            if thought:
+                if total == inp + out:
+                    return (max(inp, cached_read), cached_read, out)
+                if total == inp + cached_write + out:
+                    return (max(inp, cached_read) + cached_write, cached_read, out)
+                if total == inp + cached_read + cached_write + out:
+                    return (inp + cached_read + cached_write, cached_read, out)
+            return (max(inp, cached_read) + cached_write, cached_read, out)
+        return (inp + cached_read + cached_write, cached_read, out)
+    if raw_cached_in is not None:
+        cached_in = _non_neg_int(raw_cached_in)
+        return (max(inp, cached_in), cached_in, out)
+    return (inp, 0, out)

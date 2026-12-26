@@ -1755,3 +1755,15 @@ STARTER_PROMPTS: dict[str, Message] = {
     "summarize": "Summarize the files in this folder and what each one is for.",
     "organize": "Review the files in this folder and suggest how to clean up and organize them.",
 }
+
+# ------------------------------------------------------------- outcomes
+
+# Shown in record/cost session lists when the session has been deleted.
+# words: draft
+DELETED_SESSION: Part = "Deleted session"
+
+
+# Recorded in outcomes when files are restored to an earlier snapshot.
+# words: draft
+def reverted_files(files: int) -> str:
+    return f"Reverted {count(files, 'file')}"

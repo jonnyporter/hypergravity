@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from collections.abc import Callable, Coroutine
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 
-from . import git_work
+from . import git_work, words
 from .git_work import GitProblem, GitState, PullRequest, Restore
 from .models import (
     BranchRequest,
@@ -16,6 +18,9 @@ from .models import (
     RestoreRequest,
     SessionSummary,
 )
+
+logger = logging.getLogger(__name__)
+_RECORD_TIMEOUT_SECONDS = 8.0
 
 
 async def _found(session_id: str, request: Request) -> SessionSummary:
@@ -106,5 +111,25 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
                     status_code=409, detail=f"“{other.title}” is working in this folder. Stop it first."
                 )
         found = await tried(git_work.go_back(session.workspace_path, session.id, body.message_id))
+        if found.files:
+            project_path = request.app.state.work.project_of(session)
+            extra = [session.workspace_path]
+            if session.copy_of:
+                extra.append(session.copy_of)
+            try:
+                async with asyncio.timeout(_RECORD_TIMEOUT_SECONDS):
+                    if body.message_id == "undo":
+                        await request.app.state.agent.outcomes.undo_last_revert(session.id)
+                    else:
+                        await request.app.state.agent.outcomes.record_revert(
+                            session_id=session.id,
+                            project_path=project_path,
+                            agent_id=session.agent_id,
+                            model_id=session.model_id,
+                            detail=words.reverted_files(len(found.files)),
+                            extra_folders=extra,
+                        )
+            except Exception as exc:
+                logger.warning("Could not record revert outcome: %s", type(exc).__name__)
         request.app.state.work.look_soon(session.id)
         return found
