@@ -8,8 +8,11 @@ struct Worker: Equatable, Hashable, Sendable {
 
     var agentID = Worker.local
     var modelID: String
+    /// Nil for this Mac, otherwise the ID of the remote place running this worker.
+    var placeID: String? = nil
 
     var isLocal: Bool { agentID == Worker.local }
+    var isOnThisMac: Bool { placeID == nil || placeID == PlaceInfo.localID }
 }
 
 /// One of the other agents that can work here: Claude Code, Codex or Antigravity. It is the
@@ -185,6 +188,9 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
     var hasKey = false
     var updateCommand: String?
     var supportsHelpers = false
+    /// Set when this agent belongs to a remote place rather than this Mac.
+    var placeID: String? = nil
+    var placeName: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, name, state, detail, version, models, usage, command, install, plan, notes
@@ -200,6 +206,8 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
         case hasKey = "has_key"
         case updateCommand = "update_command"
         case supportsHelpers = "supports_helpers"
+        case placeID = "place_id"
+        case placeName = "place_name"
     }
 
     init(
@@ -225,7 +233,9 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
         baseURL: String? = nil,
         hasKey: Bool = false,
         updateCommand: String? = nil,
-        supportsHelpers: Bool = false
+        supportsHelpers: Bool = false,
+        placeID: String? = nil,
+        placeName: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -250,6 +260,8 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
         self.hasKey = hasKey
         self.updateCommand = Self.nonEmpty(updateCommand)
         self.supportsHelpers = supportsHelpers
+        self.placeID = Self.nonEmpty(placeID)
+        self.placeName = Self.nonEmpty(placeName)
     }
 
     init(from decoder: Decoder) throws {
@@ -277,6 +289,8 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
         hasKey = c.kindly(.hasKey) ?? false
         updateCommand = Self.nonEmpty(c.kindly(.updateCommand))
         supportsHelpers = c.kindly(.supportsHelpers) ?? false
+        placeID = Self.nonEmpty(c.kindly(.placeID))
+        placeName = Self.nonEmpty(c.kindly(.placeName))
     }
 
     private static func nonEmpty(_ raw: String?) -> String? {
@@ -318,7 +332,7 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
     }
 
     /// Its first choice, for someone who has not chosen.
-    var worker: Worker { Worker(agentID: id, modelID: defaultModel) }
+    var worker: Worker { Worker(agentID: id, modelID: defaultModel, placeID: placeID) }
 
     /// Current models first, then earlier versions behind one quiet row, keeping the helper's order.
     struct ModelSections: Equatable, Sendable {
@@ -617,22 +631,64 @@ struct WorkerPickerModel: Equatable, Sendable {
 }
 
 extension Worker {
+    private static func normalizedPlaceID(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty,
+              trimmed != PlaceInfo.localID else {
+            return nil
+        }
+        return trimmed
+    }
+
+    private func matchesPlace(of agent: AgentInfo) -> Bool {
+        Self.normalizedPlaceID(agent.placeID) == Self.normalizedPlaceID(placeID)
+    }
+
+    private func matchingAgent(in agents: [AgentInfo]) -> AgentInfo? {
+        agents.first { $0.id == agentID && matchesPlace(of: $0) }
+    }
+
     /// "Claude Code, Opus", or the name of the model on this Mac.
     func name(models: [ModelInfo], agents: [AgentInfo]) -> String {
-        if isLocal { return models.first { $0.id == modelID }?.displayName ?? PathWords.name(modelID) }
-        let agent = AgentInfo.name(of: agentID, in: agents)
+        if isLocal {
+            guard isOnThisMac else { return PathWords.name(modelID) }
+            return models.first { $0.id == modelID }?.displayName ?? PathWords.name(modelID)
+        }
+        let matched = matchingAgent(in: agents)
+        let agent = matched?.displayName ?? AgentInfo.name(of: agentID, in: [])
         guard modelID != Worker.anyModel, !modelID.isEmpty else { return agent }
-        let model = agents.first { $0.id == agentID }?.models.first { $0.id == modelID }?.name ?? modelID
+        let model = matched?.models.first { $0.id == modelID }?.name ?? modelID
         return "\(agent), \(model)"
+    }
+
+    /// Appends the remote place name when this worker runs on another computer.
+    func name(models: [ModelInfo], agents: [AgentInfo], placeName: String?) -> String {
+        let base = name(models: models, agents: agents)
+        guard !isOnThisMac, let placeName = placeName?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !placeName.isEmpty, !base.hasSuffix(", \(placeName)") else {
+            return base
+        }
+        return Copy.Places.remoteModelLabel(model: base, place: placeName)
     }
 
     /// Only the model, or only the agent where nobody chose a model.
     func shortName(models: [ModelInfo], agents: [AgentInfo]) -> String {
         if isLocal { return name(models: models, agents: agents) }
+        let matched = matchingAgent(in: agents)
         guard modelID != Worker.anyModel, !modelID.isEmpty else {
-            return AgentInfo.name(of: agentID, in: agents)
+            return matched?.displayName ?? AgentInfo.name(of: agentID, in: [])
         }
-        return agents.first { $0.id == agentID }?.models.first { $0.id == modelID }?.name ?? modelID
+        return matched?.models.first { $0.id == modelID }?.name ?? modelID
+    }
+
+    /// Short label tagged with the remote place name when running on another computer.
+    func shortName(models: [ModelInfo], agents: [AgentInfo], placeName: String?) -> String {
+        let base = shortName(models: models, agents: agents)
+        guard !isOnThisMac, let placeName = placeName?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !placeName.isEmpty, !base.hasSuffix(", \(placeName)") else {
+            return base
+        }
+        return Copy.Places.remoteModelLabel(model: base, place: placeName)
     }
 
     /// Thinking levels accepted by this worker, from least to most. Empty when nobody can choose.
@@ -642,13 +698,14 @@ extension Worker {
         localEfforts: [String: [ReasoningEffort]] = [:]
     ) -> [ReasoningEffort] {
         if isLocal {
+            guard isOnThisMac else { return [] }
             if let listed = localEfforts[modelID] {
                 return listed
             }
             guard models.contains(where: { $0.id == modelID }) else { return [] }
             return ReasoningEffort.fallbackLevels
         }
-        guard let agent = agents.first(where: { $0.id == agentID }),
+        guard let agent = matchingAgent(in: agents),
               let model = agent.models.first(where: { agent.uses($0, for: self) }) else {
             return []
         }
@@ -658,7 +715,7 @@ extension Worker {
     /// Whether someone can say how long it thinks. Kept for existing callers; new code uses `efforts`.
     func takesEffort(agents: [AgentInfo]) -> Bool {
         guard !isLocal else { return true }
-        guard let agent = agents.first(where: { $0.id == agentID }),
+        guard let agent = matchingAgent(in: agents),
               let model = agent.models.first(where: { agent.uses($0, for: self) }) else { return true }
         return !model.efforts.isEmpty
     }
@@ -667,7 +724,9 @@ extension Worker {
     /// has, otherwise any agent that is ready.
     static func suggested(sessions: [SessionSummary], agents: [AgentInfo], local: String?) -> Worker? {
         let ready = agents.filter { $0.state == .ready }
-        if let last = sessions.max(by: { $0.updatedAt < $1.updatedAt })?.worker, !last.isLocal, ready.contains(where: { $0.id == last.agentID }) {
+        if let last = sessions.max(by: { $0.updatedAt < $1.updatedAt })?.worker,
+           !last.isLocal,
+           ready.contains(where: { $0.id == last.agentID && last.matchesPlace(of: $0) }) {
             return last
         }
         return local.map { Worker(modelID: $0) } ?? ready.first?.worker
@@ -680,10 +739,14 @@ extension Worker {
 
 extension SessionSummary {
     var worker: Worker {
-        get { Worker(agentID: agentID, modelID: modelID) }
+        get { Worker(agentID: agentID, modelID: modelID, placeID: placeID) }
         set {
             agentID = newValue.agentID
             modelID = newValue.modelID
+            if newValue.placeID != placeID {
+                placeName = nil
+            }
+            placeID = newValue.placeID
         }
     }
 }

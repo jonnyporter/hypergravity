@@ -3650,6 +3650,206 @@ enum Copy {
         }
     }
 
+    // MARK: - Places, device rights, and guest links
+
+    enum Places {
+        // words: draft
+        static let title = "Places"
+        // words: draft
+        static let addPlace = "Add place"
+        // words: draft
+        static let computersHeading = "Computers"
+        // words: draft
+        static let pairedDevicesHeading = "Paired devices"
+        // words: draft
+        static let thisDeviceHeading = "This device"
+        // words: draft
+        static let guestLinksHeading = "Guest links"
+        // words: draft
+        static let pairDevice = "Pair device"
+        // words: draft
+        static let emptyComputers = "Pair another Mac or add an SSH computer."
+        // words: draft
+        static let thisMac = "This Mac"
+        // words: draft
+        static func local(on device: AgentInfo.Device = .this) -> String {
+            device == .mac ? "This Mac" : "Your Mac"
+        }
+        // words: draft
+        static let pairedMac = "Paired Mac"
+        // words: draft
+        static let ssh = "SSH"
+        // words: draft
+        static let computer = "Computer"
+        // words: draft
+        static let checkingComputer = "Checking computer"
+        // words: draft
+        static let helperMissing = "Helper missing"
+        // words: draft
+        static let offline = "Offline"
+        // words: draft
+        static let needsRemoval = "Removal pending"
+        // words: draft
+        static let installHelper = "Install helper"
+        // words: draft
+        static let removeHelper = "Remove helper"
+        // words: draft
+        static let checkAgain = "Check again"
+        // words: draft
+        static let forgetPlace = "Forget place"
+        // words: draft
+        static let sshTrustNote = "Uses your own SSH config, agent, and host keys. Hypergravity never reads key files."
+        // words: draft
+        static func installConfirmTitle(_ name: String) -> String { "Install Hypergravity helper on \(name)?" }
+        // words: draft
+        static let installConfirmNote = "Uses about 45 MB at ~/.hypergravity/remote. Opens no network ports."
+        // words: draft
+        static func removeConfirmTitle(_ name: String) -> String { "Remove Hypergravity helper from \(name)?" }
+        // words: draft
+        static let removeConfirmNote = "Sessions stay on your Mac."
+        // words: draft
+        static func missingAgent(agent: String, place: String) -> String {
+            "\(agent) isn’t installed on \(place). Install it there or pick another agent."
+        }
+        // words: draft
+        static let rightsLookOnly = "Look only"
+        // words: draft
+        static let rightsLookOnlyNote = "View sessions and changes."
+        // words: draft
+        static let rightsAnswer = "Answer"
+        // words: draft
+        static let rightsAnswerNote = "View, answer approvals, and stop runs."
+        // words: draft
+        static let rightsAll = "Everything"
+        // words: draft
+        static let rightsAllNote = "Full control, including edits and keys."
+        // words: draft
+        static let rightsMacOnly = "This Mac"
+        // words: draft
+        static let rightsGuest = "Guest"
+        // words: draft
+        static let rightsUnknown = "Restricted"
+        // words: draft
+        static let rightsUnknownNote = "Unrecognized rights. Update Hypergravity on both devices."
+        // words: draft
+        static let changeRightsOnMac = "Change rights on your Mac."
+        // words: draft
+        static let moveToPlace = "Move to place"
+        // words: draft
+        static let move = "Move"
+        // words: draft
+        static func moveConfirmTitle(_ place: String) -> String { "Move session to \(place)?" }
+        // words: draft
+        static let moveConfirmNote = "Secrets and .env files stay on this Mac."
+        // words: draft
+        static func movingTo(_ place: String) -> String { "Moving to \(place)" }
+        // words: draft
+        static func moveBlockedSecrets(_ paths: [String]) -> String {
+            let list = paths.joined(separator: ", ")
+            guard !list.isEmpty else { return "Tracked secret files block moving." }
+            return "Tracked secret files block moving: \(list)."
+        }
+        // words: draft
+        static func moveMissingEnv(keys: [String], place: String) -> String {
+            let list = keys.joined(separator: ", ")
+            guard !list.isEmpty else { return "Missing environment keys on \(place). Add them there before running." }
+            return "Missing on \(place): \(list). Add them there before running."
+        }
+        // words: draft
+        static let moveDropped = "Connection dropped during move."
+        // words: draft
+        static let forkHere = "Fork here"
+        // words: draft
+        static let forkConfirmTitle = "Fork this session here?"
+        // words: draft
+        static let forkConfirmNote = "Creates a separate copy on this Mac so both sides never overwrite each other."
+        // words: draft
+        static let moved = "Moved"
+        // words: draft
+        static func portForwardError(port: Int, place: String) -> String {
+            "Couldn’t reach port \(port) on \(place). The tunnel was closed."
+        }
+        // words: draft
+        static let share = "Share"
+        // words: draft
+        static let ttlOneDay = "1 day"
+        // words: draft
+        static let ttlSevenDays = "7 days"
+        // words: draft
+        static let createLink = "Create link"
+        // words: draft
+        static let revoke = "Revoke"
+        // words: draft
+        static let guestPrivacyNote = "Shows this session and its changes only. Never keys, other sessions, or files outside it."
+        // words: draft
+        static func expiresIn(_ span: String) -> String { "Expires in \(span)" }
+        // words: draft
+        static let expired = "Expired"
+        // words: draft
+        static let revoked = "Revoked"
+        // words: draft
+        static func waitingSuggestions(_ count: Int) -> String {
+            count == 1
+                ? "1 suggestion waiting for review"
+                : "\(CountWords.number(count)) suggestions waiting for review"
+        }
+        // words: draft
+        static func guestSuggested(_ label: String) -> String {
+            "\(label) suggested a message. Nothing runs until you accept."
+        }
+        // words: draft
+        static let guestFallback = "Guest"
+        // words: draft
+        static let accept = "Accept"
+        // words: draft
+        static let dismiss = "Dismiss"
+        // words: draft
+        static let olderHelper = "Update Hypergravity on your Mac to manage places, device rights, and guest links."
+        // words: draft
+        static let placeSearch = "Search places or models"
+        // words: draft
+        static let placeNoMatch = "No matching places or models."
+        // words: draft
+        static func remoteModelLabel(model: String, place: String) -> String { "\(model), \(place)" }
+        // words: draft
+        static func showAll(_ count: Int) -> String { "Show all \(CountWords.number(count))" }
+        // words: draft
+        static let showFewer = "Show fewer"
+        // words: draft
+        static let waitingForDevice = "Waiting for device"
+        // words: draft
+        static let pairingExpired = "Pairing code expired. Make a new one."
+        // words: draft
+        static let kindPhone = "Phone"
+        // words: draft
+        static let kindMac = "Mac"
+        // words: draft
+        static let kindGuest = "Guest"
+        // words: draft
+        static let kindDevice = "Device"
+        // words: draft
+        static let connected = "Connected"
+        // words: draft
+        static let viaRelay = "Via relay"
+        // words: draft
+        static let viaTailscale = "Via Tailscale"
+        // words: draft
+        static let sameNetwork = "Same network"
+        // words: draft
+        static let here = "Here"
+        // words: draft
+        static func routeLabel(_ route: String?) -> String {
+            switch route {
+            case "relay": return viaRelay
+            case "tailscale": return viaTailscale
+            case "lan": return sameNetwork
+            case "local": return here
+            case "ssh": return ssh
+            default: return sameNetwork
+            }
+        }
+    }
+
     // MARK: - Rules
 
     enum Rules {

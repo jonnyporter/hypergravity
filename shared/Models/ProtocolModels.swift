@@ -1414,6 +1414,11 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
     var projectPath: String? = nil
     /// Active Git branch from the helper. `nil` when unavailable or from an older helper.
     var branch: String? = nil
+    /// Place running this session. `nil` for this Mac or an older helper.
+    var placeID: String? = nil
+    var placeName: String? = nil
+    /// Fenced move metadata when a session has moved or is moving across places.
+    var move: SessionMove? = nil
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -1444,6 +1449,17 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         case archivedAt = "archived_at"
         case projectPath = "project_path"
         case branch
+        case placeID = "place_id"
+        case placeName = "place_name"
+        case move
+        case heldBy = "held_by"
+        case epoch
+        case moveID = "move_id"
+        case moveState = "move_state"
+        case missingEnvKeys = "missing_env_keys"
+        case blockedSecretFiles = "blocked_secret_files"
+        case targetID = "target_id"
+        case targetName = "target_name"
     }
 
     init(
@@ -1474,7 +1490,10 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         laterUntil: String? = nil,
         archivedAt: String? = nil,
         projectPath: String? = nil,
-        branch: String? = nil
+        branch: String? = nil,
+        placeID: String? = nil,
+        placeName: String? = nil,
+        move: SessionMove? = nil
     ) {
         self.id = id
         self.title = title
@@ -1504,6 +1523,9 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         self.archivedAt = archivedAt
         self.projectPath = projectPath
         self.branch = branch
+        self.placeID = placeID
+        self.placeName = placeName
+        self.move = move
     }
 
     init(from decoder: Decoder) throws {
@@ -1552,6 +1574,81 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         projectPath = (rawProject?.isEmpty == false) ? rawProject : nil
         let rawBranch: String? = c.kindly(.branch)
         branch = (rawBranch?.isEmpty == false) ? rawBranch : nil
+        let rawPlaceID: String? = c.kindly(.placeID)
+        let trimmedPlaceID = rawPlaceID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        placeID = (trimmedPlaceID?.isEmpty == false) ? trimmedPlaceID : nil
+        let rawPlaceName: String? = c.kindly(.placeName)
+        let trimmedPlaceName = rawPlaceName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        placeName = (trimmedPlaceName?.isEmpty == false) ? trimmedPlaceName : nil
+        let hasMoveKey = c.contains(.move) && !((try? c.decodeNil(forKey: .move)) ?? false)
+        if let nestedMove: SessionMove = c.kindly(.move) {
+            move = nestedMove
+        } else if hasMoveKey {
+            // A present but undecodable move object must fail closed so writes stay locked.
+            move = SessionMove(sessionID: id, moveState: .unknown)
+        } else {
+            let flatHeldBy: String? = c.kindly(.heldBy)
+            let flatTargetID: String? = c.kindly(.targetID)
+            let flatTargetName: String? = c.kindly(.targetName)
+            let flatEpoch: Int? = c.kindly(.epoch)
+            let flatMoveID: String? = c.kindly(.moveID)
+            let hasFlatMoveState = c.contains(.moveState) && !((try? c.decodeNil(forKey: .moveState)) ?? false)
+            let flatMoveState: String? = c.kindly(.moveState)
+            let flatMissingEnv: [String] = c.kindly(all: .missingEnvKeys)
+            let flatBlocked: [String] = c.kindly(all: .blockedSecretFiles)
+            let hasFlatMove = flatHeldBy != nil || flatTargetID != nil || flatTargetName != nil
+                || flatEpoch != nil || flatMoveID != nil || hasFlatMoveState
+                || !flatMissingEnv.isEmpty || !flatBlocked.isEmpty
+            move = hasFlatMove
+                ? SessionMove.fromFlatContainer(
+                    sessionID: id,
+                    heldBy: flatHeldBy,
+                    targetID: flatTargetID,
+                    targetName: flatTargetName,
+                    epoch: flatEpoch,
+                    moveID: flatMoveID,
+                    moveState: flatMoveState,
+                    missingEnvKeys: flatMissingEnv,
+                    blockedSecretFiles: flatBlocked,
+                    hasMoveState: hasFlatMoveState
+                )
+                : nil
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(title, forKey: .title)
+        try c.encode(workspacePath, forKey: .workspacePath)
+        try c.encode(agentID, forKey: .agentID)
+        try c.encodeIfPresent(copyOf, forKey: .copyOf)
+        try c.encode(modelID, forKey: .modelID)
+        try c.encode(reasoningEffort, forKey: .reasoningEffort)
+        try c.encode(agentMode, forKey: .agentMode)
+        try c.encode(sandboxPolicy, forKey: .sandboxPolicy)
+        try c.encode(contextLength, forKey: .contextLength)
+        try c.encode(autoApprove, forKey: .autoApprove)
+        try c.encode(planSteps, forKey: .planSteps)
+        try c.encodeIfPresent(currentFocus, forKey: .currentFocus)
+        try c.encode(createdAt, forKey: .createdAt)
+        try c.encode(updatedAt, forKey: .updatedAt)
+        try c.encode(messageCount, forKey: .messageCount)
+        try c.encode(hasPendingApproval, forKey: .hasPendingApproval)
+        try c.encode(hasPendingQuestion, forKey: .hasPendingQuestion)
+        try c.encode(isActive, forKey: .isActive)
+        try c.encode(activeState, forKey: .activeState)
+        try c.encodeIfPresent(activeStartedAt, forKey: .activeStartedAt)
+        try c.encodeIfPresent(lastRun, forKey: .lastRun)
+        try c.encodeIfPresent(work, forKey: .work)
+        try c.encode(pinned, forKey: .pinned)
+        try c.encodeIfPresent(laterUntil, forKey: .laterUntil)
+        try c.encodeIfPresent(archivedAt, forKey: .archivedAt)
+        try c.encodeIfPresent(projectPath, forKey: .projectPath)
+        try c.encodeIfPresent(branch, forKey: .branch)
+        try c.encodeIfPresent(placeID, forKey: .placeID)
+        try c.encodeIfPresent(placeName, forKey: .placeName)
+        try c.encodeIfPresent(move, forKey: .move)
     }
 
     /// It works in a folder of its own. Once its work is in main that copy can be taken away. Then
@@ -1561,6 +1658,10 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
     var isArchived: Bool { archivedAt != nil }
 
     var isLater: Bool { laterUntil != nil && !isArchived }
+
+    var isMoving: Bool { move?.moveState.isInFlight == true }
+
+    var isWritableHere: Bool { move?.isWritable() ?? true }
 
     var effectiveProjectPath: String { projectPath ?? copyOf ?? workspacePath }
 
@@ -1583,6 +1684,7 @@ struct CreateSessionRequest: Codable, Sendable {
     var sandboxPolicy: SandboxPolicy
     let contextLength: Int
     let autoApprove: Bool
+    var placeID: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case title
@@ -1595,6 +1697,7 @@ struct CreateSessionRequest: Codable, Sendable {
         case sandboxPolicy = "sandbox_policy"
         case contextLength = "context_length"
         case autoApprove = "auto_approve"
+        case placeID = "place_id"
     }
 
     init(
@@ -1607,7 +1710,8 @@ struct CreateSessionRequest: Codable, Sendable {
         agentMode: AgentMode,
         sandboxPolicy: SandboxPolicy = .workspace,
         contextLength: Int,
-        autoApprove: Bool
+        autoApprove: Bool,
+        placeID: String? = nil
     ) {
         self.title = title
         self.workspacePath = workspacePath
@@ -1619,6 +1723,8 @@ struct CreateSessionRequest: Codable, Sendable {
         self.sandboxPolicy = sandboxPolicy
         self.contextLength = contextLength
         self.autoApprove = autoApprove
+        let trimmedPlace = placeID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.placeID = (trimmedPlace?.isEmpty == false) ? trimmedPlace : nil
     }
 
     init(from decoder: Decoder) throws {
@@ -1634,6 +1740,9 @@ struct CreateSessionRequest: Codable, Sendable {
         sandboxPolicy = SandboxPolicy(rawValue: sandboxRaw) ?? .workspace
         contextLength = try c.decode(Int.self, forKey: .contextLength)
         autoApprove = try c.decode(Bool.self, forKey: .autoApprove)
+        let rawPlace: String? = c.kindly(.placeID)
+        let trimmedPlace = rawPlace?.trimmingCharacters(in: .whitespacesAndNewlines)
+        placeID = (trimmedPlace?.isEmpty == false) ? trimmedPlace : nil
     }
 }
 
@@ -1711,6 +1820,14 @@ struct SessionDetail: Codable, Equatable, Sendable {
     /// What it does right now, in the Mac's words.
     let activeDetail: String?
     let activeStartedAt: String?
+    /// Guest replies waiting for review or already resolved on this session.
+    let suggestions: [GuestSuggestion]
+    /// Fenced move metadata when present on the detail response.
+    let move: SessionMove?
+
+    var waitingSuggestions: [GuestSuggestion] {
+        suggestions.filter(\.isPending)
+    }
 
     enum CodingKeys: String, CodingKey {
         case session
@@ -1722,6 +1839,34 @@ struct SessionDetail: Codable, Equatable, Sendable {
         case activeState = "active_state"
         case activeDetail = "active_detail"
         case activeStartedAt = "active_started_at"
+        case suggestions
+        case move
+    }
+
+    init(
+        session: SessionSummary,
+        messages: [ChatMessage] = [],
+        pendingApprovals: [ApprovalRequest] = [],
+        pendingQuestions: [UserQuestion] = [],
+        queuedSteers: [QueuedSteer] = [],
+        isActive: Bool = false,
+        activeState: AgentState = .idle,
+        activeDetail: String? = nil,
+        activeStartedAt: String? = nil,
+        suggestions: [GuestSuggestion] = [],
+        move: SessionMove? = nil
+    ) {
+        self.session = session
+        self.messages = messages
+        self.pendingApprovals = pendingApprovals
+        self.pendingQuestions = pendingQuestions
+        self.queuedSteers = queuedSteers
+        self.isActive = isActive
+        self.activeState = activeState
+        self.activeDetail = activeDetail
+        self.activeStartedAt = activeStartedAt
+        self.suggestions = suggestions
+        self.move = move ?? session.move
     }
 
     init(from decoder: Decoder) throws {
@@ -1742,6 +1887,15 @@ struct SessionDetail: Codable, Equatable, Sendable {
         isActive = try c.decodeIfPresent(Bool.self, forKey: .isActive) ?? decodedActiveState.isActive
         activeDetail = try c.decodeIfPresent(String.self, forKey: .activeDetail)
         activeStartedAt = try c.decodeIfPresent(String.self, forKey: .activeStartedAt)
+        suggestions = c.kindly(all: .suggestions)
+        let hasMoveKey = c.contains(.move) && !((try? c.decodeNil(forKey: .move)) ?? false)
+        if let nestedMove: SessionMove = c.kindly(.move) {
+            move = nestedMove
+        } else if hasMoveKey {
+            move = SessionMove(sessionID: session.id, moveState: .unknown)
+        } else {
+            move = session.move
+        }
     }
 }
 
