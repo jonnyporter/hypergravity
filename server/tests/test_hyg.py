@@ -7,6 +7,7 @@ import os
 import pty
 import re
 import select
+import shutil
 import signal
 import socket
 import subprocess
@@ -28,6 +29,8 @@ from hypergravity_server.hyg.commands import _spare_the_work, find_download, fin
 from hypergravity_server.hyg.mac import HygProblem
 
 SUPPORT = Path(__file__).parent / "support"
+# Use the Git running these tests without starting the person's login shell.
+TEST_PATH = f"{Path(shutil.which('git') or '/usr/bin/git').parent}:/usr/bin:/bin:/usr/sbin:/sbin"
 _CODES = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
@@ -68,8 +71,10 @@ class Home:
         self.port, self.model_port = free_port(), free_port()
         self.state = root / "models.json"
         self.env = {
-            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+            "PATH": TEST_PATH,
+            "SHELL": "/bin/false",
             "HOME": str(root),
+            "PYTHONPATH": str(Path(__file__).resolve().parents[1]),
             "TERM": "xterm-256color",
             "LANG": "en_US.UTF-8",
             "HYPERGRAVITY_CONFIG": str(root / "config.json"),

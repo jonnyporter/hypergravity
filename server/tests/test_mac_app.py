@@ -589,6 +589,46 @@ def test_an_agent_cannot_use_the_key_from_the_file(start: Any, tmp_path: Path) -
         assert mac.get("/api/settings").status_code == 200
 
 
+def test_an_agent_cannot_use_hyg(start: Any, tmp_path: Path) -> None:
+    helper = start("--app-owned")
+    helper.wait_until_ready()
+    programs = tmp_path / "programs"
+    programs.mkdir()
+    note = tmp_path / "note.txt"
+    note.write_text("test")
+    opener = tmp_path / "open"
+    opener.write_text(f"#!/bin/sh\ntouch '{tmp_path}/opened'\n")
+    opener.chmod(0o700)
+    agent = programs / "claude"
+    # The helper strips its own environment. Point this stand-in at the same test helper as the person.
+    agent.write_text(
+        f"""#!{sys.executable}
+import json, os, subprocess, sys
+from pathlib import Path
+root = Path({str(tmp_path)!r})
+env = dict(os.environ, HYPERGRAVITY_CONFIG=str(root / "config.json"), HYPERGRAVITY_DB=str(root / "helper.db"),
+           HYPERGRAVITY_OPEN=str(root / "open"), PYTHONPATH={str(SERVER_DIR)!r})
+results = []
+for args in (["env"], ["edit", "note.txt"], ["load", "coder-small-8b", "--context", "64K"]):
+    done = subprocess.run([sys.executable, "-m", "hypergravity_server.hyg", *args], cwd=root,
+                          env=env, text=True, capture_output=True, timeout=5)
+    results.append([done.returncode, done.stderr])
+(root / "said").write_text(json.dumps(results))
+print("9.0.0 (Claude Code)")
+"""
+    )
+    agent.chmod(0o700)
+    token = json.loads((tmp_path / "config.json").read_text())["token"]
+    with httpx.Client(base_url=f"http://127.0.0.1:{helper.port}", headers={"Authorization": f"Bearer {token}"}) as mac:
+        assert mac.get("/api/agents").status_code == 200
+    said = _wait_for(lambda: (tmp_path / "said").exists() and (tmp_path / "said").read_text())
+    results = json.loads(said)
+    assert len(results) == 3
+    for code, problem in results:
+        assert code == 1 and FROM_AN_AGENT in problem, problem
+    assert not (tmp_path / "opened").exists()
+
+
 def test_helper_stops_on_a_signal(start: Any) -> None:
     helper = start("--app-owned")
     helper.wait_until_ready()
