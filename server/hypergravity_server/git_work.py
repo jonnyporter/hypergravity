@@ -38,7 +38,7 @@ from .git_run import run as _run
 from .git_run import start as _start
 from .git_run import with_store
 from .hyg.words import span
-from .words import HOOK_CHANGED, files_named, hook_runs, strip_escapes
+from .words import FETCH_FAILED, HOOK_CHANGED, files_named, hook_runs, strip_escapes
 
 logger = logging.getLogger(__name__)
 
@@ -284,6 +284,18 @@ async def fetch(folder: str | Path, branch: str | None = None, *, limit: float =
     except GitProblem:
         return False
     return code == 0
+
+
+async def fetch_target(folder: str, branch: str) -> str | None:
+    """Keep the fetched commit for this merge, even if another fetch moves the remote ref."""
+    server = await _remote_of(folder, branch)
+    if server is None:
+        return None
+    if await fetch(folder, branch):
+        tip = await tip_of(folder, f"refs/remotes/{server}/{branch}")
+        if tip:
+            return tip
+    raise GitProblem(FETCH_FAILED)
 
 
 async def _count(folder: str | Path, commits: str) -> int:

@@ -121,6 +121,39 @@ async def test_into_main_and_out_of_its_copy(office: Office) -> None:
     assert (await office.settled(again)).why == "answered"
 
 
+async def test_landing_waits_for_commits_on_the_configured_remote(office: Office) -> None:
+    root = office.repo
+    other = root.parent / "Zweite Höhe"
+    git(root, "clone", "-q", str(root), str(other))
+    git(root, "remote", "add", "origin", str(root))
+    git(root, "remote", "add", "second", str(other))
+    git(root, "config", "branch.main.remote", "second")
+    git(root, "config", "branch.main.merge", "refs/heads/main")
+    session = await worker(office)
+    (other / "Über mir").write_text("new\n")
+    git(other, "add", ".")
+    git(other, "-c", "user.name=Sam", "-c", "user.email=sam@example.com", "commit", "-qm", "Ahead")
+    work = await lands(office, session)
+    assert work.why == "not_landed"
+    assert work.line == words.not_landed("main", words.UPDATE_FROM_REMOTE)
+    assert commits_on(root) == ["First"]
+    assert "Rate limits" in (folder_of(session) / "a.txt").read_text()
+
+    git(root, "merge", "--ff-only", "second/main")
+    assert (await lands(office, session)).why == "in_main"
+    assert (root / "Über mir").read_text() == "new\n"
+    assert "Rate limits" in (root / "a.txt").read_text()
+
+
+async def test_failed_fetch_leaves_work_waiting(office: Office) -> None:
+    session = await worker(office)
+    git(office.repo, "remote", "add", "origin", str(office.repo.parent / "absent"))
+    work = await lands(office, session)
+    assert work.line == words.not_landed("main", words.FETCH_FAILED)
+    assert commits_on(office.repo) == ["First"]
+    assert "Rate limits" in (folder_of(session) / "a.txt").read_text()
+
+
 async def test_takes_in_what_is_new_and_checks_again(office: Office) -> None:
     session = await worker(office)
     folder = folder_of(session)

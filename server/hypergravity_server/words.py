@@ -402,6 +402,8 @@ def may_hold_secrets(path: str) -> Part:
 
 
 # The part of Hypergravity that reads Git gave no answer.
+FETCH_FAILED: Part = _i.Word("FETCH_FAILED", "couldn’t fetch the target branch")  # words: draft
+UPDATE_FROM_REMOTE: Part = _i.Word("UPDATE_FROM_REMOTE", "bring in the remote changes first")  # words: draft
 COULD_NOT_LOOK: Part = _i.Word("COULD_NOT_LOOK", "couldn’t read Git")
 
 

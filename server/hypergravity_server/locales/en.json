@@ -69,6 +69,8 @@
   "COMMENT_ALREADY_SENT": "This comment was already sent and can’t be changed.",
   "COMMIT": "Commit",
   "COMMIT_ALL": "Commit all",
+  "FETCH_FAILED": "couldn’t fetch the target branch",
+  "UPDATE_FROM_REMOTE": "bring in the remote changes first",
   "COULD_NOT_LOOK": "couldn’t read Git",
   "COULD_NOT_SAVE_UNDO": "Couldn’t save a backup for this section. Nothing was changed.",
   "CSV_TOO_LARGE_FOR_TEXT": "Too large to edit as text.",

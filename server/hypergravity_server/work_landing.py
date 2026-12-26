@@ -1349,18 +1349,31 @@ class WorkLander:
         project_cfg = self._projects.of(project)
         committed_sha: str | None = None
         pre_take_in_tip: str | None = None
-        fetched = False
+        fetched_branch: str | None = None
+        remote_tip: str | None = None
         batch = self._batch_by_id(entry.batch_id)
         for _ in range(_TRIES):
             facts = await self._look(id, update_read_first=False)
             if batch and (facts.target != batch.target or facts.is_on_target):
                 raise _NotLanded(words.BATCH_TARGET_CHANGED)
             branch = facts.target or branch
-            if not fetched and facts.remote and project_cfg.fetch_before_merge:
-                fetched = True
-                await git_work.fetch(root, branch)
-                facts = await self._look(id)
-                branch = facts.target or branch
+            if fetched_branch is None and project_cfg.fetch_before_merge:
+                fetched_branch = branch
+                remote_tip = await git_work.fetch_target(root, branch)
+                if remote_tip:
+                    facts = await self._look(id)
+                    branch = facts.target or branch
+            if fetched_branch and fetched_branch != branch:
+                raise _NotLanded(words.SURE_MOVED)
+            if remote_tip:
+                if not facts.target_tip:
+                    raise _NotLanded(words.COULD_NOT_LOOK)
+                code, _, _ = await git_run.run(
+                    ["git", "merge-base", "--is-ancestor", remote_tip, facts.target_tip], root
+                )
+                if code:
+                    raise _NotLanded(words.UPDATE_FROM_REMOTE if code == 1 else words.COULD_NOT_LOOK)
+            compared_target = facts.target_tip
             abort_if_excluded()
             if entry.destination and (facts.target, facts.target_tip) != entry.destination:
                 raise _NotLanded(words.SURE_MOVED)
@@ -1437,6 +1450,8 @@ class WorkLander:
                 if facts.open_files or facts.target != batch.target or facts.is_on_target:
                     raise _NotLanded(words.BATCH_FILES_CHANGED)
                 entry.approved = facts.tip, facts.tree
+            if remote_tip and facts.target_tip != compared_target:
+                continue
             if facts.behind or facts.open_files or facts.target != branch:
                 continue
             if facts.target_tip and facts.tip:
