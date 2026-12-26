@@ -2099,6 +2099,10 @@ class WorkKeeper:
                 raw_question = event["question"]
                 if isinstance(raw_question, dict) and isinstance(raw_question.get("id"), str):
                     self._start_ask_wait(session_id, f"question:{raw_question['id']}")
+                    # The list can be read before the question text is safe to show.
+                    asks = WorkAsks(kind="question", id=raw_question["id"])
+                    if self._is_open(asks):
+                        self.live(session_id).asking.setdefault(asks.id, (asks, words.QUESTION_PENDING, False))
                 self.in_background(self._note_question(session_id, raw_question))
             case "secret_required":
                 secret = event["secret"]

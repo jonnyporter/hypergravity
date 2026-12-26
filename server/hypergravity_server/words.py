@@ -921,6 +921,7 @@ ALWAYS_ALLOW: Button = _i.Word("ALWAYS_ALLOW", "Always here")
 
 # The agent has a question. Opens it.
 ANSWER: Button = _i.Word("ANSWER", "Answer")
+QUESTION_PENDING: Line = "Waiting for your answer"  # words: draft
 
 
 # The limit is used up. Another agent takes the session over and goes on.

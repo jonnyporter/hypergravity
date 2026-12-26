@@ -14,7 +14,7 @@ from office import Desk, Office, client, desk, git, make_repo, needs_engine, off
 
 from hypergravity_server import git_work, words
 from hypergravity_server.engine import Engine, EngineGone, EngineProblem
-from hypergravity_server.models import SessionSummary, Work
+from hypergravity_server.models import SessionSummary, UserQuestion, Work
 from hypergravity_server.projects import Projects
 from hypergravity_server.work_keeper import WorkKeeper
 
@@ -421,3 +421,23 @@ async def test_a_question_does_not_wait_forever(tmp_path: Path) -> None:
         await asyncio.sleep(0.01)
     assert '"cancel"' in (tmp_path / "told").read_text().splitlines()[1]
     await engine.close()
+
+
+async def test_question_needs_an_answer_while_its_text_is_scrubbed(office: Office) -> None:
+    session = await office.desk.session("claude")
+    question = UserQuestion(
+        id="q1", session_id=session.id, tool_call_id="tool", question="Private text?",
+        created_at=session.created_at,
+    )
+    questions = office.desk.runner.questions
+    questions.register(question, run_id="r1")
+    try:
+        office.keeper.hear(session.id, {"type": "question_required", "question": question.model_dump()})
+        work = office.keeper.work_for(session)
+        assert work.state == "needs_you" and work.why == "question"
+        assert work.asks and work.asks.id == question.id
+        assert work.next and work.next.do == "answer"
+        assert work.line and "Private" not in work.line
+    finally:
+        questions.cancel_for_session(session.id)
+    assert office.keeper.work_for(session).why != "question"
