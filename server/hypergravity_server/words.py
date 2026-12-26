@@ -3832,6 +3832,89 @@ def rule_protected_change(path: str) -> Line:
     return f"Change protected file {name}"
 
 
+# Shown when a child agent tries to create, change, enable, delete, or start a rule.
+# words: draft
+RULE_AGENT_REFUSED: Sentence = "Agents can suggest rules, not create, change, or start them."
+
+# Note inside the rule deletion confirm dialog.
+# words: draft
+RULE_DELETE_NOTE: Sentence = "Keeps the rule file unless you choose to remove it."
+
+# Shown when a requested rule ID does not exist.
+# words: draft
+RULE_NOT_FOUND: Sentence = "That rule wasn’t found."
+
+# Shown when a requested suggestion ID does not exist.
+# words: draft
+RULE_SUGGESTION_NOT_FOUND: Sentence = "That suggestion wasn’t found."
+
+# Shown when acting on a suggestion that is no longer pending.
+# words: draft
+RULE_SUGGESTION_NOT_PENDING: Sentence = "That suggestion was already handled."
+
+# Shown when a mutating rule request omits explicit confirmation.
+# words: draft
+RULE_CONFIRM_REQUIRED: Sentence = "Confirm this action before continuing."
+
+# Shown when a rule or suggestion contains secret-shaped text.
+# words: draft
+RULE_SECRET_FOUND: Sentence = "Remove secret values before saving."
+
+# Shown when a phone tries to enable or run an unapproved rule.
+# words: draft
+RULE_APPROVE_ON_MAC: Sentence = "Review and turn on this rule on your Mac."
+
+# Shown when a phone tries to create or rotate a web message secret.
+# words: draft
+RULE_MAC_ONLY_HOOK: Sentence = "Create or rotate web message secrets on your Mac."
+
+# Shown when a web message rule is saved while no relay hook endpoint is connected.
+# words: draft
+RULE_RELAY_MISSING: Sentence = "Update the relay to receive web messages."
+
+# Shown when rotating a web message secret on a rule with another trigger kind.
+# words: draft
+RULE_NOT_WEBHOOK: Sentence = "This rule doesn’t use web messages."
+
+# Shown when creating a rule whose slug already exists.
+# words: draft
+RULE_ALREADY_EXISTS: Sentence = "A rule with that name already exists."
+
+# Shown when trying to run a rule that is currently turned off.
+# words: draft
+RULE_TURN_ON_FIRST: Sentence = "Turn this rule on before running it."
+
+# Shown when accepting a rule suggestion without valid rule fields.
+# words: draft
+RULE_ACCEPT_NEEDS_RULE_SPEC: Sentence = "Include valid rule fields before adding this rule."
+
+# Shown in the Rules entry row when all rules are stopped.
+# words: draft
+RULE_SUMMARY_ALL_STOPPED: Line = "All stopped"
+
+# Shown in the Rules entry row when no rules are turned on or waiting.
+# words: draft
+RULE_SUMMARY_NONE_ON: Line = "None on"
+
+
+# Question inside the rule deletion confirm dialog.
+# words: draft
+def rule_delete_ask(name: str) -> Question:
+    return f"Delete “{name}”?"
+
+
+# Summary shown in the Rules entry row for active and waiting counts.
+# words: draft
+def rule_summary(on_count: int, waiting_count: int, *, paused_all: bool = False) -> Line:
+    if paused_all:
+        return RULE_SUMMARY_ALL_STOPPED
+    if on_count <= 0 and waiting_count <= 0:
+        return RULE_SUMMARY_NONE_ON
+    if waiting_count > 0:
+        return f"{on_count} on, {waiting_count} waiting"
+    return f"{on_count} on"
+
+
 # ----------------------------------------------------------------- week page
 
 # words: draft

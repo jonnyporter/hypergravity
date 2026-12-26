@@ -1,4 +1,4 @@
-"""Workspace-sandboxed 30-tool suite, git inspection, and OpenAI function schemas."""
+"""Workspace-sandboxed 31-tool suite, git inspection, and OpenAI function schemas."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ from typing import Any
 from .config import get_config_path, is_config_file
 from .files import disk
 from .files import text as texts
-from .files.hiding import CannotPutBack, looks_like_env, looks_secret, names_only, put_back, seen
+from .files.hiding import CannotPutBack, has_secret, looks_like_env, looks_secret, names_only, put_back, seen
 from .files.spots import Refused, find
 from .guards import GuardSettings, reject_emptying_write
 from .lifecycle import CommandRegistry
@@ -81,6 +81,13 @@ SIMULATOR_TOOLS = frozenset(SIMULATOR_TOOL_NAMES)
 PREVIEW_TOOLS = frozenset(PREVIEW_TOOL_NAMES)
 DOC_TOOLS = frozenset(DOC_TOOL_NAMES)
 
+SUGGEST_RULE_TOOL_NAME = "suggest_rule"
+SUGGEST_RULE_TARGETS: tuple[str, ...] = ("rule", "agents_md", "claude_md")
+MAX_SUGGEST_SENTENCE_LEN = 1000
+MAX_SUGGEST_DRAFT_LEN = 16000
+MAX_SUGGEST_REASON_LEN = 500
+_SUGGEST_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
 READ_ONLY_TOOLS = frozenset(
     {
         "list_dir",
@@ -93,6 +100,7 @@ READ_ONLY_TOOLS = frozenset(
         "use_skill",
         *PREVIEW_LOOK_TOOL_NAMES,
         *DOC_READ_ONLY_TOOLS,
+        SUGGEST_RULE_TOOL_NAME,
     }
 )
 COORDINATION_TOOLS = frozenset({"update_plan", "update_focus", "ask_user", "ask_for_key"})
@@ -631,6 +639,42 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
     *PREVIEW_TOOL_DEFINITIONS,
     *DOC_TOOL_DEFINITIONS,
+    {
+        "type": "function",
+        "function": {
+            "name": SUGGEST_RULE_TOOL_NAME,
+            "description": (
+                "Propose a draft rule or AGENTS.md/CLAUDE.md line for the person to review. "
+                "Read-only: never creates files, edits rules, or turns anything on."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "sentence": {
+                        "type": "string",
+                        "description": "Plain one-sentence description of the suggested rule.",
+                    },
+                    "target": {
+                        "type": "string",
+                        "enum": list(SUGGEST_RULE_TARGETS),
+                        "description": "Where the suggestion would go after review (default 'rule').",
+                        "default": "rule",
+                    },
+                    "draft_content": {
+                        "type": "string",
+                        "description": "Optional draft TOML rule body or single AGENTS.md/CLAUDE.md line.",
+                        "default": "",
+                    },
+                    "reason": {
+                        "type": "string",
+                        "description": "Optional short note explaining why this rule helps.",
+                        "default": "",
+                    },
+                },
+                "required": ["sentence"],
+            },
+        },
+    },
 ]
 
 
@@ -832,6 +876,53 @@ def validate_tool_arguments(tool_name: str, arguments: dict[str, Any]) -> dict[s
             "name": _optional_str(arguments, tool_name, "name"),
             "path": _optional_str(arguments, tool_name, "path"),
             "query": _optional_str(arguments, tool_name, "query"),
+        }
+
+    if tool_name == SUGGEST_RULE_TOOL_NAME:
+        sentence = arguments.get("sentence")
+        if not isinstance(sentence, str) or not sentence.strip():
+            raise ValueError("suggest_rule requires a non-empty string 'sentence'")
+        if len(sentence) > MAX_SUGGEST_SENTENCE_LEN:
+            raise ValueError(f"suggest_rule 'sentence' exceeds {MAX_SUGGEST_SENTENCE_LEN} characters")
+        if _SUGGEST_CONTROL_RE.search(sentence) is not None:
+            raise ValueError("suggest_rule 'sentence' contains control characters")
+        norm_sentence = sentence.replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
+        if has_secret(sentence) or has_secret(norm_sentence):
+            raise ValueError("suggest_rule 'sentence' appears to contain a secret value")
+        target = arguments.get("target", "rule")
+        if target is None:
+            target = "rule"
+        if not isinstance(target, str) or target not in SUGGEST_RULE_TARGETS:
+            raise ValueError("suggest_rule 'target' must be 'rule', 'agents_md', or 'claude_md'")
+        draft_content = arguments.get("draft_content", "")
+        if draft_content is None:
+            draft_content = ""
+        if not isinstance(draft_content, str):
+            raise ValueError("suggest_rule 'draft_content' must be a string")
+        if len(draft_content) > MAX_SUGGEST_DRAFT_LEN:
+            raise ValueError(f"suggest_rule 'draft_content' exceeds {MAX_SUGGEST_DRAFT_LEN} characters")
+        if _SUGGEST_CONTROL_RE.search(draft_content) is not None:
+            raise ValueError("suggest_rule 'draft_content' contains control characters")
+        norm_draft = draft_content.replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
+        if has_secret(draft_content) or has_secret(norm_draft):
+            raise ValueError("suggest_rule 'draft_content' appears to contain a secret value")
+        reason = arguments.get("reason", "")
+        if reason is None:
+            reason = ""
+        if not isinstance(reason, str):
+            raise ValueError("suggest_rule 'reason' must be a string")
+        if len(reason) > MAX_SUGGEST_REASON_LEN:
+            raise ValueError(f"suggest_rule 'reason' exceeds {MAX_SUGGEST_REASON_LEN} characters")
+        if _SUGGEST_CONTROL_RE.search(reason) is not None:
+            raise ValueError("suggest_rule 'reason' contains control characters")
+        norm_reason = reason.replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
+        if has_secret(reason) or has_secret(norm_reason):
+            raise ValueError("suggest_rule 'reason' appears to contain a secret value")
+        return {
+            "sentence": sentence.strip(),
+            "target": target,
+            "draft_content": draft_content,
+            "reason": reason.strip(),
         }
 
     if tool_name in PREVIEW_TOOLS:
@@ -2744,6 +2835,8 @@ def build_tool_preview(
             kind=validated["kind"],
             spec=validated["spec"],
         )
+    if tool_name == SUGGEST_RULE_TOOL_NAME:
+        return ToolPreview(summary=f"Suggest rule: {validated['sentence'][:120]}")
     if tool_name in PREVIEW_TOOLS:
         return ToolPreview(summary=preview_tool_summary(tool_name, validated))
     return ToolPreview(summary=f"Run tool: {tool_name}")

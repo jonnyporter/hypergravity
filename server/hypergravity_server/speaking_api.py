@@ -18,6 +18,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, model_serializer
 
 from . import words
+from .clients import is_this_mac
 from .db import Database, utc_now
 from .engine import EngineProblem
 from .files import text as texts
@@ -1012,10 +1013,28 @@ def register_speaking_routes(app: FastAPI, require_auth: Callable[..., Any]) -> 
 
         provider = getattr(request.app.state, "decision_rule_steps", None)
         if provider is not None:
-            raw_steps = provider()
+            is_remote = "phone" in request.scope or not is_this_mac(
+                request.client.host if request.client else None
+            )
+            try:
+                accepts_request = bool(inspect.signature(provider).parameters)
+            except (TypeError, ValueError):
+                accepts_request = False
+            raw_steps = provider(request) if accepts_request else provider()
             if inspect.isawaitable(raw_steps):
                 raw_steps = await raw_steps
+            known_remote: set[str] | None = None
+            if is_remote:
+                known_remote = {
+                    os.path.realpath(keeper.project_of(s))
+                    for s in await database.list_sessions()
+                }
             for raw_step in raw_steps or ():
+                if known_remote is not None:
+                    raw_data = raw_step.model_dump() if isinstance(raw_step, DecisionItem) else dict(raw_step)
+                    step_project = raw_data.get("project_path") or raw_data.get("folder")
+                    if not isinstance(step_project, str) or os.path.realpath(step_project) not in known_remote:
+                        continue
                 sort_key, item = await _build_rule_decision(raw_step, keeper, agent, database, cache)
                 ranked.append((sort_key, item.step_run_id or item.rule_id or "", item))
 

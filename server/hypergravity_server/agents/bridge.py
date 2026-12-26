@@ -20,7 +20,7 @@ from ..docs.tools import (
     bridge_read_document_definition,
     validate_doc_tool_arguments,
 )
-from ..files.hiding import _HAS_A_PASSWORD, _TOKEN_PREFIX_IN_TEXT, _is_worth_it
+from ..files.hiding import _HAS_A_PASSWORD, _TOKEN_PREFIX_IN_TEXT, _is_worth_it, has_secret
 from ..files.net import get_global_values
 from ..preview.browser_tools import (
     BROWSER_CLICK_TOOL_NAME,
@@ -77,6 +77,9 @@ WEB_FETCH_TOOL_NAME = "web_fetch"
 DESCRIBE_TOOL_NAME = "describe_tool"
 CALL_TOOL_NAME = "call_tool"
 USE_SKILL_TOOL_NAME = "use_skill"
+SUGGEST_RULE_TOOL_NAME = "suggest_rule"
+_SUGGEST_RULE_TARGETS = frozenset({"rule", "agents_md", "claude_md"})
+_SUGGEST_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 PROXY_TOOL_NAMES = (
     WEB_SEARCH_TOOL_NAME,
     WEB_FETCH_TOOL_NAME,
@@ -85,6 +88,7 @@ PROXY_TOOL_NAMES = (
     USE_SKILL_TOOL_NAME,
     READ_DOCUMENT_TOOL_NAME,
     *PREVIEW_TOOL_NAMES,
+    SUGGEST_RULE_TOOL_NAME,
 )
 _LARGEST_BODY = 64 * 1024 * 1024
 _READ_TIMEOUT = 15.0
@@ -521,11 +525,55 @@ def _proxy_tool_definitions() -> list[dict[str, Any]]:
         },
         bridge_read_document_definition(),
         *bridge_preview_tool_definitions(),
+        {
+            "name": SUGGEST_RULE_TOOL_NAME,
+            "description": (
+                "Propose a draft rule or AGENTS.md/CLAUDE.md line for the person to review. "
+                "Read-only: never creates files, edits rules, or turns anything on."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "sentence": {
+                        "type": "string",
+                        "description": "Plain one-sentence description of the suggested rule.",
+                    },
+                    "target": {
+                        "type": "string",
+                        "enum": ["rule", "agents_md", "claude_md"],
+                        "description": "Where the suggestion would go after review (default 'rule').",
+                    },
+                    "draft_content": {
+                        "type": "string",
+                        "description": "Optional draft TOML rule body or single AGENTS.md/CLAUDE.md line.",
+                    },
+                    "reason": {
+                        "type": "string",
+                        "description": "Optional short note explaining why this rule helps.",
+                    },
+                },
+                "required": ["sentence"],
+            },
+            "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False},
+        },
     ]
 
 
 def _opt_str(asked: dict[str, Any], key: str) -> bool:
     return key not in asked or asked[key] is None or isinstance(asked[key], str)
+
+
+def _valid_suggest_text(value: Any, max_len: int, *, required: bool = False) -> bool:
+    if value is None:
+        return not required
+    if not isinstance(value, str) or len(value) > max_len:
+        return False
+    if required and not value.strip():
+        return False
+    if _SUGGEST_CONTROL_RE.search(value) is not None:
+        return False
+    normalized = value.replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
+    return not has_secret(value) and not has_secret(normalized)
 
 
 def _valid_proxy_args(name: str, asked: dict[str, Any]) -> bool:
@@ -544,6 +592,14 @@ def _valid_proxy_args(name: str, asked: dict[str, Any]) -> bool:
         )
     if name == USE_SKILL_TOOL_NAME:
         return all(_opt_str(asked, key) for key in ("name", "path", "query"))
+    if name == SUGGEST_RULE_TOOL_NAME:
+        target = asked.get("target")
+        return (
+            _valid_suggest_text(asked.get("sentence"), 1000, required=True)
+            and (target is None or (isinstance(target, str) and target in _SUGGEST_RULE_TARGETS))
+            and _valid_suggest_text(asked.get("draft_content"), 16000)
+            and _valid_suggest_text(asked.get("reason"), 500)
+        )
     if name == READ_DOCUMENT_TOOL_NAME:
         try:
             validate_doc_tool_arguments(name, asked)

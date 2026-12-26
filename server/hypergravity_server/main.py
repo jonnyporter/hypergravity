@@ -36,6 +36,7 @@ from .agents.leftovers import remove_leftovers
 from .agents_api import register_agent_routes
 from .before import Before, RoomBefore
 from .callers import Callers
+from .clients import is_this_mac
 from .config import (
     DEFAULT_WORKSPACE,
     GIB,
@@ -130,6 +131,10 @@ from .rights import (
     require_rights,
     token_matches,
 )
+from .rules_api import held_rule_decisions, register_rules_routes
+from .rules_runner import RulesRunner
+from .rules_store import RulesStore
+from .rules_triggers import RulesTriggers
 from .search import SearchIndex, register_search_routes
 from .speaking_api import register_speaking_routes
 from .terminal import TerminalManager
@@ -329,9 +334,17 @@ def _as_it_is_now(session: SessionSummary, request: Request) -> SessionSummary:
 class _EventSubscriber:
     """Bounded queue for one `/ws/events` socket so slow clients cannot block others."""
 
-    def __init__(self, ws: WebSocket, on_dead: Callable[[WebSocket], None], maxsize: int = 256) -> None:
+    def __init__(
+        self,
+        ws: WebSocket,
+        on_dead: Callable[[WebSocket], None],
+        *,
+        is_remote: bool = False,
+        maxsize: int = 256,
+    ) -> None:
         self.ws = ws
         self.on_dead = on_dead
+        self.is_remote = is_remote
         self.queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=maxsize)
         self.closed = False
         self._task = asyncio.create_task(self._pump(), name="hg-ws-events")
@@ -373,12 +386,13 @@ class EventHub:
 
     def __init__(self) -> None:
         self._subscribers: dict[WebSocket, _EventSubscriber] = {}
+        self.known_projects: Callable[[], Awaitable[set[str]]] | None = None
 
-    def connect(self, ws: WebSocket) -> None:
+    def connect(self, ws: WebSocket, *, is_remote: bool = False) -> None:
         existing = self._subscribers.pop(ws, None)
         if existing is not None:
             existing.stop()
-        self._subscribers[ws] = _EventSubscriber(ws, self.disconnect)
+        self._subscribers[ws] = _EventSubscriber(ws, self.disconnect, is_remote=is_remote)
 
     def disconnect(self, ws: WebSocket) -> None:
         sub = self._subscribers.pop(ws, None)
@@ -395,6 +409,9 @@ class EventHub:
             await asyncio.sleep(0)
 
     async def broadcast(self, event: dict[str, Any]) -> None:
+        if event.get("type") == "rule_offer_updated" and isinstance(event.get("suggestion"), dict):
+            await self.rule_offer_updated(event["suggestion"])
+            return
         dead: list[WebSocket] = []
         for sub in list(self._subscribers.values()):
             if not sub.enqueue(event):
@@ -404,6 +421,38 @@ class EventHub:
             with suppress(Exception):
                 await ws.close(code=1013)
         if self._subscribers:
+            await asyncio.sleep(0)
+
+    async def rule_offer_updated(self, suggestion: dict[str, Any]) -> None:
+        full_event = {"type": "rule_offer_updated", "suggestion": suggestion}
+        subs = list(self._subscribers.values())
+        remote_subs = [sub for sub in subs if sub.is_remote]
+        known: set[str] | None = None
+        if remote_subs and self.known_projects is not None:
+            with suppress(Exception):
+                known = await self.known_projects()
+        project_path = str(suggestion.get("project_path") or "")
+        canonical = os.path.realpath(project_path) if project_path else ""
+        minimal_event = {
+            "type": "rule_offer_updated",
+            "id": str(suggestion.get("id") or ""),
+            "status": str(suggestion.get("status") or ""),
+        }
+        dead: list[WebSocket] = []
+        for sub in subs:
+            if sub.is_remote:
+                if known is None or not canonical or canonical not in known:
+                    continue
+                if not sub.enqueue(minimal_event):
+                    dead.append(sub.ws)
+            else:
+                if not sub.enqueue(full_event):
+                    dead.append(sub.ws)
+        for ws in dead:
+            self.disconnect(ws)
+            with suppress(Exception):
+                await ws.close(code=1013)
+        if subs:
             await asyncio.sleep(0)
 
     async def race_updated(self, race: dict[str, Any]) -> None:
@@ -707,6 +756,8 @@ class RelayControl:
             self.url = resolve_effective_wormhole_url(self._config.wormhole_url)
         if self.url and self._enabled is not False:
             self._relay = Relay(self._app, self._devices, self._config, self.url)
+            if (triggers := getattr(self._app.state, "rules_triggers", None)) is not None:
+                triggers.attach(relay=self._relay)
             self._relay.start()
             if "room" in (self._before.kept or {}):
                 self._room_before = RoomBefore(self._before, self.url)
@@ -999,6 +1050,57 @@ def create_app(
             guests.hear(session_id, event)
 
         agent.broadcaster.on_event = _on_session_event_with_guests
+        rules_store = RulesStore(database)
+        await rules_store.start()
+        rules_runner = RulesRunner(
+            rules_store,
+            agent=agent,
+            keeper=work,
+            power_probe=night_probe,
+            on_event=events.broadcast,
+        )
+        rules_triggers = RulesTriggers(
+            rules_store,
+            rules_runner,
+            projects=projects,
+            engine=work._engine,
+            pacer=agent.agents.pacer,
+            mac_key=cfg.mac_key,
+        )
+        rules_triggers.attach(keeper=work, checker=work.checker)
+        async def _known_session_projects() -> set[str]:
+            return {
+                os.path.realpath(work.project_of(session))
+                for session in await database.list_sessions()
+            }
+
+        events.known_projects = _known_session_projects
+
+        async def _decision_rule_steps(request: Request | None = None) -> list[dict[str, Any]]:
+            if request is not None and (
+                "phone" in request.scope
+                or not is_this_mac(request.client.host if request.client else None)
+            ):
+                return await held_rule_decisions(
+                    rules_store, known_projects=await _known_session_projects()
+                )
+            return await held_rule_decisions(rules_store)
+
+        app.state.rules_store = rules_store
+        app.state.rules_runner = rules_runner
+        app.state.rules_triggers = rules_triggers
+        app.state.decision_rule_steps = _decision_rule_steps
+        rules_recovery_task = asyncio.create_task(
+            rules_runner.recover_runs(resume=True), name="hg-rules-recover"
+        )
+        app.state.rules_recovery_task = rules_recovery_task
+
+        def _clear_rules_recovery(done: asyncio.Task[Any]) -> None:
+            if getattr(app.state, "rules_recovery_task", None) is done:
+                app.state.rules_recovery_task = None
+
+        rules_recovery_task.add_done_callback(_clear_rules_recovery)
+        await rules_triggers.start()
         app.state.pending_purges = {}
         app.state.delete_tokens = {}
         app.state.purging_sessions = set()
@@ -1061,6 +1163,13 @@ def create_app(
                 night_task.cancel()
                 with suppress(asyncio.CancelledError):
                     await night_task
+            rules_recovery_now: asyncio.Task[Any] | None = app.state.rules_recovery_task
+            app.state.rules_recovery_task = None
+            if rules_recovery_now is not None and not rules_recovery_now.done():
+                rules_recovery_now.cancel()
+                with suppress(asyncio.CancelledError):
+                    await rules_recovery_now
+            await rules_triggers.close()
             await night_runner.close()
             app.state.terminals_closing = True
             await notifications.close()
@@ -1152,6 +1261,7 @@ def create_app(
     register_first_start_routes(app, require_auth)
     register_glance_routes(app, require_auth)
     register_night_routes(app, require_auth, require_this_mac)
+    register_rules_routes(app, require_auth, require_this_mac)
     register_import_routes(
         app,
         require_auth,
@@ -1800,7 +1910,12 @@ def create_app(
         events: EventHub = websocket.app.state.events
         live_sockets: set[WebSocket] = websocket.app.state.live_sockets
         await websocket.accept()
-        events.connect(websocket)
+        is_remote = (
+            "phone" in websocket.scope
+            or "guest" in websocket.scope
+            or not is_this_mac(websocket.client.host if websocket.client else None)
+        )
+        events.connect(websocket, is_remote=is_remote)
         live_sockets.add(websocket)
         try:
             while True:
