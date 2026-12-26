@@ -29,6 +29,15 @@ struct ConnectionScreen: View {
                     routes
                     SectionLabel("This pairing").padding(.top, 20).padding(.bottom, 8)
                     link(config?.macName ?? "Your Mac", pairedText, to: .pairAgain)
+                    if let identity = appState.deviceIdentity {
+                        LinkRowLabel(
+                            title: Copy.Places.thisDeviceHeading,
+                            note: "\(identity.rights.label). \(Copy.Places.changeRightsOnMac)",
+                            minHeight: 62,
+                            hasArrow: false
+                        )
+                        .accessibilityElement(children: .combine)
+                    }
                     link("Address and keys", address, to: .byHand)
                     link(NotificationCopy.title, notificationsNote, to: .notifications)
                     link("Colors", "Accent, black hole, changed lines", to: .colors)
@@ -44,7 +53,10 @@ struct ConnectionScreen: View {
         }
         .screen()
         .task(id: "\(route.rawValue) \(appState.isConnected) \(appState.networkGeneration)") { await measure() }
-        .task { await appState.refreshNotificationPermission() }
+        .task {
+            await appState.refreshNotificationPermission()
+            await appState.refreshDeviceIdentity()
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 Task { await appState.refreshNotificationPermission() }

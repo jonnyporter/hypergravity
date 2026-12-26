@@ -102,11 +102,14 @@ final class Navigator: ObservableObject {
         didSet {
             closeChats(notIn: path, before: oldValue)
             if path.last != .mac, agentDetailID != nil { agentDetailID = nil }
+            if path.last != .mac, placeDetailID != nil { placeDetailID = nil }
             if path.last != oldValue.last, workersSheet != nil { workersSheet = nil }
         }
     }
     /// Agent shown in `AgentDetailSheet`, kept off `Route` so presentation stays a sheet over `MacScreen`.
     @Published var agentDetailID: String?
+    /// Place shown in `PlaceDetailSheet`, kept off `Route` so presentation stays a sheet over `MacScreen`.
+    @Published var placeDetailID: String?
     /// Active Race, Split plan, or session history sheet owned by the topmost screen.
     @Published var workersSheet: WorkersSheetTarget?
     private var sessionOpenTask: Task<Void, Never>?
@@ -120,6 +123,10 @@ final class Navigator: ObservableObject {
 
     func closeAgent() { agentDetailID = nil }
 
+    func openPlace(_ id: String) { placeDetailID = id }
+
+    func closePlace() { placeDetailID = nil }
+
     func openWorkersSheet(_ target: WorkersSheetTarget) { workersSheet = target }
 
     func closeWorkersSheet() { workersSheet = nil }
@@ -132,6 +139,7 @@ final class Navigator: ObservableObject {
     func home() {
         cancelSessionOpen()
         agentDetailID = nil
+        placeDetailID = nil
         workersSheet = nil
         path = []
     }

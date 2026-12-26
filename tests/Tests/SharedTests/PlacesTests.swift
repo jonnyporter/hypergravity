@@ -1012,5 +1012,380 @@ struct PlacesCopyTests {
             #expect(!text.localizedCaseInsensitiveContains("please"))
             #expect(!text.localizedCaseInsensitiveContains("successfully"))
         }
+
+        let phoneSamples = [
+            Copy.Places.thisDeviceName(isPad: false),
+            Copy.Places.thisDeviceName(isPad: true),
+            Copy.Places.copyLink,
+            Copy.Places.copied,
+            Copy.Places.guestLabelPlaceholder,
+            Copy.Places.revoking,
+            Copy.Places.revokeAction,
+            Copy.Places.revokeConfirmTitle,
+            Copy.Places.revokeConfirmNote,
+            Copy.Places.createdLinkTitle,
+            Copy.Places.createdLinkNote,
+            Copy.Places.creatingLink,
+            Copy.Places.sharedSessionFallback,
+            Copy.Places.moreActions,
+            Copy.Places.sessionActionsLabel,
+            Copy.Places.moveWorkingNote,
+            Copy.Places.moveNoTargets,
+            Copy.Places.moveNoProjectMatch,
+            Copy.Places.moveNoRemote,
+            Copy.Places.moveOptionsHeading,
+            Copy.Places.moving,
+            Copy.Places.forking,
+            Copy.Places.switchPlaceInMove,
+            Copy.Places.loadingPlaces,
+            Copy.Places.loadingRights,
+            Copy.Places.rightsLoadFailed,
+            Copy.Places.placesManageOnMac,
+            Copy.Places.cachedPlacesNote,
+            Copy.Places.preflightHeading,
+            Copy.Places.modelsHeading,
+            Copy.Places.agentsHeading,
+            Copy.Places.projectsHeading,
+            Copy.Places.noModelsReported,
+            Copy.Places.modelLoaded,
+            Copy.Places.modelNotLoaded,
+            Copy.Places.helperPrefix,
+            Copy.Places.platformLabel,
+            Copy.Places.hostLabel,
+            Copy.Places.helperLabel,
+            Copy.Places.pythonVersionLabel,
+            Copy.Places.gitVersionLabel,
+            Copy.Places.diskFreeLabel,
+            Copy.Places.engineLabel,
+            Copy.Places.enginePresent,
+            Copy.Places.engineAbsent,
+            Copy.Places.missingLabel,
+            Copy.Places.acceptFailed,
+            Copy.Places.dismissFailed,
+            Copy.Places.revokeFailed,
+            Copy.Places.moveFailed,
+            Copy.Places.forkFailed,
+            Copy.Places.accepting,
+            Copy.Places.dismissing,
+            Copy.Places.movedTo("Studio"),
+            Copy.Places.readFullMessage,
+            Copy.Places.suggestionTitle,
+            Copy.Places.suggestionContinues,
+            Copy.Places.done,
+            Copy.Places.cancel,
+            Copy.Places.tryAgain,
+            Copy.Places.close,
+        ]
+        for text in phoneSamples {
+            #expect(!text.isEmpty)
+            #expect(!text.contains("\u{2014}"))
+            #expect(!text.contains("--"))
+            #expect(!text.contains("!"))
+            #expect(!text.contains("'"))
+            #expect(!text.contains("\u{00B7}"))
+            #expect(!text.contains("|"))
+            #expect(!text.localizedCaseInsensitiveContains("please"))
+            #expect(!text.localizedCaseInsensitiveContains("successfully"))
+        }
+    }
+}
+
+// MARK: - iPhone Places, missing routes, rights gating, and guest share decisions
+
+struct PlacesPhoneStateTests {
+    private let studio = PlaceInfo(
+        id: "studio",
+        name: "Studio",
+        kind: .mac,
+        state: .ready,
+        route: "relay",
+        os: "macOS",
+        arch: "arm64",
+        helperVersion: "2.0.0",
+        models: [PlaceModel(id: "qwen-32b", name: "Qwen3 32B", loaded: true)],
+        agents: [AgentInfo(id: "codex", name: "Codex", state: .ready)],
+        preflight: PlacePreflight(
+            os: "macOS",
+            arch: "arm64",
+            pythonVersion: "3.12.4",
+            gitVersion: "2.45.0",
+            freeDiskGB: 22.4,
+            hasEngine: true
+        ),
+        projects: [
+            PlaceProjectMatch(path: "/Users/sam/app", remote: "git@github.com:Sam/App.git", localPath: "/work/app"),
+        ]
+    )
+
+    private let buildBox = PlaceInfo(
+        id: "build-box",
+        name: "build-box",
+        kind: .ssh,
+        state: .helperMissing,
+        host: "build-box",
+        os: "Linux",
+        arch: "x86_64",
+        helperVersion: "2.0.0",
+        missing: ["Codex"],
+        agents: [AgentInfo(id: "codex", name: "Codex", state: .missing)]
+    )
+
+    @Test func detectsMissingRoutesWithoutTreatingResource404AsUnsupported() {
+        #expect(PlacesFeatureSupport.isUnsupportedRoute(APIError.serverError(statusCode: 404, message: "")))
+        #expect(PlacesFeatureSupport.isUnsupportedRoute(APIError.serverError(statusCode: 404, message: "Not Found")))
+        #expect(PlacesFeatureSupport.isUnsupportedRoute(APIError.serverError(statusCode: 405, message: "Method Not Allowed")))
+        #expect(!PlacesFeatureSupport.isUnsupportedRoute(APIError.serverError(statusCode: 404, message: "That session doesn’t exist.")))
+        #expect(!PlacesFeatureSupport.isUnsupportedRoute(APIError.forbidden("Not allowed.")))
+        #expect(!PlacesFeatureSupport.isUnsupportedRoute(APIError.networkError("Offline")))
+    }
+
+    @Test func missingRoutesHideRemoteActionsAndKeepThisMac() {
+        let links = [
+            GuestLink(id: "g1", sessionID: "s1", sessionTitle: "Fix clash", expiresAt: "2027-01-01T00:00:00Z"),
+        ]
+        let suggestion = GuestSuggestion(id: "sg1", sessionID: "s1", label: "Sam", text: "Check retries")
+
+        #expect(PlacesScreenState.effectiveRights(nil) == .unknown)
+        #expect(!PlacesScreenState.showsEmptyComputers(support: .unknown, places: []))
+        #expect(!PlacesScreenState.showsEmptyComputers(support: .unsupported, places: []))
+        #expect(PlacesScreenState.showsEmptyComputers(support: .supported, places: []))
+        #expect(!PlacesScreenState.showsEmptyComputers(support: .supported, places: [studio]))
+
+        #expect(PlacesScreenState.showsOlderHelperNote(placesSupport: .unsupported, guestsSupport: .supported, deviceIdentityUnsupported: false))
+        #expect(PlacesScreenState.showsOlderHelperNote(placesSupport: .supported, guestsSupport: .unsupported, deviceIdentityUnsupported: false))
+        #expect(PlacesScreenState.showsOlderHelperNote(placesSupport: .supported, guestsSupport: .supported, deviceIdentityUnsupported: true))
+        #expect(!PlacesScreenState.showsOlderHelperNote(placesSupport: .supported, guestsSupport: .supported, deviceIdentityUnsupported: false))
+
+        let fallbackOnly = PlacesScreenState.orderedPlaces([], localModelName: "Qwen3 14B")
+        #expect(fallbackOnly.count == 1)
+        #expect(fallbackOnly[0].isLocal)
+        #expect(PlacesScreenState.computerTrailing(for: fallbackOnly[0], localModelName: "Qwen3 14B") == "Here, Qwen3 14B")
+
+        #expect(PlacesScreenState.visibleGuestLinks(links, support: .unknown).isEmpty)
+        #expect(PlacesScreenState.visibleGuestLinks(links, support: .unsupported).isEmpty)
+        #expect(!PlacesScreenState.showsGuestLinksSection(links: links, support: .unsupported))
+        #expect(!PlacesScreenState.showsShareAction(guestsSupport: .unsupported, rights: .all))
+        #expect(!PlacesScreenState.showsMoveAction(placesSupport: .unsupported, places: [studio], rights: .all))
+        #expect(!PlacesScreenState.showsMoveAction(placesSupport: .supported, places: [], rights: .all))
+        #expect(!WorkerPlaceSelection.shouldShowPlaces(support: .unsupported, places: [studio]))
+        #expect(!WorkerPlaceSelection.shouldShowPlaces(support: .supported, places: fallbackOnly))
+        #expect(GuestSuggestionState.pending(from: [suggestion], support: .unsupported).isEmpty)
+        #expect(!GuestSuggestionState.canAccept(suggestion, rights: .all, isWritableHere: true, support: .unsupported))
+        #expect(!GuestSuggestionState.canDismiss(suggestion, rights: .all, support: .unsupported))
+        #expect(!GuestSuggestionState.showsRightsHint(suggestion, rights: .look, support: .unsupported))
+    }
+
+    @Test func gatesGuestLinksShareMoveForkAndSuggestionsByRights() {
+        let active = GuestLink(id: "g1", sessionID: "s1", sessionTitle: "Fix clash", expiresAt: "2027-01-01T00:00:00Z")
+        let revoked = GuestLink(id: "g2", sessionID: "s1", sessionTitle: "Old", expiresAt: "2027-01-01T00:00:00Z", revokedAt: "2026-12-25T00:00:00Z")
+        #expect(PlacesScreenState.visibleGuestLinks([active, revoked], support: .supported).map(\.id) == ["g1"])
+        #expect(PlacesScreenState.guestLinks(for: "s1", from: [active, revoked], support: .supported).map(\.id) == ["g1"])
+        #expect(PlacesScreenState.guestLinks(for: "s2", from: [active, revoked], support: .supported).isEmpty)
+        #expect(PlacesScreenState.showsGuestLinksSection(links: [revoked], support: .supported) == false)
+
+        #expect(!PlacesScreenState.canRevokeGuestLink(active, rights: .unknown, support: .supported))
+        #expect(!PlacesScreenState.canRevokeGuestLink(active, rights: .look, support: .supported))
+        #expect(!PlacesScreenState.canRevokeGuestLink(active, rights: .answer, support: .supported))
+        #expect(PlacesScreenState.canRevokeGuestLink(active, rights: .all, support: .supported))
+        #expect(!PlacesScreenState.canRevokeGuestLink(revoked, rights: .all, support: .supported))
+        #expect(!PlacesScreenState.canRevokeGuestLink(active, rights: .all, support: .unsupported))
+
+        #expect(!PlacesScreenState.showsShareAction(guestsSupport: .supported, rights: .answer))
+        #expect(PlacesScreenState.showsShareAction(guestsSupport: .supported, rights: .all))
+        #expect(!PlacesScreenState.showsMoveAction(placesSupport: .supported, places: [studio], rights: .answer))
+        #expect(PlacesScreenState.showsMoveAction(placesSupport: .supported, places: [studio], rights: .all))
+
+        let awaiting = SessionMove(sessionID: "s1", heldBy: "local", targetID: "build-box", moveState: .awaitingFinalize)
+        #expect(!PlacesScreenState.showsForkAction(move: awaiting, rights: .answer))
+        #expect(PlacesScreenState.showsForkAction(move: awaiting, rights: .all))
+        let idle = SessionMove(sessionID: "s1", heldBy: "local", moveState: .idle)
+        #expect(!PlacesScreenState.showsForkAction(move: idle, rights: .all))
+
+        let suggestion = GuestSuggestion(id: "sg1", sessionID: "s1", label: "Sam", text: "Check retries")
+        #expect(!GuestSuggestionState.canAccept(suggestion, rights: .unknown, isWritableHere: true, support: .supported))
+        #expect(!GuestSuggestionState.canDismiss(suggestion, rights: .unknown, support: .supported))
+        #expect(GuestSuggestionState.showsRightsHint(suggestion, rights: .unknown, support: .supported))
+        #expect(!GuestSuggestionState.canAccept(suggestion, rights: .look, isWritableHere: true, support: .supported))
+        #expect(!GuestSuggestionState.canDismiss(suggestion, rights: .look, support: .supported))
+        #expect(GuestSuggestionState.showsRightsHint(suggestion, rights: .look, support: .supported))
+        #expect(!GuestSuggestionState.canAccept(suggestion, rights: .answer, isWritableHere: true, support: .supported))
+        #expect(GuestSuggestionState.canDismiss(suggestion, rights: .answer, support: .supported))
+        #expect(!GuestSuggestionState.showsRightsHint(suggestion, rights: .answer, support: .supported))
+        #expect(GuestSuggestionState.canAccept(suggestion, rights: .all, isWritableHere: true, support: .supported))
+        #expect(!GuestSuggestionState.canAccept(suggestion, rights: .all, isWritableHere: false, support: .supported))
+        #expect(GuestSuggestionState.canDismiss(suggestion, rights: .all, support: .supported))
+    }
+
+    @Test func buildsSubtitlesFactsWorkerSelectionMoveTargetsAndOfflineFlag() {
+        #expect(PlacesScreenState.computerSubtitle(for: studio) == "Qwen3 32B loaded, Codex ready")
+        #expect(PlacesScreenState.computerSubtitle(for: buildBox) == "Helper 2.0.0, Codex missing")
+
+        #expect(PlacesScreenState.showsOfflinePlaces(hasIssue: true, isConnected: false, cachedPlaces: [studio]))
+        #expect(!PlacesScreenState.showsOfflinePlaces(hasIssue: true, isConnected: false, cachedPlaces: []))
+        #expect(!PlacesScreenState.showsOfflinePlaces(hasIssue: true, isConnected: true, cachedPlaces: [studio]))
+
+        let facts = PlaceDetailFacts.rows(for: studio)
+        #expect(facts.contains { $0.title == Copy.Places.platformLabel && $0.value == "macOS arm64" })
+        #expect(facts.contains { $0.title == Copy.Places.helperLabel && $0.value == "2.0.0" })
+        #expect(facts.contains { $0.title == Copy.Places.pythonVersionLabel && $0.value == "3.12.4" })
+        #expect(facts.contains { $0.title == Copy.Places.gitVersionLabel && $0.value == "2.45.0" })
+        #expect(facts.contains { $0.title == Copy.Places.diskFreeLabel && $0.value == "22.4 GB" })
+        #expect(facts.contains { $0.title == Copy.Places.engineLabel && $0.value == Copy.Places.enginePresent })
+
+        let sshFacts = PlaceDetailFacts.rows(for: buildBox)
+        #expect(sshFacts.contains { $0.title == Copy.Places.hostLabel && $0.value == "build-box" })
+        #expect(sshFacts.contains { $0.title == Copy.Places.missingLabel && $0.value == "Codex" })
+
+        let ordered = PlacesScreenState.orderedPlaces([studio, buildBox])
+        #expect(ordered.map(\.id) == [PlaceInfo.localID, "studio", "build-box"])
+        #expect(PlacesScreenState.availableMoveTargets(from: ordered, currentPlaceID: nil).map(\.id) == ["studio", "build-box"])
+        #expect(PlacesScreenState.availableMoveTargets(from: ordered, currentPlaceID: "studio").map(\.id) == [PlaceInfo.localID, "build-box"])
+        #expect(PlacesScreenState.matchingProject(workspacePath: "/other", remote: "https://GITHUB.COM/Sam/App/", on: studio)?.localPath == "/work/app")
+
+        #expect(PlacesScreenState.matchesSessionPlace(currentPlaceID: nil, requestedPlaceID: nil))
+        #expect(PlacesScreenState.matchesSessionPlace(currentPlaceID: nil, requestedPlaceID: PlaceInfo.localID))
+        #expect(!PlacesScreenState.matchesSessionPlace(currentPlaceID: nil, requestedPlaceID: "studio"))
+        #expect(!PlacesScreenState.matchesSessionPlace(currentPlaceID: "studio", requestedPlaceID: "build-box"))
+
+        #expect(WorkerPlaceSelection.shouldShowPlaces(support: .supported, places: ordered))
+        #expect(WorkerPlaceSelection.resolvedSelectedPlaceID(requested: nil, worker: Worker(modelID: "q"), places: ordered) == PlaceInfo.localID)
+        #expect(WorkerPlaceSelection.resolvedSelectedPlaceID(requested: nil, worker: Worker(agentID: "codex", modelID: "default", placeID: "studio"), places: ordered) == "studio")
+        #expect(WorkerPlaceSelection.resolvedSelectedPlaceID(requested: "build-box", worker: nil, places: ordered) == "build-box")
+        #expect(WorkerPlaceSelection.canPickPlace(studio, currentWorker: nil, isWorking: false))
+        #expect(!WorkerPlaceSelection.canPickPlace(buildBox, currentWorker: nil, isWorking: false))
+        #expect(!WorkerPlaceSelection.canPickPlace(studio, currentWorker: Worker(modelID: "q"), isWorking: true))
+        #expect(WorkerPlaceSelection.canPickPlace(studio, currentWorker: Worker(agentID: "codex", modelID: "default", placeID: "studio"), isWorking: true))
+
+        let remoteModelWorker = WorkerPlaceSelection.remoteModelWorker(model: studio.models[0], on: studio)
+        #expect(remoteModelWorker == Worker(agentID: Worker.local, modelID: "qwen-32b", placeID: "studio"))
+        let remoteAgentWorker = WorkerPlaceSelection.remoteAgentWorker(agent: studio.agents[0], modelID: "default", on: studio)
+        #expect(remoteAgentWorker == Worker(agentID: "codex", modelID: "default", placeID: "studio"))
+    }
+
+    @Test func detectsOverflowingSuggestionsAndSeparatesMoveBannerStates() {
+        #expect(!GuestSuggestionState.needsFullView("Check retries"))
+        #expect(!GuestSuggestionState.needsFullView("1\n2\n3\n4"))
+        #expect(GuestSuggestionState.needsFullView("1\n2\n3\n4\n5"))
+        #expect(GuestSuggestionState.needsFullView(String(repeating: "a", count: GuestSuggestion.maxTextLength)))
+
+        let awaiting = SessionMove(sessionID: "s1", heldBy: "local", targetID: "studio", targetName: "Studio", moveState: .awaitingFinalize)
+        let awaitingBanner = MoveBannerState.from(move: awaiting, rights: .all, places: [studio])
+        #expect(awaitingBanner.headline == Copy.Places.movingTo("Studio"))
+        #expect(awaitingBanner.showsSpinner)
+        #expect(!awaitingBanner.isDropped)
+        #expect(awaitingBanner.showsFork)
+
+        let dropped = SessionMove(
+            sessionID: "s1",
+            heldBy: "local",
+            targetID: "studio",
+            targetName: "Studio",
+            moveState: .awaitingFinalize,
+            detail: "Connection dropped waiting for target."
+        )
+        let droppedBanner = MoveBannerState.from(move: dropped, rights: .all, places: [studio])
+        #expect(droppedBanner.headline == Copy.Places.moveDropped)
+        #expect(!droppedBanner.showsSpinner)
+        #expect(droppedBanner.isDropped)
+        #expect(droppedBanner.showsFork)
+
+        let committed = SessionMove(sessionID: "s1", heldBy: "studio", targetID: "studio", targetName: "Studio", moveState: .committed)
+        let committedBanner = MoveBannerState.from(move: committed, rights: .all, places: [studio])
+        #expect(committedBanner.headline == Copy.Places.movedTo("Studio"))
+        #expect(!committedBanner.showsSpinner)
+        #expect(!committedBanner.isDropped)
+
+        let moved = SessionMove(sessionID: "s1", heldBy: "studio", moveState: .moved)
+        let movedBanner = MoveBannerState.from(move: moved, rights: .answer, places: [studio])
+        #expect(movedBanner.headline == Copy.Places.movedTo("Studio"))
+        #expect(!movedBanner.showsFork)
+
+        let idleBanner = MoveBannerState.from(move: SessionMove(moveState: .idle), rights: .all)
+        #expect(idleBanner.headline == nil)
+        #expect(!idleBanner.showsFork)
+    }
+
+    @Test func gatesWorkerPickerPlaceSwitchRemoteRunsAndMoveHelpers() {
+        let localIdle = Worker(modelID: "q")
+        #expect(WorkerPlaceSelection.canPickPlace(studio, currentWorker: localIdle, isWorking: false, allowsPlaceSwitch: true))
+        #expect(!WorkerPlaceSelection.canPickPlace(studio, currentWorker: localIdle, isWorking: false, allowsPlaceSwitch: false))
+
+        let codexRemote = Worker(agentID: "codex", modelID: "default", placeID: "studio")
+        let claude = AgentInfo(id: "claude", name: "Claude", state: .ready)
+        #expect(!WorkerPlaceSelection.canPickRemoteModel(on: studio, currentWorker: codexRemote, isWorking: true))
+        #expect(!WorkerPlaceSelection.canPickRemoteAgent(claude, on: studio, currentWorker: codexRemote, isWorking: true))
+        #expect(WorkerPlaceSelection.canPickRemoteAgent(studio.agents[0], on: studio, currentWorker: codexRemote, isWorking: true))
+
+        let localRemote = Worker(agentID: Worker.local, modelID: "qwen-32b", placeID: "studio")
+        #expect(WorkerPlaceSelection.canPickRemoteModel(on: studio, currentWorker: localRemote, isWorking: true))
+        #expect(!WorkerPlaceSelection.canPickRemoteAgent(studio.agents[0], on: studio, currentWorker: localRemote, isWorking: true))
+
+        let localSummary = SessionSummary(
+            id: "s-local",
+            title: "Local",
+            workspacePath: "/app",
+            modelID: "q",
+            createdAt: "",
+            updatedAt: ""
+        )
+        #expect(!PlacesScreenState.allowsSessionWorkerUpdate(explicitPlaceID: nil, knownSession: localSummary, requestedPlaceID: "studio"))
+        #expect(PlacesScreenState.allowsSessionWorkerUpdate(explicitPlaceID: nil, knownSession: nil, requestedPlaceID: "studio"))
+        #expect(!PlacesScreenState.allowsSessionWorkerUpdate(explicitPlaceID: "studio", knownSession: nil, requestedPlaceID: "build-box"))
+        #expect(PlacesScreenState.allowsSessionWorkerUpdate(explicitPlaceID: "studio", knownSession: nil, requestedPlaceID: "studio"))
+
+        #expect(!PlacesScreenState.showsMoveAction(placesSupport: .supported, places: [studio], rights: .all, isWritableHere: false))
+        let ordered = PlacesScreenState.orderedPlaces([studio, buildBox])
+        #expect(PlacesScreenState.availableMoveTargets(from: ordered, currentPlaceID: nil, heldBy: "studio").map(\.id) == [PlaceInfo.localID, "build-box"])
+
+        let snapshot = ProjectReposSnapshot(
+            path: "/Users/sam/app",
+            repos: [ProjectRepo(id: "r1", path: "/Users/sam/app/", remote: "https://GITHUB.COM/Sam/App/")],
+            hasMultiRepoSupport: true
+        )
+        let remote = PlacesScreenState.sessionRemote(from: snapshot, workspacePath: "/Users/sam/app")
+        #expect(remote == "https://GITHUB.COM/Sam/App/")
+        #expect(PlacesScreenState.moveTargetNote(workspacePath: "/other", remote: remote, on: studio) == "/work/app")
+        #expect(PlacesScreenState.moveTargetNote(workspacePath: "/other", remote: "https://github.com/other/repo", on: studio) == Copy.Places.moveNoProjectMatch)
+        #expect(PlacesScreenState.moveTargetNote(workspacePath: "/other", remote: nil, on: studio) == Copy.Places.moveNoRemote)
+
+        let envReply = MoveSessionResponse(
+            sessionID: "s1",
+            moveID: "m1",
+            moveState: .moved,
+            heldBy: "studio",
+            targetName: "Studio",
+            epoch: 2,
+            missingEnvKeys: ["OPENAI_API_KEY"]
+        )
+        #expect(PlacesScreenState.shouldKeepMoveSheetOpen(for: envReply))
+        #expect(!PlacesScreenState.shouldKeepMoveSheetOpen(for: MoveSessionResponse(sessionID: "s1", moveState: .moved, heldBy: "studio")))
+
+        let savedMove = PlacesScreenState.moveFromResponse(envReply, fallbackSessionID: "s1", fallbackTargetID: "studio")
+        let bareDetail = SessionMove(sessionID: "s1", heldBy: "studio", targetID: "studio", targetName: "Studio", epoch: 2, moveID: "m1", moveState: .moved)
+        #expect(PlacesScreenState.mergedMove(detailMove: bareDetail, lastMoveResponse: savedMove)?.missingEnvKeys == ["OPENAI_API_KEY"])
+        #expect(PlacesScreenState.mergedMove(detailMove: nil, lastMoveResponse: savedMove) == nil)
+
+        let customPlace = PlaceInfo(
+            id: "studio",
+            name: "Studio",
+            kind: .mac,
+            state: .ready,
+            agents: [AgentInfo(id: "acp-custom", name: "Custom Helper", state: .ready)]
+        )
+        #expect(
+            PlacesScreenState.remoteAgentName(
+                worker: Worker(agentID: "acp-custom", modelID: "default", placeID: "studio"),
+                agents: [],
+                place: customPlace
+            ) == "Custom Helper, Studio"
+        )
+        #expect(
+            PlacesScreenState.remoteAgentName(
+                worker: Worker(agentID: "acp-custom", modelID: "default", placeID: "studio"),
+                agents: [],
+                place: nil,
+                placeName: "Studio"
+            ) == "acp-custom, Studio"
+        )
     }
 }

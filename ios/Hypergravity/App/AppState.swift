@@ -24,6 +24,21 @@ final class AppState: ObservableObject {
     @Published private(set) var agents: [AgentInfo] = []
     /// True when `/api/agents` returned 404 on an older helper.
     @Published private(set) var agentsUnsupported = false
+    /// Cached computers from `GET /api/places` (read-only on iPhone and kept while offline).
+    @Published private(set) var places: [PlaceInfo] = []
+    @Published private(set) var placesSupport: PlacesFeatureSupport = .unknown
+    @Published private(set) var isLoadingPlaces = false
+    @Published private(set) var placesProblem: String?
+    /// Calling device details from `GET /api/devices/me` (never `GET /api/devices`).
+    @Published private(set) var deviceIdentity: DeviceIdentity?
+    @Published private(set) var deviceIdentityUnsupported = false
+    @Published private(set) var isLoadingDeviceIdentity = false
+    @Published private(set) var deviceIdentityProblem: String?
+    /// Active guest share metadata from `GET /api/guests` (never contains link secrets).
+    @Published private(set) var guestLinks: [GuestLink] = []
+    @Published private(set) var guestsSupport: PlacesFeatureSupport = .unknown
+    @Published private(set) var isLoadingGuests = false
+    @Published private(set) var guestsProblem: String?
     @Published var sessions: [SessionSummary] = []
     @Published private(set) var hasLoadedSessions = false
     @Published private(set) var projects: [ProjectRow] = []
@@ -91,6 +106,9 @@ final class AppState: ObservableObject {
     private var modelSettingsGeneration: UInt64 = 0
     private var modelSettingsUnsupported = false
     private(set) var agentsGeneration: UInt64 = 0
+    private var placesGeneration: UInt64 = 0
+    private var deviceIdentityGeneration: UInt64 = 0
+    private var guestsGeneration: UInt64 = 0
     private var modelsWorkObservationID: UInt64 = 0
     private let pushPrefs: NotificationPreferenceStore
     private var apnsToken: String?
@@ -224,6 +242,15 @@ final class AppState: ObservableObject {
         modelSettingsUnsupported = false
         agentsGeneration &+= 1
         agentsUnsupported = false
+        placesGeneration &+= 1
+        placesSupport = .unknown
+        placesProblem = nil
+        deviceIdentityGeneration &+= 1
+        deviceIdentityUnsupported = false
+        deviceIdentityProblem = nil
+        guestsGeneration &+= 1
+        guestsSupport = .unknown
+        guestsProblem = nil
         supportsProjects = true
         shouldResetProjectCapabilities = true
         rulesSupport.markDisconnectedForReconnect()
@@ -320,7 +347,29 @@ final class AppState: ObservableObject {
         return nil
     }
 
-    func name(_ worker: Worker) -> String { worker.name(models: modelsWork?.rows ?? models, agents: agents) }
+    func name(_ worker: Worker) -> String {
+        if !worker.isOnThisMac, let place = place(id: worker.placeID) {
+            if worker.isLocal {
+                let modelName = place.models.first(where: { $0.id == worker.modelID })?.name ?? PathWords.name(worker.modelID)
+                return Copy.Places.remoteModelLabel(model: modelName, place: place.name)
+            }
+            return worker.name(models: modelsWork?.rows ?? models, agents: agents + place.agents, placeName: place.name)
+        }
+        return worker.name(models: modelsWork?.rows ?? models, agents: agents)
+    }
+
+    var remotePlaces: [PlaceInfo] {
+        PlacesScreenState.remotePlaces(from: places)
+    }
+
+    var deviceRights: DeviceRights {
+        PlacesScreenState.effectiveRights(deviceIdentity)
+    }
+
+    func place(id: String?) -> PlaceInfo? {
+        guard let id, !id.isEmpty else { return nil }
+        return places.first { $0.id == id }
+    }
 
     /// Who works in a new session, until someone chooses.
     var suggestedWorker: Worker? {
@@ -624,6 +673,21 @@ final class AppState: ObservableObject {
         self.agents = []
         self.agentsGeneration &+= 1
         self.agentsUnsupported = false
+        self.places = []
+        self.placesGeneration &+= 1
+        self.placesSupport = .unknown
+        self.isLoadingPlaces = false
+        self.placesProblem = nil
+        self.deviceIdentity = nil
+        self.deviceIdentityGeneration &+= 1
+        self.deviceIdentityUnsupported = false
+        self.isLoadingDeviceIdentity = false
+        self.deviceIdentityProblem = nil
+        self.guestLinks = []
+        self.guestsGeneration &+= 1
+        self.guestsSupport = .unknown
+        self.isLoadingGuests = false
+        self.guestsProblem = nil
         self.sessions = []
         self.hasLoadedSessions = false
         self.needs = [:]
@@ -726,6 +790,21 @@ final class AppState: ObservableObject {
         agents = []
         agentsGeneration &+= 1
         agentsUnsupported = false
+        places = []
+        placesGeneration &+= 1
+        placesSupport = .unknown
+        isLoadingPlaces = false
+        placesProblem = nil
+        deviceIdentity = nil
+        deviceIdentityGeneration &+= 1
+        deviceIdentityUnsupported = false
+        isLoadingDeviceIdentity = false
+        deviceIdentityProblem = nil
+        guestLinks = []
+        guestsGeneration &+= 1
+        guestsSupport = .unknown
+        isLoadingGuests = false
+        guestsProblem = nil
         sessions = []
         hasLoadedSessions = false
         needs = [:]
@@ -839,7 +918,10 @@ final class AppState: ObservableObject {
                 async let needsTask: Void = self.refreshNeeds()
                 async let projectsTask: Void = self.refreshProjects()
                 async let rulesTask: Void = self.refreshRules()
-                _ = await (needsTask, projectsTask, rulesTask)
+                async let identityTask: Void = self.refreshDeviceIdentity()
+                async let placesTask: Void = self.refreshPlaces()
+                async let guestsTask: Void = self.refreshGuestLinks()
+                _ = await (needsTask, projectsTask, rulesTask, identityTask, placesTask, guestsTask)
                 if (self.pushStatus == nil || (self.apnsToken != nil && self.registeredAPNSToken != self.apnsToken)),
                    !self.pushUnsupported,
                    self.notificationChoice != .off {
@@ -1095,6 +1177,329 @@ final class AppState: ObservableObject {
             isConnected = false
             connectionIssue = issue
         }
+    }
+
+    // MARK: - Places, device identity, and guest links
+
+    enum PlaceDetailOutcome: Equatable, Sendable {
+        case loaded(PlaceInfo)
+        case unsupported
+        case failed(String)
+    }
+
+    enum MoveOutcome: Equatable, Sendable {
+        case updated(MoveSessionResponse)
+        case unsupported
+        case failed(String)
+    }
+
+    enum SuggestionOutcome: Equatable, Sendable {
+        case updated(GuestSuggestion)
+        case unsupported
+        case failed(String)
+    }
+
+    /// Reads only `GET /api/devices/me`. Never calls `mac_only` `GET /api/devices`.
+    func refreshDeviceIdentity() async {
+        guard let client = apiClient else { return }
+        let expectedGeneration = pairingGeneration
+        deviceIdentityGeneration &+= 1
+        let requestGeneration = deviceIdentityGeneration
+        isLoadingDeviceIdentity = true
+        defer {
+            if requestGeneration == deviceIdentityGeneration {
+                isLoadingDeviceIdentity = false
+            }
+        }
+        do {
+            let identity = try await client.fetchDeviceIdentity()
+            guard !Task.isCancelled,
+                  pairingGeneration == expectedGeneration,
+                  apiClient === client,
+                  requestGeneration == deviceIdentityGeneration else { return }
+            deviceIdentity = identity
+            deviceIdentityUnsupported = false
+            deviceIdentityProblem = nil
+        } catch let error where PlacesFeatureSupport.isUnsupportedRoute(error) {
+            guard pairingGeneration == expectedGeneration,
+                  apiClient === client,
+                  requestGeneration == deviceIdentityGeneration else { return }
+            deviceIdentity = .legacyDefault()
+            deviceIdentityUnsupported = true
+            deviceIdentityProblem = nil
+        } catch {
+            guard !error.isCancellation,
+                  pairingGeneration == expectedGeneration,
+                  apiClient === client,
+                  requestGeneration == deviceIdentityGeneration else { return }
+            deviceIdentityProblem = message(for: error) ?? Copy.Places.rightsLoadFailed
+        }
+    }
+
+    func refreshPlaces() async {
+        guard let client = apiClient else { return }
+        let expectedGeneration = pairingGeneration
+        placesGeneration &+= 1
+        let requestGeneration = placesGeneration
+        isLoadingPlaces = true
+        defer {
+            if requestGeneration == placesGeneration {
+                isLoadingPlaces = false
+            }
+        }
+        do {
+            let fetched = try await client.fetchPlaces()
+            guard !Task.isCancelled,
+                  pairingGeneration == expectedGeneration,
+                  apiClient === client,
+                  requestGeneration == placesGeneration else { return }
+            places = fetched
+            placesSupport = .supported
+            placesProblem = nil
+        } catch let error where PlacesFeatureSupport.isUnsupportedRoute(error) {
+            guard pairingGeneration == expectedGeneration,
+                  apiClient === client,
+                  requestGeneration == placesGeneration else { return }
+            places = []
+            placesSupport = .unsupported
+            placesProblem = nil
+        } catch {
+            guard !error.isCancellation,
+                  pairingGeneration == expectedGeneration,
+                  apiClient === client,
+                  requestGeneration == placesGeneration else { return }
+            if places.isEmpty {
+                placesSupport = .unavailable
+            }
+            placesProblem = message(for: error) ?? error.localizedDescription
+        }
+    }
+
+    func fetchPlaceDetail(id: String) async -> PlaceDetailOutcome {
+        guard let client = apiClient else {
+            return .failed(Copy.Places.olderHelper)
+        }
+        let expectedGeneration = pairingGeneration
+        do {
+            let detail = try await client.fetchPlace(id: id)
+            guard !Task.isCancelled,
+                  pairingGeneration == expectedGeneration,
+                  apiClient === client else {
+                return .failed("")
+            }
+            if let index = places.firstIndex(where: { $0.id == detail.id }) {
+                places[index] = detail
+            }
+            placesSupport = .supported
+            return .loaded(detail)
+        } catch let error where PlacesFeatureSupport.isUnsupportedRoute(error) {
+            guard pairingGeneration == expectedGeneration, apiClient === client else { return .unsupported }
+            placesSupport = .unsupported
+            return .unsupported
+        } catch {
+            if error.isCancellation { return .failed("") }
+            return .failed(message(for: error) ?? error.localizedDescription)
+        }
+    }
+
+    func refreshGuestLinks() async {
+        guard let client = apiClient else { return }
+        let expectedGeneration = pairingGeneration
+        guestsGeneration &+= 1
+        let requestGeneration = guestsGeneration
+        isLoadingGuests = true
+        defer {
+            if requestGeneration == guestsGeneration {
+                isLoadingGuests = false
+            }
+        }
+        do {
+            let fetched = try await client.fetchGuestLinks()
+            guard !Task.isCancelled,
+                  pairingGeneration == expectedGeneration,
+                  apiClient === client,
+                  requestGeneration == guestsGeneration else { return }
+            guestLinks = fetched
+            guestsSupport = .supported
+            guestsProblem = nil
+        } catch let error where PlacesFeatureSupport.isUnsupportedRoute(error) {
+            guard pairingGeneration == expectedGeneration,
+                  apiClient === client,
+                  requestGeneration == guestsGeneration else { return }
+            guestLinks = []
+            guestsSupport = .unsupported
+            guestsProblem = nil
+        } catch {
+            guard !error.isCancellation,
+                  pairingGeneration == expectedGeneration,
+                  apiClient === client,
+                  requestGeneration == guestsGeneration else { return }
+            if guestLinks.isEmpty {
+                guestsSupport = .unavailable
+            }
+            guestsProblem = message(for: error) ?? error.localizedDescription
+        }
+    }
+
+    /// Creates a one-time guest link without persisting its secret URL in app state or logs.
+    func createGuestLink(sessionID: String, ttl: GuestTTL, label: String?) async throws -> CreatedGuestLink {
+        guard guestsSupport == .supported else {
+            throw APIError.serverError(statusCode: 501, message: Copy.Places.olderHelper)
+        }
+        guard RightsPolicy.canManageGuests(deviceRights) else {
+            throw APIError.forbidden(Copy.Places.changeRightsOnMac)
+        }
+        guard let client = apiClient else { throw APIError.notConfigured }
+        let expectedGeneration = pairingGeneration
+        let created = try await client.createGuestLink(
+            CreateGuestLinkRequest(sessionID: sessionID, ttl: ttl, label: label)
+        )
+        guard pairingGeneration == expectedGeneration, apiClient === client else {
+            throw CancellationError()
+        }
+        guestsGeneration &+= 1
+        isLoadingGuests = false
+        guestLinks.removeAll { $0.id == created.link.id }
+        guestLinks.insert(created.link, at: 0)
+        guestsProblem = nil
+        return created
+    }
+
+    /// Revokes a guest link and removes it only after the helper confirms deletion.
+    func revokeGuestLink(id: String) async -> String? {
+        guard guestsSupport == .supported else { return Copy.Places.olderHelper }
+        guard RightsPolicy.canManageGuests(deviceRights) else { return Copy.Places.changeRightsOnMac }
+        guard let client = apiClient else { return APIError.notConfigured.localizedDescription }
+        let expectedGeneration = pairingGeneration
+        do {
+            try await client.revokeGuestLink(id: id)
+            guard pairingGeneration == expectedGeneration, apiClient === client else { return nil }
+            guestsGeneration &+= 1
+            isLoadingGuests = false
+            guestLinks.removeAll { $0.id == id }
+            guestsProblem = nil
+            return nil
+        } catch let error where PlacesFeatureSupport.isUnsupportedRoute(error) {
+            guard pairingGeneration == expectedGeneration, apiClient === client else { return nil }
+            guestsGeneration &+= 1
+            isLoadingGuests = false
+            guestsSupport = .unsupported
+            guestLinks = []
+            return Copy.Places.olderHelper
+        } catch {
+            guard !error.isCancellation, pairingGeneration == expectedGeneration, apiClient === client else {
+                return nil
+            }
+            return message(for: error) ?? Copy.Places.revokeFailed
+        }
+    }
+
+    func moveSession(
+        id: String,
+        targetPlaceID: String,
+        confirm: Bool,
+        stripSecrets: Bool? = nil
+    ) async -> MoveOutcome {
+        guard placesSupport == .supported else { return .unsupported }
+        guard RightsPolicy.canMoveSession(deviceRights) else { return .failed(Copy.Places.changeRightsOnMac) }
+        guard confirm else { return .failed(Copy.Places.moveFailed) }
+        guard let client = apiClient else { return .failed(APIError.notConfigured.localizedDescription) }
+        let expectedGeneration = pairingGeneration
+        do {
+            let reply = try await client.moveSession(
+                id: id,
+                MoveSessionRequest(targetPlaceID: targetPlaceID, confirm: true, stripSecrets: stripSecrets)
+            )
+            guard pairingGeneration == expectedGeneration, apiClient === client else { return .failed("") }
+            await refreshSessions()
+            return .updated(reply)
+        } catch let error where PlacesFeatureSupport.isUnsupportedRoute(error) {
+            guard pairingGeneration == expectedGeneration, apiClient === client else { return .unsupported }
+            return .unsupported
+        } catch {
+            if error.isCancellation { return .failed("") }
+            return .failed(message(for: error) ?? Copy.Places.moveFailed)
+        }
+    }
+
+    func reclaimSession(id: String) async -> MoveOutcome {
+        guard RightsPolicy.canMoveSession(deviceRights) else { return .failed(Copy.Places.changeRightsOnMac) }
+        guard let client = apiClient else { return .failed(APIError.notConfigured.localizedDescription) }
+        let expectedGeneration = pairingGeneration
+        do {
+            let reply = try await client.reclaimSession(id: id)
+            guard pairingGeneration == expectedGeneration, apiClient === client else { return .failed("") }
+            await refreshSessions()
+            return .updated(reply)
+        } catch let error where PlacesFeatureSupport.isUnsupportedRoute(error) {
+            guard pairingGeneration == expectedGeneration, apiClient === client else { return .unsupported }
+            return .unsupported
+        } catch {
+            if error.isCancellation { return .failed("") }
+            return .failed(message(for: error) ?? Copy.Places.forkFailed)
+        }
+    }
+
+    func decideSuggestion(
+        sessionID: String,
+        suggestionID: String,
+        action: SuggestionAction
+    ) async -> SuggestionOutcome {
+        let allowed = action == .accept
+            ? RightsPolicy.canAcceptSuggestion(deviceRights)
+            : RightsPolicy.canDismissSuggestion(deviceRights)
+        guard allowed else { return .failed(Copy.Places.changeRightsOnMac) }
+        guard let client = apiClient else { return .failed(APIError.notConfigured.localizedDescription) }
+        let expectedGeneration = pairingGeneration
+        do {
+            let updated = try await client.decideSuggestion(
+                sessionID: sessionID,
+                suggestionID: suggestionID,
+                action: action
+            )
+            guard pairingGeneration == expectedGeneration, apiClient === client else { return .failed("") }
+            return .updated(updated)
+        } catch let error where PlacesFeatureSupport.isUnsupportedRoute(error) {
+            guard pairingGeneration == expectedGeneration, apiClient === client else { return .unsupported }
+            guestsGeneration &+= 1
+            isLoadingGuests = false
+            guestsSupport = .unsupported
+            return .unsupported
+        } catch {
+            if error.isCancellation { return .failed("") }
+            let fallback = action == .accept ? Copy.Places.acceptFailed : Copy.Places.dismissFailed
+            return .failed(message(for: error) ?? fallback)
+        }
+    }
+
+    /// Updates cached suggestion counts immediately while preventing older `/api/guests` replies from reverting them.
+    func decrementWaitingSuggestions(sessionID: String, guestID: String?) {
+        let matchingIndices = guestLinks.indices.filter { index in
+            let link = guestLinks[index]
+            return link.sessionID == sessionID && !link.isRevoked && link.waitingSuggestions > 0
+        }
+        let targetIndex: Int?
+        if let guestID, !guestID.isEmpty {
+            targetIndex = matchingIndices.first { guestLinks[$0].id == guestID }
+        } else if matchingIndices.count == 1 {
+            targetIndex = matchingIndices[0]
+        } else {
+            targetIndex = nil
+        }
+        guard let targetIndex else { return }
+        guestsGeneration &+= 1
+        isLoadingGuests = false
+        let link = guestLinks[targetIndex]
+        guestLinks[targetIndex] = GuestLink(
+            id: link.id,
+            sessionID: link.sessionID,
+            sessionTitle: link.sessionTitle,
+            label: link.label,
+            createdAt: link.createdAt,
+            expiresAt: link.expiresAt,
+            revokedAt: link.revokedAt,
+            waitingSuggestions: link.waitingSuggestions - 1
+        )
     }
 
     // MARK: - Projects
@@ -1657,7 +2062,8 @@ final class AppState: ObservableObject {
             agentMode: agentMode,
             sandboxPolicy: sandboxPolicy,
             contextLength: contextLength,
-            autoApprove: autoApprove
+            autoApprove: autoApprove,
+            placeID: worker.isOnThisMac ? nil : worker.placeID
         )
         let created = try await client.createSession(req)
         guard pairingGeneration == expectedGeneration, apiClient === client else {
@@ -1677,9 +2083,18 @@ final class AppState: ObservableObject {
         sandboxPolicy: SandboxPolicy? = nil,
         contextLength: Int? = nil,
         autoApprove: Bool? = nil,
-        workspacePath: String? = nil
+        workspacePath: String? = nil,
+        currentPlaceID: String? = nil
     ) async throws -> SessionSummary {
         guard let client = apiClient else { throw APIError.notConfigured }
+        if let worker,
+           !PlacesScreenState.allowsSessionWorkerUpdate(
+               explicitPlaceID: currentPlaceID,
+               knownSession: sessions.first(where: { $0.id == id }),
+               requestedPlaceID: worker.placeID
+           ) {
+            throw APIError.serverError(statusCode: 400, message: Copy.Places.switchPlaceInMove)
+        }
         let expectedGeneration = pairingGeneration
         let req = UpdateSessionRequest(
             title: title,

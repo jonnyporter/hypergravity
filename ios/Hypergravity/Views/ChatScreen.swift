@@ -19,6 +19,17 @@ struct ChatScreen: View {
     @State private var isResettingCare = false
     @State private var resetCareError: String?
     @State private var workersSupported = false
+    @State private var suggestions: [GuestSuggestion] = []
+    @State private var suggestionBusyID: String?
+    @State private var suggestionProblems: [String: String] = [:]
+    @State private var loadedMove: SessionMove?
+    @State private var hasLoadedMove = false
+    @State private var lastMoveReply: SessionMove?
+    @State private var isForking = false
+    @State private var forkProblem: String?
+    @State private var confirmsFork = false
+    @State private var showsShareSheet = false
+    @State private var showsMoveSheet = false
 
     private var isOnTop: Bool { navigator.path.last == .chat(chat) }
 
@@ -47,6 +58,54 @@ struct ChatScreen: View {
         )
     }
 
+    private var activeMove: SessionMove? {
+        hasLoadedMove ? loadedMove : chat.session.move
+    }
+
+    private var isWritableHere: Bool {
+        if hasLoadedMove {
+            return loadedMove?.isWritable() ?? true
+        }
+        return activeMove?.isWritable() ?? chat.session.isWritableHere
+    }
+
+    private var showsShareAction: Bool {
+        PlacesScreenState.showsShareAction(
+            guestsSupport: appState.guestsSupport,
+            rights: appState.deviceRights
+        )
+    }
+
+    private var showsMoveAction: Bool {
+        PlacesScreenState.showsMoveAction(
+            placesSupport: appState.placesSupport,
+            places: appState.places,
+            rights: appState.deviceRights,
+            isWritableHere: isWritableHere
+        )
+    }
+
+    private var showsForkAction: Bool {
+        PlacesScreenState.showsForkAction(
+            move: activeMove,
+            rights: appState.deviceRights
+        )
+    }
+
+    private var showsSessionMenu: Bool {
+        showsShareAction || showsMoveAction || showsForkAction
+    }
+
+    private var guestWaitingCountForSession: Int {
+        appState.guestLinks
+            .filter { $0.sessionID == chat.session.id && !$0.isRevoked }
+            .reduce(0) { $0 + $1.waitingSuggestions }
+    }
+
+    private var pendingSuggestions: [GuestSuggestion] {
+        GuestSuggestionState.pending(from: suggestions, support: appState.guestsSupport)
+    }
+
     private var handoverTargetName: String {
         let raw = HandOverTranscriptLine.activeTargetAgentID(running: chat.running, work: chat.work)
         return raw.isEmpty ? "another agent" : RaceViewState.displayName(for: raw, in: appState.agents, device: .phone)
@@ -60,6 +119,16 @@ struct ChatScreen: View {
                 AgreedStrip(agreed: chat.agreed, isInReach: chat.isInReach)
             }
             if !isTight {
+                if let move = activeMove {
+                    MoveStatusBanner(
+                        move: move,
+                        rights: appState.deviceRights,
+                        places: appState.places,
+                        isForking: isForking,
+                        problem: forkProblem,
+                        onFork: { confirmsFork = true }
+                    )
+                }
                 if chat.running == .switch || chat.running == .cleanSwitch {
                     HandingOverBanner(
                         targetName: handoverTargetName,
@@ -81,9 +150,27 @@ struct ChatScreen: View {
                     chat.openChangesAtFirstComment()
                     navigator.open(.chatChanges(chat))
                 }
+                if !pendingSuggestions.isEmpty {
+                    GuestSuggestionsStrip(
+                        suggestions: pendingSuggestions,
+                        rights: appState.deviceRights,
+                        support: appState.guestsSupport,
+                        isWritableHere: isWritableHere,
+                        busyID: suggestionBusyID,
+                        problems: suggestionProblems,
+                        onAccept: { suggestion in
+                            Task { await handleSuggestion(suggestion, action: .accept) }
+                        },
+                        onDismiss: { suggestion in
+                            Task { await handleSuggestion(suggestion, action: .dismiss) }
+                        }
+                    )
+                }
                 QuickAnswerStrip(chat: chat)
             }
             ComposerBar(chat: chat, showsReach: $showsReach, isTyping: $isTyping, isTight: isTight)
+                .disabled(!isWritableHere)
+                .opacity(isWritableHere ? 1 : 0.6)
                 // It takes what it needs, the conversation gets the rest.
                 .layoutPriority(1)
         }
@@ -115,13 +202,63 @@ struct ChatScreen: View {
             if support != .unavailable {
                 workersSupported = (support == .supported)
             }
+            await refreshPlacesAndGuestsForSession()
+        }
+        .onChange(of: guestWaitingCountForSession) { _, _ in
+            guard scenePhase == .active, appState.guestsSupport == .supported else { return }
+            Task { await refreshSessionDetailExtras() }
         }
         .onChange(of: appState.pairingGeneration) { _, _ in
             workersSupported = false
+            suggestions = []
+            suggestionBusyID = nil
+            suggestionProblems = [:]
+            loadedMove = nil
+            hasLoadedMove = false
+            lastMoveReply = nil
+            isForking = false
+            forkProblem = nil
+            confirmsFork = false
+            showsShareSheet = false
+            showsMoveSheet = false
         }
         // A sheet does not always inherit these, and would crash without them.
         .sheet(isPresented: $showsReach) { ReachSheet(chat: chat).environmentObject(navigator) }
         .sheet(isPresented: $showsTip, onDismiss: tipJar.dismissPrompt) { TipScreen().environmentObject(tipJar) }
+        .sheet(isPresented: $showsShareSheet) {
+            GuestShareSheet(sessionID: chat.session.id, sessionTitle: chat.session.title)
+                .environmentObject(appState)
+        }
+        .sheet(isPresented: $showsMoveSheet) {
+            MoveSessionSheet(
+                session: chat.session,
+                isWorking: chat.isWorking,
+                heldBy: activeMove?.heldBy
+            ) { reply, targetID in
+                let move = PlacesScreenState.moveFromResponse(
+                    reply,
+                    fallbackSessionID: chat.session.id,
+                    fallbackTargetID: targetID
+                )
+                loadedMove = move
+                lastMoveReply = move.missingEnvKeys.isEmpty ? nil : move
+                hasLoadedMove = true
+                Task { await refreshSessionDetailExtras() }
+            }
+            .environmentObject(appState)
+        }
+        .confirmationDialog(
+            Copy.Places.forkConfirmTitle,
+            isPresented: $confirmsFork,
+            titleVisibility: .visible
+        ) {
+            Button(Copy.Places.forkHere) {
+                Task { await forkSessionHere() }
+            }
+            Button(Copy.Places.cancel, role: .cancel) {}
+        } message: {
+            Text(Copy.Places.forkConfirmNote)
+        }
         .sheet(item: presentedWorkersSheet) { target in
             WorkersSheetHost(target: target, chat: chat)
                 .environmentObject(appState)
@@ -142,6 +279,92 @@ struct ChatScreen: View {
             Button(Copy.Tools.cancel, role: .cancel) {}
         } message: {
             Text(Copy.Tools.resetCareNote)
+        }
+    }
+
+    private func refreshPlacesAndGuestsForSession() async {
+        async let identityTask: Void = appState.refreshDeviceIdentity()
+        if appState.placesSupport == .unknown {
+            await appState.refreshPlaces()
+        }
+        if appState.guestsSupport == .unknown {
+            await appState.refreshGuestLinks()
+        }
+        await identityTask
+        if appState.guestsSupport == .supported || appState.placesSupport == .supported {
+            await refreshSessionDetailExtras()
+        }
+    }
+
+    private func refreshSessionDetailExtras() async {
+        let expectedGeneration = appState.pairingGeneration
+        let client = chat.client
+        do {
+            let detail = try await client.fetchSessionDetail(id: chat.session.id)
+            guard !Task.isCancelled,
+                  appState.pairingGeneration == expectedGeneration,
+                  appState.apiClient === client else { return }
+            suggestions = detail.suggestions
+            let merged = PlacesScreenState.mergedMove(
+                detailMove: detail.move,
+                lastMoveResponse: lastMoveReply
+            )
+            loadedMove = merged
+            hasLoadedMove = true
+            if detail.move == nil || !(detail.move?.missingEnvKeys.isEmpty ?? true) {
+                lastMoveReply = nil
+            }
+        } catch {
+            // Keep existing suggestions/move state on transient failures.
+            return
+        }
+    }
+
+    private func handleSuggestion(_ suggestion: GuestSuggestion, action: SuggestionAction) async {
+        guard suggestionBusyID == nil else { return }
+        suggestionBusyID = suggestion.id
+        suggestionProblems[suggestion.id] = nil
+        defer { suggestionBusyID = nil }
+        switch await appState.decideSuggestion(
+            sessionID: chat.session.id,
+            suggestionID: suggestion.id,
+            action: action
+        ) {
+        case let .updated(updated):
+            suggestions.removeAll { $0.id == suggestion.id }
+            appState.decrementWaitingSuggestions(
+                sessionID: chat.session.id,
+                guestID: updated.guestID ?? suggestion.guestID
+            )
+            await appState.refreshGuestLinks()
+            if action == .accept {
+                await chat.socket.refreshNow()
+            }
+        case .unsupported:
+            suggestions = []
+        case let .failed(message):
+            if !message.isEmpty {
+                suggestionProblems[suggestion.id] = message
+            }
+        }
+    }
+
+    private func forkSessionHere() async {
+        guard !isForking else { return }
+        isForking = true
+        forkProblem = nil
+        defer { isForking = false }
+        switch await appState.reclaimSession(id: chat.session.id) {
+        case let .updated(reply):
+            if let newID = reply.newSessionID, !newID.isEmpty {
+                navigator.openSession(id: newID, in: appState, tipJar: tipJar)
+            } else {
+                await refreshSessionDetailExtras()
+            }
+        case .unsupported:
+            forkProblem = Copy.Places.olderHelper
+        case let .failed(message):
+            if !message.isEmpty { forkProblem = message }
         }
     }
 
@@ -211,6 +434,7 @@ struct ChatScreen: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 // Otherwise it is the first of the facts.
                 if facts.isEmpty { changes }
+                if showsSessionMenu { sessionMenu }
             }
             .padding(.leading, 12)
             .padding(.trailing, Space.side)
@@ -241,9 +465,39 @@ struct ChatScreen: View {
         .overlay(alignment: .bottom) { Rule() }
     }
 
+    private var sessionMenu: some View {
+        Menu {
+            if showsShareAction {
+                Button(Copy.Places.share) { showsShareSheet = true }
+            }
+            if showsMoveAction {
+                Button(Copy.Places.moveToPlace) { showsMoveSheet = true }
+            }
+            if showsForkAction {
+                Button(Copy.Places.forkHere) { confirmsFork = true }
+            }
+        } label: {
+            Text(Copy.Places.moreActions)
+                .type(.label)
+                .foregroundStyle(HG.muted)
+                .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(Copy.Places.sessionActionsLabel)
+    }
+
     private var agentName: String {
         let worker = chat.session.worker
-        return worker.isLocal ? appState.name(worker) : AgentInfo.name(of: worker.agentID, in: appState.agents)
+        if worker.isOnThisMac && worker.isLocal {
+            return appState.name(worker)
+        }
+        let place = worker.isOnThisMac ? nil : appState.places.first(where: { $0.id == worker.placeID })
+        return PlacesScreenState.remoteAgentName(
+            worker: worker,
+            agents: appState.agents,
+            place: place,
+            placeName: chat.session.placeName
+        )
     }
 
     private var workersContextStrip: some View {

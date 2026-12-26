@@ -6,6 +6,8 @@ struct WorkerPicker: View {
     let worker: Worker?
     /// While it works, only a model of the same agent can take over.
     var isWorking = false
+    /// Existing sessions switch computers via Move to place, not this picker.
+    var allowsPlaceSwitch = true
     @Binding var effort: ReasoningEffort
     @Binding var context: Int
     let onChooseLocal: (ModelInfo) -> Void
@@ -22,10 +24,42 @@ struct WorkerPicker: View {
     /// Narrow-search entries the person explicitly collapsed before changing the query.
     @State private var collapsedDuringSearch: Set<String> = []
     @State private var didInitExpansion = false
+    @State private var selectedPlaceID: String?
+    @State private var placeSearch = ""
+    @State private var placesExpanded = false
     @FocusState private var searchHasFocus: Bool
 
     private var localModels: [ModelInfo] {
         appState.modelsWork?.rows ?? appState.models
+    }
+
+    private var showsRemotePlaces: Bool {
+        WorkerPlaceSelection.shouldShowPlaces(support: appState.placesSupport, places: appState.places)
+    }
+
+    private var orderedPlaces: [PlaceInfo] {
+        PlacesScreenState.orderedPlaces(
+            appState.places,
+            localModelName: appState.loadedModelDisplayName
+        )
+    }
+
+    private var placePicker: PlacePickerModel {
+        PlacePickerModel(
+            places: orderedPlaces,
+            device: .phone,
+            query: placeSearch,
+            selectedPlaceID: activePlaceID,
+            isExpanded: placesExpanded
+        )
+    }
+
+    private var activePlaceID: String {
+        WorkerPlaceSelection.resolvedSelectedPlaceID(
+            requested: selectedPlaceID,
+            worker: worker,
+            places: orderedPlaces
+        )
     }
 
     private var picker: WorkerPickerModel {
@@ -40,11 +74,26 @@ struct WorkerPicker: View {
     var body: some View {
         let model = picker
         let place = Copy.Agents.resolvedSelection(requested: shown, currentWorker: worker, agents: appState.agents)
+        let currentPlaceID = activePlaceID
+        let currentRemotePlace = orderedPlaces.first { $0.id == currentPlaceID && !$0.isLocal }
         VStack(alignment: .leading, spacing: 0) {
-            if model.usesSegments {
+            if showsRemotePlaces {
+                placesSection(placePicker, activePlaceID: currentPlaceID)
+                    .padding(.bottom, 16)
+            }
+            if showsRemotePlaces, !placePicker.trimmedQuery.isEmpty {
+                matchingRemoteModelsSection(placePicker)
+            } else if let remotePlace = currentRemotePlace {
+                remotePlaceContent(remotePlace, picker: placePicker)
+            } else if model.usesSegments {
                 segmentContent(model, place: place)
             } else {
                 groupedContent(model)
+            }
+        }
+        .task {
+            if appState.placesSupport == .unknown {
+                await appState.refreshPlaces()
             }
         }
         .onAppear {
@@ -70,6 +119,190 @@ struct WorkerPicker: View {
                 searchHasFocus = false
             } else if expandedID == nil && (isWorking || model.totalCount <= 12) {
                 expandedID = place
+            }
+        }
+    }
+
+    // MARK: - Remote places
+
+    @ViewBuilder
+    private func placesSection(_ model: PlacePickerModel, activePlaceID: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SectionLabel(Copy.Places.title)
+                .padding(.top, 8)
+                .padding(.bottom, 6)
+            if !allowsPlaceSwitch {
+                Text(Copy.Places.switchPlaceInMove)
+                    .type(.small)
+                    .foregroundStyle(HG.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.bottom, 10)
+            }
+            if model.showsSearch {
+                PlacesSearchField(text: $placeSearch, prompt: Copy.Places.placeSearch)
+                    .padding(.bottom, 10)
+            }
+            if model.isEmpty {
+                Text(Copy.Places.placeNoMatch)
+                    .type(.small)
+                    .foregroundStyle(HG.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+                    .overlay(alignment: .top) { Rule() }
+            } else {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(model.visiblePlaces.enumerated()), id: \.element.id) { index, place in
+                        let isAllowed = WorkerPlaceSelection.canPickPlace(
+                            place,
+                            currentWorker: worker,
+                            isWorking: isWorking,
+                            allowsPlaceSwitch: allowsPlaceSwitch
+                        )
+                        let note = place.isReady
+                            ? place.routeSummary
+                            : (model.disabledReason(for: place) ?? place.state.label)
+                        ChoiceRow(
+                            title: place.name,
+                            note: note,
+                            isOn: activePlaceID == place.id,
+                            hasRule: index > 0
+                        ) {
+                            selectedPlaceID = place.id
+                            placeSearch = ""
+                        }
+                        .disabled(!isAllowed)
+                        .opacity(isAllowed ? 1 : 0.5)
+                    }
+                    Rule()
+                }
+                if model.fold.canToggle, let title = model.fold.toggleTitle {
+                    Button(title) { placesExpanded.toggle() }
+                        .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func matchingRemoteModelsSection(_ model: PlacePickerModel) -> some View {
+        let matches = model.matchingModels.filter { $0.placeID != PlaceInfo.localID }
+        if !matches.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                SectionLabel(Copy.Places.modelsHeading)
+                    .padding(.bottom, 6)
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(matches.enumerated()), id: \.element.pickerKey) { index, remoteModel in
+                        let host = orderedPlaces.first { $0.id == remoteModel.placeID }
+                        let canPick = host.map {
+                            WorkerPlaceSelection.canPickRemoteModel(
+                                on: $0,
+                                currentWorker: worker,
+                                isWorking: isWorking,
+                                allowsPlaceSwitch: allowsPlaceSwitch
+                            )
+                        } ?? false
+                        let isSelected = worker?.placeID == remoteModel.placeID
+                            && worker?.isLocal == true
+                            && worker?.modelID == remoteModel.id
+                        ChoiceRow(
+                            title: remoteModel.displayLabel,
+                            note: remoteModel.isLoaded ? Copy.Places.modelLoaded : Copy.Places.modelNotLoaded,
+                            isOn: isSelected,
+                            hasRule: index > 0
+                        ) {
+                            if let host {
+                                onChooseAgent(WorkerPlaceSelection.remoteModelWorker(model: remoteModel, on: host))
+                            }
+                        }
+                        .disabled(!canPick)
+                        .opacity(canPick ? 1 : 0.5)
+                    }
+                    Rule()
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func remotePlaceContent(_ place: PlaceInfo, picker: PlacePickerModel) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if !place.isReady {
+                Text(place.disabledReason ?? place.state.label ?? Copy.Places.offline)
+                    .type(.small)
+                    .foregroundStyle(HG.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, 10)
+            }
+            if isWorking {
+                Text("You can switch agents after this work finishes.")
+                    .type(.small)
+                    .foregroundStyle(HG.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.bottom, 10)
+            }
+            if !place.models.isEmpty {
+                let canPickModels = WorkerPlaceSelection.canPickRemoteModel(
+                    on: place,
+                    currentWorker: worker,
+                    isWorking: isWorking,
+                    allowsPlaceSwitch: allowsPlaceSwitch
+                )
+                SectionLabel(Copy.Places.modelsHeading)
+                    .padding(.bottom, 6)
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(place.models.enumerated()), id: \.element.id) { index, remoteModel in
+                        let isSelected = worker?.placeID == place.id
+                            && worker?.isLocal == true
+                            && worker?.modelID == remoteModel.id
+                        ChoiceRow(
+                            title: remoteModel.displayLabel,
+                            note: remoteModel.isLoaded ? Copy.Places.modelLoaded : Copy.Places.modelNotLoaded,
+                            isOn: isSelected,
+                            hasRule: index > 0
+                        ) {
+                            onChooseAgent(WorkerPlaceSelection.remoteModelWorker(model: remoteModel, on: place))
+                        }
+                        .disabled(!canPickModels)
+                        .opacity(canPickModels ? 1 : 0.5)
+                    }
+                    Rule()
+                }
+                .padding(.bottom, 16)
+            }
+            if !place.agents.isEmpty {
+                SectionLabel(Copy.Places.agentsHeading)
+                    .padding(.bottom, 6)
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(place.agents.enumerated()), id: \.element.id) { index, agent in
+                        let canPick = WorkerPlaceSelection.canPickRemoteAgent(
+                            agent,
+                            on: place,
+                            currentWorker: worker,
+                            isWorking: isWorking,
+                            allowsPlaceSwitch: allowsPlaceSwitch
+                        )
+                        let problem = picker.problem(for: agent, on: place)
+                        let isCurrent = worker?.placeID == place.id && worker?.agentID == agent.id
+                        let note = problem ?? agent.standing
+                        ChoiceRow(
+                            title: agent.displayName,
+                            note: note,
+                            isOn: isCurrent,
+                            hasRule: index > 0
+                        ) {
+                            onChooseAgent(WorkerPlaceSelection.remoteAgentWorker(agent: agent, modelID: agent.defaultModel, on: place))
+                        }
+                        .disabled(!canPick)
+                        .opacity(canPick ? 1 : 0.5)
+                    }
+                    Rule()
+                }
+            }
+            if place.models.isEmpty && place.agents.isEmpty {
+                Text(Copy.Places.noModelsReported)
+                    .type(.small)
+                    .foregroundStyle(HG.muted)
+                    .padding(.vertical, 10)
             }
         }
     }
@@ -528,4 +761,8 @@ private struct AgentModelList: View {
         .padding(.top, 16)
         .overlay(alignment: .top) { Rule() }
     }
+}
+
+private extension PlaceModel {
+    var pickerKey: String { "\(placeID)\u{1F}\(id)" }
 }

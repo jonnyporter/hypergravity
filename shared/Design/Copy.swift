@@ -4236,6 +4236,8 @@ enum Copy {
         // words: draft
         static let moved = "Moved"
         // words: draft
+        static func movedTo(_ place: String) -> String { "Moved to \(place)" }
+        // words: draft
         static func portForwardError(port: Int, place: String) -> String {
             "Couldn’t reach port \(port) on \(place). The tunnel was closed."
         }
@@ -4318,6 +4320,124 @@ enum Copy {
             default: return sameNetwork
             }
         }
+        // words: draft
+        static func thisDeviceName(isPad: Bool) -> String { isPad ? "This iPad" : "This iPhone" }
+        // words: draft
+        static let copyLink = "Copy link"
+        // words: draft
+        static let copied = "Copied"
+        // words: draft
+        static let guestLabelPlaceholder = "Name (optional)"
+        // words: draft
+        static let revoking = "Revoking"
+        // words: draft
+        static let revokeAction = "Revoke link"
+        // words: draft
+        static let revokeConfirmTitle = "Revoke this guest link?"
+        // words: draft
+        static let revokeConfirmNote = "Anyone with this link loses access right away."
+        // words: draft
+        static let createdLinkTitle = "Guest link created"
+        // words: draft
+        static let createdLinkNote = "Shown once. Copy it now before closing."
+        // words: draft
+        static let creatingLink = "Creating link"
+        // words: draft
+        static let sharedSessionFallback = "Shared session"
+        // words: draft
+        static let moreActions = "More"
+        // words: draft
+        static let sessionActionsLabel = "Session actions"
+        // words: draft
+        static let moveWorkingNote = "Wait for the current run to finish before moving."
+        // words: draft
+        static let moveNoTargets = "No ready computers available to move to."
+        // words: draft
+        static let moveNoProjectMatch = "No matching project found on this computer yet."
+        // words: draft
+        static let moveNoRemote = "No Git remote"
+        // words: draft
+        static let moveOptionsHeading = "Destination"
+        // words: draft
+        static let moving = "Moving"
+        // words: draft
+        static let forking = "Forking"
+        // words: draft
+        static let switchPlaceInMove = "Use Move to place to change where an existing session runs."
+        // words: draft
+        static let loadingPlaces = "Loading computers"
+        // words: draft
+        static let loadingRights = "Checking device rights"
+        // words: draft
+        static let rightsLoadFailed = "Couldn’t check rights for this device."
+        // words: draft
+        static let placesManageOnMac = "Add SSH computers, install helpers, or remove places on your Mac."
+        // words: draft
+        static let cachedPlacesNote = "Showing last known computers while your Mac is unreachable."
+        // words: draft
+        static let preflightHeading = "Preflight"
+        // words: draft
+        static let modelsHeading = "Models"
+        // words: draft
+        static let agentsHeading = "Agents"
+        // words: draft
+        static let projectsHeading = "Matching projects"
+        // words: draft
+        static let noModelsReported = "No models reported."
+        // words: draft
+        static let modelLoaded = "loaded"
+        // words: draft
+        static let modelNotLoaded = "not loaded"
+        // words: draft
+        static let helperPrefix = "Helper"
+        // words: draft
+        static let platformLabel = "Platform"
+        // words: draft
+        static let hostLabel = "SSH host"
+        // words: draft
+        static let helperLabel = "Helper"
+        // words: draft
+        static let pythonVersionLabel = "Python"
+        // words: draft
+        static let gitVersionLabel = "Git"
+        // words: draft
+        static let diskFreeLabel = "Free disk"
+        // words: draft
+        static let engineLabel = "Local engine"
+        // words: draft
+        static let enginePresent = "Available"
+        // words: draft
+        static let engineAbsent = "Not installed"
+        // words: draft
+        static let missingLabel = "Missing"
+        // words: draft
+        static let acceptFailed = "Couldn’t accept this suggestion. It stayed pending."
+        // words: draft
+        static let dismissFailed = "Couldn’t dismiss this suggestion. It stayed pending."
+        // words: draft
+        static let revokeFailed = "Couldn’t revoke this guest link. It stayed active."
+        // words: draft
+        static let moveFailed = "Couldn’t move this session. It stayed on this Mac."
+        // words: draft
+        static let forkFailed = "Couldn’t fork this session. Nothing changed."
+        // words: draft
+        static let accepting = "Accepting"
+        // words: draft
+        static let dismissing = "Dismissing"
+        // words: draft
+        static let readFullMessage = "Read full message"
+        // words: draft
+        static let suggestionTitle = "Suggested message"
+        // words: draft
+        static let suggestionContinues = "Read the full message before accepting."
+        // words: draft
+        static let done = "Done"
+        // words: draft
+        static let cancel = "Cancel"
+        // words: draft
+        static let tryAgain = "Try again"
+        // words: draft
+        static let close = "Close"
     }
 
     // MARK: - Rules
@@ -6612,6 +6732,624 @@ struct ToolsWebEdit: Equatable, Sendable {
 }
 
 extension Copy {}
+
+// MARK: - Places, device rights, and guest link view decisions
+
+/// Route availability for `/api/places`, `/api/sessions/{id}/move`, and `/api/guests`.
+enum PlacesFeatureSupport: Equatable, Sendable {
+    case unknown
+    case supported
+    case unsupported
+    case unavailable
+
+    /// Treats 404 route-missing ("", "Not Found") and 405 as an older helper, never entity 404s.
+    static func isUnsupportedRoute(_ error: Error) -> Bool {
+        guard let apiError = error as? APIError else { return false }
+        if apiError.statusCode == 405 { return true }
+        return apiError.isMissingRoute
+    }
+}
+
+/// View-free decisions shared by iPhone Places, `ChatScreen`, and unit tests.
+enum PlacesScreenState {
+    static func effectiveRights(_ identity: DeviceIdentity?) -> DeviceRights {
+        identity?.rights ?? .unknown
+    }
+
+    static func remotePlaces(from places: [PlaceInfo]) -> [PlaceInfo] {
+        places.filter { !$0.isLocal }
+    }
+
+    /// Always keeps `This Mac` first, synthesizing a summary row when `/api/places` omits it or is unavailable.
+    static func orderedPlaces(
+        _ places: [PlaceInfo],
+        localName: String = Copy.Places.thisMac,
+        localModelName: String? = nil
+    ) -> [PlaceInfo] {
+        let remotes = remotePlaces(from: places)
+        if let local = places.first(where: \.isLocal) {
+            return [local] + remotes
+        }
+        let cleanModel = localModelName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let models: [PlaceModel]
+        if let cleanModel, !cleanModel.isEmpty {
+            models = [PlaceModel(id: cleanModel, name: cleanModel, loaded: true, placeID: PlaceInfo.localID, placeName: localName)]
+        } else {
+            models = []
+        }
+        let fallbackLocal = PlaceInfo(
+            id: PlaceInfo.localID,
+            name: localName,
+            kind: .local,
+            state: .ready,
+            route: "local",
+            models: models
+        )
+        return [fallbackLocal] + remotes
+    }
+
+    static func showsEmptyComputers(support: PlacesFeatureSupport, places: [PlaceInfo]) -> Bool {
+        support == .supported && remotePlaces(from: places).isEmpty
+    }
+
+    static func showsOlderHelperNote(
+        placesSupport: PlacesFeatureSupport,
+        guestsSupport: PlacesFeatureSupport,
+        deviceIdentityUnsupported: Bool
+    ) -> Bool {
+        placesSupport == .unsupported || guestsSupport == .unsupported || deviceIdentityUnsupported
+    }
+
+    static func showsOfflinePlaces(hasIssue: Bool, isConnected: Bool, cachedPlaces: [PlaceInfo]) -> Bool {
+        hasIssue && !isConnected && !cachedPlaces.isEmpty
+    }
+
+    static func computerTrailing(for place: PlaceInfo, localModelName: String? = nil) -> String {
+        if place.isLocal {
+            let clean = localModelName?.trimmingCharacters(in: .whitespacesAndNewlines)
+                ?? place.models.first(where: \.isLoaded)?.name
+            if let clean, !clean.isEmpty {
+                return "\(Copy.Places.here), \(clean)"
+            }
+            return Copy.Places.here
+        }
+        return place.routeSummary
+    }
+
+    static func computerSubtitle(for place: PlaceInfo) -> String? {
+        guard !place.isLocal else { return nil }
+        if place.state == .checking {
+            return Copy.Places.checkingComputer
+        }
+        var parts: [String] = []
+        if place.kind == .ssh, let version = place.helperVersion, !version.isEmpty {
+            parts.append("\(Copy.Places.helperPrefix) \(version)")
+        } else if place.state == .helperMissing {
+            parts.append(Copy.Places.helperMissing)
+        } else if place.state == .offline {
+            parts.append(Copy.Places.offline)
+        } else if place.state == .needsRemoval {
+            parts.append(Copy.Places.needsRemoval)
+        }
+
+        let loadedModels = place.models.filter(\.isLoaded).map { "\($0.name) \(Copy.Places.modelLoaded)" }
+        let readyAgents = place.agents.filter { $0.state == .ready }.map { "\($0.displayName) ready" } // words: draft
+        let missingItems = place.missing.filter { !$0.isEmpty }
+
+        if place.kind == .ssh {
+            if !missingItems.isEmpty {
+                parts.append(missingItems.map { "\($0) missing" }.joined(separator: ", ")) // words: draft
+            }
+            parts.append(contentsOf: loadedModels)
+        } else {
+            parts.append(contentsOf: loadedModels)
+            parts.append(contentsOf: readyAgents)
+            if !missingItems.isEmpty {
+                parts.append(missingItems.map { "\($0) missing" }.joined(separator: ", ")) // words: draft
+            }
+        }
+
+        if parts.isEmpty {
+            if let detail = place.detail?.trimmingCharacters(in: .whitespacesAndNewlines), !detail.isEmpty {
+                return detail
+            }
+            return place.state.label
+        }
+        return parts.joined(separator: ", ")
+    }
+
+    static func visibleGuestLinks(_ links: [GuestLink], support: PlacesFeatureSupport) -> [GuestLink] {
+        guard support == .supported else { return [] }
+        return links.filter { !$0.isRevoked }
+    }
+
+    static func guestLinks(for sessionID: String, from links: [GuestLink], support: PlacesFeatureSupport) -> [GuestLink] {
+        visibleGuestLinks(links, support: support).filter { $0.sessionID == sessionID }
+    }
+
+    static func showsGuestLinksSection(links: [GuestLink], support: PlacesFeatureSupport) -> Bool {
+        !visibleGuestLinks(links, support: support).isEmpty
+    }
+
+    static func canRevokeGuestLink(_ link: GuestLink, rights: DeviceRights, support: PlacesFeatureSupport) -> Bool {
+        support == .supported && !link.isRevoked && RightsPolicy.canManageGuests(rights)
+    }
+
+    static func showsShareAction(guestsSupport: PlacesFeatureSupport, rights: DeviceRights) -> Bool {
+        guestsSupport == .supported && RightsPolicy.canManageGuests(rights)
+    }
+
+    static func showsMoveAction(
+        placesSupport: PlacesFeatureSupport,
+        places: [PlaceInfo],
+        rights: DeviceRights,
+        isWritableHere: Bool = true
+    ) -> Bool {
+        isWritableHere
+            && placesSupport == .supported
+            && !remotePlaces(from: places).isEmpty
+            && RightsPolicy.canMoveSession(rights)
+    }
+
+    static func showsForkAction(move: SessionMove?, rights: DeviceRights) -> Bool {
+        move?.canForkHere == true && RightsPolicy.canMoveSession(rights)
+    }
+
+    /// Prevents silent cross-place session edits until `UpdateSessionRequest` carries `place_id`.
+    static func matchesSessionPlace(currentPlaceID: String?, requestedPlaceID: String?) -> Bool {
+        normalizedPlaceID(currentPlaceID) == normalizedPlaceID(requestedPlaceID)
+    }
+
+    /// Blocks cross-place edits when the session's current place is known; skips the local guess when absent.
+    static func allowsSessionWorkerUpdate(
+        explicitPlaceID: String?,
+        knownSession: SessionSummary?,
+        requestedPlaceID: String?
+    ) -> Bool {
+        if let explicitPlaceID {
+            return matchesSessionPlace(currentPlaceID: explicitPlaceID, requestedPlaceID: requestedPlaceID)
+        }
+        guard let knownSession else { return true }
+        return matchesSessionPlace(currentPlaceID: knownSession.placeID, requestedPlaceID: requestedPlaceID)
+    }
+
+    static func availableMoveTargets(
+        from places: [PlaceInfo],
+        currentPlaceID: String?,
+        heldBy: String? = nil
+    ) -> [PlaceInfo] {
+        let current = normalizedPlaceID(heldBy ?? currentPlaceID)
+        return places.filter { normalizedPlaceID($0.id) != current }
+    }
+
+    static func matchingProject(
+        workspacePath: String,
+        remote: String?,
+        on place: PlaceInfo
+    ) -> PlaceProjectMatch? {
+        if let remote, let match = place.projects.first(where: { CanonicalRemote.matches(remote, $0.remote) }) {
+            return match
+        }
+        return place.projects.first(where: { $0.path == workspacePath })
+    }
+
+    static func sessionRemote(from snapshot: ProjectReposSnapshot, workspacePath: String) -> String? {
+        let target = normalizedPath(workspacePath)
+        for list in [snapshot.repos, snapshot.discoveredRepos] {
+            if let exact = list.first(where: {
+                normalizedPath($0.path) == target && nonEmptyTrimmed($0.remote) != nil
+            }) {
+                return nonEmptyTrimmed(exact.remote)
+            }
+            if list.count == 1, let single = nonEmptyTrimmed(list[0].remote) {
+                return single
+            }
+        }
+        return nil
+    }
+
+    static func moveTargetNote(
+        workspacePath: String,
+        remote: String?,
+        on place: PlaceInfo
+    ) -> String {
+        if let match = matchingProject(workspacePath: workspacePath, remote: remote, on: place) {
+            return match.localPath ?? match.path
+        }
+        if nonEmptyTrimmed(remote) != nil {
+            return Copy.Places.moveNoProjectMatch
+        }
+        return Copy.Places.moveNoRemote
+    }
+
+    static func shouldKeepMoveSheetOpen(for reply: MoveSessionResponse) -> Bool {
+        reply.isBlockedBySecrets || !reply.missingEnvKeys.isEmpty
+    }
+
+    static func moveFromResponse(
+        _ reply: MoveSessionResponse,
+        fallbackSessionID: String,
+        fallbackTargetID: String?
+    ) -> SessionMove {
+        SessionMove(
+            sessionID: reply.sessionID ?? fallbackSessionID,
+            heldBy: reply.heldBy,
+            targetID: fallbackTargetID,
+            targetName: reply.targetName,
+            epoch: reply.epoch,
+            moveID: reply.moveID,
+            moveState: reply.moveState,
+            missingEnvKeys: reply.missingEnvKeys,
+            blockedSecretFiles: reply.blockedSecretFiles,
+            detail: reply.detail
+        )
+    }
+
+    /// Keeps `missing_env_keys` from the POST reply when the follow-up GET omits them for the same move.
+    static func mergedMove(detailMove: SessionMove?, lastMoveResponse: SessionMove?) -> SessionMove? {
+        guard let detailMove else { return nil }
+        guard let lastMoveResponse,
+              detailMove.missingEnvKeys.isEmpty,
+              !lastMoveResponse.missingEnvKeys.isEmpty,
+              detailMove.moveState == lastMoveResponse.moveState else {
+            return detailMove
+        }
+        let sameMove: Bool
+        if let detailID = detailMove.moveID, !detailID.isEmpty,
+           let replyID = lastMoveResponse.moveID, !replyID.isEmpty {
+            sameMove = detailID == replyID
+        } else {
+            sameMove = detailMove.epoch == lastMoveResponse.epoch
+        }
+        guard sameMove else { return detailMove }
+        return SessionMove(
+            sessionID: detailMove.sessionID ?? lastMoveResponse.sessionID,
+            heldBy: detailMove.heldBy ?? lastMoveResponse.heldBy,
+            targetID: detailMove.targetID ?? lastMoveResponse.targetID,
+            targetName: detailMove.targetName ?? lastMoveResponse.targetName,
+            epoch: detailMove.epoch,
+            moveID: detailMove.moveID ?? lastMoveResponse.moveID,
+            moveState: detailMove.moveState,
+            missingEnvKeys: lastMoveResponse.missingEnvKeys,
+            blockedSecretFiles: detailMove.blockedSecretFiles.isEmpty
+                ? lastMoveResponse.blockedSecretFiles
+                : detailMove.blockedSecretFiles,
+            detail: detailMove.detail ?? lastMoveResponse.detail
+        )
+    }
+
+    static func remoteAgentName(
+        worker: Worker,
+        agents: [AgentInfo],
+        place: PlaceInfo?,
+        placeName: String? = nil
+    ) -> String {
+        let pool = place.map { $0.agents + agents } ?? agents
+        let base: String
+        if worker.isLocal {
+            base = place?.models.first(where: { $0.id == worker.modelID })?.name ?? worker.modelID
+        } else {
+            base = AgentInfo.name(of: worker.agentID, in: pool)
+        }
+        if !worker.isOnThisMac,
+           let resolvedPlace = nonEmptyTrimmed(place?.name) ?? nonEmptyTrimmed(placeName) {
+            return Copy.Places.remoteModelLabel(model: base, place: resolvedPlace)
+        }
+        return base
+    }
+
+    static func normalizedPlaceID(_ raw: String?) -> String {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return PlaceInfo.localID
+        }
+        return trimmed
+    }
+
+    fileprivate static func nonEmptyTrimmed(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+
+    private static func normalizedPath(_ raw: String) -> String {
+        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        while trimmed.count > 1 && trimmed.hasSuffix("/") {
+            trimmed.removeLast()
+        }
+        return trimmed
+    }
+}
+
+/// Headline, progress indicator, and fork control state for `MoveStatusBanner`.
+struct MoveBannerState: Equatable, Sendable {
+    let headline: String?
+    let showsSpinner: Bool
+    let isDropped: Bool
+    let showsFork: Bool
+    let targetLabel: String
+
+    private static let dropCues = [
+        "drop",
+        "disconnect",
+        "unreachable",
+        "offline",
+        "timed out",
+        "timeout",
+        "lost connection",
+        "interrupt",
+        "stall",
+        "cannot reach",
+        "can't reach",
+        "can’t reach",
+        "couldn't reach",
+        "couldn’t reach",
+    ]
+
+    static func isInterrupted(_ move: SessionMove) -> Bool {
+        guard move.canForkHere,
+              let detail = PlacesScreenState.nonEmptyTrimmed(move.detail)?.lowercased() else {
+            return false
+        }
+        return dropCues.contains { detail.contains($0) }
+    }
+
+    static func from(
+        move: SessionMove,
+        rights: DeviceRights,
+        places: [PlaceInfo] = []
+    ) -> MoveBannerState {
+        let holderName = resolvePlaceName(
+            id: move.heldBy,
+            preferredName: (move.heldBy == move.targetID) ? move.targetName : nil,
+            places: places
+        )
+        let targetName = resolvePlaceName(
+            id: move.targetID,
+            preferredName: move.targetName,
+            places: places
+        ) ?? holderName
+        let targetLabel = targetName ?? Copy.Places.computer
+        let dropped = isInterrupted(move)
+        let showsFork = PlacesScreenState.showsForkAction(move: move, rights: rights)
+
+        switch move.moveState {
+        case .idle, .rolledBack:
+            return MoveBannerState(
+                headline: nil,
+                showsSpinner: false,
+                isDropped: false,
+                showsFork: showsFork,
+                targetLabel: targetLabel
+            )
+        case .preparing, .transferring, .verifying, .unknown:
+            return MoveBannerState(
+                headline: Copy.Places.movingTo(targetLabel),
+                showsSpinner: true,
+                isDropped: false,
+                showsFork: showsFork,
+                targetLabel: targetLabel
+            )
+        case .awaitingFinalize:
+            if dropped {
+                return MoveBannerState(
+                    headline: Copy.Places.moveDropped,
+                    showsSpinner: false,
+                    isDropped: true,
+                    showsFork: showsFork,
+                    targetLabel: targetLabel
+                )
+            }
+            return MoveBannerState(
+                headline: Copy.Places.movingTo(targetLabel),
+                showsSpinner: true,
+                isDropped: false,
+                showsFork: showsFork,
+                targetLabel: targetLabel
+            )
+        case .committed, .moved:
+            if dropped {
+                return MoveBannerState(
+                    headline: Copy.Places.moveDropped,
+                    showsSpinner: false,
+                    isDropped: true,
+                    showsFork: showsFork,
+                    targetLabel: holderName ?? targetLabel
+                )
+            }
+            let movedHeadline = (holderName ?? targetName).map { Copy.Places.movedTo($0) } ?? Copy.Places.moved
+            return MoveBannerState(
+                headline: movedHeadline,
+                showsSpinner: false,
+                isDropped: false,
+                showsFork: showsFork,
+                targetLabel: holderName ?? targetLabel
+            )
+        }
+    }
+
+    private static func resolvePlaceName(
+        id: String?,
+        preferredName: String?,
+        places: [PlaceInfo]
+    ) -> String? {
+        if let preferred = PlacesScreenState.nonEmptyTrimmed(preferredName) {
+            return preferred
+        }
+        guard let cleanID = PlacesScreenState.nonEmptyTrimmed(id) else {
+            return nil
+        }
+        if cleanID == PlaceInfo.localID {
+            return Copy.Places.thisMac
+        }
+        if let match = places.first(where: { $0.id == cleanID }) {
+            return match.name
+        }
+        return cleanID
+    }
+}
+
+/// Rights and route gating for guest suggestions inside a session.
+enum GuestSuggestionState {
+    static let defaultOverflowLineLimit = 4
+    static let defaultOverflowCharacterLimit = 180
+
+    static func needsFullView(
+        _ text: String,
+        lineLimit: Int = defaultOverflowLineLimit,
+        characterLimit: Int = defaultOverflowCharacterLimit
+    ) -> Bool {
+        if text.count > characterLimit { return true }
+        let lineCount = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).count
+        return lineCount > lineLimit
+    }
+    static func pending(from suggestions: [GuestSuggestion], support: PlacesFeatureSupport) -> [GuestSuggestion] {
+        guard support != .unsupported else { return [] }
+        return suggestions.filter(\.isPending)
+    }
+
+    static func canAccept(
+        _ suggestion: GuestSuggestion,
+        rights: DeviceRights,
+        isWritableHere: Bool,
+        support: PlacesFeatureSupport
+    ) -> Bool {
+        support != .unsupported && isWritableHere && suggestion.canAccept(rights: rights)
+    }
+
+    static func canDismiss(
+        _ suggestion: GuestSuggestion,
+        rights: DeviceRights,
+        support: PlacesFeatureSupport
+    ) -> Bool {
+        support != .unsupported && suggestion.canDismiss(rights: rights)
+    }
+
+    static func showsRightsHint(
+        _ suggestion: GuestSuggestion,
+        rights: DeviceRights,
+        support: PlacesFeatureSupport
+    ) -> Bool {
+        support != .unsupported && suggestion.isPending && !suggestion.canDismiss(rights: rights)
+    }
+}
+
+/// Place selection and worker construction rules for `WorkerPicker`.
+enum WorkerPlaceSelection {
+    static func shouldShowPlaces(support: PlacesFeatureSupport, places: [PlaceInfo]) -> Bool {
+        support == .supported && !PlacesScreenState.remotePlaces(from: places).isEmpty
+    }
+
+    static func resolvedSelectedPlaceID(
+        requested: String?,
+        worker: Worker?,
+        places: [PlaceInfo]
+    ) -> String {
+        if let requested, places.contains(where: { $0.id == requested }) {
+            return requested
+        }
+        let workerPlace = PlacesScreenState.normalizedPlaceID(worker?.placeID)
+        if places.contains(where: { $0.id == workerPlace }) {
+            return workerPlace
+        }
+        return places.first(where: \.isLocal)?.id ?? PlaceInfo.localID
+    }
+
+    static func canPickPlace(
+        _ place: PlaceInfo,
+        currentWorker: Worker?,
+        isWorking: Bool,
+        allowsPlaceSwitch: Bool = true
+    ) -> Bool {
+        guard place.isReady else { return false }
+        if isWorking || !allowsPlaceSwitch {
+            return PlacesScreenState.normalizedPlaceID(currentWorker?.placeID) == PlacesScreenState.normalizedPlaceID(place.id)
+        }
+        return true
+    }
+
+    static func canPickRemoteModel(
+        on place: PlaceInfo,
+        currentWorker: Worker?,
+        isWorking: Bool,
+        allowsPlaceSwitch: Bool = true
+    ) -> Bool {
+        guard canPickPlace(place, currentWorker: currentWorker, isWorking: isWorking, allowsPlaceSwitch: allowsPlaceSwitch) else {
+            return false
+        }
+        guard isWorking else { return true }
+        return currentWorker?.isLocal == true
+    }
+
+    static func canPickRemoteAgent(
+        _ agent: AgentInfo,
+        on place: PlaceInfo,
+        currentWorker: Worker?,
+        isWorking: Bool,
+        allowsPlaceSwitch: Bool = true
+    ) -> Bool {
+        guard canPickPlace(place, currentWorker: currentWorker, isWorking: isWorking, allowsPlaceSwitch: allowsPlaceSwitch),
+              agent.state == .ready else {
+            return false
+        }
+        guard isWorking else { return true }
+        return currentWorker?.agentID == agent.id
+    }
+
+    static func remoteModelWorker(model: PlaceModel, on place: PlaceInfo) -> Worker {
+        Worker(agentID: Worker.local, modelID: model.id, placeID: place.id)
+    }
+
+    static func remoteAgentWorker(agent: AgentInfo, modelID: String, on place: PlaceInfo) -> Worker {
+        Worker(agentID: agent.id, modelID: modelID, placeID: place.id)
+    }
+}
+
+/// Fact rows displayed in `PlaceDetailSheet` without view logic.
+struct PlaceDetailFacts: Equatable, Identifiable, Sendable {
+    var id: String { title }
+    let title: String
+    let value: String
+    var isMono = false
+
+    static func rows(for place: PlaceInfo) -> [PlaceDetailFacts] {
+        var result: [PlaceDetailFacts] = []
+        let platform = [place.os ?? place.preflight?.os, place.arch ?? place.preflight?.arch]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        if !platform.isEmpty {
+            result.append(PlaceDetailFacts(title: Copy.Places.platformLabel, value: platform))
+        }
+        if let host = place.host, !host.isEmpty {
+            result.append(PlaceDetailFacts(title: Copy.Places.hostLabel, value: host, isMono: true))
+        }
+        if let version = place.helperVersion, !version.isEmpty {
+            result.append(PlaceDetailFacts(title: Copy.Places.helperLabel, value: version, isMono: true))
+        }
+        if let python = place.preflight?.pythonVersion, !python.isEmpty {
+            result.append(PlaceDetailFacts(title: Copy.Places.pythonVersionLabel, value: python, isMono: true))
+        }
+        if let git = place.preflight?.gitVersion, !git.isEmpty {
+            result.append(PlaceDetailFacts(title: Copy.Places.gitVersionLabel, value: git, isMono: true))
+        }
+        if let free = place.freeDiskGB ?? place.preflight?.freeDiskGB {
+            result.append(PlaceDetailFacts(title: Copy.Places.diskFreeLabel, value: MemoryWords.gigabytes(free), isMono: true))
+        }
+        if let hasEngine = place.preflight?.hasEngine {
+            result.append(PlaceDetailFacts(
+                title: Copy.Places.engineLabel,
+                value: hasEngine ? Copy.Places.enginePresent : Copy.Places.engineAbsent
+            ))
+        }
+        if !place.missing.isEmpty {
+            result.append(PlaceDetailFacts(title: Copy.Places.missingLabel, value: place.missing.joined(separator: ", ")))
+        }
+        return result
+    }
+}
 
 // MARK: - Night shift and Week
 

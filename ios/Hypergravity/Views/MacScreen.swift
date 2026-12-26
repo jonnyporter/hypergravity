@@ -18,6 +18,7 @@ struct MacScreen: View {
     @State private var isWatchingAgents = false
     @State private var agentsWatchToken = 0
     @State private var presentedAgentFallback: PresentedAgent?
+    @State private var presentedPlaceFallback: PresentedPlace?
     @State private var toolsSnapshot: ToolsSnapshot?
     @State private var isToolsSupported = false
     @State private var toolsGeneration: UInt64 = 0
@@ -29,7 +30,6 @@ struct MacScreen: View {
     @State private var workersGeneration: UInt64 = 0
     @State private var runsTarget: WorkersSheetTarget?
 
-    private var mac: String { MacWords.kind(appState.connectionConfig?.macName ?? "") }
     private var work: ModelsWork? { appState.modelsWork }
     private var isOnTop: Bool { navigator.path.last == .mac && !showsTools }
     private var watchesLive: Bool {
@@ -67,7 +67,7 @@ struct MacScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScreenHead(title: "Your \(mac)") {
+            ScreenHead(title: Copy.Places.title) {
                 Button { navigator.open(.connection) } label: {
                     HStack(spacing: 8) {
                         Text(place)
@@ -78,7 +78,15 @@ struct MacScreen: View {
                 .accessibilityLabel("Connection, \(place)")
             }
             if let issue = appState.connectionIssue, !appState.isConnected {
-                OutOfReach(issue: issue)
+                if PlacesScreenState.showsOfflinePlaces(
+                    hasIssue: true,
+                    isConnected: false,
+                    cachedPlaces: appState.places
+                ) {
+                    offlinePlacesPage(issue: issue)
+                } else {
+                    OutOfReach(issue: issue)
+                }
             } else {
                 page
             }
@@ -107,7 +115,10 @@ struct MacScreen: View {
             guard watchesLive else { return }
             async let toolsTask: Void = refreshToolsOnce()
             async let workersTask: Void = refreshWorkersOnce()
-            _ = await (toolsTask, workersTask)
+            async let identityTask: Void = appState.refreshDeviceIdentity()
+            async let placesTask: Void = appState.refreshPlaces()
+            async let guestsTask: Void = appState.refreshGuestLinks()
+            _ = await (toolsTask, workersTask, identityTask, placesTask, guestsTask)
         }
         .onChange(of: appState.pairingGeneration) { _, _ in
             toolsGeneration &+= 1
@@ -135,9 +146,21 @@ struct MacScreen: View {
         .onChange(of: appState.pairingGeneration) { _, _ in
             agentsState = appState.agentsUnsupported ? .unsupported : (appState.agents.isEmpty ? .checking : .loaded)
             presentedAgentFallback = nil
+            presentedPlaceFallback = nil
         }
         .onChange(of: isOnTop) { _, onTop in
-            if !onTop { presentedAgentFallback = nil }
+            if !onTop {
+                presentedAgentFallback = nil
+                presentedPlaceFallback = nil
+            }
+        }
+        .sheet(item: presentedPlace) { item in
+            PlaceDetailSheet(
+                placeID: item.id,
+                initialPlace: item.initial,
+                isOfflineReadOnly: appState.connectionIssue != nil && !appState.isConnected
+            )
+            .environmentObject(appState)
         }
         .sheet(item: presentedAgent) { item in
             AgentDetailSheet(
@@ -149,6 +172,32 @@ struct MacScreen: View {
             .environmentObject(navigator)
         }
         .modifier(UnloadConfirmation(appState: appState, pendingOffer: $pendingUnload))
+    }
+
+    private var presentedPlace: Binding<PresentedPlace?> {
+        Binding(
+            get: {
+                guard isOnTop, let id = navigator.placeDetailID else { return nil }
+                if let live = appState.place(id: id) {
+                    return PresentedPlace(id: id, initial: live)
+                }
+                if let fallback = presentedPlaceFallback, fallback.id == id {
+                    return PresentedPlace(id: id, initial: fallback.initial)
+                }
+                return nil
+            },
+            set: { next in
+                if next == nil {
+                    navigator.closePlace()
+                    presentedPlaceFallback = nil
+                }
+            }
+        )
+    }
+
+    private func openPlace(_ place: PlaceInfo) {
+        presentedPlaceFallback = PresentedPlace(id: place.id, initial: place)
+        navigator.openPlace(place.id)
     }
 
     private var presentedAgent: Binding<PresentedAgent?> {
@@ -203,9 +252,20 @@ struct MacScreen: View {
         ScreenPage {
             VStack(spacing: 0) {
                 memory
+                ComputersSection(onSelectPlace: openPlace)
+                    .padding(.horizontal, Space.side)
+                    .padding(.top, 24)
+                ThisDeviceSection()
+                    .padding(.horizontal, Space.side)
+                    .padding(.top, 26)
+                if PlacesScreenState.showsGuestLinksSection(links: appState.guestLinks, support: appState.guestsSupport) {
+                    GuestLinksSection()
+                        .padding(.horizontal, Space.side)
+                        .padding(.top, 26)
+                }
                 modelsSection
                     .padding(.horizontal, Space.side)
-                    .padding(.top, 22)
+                    .padding(.top, 26)
                 agentsSection
                     .padding(.horizontal, Space.side)
                     .padding(.top, 26)
@@ -216,9 +276,48 @@ struct MacScreen: View {
         .pullForNews {
             await appState.refreshModelsAndStatus()
             if appState.isConnected {
+                async let identityTask: Void = appState.refreshDeviceIdentity()
+                async let placesTask: Void = appState.refreshPlaces()
+                async let guestsTask: Void = appState.refreshGuestLinks()
                 await refreshAgentsOnce(again: true)
                 await refreshWorkersOnce()
                 await refreshToolsOnce()
+                _ = await (identityTask, placesTask, guestsTask)
+            }
+        }
+    }
+
+    private func offlinePlacesPage(issue: ConnectionIssue) -> some View {
+        ScreenPage {
+            VStack(spacing: 0) {
+                VStack(spacing: 8) {
+                    QuietHole(size: 140).padding(.top, 18).padding(.bottom, 8)
+                    Text(issue.title).type(.title).foregroundStyle(HG.ink).accessibilityAddTraits(.isHeader)
+                    Text(issue.message).type(.body).foregroundStyle(HG.muted)
+                }
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 28)
+
+                ComputersSection(isOfflineReadOnly: true, onSelectPlace: openPlace)
+                    .padding(.horizontal, Space.side)
+                    .padding(.top, 24)
+                    .opacity(0.75)
+
+                if PlacesScreenState.showsGuestLinksSection(links: appState.guestLinks, support: appState.guestsSupport) {
+                    GuestLinksSection(isOfflineReadOnly: true)
+                        .padding(.horizontal, Space.side)
+                        .padding(.top, 26)
+                        .opacity(0.75)
+                }
+            }
+        } bottom: {
+            if issue.isFixedByPairing {
+                Button(issue.pairingActionTitle) { navigator.open(.pairAgain) }.buttonStyle(.pill())
+            } else {
+                Button(appState.isRefreshing ? "Retrying" : "Try again") { Task { await appState.refreshAll() } }
+                    .buttonStyle(.pill())
+                    .disabled(appState.isRefreshing)
             }
         }
     }
@@ -987,6 +1086,11 @@ private enum AgentsLoadState: Equatable {
 private struct PresentedAgent: Identifiable {
     let id: String
     let initial: AgentInfo
+}
+
+private struct PresentedPlace: Identifiable {
+    let id: String
+    let initial: PlaceInfo
 }
 
 /// Shared filter options for the Mac overview and the worker picker.
