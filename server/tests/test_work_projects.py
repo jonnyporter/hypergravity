@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import subprocess
+import sys
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -38,7 +39,7 @@ def serve() -> Iterator[Callable[[Path], int]]:
 
     def serve(folder: Path) -> int:
         (folder / "build").mkdir(exist_ok=True)
-        started.append(subprocess.Popen(["/usr/bin/python3", "-c", SERVER], cwd=folder / "build"))
+        started.append(subprocess.Popen([sys.executable, "-c", SERVER], cwd=folder / "build"))
         end = time.monotonic() + 10
         while time.monotonic() < end:
             if (port := folder / "build" / "port").exists() and port.read_text():
@@ -321,3 +322,102 @@ async def test_main_clash_checks_target_and_piece_kind(office: Office) -> None: 
     assert by_id["stash:0"].session == stash_match.id
     assert by_id["stash:0"].main_clash == []
     assert by_id[f"worktree:{matching.workspace_path}"].main_clash == ["a.txt"]
+
+
+@pytest.mark.parametrize(
+    ("kind", "cli", "remote", "script_body", "chosen_account", "expected_signed_in", "expected_accounts"),
+    [
+        (
+            "github",
+            "gh",
+            "https://github.com/org/repo.git",
+            'echo "github.com"; echo "  ✓ Logged in to github.com account alice (keyring)"; echo "  ✓ Logged in to github.com account bob (keyring)"',
+            "bob",
+            True,
+            ["alice", "bob"],
+        ),
+        (
+            "gitlab",
+            "glab",
+            "https://gitlab.com/org/repo.git",
+            'echo "gitlab.com" >&2; echo "  ✓ Logged in to gitlab.com as sam (/tmp/cfg)" >&2',
+            None,
+            True,
+            ["sam"],
+        ),
+        (
+            "forgejo",
+            "tea",
+            "https://codeberg.org/org/repo.git",
+            'echo \'[{"name":"cb","url":"https://codeberg.org","user":"eva"},{"name":"other","url":"https://gitea.example","user":"nope"}]\'',
+            None,
+            True,
+            ["eva"],
+        ),
+        (
+            "github",
+            "gh",
+            "https://github.com/org/repo.git",
+            "exit 1",
+            "saved",
+            False,
+            ["saved"],
+        ),
+        (
+            "forgejo",
+            "tea",
+            "https://codeberg.org/org/repo.git",
+            'echo "not json"',
+            None,
+            False,
+            [],
+        ),
+    ],
+)
+async def test_host_discovers_signed_in_accounts_for_all_hosts(  # noqa: F811
+    office: Office,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    cli: str,
+    remote: str,
+    script_body: str,
+    chosen_account: str | None,
+    expected_signed_in: bool,
+    expected_accounts: list[str],
+) -> None:
+    from hypergravity_server import git_run, work_projects
+
+    programs = tmp_path / "bin"
+    programs.mkdir()
+    tool = programs / cli
+    tool.write_text(f"#!/bin/sh\n{script_body}\n")
+    tool.chmod(0o755)
+
+    async def fake_path() -> str:
+        return f"{programs}:/usr/bin:/bin"
+
+    monkeypatch.setattr(work_projects, "search_path", fake_path)
+    monkeypatch.setattr(git_run, "search_path", fake_path)
+    git(office.repo, "remote", "add", "origin", remote)
+    if chosen_account is not None:
+        await office.projects.change(str(office.repo), host_account=chosen_account)
+    picture = await office.keeper.projects.picture(str(office.repo), wait=0)
+    assert picture.host.kind == kind
+    assert picture.host.cli == cli
+    assert picture.host.signed_in is expected_signed_in
+    assert picture.host.account == chosen_account
+    assert picture.host.accounts == expected_accounts
+
+
+def test_only_the_mac_can_change_cleanup_hooks_and_accounts(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = make_repo(tmp_path / "apples")
+    monkeypatch.setattr("hypergravity_server.local_api.is_this_mac", lambda _: False)
+    for change in (
+        {"auto_trash_hours": None}, {"strip_agent_names": True}, {"host_kind": "gitlab"},
+        {"host_account": None}, {"revoke_hooks": "all"},
+    ):
+        answer = client.patch("/api/project", params={"path": str(repo)}, json=change)
+        assert answer.status_code == 403, answer.text

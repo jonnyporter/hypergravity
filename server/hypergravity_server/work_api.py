@@ -516,7 +516,9 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
 
     @app.patch("/api/project", dependencies=all_guards)
     async def change_project(path: ProjectFolder, body: ProjectChange, request: Request) -> ProjectPicture:
-        if {"tracker_url", "host_url", "tracker_account", "host_account", "host_kind", "tracker_kind"} & body.model_fields_set:
+        mac_fields = {"auto_trash_hours", "strip_agent_names", "revoke_hooks"}
+        mac_fields.update({"tracker_url", "host_url", "tracker_account", "host_account", "host_kind", "tracker_kind"})
+        if body.model_fields_set & mac_fields:
             await require_this_mac(request)
         return await tried(request.app.state.work.projects.change(path, body))
 

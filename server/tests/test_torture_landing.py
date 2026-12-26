@@ -697,3 +697,228 @@ async def test_histories(tmp_path: Path) -> None:
             await engine.close()
     print("\n".join(f"{count:>7} {what}" for what, count in sorted(tally.items())))
     assert not problems, "\n\n".join(problems)
+
+
+async def test_ten_branches_same_three_files_arrive_while_main_moves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ten branches edit the same three files while main moves; all marked lines arrive intact."""
+    if BUILT is None:
+        pytest.skip("The engine is not built: swift build --package-path engine")
+    from hypergravity_server.agent import AgentRunner, ApprovalManager, QuestionManager, SessionBroadcaster
+    from hypergravity_server.db import Database
+    from hypergravity_server.lmstudio import LMStudioClient
+    from hypergravity_server.models import ChatMessage
+    from hypergravity_server.projects import Projects
+    from hypergravity_server.work_keeper import WorkKeeper
+
+    repo = tmp_path / "ten-repo"
+    repo.mkdir()
+    await do(repo, "init", "-q", "-b", "main")
+    await do(repo, "config", "user.name", "Test")
+    await do(repo, "config", "user.email", "test@localhost")
+    await do(repo, "config", "commit.gpgsign", "false")
+    shared_files = ("src/cart.py", "src/auth.py", "src/web.py")
+    for rel in shared_files:
+        path = repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(f"zone {i} header\nzone {i} body\nzone {i} footer\n" for i in range(12)))
+    await do(repo, "add", "-A")
+    await do(repo, "commit", "-qm", "Initial three files")
+
+    db = Database(tmp_path / "home" / "ten.db")
+    await db.init()
+    lm = LMStudioClient(base_url="http://127.0.0.1:9")
+    agent = AgentRunner(
+        db=db,
+        lmstudio=lm,
+        broadcaster=SessionBroadcaster(),
+        approvals=ApprovalManager(),
+        questions=QuestionManager(),
+    )
+    projects = Projects(db)
+    await projects.start()
+    engine = Engine()
+    keeper = WorkKeeper(agent, engine, projects)
+    await keeper.start()
+
+    def replace_zone(path: Path, zone: int, line: str) -> None:
+        lines = path.read_text().splitlines()
+        idx = lines.index(f"zone {zone} body")
+        lines[idx] = line
+        path.write_text("\n".join(lines) + "\n")
+
+    def keep_both_markers(text: str) -> str:
+        # Resolve zdiff3 conflict blocks by preserving every non-base marked line from both sides.
+        out: list[str] = []
+        state = "normal"
+        ours: list[str] = []
+        base: list[str] = []
+        theirs: list[str] = []
+        for line in text.splitlines():
+            if line.startswith("<<<<<<< "):
+                state, ours, base, theirs = "ours", [], [], []
+            elif line.startswith("||||||| ") and state == "ours":
+                state = "base"
+            elif line.startswith("======= ") or (line == "=======" and state in ("ours", "base")):
+                state = "theirs"
+            elif line.startswith(">>>>>>> ") and state == "theirs":
+                base_set = set(base)
+                seen: set[str] = set()
+                for kept in [*ours, *theirs]:
+                    if kept not in base_set and kept not in seen:
+                        seen.add(kept)
+                        out.append(kept)
+                state = "normal"
+            elif state == "ours":
+                ours.append(line)
+            elif state == "base":
+                base.append(line)
+            elif state == "theirs":
+                theirs.append(line)
+            else:
+                out.append(line)
+        return "\n".join(out) + "\n"
+
+    resolved_rounds = 0
+
+    rounds_by_session: dict[str, int] = {}
+    seen_goals: dict[str, list[list[str]]] = {}
+
+    async def mock_fix(session: Any, goals: Any = None) -> None:
+        nonlocal resolved_rounds
+        resolved_rounds += 1
+        rounds_by_session[session.id] = rounds_by_session.get(session.id, 0) + 1
+        goal_list = list(goals or ())
+        assert goal_list, f"Missing clash goals for {session.id}"
+        assert any(f"Goal of “{session.title}”:" in goal for goal in goal_list), goal_list
+        seen_goals.setdefault(session.id, []).append(goal_list)
+        folder = Path(session.workspace_path)
+        await git_merge.begin_merge(str(folder), "main")
+        for rel in shared_files:
+            path = folder / rel
+            raw = path.read_text()
+            if "<<<<<<< " in raw:
+                path.write_text(keep_both_markers(raw))
+        assert await git_merge.conclude_merge(str(folder)) is True
+
+    monkeypatch.setattr(keeper.clashes, "fix", mock_fix)
+
+    # Ten branches edit all three files: pairs (0,1), (2,3), (5,6), (8,9) clash on shared zones,
+    # branch 4 clashes with main's initial zone-2 move, and branch 7 hits two mid-batch moves on zone 4.
+    zone_for = (0, 0, 1, 1, 2, 3, 3, 4, 5, 5)
+    expected_marks: set[str] = set()
+    specs: list[dict[str, str]] = []
+    sessions = []
+    try:
+        for idx in range(10):
+            sid = f"br{idx:02d}{idx:02d}"
+            folder = Path(await git_work.make_copy(str(repo), sid))
+            session = await db.create_session(
+                session_id=sid,
+                title=f"Branch {idx}",
+                workspace_path=str(folder),
+                copy_of=str(repo),
+                agent_id="claude",
+                agent_mode="agent",
+                model_id="default",
+            )
+            await keeper.created(session)
+            await db.add_message(
+                ChatMessage(
+                    id=f"m-{sid}",
+                    session_id=sid,
+                    role="user",
+                    content=f"Update branch {idx} on shared zones",
+                    created_at="2026-12-26T00:00:00Z",
+                )
+            )
+            await db.begin_run(sid, "2026-12-26T00:00:00Z")
+            await db.end_run(sid, "completed")
+            zone = zone_for[idx]
+            for f_idx, rel in enumerate(shared_files):
+                mark = f"qbr{chr(ord('a') + idx)}f{chr(ord('a') + f_idx)}aaaaaq"
+                expected_marks.add(mark)
+                replace_zone(folder / rel, zone, f"# {mark}")
+            await git_work.commit(str(folder), f"Branch {idx}")
+            facts = await keeper.look(sid)
+            assert facts is not None and facts.tip and facts.tree
+            specs.append({"id": sid, "tip": facts.tip, "tree": facts.tree})
+            sessions.append(session)
+
+        # Move main on zone 4 once the batch starts, and again before branch 7 re-enters after round 1.
+        main_moved = False
+        move2_done = False
+        real_put = git_merge.put_into
+        real_go = keeper.lander._go
+
+        async def move_main_once(root: str, branch: str, tip: str, checked: str, **kwargs: Any) -> str:
+            nonlocal main_moved
+            res = await real_put(root, branch, tip, checked, **kwargs)
+            if not main_moved:
+                main_moved = True
+                mark = "qmidmoveaaaq"
+                expected_marks.add(mark)
+                replace_zone(repo / shared_files[0], 4, f"# {mark}")
+                await do(repo, "add", shared_files[0])
+                await do(repo, "commit", "-qm", "Main moves mid-batch on zone 4")
+            return res
+
+        async def go_with_move2(project: str, entry: Any, message: str) -> None:
+            nonlocal move2_done
+            if (
+                entry.session_id == "br0707"
+                and rounds_by_session.get("br0707") == 1
+                and not move2_done
+            ):
+                move2_done = True
+                async with keeper.lander._turn_lock(str(repo)):
+                    cart = repo / shared_files[0]
+                    lines = cart.read_text().splitlines()
+                    idx_m1 = lines.index("# qmidmoveaaaq")
+                    lines.insert(idx_m1, "# qmidmovetwoq")
+                    cart.write_text("\n".join(lines) + "\n")
+                    expected_marks.add("qmidmovetwoq")
+                    await do(repo, "add", shared_files[0])
+                    await do(repo, "commit", "-qm", "Main moves again on zone 4")
+            await real_go(project, entry, message)
+
+        monkeypatch.setattr(git_merge, "put_into", move_main_once)
+        monkeypatch.setattr(keeper.lander, "_go", go_with_move2)
+        # The sessions must be eligible at confirmation. Move main before any entry gets its turn.
+        async with keeper.lander._turn_lock(str(repo)):
+            started = await keeper.lander.start_batch(str(repo), "main", specs, auto_resolve=True)
+            # Move main on zone 2 across all three files so branch 4 conflicts with main right away.
+            for f_idx, rel in enumerate(shared_files):
+                mark = f"qmain{chr(ord('a') + f_idx)}bbbbbq"
+                expected_marks.add(mark)
+                replace_zone(repo / rel, 2, f"# {mark}")
+            await do(repo, "add", "-A")
+            await do(repo, "commit", "-qm", "Main moves on zone 2")
+
+        end = time.monotonic() + 120
+        while time.monotonic() < end:
+            row = await db.get_merge_batch(started["batch_id"])
+            if row is not None and row["state"] != "running":
+                break
+            await asyncio.sleep(0.05)
+        else:
+            raise AssertionError("Ten-branch batch did not finish in time")
+        assert row is not None and row["state"] == "done", row
+        assert resolved_rounds > 0
+        assert rounds_by_session.get("br0404", 0) >= 1
+        assert rounds_by_session.get("br0707") == 2
+        assert any(
+            "Goal of “Branch 0”:" in goal and "Update branch 0 on shared zones" in goal
+            for goal_list in seen_goals.get("br0101", [])
+            for goal in goal_list
+        ), seen_goals.get("br0101")
+        present: set[str] = set()
+        for rel in shared_files:
+            present.update(_MARK.findall((repo / rel).read_text()))
+        missing = expected_marks - present
+        assert not missing, f"Lost lines in main: {sorted(missing)}"
+    finally:
+        await agent.shutdown()
+        await keeper.close()
+        await lm.close()

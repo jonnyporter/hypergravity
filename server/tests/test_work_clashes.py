@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import shlex
+import shutil
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -20,7 +23,12 @@ from hypergravity_server.work_keeper import WorkKeeper
 
 FIX_CLASH_MESSAGE = words.fix_clash_message
 # Puts one text where both sides stand.
-DECIDE = r"perl -0pi -e 's/^<<<<<<< .*?^>>>>>>> [^\n]*$/{}/smg' a.txt"
+DECIDE = rf""""{sys.executable}" -c '
+import re
+from pathlib import Path
+file = Path("a.txt")
+file.write_text(re.sub(r"^<<<<<<< .*?^>>>>>>> [^\n]*$", "{{}}", file.read_text(), flags=re.S | re.M))
+'"""
 
 
 def folder_of(session: SessionSummary) -> Path:
@@ -137,10 +145,11 @@ def answers(office: Office, monkeypatch: pytest.MonkeyPatch, script: str) -> lis
     told: list[str] = []
     place = office.repo.parent / "decide.sh"
     # The agents of the tests know no other programs.
-    place.write_text(f"PATH=/usr/bin:/bin\n{script}\n")
+    git_bin = Path(shutil.which("git") or "/usr/bin/git").parent
+    place.write_text(f"PATH={shlex.quote(str(git_bin))}:/usr/bin:/bin\n{script}\n")
 
-    def message(*given: Any) -> str:
-        told.append(FIX_CLASH_MESSAGE(*given))
+    def message(*given: Any, **kwargs: Any) -> str:
+        told.append(FIX_CLASH_MESSAGE(*given, **kwargs))
         return f"run /bin/sh {place}"
 
     monkeypatch.setattr(words, "fix_clash_message", message)
@@ -268,3 +277,88 @@ def test_the_route(client: TestClient, tmp_path: Path) -> None:
     # Nothing is known about it yet, so there is nothing to compare.
     assert client.get(f"{place}/clash").status_code == 409
     assert client.post(f"{place}/fix", json={"what": "clash"}).status_code == 409
+
+
+async def test_fix_and_conclude_pass_approved_hooks_and_scrub_titles_without_goals(
+    office: Office, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hashlib
+
+    from hypergravity_server import git_work
+
+    env_secret = "papaya_secret_commit_77"
+    api_secret = "sk-9876543210fedcba987654"
+    (office.repo / ".env").write_text(f"API_SECRET={env_secret}\n")
+    (office.repo / ".gitignore").write_text("build/\n.env\n")
+    git(office.repo, "add", ".gitignore")
+    git(office.repo, "commit", "-qm", "Ignore env")
+
+    # Configure executable pre-commit and pre-merge-commit hooks via core.hooksPath.
+    hooks_dir = office.repo / ".githooks"
+    hooks_dir.mkdir()
+    marker = office.repo / "hook.log"
+    approved: dict[str, str] = {}
+    for name in ("pre-commit", "pre-merge-commit"):
+        script = f"#!/bin/sh\necho {name} >> {marker}\n".encode()
+        path = hooks_dir / name
+        path.write_bytes(script)
+        path.chmod(0o755)
+        approved[name] = hashlib.sha256(script).hexdigest()
+    git(office.repo, "config", "core.hooksPath", str(hooks_dir))
+
+    session = await named(office, await office.copy(), "Rate limits")
+    assert await office.desk.says(session, "hello") == "completed"
+    await changes(office, session, 5, "mine")
+    put(office.repo, 5, "theirs")
+    git(office.repo, "add", "a.txt")
+    git(office.repo, "commit", "-qm", f"Fix {env_secret} API_KEY={api_secret}")
+    await office.until(session, lambda work: work.why == "clash")
+    office.desk.runner.nets._of.clear()
+
+    # Unapproved hooks still block fix().
+    with pytest.raises(git_work.HookApprovalNeeded):
+        await office.keeper.clashes.fix(session)
+
+    # Approved hooks run during fix() and conclude(), and titles are scrubbed even when goals is None.
+    await office.projects.change(str(office.repo), approved_hooks=approved)
+    captured: list[str] = []
+
+    async def capture_msg(session_id: str, content: str, **kwargs: Any) -> None:
+        captured.append(content)
+
+    monkeypatch.setattr(office.desk.runner, "handle_user_message", capture_msg)
+    await office.keeper.clashes.fix(session)
+    assert len(captured) == 1
+    assert env_secret not in captured[0] and api_secret not in captured[0]
+    ran = marker.read_text().splitlines()
+    assert "pre-commit" in ran
+
+    folder = folder_of(session)
+    import re
+
+    (folder / "a.txt").write_text(
+        re.sub(r"(?ms)^<<<<<<< .*?^>>>>>>> [^\n]*", "both", (folder / "a.txt").read_text())
+    )
+    marker.unlink()
+    await office.keeper.clashes.conclude(session.id)
+    assert (git(folder, "status", "--porcelain")) == ""
+    assert git(folder, "log", "-1", "--format=%P").count(" ") == 1
+    # Finishing a conflicted merge with `git commit` runs pre-commit, not pre-merge-commit.
+    assert "pre-commit" in marker.read_text().splitlines()
+
+
+async def test_fix_refuses_to_commit_excluded_parts(office: Office) -> None:
+    session = await clashes_with_main(office)
+    folder = folder_of(session)
+    record = office.keeper.record_of(session.id)
+    assert record is not None
+    record.excluded_parts = {"a.txt": ["h1"]}
+    before_head = git(folder, "rev-parse", "HEAD")
+    before_status = git(folder, "status", "--porcelain")
+
+    with pytest.raises(GitProblem, match="left out"):
+        await office.keeper.clashes.fix(session)
+
+    assert git(folder, "rev-parse", "HEAD") == before_head
+    assert git(folder, "status", "--porcelain") == before_status
+    assert "mine" in (folder / "a.txt").read_text()

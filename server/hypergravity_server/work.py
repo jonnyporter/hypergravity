@@ -120,7 +120,10 @@ class Facts(BaseModel):
 
     @property
     def is_in_main(self) -> bool:
-        return self.landed.state == "arrived" and not self.open_files
+        return (
+            self.landed.state == "arrived" and self.landed.is_complete
+            and not self.landed.missing and not self.open_files
+        )
 
     @property
     def is_pushed(self) -> bool:
@@ -383,6 +386,17 @@ class WorkRecord(BaseModel):
             if origin is not None and origin not in cleaned:
                 cleaned.append(origin)
         return cleaned
+    # Active batch merge id, auto-clash resolution round count, and detached resolution marker.
+    landed_branch: str | None = None
+    batch_id: str | None = None
+    resolve_round: int = 0
+    resolving_clash: bool = False
+    # UTC timestamp when this session's copy moved to the Trash.
+    trashed_at: str | None = None
+    # Automatic pull request watch wake rounds used so far (max 3).
+    watch_rounds: int = 0
+    # Linked host issue metadata when a session starts from an issue.
+    issue: dict[str, Any] | None = None
 
     @field_validator("failed_tries")
     @classmethod
@@ -1140,7 +1154,7 @@ def _in_repository(record: WorkRecord, facts: Facts, now: Now, given: dict[str, 
         push = OtherStep(do="push", title=words.push_branch(branch))
         return Work(
             state="done", why="in_main", line=line,
-            next=WorkStep(do="clean_up", title=words.REMOVE_COPY, quiet=True) if record.is_copy else None,
+            next=WorkStep(do="clean_up", title=words.REMOVE_COPY, quiet=True) if record.is_copy and facts.is_in_main else None,
             also=[push] if facts.remote and facts.unpushed else [], **given,
         )  # fmt: skip
 

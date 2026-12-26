@@ -7,6 +7,7 @@ seen the last time is shown and said to be looked at, and whoever wants the rest
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import re
 import time
@@ -15,16 +16,18 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
+from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field, field_validator
 
 from . import copy_setup, words
+from .agents.programs import find_program, search_path
 from .db import utc_now
 from .engine import Engine, EngineGone, EngineProblem
 from .files.hiding import has_secret
 from .files.net import combine_values, get_global_values
-from .git_run import GitProblem, ask, do
-from .git_work import project_of, takes_pull_requests
+from .git_run import GitProblem, ask, do, run
+from .git_work import _HOST_CLI, _host_of, _plain_remote, _remote_of, current_branch, project_of, takes_pull_requests
 from .models import NEW_SESSION_TITLE
 from .project_config import read_t3_config
 from .outcomes import load_project_values
@@ -32,6 +35,8 @@ from . import host_keys
 from .hosts import ADAPTERS
 from .projects import MAX_ROUNDS, HostBinding, Project, Projects, clamp_rounds
 from .work_checks import CheckProblem, ListedCheck, WrittenCheck
+from .work_cleaner import auto_trash_at
+from .work_landing import MergeQueue
 
 if TYPE_CHECKING:
     from .agent import AgentRunner
@@ -59,6 +64,10 @@ def _validate_allowed_command(command: str) -> str:
     if "(hidden:" in command or has_secret(command):
         raise ValueError(words.ALWAYS_ALLOWED_HAS_SECRET)
     return command
+
+
+_HOST_AUTH_TIMEOUT = 5.0
+_LOGGED_IN_RE = re.compile(r"logged in to (\S+) (?:account|as) ([^\s()'\"`]+)", re.IGNORECASE)
 
 
 UNVERIFIED_STARTED_PREFIX = "approx:"
@@ -129,6 +138,7 @@ class Piece(BaseModel):
     open_files: int = 0
     lost_lines: int = 0
     landed_at: str | None = None
+    auto_trash_at: str | None = None
     tip: str | None = None
     is_complete: bool = True
 
@@ -197,6 +207,14 @@ class Stopped(BaseModel):
     line: str
 
 
+class ProjectHost(BaseModel):
+    kind: Literal["github", "gitlab", "forgejo"] | None = None
+    cli: str | None = None
+    signed_in: bool = False
+    account: str | None = None
+    accounts: list[str] = Field(default_factory=list)
+
+
 class ProjectChange(HostBinding):
     @field_validator("tracker_kind")
     @classmethod
@@ -219,7 +237,6 @@ class ProjectChange(HostBinding):
             raise ValueError(host_keys.INVALID)
         return value or None
 
-
     # These count from now on, and no others. The same as `trust` in a session.
     checks: list[str | WrittenCheck] | None = Field(default=None, max_length=50)
     checks_by_itself: bool | None = None
@@ -236,6 +253,10 @@ class ProjectChange(HostBinding):
         if value is None:
             return None
         return [_validate_allowed_command(command) for command in value]
+    auto_trash_hours: int | None = None
+    strip_agent_names: bool | None = None
+    fetch_before_merge: bool | None = None
+    revoke_hooks: list[str] | Literal["all"] | None = None
 
     @field_validator("rounds", mode="before")
     @classmethod
@@ -248,6 +269,24 @@ class ProjectChange(HostBinding):
     @classmethod
     def _clamp_rounds(cls, value: int | None) -> int | None:
         return None if value is None else clamp_rounds(value)
+
+    @field_validator("auto_trash_hours", mode="before")
+    @classmethod
+    def _valid_auto_trash_hours(cls, value: Any) -> int | None:
+        if value is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise ValueError("auto_trash_hours must be None or an integer >= 1")
+        return value
+
+    @field_validator("host_account", mode="before")
+    @classmethod
+    def _clean_host_account(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("host_account must be a string or None")
+        return value.strip() or None
 
 
 class ProjectPicture(HostBinding):
@@ -278,6 +317,11 @@ class ProjectPicture(HostBinding):
     takes_requests: bool = False
     always_allowed: list[str] = Field(default_factory=list)
     default_env_mode: Literal["copy", "folder"] | None = None
+    merge_queue: MergeQueue = Field(default_factory=MergeQueue)
+    auto_trash_hours: int | None = 24
+    strip_agent_names: bool = False
+    fetch_before_merge: bool = True
+    host: ProjectHost = Field(default_factory=ProjectHost)
 
 
 @dataclass
@@ -326,10 +370,11 @@ class WorkProjects:
         )
         if tip and self._engine.is_there:
             await self._look_if_needed(root, seen, wait)
-        programs, checks, takes_requests, web_pages, t3_cfg = await asyncio.gather(
+        programs, checks, takes_requests, host, web_pages, t3_cfg = await asyncio.gather(
             self.running([root]),
             self._checks(root),
-            takes_pull_requests(root),
+            takes_pull_requests(root, host_kind=chosen.host_kind),
+            self._host(root, chosen),
             asyncio.to_thread(_web_pages, root),
             asyncio.to_thread(read_t3_config, root),
         )
@@ -343,6 +388,8 @@ class WorkProjects:
             path=root, name=Path(root).name, has_git=has_git is not None, headline=words.NO_GIT_HERE, programs=programs,
             web_pages=web_pages, checks=checks, checks_by_itself=chosen.checks_by_itself, rounds=chosen.rounds, lands_by=chosen.lands_by,
             takes_requests=takes_requests, always_allowed=chosen.always_allowed, default_env_mode=default_env_mode,
+            auto_trash_hours=chosen.auto_trash_hours, strip_agent_names=chosen.strip_agent_names,
+            fetch_before_merge=chosen.fetch_before_merge, host=host,
         )  # fmt: skip
         if has_git is None:
             return picture
@@ -352,12 +399,14 @@ class WorkProjects:
         picture.is_looking, picture.looked_at = seen.is_looking, seen.at
         if seen.answer is None:
             picture.headline, picture.detail = words.LOOKS_AT_PROJECT, None if seen.is_looking else seen.problem
+            picture.merge_queue = await self._keeper.lander.queue_picture(root, target=self._target_of(root))
             return picture
         answer = seen.answer
         picture.target, picture.more_landed = answer["target"], answer["more_landed"]
         picture.is_complete = answer["is_complete"]
         picture.last_merge = Commit(**answer["last_merge"]) if answer.get("last_merge") else None
-        picture.pieces = self._pieces(root, answer)
+        picture.pieces = self._pieces(root, answer, chosen)
+        picture.merge_queue = await self._keeper.lander.queue_picture(root, target=picture.target)
         lost = sum(piece.stage == "lost" for piece in picture.pieces)
         open_ones = sum(piece.stage in ("lost", "committed", "working") and not piece.lies_around for piece in picture.pieces)
         if open_ones or lost:
@@ -396,13 +445,18 @@ class WorkProjects:
         root = await project_of(path)
         if wanted.checks is not None:
             await self._keeper.checker.choose_in(root, root, wanted.checks)
-        values: dict[str, Any] = wanted.model_dump(include={"checks_by_itself", "lands_by", "rounds"}, exclude_none=True)
+        values: dict[str, Any] = wanted.model_dump(
+            include={"checks_by_itself", "lands_by", "rounds", "strip_agent_names", "fetch_before_merge"},
+            exclude_none=True,
+        )
         binding = wanted.model_dump(include=set(HostBinding.model_fields), exclude_unset=True)
         if binding:
             local = await load_project_values(root, path)
             if local and any(v and local.out_of(v) != v for v in binding.values()):
                 raise CheckProblem(host_keys.INVALID)
             values.update(binding)
+        if "auto_trash_hours" in wanted.model_fields_set:
+            values["auto_trash_hours"] = wanted.auto_trash_hours
         removed = set(wanted.no_longer_allowed or ())
         added: list[str] = []
         if wanted.add_always_allowed:
@@ -423,8 +477,8 @@ class WorkProjects:
                     scrubbed = combined_values.out_of(command)
                     if scrubbed != command or "(hidden:" in scrubbed:
                         raise CheckProblem(words.ALWAYS_ALLOWED_HAS_SECRET)
-        if values or removed or added:
-            def _mutate(current: Project) -> Project:
+        if values or removed or added or wanted.revoke_hooks is not None:
+            def mutate(current: Project) -> Project:
                 updates = dict(values)
                 if removed or added:
                     allowed = [command for command in current.always_allowed if command not in removed]
@@ -432,6 +486,13 @@ class WorkProjects:
                         if command not in allowed:
                             allowed.append(command)
                     updates["always_allowed"] = allowed
+                if wanted.revoke_hooks == "all":
+                    updates["approved_hooks"] = {}
+                elif wanted.revoke_hooks:
+                    revoked_hooks = set(wanted.revoke_hooks)
+                    updates["approved_hooks"] = {
+                        name: sha for name, sha in current.approved_hooks.items() if name not in revoked_hooks
+                    }
                 changed = current.model_copy(update=updates)
                 for prefix in ("host", "tracker"):
                     if not any(name.startswith(prefix + "_") for name in binding):
@@ -449,7 +510,7 @@ class WorkProjects:
                         raise CheckProblem(host_keys.LOCKED) from None
                 return changed
 
-            await self._chosen.update(root, _mutate)
+            await self._chosen.update(root, mutate)
             self._keeper.tell_project(root)
         return await self.picture(path, wait=0)
 
@@ -625,7 +686,8 @@ class WorkProjects:
         targets = Counter(record.target for record in self._keeper.records_in(root).values() if record.target)
         return targets.most_common(1)[0][0] if targets else None
 
-    def _pieces(self, root: str, answer: dict[str, Any]) -> list[Piece]:
+    def _pieces(self, root: str, answer: dict[str, Any], chosen: Project | None = None) -> list[Piece]:
+        settings = chosen if chosen is not None else self._chosen.of(root)
         sessions = self._sessions_of(root)
         tips = self._merged_tips(root)
         records = self._keeper.records_in(root)
@@ -654,20 +716,59 @@ class WorkProjects:
             titles[entry["id"]] = title
             is_over = entry["stage"] == "landed" and entry["id"].startswith(("worktree:", "branch:")) and entry.get("folder") != root
             lies_around = is_over or entry["kind"] in ("stash", "saved", "dropped")
+            trash_deadline = (
+                auto_trash_at(
+                    entry.get("landed_at") or (record.facts.landed.at if record.facts is not None else None),
+                    settings.auto_trash_hours,
+                )
+                if lies_around
+                and entry["stage"] == "landed"
+                and entry["id"].startswith("worktree:")
+                and record is not None
+                and record.is_copy
+                and record.facts is not None
+                and record.facts.is_in_main
+                and record.facts.landed.is_complete
+                and record.facts.landed.missing == 0
+                else None
+            )
             known = {
                 key: value for key, value in entry.items()
-                if key in Piece.model_fields and key not in ("title", "clash", "main_clash")
+                if key in Piece.model_fields and key not in ("title", "clash", "main_clash", "auto_trash_at")
             }
             pieces.append(
                 Piece(
                     **known, title=title, note=_note(entry, answer["target"]),
                     lies_around=lies_around, session=session, main_clash=main_clash,
+                    auto_trash_at=trash_deadline,
                 )
             )
         for piece, entry in zip(pieces, answer["pieces"], strict=True):
             if (clash := entry.get("clash")) and clash["piece"] in titles:
                 piece.clash = PieceClash(piece=clash["piece"], title=titles[clash["piece"]], files=clash["files"])
         return pieces
+
+    async def _host(self, root: str, chosen: Project) -> ProjectHost:
+        server = await _remote_of(root, await current_branch(root))
+        remote = _plain_remote(await ask(root, "remote", "get-url", server or "origin"))
+        kind = _host_of(remote, chosen.host_kind) or chosen.host_kind
+        cli = _HOST_CLI[kind] if kind is not None else None
+        path = await search_path()
+        has_cli = bool(cli and find_program(cli, path))
+        accounts = [chosen.host_account] if chosen.host_account else []
+        signed_in = False
+        if has_cli and kind is not None and cli is not None:
+            domain = remote.split("/", 1)[0].lower() if remote else None
+            signed_in, found_accounts = await _host_auth(root, kind, cli, domain, path)
+            if found_accounts:
+                accounts = found_accounts
+        return ProjectHost(
+            kind=kind,
+            cli=cli if has_cli else None,
+            signed_in=signed_in,
+            account=chosen.host_account,
+            accounts=accounts,
+        )
 
     def _sessions_of(self, root: str) -> dict[str, str]:
         """By the folder and by the branch that nobody else works in."""
@@ -700,6 +801,60 @@ class WorkProjects:
             return (await self._keeper.checker.listed_in(root, root)).checks
         except CheckProblem:
             return [ListedCheck(**check.model_dump(), is_chosen=True) for check in self._chosen.of(root).checks]
+
+
+async def _host_auth(
+    folder: str,
+    kind: Literal["github", "gitlab", "forgejo"],
+    cli: str,
+    domain: str | None,
+    path: str,
+) -> tuple[bool, list[str]]:
+    if kind in ("github", "gitlab"):
+        argv = [cli, "auth", "status", *(["--hostname", domain] if domain else [])]
+    else:
+        argv = [cli, "login", "list", "--output", "json"]
+    try:
+        code, out, err = await run(
+            argv,
+            folder,
+            limit=_HOST_AUTH_TIMEOUT,
+            env={"PATH": path} if path else None,
+        )
+    except (GitProblem, OSError):
+        return False, []
+    if code != 0:
+        return False, []
+    accounts: list[str] = []
+    if kind == "forgejo":
+        try:
+            parsed = json.loads(out)
+        except ValueError:
+            return False, []
+        if not isinstance(parsed, list):
+            return False, []
+        for entry in parsed:
+            if not isinstance(entry, dict):
+                continue
+            raw_url = str(entry.get("url") or "").strip()
+            if domain and raw_url:
+                host = (urlparse(raw_url).hostname or raw_url.split("/", 1)[0]).lower()
+                if host != domain:
+                    continue
+            name = entry.get("user") or entry.get("username") or entry.get("name")
+            if isinstance(name, str):
+                cleaned = name.strip()
+                if cleaned and cleaned not in accounts:
+                    accounts.append(cleaned)
+        return bool(accounts), accounts
+    for match in _LOGGED_IN_RE.finditer(f"{out}\n{err}"):
+        found_host = match.group(1).lower()
+        found_account = match.group(2).strip(".,:;\"'`")
+        if domain and found_host != domain:
+            continue
+        if found_account and found_account not in accounts:
+            accounts.append(found_account)
+    return bool(accounts), accounts
 
 
 def _web_pages(root: str) -> list[str]:

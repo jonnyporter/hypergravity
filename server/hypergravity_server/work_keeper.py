@@ -427,7 +427,23 @@ class WorkKeeper:
 
     def with_work(self, session: SessionSummary) -> SessionSummary:
         """For someone who looks at it now."""
-        if session.id not in self._paused and self.live(session.id).is_stale:
+        live = self.live(session.id)
+        # File events can be missed while the Mac sleeps or when a volume has no watcher.
+        if (session.id not in self._paused and self._engine.is_there
+                and self._agent.broadcaster.has_listeners(session.id)
+                and time.monotonic() - live.looked_at > max(5, live.look_took * 10)
+                and (known := self._records.get(session.id)) and _has_work(known)):
+            live.looked_at = time.monotonic()
+            live.is_stale = True
+            # A clash can change solely through edits in another open folder.
+            if known.project:
+                for sid, other in self.records_in(known.project).items():
+                    if sid != session.id and _has_open_files(other) and self._agent.broadcaster.has_listeners(sid):
+                        seen = self.live(sid)
+                        if time.monotonic() - seen.looked_at > max(5, seen.look_took * 10):
+                            seen.looked_at = live.looked_at
+                            self._is_stale(sid)
+        if session.id not in self._paused and live.is_stale:
             self._look_later(session.id)
         work = self.work_for(session)
         if session.later_until is not None:
@@ -1643,6 +1659,7 @@ class WorkKeeper:
             if session.later_until is not None:
                 self.note_later(session)
         self._watch()
+        await self.lander.load_batches()
         self.requests.begin()
         await self.external_mcp.start()
 
@@ -1670,6 +1687,7 @@ class WorkKeeper:
                 is_copy=session.is_in_copy,
                 project=project,
                 target=target,
+                start=await tip_of(session.workspace_path, "HEAD") if session.is_in_copy else None,
                 tainted_by=tainted,
             )
             self._records[session.id] = record
@@ -1685,6 +1703,8 @@ class WorkKeeper:
         record.is_copy, record.root, record.touched, record.in_trash = False, record.project, [], in_trash
         record.allowed_origins = []
         if record.facts is not None:
+            if not record.facts.is_on_target:
+                record.landed_branch = record.facts.branch
             record.facts = record.facts.model_copy(update={"is_own_folder": False})
         await self.save(session_id)
         self._watch()
@@ -3352,7 +3372,8 @@ def _has_open_files(record: WorkRecord) -> bool:
 
 
 def _is_open_work(record: WorkRecord) -> bool:
-    return _has_work(record) and not record.is_in_main
+    # A person may keep editing a copy after the first merge.
+    return record.is_copy or (_has_work(record) and not record.is_in_main)
 
 
 def _remember_proof(record: WorkRecord, facts: Facts) -> None:

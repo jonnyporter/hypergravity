@@ -1245,11 +1245,28 @@ def disputed_file(path: str, how: str, branch: str | None) -> Message:
     return f"- `{path}`"
 
 
+# One session's goal formatted for `fix_clash_message` so the agent sees why both sides exist.
+# words: draft
+def clash_goal(title: str, goal: str) -> Message:
+    who = " ".join(title.split()) or "Another session"
+    body = " ".join(goal.split())
+    if body and body[-1] not in ".?!":
+        body += "."
+    return f"Goal of “{who}”: {body}"
+
+
 # The person pressed "Resolve clash". Main (`branch`) is being merged into the branch of the agent at
 # this moment, and it has to decide in some places. `files` has a text of `disputed_file` for each
 # file, `commits` the titles of the commits with which main changed them, and can be empty.
-def fix_clash_message(branch: str | None, files: list[str], commits: list[str]) -> Message:
+def fix_clash_message(
+    branch: str | None,
+    files: list[str],
+    commits: list[str],
+    goals: list[str] | None = None,
+) -> Message:
     listed = "\n".join(f"- {commit}" for commit in commits)
+    goal_block = "\n\n".join(goal for goal in (goals or ()) if goal.strip())
+    goal_section = f"{goal_block}\n\n" if goal_block else ""
     if branch:
         who = _large(branch)
         why = f"Relevant commits on {branch}:\n\n{listed}\n\n" if commits else ""
@@ -1258,7 +1275,7 @@ def fix_clash_message(branch: str | None, files: list[str], commits: list[str]) 
         why = f"Relevant commits:\n\n{listed}\n\n" if commits else ""  # words: draft
     return (
         f"{who} has changed the same lines as you. It is being merged into your branch now, and these files "
-        "need resolution:\n\n" + "\n".join(files) + f"\n\n{why}"
+        "need resolution:\n\n" + "\n".join(files) + f"\n\n{goal_section}{why}"
         "In files with clash markers, your version is above and the other is below, between lines starting with "
         "<<<<<<< and >>>>>>>, with the original version in the middle. Keep the intent of both sides and remove "
         "all markers. Do not drop one side without reason. If both goals clash, leave the markers in place and "
@@ -2122,6 +2139,41 @@ def pr_watch_message(
         f"Watch round {round_number} of {of_rounds}."
     )
     return "\n\n".join(sections)
+
+
+# Queue row while an agent resolves a clash during a batch merge.
+# words: draft
+def resolving_clash(number: int, of: int) -> Line:
+    return f"Resolving clash, round {number} of {of}"
+
+
+# Shown when a batch merge stops because a landed session lost lines in the target branch.
+# words: draft
+def batch_halted_lost(lines: int, branch: str | None) -> Sentence:
+    verb = "is" if lines == 1 else "are"
+    where = f"from {branch}" if branch else "after merge"
+    return _fit_sentence(f"Merge queue stopped because {count(lines, 'line')} {verb} missing {where}.")
+
+
+# Batch merge queue validation errors.
+# words: draft
+BATCH_ALREADY_RUNNING: Sentence = "A merge queue is already running for this project."
+
+# words: draft
+BATCH_EMPTY: Sentence = "Select at least one session to merge."
+
+# words: draft
+BATCH_TARGET_CHANGED: Sentence = "The target branch changed, so nothing was queued."
+
+# words: draft
+BATCH_NOT_ELIGIBLE: Sentence = "One or more sessions aren’t ready to merge."
+
+# words: draft
+BATCH_STATE_CHANGED: Sentence = "Session state changed, so nothing was queued."
+
+BATCH_FILES_CHANGED: Sentence = "The files changed while waiting to merge."  # words: draft
+BATCH_CHECK_FAILED: Line = "Checks failed after taking in changes"  # words: draft
+BATCH_UNPROVEN: Line = "Couldn’t verify every line after the merge"  # words: draft
 
 # ------------------------------------------------------------- pacing and limits
 

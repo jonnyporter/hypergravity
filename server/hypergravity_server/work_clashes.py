@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -17,6 +19,7 @@ from pydantic import BaseModel
 
 from . import git_merge, git_work, words
 from .engine import Engine, EngineProblem
+from .files.hiding import without_secrets
 from .git_run import GitProblem
 from .models import Asked, ClashWith, SessionSummary
 from .work import OtherWork, WorkRecord
@@ -173,19 +176,42 @@ class WorkClashes:
 
     # Letting the agent sort it out
 
-    async def fix(self, session: SessionSummary) -> None:
+    async def _scrub_texts(self, session: SessionSummary, record: WorkRecord, texts: Sequence[str]) -> list[str]:
+        candidates = (session.workspace_path, session.copy_of, record.project)
+        folders = tuple(dict.fromkeys(folder for folder in candidates if folder and os.path.isdir(folder)))
+        if folders:
+            await self._agent.nets.begin(session.id, *folders)
+        cleaned: list[str] = []
+        for text in texts:
+            value = without_secrets(str(self._agent.nets.out_of(session.id, text))).strip()
+            if value:
+                cleaned.append(value)
+        return cleaned
+
+    async def fix(self, session: SessionSummary, goals: Sequence[str] | None = None) -> None:
         """Takes main in, so that the agent sees both sides in its files, and tells it what main
         wanted there. One round, and the checks run after it."""
         record = self._keeper.record_of(session.id)
         if record is None or record.facts is None or record.facts.target is None:
             raise GitProblem(words.NOT_OFFERED)
         root, branch = _root(record), record.facts.target
+        approved = self._keeper._chosen.of(self._keeper.project_of(session)).approved_hooks
+        hook_kwargs = {"approved_hooks": approved} if approved else {}
+        excluded = {path: ids for path, ids in record.excluded_parts.items() if ids}
+        if excluded:
+            total = sum(len(ids) for ids in excluded.values())
+            raise GitProblem(words.part_excluded_reason(total, list(excluded)))
         if not await git_merge.is_merging(root):
             try:
-                await git_work.commit(root, session.title, only=None if record.is_copy else record.touched)
+                await git_work.commit(
+                    root,
+                    session.title,
+                    only=None if record.is_copy else record.touched,
+                    **hook_kwargs,
+                )
             except git_work.NothingToCommit:
                 pass
-        disputed = await git_merge.begin_merge(root, branch)
+        disputed = await git_merge.begin_merge(root, branch, **hook_kwargs)
         if not disputed:
             left = await git_merge.with_marks(root, record.sorted_out)
             disputed = [git_merge.Disputed(path, "marks") for path in left]
@@ -194,23 +220,34 @@ class WorkClashes:
             await self._keeper.look(session.id)
             return
         paths = [file.path for file in disputed]
+        titles = await git_merge.titles_of(root, branch, paths)
+        clean_goals = await self._scrub_texts(session, record, goals) if goals else []
+        if titles:
+            titles = await self._scrub_texts(session, record, titles)
         record.sorted_out = sorted({*record.sorted_out, *paths})
         await self._keeper.save(session.id)
         self._keeper.live(session.id).checks_follow = True
-        message = words.fix_clash_message(
-            branch, [words.disputed_file(file.path, file.how, branch) for file in disputed],
-            await git_merge.titles_of(root, branch, paths),
-        )  # fmt: skip
+        disputed_lines = [words.disputed_file(file.path, file.how, branch) for file in disputed]
+        if clean_goals:
+            message = words.fix_clash_message(branch, disputed_lines, titles, goals=clean_goals)
+        else:
+            message = words.fix_clash_message(branch, disputed_lines, titles)
         await self._agent.handle_user_message(session.id, message, asked=Asked(do="fix_clash", branch=branch))
 
     async def conclude(self, session_id: str) -> None:
         """After a run in which an agent was to sort something out. As long as both sides stand in a
         file, the merge stays open and the session needs a person."""
         record = self._keeper.record_of(session_id)
-        if record is None or not record.sorted_out:
+        if record is None or not record.sorted_out or any(record.excluded_parts.values()):
             return
+        approved = self._keeper._chosen.of(record.project or os.path.realpath(_root(record))).approved_hooks
+        hook_kwargs = {"approved_hooks": approved} if approved else {}
         try:
-            await git_merge.conclude_merge(_root(record), None if record.is_copy else record.touched)
+            await git_merge.conclude_merge(
+                _root(record),
+                None if record.is_copy else record.touched,
+                **hook_kwargs,
+            )
         except GitProblem as exc:
             logger.warning("A merge stays open: %s", exc)
 

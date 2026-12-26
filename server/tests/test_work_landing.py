@@ -525,3 +525,1298 @@ async def test_nothing_else_is_said_before_the_clash(office: Office) -> None:
     # The commit by hand may still be told while the merge begins. What counts is what comes after that.
     said = said[said.index("landing"):]
     assert said[-1] == "clash" and set(said) == {"landing", "clash"}
+
+
+async def _batch_worker(office: Office, title: str, line: int, *, prompt: str = "hello") -> SessionSummary:
+    made = await office.copy()
+    await office.desk.runner.db.update_session(made.id, title=title)
+    session = await now(office, made)
+    assert await office.desk.says(session, prompt) == "completed"
+    await office.step(session, "edit_file", '{"path": "a.txt"}', lambda: put(folder_of(session), line, title))
+    await office.until(session, lambda work: work.next and work.next.do in ("land", "check"))
+    return session
+
+
+async def _spec_for(office: Office, session: SessionSummary) -> dict[str, str]:
+    await office.keeper.look(session.id)
+    record = office.keeper.record_of(session.id)
+    assert record is not None and record.facts is not None and record.facts.tip and record.facts.tree
+    return {"id": session.id, "tip": record.facts.tip, "tree": record.facts.tree}
+
+
+async def _wait_batch_idle(office: Office, batch_id: str, seconds: float = 60) -> dict[str, Any]:
+    import time
+
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        row = await office.desk.runner.db.get_merge_batch(batch_id)
+        if row is not None and row["state"] != "running":
+            return row
+        await asyncio.sleep(0.02)
+    raise AssertionError(f"Batch {batch_id} stayed running")
+
+
+async def _looked_picture(office: Office) -> Any:
+    import time
+
+    end = time.monotonic() + 60
+    while time.monotonic() < end:
+        picture = await office.keeper.projects.picture(str(office.repo))
+        if not picture.is_looking:
+            return picture
+        await asyncio.sleep(0.05)
+    raise AssertionError("Project stayed looking")
+
+
+async def test_batch_validation_and_eligible_excludes_unchecked(office: Office) -> None:
+    from hypergravity_server.work_landing import BatchConflict
+
+    no_checks = await _batch_worker(office, "No checks", 2)
+    spec_none = await _spec_for(office, no_checks)
+    picture = await _looked_picture(office)
+    assert [(e.session_id, e.why) for e in picture.merge_queue.eligible] == [(no_checks.id, "no_checks")]
+
+    # Empty batch and bad target reject atomically without writing merge_batches.
+    with pytest.raises(BatchConflict) as empty_exc:
+        await office.keeper.lander.start_batch(str(office.repo), "main", [])
+    assert [e.session_id for e in empty_exc.value.eligible] == [no_checks.id]
+    with pytest.raises(BatchConflict) as target_exc:
+        await office.keeper.lander.start_batch(str(office.repo), "develop", [spec_none])
+    assert no_checks.id in target_exc.value.reasons
+    assert await office.desk.runner.db.load_merge_batches(str(office.repo)) == []
+
+    # Duplicate IDs and stale tip/tree reject the entire batch.
+    with pytest.raises(BatchConflict):
+        await office.keeper.lander.start_batch(str(office.repo), "main", [spec_none, spec_none])
+    with pytest.raises(BatchConflict) as stale_exc:
+        await office.keeper.lander.start_batch(
+            str(office.repo), "main", [{**spec_none, "tip": "0" * 40}]
+        )
+    assert no_checks.id in stale_exc.value.reasons
+
+    # Once checks are chosen, an unchecked session is excluded while a checked one is eligible.
+    await office.keeper.checker.choose(no_checks, [WrittenCheck(command="true")])
+    checked = await _batch_worker(office, "Checked", 10)
+    await office.do(checked, "check")
+    await office.until(checked, lambda work: work.why == "checked")
+    await office.until(no_checks, lambda work: work.why == "unchecked")
+    spec_unchecked = await _spec_for(office, no_checks)
+    spec_checked = await _spec_for(office, checked)
+    picture = await _looked_picture(office)
+    assert [(e.session_id, e.why) for e in picture.merge_queue.eligible] == [(checked.id, "checked")]
+
+    before = git(office.repo, "rev-parse", "main")
+    with pytest.raises(BatchConflict) as mixed_exc:
+        await office.keeper.lander.start_batch(str(office.repo), "main", [spec_checked, spec_unchecked])
+    assert no_checks.id in mixed_exc.value.reasons
+    assert [e.session_id for e in mixed_exc.value.eligible] == [checked.id]
+    assert git(office.repo, "rev-parse", "main") == before
+    assert await office.desk.runner.db.load_merge_batches(str(office.repo)) == []
+
+
+async def test_batch_persists_cancel_finishing_and_restart(office: Office, monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+
+    first, second, third = [
+        await _batch_worker(office, title, line)
+        for title, line in (("One", 2), ("Two", 10), ("Three", 18))
+    ]
+    specs = [await _spec_for(office, s) for s in (first, second, third)]
+    entered_merge = asyncio.Event()
+    release_merge = asyncio.Event()
+    real_put = git_merge.put_into
+
+    async def pause_first(root: str, branch: str, tip: str, checked: str, **kwargs: Any) -> str:
+        if not entered_merge.is_set():
+            entered_merge.set()
+            await release_merge.wait()
+        return await real_put(root, branch, tip, checked, **kwargs)
+
+    monkeypatch.setattr(git_merge, "put_into", pause_first)
+    started = await office.keeper.lander.start_batch(str(office.repo), "main", specs, auto_resolve=True)
+    batch_id = started["batch_id"]
+    assert started["queued"] == [first.id, second.id, third.id]
+    await asyncio.wait_for(entered_merge.wait(), timeout=20)
+    row = await office.desk.runner.db.get_merge_batch(batch_id)
+    assert row is not None and row["state"] == "running" and bool(row["auto_resolve"]) is True
+
+    result = await office.keeper.lander.cancel_batch(str(office.repo), batch_id)
+    assert result["finishing"] == [first.id]
+    assert set(result["cancelled"]) == {second.id, third.id}
+    release_merge.set()
+    await ends(office, first)
+    done_row = await office.desk.runner.db.get_merge_batch(batch_id)
+    assert done_row is not None and done_row["state"] == "cancelled"
+    items = {item["session_id"]: item for item in json.loads(done_row["queue_json"])["items"]}
+    assert items[first.id]["state"] == "landed"
+    assert items[second.id]["state"] == "cancelled"
+    assert items[third.id]["state"] == "cancelled"
+
+    # Restart halts interrupted resolving and waiting batches, persists halted state,
+    # clears stale resolving_clash flags, and ignores older running rows behind newer terminal rows.
+    rec_second = office.keeper.record_of(second.id)
+    assert rec_second is not None
+    rec_second.resolving_clash = True
+    rec_second.batch_id = "res1"
+    await office.keeper.save(second.id)
+    await office.desk.runner.db.save_merge_batch(
+        "res1",
+        str(office.repo),
+        "main",
+        True,
+        "running",
+        json.dumps(
+            {
+                "reason": None,
+                "items": [
+                    {
+                        "session_id": second.id,
+                        "title": "Two",
+                        "state": "resolving",
+                        "step": "resolve",
+                        "line": words.resolving_clash(1, 2),
+                        "resolve_round": 1,
+                    }
+                ],
+            }
+        ),
+        updated_at="2096-12-26T09:00:00Z",
+    )
+    restarted = WorkKeeper(office.desk.runner, Engine(), office.projects)
+    await restarted.start()
+    try:
+        queue = await restarted.lander.queue_picture(str(office.repo), target="main")
+        assert queue.batch_id == "res1" and queue.state == "halted"
+        assert queue.reason == words.LANDING_INTERRUPTED
+        assert [(i.session_id, i.step, i.resolve_round) for i in queue.items] == [(second.id, "resolve", 1)]
+        saved_res = await office.desk.runner.db.get_merge_batch("res1")
+        assert saved_res is not None and saved_res["state"] == "halted"
+        assert json.loads(saved_res["queue_json"])["reason"] == words.LANDING_INTERRUPTED
+        restarted_rec = restarted.record_of(second.id)
+        assert restarted_rec is not None and restarted_rec.resolving_clash is False and restarted_rec.batch_id is None
+        cancelled = await restarted.lander.cancel_batch(str(office.repo), "res1")
+        assert cancelled == {"cancelled": [], "finishing": []}
+    finally:
+        await restarted.close()
+        office.desk.runner.keeper = office.keeper
+
+    # Waiting-only batch transitions to halted and persists halted state after restart.
+    await office.desk.runner.db.save_merge_batch(
+        "wait1",
+        str(office.repo),
+        "main",
+        True,
+        "running",
+        json.dumps({"reason": None, "items": [{"session_id": third.id, "title": "Three", "state": "waiting"}]}),
+        updated_at="2096-12-26T09:01:00Z",
+    )
+    restarted2 = WorkKeeper(office.desk.runner, Engine(), office.projects)
+    await restarted2.start()
+    try:
+        queue2 = await restarted2.lander.queue_picture(str(office.repo), target="main")
+        assert queue2.batch_id == "wait1" and queue2.state == "halted"
+        assert queue2.reason == words.LANDING_INTERRUPTED
+        saved_wait = await office.desk.runner.db.get_merge_batch("wait1")
+        assert saved_wait is not None and saved_wait["state"] == "halted"
+    finally:
+        await restarted2.close()
+        office.desk.runner.keeper = office.keeper
+
+    # Older stale running row behind a newer done row is not restored.
+    await office.desk.runner.db.save_merge_batch(
+        "done_new",
+        str(office.repo),
+        "main",
+        True,
+        "done",
+        json.dumps({"reason": None, "items": []}),
+        updated_at="2096-12-26T10:00:00Z",
+    )
+    restarted3 = WorkKeeper(office.desk.runner, Engine(), office.projects)
+    await restarted3.start()
+    try:
+        queue3 = await restarted3.lander.queue_picture(str(office.repo), target="main")
+        assert queue3.batch_id is None and queue3.state is None
+    finally:
+        await restarted3.close()
+        office.desk.runner.keeper = office.keeper
+
+
+async def test_batch_auto_resolve_detaches_releases_turn_scrubs_goals_and_reenqueues(
+    office: Office, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    env_secret = "zebrafish_quartz_lantern_42"
+    api_secret = "sk-1234567890abcdef123456"
+    (office.repo / ".env").write_text(f"APP_TOKEN={env_secret}\n")
+    (office.repo / ".gitignore").write_text("build/\n.env\n")
+    git(office.repo, "add", ".gitignore")
+    git(office.repo, "commit", "-qm", "Ignore env")
+
+    first = await _batch_worker(office, "Rate limits", 5, prompt=f"Cap each IP with {env_secret} and API_KEY={api_secret}")
+    second = await _batch_worker(office, "Router", 5, prompt="Add route metrics")
+    third = await _batch_worker(office, "CSV export", 18, prompt="Export CSV rows")
+    # Clear in-memory nets so goal scrubbing must call nets.begin() first.
+    office.desk.runner.nets._of.clear()
+    specs = [await _spec_for(office, s) for s in (first, second, third)]
+
+    fix_entered = asyncio.Event()
+    fix_release = asyncio.Event()
+    third_release = asyncio.Event()
+    seen_goals: list[str] = []
+    fix_errors: list[BaseException] = []
+    batch_id_holder: list[str] = []
+    real_go = office.keeper.lander._go
+
+    async def gate_third_go(project: str, entry: Any, message: str) -> None:
+        # Hold third outside _turns[project] until fake_fix checks that second released the lock.
+        if entry.session_id == third.id and not third_release.is_set():
+            await third_release.wait()
+        await real_go(project, entry, message)
+
+    async def fake_fix(session: SessionSummary, goals: Any = None) -> None:
+        import re
+
+        try:
+            assert session.id == second.id
+            assert office.keeper.lander._entry(second.id) is None
+            assert office.keeper.live(second.id).landing is None
+            assert office.keeper.lander._turns[str(office.repo)].locked() is False
+            rec = office.keeper.record_of(second.id)
+            assert rec is not None and rec.resolving_clash is True and rec.resolve_round == 1
+            row = await office.desk.runner.db.get_merge_batch(batch_id_holder[0])
+            assert row is not None and row["state"] == "running"
+            stored = {item["session_id"]: item for item in json.loads(row["queue_json"])["items"]}
+            assert stored[second.id]["state"] == "resolving" and stored[second.id]["resolve_round"] == 1
+            seen_goals.extend(goals or ())
+        except BaseException as exc:
+            fix_errors.append(exc)
+            raise
+        finally:
+            fix_entered.set()
+            third_release.set()
+        await fix_release.wait()
+        folder = folder_of(session)
+        try:
+            await git_work.commit(str(folder), session.title)
+        except git_work.NothingToCommit:
+            pass
+        await git_merge.begin_merge(str(folder), "main")
+        resolved = re.sub(
+            r"(?ms)^<<<<<<< .*?^>>>>>>> [^\n]*",
+            "Rate limits and Router",
+            (folder / "a.txt").read_text(),
+        )
+        (folder / "a.txt").write_text(resolved)
+        assert await git_merge.conclude_merge(str(folder)) is True
+
+    monkeypatch.setattr(office.keeper.lander, "_go", gate_third_go)
+    monkeypatch.setattr(office.keeper.clashes, "fix", fake_fix)
+    started = await office.keeper.lander.start_batch(str(office.repo), "main", specs, auto_resolve=True)
+    batch_id_holder.append(started["batch_id"])
+    await asyncio.wait_for(fix_entered.wait(), timeout=30)
+    assert not fix_errors, fix_errors[0]
+
+    # Third session merges while second is detached resolving its clash.
+    await office.until(third, lambda work: work.why == "in_main", 30)
+    assert any("Goal of “Rate limits”:" in goal for goal in seen_goals), seen_goals
+    assert any("Goal of “Router”:" in goal for goal in seen_goals), seen_goals
+    joined = "\n".join(seen_goals)
+    assert env_secret not in joined and api_secret not in joined
+
+    fix_release.set()
+    await office.until(second, lambda work: work.why == "in_main", 30)
+    row = await _wait_batch_idle(office, started["batch_id"])
+    assert row["state"] == "done"
+    lines = (office.repo / "a.txt").read_text().splitlines()
+    assert lines[4] == "Rate limits and Router" and lines[17] == "CSV export"
+
+
+async def test_auto_resolve_aborts_if_cancelled_during_goals_and_preserves_fix_error(
+    office: Office, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = await _batch_worker(office, "First edit", 5)
+    second = await _batch_worker(office, "Second edit", 5)
+    specs = [await _spec_for(office, s) for s in (first, second)]
+
+    in_goals = asyncio.Event()
+    wait_forever = asyncio.Event()
+    fix_called = False
+
+    async def slow_goals(*args: Any, **kwargs: Any) -> list[str]:
+        in_goals.set()
+        await wait_forever.wait()
+        return []
+
+    async def forbid_fix(*args: Any, **kwargs: Any) -> None:
+        nonlocal fix_called
+        fix_called = True
+
+    monkeypatch.setattr(office.keeper.lander, "_gather_goals", slow_goals)
+    monkeypatch.setattr(office.keeper.clashes, "fix", forbid_fix)
+    started = await office.keeper.lander.start_batch(str(office.repo), "main", specs, auto_resolve=True)
+    await asyncio.wait_for(in_goals.wait(), timeout=30)
+    await office.keeper.lander.cancel_batch(str(office.repo), started["batch_id"])
+    assert fix_called is False
+    rec2 = office.keeper.record_of(second.id)
+    assert rec2 is not None and rec2.resolving_clash is False and rec2.batch_id is None
+    await office.until(second, lambda work: work.why == "clash")
+
+    # Preserve error message when clashes.fix raises.
+    monkeypatch.setattr(office.keeper.lander, "_gather_goals", lambda *a, **kw: asyncio.sleep(0, result=[]))
+
+    async def failing_fix(*args: Any, **kwargs: Any) -> None:
+        raise GitProblem("Cannot start clash helper")
+
+    monkeypatch.setattr(office.keeper.clashes, "fix", failing_fix)
+    third = await _batch_worker(office, "Third edit", 5)
+    spec_third = await _spec_for(office, third)
+    # Force clash after start_batch validation by putting a conflicting commit on main.
+    before_commit = await office.keeper.lander.start_batch(str(office.repo), "main", [spec_third], auto_resolve=True)
+    put(office.repo, 5, "Manual conflict")
+    git(office.repo, "commit", "-qam", "Manual")
+    row = await _wait_batch_idle(office, before_commit["batch_id"])
+    import json
+
+    stored = json.loads(row["queue_json"])["items"][0]
+    rec3 = office.keeper.record_of(third.id)
+    assert rec3 is not None and rec3.not_landed == "Cannot start clash helper"
+    assert rec3.resolving_clash is False and rec3.batch_id is None
+    assert stored["state"] == "failed" and stored["error"] == "Cannot start clash helper"
+
+
+async def test_auto_resolve_stops_on_binary_clash_round_cap_and_failed_check(
+    office: Office, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Binary clash never invokes clashes.fix.
+    (office.repo / "pic.bin").write_bytes(b"\0base")
+    git(office.repo, "add", "pic.bin")
+    git(office.repo, "commit", "-qm", "Add bin")
+    bin_one = await office.copy()
+    bin_two = await office.copy()
+    for s, payload in ((bin_one, b"\0one"), (bin_two, b"\0two")):
+        await office.desk.runner.db.update_session(s.id, title="Bin")
+        assert await office.desk.says(s, "hi") == "completed"
+        await office.step(s, "edit_file", '{"path": "pic.bin"}', lambda p=payload, f=folder_of(s): (f / "pic.bin").write_bytes(p))
+        await office.until(s, lambda work: work.next and work.next.do == "land")
+    called = False
+
+    async def no_fix(*args: Any, **kwargs: Any) -> None:
+        nonlocal called
+        called = True
+
+    monkeypatch.setattr(office.keeper.clashes, "fix", no_fix)
+    specs = [await _spec_for(office, s) for s in (bin_one, bin_two)]
+    started = await office.keeper.lander.start_batch(str(office.repo), "main", specs, auto_resolve=True)
+    await _wait_batch_idle(office, started["batch_id"])
+    assert called is False
+    assert (await office.until(bin_two, lambda work: work.why == "clash")).state == "needs_you"
+    assert (folder_of(bin_two) / "pic.bin").read_bytes() == b"\0two"
+
+    # Failed check after clash resolution does not re-enqueue.
+    await office.keeper.checker.choose(bin_one, [WrittenCheck(command="grep -q 'must exist' a.txt")])
+    c1 = await _batch_worker(office, "Keep one", 5)
+    c2 = await _batch_worker(office, "Keep two", 5)
+    await office.do(c1, "check")
+    await office.do(c2, "check")
+    await office.until(c1, lambda work: work.why == "checks_failed")
+    await office.until(c2, lambda work: work.why == "checks_failed")
+    await office.keeper.checker.choose(bin_one, [WrittenCheck(command="grep -q 'Keep' a.txt")])
+    await office.do(c1, "check")
+    await office.do(c2, "check")
+    await office.until(c1, lambda work: work.why == "checked")
+    await office.until(c2, lambda work: work.why == "checked")
+
+    async def bad_resolve(session: SessionSummary, goals: Any = None) -> None:
+        import re
+
+        folder = folder_of(session)
+        try:
+            await git_work.commit(str(folder), session.title)
+        except git_work.NothingToCommit:
+            pass
+        await git_merge.begin_merge(str(folder), "main")
+        resolved = re.sub(
+            r"(?ms)^<<<<<<< .*?^>>>>>>> [^\n]*",
+            "Dropped keyword",
+            (folder / "a.txt").read_text(),
+        )
+        (folder / "a.txt").write_text(resolved)
+        assert await git_merge.conclude_merge(str(folder)) is True
+
+    monkeypatch.setattr(office.keeper.clashes, "fix", bad_resolve)
+    started2 = await office.keeper.lander.start_batch(
+        str(office.repo), "main", [await _spec_for(office, c1), await _spec_for(office, c2)], auto_resolve=True
+    )
+    await _wait_batch_idle(office, started2["batch_id"])
+    assert (await office.until(c2, lambda work: work.why == "checks_failed")).state == "needs_you"
+    assert "Dropped keyword" not in (office.repo / "a.txt").read_text()
+
+    # Round cap (resolve_round == 2) refuses a 3rd resolution round.
+    monkeypatch.setattr(office.keeper.checker, "run", lambda *a, **kw: asyncio.sleep(0))
+    await office.keeper.checker.choose(bin_one, [])
+    r1 = await _batch_worker(office, "Round base", 5)
+    r2 = await _batch_worker(office, "Round capped", 5)
+    rec_r2 = office.keeper.record_of(r2.id)
+    assert rec_r2 is not None
+    # Start batch and advance r2.resolve_round to 2 before it hits the clash.
+    fix_calls = 0
+
+    async def count_fix(*args: Any, **kwargs: Any) -> None:
+        nonlocal fix_calls
+        fix_calls += 1
+
+    monkeypatch.setattr(office.keeper.clashes, "fix", count_fix)
+    real_look = office.keeper.look
+    bumped = False
+
+    async def bump_round(
+        session_id: str, *, run_guard: bool = False, update_read_first: bool = True
+    ) -> Any:
+        nonlocal bumped
+        res = await real_look(session_id, run_guard=run_guard, update_read_first=update_read_first)
+        if session_id == r2.id and not bumped and res is not None and res.clash:
+            bumped = True
+            rec_r2.resolve_round = 2
+        return res
+
+    monkeypatch.setattr(office.keeper, "look", bump_round)
+    started3 = await office.keeper.lander.start_batch(
+        str(office.repo), "main", [await _spec_for(office, r1), await _spec_for(office, r2)], auto_resolve=True
+    )
+    await _wait_batch_idle(office, started3["batch_id"])
+    assert fix_calls == 0
+    assert (await office.until(r2, lambda work: work.why == "clash")).state == "needs_you"
+
+
+async def test_batch_halts_on_lost(office: Office, monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+
+    first, second, third = [
+        await _batch_worker(office, title, line)
+        for title, line in (("Lost one", 2), ("Waiting two", 10), ("Waiting three", 18))
+    ]
+    specs = [await _spec_for(office, s) for s in (first, second, third)]
+
+    async def loses(folder: str, ours: str, theirs: str, message: str) -> str:
+        return git(Path(folder), "commit-tree", f"{ours}^{{tree}}", "-p", ours, "-p", theirs, "-m", message)
+
+    monkeypatch.setattr(git_merge, "join", loses)
+    started = await office.keeper.lander.start_batch(str(office.repo), "main", specs, auto_resolve=True)
+    row = await _wait_batch_idle(office, started["batch_id"])
+    assert row["state"] == "halted"
+    payload = json.loads(row["queue_json"])
+    assert payload["reason"] == words.batch_halted_lost(1, "main")
+    items = {item["session_id"]: item for item in payload["items"]}
+    assert items[first.id]["state"] == "failed"
+    assert items[second.id]["state"] == "cancelled"
+    assert items[third.id]["state"] == "cancelled"
+    assert (await office.until(first, lambda work: work.why == "lost")).state == "needs_you"
+    assert "Waiting two" not in (office.repo / "a.txt").read_text()
+    queue = await office.keeper.lander.queue_picture(str(office.repo), target="main")
+    assert queue.state == "halted" and queue.reason == words.batch_halted_lost(1, "main")
+
+
+async def test_clean_up_always_trash_and_project_picture_fields(office: Office, monkeypatch: pytest.MonkeyPatch) -> None:
+    from hypergravity_server.work_projects import ProjectChange
+
+    # Ignore node_modules so lands() keeps it as a tool cache rather than committing it.
+    (office.repo / ".gitignore").write_text("build/\nnode_modules/\n")
+    git(office.repo, "commit", "-qam", "Ignore node_modules")
+    session = await _batch_worker(office, "Trash me", 5)
+    folder = folder_of(session)
+    (folder / "node_modules" / "pkg").mkdir(parents=True)
+    (folder / "node_modules" / "pkg" / "index.js").write_text("cached")
+    await lands(office, session)
+    picture = await _looked_picture(office)
+    assert picture.auto_trash_hours == 24
+    assert picture.strip_agent_names is False
+    assert picture.fetch_before_merge is True
+    done_piece = next(p for p in picture.pieces if p.session == session.id)
+    assert done_piece.auto_trash_at is not None
+
+    # Disabling auto-trash clears auto_trash_at, and revoke_hooks removes approved hooks.
+    await office.projects.change(
+        str(office.repo), approved_hooks={"pre-commit": "a" * 64, "pre-push": "b" * 64}
+    )
+    changed = await office.keeper.projects.change(
+        str(office.repo),
+        ProjectChange(
+            auto_trash_hours=None,
+            strip_agent_names=True,
+            fetch_before_merge=False,
+            host_kind="gitlab",
+            host_account="sam",
+            revoke_hooks=["pre-commit"],
+        ),
+    )
+    assert changed.auto_trash_hours is None and changed.strip_agent_names is True and changed.fetch_before_merge is False
+    assert changed.host.kind == "gitlab" and changed.host.account == "sam"
+    assert office.projects.of(str(office.repo)).approved_hooks == {"pre-push": "b" * 64}
+    after_off = await _looked_picture(office)
+    assert next(p for p in after_off.pieces if p.session == session.id).auto_trash_at is None
+
+    await office.keeper.projects.change(str(office.repo), ProjectChange(revoke_hooks="all"))
+    assert office.projects.of(str(office.repo)).approved_hooks == {}
+
+    # Incomplete landed copy is refused for always_trash=True.
+    record = office.keeper.record_of(session.id)
+    assert record is not None and record.facts is not None
+    real_look = office.keeper.look
+
+    async def incomplete_look(
+        sid: str, *, run_guard: bool = False, update_read_first: bool = True
+    ) -> Any:
+        facts = await real_look(sid, run_guard=run_guard, update_read_first=update_read_first)
+        assert facts is not None
+        return facts.model_copy(update={"landed": facts.landed.model_copy(update={"is_complete": False})})
+
+    office.keeper.look = incomplete_look  # type: ignore[method-assign]
+    with pytest.raises(GitProblem):
+        await office.keeper.lander.clean_up(session, always_trash=True)
+    office.keeper.look = real_look  # type: ignore[method-assign]
+
+    # The automatic path requires a complete sample and an idle folder.
+    from hypergravity_server.engine import EngineProblem
+
+    projects = office.keeper.projects
+    ask = projects._engine.ask
+    samples = iter(["timeout", "busy", "idle"])
+
+    async def sample(what: str, **options: Any) -> Any:
+        if what != "running":
+            return await ask(what, **options)
+        assert str(folder) in options["paths"]
+        state = next(samples)
+        if state == "timeout":
+            raise EngineProblem("No sample")
+        busy = dict(pid=42, name="server", command="server", folder=str(folder), started_at="now",
+                    seconds=2, ports=[], memory=1024, cpu=0, is_agent=False, is_left_over=False, runs_away=False)
+        return {"programs": [busy] if state == "busy" else []}
+
+    monkeypatch.setattr(projects._engine, "ask", sample)
+    for _ in range(2):
+        with pytest.raises(GitProblem):
+            await office.keeper.lander.clean_up(session, always_trash=True)
+        assert folder.is_dir() and not record.in_trash
+
+    # Clean landed copy moves to Trash without node_modules and records trashed_at.
+    await office.keeper.lander.clean_up(session, always_trash=True)
+    trashed = Path(os.environ["HYPERGRAVITY_TRASH"]) / folder.name
+    assert not folder.exists() and trashed.is_dir() and not (trashed / "node_modules").exists()
+    assert record.in_trash is True and record.trashed_at is not None
+
+
+async def test_origins_landed_branch_commit_and_never_followed_for_put_into(
+    office: Office, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from hypergravity_server.work_why import WorkWhy
+
+    why = WorkWhy(db=office.desk.runner.db)
+    landed_calls: list[tuple[str, str, Any]] = []
+    followed_calls: list[tuple[str, str]] = []
+    real_landed = why.landed
+    real_followed = why.followed
+
+    async def spy_landed(session: str, commit: str, checks: Any = None, **kwargs: Any) -> None:
+        landed_calls.append((session, commit, checks))
+        await real_landed(session, commit, checks, **kwargs)
+
+    async def spy_followed(old: str, new: str, **kwargs: Any) -> None:
+        followed_calls.append((old, new))
+        await real_followed(old, new, **kwargs)
+
+    why.landed = spy_landed  # type: ignore[method-assign]
+    why.followed = spy_followed  # type: ignore[method-assign]
+    office.keeper.origins = why  # type: ignore[attr-defined]
+    try:
+        session = await _batch_worker(office, "Origin test", 5)
+        folder = folder_of(session)
+        before_text = "".join(f"line {n}\n" for n in range(1, 21))
+        after_text = (folder / "a.txt").read_text()
+        await why.wrote(session.id, "Limit rate to 10", "tc-1", "codex", "a.txt", before_text, after_text, folder=folder)
+        await office.keeper.checker.choose(session, [WrittenCheck(command="true", name="smoke")])
+        # Advance main on a separate line so take_in also creates a branch merge commit.
+        put(office.repo, 19, "main moved")
+        git(office.repo, "commit", "-qam", "Main moved")
+
+        co_author = "-".join(("Co", "Authored", "By"))
+        await office.projects.change(str(office.repo), strip_agent_names=True)
+        work = await lands(office, session, message=f"Add limit\n\n{co_author}: Codex <codex@openai.com>")
+        assert work.why == "in_main"
+        merge_sha = git(office.repo, "rev-parse", "main")
+        merge_parent2 = git(office.repo, "rev-parse", "main^2")
+        branch_sha = git(folder, "rev-parse", "HEAD^1")
+        assert len(landed_calls) == 1
+        assert landed_calls[0][0] == session.id
+        assert landed_calls[0][1] == branch_sha
+        assert landed_calls[0][1] not in (merge_sha, merge_parent2)
+        assert landed_calls[0][2] is not None and landed_calls[0][2]["state"] == "passed"
+        assert followed_calls == []
+        assert "Codex" not in git(office.repo, "log", "-1", "--format=%B", branch_sha)
+
+        found = await why.why(office.repo, "a.txt", 5, (office.repo / "a.txt").read_text())
+        assert found.kind == "step" and found.commit == branch_sha and found.message == "Limit rate to 10"
+    finally:
+        await why.close()
+
+
+async def test_stacked_parent_and_squash_merged_parent(office: Office) -> None:
+    parent = await _batch_worker(office, "Parent feature", 5)
+    parent_folder = folder_of(parent)
+    git(parent_folder, "commit", "-qam", "Parent commit")
+    parent_tip = git(parent_folder, "rev-parse", "HEAD")
+    parent_branch = git(parent_folder, "symbolic-ref", "--short", "HEAD")
+
+    child_id = "child-stack-1"
+    child_folder = Path(await git_work.make_copy(str(office.repo), child_id, base_commit=parent_tip))
+    child = await office.desk.runner.db.create_session(
+        session_id=child_id,
+        title="Child feature",
+        workspace_path=str(child_folder),
+        copy_of=str(office.repo),
+        agent_id="claude",
+        agent_mode="agent",
+        model_id="default",
+    )
+    await office.keeper.created(child)
+    assert await office.desk.says(child, "child work") == "completed"
+    await office.step(child, "edit_file", '{"path": "a.txt"}', lambda: put(child_folder, 12, "Child feature"))
+    await office.until(child, lambda work: work.next and work.next.do == "land")
+    await office.keeper.look(parent.id)
+    await office.keeper.look(child.id)
+
+    eligible = await office.keeper.lander.eligible(str(office.repo), target="main")
+    assert [e.session_id for e in eligible] == [parent.id, child.id]
+    assert eligible[1].parent_branch == parent_branch
+
+    # Squash-merge parent into main (loses Git commit ancestry).
+    git(office.repo, "merge", "-q", "--squash", parent_branch)
+    git(office.repo, "commit", "-qm", "Squash parent")
+    await office.keeper.look(parent.id)
+    await office.keeper.look(child.id)
+    after_squash = await office.keeper.lander.eligible(str(office.repo), target="main")
+    assert [e.session_id for e in after_squash] == [child.id]
+    assert after_squash[0].parent_branch == parent_branch
+
+
+async def test_work_clashes_fix_scrubs_direct_goals(office: Office, monkeypatch: pytest.MonkeyPatch) -> None:
+    env_secret = "kumquat_secret_token_99"
+    api_secret = "sk-abcdef1234567890abcdef"
+    (office.repo / ".env").write_text(f"API_SECRET={env_secret}\n")
+    (office.repo / ".gitignore").write_text("build/\n.env\n")
+    git(office.repo, "add", ".gitignore")
+    git(office.repo, "commit", "-qm", "Ignore env")
+
+    session = await _batch_worker(office, "Rate limits", 5)
+    put(office.repo, 5, "Other line")
+    git(office.repo, "commit", "-qam", "Other")
+    await office.until(session, lambda work: work.why == "clash")
+    office.desk.runner.nets._of.clear()
+
+    captured: list[str] = []
+
+    async def capture_msg(session_id: str, content: str, **kwargs: Any) -> None:
+        captured.append(content)
+
+    monkeypatch.setattr(office.desk.runner, "handle_user_message", capture_msg)
+    await office.keeper.clashes.fix(
+        session,
+        goals=[words.clash_goal("Other", f"Use {env_secret} and token={api_secret}")],
+    )
+    assert len(captured) == 1
+    assert "Goal of “Other”:" in captured[0]
+    assert env_secret not in captured[0] and api_secret not in captured[0]
+
+
+async def test_batch_cancel_finishing_blocks_new_batch_and_terminal_states_stay(
+    office: Office, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    from hypergravity_server.work_landing import BatchConflict
+
+    first, second, third = [
+        await _batch_worker(office, title, line)
+        for title, line in (("Finishing loss", 2), ("Cancelled two", 10), ("Later three", 18))
+    ]
+    specs = [await _spec_for(office, s) for s in (first, second, third)]
+    entered_merge = asyncio.Event()
+    release_merge = asyncio.Event()
+
+    async def losing_put(folder: str, ours: str, theirs: str, message: str) -> str:
+        return git(Path(folder), "commit-tree", f"{ours}^{{tree}}", "-p", ours, "-p", theirs, "-m", message)
+
+    real_put = git_merge.put_into
+
+    async def pause_put(root: str, branch: str, tip: str, checked: str, **kwargs: Any) -> str:
+        if not entered_merge.is_set():
+            entered_merge.set()
+            await release_merge.wait()
+        return await real_put(root, branch, tip, checked, **kwargs)
+
+    monkeypatch.setattr(git_merge, "join", losing_put)
+    monkeypatch.setattr(git_merge, "put_into", pause_put)
+    started = await office.keeper.lander.start_batch(str(office.repo), "main", specs[:2], auto_resolve=True)
+    batch_id = started["batch_id"]
+    await asyncio.wait_for(entered_merge.wait(), timeout=20)
+    cancelled = await office.keeper.lander.cancel_batch(str(office.repo), batch_id)
+    assert cancelled == {"cancelled": [second.id], "finishing": [first.id]}
+
+    # A new batch is rejected while first is still finishing its merge/prove steps.
+    with pytest.raises(BatchConflict, match=words.BATCH_ALREADY_RUNNING):
+        await office.keeper.lander.start_batch(str(office.repo), "main", [specs[2]], auto_resolve=True)
+
+    release_merge.set()
+    await ends(office, first)
+    row = await office.desk.runner.db.get_merge_batch(batch_id)
+    assert row is not None and row["state"] == "halted"
+    payload = json.loads(row["queue_json"])
+    assert payload["reason"] == words.batch_halted_lost(1, "main")
+    items = {item["session_id"]: item for item in payload["items"]}
+    assert items[first.id]["state"] == "failed"
+
+    # Late cancel on halted batch (in memory and DB fallback) leaves halted state and reason intact.
+    assert await office.keeper.lander.cancel_batch(str(office.repo), batch_id) == {"cancelled": [], "finishing": []}
+    office.keeper.lander._batches.pop(str(office.repo), None)
+    assert await office.keeper.lander.cancel_batch(str(office.repo), batch_id) == {"cancelled": [], "finishing": []}
+    after = await office.desk.runner.db.get_merge_batch(batch_id)
+    assert after is not None and after["state"] == "halted"
+    assert json.loads(after["queue_json"])["reason"] == words.batch_halted_lost(1, "main")
+
+    # Late cancel on a done batch leaves it done.
+    monkeypatch.setattr(git_merge, "put_into", real_put)
+    monkeypatch.undo()
+    done_start = await office.keeper.lander.start_batch(str(office.repo), "main", [await _spec_for(office, third)])
+    done_row = await _wait_batch_idle(office, done_start["batch_id"])
+    assert done_row["state"] == "done"
+    assert await office.keeper.lander.cancel_batch(str(office.repo), done_start["batch_id"]) == {
+        "cancelled": [],
+        "finishing": [],
+    }
+    assert (await office.desk.runner.db.get_merge_batch(done_start["batch_id"]))["state"] == "done"  # type: ignore[index]
+
+
+async def test_sibling_sessions_not_stacked_and_on_target_ignored(office: Office) -> None:
+    sib_a = await _batch_worker(office, "Sibling A", 2)
+    sib_b = await _batch_worker(office, "Sibling B", 12)
+    spec_a = await _spec_for(office, sib_a)
+    spec_b = await _spec_for(office, sib_b)
+
+    # Also add a session sitting on main so target=None never indexes it as a parent branch.
+    on_main = await office.desk.session("claude")
+    await office.keeper.created(on_main)
+    rec_main = office.keeper.record_of(on_main.id)
+    assert rec_main is not None
+    rec_main.facts = Facts(
+        is_repo=True,
+        branch="main",
+        target="main",
+        commits=2,
+        tip=git(office.repo, "rev-parse", "main"),
+        base="1" * 40,
+        target_tip="2" * 40,
+    )
+
+    eligible_none = await office.keeper.lander.eligible(str(office.repo), target=None)
+    by_id = {e.session_id: e for e in eligible_none}
+    assert by_id[sib_a.id].parent_branch is None
+    assert by_id[sib_b.id].parent_branch is None
+
+    started = await office.keeper.lander.start_batch(str(office.repo), "main", [spec_b, spec_a])
+    assert started["queued"] == [sib_b.id, sib_a.id]
+    row = await _wait_batch_idle(office, started["batch_id"])
+    assert row["state"] == "done"
+
+
+async def test_gather_goals_uses_first_parent_and_excludes_unrelated_merge(
+    office: Office, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Alpha edits a.txt line 5, beta edits only c.txt, and gamma edits a.txt line 5 (clashing with alpha).
+    alpha = await _batch_worker(office, "Alpha", 5, prompt="Edit line 5 for alpha")
+    beta = await office.copy()
+    await office.desk.runner.db.update_session(beta.id, title="Beta")
+    assert await office.desk.says(beta, "Add unrelated file c.txt") == "completed"
+    await office.step(beta, "write_file", '{"path": "c.txt"}', lambda: (folder_of(beta) / "c.txt").write_text("beta\n"))
+    await office.until(beta, lambda work: work.next and work.next.do == "land")
+    gamma = await _batch_worker(office, "Gamma", 5, prompt="Edit line 5 for gamma")
+
+    seen_goals: list[str] = []
+
+    async def capture_fix(session: SessionSummary, goals: Any = None) -> None:
+        seen_goals.extend(goals or ())
+
+    monkeypatch.setattr(office.keeper.clashes, "fix", capture_fix)
+    specs = [await _spec_for(office, s) for s in (alpha, beta, gamma)]
+    started = await office.keeper.lander.start_batch(str(office.repo), "main", specs, auto_resolve=True)
+    await _wait_batch_idle(office, started["batch_id"])
+    # Confirm beta created a take_in merge commit before merging into main.
+    assert git(folder_of(beta), "log", "-1", "--format=%P").count(" ") == 1
+    joined = "\n".join(seen_goals)
+    assert "Goal of “Alpha”:" in joined
+    assert "Goal of “Gamma”:" in joined
+    assert "Goal of “Beta”:" not in joined
+
+
+async def test_start_batch_rechecks_after_look_and_claims_entry_before_save(
+    office: Office, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from hypergravity_server.work_landing import BatchConflict
+
+    first = await _batch_worker(office, "Race one", 2)
+    second = await _batch_worker(office, "Race two", 12)
+    spec1 = await _spec_for(office, first)
+    spec2 = await _spec_for(office, second)
+
+    real_look = office.keeper.look
+    interfered = False
+
+    async def sneak_single_land(
+        sid: str, *, run_guard: bool = False, update_read_first: bool = True
+    ) -> Any:
+        nonlocal interfered
+        res = await real_look(sid, run_guard=run_guard, update_read_first=update_read_first)
+        if sid == second.id and not interfered:
+            interfered = True
+            await office.keeper.lander.start(first, None)
+        return res
+
+    monkeypatch.setattr(office.keeper, "look", sneak_single_land)
+    with pytest.raises(BatchConflict) as race_exc:
+        await office.keeper.lander.start_batch(str(office.repo), "main", [spec1, spec2])
+    assert first.id in race_exc.value.reasons
+    assert await office.desk.runner.db.load_merge_batches(str(office.repo)) == []
+    await ends(office, first)
+
+    # Entries and live.landing are claimed before _save_batch awaits, and rolled back on failure.
+    monkeypatch.setattr(office.keeper, "look", real_look)
+    third = await _batch_worker(office, "Save fail", 18)
+    spec3 = await _spec_for(office, third)
+    seen_entry_during_save = False
+    seen_landing_during_save = False
+
+    async def failing_save(batch: Any) -> None:
+        nonlocal seen_entry_during_save, seen_landing_during_save
+        seen_entry_during_save = office.keeper.lander._entry(third.id) is not None
+        seen_landing_during_save = office.keeper.live(third.id).landing is not None
+        with pytest.raises(GitProblem, match=words.NOT_OFFERED):
+            await office.keeper.lander.start(third, None)
+        raise OSError("disk full")
+
+    monkeypatch.setattr(office.keeper.lander, "_save_batch", failing_save)
+    with pytest.raises(GitProblem, match="disk full"):
+        await office.keeper.lander.start_batch(str(office.repo), "main", [spec3])
+    assert seen_entry_during_save is True and seen_landing_during_save is True
+    assert office.keeper.lander._entry(third.id) is None
+    assert office.keeper.live(third.id).landing is None
+    assert office.keeper.lander._batch_for(str(office.repo)) is None
+    rec3 = office.keeper.record_of(third.id)
+    assert rec3 is not None and rec3.batch_id is None and rec3.landing_pending is False
+
+
+async def test_cancel_and_halt_during_auto_resolve_stop_running_agent(
+    office: Office, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Cancel batch while detached auto-resolve has an active agent run.
+    first = await _batch_worker(office, "Base edit", 5)
+    second = await _batch_worker(office, "Clashing edit", 5)
+    specs = [await _spec_for(office, s) for s in (first, second)]
+    agent_running: set[str] = set()
+    stopped_agents: list[str] = []
+    fix_started = asyncio.Event()
+
+    real_is_running = office.desk.runner.is_running
+    real_stop = office.desk.runner.stop
+
+    def spy_is_running(sid: str) -> bool:
+        return sid in agent_running or real_is_running(sid)
+
+    async def spy_stop(sid: str, **kwargs: Any) -> None:
+        stopped_agents.append(sid)
+        agent_running.discard(sid)
+        await real_stop(sid, **kwargs)
+
+    async def fake_fix(session: SessionSummary, goals: Any = None) -> None:
+        agent_running.add(session.id)
+        fix_started.set()
+
+    monkeypatch.setattr(office.desk.runner, "is_running", spy_is_running)
+    monkeypatch.setattr(office.desk.runner, "stop", spy_stop)
+    monkeypatch.setattr(office.keeper.clashes, "fix", fake_fix)
+
+    started = await office.keeper.lander.start_batch(str(office.repo), "main", specs, auto_resolve=True)
+    await asyncio.wait_for(fix_started.wait(), timeout=20)
+    await office.keeper.lander.cancel_batch(str(office.repo), started["batch_id"])
+    assert stopped_agents == [second.id]
+    assert second.id not in agent_running
+
+    # Halt on lost while another session is resolving also stops that session's running agent.
+    stopped_agents.clear()
+    fix_started.clear()
+    third = await _batch_worker(office, "Lost base", 5)
+    fourth = await _batch_worker(office, "Resolving peer", 5)
+    fifth = await _batch_worker(office, "Lost trigger", 18)
+    specs2 = [await _spec_for(office, s) for s in (third, fourth, fifth)]
+
+    async def loses(folder: str, ours: str, theirs: str, message: str) -> str:
+        return git(Path(folder), "commit-tree", f"{ours}^{{tree}}", "-p", ours, "-p", theirs, "-m", message)
+
+    real_join = git_merge.join
+
+    async def lose_on_fifth(folder: str, ours: str, theirs: str, message: str) -> str:
+        if " into " not in message and Path(folder).resolve() == folder_of(fifth).resolve():
+            await asyncio.wait_for(fix_started.wait(), timeout=20)
+            return await loses(folder, ours, theirs, message)
+        return await real_join(folder, ours, theirs, message)
+
+    monkeypatch.setattr(git_merge, "join", lose_on_fifth)
+    started2 = await office.keeper.lander.start_batch(str(office.repo), "main", specs2, auto_resolve=True)
+    row = await _wait_batch_idle(office, started2["batch_id"])
+    assert row["state"] == "halted"
+    assert fourth.id in stopped_agents
+    assert fourth.id not in agent_running
+
+
+async def test_excluded_parts_blocked_from_batch_and_auto_resolve(
+    office: Office, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from hypergravity_server.work_landing import BatchConflict
+
+    session = await _batch_worker(office, "Excluded clash", 5)
+    spec = await _spec_for(office, session)
+    record = office.keeper.record_of(session.id)
+    assert record is not None
+    record.excluded_parts = {"a.txt": ["h1"]}
+
+    assert await office.keeper.lander.eligible(str(office.repo), target="main") == []
+    with pytest.raises(BatchConflict) as exc:
+        await office.keeper.lander.start_batch(str(office.repo), "main", [spec], auto_resolve=True)
+    assert session.id in exc.value.reasons
+
+    # If excluded_parts is set after start_batch (or on a single land), _land aborts before auto-resolve.
+    record.excluded_parts = {}
+    fix_called = False
+
+    async def forbid_fix(*args: Any, **kwargs: Any) -> None:
+        nonlocal fix_called
+        fix_called = True
+
+    monkeypatch.setattr(office.keeper.clashes, "fix", forbid_fix)
+    folder = folder_of(session)
+    before_head = git(folder, "rev-parse", "HEAD")
+    started = await office.keeper.lander.start_batch(str(office.repo), "main", [spec], auto_resolve=True)
+    put(office.repo, 5, "Main edit")
+    git(office.repo, "commit", "-qam", "Main clash")
+    record.excluded_parts = {"a.txt": ["h1"]}
+
+    row = await _wait_batch_idle(office, started["batch_id"])
+    assert row["state"] == "done"
+    assert fix_called is False
+    assert git(folder, "rev-parse", "HEAD") == before_head
+    assert record.not_landed is not None and "left out" in record.not_landed
+
+
+async def test_batch_auto_resolve_propagates_taint_from_clashing_goal(
+    office: Office, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = await _batch_worker(office, "Issue PR", 5, prompt="Handle untrusted issue #88 text")
+    second = await _batch_worker(office, "Clean worker", 5, prompt="Refactor line 5")
+    await office.desk.runner.db.update_session(second.id, agent_mode="auto")
+    await office.keeper.taint(first.id, "github issue #88")
+    specs = [await _spec_for(office, s) for s in (first, second)]
+
+    seen_taint_during_fix: list[str] = []
+    seen_goals: list[str] = []
+
+    async def inspect_fix(session: SessionSummary, goals: Any = None) -> None:
+        seen_goals.extend(goals or ())
+        seen_taint_during_fix.extend(office.keeper.tainted_by(session.id))
+
+    monkeypatch.setattr(office.keeper.clashes, "fix", inspect_fix)
+    started = await office.keeper.lander.start_batch(str(office.repo), "main", specs, auto_resolve=True)
+    await _wait_batch_idle(office, started["batch_id"])
+
+    assert any("Goal of “Issue PR”:" in goal for goal in seen_goals), seen_goals
+    assert "github issue #88" in seen_taint_during_fix
+    assert "github issue #88" in office.keeper.tainted_by(second.id)
+
+
+async def test_gather_goals_skips_unrelated_on_target_session(
+    office: Office, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Earlier session on main should not match Alpha's merge commit M_alpha once main advances.
+    old = await office.desk.session("claude")
+    await office.desk.runner.db.update_session(old.id, title="Old docs")
+    assert await office.desk.says(old, "Update README only") == "completed"
+    await office.step(old, "write_file", '{"path": "README.md"}', lambda: (office.repo / "README.md").write_text("docs\n"))
+    await office.until(old, lambda work: work.next and work.next.do == "commit")
+    git(office.repo, "add", "README.md")
+    git(office.repo, "commit", "-qm", "Old docs commit")
+
+    alpha = await _batch_worker(office, "Alpha", 5, prompt="Edit line 5 for alpha")
+    gamma = await _batch_worker(office, "Gamma", 5, prompt="Edit line 5 for gamma")
+    # Both sessions must be eligible when the person starts the queue.
+    lander = office.keeper.lander
+    gather = lander._gather_goals
+
+    async def refresh_old(*args: Any, **kwargs: Any) -> Any:
+        await office.keeper.look(old.id)
+        facts = office.keeper.records[old.id].facts
+        assert facts is not None and facts.is_on_target and facts.tip == git(office.repo, "rev-parse", "main")
+        return await gather(*args, **kwargs)
+
+    monkeypatch.setattr(lander, "_gather_goals", refresh_old)
+    seen_goals: list[str] = []
+
+    async def capture_fix(session: SessionSummary, goals: Any = None) -> None:
+        seen_goals.extend(goals or ())
+
+    monkeypatch.setattr(office.keeper.clashes, "fix", capture_fix)
+    started = await office.keeper.lander.start_batch(
+        str(office.repo), "main", [await _spec_for(office, s) for s in (alpha, gamma)], auto_resolve=True
+    )
+    await _wait_batch_idle(office, started["batch_id"])
+
+    joined = "\n".join(seen_goals)
+    assert "Goal of “Alpha”:" in joined
+    assert "Goal of “Gamma”:" in joined
+    assert "Goal of “Old docs”:" not in joined
+
+
+async def test_resolve_reenqueue_save_failure_closes_batch_cleanly(
+    office: Office, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+    import re
+
+    first = await _batch_worker(office, "First edit", 5)
+    second = await _batch_worker(office, "Second edit", 5)
+    third = await _batch_worker(office, "Third edit", 18)
+    specs = [await _spec_for(office, s) for s in (first, second)]
+
+    async def resolve_cleanly(session: SessionSummary, goals: Any = None) -> None:
+        folder = folder_of(session)
+        try:
+            await git_work.commit(str(folder), session.title)
+        except git_work.NothingToCommit:
+            pass
+        await git_merge.begin_merge(str(folder), "main")
+        resolved = re.sub(r"(?ms)^<<<<<<< .*?^>>>>>>> [^\n]*", "First and second", (folder / "a.txt").read_text())
+        (folder / "a.txt").write_text(resolved)
+        assert await git_merge.conclude_merge(str(folder)) is True
+
+    real_save_batch = office.keeper.lander._save_batch
+    failed_once = False
+
+    async def fail_batch_on_reenqueue(batch: Any) -> None:
+        nonlocal failed_once
+        if not failed_once and any(
+            item.session_id == second.id and item.state == "waiting" and item.resolve_round == 1
+            for item in batch.items
+        ):
+            failed_once = True
+            raise OSError("disk full")
+        await real_save_batch(batch)
+
+    monkeypatch.setattr(office.keeper.clashes, "fix", resolve_cleanly)
+    monkeypatch.setattr(office.keeper.lander, "_save_batch", fail_batch_on_reenqueue)
+    started = await office.keeper.lander.start_batch(str(office.repo), "main", specs, auto_resolve=True)
+    row = await _wait_batch_idle(office, started["batch_id"])
+    assert failed_once is True
+    assert row["state"] == "done"
+    items = {item["session_id"]: item for item in json.loads(row["queue_json"])["items"]}
+    assert items[second.id]["state"] == "failed" and items[second.id]["error"] == "disk full"
+    rec2 = office.keeper.record_of(second.id)
+    assert rec2 is not None and rec2.batch_id is None and rec2.landing_pending is False
+    saved_work = await office.desk.runner.db.load_work()
+    assert "landing_pending" not in json.loads(saved_work[second.id])
+    assert office.keeper.lander._entry(second.id) is None
+
+    # Follow-up batch is not blocked by the completed batch.
+    next_start = await office.keeper.lander.start_batch(str(office.repo), "main", [await _spec_for(office, third)])
+    assert (await _wait_batch_idle(office, next_start["batch_id"]))["state"] == "done"
+
+
+async def test_save_batch_scrubs_project_env_secrets_when_nets_cold(office: Office) -> None:
+    import json
+
+    from hypergravity_server.work_landing import _Batch, _BatchItem
+
+    env_secret = "zebrafish_quartz_lantern_42"
+    (office.repo / ".env").write_text(f"APP_TOKEN={env_secret}\n")
+    (office.repo / ".gitignore").write_text("build/\n.env\n")
+    git(office.repo, "add", ".gitignore")
+    git(office.repo, "commit", "-qm", "Ignore env")
+
+    session = await _batch_worker(office, f"Use {env_secret}", 5)
+    office.desk.runner.nets._of.clear()
+
+    batch = _Batch(
+        batch_id="scrub1",
+        project=str(office.repo),
+        target="main",
+        auto_resolve=True,
+        state="halted",
+        reason=f"Stopped on {env_secret}",
+        items=[
+            _BatchItem(
+                session_id=session.id,
+                title=f"Title with {env_secret}",
+                state="failed",
+                step="failed",
+                line=f"Line with {env_secret}",
+                error=f"Error with {env_secret}",
+            )
+        ],
+    )
+    await office.keeper.lander._save_batch(batch)
+    row = await office.desk.runner.db.get_merge_batch("scrub1")
+    assert row is not None
+    assert env_secret not in row["queue_json"]
+    parsed = json.loads(row["queue_json"])
+    assert env_secret not in parsed["reason"]
+    item = parsed["items"][0]
+    assert env_secret not in item["title"]
+    assert env_secret not in item["line"]
+    assert env_secret not in item["error"]
+
+
+async def test_stack_ordering_survives_parent_advance_and_cleanup(office: Office) -> None:
+    parent = await _batch_worker(office, "Stack parent", 5)
+    parent_folder = folder_of(parent)
+    git(parent_folder, "commit", "-qam", "Parent P1")
+    p1 = git(parent_folder, "rev-parse", "HEAD")
+    parent_branch = git(parent_folder, "symbolic-ref", "--short", "HEAD")
+
+    child_id = "child-adv-1"
+    child_folder = Path(await git_work.make_copy(str(office.repo), child_id, base_commit=p1))
+    child = await office.desk.runner.db.create_session(
+        session_id=child_id,
+        title="Stack child",
+        workspace_path=str(child_folder),
+        copy_of=str(office.repo),
+        agent_id="claude",
+        agent_mode="agent",
+        model_id="default",
+    )
+    await office.keeper.created(child)
+    assert await office.desk.says(child, "child work") == "completed"
+    await office.step(child, "edit_file", '{"path": "a.txt"}', lambda: put(child_folder, 12, "Child edit"))
+    await office.until(child, lambda work: work.next and work.next.do == "land")
+
+    # Add a sibling with no commits yet from P1; it must not be mistaken for child's parent.
+    sib_id = "sib-adv-2"
+    sib_folder = Path(await git_work.make_copy(str(office.repo), sib_id, base_commit=p1))
+    sib = await office.desk.runner.db.create_session(
+        session_id=sib_id,
+        title="Stack sibling",
+        workspace_path=str(sib_folder),
+        copy_of=str(office.repo),
+        agent_id="claude",
+        agent_mode="agent",
+        model_id="default",
+    )
+    await office.keeper.created(sib)
+    await office.keeper.look(sib.id)
+
+    # Advance parent branch to P2 past child's base P1.
+    put(parent_folder, 6, "Parent P2")
+    git(parent_folder, "commit", "-qam", "Parent P2")
+    await office.keeper.look(parent.id)
+    await office.keeper.look(child.id)
+
+    eligible = await office.keeper.lander.eligible(str(office.repo), target="main")
+    assert [e.session_id for e in eligible] == [parent.id, child.id]
+    assert eligible[1].parent_branch == parent_branch
+
+    # Reversed start_batch input still queues parent before child.
+    spec_parent = await _spec_for(office, parent)
+    spec_child = await _spec_for(office, child)
+    started = await office.keeper.lander.start_batch(str(office.repo), "main", [spec_child, spec_parent])
+    assert started["queued"] == [parent.id, child.id]
+    assert (await _wait_batch_idle(office, started["batch_id"]))["state"] == "done"
+
+    # Second stacked pair where parent is squash-merged and its copy is removed (is_on_target=True).
+    parent2 = await _batch_worker(office, "Squash parent", 2)
+    parent2_folder = folder_of(parent2)
+    git(parent2_folder, "commit", "-qam", "Squash P1")
+    sq_p1 = git(parent2_folder, "rev-parse", "HEAD")
+    sq_branch = git(parent2_folder, "symbolic-ref", "--short", "HEAD")
+
+    child2_id = "child-sq-1"
+    child2_folder = Path(await git_work.make_copy(str(office.repo), child2_id, base_commit=sq_p1))
+    child2 = await office.desk.runner.db.create_session(
+        session_id=child2_id,
+        title="Squash child",
+        workspace_path=str(child2_folder),
+        copy_of=str(office.repo),
+        agent_id="claude",
+        agent_mode="agent",
+        model_id="default",
+    )
+    await office.keeper.created(child2)
+    assert await office.desk.says(child2, "child2 work") == "completed"
+    await office.step(child2, "edit_file", '{"path": "a.txt"}', lambda: put(child2_folder, 15, "Child2 edit"))
+    await office.until(child2, lambda work: work.next and work.next.do == "land")
+
+    git(office.repo, "merge", "-q", "--squash", sq_branch)
+    git(office.repo, "commit", "-qm", "Squash parent2 into main")
+    git(office.repo, "worktree", "remove", "--force", str(parent2_folder))
+    await office.desk.runner.db.update_session(parent2.id, workspace_path=str(office.repo))
+    await office.keeper.has_no_copy(parent2.id, str(office.repo))
+    await office.keeper.look(child2.id)
+    p2_rec = office.keeper.record_of(parent2.id)
+    assert p2_rec is not None and p2_rec.facts is not None
+    p2_rec.facts = p2_rec.facts.model_copy(
+        update={"branch": "main", "tip": git(office.repo, "rev-parse", "main")}
+    )
+    assert p2_rec.facts.is_on_target is True
+
+    after_cleanup = await office.keeper.lander.eligible(str(office.repo), target="main")
+    assert [e.session_id for e in after_cleanup] == [child2.id]
+    assert after_cleanup[0].parent_branch == sq_branch
+
+
+async def test_queue_sends_the_real_clash_message_and_finishes(office: Office, monkeypatch: pytest.MonkeyPatch) -> None:
+    from test_work_clashes import DECIDE, answers
+
+    one = await _batch_worker(office, "Headers", 3, prompt="Explain the limit")
+    two = await _batch_worker(office, "Router", 3, prompt="Show the route")
+    told = answers(office, monkeypatch, DECIDE.format("Headers and Router"))
+    lander = office.keeper.lander
+    started = await lander.start_batch(str(office.repo), "main", [await _spec_for(office, s) for s in (one, two)])
+    work = await office.until(two, lambda w: w.asks, 30)
+    assert work.asks and "Explain the limit" in told[0] and "Show the route" in told[0]
+    await office.do(two, "allow", asks=work.asks.id)
+    assert (await _wait_batch_idle(office, started["batch_id"]))["state"] == "done"
+    assert (await ends(office, two)).why == "in_main"
+    assert "Headers and Router" in (office.repo / "a.txt").read_text()
+
+
+async def test_queue_leaves_edits_made_while_waiting_alone(office: Office) -> None:
+    session = await _batch_worker(office, "Approved", 3)
+    lander = office.keeper.lander
+    async with lander._turn_lock(str(office.repo)):
+        spec = await _spec_for(office, session)
+        started = await lander.start_batch(str(office.repo), "main", [spec])
+        put(folder_of(session), 8, "Unreviewed")
+    await _wait_batch_idle(office, started["batch_id"])
+    assert git(folder_of(session), "rev-parse", "HEAD") == spec["tip"] == git(office.repo, "rev-parse", "main")
+    assert (await ends(office, session)).why == "not_landed"
+
+
+async def test_failed_combination_halts_before_the_next_item(office: Office) -> None:
+    first, second, third = [await _batch_worker(office, title, line) for title, line in
+                            (("First", 2), ("Second", 8), ("Third", 17))]
+    await office.keeper.checker.choose(first, [WrittenCheck(command="! grep -q First a.txt || ! grep -q Second a.txt")])
+    for session in (first, second, third):
+        await office.do(session, "check")
+        await office.until(session, lambda w: w.why == "checked")
+    specs = [await _spec_for(office, s) for s in (first, second, third)]
+    started = await office.keeper.lander.start_batch(str(office.repo), "main", specs)
+    assert (await _wait_batch_idle(office, started["batch_id"]))["state"] == "halted"
+    assert (await ends(office, second)).why == "checks_failed"
+    assert git(folder_of(third), "rev-parse", "HEAD") == specs[2]["tip"]
+    lines = (office.repo / "a.txt").read_text().splitlines()
+    assert (lines[1], lines[7], lines[16]) == ("First", "line 8", "line 17")
