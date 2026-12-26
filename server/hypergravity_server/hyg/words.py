@@ -784,3 +784,95 @@ def search_capped(limit: int) -> str:
 
 def search_filtered_capped(limit: int) -> str:
     return f"Search stopped at the first {limit:,} matches before filtering. Narrow your search."  # words: draft
+
+
+# ------------------------------------------------------------------- decisions
+
+# Line for `hyg decisions` under Sessions in `hyg help`. 72 characters at most.
+# words: draft
+HELP_DECISIONS = "hyg decisions          review waiting decisions, --json for scripts"
+
+# Empty queue message in `hyg decisions`.
+DECISIONS_EMPTY = "Nothing waiting for you."  # words: draft
+
+# Label above the command, change excerpt, or question text in `hyg decisions`.
+DECISIONS_PROOF = "Proof"  # words: draft
+
+# Shown beside any item that cannot be approved directly in the terminal.
+DECISION_OPEN_IN_APP = "Open in app"  # words: draft
+
+# Fallback reason when a deferred item carries no `must_read_reason`.
+DECISION_MUST_REVIEW = "Open in app to review before allowing."  # words: draft
+
+# Fallback reason for an interrupted `external_once` rule step.
+DECISION_RULE_UNCERTAIN = "Check whether this finished before running it again."  # words: draft
+
+# Shown when deciding a held rule step returns 404 on an older Mac app.
+DECISION_RULE_UPDATE_MAC = "Update Hypergravity on your Mac to decide rule steps."  # words: draft
+
+# Shown on stderr when `hyg decisions` runs without a terminal and without `--json`.
+DECISIONS_NEEDS_TERMINAL = "Run hyg decisions in a terminal to respond, or pass --json."  # words: draft
+
+# Shown when a question answer is empty or not a listed choice.
+DECISION_QUESTION_INVALID = "Enter a valid choice and press Return."  # words: draft
+
+
+# Count and rough time summary printed above the queue in `hyg decisions`.
+def decisions_summary(total: int, estimated_seconds: int) -> str:
+    label = count(total, "decision")
+    if estimated_seconds < 45:
+        return f"{label}, under a minute"  # words: draft
+    if estimated_seconds < 90:
+        return f"{label}, about a minute"  # words: draft
+    return f"{label}, about {round(estimated_seconds / 60):,} minutes"  # words: draft
+
+
+# Footer printed when one or more decisions were left waiting.
+def decisions_remaining(number: int) -> str:
+    return f"{count(number, 'decision')} still waiting."  # words: draft
+
+
+# Input prompt hint for a question item in `hyg decisions`.
+def decision_question_hint(option_count: int, *, allow_custom: bool, can_later: bool) -> str:
+    parts: list[str] = []
+    if option_count == 1:
+        parts.append("1")
+    elif option_count > 1:
+        parts.append(f"1 to {option_count}")
+    if allow_custom:
+        parts.append("your answer")
+    if can_later:
+        parts.append("l later")
+    parts.append("s put aside")
+    parts.append("or q quit")
+    lead = "Enter " if (option_count or not allow_custom) else "Type "
+    return f"{lead}{', '.join(parts)}."  # words: draft
+
+
+# Confirmations printed after each action in `hyg decisions`.
+def decision_allowed(title: str) -> str:
+    return f"Allowed “{title}”."  # words: draft
+
+
+def decision_denied(title: str) -> str:
+    return f"Denied “{title}”."  # words: draft
+
+
+def decision_canceled(title: str) -> str:
+    return f"Canceled “{title}”."  # words: draft
+
+
+def decision_answered(title: str) -> str:
+    return f"Answered “{title}”."  # words: draft
+
+
+def decision_action_sent(action: str, title: str) -> str:
+    return f"{action} sent for “{title}”."  # words: draft
+
+
+def decision_put_aside(title: str) -> str:
+    return f"Put aside “{title}” for now."  # words: draft
+
+
+def decision_later(title: str, until_text: str) -> str:
+    return f"Put aside “{title}” {until_text[0].lower()}{until_text[1:]}."  # words: draft

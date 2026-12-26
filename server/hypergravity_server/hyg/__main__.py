@@ -15,7 +15,7 @@ from typing import cast
 from .. import __version__
 from .. import words as texts
 from . import commands as c
-from . import docs, files, mcp, tools, work
+from . import decisions, docs, files, mcp, tools, work
 from . import words as hyg_words
 from .mac import HygProblem, Mac
 from .screen import Keyboard, Screen
@@ -48,6 +48,7 @@ Session options
 Sessions
   hyg ls                 list sessions, --here for this folder
                          {list_extra}
+  {decisions_help}
   hyg pin [SESSION]      pin or unpin, --off
   hyg later [SESSION]    set aside, --until TIME, --off
   hyg archive [SESSION]  archive or restore, --undo
@@ -88,7 +89,7 @@ like a command, run: hyg run "stop the timer when the page closes".
 """.replace(
     "{finished}",
     texts.HELP_WITH_FINISHED_WORK.replace("missing lines\n", f"missing lines\n{hyg_words.HELP_WITH_PROJECT}\n", 1),
-).replace("{load_context}", _LOAD_CONTEXT_HELP).replace("{files}", hyg_words.HELP_WITH_FILES).replace("{tools}", tools.HELP_WITH_TOOLS).replace("{list_extra}", hyg_words.HELP_LIST_EXTRA)
+).replace("{load_context}", _LOAD_CONTEXT_HELP).replace("{files}", hyg_words.HELP_WITH_FILES).replace("{tools}", tools.HELP_WITH_TOOLS).replace("{list_extra}", hyg_words.HELP_LIST_EXTRA).replace("{decisions_help}", hyg_words.HELP_DECISIONS)
 
 
 # These take a message.
@@ -175,6 +176,7 @@ def _parsers() -> dict[str, tuple[argparse.ArgumentParser, Action]]:
     ls.add_argument("--all", action="store_true")
     ls.add_argument("--here", action="store_true")
     ls.add_argument("--json", action="store_true")
+    add("decisions", decisions.decisions).add_argument("--json", action="store_true")
     add("pin", c.pin, on_session=True).add_argument("--off", action="store_true")
     later = add("later", c.later, on_session=True)
     later.add_argument("--until")
