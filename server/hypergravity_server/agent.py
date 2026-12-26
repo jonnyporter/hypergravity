@@ -1613,6 +1613,11 @@ class AgentRunner:
                 session_id, {"type": "error", "message": "Session not found."}
             )
             return
+        if session.agent_id == "phone":
+            await self.broadcaster.broadcast(
+                session_id, {"type": "error", "message": app_words.PHONE_SESSION_READ_ONLY}
+            )
+            return
 
         try:
             validated = LoadModelRequest(
@@ -1737,6 +1742,11 @@ class AgentRunner:
         if session is None:
             await self.broadcaster.broadcast(
                 session_id, {"type": "error", "message": "Session not found."}
+            )
+            return
+        if session.agent_id == "phone":
+            await self.broadcaster.broadcast(
+                session_id, {"type": "error", "message": app_words.PHONE_SESSION_READ_ONLY}
             )
             return
 
@@ -2170,9 +2180,23 @@ class AgentRunner:
             rt.run_saw_usage = False
 
         try:
-            await self.db.begin_run(session_id, started_at)
             session = await self.db.get_session(session_id)
-            if session is None:
+            if session is None or session.agent_id == "phone":
+                async with rt.lock:
+                    if rt.active_run_id == run_id:
+                        rt.active_run_id = None
+                        rt.active_state = "idle"
+                        rt.active_started_at = None
+                message = (
+                    "Session not found."
+                    if session is None
+                    else app_words.PHONE_SESSION_READ_ONLY
+                )
+                await self.broadcaster.broadcast(
+                    session_id, {"type": "error", "message": message}
+                )
+                return
+            if not await self.db.begin_run(session_id, started_at):
                 async with rt.lock:
                     if rt.active_run_id == run_id:
                         rt.active_run_id = None

@@ -3194,3 +3194,14 @@ def key_context_restricted(keys: str, allowed: str) -> Sentence:
 # words: draft
 def key_clash(command: str, context: str) -> Sentence:
     return f"Already used by {command} ({context})."
+
+
+# ------------------------------------------------------------- phone import
+
+# Only a paired iPhone may import phone-only sessions.
+# words: draft
+PHONE_IMPORT_ONLY: Sentence = "Only a paired iPhone can copy sessions to your Mac."
+
+# Tried to send a message to an imported iPhone session before switching agents.
+# words: draft
+PHONE_SESSION_READ_ONLY: Sentence = "Copied from your iPhone. Choose an agent to continue here."

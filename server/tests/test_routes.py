@@ -132,6 +132,7 @@ _ROUTES = {
     "POST /api/imports/scan": _HERE,
     "POST /api/imports/{id}/continue": 404,
     "DELETE /api/imports/index": _HERE,
+    "POST /api/sessions/import-phone": 422,
     f"GET {_SESSION}": 404,
     f"DELETE {_SESSION}": 404,
     f"POST {_SESSION}/undo-delete": 404,

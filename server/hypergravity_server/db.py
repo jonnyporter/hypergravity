@@ -361,6 +361,27 @@ CREATE TABLE IF NOT EXISTS agent_widgets (
     updated_at INTEGER NOT NULL,
     expires_at INTEGER
 );
+
+-- No ON DELETE CASCADE: deleting an imported session keeps a tombstone so re-imports never resurrect it.
+CREATE TABLE IF NOT EXISTS imported_phone_sessions (
+    phone_id TEXT NOT NULL,
+    client_session_id TEXT NOT NULL,
+    session_id TEXT,
+    model_label TEXT,
+    deleted_at TEXT,
+    PRIMARY KEY (phone_id, client_session_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_imported_phone_sessions_session
+    ON imported_phone_sessions(session_id);
+
+CREATE TABLE IF NOT EXISTS imported_phone_messages (
+    phone_id TEXT NOT NULL,
+    client_session_id TEXT NOT NULL,
+    client_message_id TEXT NOT NULL,
+    message_id TEXT NOT NULL,
+    PRIMARY KEY (phone_id, client_session_id, client_message_id)
+);
 """
 
 _SESSION_MIGRATIONS: list[tuple[str, str]] = [
@@ -394,14 +415,20 @@ RUNNING = "running"
 
 # A session with what the lists show about it, all in one question to the database.
 _SESSIONS = """
-SELECT *,
+SELECT sessions.*,
     (SELECT COUNT(*) FROM messages WHERE session_id = sessions.id) AS message_count,
     EXISTS (
         SELECT 1 FROM approvals WHERE session_id = sessions.id AND status = 'pending'
     ) AS has_approval,
     EXISTS (
         SELECT 1 FROM questions WHERE session_id = sessions.id AND status = 'pending'
-    ) AS has_question
+    ) AS has_question,
+    (
+        SELECT model_label FROM imported_phone_sessions
+        WHERE imported_phone_sessions.session_id = sessions.id
+          AND imported_phone_sessions.deleted_at IS NULL
+        LIMIT 1
+    ) AS origin_label
 FROM sessions
 """
 
@@ -903,6 +930,7 @@ class Database:
             title=row["title"],
             workspace_path=row["workspace_path"],
             agent_id=row["agent_id"] or "local",
+            origin_label=row["origin_label"],
             copy_of=row["copy_of"],
             model_id=row["model_id"],
             reasoning_effort=row["reasoning_effort"],
@@ -1749,18 +1777,35 @@ class Database:
         if only_deleted and only_live:
             raise ValueError("Cannot set both only_deleted and only_live")
         if only_deleted:
-            sql = "DELETE FROM sessions WHERE id = ? AND deleted_at IS NOT NULL"
+            where = "id = ? AND deleted_at IS NOT NULL"
         elif only_live:
-            sql = "DELETE FROM sessions WHERE id = ? AND deleted_at IS NULL"
+            where = "id = ? AND deleted_at IS NULL"
         else:
-            sql = "DELETE FROM sessions WHERE id = ?"
+            where = "id = ?"
 
         async def _op() -> bool:
             async with self._connect(isolation_level=None) as conn:
                 await self._configure_conn(conn)
                 await conn.execute("BEGIN IMMEDIATE")
                 try:
-                    cur = await conn.execute(sql, (session_id,))
+                    async with conn.execute(
+                        f"SELECT 1 FROM sessions WHERE {where}", (session_id,)
+                    ) as cur:
+                        if await cur.fetchone() is None:
+                            await conn.execute("COMMIT")
+                            return False
+                    await conn.execute(
+                        "DELETE FROM imported_phone_messages "
+                        "WHERE message_id IN (SELECT id FROM messages WHERE session_id = ?)",
+                        (session_id,),
+                    )
+                    await conn.execute(
+                        "UPDATE imported_phone_sessions "
+                        "SET deleted_at = COALESCE(deleted_at, ?), session_id = NULL "
+                        "WHERE session_id = ?",
+                        (utc_now(), session_id),
+                    )
+                    cur = await conn.execute(f"DELETE FROM sessions WHERE {where}", (session_id,))
                     removed = cur.rowcount > 0
                     if removed:
                         await _delete_session_search_rows(conn, session_id)
@@ -1768,6 +1813,217 @@ class Database:
                     return removed
                 except Exception:
                     await conn.execute("ROLLBACK")
+                    raise
+
+        return await self._run_write(_op)
+
+    async def find_imported_phone_session(
+        self, phone_id: str, client_session_id: str
+    ) -> tuple[str, str, str] | None:
+        """Return `(session_id, agent_id, workspace_path)` for a live imported phone session."""
+        async with self._connect() as conn:
+            await self._configure_conn(conn)
+            async with conn.execute(
+                """
+                SELECT s.id, s.agent_id, s.workspace_path
+                FROM imported_phone_sessions i
+                JOIN sessions s ON s.id = i.session_id
+                WHERE i.phone_id = ?
+                  AND i.client_session_id = ?
+                  AND i.deleted_at IS NULL
+                  AND s.deleted_at IS NULL
+                """,
+                (phone_id, client_session_id),
+            ) as cur:
+                row = await cur.fetchone()
+        if row is None:
+            return None
+        return str(row[0]), str(row[1] or "local"), str(row[2])
+
+    async def import_phone_session(
+        self,
+        *,
+        phone_id: str,
+        client_session_id: str,
+        title: str,
+        workspace_path: str,
+        model_id: str,
+        model_label: str | None,
+        created_at: str,
+        updated_at: str,
+        messages: list[tuple[str, Literal["user", "assistant"], str, str]],
+    ) -> tuple[
+        str | None,
+        Literal["created", "updated", "existing", "deleted", "conflict"],
+        int,
+        list[ChatMessage],
+    ]:
+        """Idempotently import a phone session and its new messages, respecting tombstones and agent switches."""
+        if self.prepare_search is not None:
+            found = await self.find_imported_phone_session(phone_id, client_session_id)
+            if found is not None:
+                existing_sid, existing_agent_id, existing_workspace = found
+                if (
+                    existing_agent_id == "phone"
+                    and Path(existing_workspace).resolve() != Path(workspace_path).resolve()
+                ):
+                    await self.prepare_search(existing_sid)
+
+        async def _op() -> tuple[
+            str | None,
+            Literal["created", "updated", "existing", "deleted", "conflict"],
+            int,
+            list[ChatMessage],
+        ]:
+            async with self._connect(isolation_level=None) as conn:
+                conn.row_factory = aiosqlite.Row
+                await self._configure_conn(conn)
+                await conn.execute("BEGIN IMMEDIATE")
+                try:
+                    async with conn.execute(
+                        "SELECT session_id, deleted_at FROM imported_phone_sessions "
+                        "WHERE phone_id = ? AND client_session_id = ?",
+                        (phone_id, client_session_id),
+                    ) as cur:
+                        existing = await cur.fetchone()
+
+                    status: Literal["created", "updated", "existing", "deleted", "conflict"]
+                    if existing is not None:
+                        if existing["deleted_at"] is not None:
+                            await conn.execute("COMMIT")
+                            return None, "deleted", 0, []
+                        sid = str(existing["session_id"]) if existing["session_id"] else None
+                        if sid is None:
+                            await conn.execute(
+                                "UPDATE imported_phone_sessions SET deleted_at = ?, session_id = NULL "
+                                "WHERE phone_id = ? AND client_session_id = ?",
+                                (utc_now(), phone_id, client_session_id),
+                            )
+                            await conn.execute("COMMIT")
+                            return None, "deleted", 0, []
+                        async with conn.execute(
+                            "SELECT agent_id, updated_at, deleted_at FROM sessions WHERE id = ?",
+                            (sid,),
+                        ) as cur:
+                            session_row = await cur.fetchone()
+                        if session_row is None:
+                            await conn.execute(
+                                "UPDATE imported_phone_sessions SET deleted_at = ?, session_id = NULL "
+                                "WHERE phone_id = ? AND client_session_id = ?",
+                                (utc_now(), phone_id, client_session_id),
+                            )
+                            await conn.execute("COMMIT")
+                            return None, "deleted", 0, []
+                        if session_row["deleted_at"] is not None:
+                            # Soft-deleted: leave intact so undo-delete still works, and never append.
+                            await conn.execute("COMMIT")
+                            return None, "deleted", 0, []
+                        if str(session_row["agent_id"] or "local") != "phone":
+                            has_unseen = False
+                            for client_message_id, _, _, _ in messages:
+                                async with conn.execute(
+                                    "SELECT 1 FROM imported_phone_messages "
+                                    "WHERE phone_id = ? AND client_session_id = ? AND client_message_id = ?",
+                                    (phone_id, client_session_id, client_message_id),
+                                ) as cur:
+                                    if await cur.fetchone() is None:
+                                        has_unseen = True
+                                        break
+                            await conn.execute("COMMIT")
+                            return sid, ("conflict" if has_unseen else "existing"), 0, []
+                        existing_updated_at = str(session_row["updated_at"])
+                        async with conn.execute(
+                            "SELECT COALESCE(MAX(seq), 0) FROM messages WHERE session_id = ?",
+                            (sid,),
+                        ) as cur:
+                            seq_row = await cur.fetchone()
+                        next_seq = int(seq_row[0]) if seq_row else 0
+                        status = "existing"
+                    else:
+                        sid = f"s-phone-{uuid.uuid4().hex[:12]}"
+                        await conn.execute(
+                            """
+                            INSERT INTO sessions (
+                                id, title, workspace_path, agent_id, copy_of, model_id,
+                                reasoning_effort, agent_mode, sandbox_policy, context_length,
+                                auto_approve, plan_steps_json, current_focus,
+                                created_at, updated_at
+                            ) VALUES (?, ?, ?, 'phone', NULL, ?, 'medium', 'agent', 'workspace', 0, 0, '[]', NULL, ?, ?)
+                            """,
+                            (sid, title, workspace_path, model_id, created_at, updated_at),
+                        )
+                        await conn.execute(
+                            """
+                            INSERT INTO imported_phone_sessions (
+                                phone_id, client_session_id, session_id, model_label, deleted_at
+                            ) VALUES (?, ?, ?, ?, NULL)
+                            """,
+                            (phone_id, client_session_id, sid, model_label),
+                        )
+                        await self._sync_session_search_row(conn, sid, record_json=None)
+                        await conn.execute(
+                            "INSERT OR IGNORE INTO search_backfilled (session_id) VALUES (?)",
+                            (sid,),
+                        )
+                        existing_updated_at = updated_at
+                        next_seq = 0
+                        status = "created"
+
+                    added = 0
+                    created_messages: list[ChatMessage] = []
+                    for client_message_id, role, content, msg_created_at in messages:
+                        msg_id = str(uuid.uuid4())
+                        cur = await conn.execute(
+                            "INSERT OR IGNORE INTO imported_phone_messages "
+                            "(phone_id, client_session_id, client_message_id, message_id) "
+                            "VALUES (?, ?, ?, ?)",
+                            (phone_id, client_session_id, client_message_id, msg_id),
+                        )
+                        if cur.rowcount != 1:
+                            continue
+                        stored_content = self.scrub_search(sid, content)
+                        next_seq += 1
+                        await conn.execute(
+                            """
+                            INSERT INTO messages (
+                                id, session_id, role, content, reasoning_content,
+                                thinking_seconds, image_data_urls_json, tool_calls_json,
+                                agent_mode, created_at, seq, asked_json, instructions_json, catalog_json, by_hand_json
+                            ) VALUES (?, ?, ?, ?, NULL, NULL, '[]', '[]', NULL, ?, ?, NULL, NULL, NULL, NULL)
+                            """,
+                            (msg_id, sid, role, stored_content, msg_created_at, next_seq),
+                        )
+                        if stored_content.strip():
+                            await _upsert_search_row(
+                                conn, sid, "message", msg_id, "", "", stored_content
+                            )
+                        created_messages.append(
+                            ChatMessage(
+                                id=msg_id,
+                                session_id=sid,
+                                role=role,
+                                content=stored_content,
+                                created_at=msg_created_at,
+                            )
+                        )
+                        added += 1
+
+                    if status == "existing" and added > 0:
+                        status = "updated"
+                        next_updated = (
+                            updated_at if updated_at > existing_updated_at else existing_updated_at
+                        )
+                        if next_updated != existing_updated_at:
+                            await conn.execute(
+                                "UPDATE sessions SET updated_at = ? WHERE id = ? AND deleted_at IS NULL",
+                                (next_updated, sid),
+                            )
+
+                    await conn.execute("COMMIT")
+                    return sid, status, added, created_messages
+                except Exception:
+                    with suppress(sqlite3.OperationalError):
+                        await conn.execute("ROLLBACK")
                     raise
 
         return await self._run_write(_op)

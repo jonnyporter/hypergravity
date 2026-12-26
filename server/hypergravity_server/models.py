@@ -597,6 +597,8 @@ class SessionSummary(BaseModel):
     workspace_path: str
     # Who works in it: "local" for a model on this Mac, or another agent such as "claude".
     agent_id: str = "local"
+    # For imported iPhone sessions, the label of the model used there.
+    origin_label: str | None = None
     # The repository a copy of its own was made from. Then `workspace_path` is that copy.
     copy_of: str | None = None
     # For another agent, the name that agent has for its model, or "default".

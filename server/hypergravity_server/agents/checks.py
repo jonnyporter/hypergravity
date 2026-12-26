@@ -44,7 +44,7 @@ from .setup import (
     nothing,
 )
 
-AGENT_NAMES = {spec.id: spec.name for spec in ADAPTERS.values()}
+AGENT_NAMES = {**{spec.id: spec.name for spec in ADAPTERS.values()}, "phone": "iPhone"}
 
 AgentState = Literal["checking", "ready", "missing", "signed_out", "too_old", "problem"]
 AgentKind = Literal["builtin", "account", "acp", "api"]

@@ -98,6 +98,7 @@ from .models import (
 )
 from .notifications import Notifications
 from .pairing import identity, new_pairing_code, pairing_places
+from .phone_import import register_phone_import_routes
 from .projects import Projects
 from .races import Races
 from .relay import Relay
@@ -905,6 +906,7 @@ def create_app(
     register_overview_routes(app, require_auth)
     register_search_routes(app, require_auth)
     register_speaking_routes(app, require_auth)
+    register_phone_import_routes(app, require_auth)
     register_git_routes(app, require_auth)
     register_agent_routes(app, require_auth, require_this_mac)
     register_worker_routes(app, require_auth, require_this_mac)
