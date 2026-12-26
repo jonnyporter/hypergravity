@@ -29,6 +29,8 @@ if TYPE_CHECKING:
 
 # How many tokens go through the model at once while it reads.
 AT_ONCE = 2048
+# So much freed memory MLX may keep for the next step. Without a limit it was three times that while reading, and no quicker.
+_HELD_BACK = 512 * 2**20
 # Conversations longer than this keep full-attention layers in 8-bit parts.
 _LONG = 131072
 
@@ -67,6 +69,7 @@ class Machine:
         `told` hears many times a second how many are done. It may raise something to stop this:
         then the state is where the last whole piece ended.
         """
+        mx.set_cache_limit(_HELD_BACK)
         last, start = None, 0
         while start < len(tokens):
             end = min(start + AT_ONCE, len(tokens))
@@ -154,6 +157,8 @@ class Machine:
         mx.clear_cache()
 
     def write(self, state: State, first: mx.array, how: How) -> Writer:
+        # A step may copy all that is kept, and needs that much again for the next copy.
+        mx.set_cache_limit(_HELD_BACK + state.bytes)
         return Writer(self, state, first, how)
 
     def _pass(self, state: State, tokens: mx.array, last_only: bool = False, **given: Any) -> mx.array:

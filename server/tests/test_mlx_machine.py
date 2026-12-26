@@ -263,6 +263,19 @@ def test_measuring_leaves_a_conversation_as_it_is(helped: Any) -> None:
     assert helped.measure(state, tokens, lambda: True) == []
 
 
+def test_freed_memory_has_a_limit(tiny: Any) -> None:
+    """While it writes there is room for a second copy of the conversation, and while it reads there is not."""
+    usual = mx.set_cache_limit(0)
+    try:
+        state = tiny.fresh()
+        read(tiny, state, words(300))
+        assert mx.set_cache_limit(0) == machines._HELD_BACK
+        tiny.write(state, mx.zeros((1, 300)), How(Guesser(Lookup(), Costs(), 0), frozenset(), 10, lambda: False))
+        assert mx.set_cache_limit(0) == machines._HELD_BACK + state.bytes
+    finally:
+        mx.set_cache_limit(usual)
+
+
 def test_a_stop_while_the_next_token_is_on_its_way(tiny: Any) -> None:
     tokens, state, new = words(200), tiny.fresh(), []
     first = tiny.read(state, tokens, lambda done: None)
