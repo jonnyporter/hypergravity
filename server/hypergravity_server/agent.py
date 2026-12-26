@@ -31,7 +31,7 @@ from . import i18n
 from . import words as app_words
 from .agents import AGENT_NAMES, LOCAL_AGENT, AgentCatalog
 from .agents.process import AgentProblem
-from .agents.run import run_agent
+from .agents.run import run_agent, told_imported
 from .agents.turn import (
     FileEntry,
     check_post_step_baseline,
@@ -4589,6 +4589,27 @@ class AgentRunner:
             on_completed=on_completed,
         )
 
+    async def _model_history(self, session_id: str, scrub: Callable[[str], str] | None) -> list[ChatMessage]:
+        history = conversation.after_clean_handover(await self.db.list_messages(session_id))
+        # Keep imported text in the first user turn so context trimming drops it
+        # with that turn, and never persist the expanded prompt as a new message.
+        if not history or not self.nets.knows(session_id):
+            return history
+        first = history[0]
+        if first.role != "user" or (first.asked and first.asked.clean):
+            return history
+        _, summary, path = await self.db.get_imported_context(session_id)
+        if not (summary or path):
+            return history
+
+        def clean(text: str) -> str:
+            return self._scrub_known_secrets(session_id, text, scrub or str)
+
+        prefix = told_imported(
+            summary, path, scrub=lambda text: without_secrets(clean(text)), scrub_link=clean
+        )
+        return [first.model_copy(update={"content": prefix + first.content}), *history[1:]]
+
     async def run_tool_loop(
         self,
         session_id: str,
@@ -4638,7 +4659,7 @@ class AgentRunner:
                 if session is None:
                     return
 
-                history = await self.db.list_messages(session_id)
+                history = await self._model_history(session_id, scrub_text)
                 prepared = await prepare_step(session, history, bool(empty_replies))
 
                 await self._set_status_and_broadcast(

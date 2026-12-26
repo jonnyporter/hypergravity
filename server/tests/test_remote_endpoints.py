@@ -1758,3 +1758,53 @@ async def test_draft_words_and_stream_step_use_endpoint_name(
     details = [e["detail"] for e in harness.listener.events if e["type"] == "status"]
     assert "Writing a file, OpenRouter sends it when done" in details
     assert all("LM Studio" not in d for d in details)
+
+
+@pytest.mark.parametrize("agent_id", ["local", "api:openrouter"])
+async def test_import_summary_reaches_model_without_changing_saved_message(
+    harness: _Harness, monkeypatch: pytest.MonkeyPatch, agent_id: str
+) -> None:
+    seen = []
+    if agent_id == "local":
+        class RecordingLM(_DummyLM):
+            async def stream_chat_completion(self, **kwargs):
+                seen.extend(kwargs["messages"])
+                yield StreamEvent(kind="content_delta", text="OK")
+                yield StreamEvent(kind="done", finish_reason="stop")
+
+        harness.runner.lmstudio = RecordingLM()
+    else:
+        harness.register_endpoint()
+
+        def handler(request):
+            seen.extend(json.loads(request.content)["messages"])
+            return _openai_sse({"choices": [{"delta": {"content": "OK"}, "finish_reason": "stop"}]})
+
+        _install_mock_httpx(monkeypatch, handler)
+
+    session = await harness.session(
+        agent_id=agent_id, model_id="local-model" if agent_id == "local" else "default",
+        imported_from="pi:example", imported_summary="Review the blue invoices. rotated-value-1234",
+        imported_source_path="/archive/earlier.jsonl",
+    )
+    (harness.folder / ".env").write_text("SERVICE_KEY=rotated-value-1234\n")
+    await harness.runner.handle_user_message(session.id, "Continue here")
+    assert await harness.done(session) == "completed"
+    prompt = json.dumps([item for item in seen if item["role"] == "user"])
+    assert prompt.count("blue invoices") == 1
+    assert "file:///archive/earlier.jsonl" in prompt and "rotated-value-1234" not in prompt
+    assert (await harness.runner.db.list_messages(session.id))[0].content == "Continue here"
+
+
+async def test_clean_handover_drops_import_and_old_messages(harness: _Harness) -> None:
+    from hypergravity_server.models import Asked
+
+    session = await harness.session(imported_from="pi:previous", imported_summary="Original topic")
+    await harness.runner.nets.begin(session.id, session.workspace_path)
+    for i, text in enumerate(["Previous question", "Start again"]):
+        await harness.runner.db.add_message(ChatMessage(
+            id=f"user-{i}", session_id=session.id, role="user", content=text, created_at=utc_now(),
+            asked=Asked(do="hand_over", clean=True) if i else None,
+        ))
+    history = await harness.runner._model_history(session.id, None)
+    assert [msg.content for msg in history] == ["Start again"]

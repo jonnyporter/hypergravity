@@ -603,7 +603,7 @@ def _is_clean_handover(msg: ChatMessage) -> bool:
     )
 
 
-def _after_clean_handover(history: list[ChatMessage]) -> list[ChatMessage]:
+def after_clean_handover(history: list[ChatMessage]) -> list[ChatMessage]:
     clean_at = next(
         (i for i in range(len(history) - 1, -1, -1) if _is_clean_handover(history[i])),
         None,
@@ -638,7 +638,7 @@ def write_out(
 ) -> Group:
     """`room` is the longest conversation in tokens, `stretch` how many real tokens there are for
     each one that is estimated here, and `modes` what to tell the model about each mode."""
-    history = _after_clean_handover(history)
+    history = after_clean_handover(history)
     groups = groups_of(history, is_vision=is_vision, with_thoughts=True, pictures=pictures)
     beginning = {"role": "system", "content": BEGINNING + prompt}
     reserve = max(512, min(_ANSWER, room // 4))
