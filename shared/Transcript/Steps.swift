@@ -111,12 +111,19 @@ enum StepWords {
         var link: String?
         /// The file, the command or the words it looks for.
         var name: String?
+        /// Trailing context after `name`, such as " on Linear".
+        var after: String?
         /// Where the name is not known: "a file".
         var any: String?
 
         func text(_ words: String, rest: String = "", isBad: Bool = false) -> StepText {
             let end = name == nil ? any : link
-            return StepText(words: end.map { "\(words) \($0)" } ?? words, code: name, rest: rest, isBad: isBad)
+            return StepText(
+                words: end.map { "\(words) \($0)" } ?? words,
+                code: name,
+                rest: (after ?? "") + rest,
+                isBad: isBad
+            )
         }
     }
 
@@ -183,6 +190,25 @@ enum StepWords {
         }
     }
 
+    private static func trimmed(_ arguments: [String: Any], _ key: String) -> String? {
+        guard let text = arguments[key] as? String else { return nil }
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+
+    private static func skillFileName(_ arguments: [String: Any]) -> String? {
+        guard let raw = trimmed(arguments, "path"), !raw.hasSuffix("/") else { return nil }
+        let leaf = PathWords.name(raw)
+        guard !leaf.isEmpty,
+              leaf != ".",
+              leaf != "..",
+              leaf != "/",
+              leaf.caseInsensitiveCompare("SKILL.md") != .orderedSame else {
+            return nil
+        }
+        return leaf
+    }
+
     private static func doing(_ tool: ToolCallItem) -> Doing {
         let arguments = tool.parsedArguments
         func value(_ key: String) -> String? {
@@ -219,6 +245,54 @@ enum StepWords {
             return Doing(now: "Searching the web", past: "Searched the web", plain: "search the web", link: "for", name: value("query"))
         case "web_fetch":
             return Doing(now: "Reading", past: "Read", plain: "read", name: value("url").map(webPlace), any: "a web page")
+        case "describe_tool":
+            let server = trimmed(arguments, "server")
+            let toolName = trimmed(arguments, "tool")
+            let query = trimmed(arguments, "query")
+            if let toolName {
+                return Doing(
+                    now: "Checking", past: "Checked", plain: "check",
+                    link: "tool", name: toolName, after: server.map { " on \($0)" }
+                )
+            }
+            if let query {
+                return Doing(
+                    now: "Checking", past: "Checked", plain: "check",
+                    link: "tools for", name: query, after: server.map { " on \($0)" }
+                )
+            }
+            if let server {
+                return Doing(now: "Checking", past: "Checked", plain: "check", link: "tools on", name: server)
+            }
+            return Doing(now: "Checking", past: "Checked", plain: "check", any: "tools")
+        case "call_tool":
+            let server = trimmed(arguments, "server")
+            let toolName = trimmed(arguments, "tool")
+            if let toolName {
+                return Doing(
+                    now: "Using", past: "Used", plain: "use",
+                    name: toolName, after: server.map { " on \($0)" }
+                )
+            }
+            if let server {
+                return Doing(now: "Using", past: "Used", plain: "use", link: "a tool on", name: server)
+            }
+            return Doing(now: "Using", past: "Used", plain: "use", any: "a tool")
+        case "use_skill":
+            let skillName = trimmed(arguments, "name")
+            if let skillFile = skillFileName(arguments) {
+                return Doing(
+                    now: "Loading", past: "Loaded", plain: "load",
+                    name: skillFile, after: " from \(skillName ?? "a skill")"
+                )
+            }
+            if let skillName {
+                return Doing(now: "Loading", past: "Loaded", plain: "load", link: "skill", name: skillName)
+            }
+            if let query = trimmed(arguments, "query") {
+                return Doing(now: "Searching", past: "Searched", plain: "search", link: "skills for", name: query)
+            }
+            return Doing(now: "Loading", past: "Loaded", plain: "load", any: "a skill")
         case "helper":
             return Doing(
                 now: "Using another agent", past: "Used another agent", plain: "use another agent",
@@ -273,9 +347,12 @@ enum StepWords {
         }.joined()
         guard endings.count < tools.count else {
             var text = describe(tools[0])
+            let after = doing(tools[0]).after ?? ""
             // All for the same reason: the first says it for them.
-            if endings.allSatisfy({ $0 == endings[0] }) { rest = text.rest }
-            text.rest = " and \(tools.count - 1) more" + rest
+            if endings.allSatisfy({ $0 == endings[0] }) {
+                rest = text.rest.hasPrefix(after) ? String(text.rest.dropFirst(after.count)) : text.rest
+            }
+            text.rest = "\(after) and \(tools.count - 1) more" + rest
             return text
         }
 
@@ -291,6 +368,30 @@ enum StepWords {
         if searches > 0 { parts.append(searches == 1 ? "searched once" : "searched \(CountWords.number(searches)) times") }
         if count("git_status", "git_diff") > 0 { parts.append("checked changes") }
         if count("update_plan", "update_focus") > 0 { parts.append("updated plan") }
+        let described = count("describe_tool")
+        if described > 0 { parts.append("checked \(CountWords.number(described, "tool", "tools"))") }
+        var skillNames: Set<String> = []
+        var unnamedSkillFiles = 0
+        var skillSearches = 0
+        var bareSkills = 0
+        for call in done where call.name == "use_skill" {
+            let args = call.parsedArguments
+            if let name = trimmed(args, "name") {
+                skillNames.insert(name)
+            } else if skillFileName(args) != nil {
+                unnamedSkillFiles += 1
+            } else if trimmed(args, "query") != nil {
+                skillSearches += 1
+            } else {
+                bareSkills += 1
+            }
+        }
+        let loadedSkills = skillNames.count + bareSkills
+        if loadedSkills > 0 { parts.append("loaded \(CountWords.number(loadedSkills, "skill", "skills"))") }
+        if unnamedSkillFiles > 0 { parts.append("loaded \(CountWords.number(unnamedSkillFiles, "skill file", "skill files"))") }
+        if skillSearches > 0 {
+            parts.append(skillSearches == 1 ? "searched skills" : "searched skills \(CountWords.number(skillSearches)) times")
+        }
         let words = parts.joined(separator: ", ")
         return StepText(words: words.prefix(1).uppercased() + words.dropFirst(), rest: rest)
     }
@@ -305,7 +406,10 @@ enum StepWords {
 
     /// Tools that only look. Several in a row share one line.
     static func isLook(_ name: String) -> Bool {
-        ["read_file", "list_dir", "find_files", "search_files", "git_status", "git_diff", "update_plan", "update_focus", "web_search", "web_fetch"].contains(name)
+        [
+            "read_file", "list_dir", "find_files", "search_files", "git_status", "git_diff",
+            "update_plan", "update_focus", "web_search", "web_fetch", "describe_tool", "use_skill",
+        ].contains(name)
     }
 
     static func hasDetails(_ tool: ToolCallItem) -> Bool {

@@ -2745,4 +2745,214 @@ enum Copy {
             return "Committed outside Hypergravity"
         }
     }
+
+    // MARK: - Web, tools, and skills
+
+    enum Tools {
+        // words: draft
+        /// Where: row under models on This Mac / Your Mac, and the Tools page title. Longest: 12.
+        static let title = "Tools"
+        // words: draft
+        /// Where: back button on Mac Tools page. Longest: 16.
+        static let back = "This Mac"
+        // words: draft
+        /// Where: search field prompt and VoiceOver label on Tools. Longest: 30.
+        static let searchPlaceholder = "Search servers and skills"
+        // words: draft
+        static let searchLabel = "Search servers and skills"
+        // words: draft
+        /// Where: shown when search matches no servers or skills. Longest: 36.
+        static let noMatch = "No matching servers or skills."
+        // words: draft
+        /// Where: filled primary button on Tools. Longest: 16.
+        static let addServer = "Add server"
+        // words: draft
+        /// Where: filled button when the helper cannot be reached. Longest: 14.
+        static let tryAgain = "Try again"
+
+        // words: draft
+        /// Where: Web section heading and toggle title. Longest: 28.
+        static let webHeading = "Web"
+        // words: draft
+        static let webTitle = "Web search and reading"
+        // words: draft
+        /// Where: explanation below the Web switch on Mac and iPhone. Longest: 120.
+        static let webNote = "Off until turned on. Models on this Mac send only your search words or exact URL. Ask mode stays read-only."
+        // words: draft
+        static let webNotePhone = "Off until turned on. Only search words or exact URL leave your Mac."
+        // words: draft
+        /// Where: Web provider and domain configuration rows. Longest: 24 each.
+        static let provider = "Provider"
+        // words: draft
+        static let providerDuckDuckGo = "DuckDuckGo"
+        // words: draft
+        static let providerCustom = "Custom"
+        // words: draft
+        static let providerChange = "change"
+        // words: draft
+        static let allowedDomains = "Allowed domains"
+        // words: draft
+        static let allowedDomainsEmpty = "None yet"
+        // words: draft
+        static let allowedDomainsEdit = "edit"
+        // words: draft
+        static let blockedDomains = "Blocked domains"
+        // words: draft
+        /// Where: warning when editing a custom web search address with a new origin. Longest: 60.
+        static let originChangeWarning = "Changing this address deletes the saved key."
+
+        // words: draft
+        /// Where: MCP servers section heading and empty state. Longest: 36.
+        static let serversHeading = "MCP servers"
+        // words: draft
+        static let serversEmpty = "No MCP servers added yet."
+        // words: draft
+        /// Where: trailing summary counts beside MCP servers heading. Longest: 24 each.
+        static func serversActive(_ count: Int) -> String { "\(CountWords.number(count)) active" }
+        // words: draft
+        static func serversNeedSignIn(_ count: Int) -> String {
+            "\(CountWords.number(count)) \(count == 1 ? "needs" : "need") sign-in"
+        }
+
+        // words: draft
+        /// Where: MCP server status labels. Longest: 24 each.
+        static let stateReady = "Ready"
+        // words: draft
+        static let stateConnecting = "Connecting"
+        // words: draft
+        static let stateSigningIn = "Waiting for sign-in"
+        // words: draft
+        static let stateSignInNeeded = "Sign-in needed"
+        // words: draft
+        static let stateOff = "Off"
+        // words: draft
+        static let stateStopped = "Stopped"
+        // words: draft
+        static let stateFailed = "Failed"
+        // words: draft
+        static let stateTooManyTools = "Too many tools"
+
+        // words: draft
+        /// Where: warning shown before saving a local command MCP server. Longest: 110.
+        static let stdioWarning = "This command runs on your Mac with your account. It does not receive your Hypergravity pairing key."
+        // words: draft
+        /// Where: note beside a tool whose server marks it read-only. Longest: 32.
+        static let claimsReadOnly = "Server claims read-only"
+        // words: draft
+        /// Where: warning on a tool whose schema changed after approval. Longest: 80.
+        static let schemaChanged = "This tool changed since you allowed it. Review before allowing again."
+        // words: draft
+        /// Where: notice on a server exposing more than 64 tools. Longest: 90.
+        static func tooManyTools(_ count: Int) -> String {
+            "This server lists \(CountWords.number(count)) tools. Choose up to 64 to keep conversation length small."
+        }
+        // words: draft
+        /// Where: agent coverage line on server detail. Longest: 30.
+        static func agentCoverage(_ count: Int, of total: Int = 4) -> String {
+            "Used by \(CountWords.number(count)) of \(CountWords.number(total)) agents"
+        }
+
+        // words: draft
+        /// Where: buttons and trust segments on server detail. Longest: 16 each.
+        static let signIn = "Sign in"
+        // words: draft
+        static let signInFailed = "Sign-in failed"
+        // words: draft
+        static let cancel = "Cancel"
+        // words: draft
+        static let save = "Save"
+        // words: draft
+        static let add = "Add"
+        // words: draft
+        static let stop = "Stop"
+        // words: draft
+        static let retry = "Retry"
+        // words: draft
+        static let remove = "Remove"
+        // words: draft
+        static let trustAsk = "Ask"
+        // words: draft
+        static let trustAllow = "Allow"
+        // words: draft
+        static let trustBlocked = "Blocked"
+
+        // words: draft
+        /// Where: confirmation before removing an MCP server. Longest: 100.
+        static func removeServerTitle(_ name: String) -> String { "Remove \(name) server?" }
+        // words: draft
+        static let removeServerNote = "Stops its connection and deletes saved keys. Existing sessions keep their history."
+
+        // words: draft
+        /// Where: Skills section heading, empty state, actions, and overflow links.
+        static let skillsHeading = "Skills"
+        // words: draft
+        static let skillsEmpty = "No skills found. Add a folder or place a SKILL.md in a project."
+        // words: draft
+        static let addFolder = "Add folder"
+        // words: draft
+        static let forgetFolder = "Forget"
+        // words: draft
+        static let enable = "Enable"
+        // words: draft
+        static let hide = "Hide"
+        // words: draft
+        static let revealInFinder = "Reveal in Finder"
+        // words: draft
+        static func showAll(_ count: Int) -> String { "Show all \(CountWords.number(count))" }
+        // words: draft
+        static let showFewer = "Show fewer"
+
+        // words: draft
+        /// Where: skill detail capability cues and warnings.
+        static let cueCommands = "Mentions commands"
+        // words: draft
+        static let cueNetwork = "Mentions network"
+        // words: draft
+        static let cueOutsideFiles = "Mentions outside files"
+        // words: draft
+        static let skillUnseenWarning = "This skill contains invisible characters. Review before enabling."
+        // words: draft
+        static let skillShadowed = "Hidden by project skill of the same name."
+
+        // words: draft
+        /// Where: scanning state and phone-only boundary note. Longest: 40 each.
+        static let looking = "Checking servers and skills"
+        // words: draft
+        static let finishOnMac = "Finish on your Mac."
+
+        // words: draft
+        /// Where: approval lines for web searches, web reads, and MCP tools.
+        static func approveSearch(_ query: String) -> String { "Waiting to search the web for “\(query)”" }
+        // words: draft
+        static func approveFetch(_ place: String) -> String { "Waiting to read \(place)" }
+        // words: draft
+        static func approveTool(_ tool: String, on server: String) -> String { "Waiting to run `\(tool)` on \(server)" }
+
+        // words: draft
+        /// Where: session taint banner and external-agent note. Longest: 110.
+        static func outsideReadNotice(_ first: String, moreCount: Int = 0) -> String {
+            if moreCount <= 0 {
+                return "Read outside text from \(first). New commands and sends ask first, even in Auto."
+            }
+            return "Read outside text from \(first) and \(CountWords.number(moreCount)) more. New commands and sends ask first, even in Auto."
+        }
+        // words: draft
+        static let outsideReadExternalNote = "Commands already started by this agent may finish."
+
+        // words: draft
+        /// Where: Reset care button and confirmation on a tainted session.
+        static let resetCare = "Reset care"
+        // words: draft
+        static let resetCareTitle = "Reset care for this session?"
+        // words: draft
+        static let resetCareNote = "Commands and sends follow your session mode again."
+
+        // words: draft
+        /// Where: errors for disabled web access, older helpers, and failed servers.
+        static let webDisabled = "Web access is turned off. Turn it on under This Mac, Tools."
+        // words: draft
+        static let updateMac = "Update Hypergravity on your Mac to manage web, tool servers, and skills."
+        // words: draft
+        static func serverFailed(_ name: String) -> String { "\(name) couldn’t start. Other servers still work." }
+    }
 }
