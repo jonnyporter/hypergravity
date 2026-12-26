@@ -1774,3 +1774,55 @@ async def test_undo_leaves_a_repository_that_restore_never_changed_alone(tmp_pat
     await git_multi.go_back_multi(repos, "s", "undo")
     assert (api / "note").read_text() == "keep"
     assert (app / "README.md").read_text() == "edited later"
+
+
+async def test_retry_of_partial_restore_keeps_the_first_copy_in_undo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    api, app = (_make_repo(tmp_path / name) for name in ("api", "app"))
+    repos = [
+        _repo_record(ProjectRepo(id=p.name, name=p.name, rel_path=p.name, path=str(p), kind="git"), p)
+        for p in (api, app)
+    ]
+    await git_multi.take_multi_snapshot(repos, "s", "start")
+    for p in (api, app):
+        (p / "note").write_text(p.name)
+    apply = git_work._apply_restore
+
+    async def full_disk(folder: str, found: git_work.Restore, then: str) -> None:
+        if folder == str(app):
+            raise OSError("disk full")
+        await apply(folder, found, then)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(git_work, "_apply_restore", full_disk)
+        partial = await git_multi.go_back_multi(repos, "s", "start")
+    assert [r.name for r in partial.repos if r.error] == ["app"]
+    assert not (api / "note").exists() and (app / "note").read_text() == "app"
+
+    (api / "later").write_text("by hand")
+    preview = await git_multi.look_back_multi(repos, "s", "start")
+    assert [f.path for f in preview.files] == ["app/note"]
+    retry = await git_multi.go_back_multi(repos, "s", "start")
+    assert (api / "later").read_text() == "by hand"
+    assert [f.path for f in retry.files] == ["app/note"]
+    undone = await git_multi.go_back_multi(repos, "s", "undo")
+    assert {f.path for f in undone.files} == {"api/note", "app/note"}
+    assert (api / "note").read_text() == "api" and (app / "note").read_text() == "app"
+    assert (api / "later").read_text() == "by hand"
+
+
+async def test_a_new_restore_to_the_same_message_gets_its_own_undo(tmp_path: Path) -> None:
+    api, app = (_make_repo(tmp_path / name) for name in ("api", "app"))
+    repos = [
+        _repo_record(ProjectRepo(id=p.name, name=p.name, rel_path=p.name, path=str(p), kind="git"), p)
+        for p in (api, app)
+    ]
+    await git_multi.take_multi_snapshot(repos, "s", "start")
+    (api / "first").write_text("first")
+    assert not any(r.error for r in (await git_multi.go_back_multi(repos, "s", "start")).repos)
+    (app / "second").write_text("second")
+    assert not any(r.error for r in (await git_multi.go_back_multi(repos, "s", "start")).repos)
+    undone = await git_multi.go_back_multi(repos, "s", "undo")
+    assert [f.path for f in undone.files] == ["app/second"]
+    assert not (api / "first").exists() and (app / "second").read_text() == "second"

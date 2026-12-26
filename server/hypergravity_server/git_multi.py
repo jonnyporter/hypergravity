@@ -1058,13 +1058,13 @@ async def go_back_multi(
 
     # Write every undo ref before restoring any files so partial failures can always be undone.
     if any(found.files for _, found, _, _ in prepared):
-        for repo, found, _, now in prepared:
+        for repo, found, then, now in prepared:
             if name == "undo" and not found.files:
                 continue
             folder = _repo_folder(repo)
             try:
                 async with git_work._going_back(folder):
-                    await git_work._save_undo(folder, session_id, name, found, now, grouped=True)
+                    await git_work._save_undo(folder, session_id, name, found, now, group_target=then)
             except (GitProblem, OSError) as exc:
                 raise GitProblem(f"Couldn’t save undo state for {_repo_name(repo)}: {exc}") from exc
 
@@ -1081,6 +1081,17 @@ async def go_back_multi(
             combined.extend(_prefixed_files(rel, found.files))
         except (GitProblem, OSError) as exc:
             grouped.append(RepoRestore(repo_id=rid, name=_repo_name(repo), rel_path=rel, kind=_repo_kind(repo), error=str(exc)))
+    if name != "undo" and not any(row.error for row in grouped):
+        # Only a failed or interrupted group should reuse its Undo on a later restore.
+        for (repo, found, then, _), row in zip(prepared, grouped, strict=True):
+            if not combined and not found._resume:
+                continue
+            folder = _repo_folder(repo)
+            try:
+                async with git_work._going_back(folder):
+                    await do(folder, *_NO_HOOKS, "update-ref", "-d", f"{_SNAPSHOTS}/{session_id}/undo.pending", then)
+            except (GitProblem, OSError) as exc:
+                row.error = str(exc)
     return MultiRestore(files=combined, repos=grouped)
 
 

@@ -187,6 +187,7 @@ class RestoredFile(BaseModel):
 
 class Restore(BaseModel):
     _undo: tuple[str, str, str | None]
+    _resume: str | None = None
     files: list[RestoredFile] = Field(default_factory=list)
 
 
@@ -2172,6 +2173,23 @@ async def _disk_changes(folder: str, tree: str, env: dict[str, str]) -> set[str]
     return {os.fsdecode(p) for p in paths.split(b"\0") if p}
 
 
+async def _changed_since(folder: str, before: str, now: str) -> set[str]:
+    _, paths, _ = await _run_bytes(
+        folder, ["diff", "--no-renames", "--name-only", "--relative", "-z", before, now, "--", "."]
+    )
+    return {os.fsdecode(path) for path in paths.split(b"\0") if path}
+
+
+async def _interrupted_restore(folder: str, session_id: str, target: str) -> str | None:
+    """Undo starts with two identical refs. Only a checkout that started has a separate target tree."""
+    undo = f"{_SNAPSHOTS}/{session_id}/undo"
+    pending = await _do(folder, "for-each-ref", "--format=%(objectname)", f"{undo}.pending")
+    if pending != target:
+        return None
+    saved, base, written = (await _do(folder, "rev-parse", undo, f"{undo}.base", f"{undo}.written")).splitlines()
+    return saved if saved == base and base != written else None
+
+
 async def _look_back(folder: str, session_id: str, name: str) -> tuple[Restore, str, str]:
     ref = f"{_SNAPSHOTS}/{session_id}/{name}"
     then = await _ask(folder, "rev-parse", "--verify", "--quiet", ref)
@@ -2188,14 +2206,12 @@ async def _look_back(folder: str, session_id: str, name: str) -> tuple[Restore, 
     # Files with keys are left alone. Older notes still have them, and a value from then would go over the one from now.
     changes = [(about, path) for about, path in changes if not looks_secret(path)]
     # Undo reverses only what restore wrote. A later edit belongs to its writer.
+    resume = None
     trees = []
     if name in ("undo", "before-undo"):
         trees = (await _ask(folder, "rev-parse", f"{ref}.base", f"{ref}.written") or "").splitlines()
     if len(trees) == 2 and trees[0] == then:
-        _, changed, _ = await _run_bytes(
-            folder, ["diff", "--no-renames", "--name-only", "--relative", "-z", trees[1], now, "--", "."]
-        )
-        kept = {os.fsdecode(path) for path in changed.split(b"\0")}
+        kept = await _changed_since(folder, trees[1], now)
         # A previous attempt may have put back a file now invisible to snapshots.
         missing = {path for about, path in changes if about[4] == "A"}
         if missing:
@@ -2206,12 +2222,18 @@ async def _look_back(folder: str, session_id: str, name: str) -> tuple[Restore, 
         gone = [path for about, path in changes if about[4] == "D"]
         kept = await _not_ours_to_remove(folder, then, gone)
         kept.intersection_update(gone)
+        resume = await _interrupted_restore(folder, session_id, then)
+        if resume:
+            # Finish only files still as they were before the interrupted checkout.
+            kept.update(await _changed_since(folder, resume, now))
     files = [
         RestoredFile(path=path, change="removed" if about[4] == "D" else "back")
         for about, path in changes
         if path not in kept
     ]
-    return Restore(files=files), then, now
+    found = Restore(files=files)
+    found._resume = resume
+    return found, then, now
 
 
 async def look_back(folder: str, session_id: str, name: str) -> Restore:
@@ -2221,22 +2243,27 @@ async def look_back(folder: str, session_id: str, name: str) -> Restore:
 
 
 async def _save_undo(
-    folder: str, session_id: str, name: str, found: Restore, now: str, *, grouped: bool = False
+    folder: str, session_id: str, name: str, found: Restore, now: str, *, group_target: str | None = None
 ) -> None:
     # Keep Undo stable across a lost reply, an interrupted checkout or a partial retry.
     save = "before-undo" if name == "undo" else "undo"
     ref = f"{_SNAPSHOTS}/{session_id}/{save}"
+    if found._resume:
+        found._undo = ref, now, None
+        return
     previous = await _ask(folder, "rev-parse", "--verify", "--quiet", ref)
-    if grouped:
+    if group_target:
         # A skipped or failed member of this group has nothing to reverse.
         expected = previous or "0" * len(now)
+        marker = f"{_SNAPSHOTS}/{session_id}/undo.pending"
+        pending = f"delete {marker}" if name == "undo" else f"update {marker} {group_target}"
         await _do(
             folder, *_NO_HOOKS, "update-ref", "--stdin",
-            given=f"update {ref} {now} {expected}\nupdate {ref}.base {now}\nupdate {ref}.written {now}\n",
+            given=f"update {ref} {now} {expected}\nupdate {ref}.base {now}\nupdate {ref}.written {now}\n{pending}\n",
         )
     else:
         await _do(folder, "update-ref", ref, now, previous or "")
-    found._undo = ref, now, None if grouped else previous
+    found._undo = ref, now, None if group_target else previous
 
 
 def _would_overwrite(back: list[str], others: bytes) -> bool:
@@ -2288,10 +2315,11 @@ async def _apply_restore(folder: str, found: Restore, then: str) -> None:
                 await _do(folder, "update-ref", ref, previous, before)
             raise GitProblem("A file changed or was left out of Undo. Move it aside and try again.")  # words: draft
         # Record what may need undoing even if the checkout stops halfway.
-        await _do(
-            folder, *_NO_HOOKS, "update-ref", "--stdin",
-            given=f"verify {ref} {before}\nupdate {ref}.base {before}\nupdate {ref}.written {target}\n",
-        )
+        if found._resume:
+            record = f"verify {ref} {found._resume}\nverify {ref}.pending {then}\n"
+        else:
+            record = f"verify {ref} {before}\nupdate {ref}.base {before}\nupdate {ref}.written {target}\n"
+        await _do(folder, *_NO_HOOKS, "update-ref", "--stdin", given=record)
         await git("read-tree", "-m", "-u", "--no-sparse-checkout", "--no-recurse-submodules", before, target)
 
 
