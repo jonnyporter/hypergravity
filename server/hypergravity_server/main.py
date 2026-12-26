@@ -52,6 +52,7 @@ from .config import (
 )
 from .db import Database, utc_now
 from .devices import Devices
+from .docs.api import register_docs_routes
 from .door import Door
 from .engine import Engine
 from .files import env
@@ -895,6 +896,7 @@ def create_app(
     register_worker_routes(app, require_auth, require_this_mac)
     register_work_routes(app, require_auth)
     register_file_routes(app, require_auth, socket_is_allowed)
+    register_docs_routes(app, require_auth)
     register_model_routes(app, require_auth, require_this_mac)
     register_tools_routes(app, require_auth, require_this_mac)
     register_first_start_routes(app, require_auth)

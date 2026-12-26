@@ -203,7 +203,11 @@ def register_file_routes(
 
     @app.exception_handler(Refused)
     async def say_why(request: Request, exc: Refused) -> JSONResponse:
-        return JSONResponse({"detail": exc.detail}, status_code=exc.status)
+        return JSONResponse(
+            {"detail": exc.detail},
+            status_code=exc.status,
+            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+        )
 
     @app.exception_handler(RequestValidationError)
     async def say_what_is_wrong(request: Request, exc: RequestValidationError) -> JSONResponse:
@@ -243,6 +247,7 @@ def register_file_routes(
     def is_not_kept(response: Response) -> None:
         """An app that keeps answers on its disk would have the keys there too."""
         response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
 
     guards.append(Depends(is_not_kept))
     look_guards = [*guards, allow("look")]

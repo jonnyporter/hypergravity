@@ -4,16 +4,20 @@ from __future__ import annotations
 
 import asyncio
 import os
+import stat
 import time
 import uuid
 from collections import OrderedDict
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, BinaryIO, Literal
 from weakref import WeakValueDictionary
 
 from .. import git_work, words
 from ..agent import AgentRunner, SessionBroadcaster
 from ..agents.catalog import AGENT_NAMES
+from ..config import is_config_file
+from ..docs import archives, extract, ooxml_read, tables
+from ..docs.ooxml_safe import OOXMLSafeError, open_safe_zip
 from ..git_run import run
 from ..models import SessionSummary
 from ..work_keeper import WorkKeeper
@@ -23,11 +27,15 @@ from .branch import Branch, branch_of, git_dir_of, known_to_git, until_git_is_do
 from .hiding import looks_like_env, looks_secret
 from .merge import changes, marks
 from .saving import MOST_TO_CHANGE, Versions, bring_in, in_bytes, version_of
-from .spots import Refused, Spot, find, true_folder
+from .spots import Refused, Spot, find, held, refused, true_folder
 from .typed import ByHand, Dropped
 from .watching import Watcher
 
 Kind = Literal["text", "env", "secret", "picture", "binary", "large"]
+PreviewKind = Literal[
+    "text", "env", "secret", "picture", "binary", "large",
+    "pdf", "table", "document", "audio", "video", "archive",
+]
 By = Literal["agent", "person", "else"]
 
 _MOST_TO_LOOK_AT = 5 * 1024 * 1024
@@ -47,6 +55,21 @@ _NOTHING = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 _PICTURES = {
     ".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".heif", ".bmp", ".tif", ".tiff", ".ico", ".icns", ".avif",
 }  # fmt: skip
+_PDFS = {".pdf"}
+_TABLES = {".csv", ".tsv", ".tab", ".xlsx", ".ods"}
+_DOCUMENTS = {
+    ".docx", ".doc", ".odt", ".rtf", ".pptx", ".ppt", ".odp", ".pages", ".key", ".numbers", ".xls",
+}  # fmt: skip
+_AUDIO = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".flac", ".aiff", ".aif", ".caf"}
+_VIDEO = {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi", ".ogv"}
+_UNSUPPORTED_ARCHIVES = {".7z", ".rar"}
+_NON_TEXT_PREVIEW_KINDS: frozenset[str] = frozenset(
+    {"picture", "pdf", "table", "document", "audio", "video", "archive"}
+)
+_DOC_META_KINDS: frozenset[str] = frozenset({"pdf", "table", "document", "audio", "video", "archive"})
+_MAX_CSV_META_BYTES = 256 * 1024
+_MAX_CSV_META_PAGES = 20
+_MAX_TAR_META_BYTES = 2 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -69,6 +92,28 @@ def kind_of(*names: str) -> Kind:
     if any(looks_secret(name) for name in names):
         return "secret"
     return "picture" if os.path.splitext(names[-1])[1].lower() in _PICTURES else "text"
+
+
+def preview_kind_of(*names: str) -> PreviewKind:
+    """Extends `kind_of` with document/media/archive preview kinds for `/api/files/open` only."""
+    base = kind_of(*names)
+    if base != "text":
+        return base
+    last = names[-1]
+    ext = os.path.splitext(last)[1].lower()
+    if ext in _PDFS:
+        return "pdf"
+    if ext in _TABLES:
+        return "table"
+    if ext in _DOCUMENTS:
+        return "document"
+    if ext in _AUDIO:
+        return "audio"
+    if ext in _VIDEO:
+        return "video"
+    if archives.archive_format(last) is not None or ext in _UNSUPPORTED_ARCHIVES:
+        return "archive"
+    return "text"
 
 
 @dataclass
@@ -151,17 +196,29 @@ class Files:
 
     async def open(self, place: Place, path: str, *, as_text: bool = False, may_see: bool = False) -> dict[str, Any]:
         spot = await asyncio.to_thread(find, place.folder, path)
-        kind = kind_of(path, spot.path)
+        kind: PreviewKind = preview_kind_of(path, spot.path)
         is_secret = kind in ("env", "secret")
         if is_secret and as_text and not may_see:
             raise Refused(403, words.KEYS_NEED_A_SAFE_WAY)
+        table_fmt = tables.table_format(spot.path) if kind == "table" else None
+        is_table_text = table_fmt is not None and as_text
+        wants_doc_meta = kind in _DOC_META_KINDS
+        if is_table_text:
+            kind = "text"
+            read_limit = MOST_TO_CHANGE
+        elif kind in _NON_TEXT_PREVIEW_KINDS:
+            read_limit = 0
+        else:
+            read_limit = _MOST_TO_LOOK_AT
         found, git_dir = await asyncio.gather(
-            asyncio.to_thread(disk.read, spot, 0 if kind == "picture" else _MOST_TO_LOOK_AT),
+            asyncio.to_thread(disk.read, spot, read_limit),
             git_dir_of(os.path.dirname(spot.full)),
         )
+        if is_table_text and found.data is None:
+            raise Refused(413, words.CSV_TOO_LARGE_FOR_TEXT)
         branch = branch_of(git_dir) if git_dir else None
         text, line_end, why_not = None, None, None
-        if kind == "picture":
+        if kind in _NON_TEXT_PREVIEW_KINDS:
             why_not = "binary"
         elif found.data is None:
             kind = why_not = "large"
@@ -184,11 +241,13 @@ class Files:
         if text is not None and why_not is None and not is_secret:
             self._versions.keep(spot.full, version, text, branch)
         self.opened.setdefault(spot.root, {})[spot.path] = time.time()
-        (is_in_git, is_ignored), told = await asyncio.gather(
+        meta_kind: PreviewKind = "table" if is_table_text else kind
+        (is_in_git, is_ignored), told, doc_meta = await asyncio.gather(
             known_to_git(os.path.dirname(spot.full), spot.name, git_dir),
             self._marks(place, spot, None if is_secret else text),
+            asyncio.to_thread(_doc_meta, spot, meta_kind, found) if wants_doc_meta else asyncio.sleep(0, None),
         )
-        return {
+        opened: dict[str, Any] = {
             "path": spot.path,
             "kind": kind,
             "text": text if not is_secret or as_text else None,
@@ -204,6 +263,9 @@ class Files:
             "marks": told,
             "unseen": texts.unseen(text) if text and (not is_secret or as_text) else [],
         }
+        if doc_meta is not None:
+            opened["doc_meta"] = doc_meta
+        return opened
 
     async def save(
         self, place: Place, path: str, sent: str, based_on: str | None, base: str | None, *, may_see: bool = False
@@ -741,11 +803,354 @@ class Files:
         return marks(texts.as_sent(before if code == 0 else "").split("\n"), now.split("\n"))
 
 
-__all__ = ["Files", "Place", "kind_of", "true_folder", "version_of"]
+__all__ = [
+    "Files",
+    "Place",
+    "PreviewKind",
+    "kind_of",
+    "list_archive_fh",
+    "open_safe_file",
+    "preview_kind_of",
+    "read_archive_entry_fh",
+    "read_csv_page_fh",
+    "read_ooxml_table_fh",
+    "true_folder",
+    "version_of",
+]
+
+
+def open_safe_file(spot: Spot) -> tuple[int, os.stat_result]:
+    """Opens a regular non-config file while guarding parent dirs and the leaf against symlinks."""
+    if not spot.path:
+        raise Refused(404, words.NOT_A_FILE)
+    with held(spot) as folder:
+        try:
+            fd = os.open(spot.name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=folder)
+        except OSError as exc:
+            raise refused(exc) from exc
+    try:
+        if is_config_file(fd):
+            raise Refused(403, words.FILE_NOT_ALLOWED)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise Refused(404, words.NOT_A_FILE)
+        return fd, info
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def read_csv_page_fh(
+    fh: Any,
+    raw_path: str,
+    info: os.stat_result,
+    *,
+    sheet: str | None = None,
+    offset: int = 0,
+    limit: int = tables.DEFAULT_PAGE_LIMIT,
+    cache: tables.TableCache | None = None,
+) -> tables.TablePage:
+    """Reads a CSV/TSV page from an already verified open file handle without reopening by path."""
+    chosen = tables._delimiter_for(raw_path, None)
+    sheet_name = os.path.basename(raw_path) or "Sheet1"
+    if sheet not in (None, "", sheet_name):
+        raise Refused(404, words.TABLE_BAD_SHEET)
+    safe_offset = max(0, int(offset))
+    safe_limit = max(1, min(int(limit), tables.MAX_PAGE_LIMIT))
+    target_cache = cache if cache is not None else tables._DEFAULT_CACHE
+    key = (os.path.abspath(raw_path), tables._stamp_version(info), chosen)
+    entry = target_cache.get(key)
+    if entry is None:
+        built = tables._build_index(fh, info.st_size, chosen, sheet_name, target_cache._stride)
+        entry = target_cache.put(key, built)
+    with entry.lock:
+        if not entry.is_complete and entry.indexed_rows <= safe_offset + safe_limit:
+            tables._advance_index(fh, entry, safe_offset + safe_limit)
+        rows, truncated = tables._read_slice(fh, entry, safe_offset, safe_limit)
+        total_cols = max([entry.total_cols, *(len(row) for row in rows)], default=0)
+        entry.total_cols = total_cols
+        return tables.TablePage(
+            sheet=entry.sheet,
+            sheets=[entry.sheet],
+            headers=list(entry.headers),
+            rows=rows,
+            total_rows=entry.indexed_rows,
+            total_cols=total_cols,
+            offset=safe_offset,
+            is_complete=entry.is_complete,
+            truncated_cells=truncated,
+        )
+
+
+def read_ooxml_table_fh(
+    fh: BinaryIO,
+    name: str,
+    *,
+    sheet: str | int | None = None,
+    offset: int = 0,
+    limit: int = 200,
+    max_scan_rows: int | None = None,
+) -> ooxml_read.TablePage:
+    """Streams an `.xlsx` or `.ods` page from an already verified open file handle."""
+    with open_safe_zip(fh) as archive:
+        fmt = ooxml_read.detect_format(name, archive)
+        if fmt == "xlsx":
+            sheets = ooxml_read._xlsx_sheets(archive)
+            sheet_name, sheet_path = ooxml_read._resolve_sheet(sheets, sheet)
+            shared = ooxml_read._xlsx_shared_strings(archive)
+            headers, rows, total_rows, total_cols, is_complete, truncated = ooxml_read._stream_xlsx_rows(
+                archive,
+                sheet_path,
+                shared,
+                offset=offset,
+                limit=limit,
+                max_cell_chars=ooxml_read.DEFAULT_MAX_CELL_CHARS,
+                max_scan_rows=max_scan_rows,
+            )
+            return ooxml_read.TablePage(
+                sheet=sheet_name,
+                sheets=tuple(item for item, _ in sheets),
+                headers=headers,
+                rows=rows,
+                total_rows=total_rows,
+                total_cols=total_cols,
+                offset=offset,
+                is_complete=is_complete,
+                truncated_cells=truncated,
+            )
+        if fmt == "ods":
+            sheet_name, sheet_names, headers, rows, total_rows, total_cols, is_complete, truncated = (
+                ooxml_read._stream_ods_rows(
+                    archive,
+                    sheet,
+                    offset=offset,
+                    limit=limit,
+                    max_cell_chars=ooxml_read.DEFAULT_MAX_CELL_CHARS,
+                    max_scan_rows=max_scan_rows,
+                )
+            )
+            return ooxml_read.TablePage(
+                sheet=sheet_name,
+                sheets=sheet_names,
+                headers=headers,
+                rows=rows,
+                total_rows=total_rows,
+                total_cols=total_cols,
+                offset=offset,
+                is_complete=is_complete,
+                truncated_cells=truncated,
+            )
+        raise OOXMLSafeError("Document is not a spreadsheet.", reason="corrupt")
+
+
+def list_archive_fh(
+    fh: Any,
+    file_size: int,
+    name: str,
+    *,
+    offset: int = 0,
+    limit: int = archives.DEFAULT_ARCHIVE_LIMIT,
+) -> archives.ArchiveListing:
+    """Lists a `zip` or `tar` archive from an already verified open file handle."""
+    fmt = archives.archive_format(name)
+    if fmt is None:
+        raise Refused(415, words.ARCHIVE_UNSUPPORTED)
+    safe_offset = max(0, int(offset))
+    safe_limit = max(1, min(int(limit), archives.MAX_ARCHIVE_LIMIT))
+    if fmt == "zip":
+        return archives._list_zip(fh, file_size, fmt, safe_offset, safe_limit)
+    return archives._list_tar(fh, file_size, fmt, safe_offset, safe_limit)
+
+
+def read_archive_entry_fh(fh: Any, file_size: int, name: str, member: str) -> archives.ArchiveEntry:
+    """Reads one safe text member from an already verified open archive file handle."""
+    fmt = archives.archive_format(name)
+    if fmt is None:
+        raise Refused(415, words.ARCHIVE_UNSUPPORTED)
+    if not archives._is_safe_member_path(member):
+        raise Refused(400, words.ARCHIVE_ENTRY_UNSAFE)
+    if fmt == "zip":
+        return archives._read_zip_entry(fh, file_size, member)
+    return archives._read_tar_entry(fh, file_size, fmt, member)
 
 
 def _version_of(found: disk.Found, *, is_secret: bool) -> str:
     return version_of(found.data if found.data is not None else repr(found.stamp).encode(), is_secret=is_secret)
+
+
+def _read_ooxml_meta_fh(fh: BinaryIO, name: str) -> tuple[list[str], int | None, int]:
+    with open_safe_zip(fh) as archive:
+        fmt = ooxml_read.detect_format(name, archive)
+        if fmt == "xlsx":
+            sheet_pairs = ooxml_read._xlsx_sheets(archive)
+            sheet_names = [item for item, _ in sheet_pairs]
+            if not sheet_pairs:
+                return [], 0, 0
+            shared = ooxml_read._xlsx_shared_strings(archive)
+            _, _, total_rows, total_cols, is_complete, _ = ooxml_read._stream_xlsx_rows(
+                archive,
+                sheet_pairs[0][1],
+                shared,
+                offset=0,
+                limit=1,
+                max_cell_chars=ooxml_read.DEFAULT_MAX_CELL_CHARS,
+                max_scan_rows=0,
+            )
+            return sheet_names, total_rows if is_complete else None, total_cols
+        if fmt == "ods":
+            sheet_names = ooxml_read._ods_sheets(archive)
+            if not sheet_names:
+                return [], 0, 0
+            _, _, _, _, total_rows, total_cols, is_complete, _ = ooxml_read._stream_ods_rows(
+                archive,
+                sheet_names[0],
+                offset=0,
+                limit=1,
+                max_cell_chars=ooxml_read.DEFAULT_MAX_CELL_CHARS,
+                max_scan_rows=0,
+            )
+            return sheet_names, total_rows if is_complete else None, total_cols
+        raise OOXMLSafeError("Document is not a spreadsheet.", reason="corrupt")
+
+
+def _read_ooxml_unit_count_fh(fh: BinaryIO, name: str) -> int:
+    with open_safe_zip(fh) as archive:
+        fmt = ooxml_read.detect_format(name, archive)
+        if fmt == "docx":
+            doc = ooxml_read._read_docx(archive)
+        elif fmt == "pptx":
+            doc = ooxml_read._read_pptx(archive)
+        elif fmt == "odt":
+            doc = ooxml_read._read_odt(archive)
+        elif fmt == "odp":
+            doc = ooxml_read._read_odp(archive)
+        else:
+            raise OOXMLSafeError("Unsupported document format.", reason="corrupt")
+    return len(doc.units)
+
+
+def _doc_meta(spot: Spot, kind: PreviewKind, found: disk.Found) -> dict[str, Any]:
+    """Reads lightweight preview metadata from the same inode verified by `disk.read`."""
+    ext = os.path.splitext(spot.path)[1].lower()
+    pages: int | None = None
+    rows: int | None = None
+    cols: int | None = None
+    sheets: list[str] | None = None
+    duration_seconds: float | None = None
+    entry_count: int | None = None
+    fmt: str | None = ext.lstrip(".") or None
+    can_edit_as_text = False
+    can_preview_table = False
+    can_extract_text = False
+    size = found.size
+
+    if kind == "table":
+        table_fmt = tables.table_format(spot.path)
+        can_preview_table = True
+        can_extract_text = True
+        if table_fmt is not None:
+            fmt = table_fmt
+            can_edit_as_text = size <= MOST_TO_CHANGE
+            sheets = [spot.name]
+        fd, info = open_safe_file(spot)
+        try:
+            if (info.st_dev, info.st_ino) == (found.stamp[0], found.stamp[1]):
+                with os.fdopen(fd, "rb") as fh:
+                    fd = -1
+                    if table_fmt is not None:
+                        try:
+                            if info.st_size <= _MAX_CSV_META_BYTES:
+                                offset = 0
+                                page = read_csv_page_fh(fh, spot.full, info, offset=offset, limit=tables.MAX_PAGE_LIMIT)
+                                for _ in range(_MAX_CSV_META_PAGES - 1):
+                                    if page.is_complete or not page.rows:
+                                        break
+                                    offset += len(page.rows)
+                                    page = read_csv_page_fh(
+                                        fh, spot.full, info, offset=offset, limit=tables.MAX_PAGE_LIMIT
+                                    )
+                            else:
+                                page = read_csv_page_fh(fh, spot.full, info, offset=0, limit=1)
+                            rows = page.total_rows if page.is_complete else None
+                            cols = page.total_cols
+                        except Refused as exc:
+                            if exc.status == 403:
+                                raise
+                        except OSError:
+                            pass
+                    else:
+                        try:
+                            sheets, rows, cols = _read_ooxml_meta_fh(fh, spot.name)
+                        except (OOXMLSafeError, OSError, ValueError):
+                            pass
+        finally:
+            if fd >= 0:
+                os.close(fd)
+    elif kind == "pdf":
+        fmt = "pdf"
+        can_extract_text = True
+        fd, info = open_safe_file(spot)
+        same_inode = (info.st_dev, info.st_ino) == (found.stamp[0], found.stamp[1])
+        os.close(fd)
+        if same_inode:
+            try:
+                pdf = extract.pdf_info(spot.full)
+                pages = pdf["pages"]
+            except Refused as exc:
+                if exc.status == 403:
+                    raise
+            except OSError:
+                pass
+    elif kind == "document":
+        doc_fmt = extract.document_format(spot.path)
+        can_extract_text = doc_fmt is not None
+        if doc_fmt in ("docx", "pptx", "odt", "odp"):
+            fmt = doc_fmt
+            fd, info = open_safe_file(spot)
+            try:
+                if (info.st_dev, info.st_ino) == (found.stamp[0], found.stamp[1]):
+                    with os.fdopen(fd, "rb") as fh:
+                        fd = -1
+                        try:
+                            pages = _read_ooxml_unit_count_fh(fh, spot.name)
+                        except (OOXMLSafeError, OSError, ValueError):
+                            pass
+            finally:
+                if fd >= 0:
+                    os.close(fd)
+    elif kind == "archive":
+        arch_fmt = archives.archive_format(spot.path)
+        fmt = arch_fmt or fmt
+        if arch_fmt == "zip" or (arch_fmt is not None and size <= _MAX_TAR_META_BYTES):
+            fd, info = open_safe_file(spot)
+            try:
+                if (info.st_dev, info.st_ino) == (found.stamp[0], found.stamp[1]):
+                    with os.fdopen(fd, "rb") as fh:
+                        fd = -1
+                        try:
+                            listing = list_archive_fh(fh, info.st_size, spot.name, offset=0, limit=1)
+                            entry_count = listing.total_entries
+                        except Refused as exc:
+                            if exc.status == 403:
+                                raise
+                        except OSError:
+                            pass
+            finally:
+                if fd >= 0:
+                    os.close(fd)
+
+    return {
+        "pages": pages,
+        "rows": rows,
+        "cols": cols,
+        "sheets": sheets,
+        "duration_seconds": duration_seconds,
+        "entry_count": entry_count,
+        "format": fmt,
+        "can_edit_as_text": can_edit_as_text,
+        "can_preview_table": can_preview_table,
+        "can_extract_text": can_extract_text,
+    }
 
 
 def _what_is_there(spot: Spot) -> tuple[str, list[str]]:

@@ -2314,6 +2314,38 @@ ARCHIVE_ENTRY_BINARY: Sentence = "This item isn’t text and can’t be previewe
 # words: draft
 TABLE_BAD_SHEET: Sentence = "This sheet wasn’t found."
 
+# A CSV or TSV file is larger than 2 MB and cannot be opened as editable text.
+# words: draft
+CSV_TOO_LARGE_FOR_TEXT: Sentence = "Too large to edit as text."
+
+# An MCP App preview URI is missing, malformed, or does not use the ui:// scheme.
+# words: draft
+MCP_APP_BAD_URI: Sentence = "This preview address isn’t valid."
+
+# The MCP server named in an MCP App preview request does not exist.
+# words: draft
+MCP_APP_SERVER_NOT_FOUND: Sentence = "This tool server wasn’t found."
+
+# The MCP server named in an MCP App preview request is turned off.
+# words: draft
+MCP_APP_SERVER_DISABLED: Sentence = "Turn on this tool server to load its preview."
+
+# The MCP server cannot serve the requested interactive preview right now.
+# words: draft
+MCP_APP_UNAVAILABLE: Sentence = "Couldn’t load this interactive preview right now."
+
+# The requested ui:// URI does not match an enabled tool on that server.
+# words: draft
+MCP_APP_NOT_ALLOWED: Sentence = "This preview isn’t offered by an enabled tool on that server."
+
+# The MCP App resource did not use text/html;profile=mcp-app with text content.
+# words: draft
+MCP_APP_BAD_MIME: Sentence = "This preview resource isn’t an MCP App HTML page."
+
+# The MCP App HTML resource exceeds the 256 KB preview limit.
+# words: draft
+MCP_APP_TOO_LARGE: Sentence = "This preview is larger than 256 KB and wasn’t loaded."
+
 # A PDF cannot be read because it requires a password.
 # words: draft
 DOC_ENCRYPTED: Sentence = "This PDF is password-protected."
