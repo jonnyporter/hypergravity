@@ -1,5 +1,6 @@
 """The Mac, phone and terminal send the same snapshots for a project merge."""
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -27,13 +28,18 @@ def test_read_validate_and_cancel_the_project_queue(client: TestClient, tmp_path
     assert client.get(url, params=path).json() == queue.json()
 
 
-async def test_terminal_only_merges_the_tasks_that_were_shown(tmp_path: Path) -> None:
-    name, args, command = read(["land", "--all", "--no-resolve", "--json"])
+@pytest.mark.parametrize("as_json", [True, False])
+async def test_terminal_only_merges_the_tasks_that_were_shown(tmp_path: Path, as_json: bool) -> None:
+    options = ["--json"] if as_json else []
+    name, args, command = read(["land", "--all", "--no-resolve", *options])
     assert name == "land"
     rows = [{"session_id": "a", "title": "First", "tip": "a1", "tree": "a2"}]
     project = {"target": "main", "merge_queue": {"eligible": rows}}
     mac = AsyncMock()
-    mac.get.side_effect = [project, project, {"batch_id": "b", "state": "halted", "reason": "Checks failed"}]
+    mac.get.side_effect = [project, project, {
+        "batch_id": "b", "state": "halted", "reason": "Checks failed",
+        "items": [{"session_id": "a", "line": "Combined check failed"}],
+    }]
     mac.post.return_value = {"batch_id": "b", "queued": ["a"]}
     desk = SimpleNamespace(args=args, mac=mac, folder=tmp_path, screen=Mock(),
                            confirm=AsyncMock(side_effect=[False, True]), sessions=AsyncMock(return_value=[]))
@@ -45,6 +51,10 @@ async def test_terminal_only_merges_the_tasks_that_were_shown(tmp_path: Path) ->
         "auto_resolve": False,
     })
     assert "Checks failed" in desk.screen.tell.call_args.args[0]
+    if as_json:
+        assert json.loads(desk.screen.tell.call_args.args[0])["stopped"] == {"a": "Combined check failed"}
+    else:
+        desk.screen.tell.assert_any_call("First  Combined check failed")
 
 
 @pytest.mark.parametrize(("argv", "url", "result"), [

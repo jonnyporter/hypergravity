@@ -1807,6 +1807,8 @@ async def test_queue_leaves_edits_made_while_waiting_alone(office: Office) -> No
 
 
 async def test_failed_combination_halts_before_the_next_item(office: Office) -> None:
+    import json
+
     first, second, third = [await _batch_worker(office, title, line) for title, line in
                             (("First", 2), ("Second", 8), ("Third", 17))]
     await office.keeper.checker.choose(first, [WrittenCheck(command="! grep -q First a.txt || ! grep -q Second a.txt")])
@@ -1815,7 +1817,14 @@ async def test_failed_combination_halts_before_the_next_item(office: Office) -> 
         await office.until(session, lambda w: w.why == "checked")
     specs = [await _spec_for(office, s) for s in (first, second, third)]
     started = await office.keeper.lander.start_batch(str(office.repo), "main", specs)
-    assert (await _wait_batch_idle(office, started["batch_id"]))["state"] == "halted"
+    row = await _wait_batch_idle(office, started["batch_id"])
+    assert row["state"] == "halted"
+    last = json.loads(row["queue_json"])["items"][-1]
+    assert last["state"] == "cancelled" and last["line"] == words.BATCH_NOT_MERGED
+    assert not office.keeper.live(third.id).landing
+    picture = await office.keeper.lander.queue_picture(str(office.repo))
+    stopped = {item.session_id: item.line for item in picture.items}
+    assert stopped[third.id] == words.BATCH_NOT_MERGED
     assert (await ends(office, second)).why == "checks_failed"
     assert git(folder_of(third), "rev-parse", "HEAD") == specs[2]["tip"]
     lines = (office.repo / "a.txt").read_text().splitlines()

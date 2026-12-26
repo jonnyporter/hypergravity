@@ -89,7 +89,7 @@ class WorkMultiRequests:
                 remote = await git_work._remote_of(r.folder, branch)
                 if not remote:
                     continue
-                url = await git_work.push_destination(r.folder, remote)
+                url = await git_work.push_destination(r.folder, remote, github=opening)
                 if not url or (r.remote and url != r.remote):
                     raise GitProblem(words.NOT_OFFERED)
                 if not item.expected_tip or await git_work.tip_of(r.folder, f"refs/heads/{branch}") != item.expected_tip:
@@ -115,7 +115,7 @@ class WorkMultiRequests:
                         j.push_results[r.id] = "unknown"
                         await multi.save(j, "pushing")
                         pushed[r.id] = safe(await git_work.push(
-                            r.folder, branch, expected_tip=item.expected_tip, expected_remote=url, **opts
+                            r.folder, branch, expected_tip=item.expected_tip, expected_remote=url, github=opening, **opts
                         ))
                         r.push_state, r.push_error = "pushed", None
                         j.push_results[r.id] = "pushed"

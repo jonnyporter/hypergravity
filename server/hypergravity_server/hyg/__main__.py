@@ -62,6 +62,9 @@ Sessions
 
 Changes
   hyg diff             show uncommitted changes, --names for file names
+  hyg project --repos  list repositories or choose them by relative path
+  hyg land --undo      undo a local merge, --only-safe after a partial merge
+  hyg check --repo ID  list or run checks for one repository
   hyg commit           -m "message", --push
   hyg push
   hyg merge            merge a copy back into its project
@@ -189,7 +192,7 @@ Action = c.Command | Callable[[argparse.Namespace], int] | Callable[[argparse.Na
 
 async def _land(desk: c.Desk) -> int:
     if getattr(desk.args, "group", False):
-        if desk.args.all or desk.args.no_resolve:
+        if desk.args.all or desk.args.no_resolve or desk.args.undo:
             raise HygProblem(hyg_words.GROUP_LAND_USAGE)
         return await workers.land_group(desk)
     return await work.land(desk)
@@ -261,9 +264,12 @@ def _parsers() -> dict[str, tuple[argparse.ArgumentParser, Action]]:
     check.add_argument("--add", nargs=1)
     check.add_argument("--only", nargs=1)
     check.add_argument("--again", action="store_true")
+    check.add_argument("--repo")
     land = add("land", _land, on_session=True)
     land.add_argument("-m", "--message")
     land.add_argument("--all", action="store_true")
+    land.add_argument("--undo", action="store_true")
+    land.add_argument("--only-safe", action="store_true")
     land.add_argument("--no-resolve", action="store_true")
     land.add_argument("--group", action="store_true")
     for name, command in (("fix", work.fix), ("clash", work.clash), ("clean-up", work.clean_up)):
@@ -271,6 +277,7 @@ def _parsers() -> dict[str, tuple[argparse.ArgumentParser, Action]]:
     project = add("project", work.project)
     project.add_argument("where", nargs="*")
     project.add_argument("--all", action="store_true")
+    project.add_argument("--repos", nargs="*", metavar="PATH")
     project.add_argument("--open", action="store_true")
     project.add_argument("--file", action="append", metavar="PATH")
     project.add_argument("--undo", action="store_true")
@@ -401,6 +408,10 @@ def read(argv: list[str]) -> tuple[str, argparse.Namespace, Action]:
     elif name == "tools":
         tools.check_tools_args(args)
     elif name in ("go", "land", "workers", "race", "split"):
+        if name == "land" and (
+            args.only_safe and not args.undo or args.undo and (args.all or args.group or args.message or args.no_resolve)
+        ):
+            raise HygProblem(hyg_words.GROUP_LAND_USAGE)
         workers.check_args(name, args)
     if name in (*_STARTS, "go"):
         args.text = " ".join(args.words).strip()

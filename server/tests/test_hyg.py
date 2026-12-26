@@ -44,8 +44,8 @@ from hypergravity_server.hyg.screen import Screen
 
 SUPPORT = Path(__file__).parent / "support"
 ENGINE = find_engine()
-# Use the Git running these tests without starting the person's login shell.
-TEST_PATH = f"{Path(shutil.which('git') or '/usr/bin/git').parent}:/usr/bin:/bin:/usr/sbin:/sbin"
+# Use the test interpreter for fake_lms.py and the same Git as the test repositories.
+TEST_PATH = f"{Path(sys.executable).parent}:{Path(shutil.which('git') or '/usr/bin/git').parent}:/usr/bin:/bin:/usr/sbin:/sbin"
 _CODES = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 

@@ -2173,6 +2173,7 @@ BATCH_STATE_CHANGED: Sentence = "Session state changed, so nothing was queued."
 
 BATCH_FILES_CHANGED: Sentence = "The files changed while waiting to merge."  # words: draft
 BATCH_CHECK_FAILED: Line = "Checks failed after taking in changes"  # words: draft
+BATCH_NOT_MERGED: Line = "Queue stopped, changes kept in the copy"  # words: draft
 BATCH_UNPROVEN: Line = "Couldn’t verify every line after the merge"  # words: draft
 
 # ------------------------------------------------------------- pacing and limits

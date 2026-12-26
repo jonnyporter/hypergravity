@@ -109,3 +109,22 @@ async def test_only_the_reviewed_merge_can_be_pushed_and_then_undo_is_blocked(
     with pytest.raises(GitProblem):
         await requests.send(session, PushAll(repos=[{"repo_id": "api", "expected_tip": later}]))
     assert git(server, "rev-parse", "main") == tip
+
+
+async def test_local_path_with_a_host_name_cannot_open_a_request(
+    office: Office, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session, repos = await group(office.keeper, tmp_path / "pool")
+    api = Path(repos[0].folder)
+    git(api, "commit", "-qam", "Local")
+    git(api, "remote", "add", "origin", "github.com/example/api.git")
+    push = AsyncMock()
+    gh = AsyncMock()
+    monkeypatch.setattr(git_work, "push", push)
+    monkeypatch.setattr(work_multi_requests, "_gh", gh)
+    with pytest.raises(GitProblem):
+        await WorkMultiRequests(office.keeper).send(session, OpenAll(items=[
+            {"repo_id": "api", "title": "Review", "expected_tip": git(api, "rev-parse", "HEAD")}
+        ]))
+    push.assert_not_awaited()
+    gh.assert_not_awaited()

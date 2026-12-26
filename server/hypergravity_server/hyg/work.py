@@ -115,6 +115,10 @@ async def check(desk: Desk) -> int:
     path = f"/api/sessions/{session['id']}/checks"
     found = await desk.mac.get(path, limit=60)
     _name_it(desk, session)
+    if found.get("repos"):
+        return await _repo_checks(desk, session, path, found)
+    if args.repo:
+        raise HygProblem(words.NOT_OFFERED)
     if args.choose or args.add or not (args.list or args.only or any(check["is_chosen"] for check in found["checks"])):
         # What runs by itself from now on is decided by a person. An agent that calls `hyg` has no keys.
         if desk.keyboard is None:
@@ -164,6 +168,46 @@ async def check(desk: Desk) -> int:
     if is_known and not args.json:
         desk.screen.say(desk.screen.dim(words.PASSED_BEFORE))
     return code if all(has_passed(check) for check in shown) else FAILED
+
+
+async def _repo_checks(desk: Desk, session: dict[str, Any], path: str, found: dict[str, Any]) -> int:
+    args = desk.args
+    rows = found["repos"]
+    if args.repo:
+        rows = [r for r in rows if args.repo in (r["name"], r["id"], r["rel_path"])]
+        if len(rows) != 1:
+            raise HygProblem(words.NOT_OFFERED)
+    ids = {r["id"] for r in rows}
+    body: dict[str, Any] = {"repo": rows[0]["id"]} if args.repo else {}
+    if args.add or args.choose:
+        if not args.repo or not desk.keyboard:
+            raise HygProblem(words.CHOOSE_IN_A_TERMINAL)
+        body["trust"] = await _choose(desk, rows[0]["checks"])
+    if args.only:
+        matches = [(r, c) for r in rows for c in r["checks"] if args.only[0] in (c["name"], c["id"])]
+        if len(matches) != 1:
+            raise HygProblem(words.names_many_checks(args.only[0]) if matches else words.names_no_check(args.only[0]))
+        row, check = matches[0]
+        body.update(repo=row["id"], check=check["id"])
+        ids = {row["id"]}
+    if not args.list or "trust" in body:
+        def running(work: dict[str, Any]) -> bool:
+            return (work.get("checks") or {}).get("state") in ("running", "waiting", "looking")
+        await _until(desk, session, lambda: desk.mac.post(path, body, limit=60), running, "checks")
+        found = await desk.mac.get(path, limit=60)
+    rows = [r for r in found["repos"] if r["id"] in ids]
+    success = True
+    for row in rows:
+        checks = [c for c in row["checks"] if args.list or c["is_chosen"] and c["id"] == body.get("check", c["id"])]
+        if row["has_changes"] and not args.list:
+            success &= all((c["result"] or {}).get("state") == "passed" and not c["result"]["is_old"] for c in checks)
+        if not args.json:
+            desk.screen.tell(plain(row["rel_path"], strict=True))
+            for line in _check_lines(desk, checks, with_output=not args.list):
+                desk.screen.tell(line)
+    if args.json:
+        _json(desk, {**found, "repos": rows})
+    return DONE if success else FAILED
 
 
 def _show_checks(desk: Desk, found: dict[str, Any], shown: list[dict[str, Any]]) -> int:
@@ -266,6 +310,13 @@ async def _land_all(desk: Desk) -> int:
         raise HygProblem(words.NOT_OFFERED)
     params = {"path": str(desk.folder)}
     project = await desk.mac.get("/api/project", params=params, limit=60)
+    if project.get("is_looking") and not project.get("target"):
+        async with _waiting(desk.screen, words.LOOKS_AT_PROJECT):
+            for _ in range(4):
+                await asyncio.sleep(0.25)
+                project = await desk.mac.get("/api/project", params=params, limit=60)
+                if project.get("target") or not project.get("is_looking"):
+                    break
     rows = (project.get("merge_queue") or {}).get("eligible") or []
     if not rows or not project.get("target"):
         raise HygProblem(words.BATCH_EMPTY)
@@ -292,18 +343,51 @@ async def _land_all(desk: Desk) -> int:
         raise
     finally:
         desk.screen.status(None)
-    current = {s["id"]: s.get("work") or {} for s in await desk.sessions()}
-    results = [current.get(sid, {}) for sid in made["queued"]]
+    for attempt in range(11):
+        current = {s["id"]: s.get("work") or {} for s in await desk.sessions()}
+        results = [current.get(sid, {}) for sid in made["queued"]]
+        if not any(row.get("landing") for row in results) or attempt == 10:
+            break
+        await asyncio.sleep(0.1)
+    if queue.get("batch_id") != made["batch_id"]:
+        queue = {}
+    stopped = {}
+    if queue.get("state") == "halted":
+        stopped = {item["session_id"]: item["line"] for item in queue.get("items", [])}
     if desk.args.json:
-        _json(desk, {**made, "results": results, "reason": queue.get("reason")})
+        _json(desk, {**made, "results": results, "reason": queue.get("reason"), "stopped": stopped})
     else:
-        for row in results:
-            desk.screen.tell(plain(row.get("line") or words.COULD_NOT_LOOK))
+        names = {r["session_id"]: r["title"] for r in rows}
+        for sid, row in zip(made["queued"], results, strict=True):
+            line = stopped.get(sid) or row.get("line") or words.COULD_NOT_LOOK
+            desk.screen.tell(f"{one_line(names.get(sid, sid), 60)}  {plain(line)}")
     if queue.get("state") in ("halted", "cancelled"):
         if queue.get("reason") and not desk.args.json:
             desk.screen.tell(plain(queue["reason"]))
         return FAILED
     return DONE if results and all((r.get("main") or {}).get("state") == "in_main" for r in results) else FAILED
+
+
+def _repo_outcome(row: dict[str, Any]) -> str:
+    name = one_line(row["rel_path"])
+    if row.get("read_only"):
+        return words.multi_readonly_row(name)
+    main = row.get("main") or {}
+    branch = main.get("branch")
+    state = main.get("state")
+    if state == "in_main":
+        lines = main.get("lines", 0)
+        changed = main.get("changed", 0)
+        line = words.in_main_and_changed(lines, changed, branch) if changed else words.all_in_main(lines, branch)
+    elif state == "lost":
+        line = words.lines_lost(main["missing"], branch)
+    elif not main and not row.get("changes") and not row.get("landing_state"):
+        line = words.MULTI_CHANGES_EMPTY
+    elif state == "open":
+        line = "Not merged"  # words: draft
+    else:
+        line = words.PIECE_IS_UNCLEAR
+    return f"{name}  {plain(line)}"
 
 
 async def land(desk: Desk) -> int:
@@ -314,20 +398,69 @@ async def land(desk: Desk) -> int:
     session = await desk.session()
     _name_it(desk, session)
 
+    work = session["work"]
+    path = f"/api/sessions/{session['id']}"
+    if work.get("repos") and not work["landing"]:
+        # This also refreshes edits made when the terminal had no listener.
+        await desk.mac.get(path + "/changes", limit=60)
+        work = (await desk.mac.get(path))["session"]["work"]
+    repos = [r for r in work.get("repos") or [] if not r["read_only"] and r["kind"] != "plain"]
+    body: dict[str, Any] = {"message": desk.args.message}
+    if desk.args.undo:
+        tips = {r["id"]: r["target_tip"] for r in repos if r.get("landing_state") == "merged" and r.get("target_tip")}
+        if not tips or not work.get("landing_id") or desk.args.message:
+            raise HygProblem(words.NOT_OFFERED)
+        for r in repos:
+            if r["id"] in tips:
+                desk.screen.say(one_line(r["name"]))
+        prompt = "Undo the safe parts of this merge?" if desk.args.only_safe else "Undo this merge in these repositories?"  # words: draft
+        if not await desk.confirm(prompt):
+            return FAILED
+        result = await desk.mac.post(path + "/undo-merge", {
+            "landing_id": work["landing_id"], "expected_tips": tips, "only_safe": desk.args.only_safe,
+        }, limit=120)
+        if desk.args.json:
+            _json(desk, result)
+        else:
+            names = {r["id"]: r["rel_path"] for r in repos}
+            for rid in result["reverted"]:
+                desk.screen.tell(plain(names.get(rid, rid)))
+            for rid, reason in result.get("skipped", {}).items():
+                desk.screen.tell(f"{plain(names.get(rid, rid))}  {plain(reason)}")
+        return DONE if result.get("phase") == "rolled_back" else FAILED
+    if repos and not work["landing"]:
+        if (work.get("main") or {}).get("state") == "in_main":
+            return _outcome(desk, work)
+        if not all(r.get("tip") and r.get("tree") and r.get("target_tip") for r in repos):
+            raise HygProblem(words.NOT_OFFERED)
+        body = {
+            "why": work["why"],
+            "expected_tips": {r["id"]: {k: r[k] for k in ("tip", "tree", "target_tip")} for r in repos},
+        }
+        if desk.args.message:
+            body["repo_messages"] = {r["id"]: desk.args.message for r in repos}
+        for r in repos:
+            desk.screen.say(f"{one_line(r['rel_path'])}  {plain(r['tip'][:9])}  {plain(r['target_tip'][:9])}")
+        if not await desk.confirm("Merge these repositories together?"):  # words: draft
+            return FAILED
+
     async def start() -> None:
-        if session["work"]["landing"]:
+        if work["landing"]:
             return
         try:
-            await desk.mac.post(f"/api/sessions/{session['id']}/land", {"message": desk.args.message}, limit=120)
+            await desk.mac.post(path + "/land", body, limit=120)
         except HygProblem as problem:
             # The helper has looked at the files as they are now, and their state says why they cannot go in.
-            if str(problem) != words.NOT_OFFERED:
+            if repos or str(problem) != words.NOT_OFFERED:
                 raise
 
     def lands(work: dict[str, Any]) -> bool:
         return work["landing"] is not None
 
     now = await _until(desk, session, start, lands, "land")
+    if not desk.args.json:
+        for row in now.get("repos") or []:
+            desk.screen.tell(_repo_outcome(row))
     _outcome(desk, now)
     return DONE if now["main"] and now["main"]["state"] == "in_main" else FAILED
 
@@ -402,6 +535,8 @@ def _valid_checkpoint_id(raw: str) -> bool:
 
 def check_project_args(args: argparse.Namespace) -> None:
     """Rejects incompatible `hyg project` flags before reaching the helper."""
+    if getattr(args, "repos", None) is not None and (args.all or args.open or args.file or args.undo or args.where):
+        raise HygProblem(words.NOT_OFFERED)
     where: list[str] = list(args.where)
     sub = None if args.open else (where[0] if where and where[0] in _PROJECT_SUBCOMMANDS else None)
     if args.file is not None:
@@ -730,6 +865,29 @@ async def project(desk: Desk) -> int:
                 return await _restore_checkpoint(desk, args.where[1])
         args.folder = " ".join(args.where)
     params = {"path": str(desk.folder)}
+    if args.repos is not None:
+        picture = await desk.mac.get("/api/project", params=params, limit=60)
+        configured = {r["rel_path"]: r for r in picture.get("repos", [])}
+        discovered = {r["rel_path"]: r for r in picture.get("discovered_repos", [])}
+        choices = {**discovered, **configured}
+        if args.repos:
+            if not set(args.repos) <= choices.keys():
+                raise HygProblem(words.NOT_OFFERED)
+            selected = [{"rel_path": path, "id": r["id"], "included": path in args.repos,
+                         "target": r.get("target"), "read_only": r.get("read_only", False)}
+                        for path, r in choices.items()]
+            for row in selected:
+                screen.say(("+ " if row["included"] else "- ") + plain(row["rel_path"], strict=True))
+            if not await desk.confirm("Use these repositories for new tasks?"):  # words: draft
+                return FAILED
+            picture = await desk.mac.call("PATCH", "/api/project", params=params, json={"repos": selected})
+            configured = {r["rel_path"]: r for r in picture["repos"]}
+        if args.json:
+            _json(desk, {k: picture.get(k, []) for k in ("repos", "discovered_repos")})
+        else:
+            for path in choices:
+                screen.tell(("+ " if path in configured else "- ") + plain(path, strict=True))
+        return DONE
     began = datetime.now(UTC).isoformat()
     async with _waiting(screen, words.LOOKS_AT_PROJECT):
         # It answers after a few seconds, also when there is more to come. While agents work there

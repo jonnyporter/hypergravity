@@ -774,6 +774,8 @@ class CreateSessionRequest(BaseModel):
 
 
 class RepoCommit(BaseModel):
+    expected_tip: str | None = Field(default=None, min_length=1, max_length=64)
+    expected_tree: str | None = Field(default=None, min_length=1, max_length=64)
     repo_id: str = Field(min_length=1, max_length=200)
     message: str = Field(min_length=1, max_length=20_000)
 

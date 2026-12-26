@@ -26,7 +26,7 @@ _SHOWN_ELSEWHERE = {"update_plan", "update_focus", "ask_user"}
 _COMMANDS = {
     "allow": "hyg watch", "answer": "hyg watch", "check": "hyg check", "choose_checks": "hyg check", "clean_switch": "hyg go --clean", "clean_up": "hyg clean-up",
     "commit": "hyg commit", "fix_checks": "hyg fix", "fix_clash": "hyg fix", "go_back": "hyg back", "go_on": "hyg go",
-    "keep_race": "hyg race keep", "land": "hyg land", "land_group": "hyg land --group", "open_request": "hyg pr", "pull_request": "hyg pr", "push": "hyg push",
+    "keep_race": "hyg race keep", "land": "hyg land", "land_group": "hyg land --group", "open_request": "hyg pr", "pull_request": "hyg pr", "push": "hyg push", "push_all": "hyg push", "undo_merge": "hyg land --undo",
     "remove_loser": "hyg race remove-loser", "retry": "hyg go", "show_changes": "hyg diff", "show_checks": "hyg check --list", "show_clash": "hyg clash",
     "show_lost": "hyg project", "split_plan": "hyg split", "start_group": "hyg split --start", "stop": "hyg stop",
 }  # fmt: skip

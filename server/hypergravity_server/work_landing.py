@@ -350,7 +350,7 @@ class WorkLander:
             for item in batch.items:
                 if item.session_id in in_lines:
                     continue
-                if item.state in ("failed", "resolving", "waiting", "active"):
+                if item.state in ("failed", "resolving", "waiting", "active") or item.step == "cancelled":
                     halted_items.append(
                         MergeQueueItem(
                             session_id=item.session_id,
@@ -1425,9 +1425,11 @@ class WorkLander:
                 entry = self._entry(sid)
                 if entry and entry.landing.step in GOES_TO_ITS_END:
                     continue
-                item.state = "cancelled"
+                item.state, item.step, item.line = "cancelled", "cancelled", words.BATCH_NOT_MERGED
                 cancelled.append(sid)
                 self.drop(sid)
+                if entry and entry.landing.step == "wait":
+                    self._finish(batch.project, entry)
             else:
                 continue
             if (record := self._keeper.record_of(sid)) is not None:

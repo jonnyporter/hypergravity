@@ -1456,9 +1456,12 @@ async def _push_base(folder: str, branch: str, server: str) -> str | None:
     return None
 
 
-async def push_destination(folder: str, server: str) -> str | None:
+async def push_destination(folder: str, server: str, *, github: bool = False) -> str | None:
     urls = await _ask(folder, "remote", "get-url", "--push", "--all", "--", server)
     if not urls or len(urls.splitlines()) != 1:
+        return None
+    # A relative path such as github.com/owner/repo is a local filesystem remote.
+    if github and not re.fullmatch(r"(?:https://|ssh://git@)github\.com/[\w.-]+/[\w.-]+|git@github\.com:[\w.-]+/[\w.-]+", urls):
         return None
     return _plain_remote(urls)
 
@@ -1471,6 +1474,7 @@ async def push(
     skip_hooks: bool = False,
     expected_tip: str | None = None,
     expected_remote: str | None = None,
+    github: bool = False,
 ) -> str:
     """Never by force. The branch the folder is on, or another one. Gives back where it went."""
     branch = branch or await current_branch(folder)
@@ -1483,7 +1487,7 @@ async def push(
     ref = f"refs/heads/{branch}"
     current = await tip_of(folder, ref)
     if expected_tip is not None:
-        url = await push_destination(folder, server)
+        url = await push_destination(folder, server, github=github)
         if not expected_tip or current != expected_tip or not url or expected_remote != url:
             raise GitProblem("The branch or its destination changed.")  # words: draft
     if current is not None:

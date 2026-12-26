@@ -92,6 +92,14 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
                 for rid in selected:
                     opts = await tried(keeper.git_options(session.id, repos[rid].folder, git_work.COMMIT_HOOKS))
                     hooks[rid] = opts.get("approved_hooks", {})
+                # Check every reviewed copy before the first commit, including edits made during confirmation.
+                if any(row.expected_tip or row.expected_tree for row in body.repo_commits):
+                    await keeper.refresh_repos(session.id, record)
+                    for row in body.repo_commits:
+                        facts = repos[row.repo_id].facts
+                        if (not facts or not row.expected_tip or not row.expected_tree
+                                or (row.expected_tip, row.expected_tree) != (facts.tip, facts.tree)):
+                            raise HTTPException(409, words.NOT_OFFERED)
                 result = await tried(git_multi.commit_multi(
                     record.repos, selected, approved_hooks_by_repo=hooks,
                     strip_agent_names=keeper._chosen.of(keeper.project_of(session)).strip_agent_names,

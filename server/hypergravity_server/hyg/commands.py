@@ -1493,18 +1493,24 @@ async def diff(desk: Desk) -> int:
         screen.tell(f"No uncommitted changes in {folder_of(session)}.")
         return DONE
     lines: list[str] = []
-    for file in files:
-        note = {"??": "new", "A": "new", "D": "removed", "R": "renamed"}.get(file["status"], "")
-        lines.append(screen.file_line(file["path"], file["diff"], note))
-        if not desk.args.names:
-            lines += [*screen.diff(file["diff"]), ""]
+    groups = found.get("repos") or [{"files": files}]
+    for repo in groups:
+        if "rel_path" in repo:
+            lines.append(screen.bold(plain(repo["rel_path"], strict=True)))
+        for file in repo["files"]:
+            note = {"??": "new", "A": "new", "D": "removed", "R": "renamed"}.get(file["status"], "")
+            lines.append(screen.file_line(file["path"], file["diff"], note))
+            if not desk.args.names:
+                lines += [*screen.diff(file["diff"]), ""]
     through_pager(desk, lines[:-1] if lines and not lines[-1] else lines)
     return DONE
 
 
-async def _place(desk: Desk) -> tuple[dict[str, Any], dict[str, Any]]:
+async def _place(
+    desk: Desk, session: dict[str, Any] | None = None
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """The session and where its work stands. Says which one it is, before anything changes."""
-    session = await desk.session()
+    session = session or await desk.session()
     state = await desk.mac.get(f"/api/sessions/{session['id']}/git")
     if not state["is_repo"]:
         raise HygProblem(f"{folder_of(session)} doesn’t use Git.")
@@ -1515,8 +1521,35 @@ async def _place(desk: Desk) -> tuple[dict[str, Any], dict[str, Any]]:
 
 
 async def commit(desk: Desk) -> int:
-    session, _ = await _place(desk)
+    session = await desk.session()
     path = f"/api/sessions/{session['id']}"
+    if (session.get("work") or {}).get("repos"):
+        if desk.args.push:
+            raise HygProblem(texts.NOT_OFFERED)
+        found = await desk.mac.get(path + "/changes", limit=60)
+        selected = [r for r in found.get("repos") or [] if r["files"] and r["is_git_repo"] and not r["read_only"]]
+        if not selected:
+            raise HygProblem("Nothing to commit.")
+        messages = []
+        for r in selected:
+            desk.screen.say(one_line(r["rel_path"]))
+            for file in r["files"]:
+                desk.screen.say(desk.screen.file_line(file["path"], file["diff"]))
+            message = desk.args.message or await desk.ask_line("Commit message?", r.get("default_message") or session["title"])
+            if not r.get("tip") or not r.get("tree"):
+                raise HygProblem(texts.NOT_OFFERED)
+            messages.append({
+                "repo_id": r["id"], "message": message, "expected_tip": r["tip"], "expected_tree": r["tree"],
+            })
+        if not await desk.confirm("Commit these changes?"):  # words: draft
+            return FAILED
+        result = await desk.mac.post(path + "/git/commit", {"repo_commits": messages}, limit=900)
+        for r in selected:
+            rid = r["id"]
+            line = result["commits"].get(rid) or result["failed"].get(rid) or texts.NOT_OFFERED
+            desk.screen.tell(f"{one_line(r['rel_path'])}  {plain(line)}")
+        return FAILED if result["failed"] or not result["commits"] else DONE
+    await _place(desk, session)
     files = (await desk.mac.get(f"{path}/changes", limit=60))["files"]
     if not files:
         raise HygProblem("Nothing to commit.")
@@ -1530,7 +1563,27 @@ async def commit(desk: Desk) -> int:
 
 
 async def push(desk: Desk) -> int:
-    session, state = await _place(desk)
+    session = await desk.session()
+    if repos := (session.get("work") or {}).get("repos"):
+        items = []
+        for r in repos:
+            if (r.get("remote") and not r["read_only"] and r["kind"] != "plain" and
+                    (r.get("landing_state") == "merged" or (r.get("changes") or {}).get("commits"))):
+                tip = r.get("target_tip") if r.get("landing_state") == "merged" else r.get("tip")
+                if not tip:
+                    raise HygProblem(texts.NOT_OFFERED)
+                items.append({"repo_id": r["id"], "expected_tip": tip})
+                desk.screen.say(f"{one_line(r['rel_path'])}  {plain(r['remote'])}")
+        if not items:
+            raise HygProblem(texts.NOT_OFFERED)
+        if not await desk.confirm("Push these commits?"):  # words: draft
+            return FAILED
+        result = await desk.mac.post(f"/api/sessions/{session['id']}/push-all", {"repos": items}, limit=900)
+        for r in repos:
+            if line := result["pushed"].get(r["id"]) or result["refused"].get(r["id"]):
+                desk.screen.tell(f"{one_line(r['rel_path'])}  {plain(line)}")
+        return FAILED if result["refused"] or not result["pushed"] else DONE
+    session, state = await _place(desk, session)
     if not state["remote"]:
         raise HygProblem("This project has no remote to push to.")
     desk.screen.status("Pushing")
@@ -1560,15 +1613,50 @@ async def pr(desk: Desk) -> int:
             rows = result.get("requests", [])
         else:
             session = await desk.session()
-            result = await desk.mac.get(f"/api/sessions/{session['id']}/request")
-            rows = [result["request"]]
+            if repos := (session.get("work") or {}).get("repos"):
+                rows = [
+                    {**r["request"], "repo_id": r["id"], "rel_path": r["rel_path"]}
+                    for r in repos if r.get("request")
+                ]
+                result = {"requests": rows}
+            else:
+                result = await desk.mac.get(f"/api/sessions/{session['id']}/request")
+                rows = [result["request"]]
         if desk.args.json:
             desk.screen.tell(json.dumps(result, ensure_ascii=False))
         else:
             for row in rows:
-                desk.screen.tell(f"#{row['number']} {plain(row.get('title') or row['url'])}")
+                label = one_line(row["rel_path"]) + "  " if row.get("rel_path") else ""
+                desk.screen.tell(f"{label}#{row['number']} {plain(row.get('title') or row['url'])}")
         return DONE
-    session, state = await _place(desk)
+    session = await desk.session()
+    if repos := (session.get("work") or {}).get("repos"):
+        selected = [
+            r for r in repos if r.get("remote") and not r["read_only"] and r["kind"] != "plain"
+            and (r.get("changes") or {}).get("commits") and (r.get("main") or {}).get("state") != "in_main"
+        ]
+        if not selected or any(not r.get("tip") for r in selected):
+            raise HygProblem(texts.NOT_OFFERED)
+        items = []
+        for r in selected:
+            desk.screen.say(f"{one_line(r['rel_path'])}  {plain(r['remote'])}  {plain(r['tip'][:9])}")
+            title = desk.args.title or await desk.ask_line("Pull request title?", session["title"])
+            items.append({"repo_id": r["id"], "title": title, "body": desk.args.body or "",
+                          "draft": desk.args.draft, "expected_tip": r["tip"]})
+        if not await desk.confirm("Push these branches and open linked pull requests?"):  # words: draft
+            return FAILED
+        result = await desk.mac.post(f"/api/sessions/{session['id']}/pull-requests", {"items": items}, limit=900)
+        if desk.args.json:
+            desk.screen.tell(json.dumps(result, ensure_ascii=False))
+        else:
+            for r in selected:
+                rid = r["id"]
+                if pr := result["opened"].get(rid):
+                    desk.screen.tell(f"{one_line(r['rel_path'])}  {plain(pr['url'])}")
+                if error := result["failed"].get(rid):
+                    desk.screen.tell(f"{one_line(r['rel_path'])}  {plain(error)}")
+        return FAILED if result["failed"] or not result["opened"] else DONE
+    session, state = await _place(desk, session)
     if state["pull_request"]:
         desk.screen.tell(json.dumps(state["pull_request"]) if desk.args.json else state["pull_request"]["url"])
         return DONE
