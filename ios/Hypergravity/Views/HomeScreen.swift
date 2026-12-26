@@ -140,6 +140,10 @@ private struct BusyHome: View {
                     .padding(.top, 8)
                     .padding(.bottom, 4)
 
+                if !appState.projects.isEmpty || !appState.supportsProjects {
+                    projectsRow
+                }
+
                 ForEach(groups) { group in
                     SectionLabel(group.title)
                         .padding(.top, group.id == groups.first?.id ? 14 : 22)
@@ -179,6 +183,25 @@ private struct BusyHome: View {
         } message: { session in
             Text(Copy.Delete.note(isWorking: session.isActive, isInCopy: session.isInCopy))
         }
+    }
+
+    private var projectsRow: some View {
+        Button {
+            switch ProjectEntryRoute(appState.projects) {
+            case let .project(path): navigator.open(.project(path))
+            case .projects: navigator.open(.projects)
+            }
+        } label: {
+            LinkRowLabel(
+                title: Copy.Project.name,
+                note: appState.supportsProjects && appState.projects.count == 1 ? appState.projects[0].name : nil,
+                minHeight: 48
+            )
+        }
+        .buttonStyle(.row)
+        .padding(.top, 8)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
     }
 
     private func row(_ session: SessionSummary, place: Int, isFirst: Bool) -> some View {

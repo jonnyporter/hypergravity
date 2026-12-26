@@ -20,6 +20,8 @@ final class AppState: ObservableObject {
     @Published private(set) var agents: [AgentInfo] = []
     @Published var sessions: [SessionSummary] = []
     @Published private(set) var hasLoadedSessions = false
+    @Published private(set) var projects: [ProjectRow] = []
+    @Published private(set) var supportsProjects = true
     @Published private(set) var isConnected: Bool = false
     @Published private(set) var isRefreshing: Bool = false
     @Published private(set) var isSwitchingModel: Bool = false
@@ -49,6 +51,8 @@ final class AppState: ObservableObject {
     @Published private(set) var pairingGeneration: Int = 0
 
     private(set) var apiClient: APIClient?
+    private var projectWorks: [String: ProjectWork] = [:]
+    private var shouldResetProjectCapabilities = false
     private var refreshTask: Task<Void, Never>?
     private var refreshID = 0
     private var deepLinkTask: Task<Void, Never>?
@@ -134,6 +138,8 @@ final class AppState: ObservableObject {
     private func reconnect() {
         guard let client = apiClient else { return }
         modelSettingsUnsupported = false
+        supportsProjects = true
+        shouldResetProjectCapabilities = true
         Task {
             await client.invalidateVerifiedRoutes()
             networkGeneration += 1
@@ -462,6 +468,10 @@ final class AppState: ObservableObject {
         self.sessions = []
         self.hasLoadedSessions = false
         self.needs = [:]
+        self.projects = []
+        self.supportsProjects = true
+        self.projectWorks = [:]
+        self.shouldResetProjectCapabilities = false
         forgetLoad()
         defaults.set(Date(), forKey: Key.pairedAt)
         connectionSucceeded()
@@ -514,6 +524,10 @@ final class AppState: ObservableObject {
         sessions = []
         hasLoadedSessions = false
         needs = [:]
+        projects = []
+        supportsProjects = true
+        projectWorks = [:]
+        shouldResetProjectCapabilities = false
         forgetLoad()
         lastHeardAt = nil
         defaults.removeObject(forKey: Key.lastHeard)
@@ -606,11 +620,17 @@ final class AppState: ObservableObject {
                 }
                 self.sessions = fetchedSessions
                 self.hasLoadedSessions = true
+                self.syncProjectMerges()
                 self.connectionSucceeded()
+                if self.shouldResetProjectCapabilities {
+                    self.resetDegradedProjectWorks()
+                }
                 self.lastError = nil
                 // Nothing on this screen waits for them.
                 Task { await self.lookForAgents() }
-                await self.refreshNeeds()
+                async let needsTask: Void = self.refreshNeeds()
+                async let projectsTask: Void = self.refreshProjects()
+                _ = await (needsTask, projectsTask)
 
                 if var cfg = self.connectionConfig {
                     var changed = false
@@ -711,6 +731,8 @@ final class AppState: ObservableObject {
                   apiClient === client else { return }
             sessions = fetched
             if !hasLoadedSessions { hasLoadedSessions = true }
+
+            syncProjectMerges()
             connectionSucceeded()
         } catch {
             guard pairingGeneration == expectedGeneration, apiClient === client else { return }
@@ -803,10 +825,15 @@ final class AppState: ObservableObject {
             }
             if sessions != fetchedSessions {
                 sessions = fetchedSessions
+                syncProjectMerges()
             }
             if !hasLoadedSessions { hasLoadedSessions = true }
             connectionSucceeded()
-            await refreshNeeds()
+            async let needsTask: Void = refreshNeeds()
+            if supportsProjects {
+                await refreshProjects()
+            }
+            await needsTask
             guard !Task.isCancelled,
                   pairingGeneration == expectedGeneration,
                   apiClient === client,
@@ -845,6 +872,58 @@ final class AppState: ObservableObject {
             isConnected = false
             connectionIssue = issue
         }
+    }
+
+    // MARK: - Projects
+
+    func connectionIssue(for error: Error) -> ConnectionIssue? {
+        ConnectionIssue(error: error, network: network, config: connectionConfig)
+    }
+
+    func projectWork(for path: String) -> ProjectWork? {
+        guard let client = apiClient else { return nil }
+        let key = Self.normalizedProjectPath(path)
+        if let existing = projectWorks[key] { return existing }
+        let work = ProjectWork(path: path, client: client)
+        projectWorks[key] = work
+        return work
+    }
+
+    func refreshProjects() async {
+        guard let client = apiClient else { return }
+        let expectedGeneration = pairingGeneration
+        do {
+            let result = try await client.fetchProjectList()
+            guard !Task.isCancelled, pairingGeneration == expectedGeneration, apiClient === client else { return }
+            if projects != result.projects { projects = result.projects }
+            if supportsProjects != result.isSupported { supportsProjects = result.isSupported }
+        } catch {
+            return
+        }
+    }
+
+    private func syncProjectMerges() {
+        for work in projectWorks.values {
+            _ = work.observeSessions(sessions)
+        }
+    }
+
+    private func resetDegradedProjectWorks() {
+        // Only drop degraded entries after a live reconnect so offline snapshots stay intact.
+        projectWorks = projectWorks.filter { _, work in
+            work.capabilities == ProjectCapabilities() || work.isMerging
+        }
+        if projectWorks.values.allSatisfy({ $0.capabilities == ProjectCapabilities() }) {
+            shouldResetProjectCapabilities = false
+        }
+    }
+
+    private static func normalizedProjectPath(_ raw: String) -> String {
+        var value = raw
+        while value.count > 1 && value.hasSuffix("/") {
+            value.removeLast()
+        }
+        return value
     }
 
     // MARK: - What waits for you
@@ -1370,6 +1449,7 @@ final class AppState: ObservableObject {
             let answer = try await client.deleteSession(id: id)
             guard pairingGeneration == expectedGeneration, apiClient === client else { return }
             sessions.removeAll { $0.id == id }
+            syncProjectMerges()
             if let kept = answer.kept { lastError = kept }
             news = answer.note
         } catch {
@@ -1432,6 +1512,7 @@ final class AppState: ObservableObject {
         } else {
             sessions.insert(summary, at: 0)
         }
+        syncProjectMerges()
     }
 
     func setPendingApprovalFlag(sessionID: String, hasPending: Bool) {

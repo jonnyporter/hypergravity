@@ -65,7 +65,7 @@ struct ChatScreen: View {
     private var head: some View {
         let facts = chat.work.map(WorkFact.all) ?? []
         return VStack(spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
                 BackButton { navigator.back() }
                 VStack(alignment: .leading, spacing: 0) {
                     Text(chat.session.title)
@@ -73,15 +73,27 @@ struct ChatScreen: View {
                         .foregroundStyle(HG.ink)
                         .lineLimit(1)
                         .accessibilityAddTraits(.isHeader)
-                    ViewThatFits(in: .horizontal) {
-                        Text(place(appState.name(chat.session.worker)))
-                        // The box below names the model as well.
-                        Text(place(agentName))
+                    Button {
+                        navigator.open(.project(ProjectWork.projectPath(of: chat.session)))
+                    } label: {
+                        ViewThatFits(in: .horizontal) {
+                            Text(place(appState.name(chat.session.worker)))
+                            // The box below names the model as well.
+                            Text(place(agentName))
+                        }
+                        .type(.label)
+                        .foregroundStyle(HG.muted)
+                        .lineLimit(1)
+                        .padding(.top, 2)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .topLeading)
+                        .contentShape(Rectangle())
                     }
-                    .type(.label)
-                    .foregroundStyle(HG.muted)
-                    .lineLimit(1)
+                    .buttonStyle(.row)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityHint(Copy.Project.openProject)
                 }
+                .padding(.top, 2)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 // Otherwise it is the first of the facts.
                 if facts.isEmpty { changes }
@@ -89,7 +101,7 @@ struct ChatScreen: View {
             .padding(.leading, 12)
             .padding(.trailing, Space.side)
             .padding(.top, 2)
-            .padding(.bottom, chat.plan == nil || isTight || !facts.isEmpty ? 6 : 12)
+            .padding(.bottom, chat.plan == nil || isTight || !facts.isEmpty ? 0 : 6)
             if !facts.isEmpty, !isTight {
                 FactLine(facts: facts) { navigator.open(.page($0, of: chat)) }
                     .padding(.horizontal, Space.side)

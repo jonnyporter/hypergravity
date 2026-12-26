@@ -11,6 +11,10 @@ enum Route: Hashable {
     case byHand
     case colors
     case tip
+    case projects
+    case project(String)
+    case projectPiece(path: String, pieceID: String)
+    case projectCheckpoint(path: String, checkpoint: ProjectCheckpoint)
     case newSession(NewSessionDraft)
     case folder(NewSessionDraft)
     case modelForNew(NewSessionDraft)

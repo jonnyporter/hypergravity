@@ -1,0 +1,136 @@
+import SwiftUI
+
+/// List of projects with sessions on the paired Mac.
+struct ProjectsScreen: View {
+    @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var navigator: Navigator
+    @Environment(\.scenePhase) private var scenePhase
+
+    @State private var dismissedOfflineKey: String?
+
+    private var isOnTop: Bool { navigator.path.last == .projects }
+    private var offlineIssue: ConnectionIssue? { appState.isConnected ? nil : appState.connectionIssue }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScreenHead(title: Copy.Project.name)
+            if let issue = offlineIssue, appState.projects.isEmpty {
+                OutOfReach(issue: issue)
+            } else {
+                content
+            }
+        }
+        .screen()
+        .task(id: scenePhase == .active && isOnTop) {
+            guard scenePhase == .active, isOnTop else { return }
+            if appState.isConnected {
+                await appState.refreshProjects()
+            } else {
+                await appState.refreshLiveSilently()
+            }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(3500))
+                guard !Task.isCancelled else { return }
+                await appState.refreshLiveSilently()
+            }
+        }
+        .onChange(of: appState.isConnected) { _, isConnected in
+            if isConnected { dismissedOfflineKey = nil }
+        }
+    }
+
+    private var content: some View {
+        VStack(spacing: 0) {
+            if let issue = offlineIssue {
+                OfflineProjectBanner(
+                    issue: issue,
+                    lastUpdated: appState.lastHeardAt,
+                    isRetrying: appState.isRefreshing,
+                    dismissedKey: $dismissedOfflineKey,
+                    onRetry: {
+                        dismissedOfflineKey = nil
+                        Task { await appState.refreshAll() }
+                    }
+                )
+            }
+            ScreenPage {
+                VStack(alignment: .leading, spacing: 0) {
+                    if !appState.supportsProjects {
+                        WorkHead(title: Copy.Project.updateMac)
+                    } else if appState.projects.isEmpty {
+                        Text("No projects yet.") // words: draft
+                            .type(Sized.row)
+                            .foregroundStyle(HG.muted)
+                            .padding(.horizontal, Space.side)
+                            .padding(.top, Sized.top)
+                    } else {
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(appState.projects.enumerated()), id: \.element.id) { index, project in
+                                ProjectListRow(project: project, hasRule: index > 0) {
+                                    navigator.open(.project(project.path))
+                                }
+                            }
+                            Rule()
+                        }
+                        .padding(.horizontal, Space.side)
+                        .padding(.top, 8)
+                    }
+                }
+            }
+            .pullForNews {
+                dismissedOfflineKey = nil
+                await appState.refreshAll()
+            }
+        }
+    }
+}
+
+private struct ProjectListRow: View {
+    let project: ProjectRow
+    let hasRule: Bool
+    let onOpen: () -> Void
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let note = Self.summary(for: project)
+        let time = project.updatedAt.isEmpty ? "" : TimestampFormatter.short(project.updatedAt)
+
+        Button(action: onOpen) {
+            HStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 2) {
+                    RowText(title: project.name, note: note, isStrong: true)
+                    if typeSize.isAccessibilitySize, !time.isEmpty {
+                        Text(time)
+                            .type(.monoSmall)
+                            .foregroundStyle(HG.dim)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if !typeSize.isAccessibilitySize, !time.isEmpty {
+                    Text(time)
+                        .type(.monoSmall)
+                        .foregroundStyle(HG.dim)
+                        .fixedSize()
+                }
+                Chevron().foregroundStyle(HG.dim)
+            }
+            .padding(.vertical, 8)
+            .frame(minHeight: 62)
+            .overlay(alignment: .top) { if hasRule { Rule() } }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.row)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+    }
+
+    private static func summary(for project: ProjectRow) -> String {
+        var parts: [String] = []
+        if project.needsYou > 0 { parts.append("\(Copy.List.needsYou): \(CountWords.number(project.needsYou))") }
+        if project.ready > 0 { parts.append("\(Copy.List.ready): \(CountWords.number(project.ready))") }
+        if project.working > 0 { parts.append("\(Copy.List.working): \(CountWords.number(project.working))") }
+        if project.done > 0 { parts.append("\(Copy.List.done): \(CountWords.number(project.done))") }
+        return parts.isEmpty ? PathWords.short(project.path) : parts.joined(separator: ", ")
+    }
+}
