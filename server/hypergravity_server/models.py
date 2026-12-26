@@ -657,6 +657,32 @@ class Work(BaseModel):
         return out
 
 
+MoveState = Literal[
+    "idle",
+    "preparing",
+    "transferring",
+    "verifying",
+    "awaiting_finalize",
+    "committed",
+    "moved",
+    "rolled_back",
+]
+
+
+class SessionMove(BaseModel):
+    """Fenced ownership state for moving a session between places."""
+
+    held_by: str
+    epoch: int = 0
+    move_id: str | None = None
+    move_state: MoveState = "idle"
+    target_id: str | None = None
+    missing_env_keys: list[str] = Field(default_factory=list)
+    forked_from: str | None = None
+    forked_to: str | None = None
+    finalize_sent: bool = False
+
+
 class SessionSummary(BaseModel):
     id: str
     title: str
@@ -692,6 +718,15 @@ class SessionSummary(BaseModel):
     archived_at: str | None = None
     project_path: str | None = None
     branch: str | None = None
+    move: SessionMove | None = None
+
+    @model_serializer(mode="wrap")
+    def _dump(self, handler: Any, info: Any) -> dict[str, Any]:
+        # Omit `move` when unset so unmoved sessions match the existing JSON format.
+        out: dict[str, Any] = handler(self)
+        if self.move is None:
+            out.pop("move", None)
+        return out
 
     @property
     def is_in_copy(self) -> bool:

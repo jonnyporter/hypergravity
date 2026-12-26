@@ -33,7 +33,7 @@ from .devices import Devices, secret_id
 from .files.hiding import looks_secret, without_secrets
 from .files.keeping import key_of_this_mac
 from .models import ChatMessage, SessionSummary, ToolCallItem
-from .rights import allow, require_rights
+from .rights import allow, require_rights, writable_session
 from .tools import get_workspace_git_changes
 from .work_keeper import WorkKeeper
 
@@ -1722,7 +1722,7 @@ def register_guest_routes(
 
     @app.post(
         "/api/sessions/{session_id}/suggestions/{sid}",
-        dependencies=answer_guards,
+        dependencies=[*answer_guards, Depends(writable_session)],
     )
     async def review_guest_suggestion(
         session_id: str,

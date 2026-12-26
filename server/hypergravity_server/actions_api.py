@@ -38,7 +38,7 @@ from .project_config import (
     write_t3_script,
 )
 from .projects import Projects
-from .rights import allow
+from .rights import allow, writable_session
 from .terminal_api import has_terminal_access, require_terminal_access
 from .tools import without_secrets as without_secret_env
 from .work_projects import UNVERIFIED_STARTED_PREFIX, Program, matches_launch
@@ -550,7 +550,7 @@ def register_actions_routes(
             "updated_at": row.updated_at,
         }
 
-    @app.post("/api/sessions/{session_id}/setup/retry", dependencies=terminal_guards)
+    @app.post("/api/sessions/{session_id}/setup/retry", dependencies=[*terminal_guards, Depends(writable_session)])
     async def retry_session_setup(
         session_id: str,
         request: Request,

@@ -41,7 +41,7 @@ from .races import (
     RaceNotFound,
     RemoveLoserRequest,
 )
-from .rights import DO_ANSWER_STEPS, allow, caller_rights, require_rights
+from .rights import DO_ANSWER_STEPS, allow, caller_rights, require_rights, writable_session
 from .work_checkpoints import (
     Checkpoint,
     CheckpointConflict,
@@ -246,7 +246,7 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
     all_guards = [Depends(require_auth), allow("all")]
     mac_guards = [Depends(require_auth), Depends(require_this_mac), allow("mac_only")]
 
-    @app.post("/api/sessions/{session_id}/seen", dependencies=look_guards)
+    @app.post("/api/sessions/{session_id}/seen", dependencies=[*look_guards, Depends(writable_session)])
     async def mark_seen(session: Session, request: Request) -> SessionSummary:
         """A person has looked at the newest state, on any device."""
         keeper: WorkKeeper = request.app.state.work
@@ -282,7 +282,7 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
         except (CheckProblem, EngineProblem, GitProblem) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
-    @app.patch("/api/sessions/{session_id}/agreed", dependencies=all_guards, response_model=AgreedAnswer)
+    @app.patch("/api/sessions/{session_id}/agreed", dependencies=[*all_guards, Depends(writable_session)], response_model=AgreedAnswer)
     async def patch_agreed(session: Session, body: AgreedPatch, request: Request) -> Any:
         try:
             return await _agreed_of(request).patch(session, body)
@@ -298,7 +298,7 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
         except (CheckProblem, EngineProblem, GitProblem) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
-    @app.post("/api/sessions/{session_id}/comments", dependencies=all_guards)
+    @app.post("/api/sessions/{session_id}/comments", dependencies=[*all_guards, Depends(writable_session)])
     async def create_comment(
         session: Session, body: CreateCommentRequest, request: Request
     ) -> LineComment:
@@ -322,7 +322,7 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
         except sqlite3.IntegrityError as exc:
             raise HTTPException(status_code=404, detail="Session not found") from exc
 
-    @app.patch("/api/sessions/{session_id}/comments/{cid}", dependencies=all_guards)
+    @app.patch("/api/sessions/{session_id}/comments/{cid}", dependencies=[*all_guards, Depends(writable_session)])
     async def update_comment(
         session: Session, cid: str, body: UpdateCommentRequest, request: Request
     ) -> LineComment:
@@ -346,7 +346,7 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
         assert updated is not None
         return updated
 
-    @app.delete("/api/sessions/{session_id}/comments/{cid}", dependencies=all_guards)
+    @app.delete("/api/sessions/{session_id}/comments/{cid}", dependencies=[*all_guards, Depends(writable_session)])
     async def delete_comment(
         session: Session, cid: str, request: Request
     ) -> dict[str, bool]:
@@ -357,7 +357,7 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
             raise HTTPException(status_code=409, detail=words.COMMENT_ALREADY_SENT)
         return {"deleted": True}
 
-    @app.post("/api/sessions/{session_id}/parts/undo", dependencies=all_guards)
+    @app.post("/api/sessions/{session_id}/parts/undo", dependencies=[*all_guards, Depends(writable_session)])
     async def undo_session_part(
         session: Session, body: UndoPartRequest, request: Request
     ) -> dict[str, Any]:
@@ -375,7 +375,7 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
         except (ReviewConflict, GitProblem) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
-    @app.patch("/api/sessions/{session_id}/parts/include", dependencies=all_guards)
+    @app.patch("/api/sessions/{session_id}/parts/include", dependencies=[*all_guards, Depends(writable_session)])
     async def include_session_part(
         session: Session, body: IncludePartRequest, request: Request
     ) -> dict[str, Any]:
@@ -392,7 +392,7 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
         except (ReviewConflict, GitProblem) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
-    @app.put("/api/sessions/{session_id}/fine", dependencies=all_guards)
+    @app.put("/api/sessions/{session_id}/fine", dependencies=[*all_guards, Depends(writable_session)])
     async def put_session_fine(
         session: Session, body: FineMarkRequest, request: Request
     ) -> dict[str, Any]:
@@ -409,7 +409,7 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
         except (ReviewConflict, GitProblem) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
-    @app.post("/api/sessions/{session_id}/review", dependencies=all_guards, status_code=202)
+    @app.post("/api/sessions/{session_id}/review", dependencies=[*all_guards, Depends(writable_session)], status_code=202)
     async def start_session_review(
         session: Session, request: Request, body: ReviewRequest | None = None
     ) -> ChangeReview:
@@ -424,7 +424,7 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
         except (ReviewConflict, GitProblem) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
-    @app.delete("/api/sessions/{session_id}/review", dependencies=answer_guards)
+    @app.delete("/api/sessions/{session_id}/review", dependencies=[*answer_guards, Depends(writable_session)])
     async def cancel_session_review(
         session: Session, request: Request
     ) -> ChangeReview:
@@ -440,7 +440,7 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
         """What can be run in its project, how it stands, and what counts."""
         return await _checks(session, request)
 
-    @app.post("/api/sessions/{session_id}/checks", dependencies=all_guards)
+    @app.post("/api/sessions/{session_id}/checks", dependencies=[*all_guards, Depends(writable_session)])
     async def run_checks(session: Session, body: CheckRequest, request: Request) -> CheckAnswer:
         checker = request.app.state.work.checker
         try:
@@ -453,7 +453,7 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return await _checks(session, request)
 
-    @app.delete("/api/sessions/{session_id}/checks", dependencies=answer_guards)
+    @app.delete("/api/sessions/{session_id}/checks", dependencies=[*answer_guards, Depends(writable_session)])
     async def stop_checks(session: Session, request: Request) -> CheckAnswer:
         await request.app.state.work.checker.stop(session.id)
         return await _checks(session, request)
@@ -478,7 +478,7 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
         """Sends it on its way into main. How far it is stands in `landing`."""
         return await do_step(session, StepRequest(do="land", message=body.message), request)
 
-    @app.delete("/api/sessions/{session_id}/land", dependencies=answer_guards)
+    @app.delete("/api/sessions/{session_id}/land", dependencies=[*answer_guards, Depends(writable_session)])
     async def do_not_land(session: Session, request: Request) -> Work | None:
         await request.app.state.work.lander.stop(session.id)
         return (await as_it_is_now(session, request)).work

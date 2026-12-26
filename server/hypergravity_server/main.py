@@ -125,6 +125,7 @@ from .preview.api import register_preview_routes
 from .preview.browser_tools import browser_commands
 from .preview.simulators import SimulatorConflictError, SimulatorInputError, SimulatorService
 from .places.api import register_places_routes
+from .places.move import MoveManager
 from .places.registry import PlaceRegistry
 from .places.tunnels import TunnelManager
 from .projects import Projects
@@ -556,6 +557,14 @@ async def dispatch_ws_client_event(
     async def deny() -> None:
         await send_json({"type": "error", "message": words.INSUFFICIENT_RIGHTS})
 
+    async def blocked_by_move() -> bool:
+        checker = getattr(agent.keeper, "move_lock_reason", None)
+        reason = checker(session_id) if callable(checker) else None
+        if reason:
+            await send_json({"type": "error", "message": reason})
+            return True
+        return False
+
     if msg_type == "ping":
         if not has_rights(rights, "look"):
             await deny()
@@ -578,6 +587,8 @@ async def dispatch_ws_client_event(
     elif msg_type == "send_message":
         if not has_rights(rights, "all"):
             await deny()
+            return
+        if await blocked_by_move():
             return
         try:
             check_frame_size(payload)
@@ -624,6 +635,8 @@ async def dispatch_ws_client_event(
     elif msg_type == "steer":
         if not has_rights(rights, "all"):
             await deny()
+            return
+        if await blocked_by_move():
             return
         try:
             check_frame_size(payload)
@@ -673,6 +686,8 @@ async def dispatch_ws_client_event(
         if not has_rights(rights, "all"):
             await deny()
             return
+        if await blocked_by_move():
+            return
         steer_id = str(payload.get("steer_id") or "")
         removed = await agent.cancel_steer(session_id, steer_id)
         if not removed:
@@ -685,6 +700,8 @@ async def dispatch_ws_client_event(
     elif msg_type == "approval_decision":
         if not has_rights(rights, "answer"):
             await deny()
+            return
+        if await blocked_by_move():
             return
         approval_id = str(payload.get("approval_id") or "")
         decision = str(payload.get("decision") or "")
@@ -716,6 +733,8 @@ async def dispatch_ws_client_event(
         if not has_rights(rights, "answer"):
             await deny()
             return
+        if await blocked_by_move():
+            return
         question_id = str(payload.get("question_id") or "")
         answer = str(payload.get("answer") or "")
         outcome = await agent.resolve_question(
@@ -734,6 +753,8 @@ async def dispatch_ws_client_event(
     elif msg_type == "load_model":
         if not has_rights(rights, "all"):
             await deny()
+            return
+        if await blocked_by_move():
             return
         try:
             req = LoadModelRequest.model_validate(
@@ -1061,8 +1082,24 @@ def create_app(
         places = PlaceRegistry(config=cfg, lmstudio=lm_client, database=database)
         await places.start()
         tunnels = TunnelManager(places, own_port=cfg.port)
+        moves = MoveManager(
+            database=database,
+            agent=agent,
+            work=work,
+            projects=projects,
+            registry=places,
+            config=cfg,
+        )
+        work.moves = moves
+        await moves.start()
+        abort_retry_task: asyncio.Task[int] | None = (
+            asyncio.create_task(moves.retry_pending_aborts())
+            if any(rec.pending_abort_move_id for rec in moves._cache.values())
+            else None
+        )
         app.state.places = places
         app.state.tunnels = tunnels
+        app.state.moves = moves
         tools_store = ToolsStore(
             on_prune_tools=lambda server_id, names: prune_allowed_tools(database, projects, server_id, names)
         )
@@ -1265,6 +1302,10 @@ def create_app(
             await relay.stop()
             await guests.close()
             await devices.close()
+            if abort_retry_task is not None:
+                if not abort_retry_task.done():
+                    abort_retry_task.cancel()
+                await asyncio.gather(abort_retry_task, return_exceptions=True)
             await tunnels.close_all()
             await places.close()
             await terminal_sockets.close_all()
@@ -1626,10 +1667,15 @@ def create_app(
         work: WorkKeeper = request.app.state.work
         steps: WorkSteps = request.app.state.steps
 
+        if lock_reason := work.move_lock_reason(session_id):
+            raise HTTPException(status_code=409, detail=lock_reason)
+
         async with steps.lock_for(session_id):
             existing = await database.get_session(session_id)
             if existing is None:
                 raise HTTPException(status_code=404, detail="Session not found")
+            if lock_reason := work.move_lock_reason(session_id):
+                raise HTTPException(status_code=409, detail=lock_reason)
 
             updates = body.model_dump(exclude_none=True)
             later_changed = "later" in updates
@@ -1750,16 +1796,17 @@ def create_app(
         work: WorkKeeper = request.app.state.work
         steps: WorkSteps = request.app.state.steps
         if not undo:
-            session = await database.get_session(session_id)
-            if session is None:
-                raise HTTPException(status_code=404, detail="Session not found")
-            await agent.stop(session_id)
-            guest_proof_hashes = await request.app.state.guests.collect_session_proof_hashes(
-                session_id
-            )
-            deleted = await database.delete_session(session_id, only_live=True)
-            if not deleted:
-                raise HTTPException(status_code=404, detail="Session not found")
+            async with steps.lock_for(session_id):
+                session = await database.get_session(session_id)
+                if session is None:
+                    raise HTTPException(status_code=404, detail="Session not found")
+                if lock_reason := work.move_lock_reason(session_id):
+                    raise HTTPException(status_code=409, detail=lock_reason)
+                await agent.stop(session_id)
+                guest_proof_hashes = await request.app.state.guests.collect_session_proof_hashes(session_id)
+                deleted = await database.delete_session(session_id, only_live=True)
+                if not deleted:
+                    raise HTTPException(status_code=404, detail="Session not found")
             project_root = work.project_of(session)
             await work.cancel_setup(
                 session_id, session.workspace_path if session.is_in_copy else None
@@ -1798,6 +1845,8 @@ def create_app(
             session = await database.get_session(session_id)
             if session is None:
                 raise HTTPException(status_code=404, detail="Session not found")
+            if lock_reason := work.move_lock_reason(session_id):
+                raise HTTPException(status_code=409, detail=lock_reason)
             if work.is_landing_to_end(session_id):
                 raise HTTPException(status_code=409, detail=words.MERGE_IN_PROGRESS)
             await work.lander.stop(session_id)
@@ -1921,6 +1970,8 @@ def create_app(
         delete_tokens: dict[str, str] = request.app.state.delete_tokens
 
         async with steps.lock_for(session_id):
+            if lock_reason := work.move_lock_reason(session_id):
+                raise HTTPException(status_code=409, detail=lock_reason)
             if session_id in purging:
                 raise HTTPException(status_code=404, detail=words.CANNOT_RESTORE_SESSION)
             delete_tokens.pop(session_id, None)

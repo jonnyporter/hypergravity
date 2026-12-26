@@ -90,6 +90,8 @@ class WorkSteps:
     async def land_external(self, session_id: str, message: str | None) -> None:
         """Starts a landing approved via external MCP under the session's lock."""
         async with self.lock_for(session_id):
+            if reason := self._keeper.move_lock_reason(session_id):
+                raise StepRefused(reason)
             if self._keeper.is_paused(session_id):
                 raise StepRefused(words.NOT_OFFERED)
             session = await self._agent.db.get_session(session_id)
@@ -112,8 +114,12 @@ class WorkSteps:
         needed = "answer" if wanted.do in DO_ANSWER_STEPS else "all"
         if not has_rights(rights, needed):
             raise StepRefused(words.INSUFFICIENT_RIGHTS)
+        if reason := self._keeper.move_lock_reason(session.id):
+            raise StepRefused(reason)
         also: tuple[str, str, str, str, list[str]] | None = None
         async with self.lock_for(session.id):
+            if reason := self._keeper.move_lock_reason(session.id):
+                raise StepRefused(reason)
             if self._keeper.is_paused(session.id):
                 raise StepRefused(words.NOT_OFFERED)
             fresh = await self._agent.db.get_session(session.id)

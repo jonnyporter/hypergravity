@@ -46,7 +46,7 @@ def _received(source: str) -> dict[str, set[str]]:
 def _sent() -> dict[str, set[str]]:
     result: dict[str, set[str]] = defaultdict(set)
     for path in SERVER.rglob("*.py"):
-        if {"hyg", "places", "preview"}.intersection(path.parts) or path.name == "rules_runner.py":
+        if {"hyg", "places", "preview"}.intersection(path.relative_to(SERVER).parts) or path.name == "rules_runner.py":
             continue
         tree = ast.parse(path.read_text())
         for node in ast.walk(tree):

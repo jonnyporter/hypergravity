@@ -14,6 +14,15 @@ from .. import __version__, words
 from ..config import ConfigError
 from ..rights import allow
 from .bundle import BundleError, BundleSpec, RemoveError, install_confirm_facts
+from .move import (
+    AbortMoveRequest,
+    FinalizeMoveRequest,
+    MoveError,
+    MoveManager,
+    MoveSessionRequest,
+    ReceiveMoveRequest,
+    ReclaimSessionRequest,
+)
 from .registry import PlaceRegistry
 from .ssh import SshError
 from .tunnels import TunnelError, TunnelManager, serve_tunnel_websocket
@@ -64,6 +73,9 @@ def register_places_routes(
 
     def _tunnels(request: Request) -> TunnelManager:
         return request.app.state.tunnels
+
+    def _moves(request: Request) -> MoveManager:
+        return request.app.state.moves
 
     @app.get("/api/places", dependencies=look_guards)
     async def list_places(request: Request) -> dict[str, Any]:
@@ -193,3 +205,73 @@ def register_places_routes(
         if not await socket_is_allowed(websocket):
             return
         await serve_tunnel_websocket(websocket, port, websocket.app.state.config.port)
+
+    @app.post("/api/sessions/{session_id}/move", dependencies=all_guards)
+    async def move_session(
+        session_id: str,
+        body: MoveSessionRequest,
+        request: Request,
+    ) -> Any:
+        try:
+            if not body.confirm:
+                raise MoveError(409, words.MOVE_CONFLICT)
+            # Lock only the local state transition inside move_session, never network I/O,
+            # so concurrent writes get 409 immediately while transferring or awaiting finalize.
+            return await _moves(request).move_session(
+                session_id,
+                body.place_id,
+                target_path=body.target_path,
+                session_lock=request.app.state.steps.lock_for(session_id),
+            )
+        except MoveError as exc:
+            return JSONResponse(status_code=exc.status_code, content=exc.to_content())
+
+    @app.post("/api/sessions/{session_id}/move/reclaim", dependencies=all_guards)
+    async def reclaim_session(
+        session_id: str,
+        request: Request,
+        body: ReclaimSessionRequest | None = None,
+    ) -> Any:
+        try:
+            if body is not None and not body.fork:
+                raise MoveError(409, words.MOVE_CONFLICT)
+            return await _moves(request).reclaim_session(
+                session_id,
+                title=body.title if body is not None else None,
+                session_lock=request.app.state.steps.lock_for(session_id),
+            )
+        except MoveError as exc:
+            return JSONResponse(status_code=exc.status_code, content=exc.to_content())
+
+    @app.post("/api/places/move/receive", dependencies=all_guards)
+    async def receive_move(body: ReceiveMoveRequest, request: Request) -> Any:
+        try:
+            return await _moves(request).receive_move(
+                body,
+                caller_device_id=request.scope.get("phone"),
+                caller_device_kind=request.scope.get("device_kind"),
+            )
+        except MoveError as exc:
+            return JSONResponse(status_code=exc.status_code, content=exc.to_content())
+
+    @app.post("/api/places/move/finalize", dependencies=all_guards)
+    async def finalize_move(body: FinalizeMoveRequest, request: Request) -> Any:
+        try:
+            return await _moves(request).finalize_move(
+                body,
+                caller_device_id=request.scope.get("phone"),
+                caller_device_kind=request.scope.get("device_kind"),
+            )
+        except MoveError as exc:
+            return JSONResponse(status_code=exc.status_code, content=exc.to_content())
+
+    @app.post("/api/places/move/abort", dependencies=all_guards)
+    async def abort_move(body: AbortMoveRequest, request: Request) -> Any:
+        try:
+            return await _moves(request).abort_move(
+                body,
+                caller_device_id=request.scope.get("phone"),
+                caller_device_kind=request.scope.get("device_kind"),
+            )
+        except MoveError as exc:
+            return JSONResponse(status_code=exc.status_code, content=exc.to_content())

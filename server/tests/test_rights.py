@@ -184,6 +184,11 @@ _EXPECTED_SCOPES: dict[str, str] = {
     "POST /api/places/{place_id}/ports": "all",
     "DELETE /api/places/{place_id}/ports/{tunnel_id}": "all",
     "WS /ws/places/tunnel/{port}": "all",
+    "POST /api/sessions/{session_id}/move": "all",
+    "POST /api/sessions/{session_id}/move/reclaim": "all",
+    "POST /api/places/move/receive": "all",
+    "POST /api/places/move/finalize": "all",
+    "POST /api/places/move/abort": "all",
 }
 
 
@@ -920,6 +925,8 @@ async def test_work_steps_do_enforces_rights() -> None:
 async def test_dispatch_ws_client_event_gating() -> None:
     def make_agent() -> Any:
         agent = AsyncMock()
+        # Match AgentRunner default so keeper.move_lock_reason is not an unawaited AsyncMock coroutine.
+        agent.keeper = None
         agent.resolve_approval.return_value = ResolveOutcome("ok")
         agent.resolve_question.return_value = ResolveOutcome("ok")
         agent.cancel_steer.return_value = True

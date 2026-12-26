@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import secrets
+from collections.abc import AsyncIterator
 from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, WebSocket, WebSocketException
@@ -223,3 +224,17 @@ def verify_route_scopes(app: FastAPI) -> None:
         raise RuntimeError(
             "Routes missing valid allow(scope) declaration: " + ", ".join(sorted(problems))
         )
+
+async def writable_session(session_id: str, connection: HTTPConnection) -> AsyncIterator[None]:
+    """Serialize writes after authentication and rights checks, before reading session data."""
+    state = connection.app.state
+    check = getattr(getattr(state, "work", None), "move_lock_reason", None)
+    if check is None or not hasattr(state, "steps"):
+        yield
+        return
+    if reason := check(session_id):
+        raise HTTPException(status_code=409, detail=reason)
+    async with state.steps.lock_for(session_id):
+        if reason := check(session_id):
+            raise HTTPException(status_code=409, detail=reason)
+        yield

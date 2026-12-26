@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import os
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import AsyncExitStack, asynccontextmanager
+from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, Query, Request, Response, WebSocket, WebSocketDisconnect
@@ -105,6 +107,103 @@ class AnswerSecretRequest(BaseModel):
 def may_see_keys(connection: HTTPConnection) -> bool:
     """Only callers with 'all' or 'mac_only' rights may read or write secret values."""
     return caller_rights(connection) in ("all", "mac_only")
+
+
+def _session_move_lock(state: Any, session_id: str) -> str | None:
+    checker = getattr(state.work, "move_lock_reason", None)
+    return checker(session_id) if callable(checker) else None
+
+
+def _paths_overlap(a: str, b: str) -> bool:
+    if a == b:
+        return True
+    pa, pb = Path(a), Path(b)
+    return pa.is_relative_to(pb) or pb.is_relative_to(pa)
+
+
+async def _affected_session_ids(
+    state: Any,
+    place: Place,
+    *,
+    env_spread: bool = False,
+    everywhere: Sequence[str] = (),
+) -> list[str]:
+    sessions = await state.db.list_sessions()
+    ids: set[str] = set()
+    if place.session is not None:
+        ids.add(place.session.id)
+        if env_spread:
+            is_copy = bool(place.session.is_in_copy and place.session.copy_of)
+            if not is_copy or everywhere:
+                project_root = os.path.realpath(
+                    place.session.copy_of
+                    if is_copy and place.session.copy_of
+                    else place.folder
+                )
+                for session in sessions:
+                    if session.id == place.session.id:
+                        continue
+                    if session.is_in_copy and session.copy_of:
+                        if _paths_overlap(os.path.realpath(session.copy_of), project_root):
+                            ids.add(session.id)
+                    elif is_copy and _paths_overlap(
+                        os.path.realpath(session.workspace_path), project_root
+                    ):
+                        ids.add(session.id)
+    else:
+        target = os.path.realpath(place.folder)
+        for session in sessions:
+            if _paths_overlap(os.path.realpath(session.workspace_path), target):
+                ids.add(session.id)
+            elif (
+                env_spread
+                and session.is_in_copy
+                and session.copy_of
+                and _paths_overlap(os.path.realpath(session.copy_of), target)
+            ):
+                ids.add(session.id)
+    return sorted(ids)
+
+
+@asynccontextmanager
+async def _session_locks(state: Any, session_ids: Sequence[str]) -> AsyncIterator[None]:
+    steps = getattr(state, "steps", None)
+    lock_for = getattr(steps, "lock_for", None)
+    if not callable(lock_for):
+        yield
+        return
+    # Acquire in sorted order so concurrent overlapping writes never deadlock.
+    async with AsyncExitStack() as stack:
+        for sid in sorted(set(session_ids)):
+            await stack.enter_async_context(lock_for(sid))
+        yield
+
+
+async def _ensure_env_spread_writable(
+    state: Any,
+    place: Place,
+    *,
+    everywhere: Sequence[str] = (),
+) -> None:
+    moves = getattr(state, "moves", None)
+    checker = getattr(moves, "lock_reason_for_env_spread", None)
+    if callable(checker):
+        sessions = await state.db.list_sessions()
+        if reason := checker(place.folder, place.session, sessions, everywhere=everywhere):
+            raise Refused(409, reason)
+
+
+async def _ensure_place_writable(state: Any, place: Place) -> None:
+    if place.session is not None:
+        if reason := _session_move_lock(state, place.session.id):
+            raise Refused(409, reason)
+        return
+    moves = getattr(state, "moves", None)
+    folder_checker = getattr(moves, "lock_reason_for_folder", None)
+    if callable(folder_checker):
+        sessions = await state.db.list_sessions()
+        if reason := folder_checker(place.folder, sessions):
+            raise Refused(409, reason)
 
 
 async def place_for(connection: HTTPConnection, session: str | None, project: str | None) -> Place:
@@ -260,33 +359,59 @@ def register_file_routes(
 
     @app.put("/api/files/save", dependencies=all_guards)
     async def save_file(place: AnyPlace, body: SaveRequest, request: Request) -> dict[str, Any]:
+        await _ensure_place_writable(request.app.state, place)
         await _wait_for_watches(request.app.state)
         require_rights(request, "all")
-        return await files(request).save(
-            place, body.path, body.text, body.based_on, body.base, may_see=may_see_keys(request)
-        )
+        ids = await _affected_session_ids(request.app.state, place)
+        async with _session_locks(request.app.state, ids):
+            await _ensure_place_writable(request.app.state, place)
+            return await files(request).save(
+                place, body.path, body.text, body.based_on, body.base, may_see=may_see_keys(request)
+            )
 
     @app.post("/api/files/new", dependencies=all_guards)
     async def new_file(place: OwnPlace, body: NewRequest, request: Request) -> dict[str, Any]:
-        made = await files(request).new(place, body.path, body.text, is_folder=body.is_folder)
+        await _ensure_place_writable(request.app.state, place)
+        ids = await _affected_session_ids(request.app.state, place)
+        async with _session_locks(request.app.state, ids):
+            await _ensure_place_writable(request.app.state, place)
+            made = await files(request).new(place, body.path, body.text, is_folder=body.is_folder)
         finder(request).look_again()
         return made
 
     @app.post("/api/files/rename", dependencies=all_guards)
     async def rename_file(place: OwnPlace, body: RenameRequest, request: Request) -> dict[str, Any]:
-        moved = await files(request).rename(place, body.path, body.to)
+        await _ensure_place_writable(request.app.state, place)
+        ids = await _affected_session_ids(request.app.state, place)
+        async with _session_locks(request.app.state, ids):
+            await _ensure_place_writable(request.app.state, place)
+            moved = await files(request).rename(place, body.path, body.to)
         finder(request).look_again()
         return moved
 
     @app.post("/api/files/delete", dependencies=all_guards)
     async def delete_file(place: OwnPlace, body: PathRequest, request: Request) -> dict[str, Any]:
-        gone = await files(request).delete(place, body.path)
+        await _ensure_place_writable(request.app.state, place)
+        ids = await _affected_session_ids(request.app.state, place)
+        async with _session_locks(request.app.state, ids):
+            await _ensure_place_writable(request.app.state, place)
+            gone = await files(request).delete(place, body.path)
         finder(request).look_again()
         return gone
 
     @app.post("/api/files/undo", dependencies=all_guards)
-    async def undo_delete(place: OwnPlace, body: UndoRequest, request: Request) -> dict[str, Any]:
-        back = await files(request).undo(body.undo, place)
+    async def undo_delete(
+        body: UndoRequest, request: Request, session: str | None = None, project: str | None = None
+    ) -> dict[str, Any]:
+        if session is None and project is None:
+            deleted = files(request)._deleted.get(body.undo)
+            if deleted is not None:
+                await _ensure_place_writable(request.app.state, deleted.place)
+        place = await _own_place(await place_for(request, session, project))
+        ids = await _affected_session_ids(request.app.state, place)
+        async with _session_locks(request.app.state, ids):
+            await _ensure_place_writable(request.app.state, place)
+            back = await files(request).undo(body.undo, place)
         finder(request).look_again()
         return back
 
@@ -296,14 +421,22 @@ def register_file_routes(
 
     @app.post("/api/files/dropped/{id}/back", dependencies=all_guards)
     async def bring_lines_back(place: OwnPlace, id: str, request: Request) -> dict[str, Any]:
+        await _ensure_place_writable(request.app.state, place)
         await _wait_for_watches(request.app.state)
         require_rights(request, "all")
-        return await files(request).bring_back(place, id)
+        ids = await _affected_session_ids(request.app.state, place)
+        async with _session_locks(request.app.state, ids):
+            await _ensure_place_writable(request.app.state, place)
+            return await files(request).bring_back(place, id)
 
     @app.delete("/api/files/dropped/{id}", dependencies=all_guards)
     async def let_lines_go(place: OwnPlace, id: str, request: Request) -> dict[str, Any]:
-        await files(request).let_go(place, id)
-        return {}
+        await _ensure_place_writable(request.app.state, place)
+        ids = await _affected_session_ids(request.app.state, place)
+        async with _session_locks(request.app.state, ids):
+            await _ensure_place_writable(request.app.state, place)
+            await files(request).let_go(place, id)
+            return {}
 
     @app.get("/api/files/names", dependencies=look_guards)
     async def find_names(
@@ -335,24 +468,44 @@ def register_file_routes(
     async def save_values(place: OwnPlace, body: SaveKeysRequest, request: Request) -> dict[str, Any]:
         if body.set:
             need_a_safe_way(request)
+        await _ensure_place_writable(request.app.state, place)
+        await _ensure_env_spread_writable(request.app.state, place, everywhere=body.everywhere)
         await _wait_for_watches(request.app.state)
         require_rights(request, "all")
-        return await keys(request).save(
-            place, body.path, body.set, remove=body.remove, take=body.take, everywhere=body.everywhere,
-            only_new=body.only_new,
-        )  # fmt: skip
+        ids = await _affected_session_ids(
+            request.app.state, place, env_spread=True, everywhere=body.everywhere
+        )
+        async with _session_locks(request.app.state, ids):
+            await _ensure_place_writable(request.app.state, place)
+            await _ensure_env_spread_writable(request.app.state, place, everywhere=body.everywhere)
+            return await keys(request).save(
+                place, body.path, body.set, remove=body.remove, take=body.take, everywhere=body.everywhere,
+                only_new=body.only_new,
+            )  # fmt: skip
 
     @app.post("/api/env/paste", dependencies=with_values)
     async def paste_values(place: OwnPlace, body: PasteKeysRequest, request: Request) -> dict[str, Any]:
+        await _ensure_place_writable(request.app.state, place)
+        await _ensure_env_spread_writable(request.app.state, place)
         await _wait_for_watches(request.app.state)
         require_rights(request, "all")
-        return await keys(request).paste(place, body.path, body.text, body.replaces)
+        ids = await _affected_session_ids(request.app.state, place, env_spread=True)
+        async with _session_locks(request.app.state, ids):
+            await _ensure_place_writable(request.app.state, place)
+            await _ensure_env_spread_writable(request.app.state, place)
+            return await keys(request).paste(place, body.path, body.text, body.replaces)
 
     @app.post("/api/env/make", dependencies=all_guards)
     async def make_from_example(place: OwnPlace, body: MakeKeysRequest, request: Request) -> dict[str, Any]:
+        await _ensure_place_writable(request.app.state, place)
+        await _ensure_env_spread_writable(request.app.state, place)
         await _wait_for_watches(request.app.state)
         require_rights(request, "all")
-        return await keys(request).make(place, body.path)
+        ids = await _affected_session_ids(request.app.state, place, env_spread=True)
+        async with _session_locks(request.app.state, ids):
+            await _ensure_place_writable(request.app.state, place)
+            await _ensure_env_spread_writable(request.app.state, place)
+            return await keys(request).make(place, body.path)
 
     @app.get("/api/env/kept", dependencies=look_guards)
     async def kept_keys(place: OwnPlace, request: Request) -> list[dict[str, Any]]:
@@ -362,16 +515,43 @@ def register_file_routes(
     async def put_back_keys(
         place: OwnPlace, id: str, body: PutBackKeysRequest, request: Request
     ) -> dict[str, Any]:
+        await _ensure_place_writable(request.app.state, place)
+        await _ensure_env_spread_writable(request.app.state, place)
         await _wait_for_watches(request.app.state)
         require_rights(request, "all")
-        return await losses(request).back(place, id, body.names)
+        ids = await _affected_session_ids(request.app.state, place, env_spread=True)
+        async with _session_locks(request.app.state, ids):
+            await _ensure_place_writable(request.app.state, place)
+            await _ensure_env_spread_writable(request.app.state, place)
+            return await losses(request).back(place, id, body.names)
 
     @app.post("/api/secrets/{id}", dependencies=with_values)
     async def answer_secret(id: str, body: AnswerSecretRequest, request: Request) -> dict[str, Any]:
+        pending = asked(request)._cards.get(id)
+        if pending is not None and (reason := _session_move_lock(request.app.state, pending.session_id)):
+            raise Refused(409, reason)
         await _wait_for_watches(request.app.state)
         require_rights(request, "all")
-        await asked(request).answer(id, body.value, refused=body.refused)
-        return {}
+        pending = asked(request)._cards.get(id)
+        ids: list[str] = []
+        if pending is not None:
+            pending_session = await request.app.state.db.get_session(pending.session_id)
+            if pending_session is not None:
+                ids = await _affected_session_ids(
+                    request.app.state,
+                    Place(pending_session.workspace_path, pending_session),
+                    env_spread=True,
+                )
+            else:
+                ids = [pending.session_id]
+        async with _session_locks(request.app.state, ids):
+            pending = asked(request)._cards.get(id)
+            if pending is not None and (
+                reason := _session_move_lock(request.app.state, pending.session_id)
+            ):
+                raise Refused(409, reason)
+            await asked(request).answer(id, body.value, refused=body.refused)
+            return {}
 
     @app.websocket(FILES_SOCKET, dependencies=[allow("look")])
     async def files_socket(websocket: WebSocket) -> None:

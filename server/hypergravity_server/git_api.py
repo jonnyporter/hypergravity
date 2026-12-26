@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable, Coroutine
+from contextlib import nullcontext
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
@@ -35,6 +36,19 @@ async def _found(session_id: str, request: Request) -> SessionSummary:
 Session = Annotated[SessionSummary, Depends(_found)]
 
 
+def _ensure_writable(session: SessionSummary, request: Request) -> None:
+    checker = getattr(request.app.state.work, "move_lock_reason", None)
+    reason = checker(session.id) if callable(checker) else None
+    if reason:
+        raise HTTPException(status_code=409, detail=reason)
+
+
+def _session_lock(request: Request, session_id: str) -> Any:
+    steps = getattr(request.app.state, "steps", None)
+    lock_for = getattr(steps, "lock_for", None)
+    return lock_for(session_id) if callable(lock_for) else nullcontext()
+
+
 def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
     look_guards = [Depends(require_auth), allow("look")]
     all_guards = [Depends(require_auth), allow("all")]
@@ -57,66 +71,81 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
 
     @app.post("/api/sessions/{session_id}/git/commit", dependencies=all_guards)
     async def commit(session: Session, body: CommitRequest, request: Request) -> dict[str, str | None]:
-        keeper = request.app.state.work
-        record = keeper.record_of(session.id)
-        only = None if session.is_in_copy else keeper.own_files(session.id)
-        excluded_parts = (
-            {path: list(ids) for path, ids in record.excluded_parts.items() if ids}
-            if record is not None
-            else {}
-        )
-        before_keys = await part_keys_for_excluded(session.workspace_path, excluded_parts, only=only)
-        name = await tried(
-            git_work.commit(
-                session.workspace_path, body.message, only=only, excluded_parts=excluded_parts or None
+        _ensure_writable(session, request)
+        async with _session_lock(request, session.id):
+            _ensure_writable(session, request)
+            keeper = request.app.state.work
+            record = keeper.record_of(session.id)
+            only = None if session.is_in_copy else keeper.own_files(session.id)
+            excluded_parts = (
+                {path: list(ids) for path, ids in record.excluded_parts.items() if ids}
+                if record is not None
+                else {}
             )
-        )
-        await shift_excluded_after_commit(
-            session.id,
-            workspace_path=session.workspace_path,
-            before_keys=before_keys,
-            committed_excluded=excluded_parts,
-            keeper=keeper,
-        )
-        keeper.look_soon(session.id)
-        pushed: str | None = None
-        if body.push:
-            try:
-                pushed = await git_work.push(session.workspace_path)
-            except GitProblem as exc:
-                # The first half is done, and nobody should do it again.
-                raise HTTPException(
-                    status_code=409, detail=f"Committed as {name}, not pushed. {exc}"
-                ) from exc
-        return {"commit": name, "pushed": pushed}
+            before_keys = await part_keys_for_excluded(session.workspace_path, excluded_parts, only=only)
+            name = await tried(
+                git_work.commit(
+                    session.workspace_path, body.message, only=only, excluded_parts=excluded_parts or None
+                )
+            )
+            await shift_excluded_after_commit(
+                session.id,
+                workspace_path=session.workspace_path,
+                before_keys=before_keys,
+                committed_excluded=excluded_parts,
+                keeper=keeper,
+            )
+            keeper.look_soon(session.id)
+            pushed: str | None = None
+            if body.push:
+                try:
+                    pushed = await git_work.push(session.workspace_path)
+                except GitProblem as exc:
+                    # The first half is done, and nobody should do it again.
+                    raise HTTPException(
+                        status_code=409, detail=f"Committed as {name}, not pushed. {exc}"
+                    ) from exc
+            return {"commit": name, "pushed": pushed}
 
     @app.post("/api/sessions/{session_id}/git/push", dependencies=all_guards)
     async def push(session: Session, request: Request) -> dict[str, str]:
-        pushed = await tried(git_work.push(session.workspace_path))
-        request.app.state.work.look_soon(session.id)
-        return {"pushed": pushed}
+        _ensure_writable(session, request)
+        async with _session_lock(request, session.id):
+            _ensure_writable(session, request)
+            pushed = await tried(git_work.push(session.workspace_path))
+            request.app.state.work.look_soon(session.id)
+            return {"pushed": pushed}
 
     @app.post("/api/sessions/{session_id}/git/bring-back", dependencies=all_guards)
     async def bring_back(session: Session, request: Request) -> dict[str, str]:
-        if session.copy_of is None or not session.is_in_copy:
-            raise HTTPException(status_code=409, detail="This session doesn’t have a copy.")
-        into = await tried(git_work.bring_back(session.workspace_path, session.copy_of))
-        request.app.state.work.look_soon(session.id)
-        return {"into": into}
+        _ensure_writable(session, request)
+        async with _session_lock(request, session.id):
+            _ensure_writable(session, request)
+            if session.copy_of is None or not session.is_in_copy:
+                raise HTTPException(status_code=409, detail="This session doesn’t have a copy.")
+            into = await tried(git_work.bring_back(session.workspace_path, session.copy_of))
+            request.app.state.work.look_soon(session.id)
+            return {"into": into}
 
     @app.post("/api/sessions/{session_id}/git/branch", dependencies=all_guards)
-    async def new_branch(session: Session, body: BranchRequest) -> dict[str, str]:
-        return {"branch": await tried(git_work.new_branch(session.workspace_path, body.name))}
+    async def new_branch(session: Session, body: BranchRequest, request: Request) -> dict[str, str]:
+        _ensure_writable(session, request)
+        async with _session_lock(request, session.id):
+            _ensure_writable(session, request)
+            return {"branch": await tried(git_work.new_branch(session.workspace_path, body.name))}
 
     @app.post("/api/sessions/{session_id}/git/pull-request", dependencies=all_guards)
     async def open_pull_request(session: Session, body: PullRequestRequest, request: Request) -> PullRequest:
-        made = await tried(
-            git_work.open_pull_request(
-                session.workspace_path, body.title, body.body, draft=body.draft
+        _ensure_writable(session, request)
+        async with _session_lock(request, session.id):
+            _ensure_writable(session, request)
+            made = await tried(
+                git_work.open_pull_request(
+                    session.workspace_path, body.title, body.body, draft=body.draft
+                )
             )
-        )
-        await request.app.state.work.requests.opened(session.id, made)
-        return made
+            await request.app.state.work.requests.opened(session.id, made)
+            return made
 
     @app.get("/api/sessions/{session_id}/restore", dependencies=look_guards)
     async def look_back(
@@ -126,33 +155,36 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
 
     @app.post("/api/sessions/{session_id}/restore", dependencies=all_guards)
     async def go_back(session: Session, body: RestoreRequest, request: Request) -> Restore:
-        if request.app.state.agent.is_running(session.id):
-            raise HTTPException(status_code=409, detail="The agent is still working. Stop it first.")
-        for other in await request.app.state.db.list_sessions():
-            if other.workspace_path == session.workspace_path and request.app.state.agent.is_running(other.id):
-                raise HTTPException(
-                    status_code=409, detail=f"“{other.title}” is working in this folder. Stop it first."
-                )
-        found = await tried(git_work.go_back(session.workspace_path, session.id, body.message_id))
-        if found.files:
-            project_path = request.app.state.work.project_of(session)
-            extra = [session.workspace_path]
-            if session.copy_of:
-                extra.append(session.copy_of)
-            try:
-                async with asyncio.timeout(_RECORD_TIMEOUT_SECONDS):
-                    if body.message_id == "undo":
-                        await request.app.state.agent.outcomes.undo_last_revert(session.id)
-                    else:
-                        await request.app.state.agent.outcomes.record_revert(
-                            session_id=session.id,
-                            project_path=project_path,
-                            agent_id=session.agent_id,
-                            model_id=session.model_id,
-                            detail=words.reverted_files(len(found.files)),
-                            extra_folders=extra,
-                        )
-            except Exception as exc:
-                logger.warning("Could not record revert outcome: %s", type(exc).__name__)
-        request.app.state.work.look_soon(session.id)
-        return found
+        _ensure_writable(session, request)
+        async with _session_lock(request, session.id):
+            _ensure_writable(session, request)
+            if request.app.state.agent.is_running(session.id):
+                raise HTTPException(status_code=409, detail="The agent is still working. Stop it first.")
+            for other in await request.app.state.db.list_sessions():
+                if other.workspace_path == session.workspace_path and request.app.state.agent.is_running(other.id):
+                    raise HTTPException(
+                        status_code=409, detail=f"“{other.title}” is working in this folder. Stop it first."
+                    )
+            found = await tried(git_work.go_back(session.workspace_path, session.id, body.message_id))
+            if found.files:
+                project_path = request.app.state.work.project_of(session)
+                extra = [session.workspace_path]
+                if session.copy_of:
+                    extra.append(session.copy_of)
+                try:
+                    async with asyncio.timeout(_RECORD_TIMEOUT_SECONDS):
+                        if body.message_id == "undo":
+                            await request.app.state.agent.outcomes.undo_last_revert(session.id)
+                        else:
+                            await request.app.state.agent.outcomes.record_revert(
+                                session_id=session.id,
+                                project_path=project_path,
+                                agent_id=session.agent_id,
+                                model_id=session.model_id,
+                                detail=words.reverted_files(len(found.files)),
+                                extra_folders=extra,
+                            )
+                except Exception as exc:
+                    logger.warning("Could not record revert outcome: %s", type(exc).__name__)
+            request.app.state.work.look_soon(session.id)
+            return found

@@ -4198,3 +4198,77 @@ AUDIO_INVALID: Sentence = (
 AUDIO_BAD_FORMAT: Sentence = (
     "Only audio/mp4 clips are supported. Record a clip again or dictate instead."
 )
+# Session move requested to the same computer that already holds it.
+# words: draft
+MOVE_SAME_PLACE: Sentence = "This session is already on this computer."
+
+# Session move requested while a run, check, landing, or restore is active.
+# words: draft
+MOVE_WHILE_WORKING: Sentence = "Stop the session before moving it to another computer."
+
+# Folder has no Git remote and no target path was specified.
+# words: draft
+MOVE_NO_REMOTE_TARGET: Sentence = "Pick a matching project folder on that computer before moving."
+
+# Target folder's canonical Git remote does not match the source project.
+# words: draft
+MOVE_REMOTE_MISMATCH: Sentence = "That folder doesn’t have the same Git remote."
+
+# Target computer is offline or missing its helper.
+# words: draft
+MOVE_TARGET_NOT_READY: Sentence = "That computer isn’t ready to receive sessions yet."
+
+# Target computer lacks enough free disk space for the move.
+# words: draft
+MOVE_TARGET_LOW_DISK: Sentence = "That computer doesn’t have enough free disk space for this move."
+
+# Exported session archive exceeds the inline transport cap.
+# words: draft
+MOVE_BUNDLE_TOO_LARGE: Sentence = "This session is too large to move right now."
+
+# Fork-on-reclaim requested on a session that is not interrupted or moved.
+# words: draft
+MOVE_NOT_INTERRUPTED: Sentence = "This session isn’t waiting for recovery."
+
+# Move or receive targeted a session already fenced as moved.
+# words: draft
+MOVE_ALREADY_MOVED: Sentence = "This session was already moved to another computer."
+
+# Move epoch, ID, or state does not match the stored fencing row.
+# words: draft
+MOVE_CONFLICT: Sentence = "This move no longer matches the session’s current state."
+
+# Incoming move archive failed SHA-256 verification.
+# words: draft
+MOVE_CHECKSUM_MISMATCH: Sentence = "Move checksum didn’t match. Nothing was changed."
+
+# Transport dropped mid-move.
+# words: draft
+MOVE_DROPPED: Sentence = "Connection dropped during move."
+
+
+# Write blocked while a session is transferring, verifying, or awaiting finalize.
+# words: draft
+def move_in_progress(place_name: str | None = None) -> Sentence:
+    if place_name:
+        return f"Moving to {place_name}. Wait until it finishes."
+    return "This session is moving right now. Wait until it finishes."
+
+
+# Write blocked because another place owns this session.
+# words: draft
+def move_held_elsewhere(place_name: str | None = None) -> Sentence:
+    if place_name:
+        return f"This session is on {place_name}. Open it there or fork it here."
+    return "This session is held on another computer. Fork it here to keep working."
+
+
+# Move refused because Git history tracks one or more secret files.
+# words: draft
+def move_blocked_by_secrets(paths: list[str]) -> Sentence:
+    shown = ", ".join(paths[:5])
+    more = f" and {len(paths) - 5} more" if len(paths) > 5 else ""
+    return f"Tracked secret files block moving: {shown}{more}."
+
+# words: draft
+MOVE_HISTORY_SECRET: Sentence = "A possible secret in the project history blocked the move."

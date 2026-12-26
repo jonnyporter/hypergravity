@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from . import words
 from .clients import is_this_mac
+from .rights import writable_session
 from .git_api import Session
 from .models import Work
 from .projects import Project
@@ -390,7 +391,7 @@ def register_tools_routes(app: FastAPI, require_auth: Guard, require_this_mac: G
         await shown.wait()
         return {"status": "shown"}
 
-    @app.post("/api/sessions/{session_id}/reset-care", dependencies=guards, response_model=Work)
+    @app.post("/api/sessions/{session_id}/reset-care", dependencies=[*guards, Depends(writable_session)], response_model=Work)
     async def reset_care(session: Session, request: Request) -> Work:
         await request.app.state.work.reset_care(session.id)
         work = (await as_it_is_now(session, request)).work

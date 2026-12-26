@@ -156,8 +156,11 @@ def find_program(name: str, path: str) -> str | None:
         if not folder:
             continue
         candidate = Path(folder) / name
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            return str(candidate)
+        try:
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                return str(candidate)
+        except PermissionError:
+            continue
     return None
 
 

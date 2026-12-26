@@ -35,7 +35,7 @@ from .git_merge import with_marks
 from .git_run import GitProblem
 from .git_work import _main_branch, current_branch, project_of, takes_pull_requests, tip_of
 from .hyg.words import given
-from .models import ApprovalRequest, Asked, LastRun, LeftOut, SessionSummary, ToolCallItem, Work, WorkAsks, WorkLanding
+from .models import ApprovalRequest, Asked, LastRun, LeftOut, SessionMove, SessionSummary, ToolCallItem, Work, WorkAsks, WorkLanding
 from .preview.browser_tools import (
     BROWSER_TOOL_NAMES,
     PREVIEW_INPUT_TOOL_NAMES,
@@ -86,6 +86,7 @@ if TYPE_CHECKING:
     from .agent import AgentRunner, ResolveOutcome
     from .files.pages import Files
     from .notifications import Notifications
+    from .places.move import MoveManager
 
 logger = logging.getLogger(__name__)
 
@@ -240,6 +241,7 @@ class WorkKeeper:
         self.night: Any | None = None
         self._week_store: WeekStore | None = None
         self.on_branch_merged: Callable[..., Any] | None = None
+        self.moves: MoveManager | None = None
         engine.on_change = self._changed
         agent.keeper = self
         agent.broadcaster.on_event = self.hear
@@ -360,6 +362,15 @@ class WorkKeeper:
         )  # fmt: skip
         return work_of(session, record, now, scrub=lambda text: self._scrub_text(session.id, text))
 
+    def move_for(self, session_id: str) -> SessionMove | None:
+        return self.moves.summary_for(session_id) if self.moves is not None else None
+
+    def move_lock_reason(self, session_id: str) -> str | None:
+        return self.moves.lock_reason(session_id) if self.moves is not None else None
+
+    def is_move_locked(self, session_id: str) -> bool:
+        return self.move_lock_reason(session_id) is not None
+
     def with_work(self, session: SessionSummary) -> SessionSummary:
         """For someone who looks at it now."""
         if session.id not in self._paused and self.live(session.id).is_stale:
@@ -380,6 +391,7 @@ class WorkKeeper:
                 "work": work,
                 "project_path": self.project_of(session),
                 "branch": branch,
+                "move": self.move_for(session.id),
             }
         )
 
@@ -751,6 +763,8 @@ class WorkKeeper:
 
     async def external_bring_in_problem(self, session: SessionSummary) -> str | None:
         """Why an external `bring_in` request may not land this session now, or `None`."""
+        if reason := self.move_lock_reason(session.id):
+            return reason
         if self.is_paused(session.id):
             return words.NOT_OFFERED
         record = self._records.get(session.id)
@@ -1520,7 +1534,7 @@ class WorkKeeper:
     ) -> None:
         """Before an agent hears a message. Notes how the folder is, so that what it changes can be
         told from what others did before."""
-        if session.id in self._paused:
+        if session.id in self._paused or self.is_move_locked(session.id):
             return
         live = self.live(session.id)
         record = self._records.get(session.id)
@@ -1605,6 +1619,8 @@ class WorkKeeper:
     ) -> None:
         """It counts like a change of the agent. Each one is a path, as seen from the folder of the session, with its
         version before and after. `files` are all that are other ones now, also those in a folder."""
+        if session.id in self._paused or self.is_move_locked(session.id):
+            return
         record = self._records.get(session.id)
         if record is None or record.folder != session.workspace_path:
             await self.created(session)

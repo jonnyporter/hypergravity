@@ -1585,6 +1585,12 @@ class AgentRunner:
         await self.db.close_open_runs()
         return await self.db.cancel_all_pending()
 
+    def _move_lock_reason(self, session_id: str) -> str | None:
+        if self.keeper is None:
+            return None
+        checker = getattr(self.keeper, "move_lock_reason", None)
+        return checker(session_id) if callable(checker) else None
+
     def is_running(self, session_id: str) -> bool:
         rt = self._runtimes.get(session_id)
         if rt is None:
@@ -2084,6 +2090,8 @@ class AgentRunner:
                 "conflict",
                 "Approval doesn’t belong to this session.",
             )
+        if lock_reason := self._move_lock_reason(session_id):
+            return ResolveOutcome("conflict", lock_reason)
 
         if decision == "approve_always":
             await self._wait_pending_taint(session_id)
@@ -2117,6 +2125,8 @@ class AgentRunner:
             return ResolveOutcome("invalid", app_words.NOT_OFFERED)
         rt = self._rt(session_id)
         async with rt.lock:
+            if lock_reason := self._move_lock_reason(session_id):
+                return ResolveOutcome("conflict", lock_reason)
             if decision == "approve_always" and self.tainted_by(session_id):
                 return ResolveOutcome("invalid", app_words.NOT_OFFERED)
             if decision in ("approve_always", "approve_session") and await self.is_rule_session(session_id):
@@ -2405,6 +2415,8 @@ class AgentRunner:
                 "conflict",
                 "Question doesn’t belong to this session.",
             )
+        if lock_reason := self._move_lock_reason(session_id):
+            return ResolveOutcome("conflict", lock_reason)
 
         cleaned = answer.strip()
         if not cleaned:
@@ -2423,6 +2435,8 @@ class AgentRunner:
 
         rt = self._rt(session_id)
         async with rt.lock:
+            if lock_reason := self._move_lock_reason(session_id):
+                return ResolveOutcome("conflict", lock_reason)
             has_live, waiter_run_id = self.questions.has_live_waiter(
                 question_id, session_id=session_id
             )
@@ -2467,6 +2481,11 @@ class AgentRunner:
                 session_id, {"type": "error", "message": app_words.PHONE_SESSION_READ_ONLY}
             )
             return
+        if lock_reason := self._move_lock_reason(session_id):
+            await self.broadcaster.broadcast(
+                session_id, {"type": "error", "message": lock_reason}
+            )
+            return
 
         try:
             validated = LoadModelRequest(
@@ -2480,7 +2499,20 @@ class AgentRunner:
             )
             return
 
-        existing = self._load_tasks.get(session_id)
+        rt = self._rt(session_id)
+        async with rt.lock:
+            if lock_reason := self._move_lock_reason(session_id):
+                locked = lock_reason
+                existing = None
+            else:
+                locked = None
+                existing = self._load_tasks.pop(session_id, None)
+        if locked is not None:
+            await self.broadcaster.broadcast(
+                session_id, {"type": "error", "message": locked}
+            )
+            return
+
         if existing is not None and not existing.done():
             existing.cancel()
             try:
@@ -2491,7 +2523,7 @@ class AgentRunner:
         async def _set_load_status(state: str, detail: str) -> None:
             # A turn that is in progress owns the session state. Announcing "idle" when a
             # load ends would make clients drop that turn's pending approvals and questions.
-            if self.is_running(session_id):
+            if self.is_running(session_id) or self._move_lock_reason(session_id):
                 return
             await self._set_status_and_broadcast(session_id, state, detail)
 
@@ -2502,6 +2534,8 @@ class AgentRunner:
                 )
 
                 async def _on_progress(progress: float, detail: str) -> None:
+                    if self._move_lock_reason(session_id):
+                        return
                     await self.broadcaster.broadcast(
                         session_id,
                         {
@@ -2518,19 +2552,24 @@ class AgentRunner:
                     progress_cb=_on_progress,
                 )
                 # Persist session model/context ONLY AFTER loading succeeds (M04).
-                updated = await self.db.update_session(
-                    session_id,
-                    model_id=validated.model_id,
-                    context_length=validated.context_length,
-                )
-                if updated is not None:
-                    await self.notify_session_updated(
-                        session_id, model_or_agent_changed=True
+                async with rt.lock:
+                    if self._move_lock_reason(session_id):
+                        return
+                    updated = await self.db.update_session(
+                        session_id,
+                        model_id=validated.model_id,
+                        context_length=validated.context_length,
                     )
+                    if updated is not None:
+                        await self.notify_session_updated(
+                            session_id, model_or_agent_changed=True
+                        )
                 await _set_load_status("idle", f"Loaded {validated.model_id}")
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
+                if self._move_lock_reason(session_id):
+                    return
                 is_ours = self.lmstudio.is_ours(validated.model_id)
                 who, action = (
                     ("The model", "couldn’t load")
@@ -2543,13 +2582,22 @@ class AgentRunner:
                 )
                 await _set_load_status("idle", "")
 
-        task = asyncio.create_task(_do_load(), name=f"hg-load-{session_id}")
-        self._load_tasks[session_id] = task
-        task.add_done_callback(
-            lambda t, sid=session_id: self._load_tasks.pop(sid, None)
-            if self._load_tasks.get(sid) is t
-            else None
-        )
+        async with rt.lock:
+            if lock_reason := self._move_lock_reason(session_id):
+                locked = lock_reason
+            else:
+                task = asyncio.create_task(_do_load(), name=f"hg-load-{session_id}")
+                self._load_tasks[session_id] = task
+                task.add_done_callback(
+                    lambda t, sid=session_id: self._load_tasks.pop(sid, None)
+                    if self._load_tasks.get(sid) is t
+                    else None
+                )
+        if locked is not None:
+            await self.broadcaster.broadcast(
+                session_id, {"type": "error", "message": locked}
+            )
+            return
 
     def _scrub_session_pins(
         self,
@@ -2771,6 +2819,11 @@ class AgentRunner:
         start_fresh = False
 
         async with rt.lock:
+            if lock_reason := self._move_lock_reason(session_id):
+                await self.broadcaster.broadcast(
+                    session_id, {"type": "error", "message": lock_reason}
+                )
+                return
             if rt.stopping_run_id is not None:
                 await self.broadcaster.broadcast(
                     session_id,
@@ -2873,6 +2926,8 @@ class AgentRunner:
         rt = self._rt(session_id)
         removed = False
         async with rt.lock:
+            if self._move_lock_reason(session_id) is not None:
+                return False
             for idx, item in enumerate(rt.steer_queue):
                 if item.id == steer_id:
                     rt.steer_queue.pop(idx)
@@ -3487,6 +3542,11 @@ class AgentRunner:
 
         # Reserve session atomically under per-session lock BEFORE any suspending write (H05).
         async with rt.lock:
+            if lock_reason := self._move_lock_reason(session_id):
+                await self.broadcaster.broadcast(
+                    session_id, {"type": "error", "message": lock_reason}
+                )
+                return
             if rt.stopping_run_id is not None:
                 await self.broadcaster.broadcast(
                     session_id,
