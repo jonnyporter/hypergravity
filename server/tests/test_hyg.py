@@ -29,6 +29,7 @@ from hypergravity_server.hyg.commands import _spare_the_work, find_download, fin
 from hypergravity_server.hyg.mac import HygProblem
 
 SUPPORT = Path(__file__).parent / "support"
+ENGINE = find_engine()
 # Use the Git running these tests without starting the person's login shell.
 TEST_PATH = f"{Path(shutil.which('git') or '/usr/bin/git').parent}:/usr/bin:/bin:/usr/sbin:/sbin"
 _CODES = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -91,6 +92,8 @@ class Home:
             "GIT_COMMITTER_NAME": "Sam",
             "GIT_COMMITTER_EMAIL": "sam@example.com",
         }
+        if ENGINE is not None:
+            self.env["HYPERGRAVITY_ENGINE"] = str(ENGINE)
         fake = [str(SUPPORT / "fake_lmstudio.py"), "--port", str(self.model_port), "--state", str(self.state), "--delay", "0.002"]
         self._running = [
             subprocess.Popen(
@@ -533,7 +536,7 @@ def test_who_can_work_here_and_signing_in(home: Home) -> None:
     assert "To sign in, run: hyg agents sign-in codex" in home.hyg(here, "agents", "codex").stderr
 
 
-@pytest.mark.skipif(find_engine() is None, reason="The engine is not built: swift build --package-path engine")
+@pytest.mark.skipif(ENGINE is None, reason="The engine is not built: swift build --package-path engine")
 def test_from_the_checks_to_main(home: Home) -> None:
     folder = home.folder("landing")
     (folder / "check.sh").write_text("grep -q get days.py && ! test -e broken || { echo '1 is not 2'; exit 1; }\n")
@@ -571,7 +574,7 @@ def test_from_the_checks_to_main(home: Home) -> None:
     assert home.hyg(folder, "clean-up").returncode == 0 and not copy.exists()
 
 
-@pytest.mark.skipif(find_engine() is None, reason="The engine is not built: swift build --package-path engine")
+@pytest.mark.skipif(ENGINE is None, reason="The engine is not built: swift build --package-path engine")
 def test_the_project_and_what_runs(home: Home) -> None:
     folder = home.folder("whole")
     home.hyg(folder, "--copy", "--edits", "[edit days.py]")
