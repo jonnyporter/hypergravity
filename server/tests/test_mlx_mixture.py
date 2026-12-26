@@ -20,8 +20,8 @@ from hypergravity_server.localmodels.mlx_worker.networks import open_networks  #
 
 open_networks()
 
+from hypergravity_server.localmodels.mlx_worker import experts, mixture  # noqa: E402
 from hypergravity_server.localmodels.mlx_worker import machine as machines  # noqa: E402
-from hypergravity_server.localmodels.mlx_worker import mixture  # noqa: E402
 from hypergravity_server.localmodels.mlx_worker.drafts import NOTHING, Costs, Guesser, Lookup  # noqa: E402
 from hypergravity_server.localmodels.mlx_worker.watch import Watch  # noqa: E402
 from hypergravity_server.localmodels.mlx_worker.work import How  # noqa: E402
@@ -141,6 +141,30 @@ def test_the_experts_say_the_same(words: Any, exact: Any, rows: int) -> None:
     # What the next layer begins with.
     again = mixture.prepare(ours.now, following)
     assert mx.array_equal(ours.next, again.next) and mx.array_equal(ours.parts, again.parts)
+
+
+@pytest.mark.parametrize("rows", [1, 7, 33, 64, 300, 1000])
+@pytest.mark.parametrize("alike", [0.0, 0.9])
+def test_the_experts_say_the_same_to_many_tokens(words: Any, exact: Any, rows: int, alike: float) -> None:
+    """Also when nearly all of them ask the same ones, and others are asked by nobody."""
+    x = (tokens(rows, seed=rows).astype(mx.float32) * (1 - alike) + tokens(1, seed=99).astype(mx.float32) * alike).astype(mx.bfloat16)
+    mine, other = words.model.layers[1].mlp, exact.model.layers[1].mlp
+    true = other(x.astype(mx.float32)[None])
+    assert off(experts.answers(other, x.astype(mx.float32)[None]), true) < 2e-6
+    ours, theirs = experts.answers(mine, x[None]), mine(x[None])
+    assert ours.shape == true.shape
+    # With 16 bits two experts can be wished for equally, and who of them is asked is chance: these tokens don't count.
+    wishes = mx.sort(mine.gate(x), axis=-1)
+    clear = mx.array([n for n, (last, after) in enumerate(zip(wishes[:, -4].tolist(), wishes[:, -5].tolist(), strict=True)) if last != after])
+    assert off(ours[0][clear], true[0][clear]) <= off(theirs[0][clear], true[0][clear]) * 1.05
+
+
+def test_who_reads_beside_a_token_changes_nothing_for_it(words: Any) -> None:
+    mlp, x = words.model.layers[1].mlp, tokens(200)
+    together = experts.answers(mlp, x)
+    order = mx.array(random.Random(4).sample(range(200), 200))
+    assert mx.array_equal(experts.answers(mlp, x[order]), together[order])
+    assert mx.array_equal(experts.answers(mlp, x[50:123]), together[50:123])
 
 
 def test_equal_wishes_are_settled_and_nothing_is_asked_that_is_not_there(words: Any) -> None:

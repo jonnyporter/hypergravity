@@ -137,7 +137,7 @@ _AS_IT_IS = r"""
 
 # Whom token n asks: the experts with the highest wishes, and how much each of them counts. With a tie the
 # lower number is asked.
-_CHOICE = r"""
+CHOICE = r"""
     int asked[SLOTS - 1];
     float worth[SLOTS - 1], all = 0.0f;
     {
@@ -622,10 +622,10 @@ _TOGETHER = r"""
 
 
 @lru_cache
-def _kernel(name: str, inputs: str, outputs: str, *source: str, head: str = "") -> Any:
+def kernel(name: str, inputs: str, outputs: str, *source: str, head: str = "", atomic: bool = False) -> Any:
     return mx.fast.metal_kernel(
         name=f"hypergravity_mixture_{name}", input_names=inputs.split(), output_names=outputs.split(),
-        header=_COMMON + head, source="".join(source),
+        header=_COMMON + head, source="".join(source), atomic_outputs=atomic,
     )
 
 
@@ -640,7 +640,7 @@ class Token:
 
 def prepare(x: mx.array, norm: Any) -> Token:
     tokens, wide = x.shape
-    following, parts = _kernel("prepare", "x norm", "next parts", _PREPARE)(
+    following, parts = kernel("prepare", "x norm", "next parts", _PREPARE)(
         inputs=[x, norm.weight], template=[("T", x.dtype), ("WIDE", wide), ("EACH", EACH)],
         grid=(wide // EACH, tokens, 1), threadgroup=(min(256, wide // EACH), 1, 1),
         output_shapes=[x.shape, (tokens, wide // EACH)], output_dtypes=[x.dtype, mx.float32],
@@ -653,7 +653,7 @@ def product(x: mx.array, layer: Any, kind: Any = mx.float32) -> mx.array:
     tokens, size = x.shape
     wide = layer.weight.shape[0]
     each = EACH if wide % EACH == 0 else 1
-    return _kernel("product", "x w scales biases", "out", _PRODUCT, _AS_IT_IS)(
+    return kernel("product", "x w scales biases", "out", _PRODUCT, _AS_IT_IS)(
         inputs=[x, layer.weight, layer.scales, layer.biases],
         template=[
             ("T", x.dtype), ("OUT", kind), ("BITS", layer.bits), ("SIZE", size), ("WIDE", wide), ("EACH", each), ("TOKENS", tokens),
@@ -668,7 +668,7 @@ def leave(x: mx.array, layer: Any, before: mx.array, norm: Any) -> Token:
     """The tokens, and what this matrix makes of `x` added to them."""
     tokens, size = x.shape
     wide = before.shape[1]
-    after = _kernel("leave", "x w scales biases before norm", "after next parts", "    constexpr int FIRST = 0;", _PRODUCT, _ADD)(
+    after = kernel("leave", "x w scales biases before norm", "after next parts", "    constexpr int FIRST = 0;", _PRODUCT, _ADD)(
         inputs=[x, layer.weight, layer.scales, layer.biases, before, norm.weight],
         template=[("T", x.dtype), ("BITS", layer.bits), ("SIZE", size), ("WIDE", wide), ("EACH", EACH), ("TOKENS", tokens)],
         grid=(32, wide // EACH, 1), threadgroup=(32, 8, 1),
@@ -695,31 +695,31 @@ def ask(token: Token, mlp: Any, eps: float, norm: Any) -> Token:
         "output_shapes": [x.shape, x.shape, (tokens, size // EACH)], "output_dtypes": [x.dtype, x.dtype, mx.float32],
     }
     if tokens < SHARING:
-        found, whom, shares = _kernel(
-            "asked", f"x parts wishes shared_gate shared_up shared_door {into} eps", "out experts shares", _ASKED, _CHOICE, _ASKED_ALONE, head=_CURLS,
+        found, whom, shares = kernel(
+            "asked", f"x parts wishes shared_gate shared_up shared_door {into} eps", "out experts shares", _ASKED, CHOICE, _ASKED_ALONE, head=_CURLS,
         )(
             inputs=[x, token.parts, wishes, *beside, *experts, eps], template=before,
             grid=(32, wide // EACH, slots * tokens), threadgroup=(32, 8, 1),
             output_shapes=[(tokens, slots, wide), (tokens, slots), (tokens, slots)], output_dtypes=[x.dtype, mx.int32, mx.float32],
         )
-        return Token(*_kernel("answered", f"x experts shares {out_of}", "after next parts", _ANSWERED, _ADD)(
+        return Token(*kernel("answered", f"x experts shares {out_of}", "after next parts", _ANSWERED, _ADD)(
             inputs=[found, whom, shares, *down, token.now, norm.weight], template=[one for one in behind if one[0] != "TOKENS"],
             grid=(32, size // EACH, tokens), threadgroup=(32, 8, 1), **given,
         ))
     most = tokens * (slots - 1)
-    whom, asks, places, shares = _kernel(
-        "routes", "parts wishes shared_door eps", "experts asks places shares", _ROUTES, _CHOICE, _LISTED,
+    whom, asks, places, shares = kernel(
+        "routes", "parts wishes shared_door eps", "experts asks places shares", _ROUTES, CHOICE, _LISTED,
     )(
         inputs=[token.parts, wishes, beside[2], eps], template=before, grid=(32 * tokens, 1, 1), threadgroup=(32 * tokens, 1, 1),
         output_shapes=[(most,), (most,), (most, tokens), (tokens, slots)], output_dtypes=[mx.int32, mx.int32, mx.int32, mx.float32],
     )
-    found = _kernel(
+    found = kernel(
         "asked_by_some", f"x parts experts asks places shared_gate shared_up {into} eps", "out", _ASKED_BY_SOME, head=_CURLS,
     )(
         inputs=[x, token.parts, whom, asks, places, *beside[:2], *experts, eps], template=before,
         grid=(32, wide // EACH, most + tokens), threadgroup=(32, 8, 1), output_shapes=[(tokens, slots, wide)], output_dtypes=[x.dtype],
     )[0]
-    return Token(*_kernel("answered_to_some", f"x experts asks places shares {out_of}", "after next parts", _ANSWERED_TO_SOME, _ADD)(
+    return Token(*kernel("answered_to_some", f"x experts asks places shares {out_of}", "after next parts", _ANSWERED_TO_SOME, _ADD)(
         inputs=[found, whom, asks, places, shares, *down, token.now, norm.weight], template=behind,
         grid=(32, size // EACH, 1), threadgroup=(32, 8, 1), **given,
     ))
@@ -837,7 +837,7 @@ def summed(how: Any, kept: Sequence[mx.array], now: mx.array, token: Token | Non
         fresh, gate, forget, learn = (product(token.next, layer) for layer in (how.in_proj_qkv, how.in_proj_z, how.in_proj_a, how.in_proj_b))
     keys, values, key, value, size = how.num_k_heads, how.num_v_heads, how.head_k_dim, how.head_v_dim, how.hidden_size
     each = min(8, value // 4)
-    out, after = _kernel(
+    out, after = kernel(
         "summed", "before ring pace fresh gate forget learn parts conv decay bias norm now eps", "out after", _NOW, _SUMMED, head=_SUMMED_HEAD,
     )(
         inputs=[total, ring, pace, fresh, gate, forget, learn, parts, how.conv1d.weight, how.A_log, how.dt_bias, how.norm.weight, now, eps],
@@ -937,7 +937,7 @@ def looked_up(how: Any, kept: Sequence[mx.array], now: mx.array, token: Token, e
     kept_keys, kept_values, last = kept
     asked, keys, values = (product(x, layer) for layer in (how.q_proj, how.k_proj, how.v_proj))
     turns = how.rotary_emb.inv_freq
-    queries, doors = _kernel(
+    queries, doors = kernel(
         "heads", "queries keys values parts query_norm key_norm turns kept_keys kept_values now eps last", "out doors", _NOW, _HEADS,
     )(
         inputs=[
@@ -955,7 +955,7 @@ def looked_up(how: Any, kept: Sequence[mx.array], now: mx.array, token: Token, e
     groups = -(-tokens // 4)
     each = -(-tokens // groups)
     rows = groups * each * 8
-    found = _kernel("looked", "queries keys values now scale", "out tops totals", _NOW, _LOOKED)(
+    found = kernel("looked", "queries keys values now scale", "out tops totals", _NOW, _LOOKED)(
         inputs=[queries, kept_keys, kept_values, now, how.scale],
         template=[
             ("T", x.dtype), ("HEADS", heads), ("HEAD", size), ("ALL", tokens), ("TOKENS", each), ("PART", PART), ("SMALL", SMALL),
@@ -963,7 +963,7 @@ def looked_up(how: Any, kept: Sequence[mx.array], now: mx.array, token: Token, e
         grid=(groups * 256, shared, blocks), threadgroup=(256, 1, 1),
         output_shapes=[(shared, blocks, rows, size), (shared, blocks, rows), (shared, blocks, rows)], output_dtypes=[mx.float32] * 3,
     )
-    out = _kernel("together", "found tops totals doors", "out", _TOGETHER)(
+    out = kernel("together", "found tops totals doors", "out", _TOGETHER)(
         inputs=[*found, doors], template=[("T", x.dtype), ("HEADS", heads), ("HEAD", size)],
         grid=(size, tokens * 8, shared), threadgroup=(size, 1, 1),
         output_shapes=[(tokens, heads * size)], output_dtypes=[x.dtype],
