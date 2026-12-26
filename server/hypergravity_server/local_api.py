@@ -10,7 +10,7 @@ import asyncio
 import os
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -33,6 +33,10 @@ from .config import (
 from .db import Database
 from .lmstudio import LMStudioClient, start_local_server
 from .notifications import PRESENCE_TTL_SECONDS, Notifications, PresenceRequest, PushRegistrationRequest
+from .work import can_bundle_approval
+
+if TYPE_CHECKING:
+    from .work_keeper import WorkKeeper
 
 
 class UpdateSettingsRequest(BaseModel):
@@ -240,14 +244,47 @@ def register_overview_routes(
     async def get_pending(request: Request) -> dict[str, Any]:
         """Everything that waits for an answer, over all sessions, without their messages."""
         database: Database = request.app.state.db
+        work: WorkKeeper = request.app.state.work
+        approvals_mgr = request.app.state.agent.approvals
         approvals = []
         questions = []
+        meta: dict[str, tuple[str, str, str]] = {}
         for session in await database.list_sessions():
             if session.has_pending_approval:
+                meta[session.id] = (work.project_of(session), session.title, session.sandbox_policy)
                 approvals.extend(await database.list_pending_approvals(session.id))
             if session.has_pending_question:
                 questions.extend(await database.list_pending_questions(session.id))
+        groups: dict[tuple[str, str, str], list[dict[str, str]]] = {}
+        for approval in approvals:
+            if not can_bundle_approval(approval.tool_name, approval.command, approval.sandboxed):
+                continue
+            if work.is_paused(approval.session_id):
+                continue
+            if not approvals_mgr.has_live_waiter(approval.id, session_id=approval.session_id)[0]:
+                continue
+            digest = work.bundle_digest(approval.id, approval.session_id, approval.command)
+            if digest is None:
+                continue
+            project, title, sandbox_policy = meta[approval.session_id]
+            groups.setdefault((project, sandbox_policy, digest), []).append(
+                {"id": approval.id, "session_id": approval.session_id, "title": title}
+            )
+        same_in_project: dict[str, list[dict[str, str]]] = {}
+        for members in groups.values():
+            for entry in members:
+                seen_sessions = {entry["session_id"]}
+                siblings: list[dict[str, str]] = []
+                for member in members:
+                    sid = member["session_id"]
+                    if sid in seen_sessions:
+                        continue
+                    seen_sessions.add(sid)
+                    siblings.append(member)
+                if siblings:
+                    same_in_project[entry["id"]] = siblings
         return {
             "approvals": [a.model_dump() for a in approvals],
             "questions": [q.model_dump() for q in questions],
+            "same_in_project": same_in_project,
         }

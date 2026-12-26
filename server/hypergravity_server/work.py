@@ -214,6 +214,7 @@ class Now:
     asks: WorkAsks | None = None
     asks_line: str = ""
     may_always: bool = False
+    same_count: int | None = None
     # The checks a person has chosen for the project, those that run now, and whether a person stopped them.
     checks: list[ChosenCheck] = field(default_factory=list)
     checking: Checking | None = None
@@ -233,6 +234,11 @@ _ORDER = (
 )  # fmt: skip
 _READY, _WORKING, _DONE = len(_ORDER), len(_ORDER) + 1, len(_ORDER) + 2
 _FAR = 10**13
+
+
+def can_bundle_approval(tool_name: str | None, command: str | None, sandboxed: bool | None) -> bool:
+    """Whether an approval is a sandboxed command eligible for same-project batching."""
+    return tool_name == "run_command" and sandboxed is True and bool(command and command.strip())
 
 
 def order_of(state: WorkState, why: str, updated_at: str) -> int:
@@ -426,8 +432,9 @@ def _asking(record: WorkRecord, now: Now) -> Work:
     also = [OtherStep(do="refuse", title=words.REFUSE)]
     if now.may_always:
         also.append(OtherStep(do="always_allow", title=words.ALWAYS_ALLOW))
+    asks = now.asks if now.same_count is None else now.asks.model_copy(update={"same_count": now.same_count})
     return Work(
-        state="needs_you", why="approval", line=now.asks_line, asks=now.asks,
+        state="needs_you", why="approval", line=now.asks_line, asks=asks,
         next=WorkStep(do="allow", title=words.ALLOW), also=also, **facts,
     )  # fmt: skip
 

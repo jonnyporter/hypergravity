@@ -7,8 +7,11 @@ something is different. Nobody ever waits for it: what is not known yet is said 
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import logging
 import os
+import secrets
 import sqlite3
 import time
 import unicodedata
@@ -26,7 +29,7 @@ from .git_work import current_branch, project_of, takes_pull_requests, tip_of
 from .hyg.words import given
 from .models import ApprovalRequest, LastRun, LeftOut, SessionSummary, ToolCallItem, Work, WorkAsks, WorkLanding
 from .projects import Projects
-from .work import GOES_TO_ITS_END, Checking, CheckResult, Facts, Landed, Now, WorkRecord, work_of
+from .work import GOES_TO_ITS_END, Checking, CheckResult, Facts, Landed, Now, WorkRecord, can_bundle_approval, work_of
 from .work_checkpoints import WorkCheckpoints
 from .work_checks import WorkChecker
 from .work_clashes import WorkClashes
@@ -73,6 +76,10 @@ class Live:
     steps: dict[str, tuple[ToolCallItem, float]] = field(default_factory=dict)
     # Open questions with their line, the oldest first.
     asking: dict[str, tuple[WorkAsks, str, bool]] = field(default_factory=dict)
+    # Bundle key (raw command HMAC digest, sandbox_policy) for open approvals, keyed by approval ID.
+    asking_commands: dict[str, tuple[str, str]] = field(default_factory=dict)
+    project: str | None = None
+    sandbox_policy: str | None = None
     # Files it changed since the last message that began a run, and those that it changed for the first
     # time since the last look at the folder.
     run: set[str] = field(default_factory=set)
@@ -127,6 +134,9 @@ class WorkKeeper:
         self._paused: set[str] = set()
         self._later_sessions: set[str] = set()
         self._watch_later: asyncio.Task[None] | None = None
+        # Per-process key for raw command matching so scrubbed secrets never collide in memory.
+        self._hmac_key = secrets.token_bytes(32)
+        self._approval_digests: dict[str, tuple[str, str]] = {}
         self.checker = WorkChecker(agent, engine, projects, self)
         self.checkpoints = WorkCheckpoints(agent, engine, self)
         self.clashes = WorkClashes(agent, engine, self)
@@ -139,6 +149,16 @@ class WorkKeeper:
         engine.on_change = self._changed
         agent.keeper = self
         agent.broadcaster.on_event = self.hear
+        base_register = getattr(agent.approvals.register, "__hg_base__", agent.approvals.register)
+
+        def register(approval: ApprovalRequest, *, run_id: str) -> asyncio.Future[str]:
+            fut = base_register(approval, run_id=run_id)
+            if agent.keeper is not None:
+                agent.keeper._record_raw_approval(approval)
+            return fut
+
+        register.__hg_base__ = base_register  # type: ignore[attr-defined]
+        agent.approvals.register = register  # type: ignore[method-assign]
 
     # What the apps get
 
@@ -150,14 +170,30 @@ class WorkKeeper:
         record = self._records.get(session.id)
         live = self.live(session.id)
         live.title = session.title
+        project_path = self.project_of(session)
+        live.project = project_path
+        live.sandbox_policy = session.sandbox_policy
+        if live.asking_commands and any(
+            policy != session.sandbox_policy for _, policy in live.asking_commands.values()
+        ):
+            live.asking_commands = {
+                aid: (digest, session.sandbox_policy)
+                for aid, (digest, _) in live.asking_commands.items()
+            }
         asks, line, may_always = next(
             (entry for entry in live.asking.values() if self._is_open(entry[0])), (None, "", False)
+        )
+        same_count = (
+            len(self._same_command_sessions(session.id, project_path, key))
+            if asks is not None and asks.kind == "approval" and (key := live.asking_commands.get(asks.id))
+            else 0
         )
         project = self._chosen.of(record.project if record is not None and record.project else "")
         now = Now(
             has_engine=self._engine.is_there, is_looking=live.is_looking, unseen=len(live.unseen), detail=live.detail,
             step=next((step for step, _ in reversed(live.steps.values())), None),
             asks=asks, asks_line=line, may_always=may_always and session.agent_mode not in ("ask", "plan"),
+            same_count=same_count,
             checks=project.checks, checking=live.checking, checks_were_stopped=live.checks_were_stopped,
             landing=live.landing, lands_by_request=project.lands_by == "pull_request",
             others=(
@@ -278,6 +314,87 @@ class WorkKeeper:
             )
         return cleared
 
+    def _command_digest(self, command: str) -> str:
+        return hmac.new(self._hmac_key, command.encode("utf-8"), hashlib.sha256).hexdigest()
+
+    def _record_raw_approval(self, approval: ApprovalRequest) -> None:
+        if not can_bundle_approval(approval.tool_name, approval.command, approval.sandboxed):
+            self._approval_digests.pop(approval.id, None)
+            return
+        assert approval.command is not None
+        self._approval_digests[approval.id] = (
+            approval.session_id,
+            self._command_digest(approval.command),
+        )
+
+    def bundle_digest(
+        self, approval_id: str, session_id: str, shown_command: str | None
+    ) -> str | None:
+        """Returns the raw command HMAC digest only if the waiter is live and unscrubbed."""
+        entry = self._approval_digests.get(approval_id)
+        if entry is None:
+            return None
+        owner, raw_digest = entry
+        if owner != session_id:
+            return None
+        if not self._agent.approvals.has_live_waiter(approval_id, session_id=session_id)[0]:
+            self._approval_digests.pop(approval_id, None)
+            return None
+        if not shown_command or not hmac.compare_digest(
+            raw_digest, self._command_digest(shown_command)
+        ):
+            return None
+        return raw_digest
+
+    def clear_approval(self, session_id: str, approval_id: str) -> None:
+        """Drops a resolved approval and refreshes matching siblings in the same project."""
+        live = self.live(session_id)
+        live.asking.pop(approval_id, None)
+        self._approval_digests.pop(approval_id, None)
+        if key := live.asking_commands.pop(approval_id, None):
+            self._tell_same_command(session_id, self._project_of_id(session_id), key)
+        self.tell(session_id)
+
+    def _project_of_id(self, session_id: str) -> str | None:
+        record = self._records.get(session_id)
+        if record is not None and record.project:
+            return record.project
+        live = self._lives.get(session_id)
+        if live is None:
+            return None
+        if live.project:
+            return live.project
+        return os.path.realpath(live.folder) if live.folder else None
+
+    def _same_command_sessions(
+        self, session_id: str, project: str | None, key: tuple[str, str] | None
+    ) -> list[str]:
+        if not project or key is None:
+            return []
+        digest, sandbox_policy = key
+        found: list[str] = []
+        for other_id, other_live in self._lives.items():
+            if other_id == session_id or other_id in self._paused:
+                continue
+            if self._project_of_id(other_id) != project:
+                continue
+            if any(
+                asks.kind == "approval"
+                and (other_key := other_live.asking_commands.get(asks.id)) is not None
+                and other_key[1] == sandbox_policy
+                and hmac.compare_digest(other_key[0], digest)
+                and self._is_open(asks)
+                for asks, _, _ in other_live.asking.values()
+            ):
+                found.append(other_id)
+        return found
+
+    def _tell_same_command(
+        self, session_id: str, project: str | None, key: tuple[str, str] | None
+    ) -> None:
+        for other_id in self._same_command_sessions(session_id, project, key):
+            self.tell(other_id)
+
     def project_of(self, session: SessionSummary) -> str:
         """The main folder of its repository, or its own folder where there is no Git."""
         record = self._records.get(session.id)
@@ -380,8 +497,7 @@ class WorkKeeper:
                 outcome = await self._agent.resolve_approval(approval_id, "approve", expected_session_id=other_id)
                 if outcome.ok:
                     resolved_by_session.setdefault(other_id, []).append(f"approval:{approval_id}")
-                    self.live(other_id).asking.pop(approval_id, None)
-                    self.tell(other_id)
+                    self.clear_approval(other_id, approval_id)
         if resolved_by_session and self.notifications is not None:
             for sid, event_ids in resolved_by_session.items():
                 await self.notifications.on_events_resolved(event_ids, session_id=sid)
@@ -482,9 +598,13 @@ class WorkKeeper:
     def pause(self, session_id: str) -> None:
         """Stops watching and emitting for a soft-deleted session while keeping its WorkRecord."""
         self._paused.add(session_id)
-        if (live := self._lives.get(session_id)) is not None and live.later is not None:
-            live.later.cancel()
-            live.later = None
+        if (live := self._lives.get(session_id)) is not None:
+            if live.later is not None:
+                live.later.cancel()
+                live.later = None
+            project = self._project_of_id(session_id)
+            for key in set(live.asking_commands.values()):
+                self._tell_same_command(session_id, project, key)
         self._watch()
         if (record := self._records.get(session_id)) is not None and record.project:
             self.clashes.compare_later(record.project)
@@ -496,20 +616,30 @@ class WorkKeeper:
         if record is not None and _is_open_work(record):
             self.live(session_id).is_stale = True
             self._look_later(session_id)
+        if (live := self._lives.get(session_id)) is not None:
+            project = self._project_of_id(session_id)
+            for key in set(live.asking_commands.values()):
+                self._tell_same_command(session_id, project, key)
         self._watch()
         if record is not None and record.project:
             self.clashes.compare_later(record.project)
         self.tell(session_id)
 
     def forget(self, session_id: str) -> None:
+        project = self._project_of_id(session_id)
         self._paused.discard(session_id)
         self._later_sessions.discard(session_id)
         self.lander.drop(session_id)
         self.checker.drop(session_id)
         record = self._records.pop(session_id, None)
         live = self._lives.pop(session_id, None)
-        if live is not None and live.later is not None:
-            live.later.cancel()
+        for aid in [aid for aid, (owner, _) in self._approval_digests.items() if owner == session_id]:
+            self._approval_digests.pop(aid, None)
+        if live is not None:
+            if live.later is not None:
+                live.later.cancel()
+            for key in set(live.asking_commands.values()):
+                self._tell_same_command(session_id, project, key)
         self._watch()
         if record is not None and record.is_copy and self.files is not None:
             self.files.forget(record.folder)
@@ -650,7 +780,11 @@ class WorkKeeper:
                 self.is_news(session_id)
             case "approval_cancelled" | "question_cancelled":
                 removed_id = event.get("approval_id") or event.get("question_id") or ""
-                self.live(session_id).asking.pop(removed_id, None)
+                live = self.live(session_id)
+                live.asking.pop(removed_id, None)
+                self._approval_digests.pop(removed_id, None)
+                if key := live.asking_commands.pop(removed_id, None):
+                    self._tell_same_command(session_id, self._project_of_id(session_id), key)
                 if removed_id and self.notifications is not None:
                     kind = "approval" if event.get("type") == "approval_cancelled" else "question"
                     self.in_background(self.notifications.on_events_resolved([f"{kind}:{removed_id}"], session_id=session_id))
@@ -684,6 +818,14 @@ class WorkKeeper:
 
     async def _note_approval(self, session_id: str, approval: ApprovalRequest) -> None:
         folder = await self._ensure_nets(session_id)
+        live = self.live(session_id)
+        session: SessionSummary | None = None
+        record = self._records.get(session_id)
+        if record is None or not record.project:
+            session = await self._db.get_session(session_id)
+            if session is not None:
+                live.project = self.project_of(session)
+                live.sandbox_policy = session.sandbox_policy
         line = await asyncio.to_thread(stake_of, approval, folder, truncate=False)
         line = line_of(self._scrub_text(session_id, line))
         asks = WorkAsks(
@@ -694,7 +836,24 @@ class WorkKeeper:
         )
         if not self._is_open(asks):
             return
-        self.live(session_id).asking[asks.id] = (asks, line, approval.tool_name == "run_command" and bool(approval.command))
+        live.asking[asks.id] = (asks, line, approval.tool_name == "run_command" and bool(approval.command))
+        digest = (
+            self.bundle_digest(approval.id, session_id, approval.command)
+            if can_bundle_approval(approval.tool_name, approval.command, approval.sandboxed)
+            else None
+        )
+        if digest is not None:
+            if session is None:
+                session = await self._db.get_session(session_id)
+            if session is not None:
+                live.sandbox_policy = session.sandbox_policy
+                key = (digest, session.sandbox_policy)
+                live.asking_commands[asks.id] = key
+                self._tell_same_command(session_id, self._project_of_id(session_id), key)
+            else:
+                live.asking_commands.pop(asks.id, None)
+        else:
+            live.asking_commands.pop(asks.id, None)
         self.is_news(session_id)
         self.tell(session_id)
 
@@ -714,6 +873,9 @@ class WorkKeeper:
         for id, (asks, _, _) in list(live.asking.items()):
             if not self._is_open(asks):
                 del live.asking[id]
+                self._approval_digests.pop(id, None)
+                if key := live.asking_commands.pop(id, None):
+                    self._tell_same_command(session_id, self._project_of_id(session_id), key)
                 closed.append(f"{asks.kind}:{asks.id}")
         if closed and self.notifications is not None:
             self.in_background(self.notifications.on_events_resolved(closed, session_id=session_id))
@@ -804,7 +966,14 @@ class WorkKeeper:
                 live.commands.add(task)
                 task.add_done_callback(live.commands.discard)
         live.steps.clear()
+        keys = set(live.asking_commands.values())
+        for aid in (*live.asking.keys(), *live.asking_commands.keys()):
+            self._approval_digests.pop(aid, None)
         live.asking.clear()
+        live.asking_commands.clear()
+        project = self._project_of_id(session_id)
+        for key in keys:
+            self._tell_same_command(session_id, project, key)
         live.has_begun = False
         if self.files is not None:
             self.files.run_ended(session_id)

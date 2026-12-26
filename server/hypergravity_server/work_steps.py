@@ -6,15 +6,17 @@ app that shows an old state cannot set something going that nobody has seen."""
 from __future__ import annotations
 
 import asyncio
+import hmac
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Annotated, Any
 
 from pydantic import BaseModel, Field
 
 from . import git_work, words
 from .models import Asked, SessionSummary, Work
+from .work import can_bundle_approval
 from .work_checks import CheckProblem
 from .work_details import moment
 from .work_keeper import WorkKeeper
@@ -35,6 +37,8 @@ class StepRequest(BaseModel):
     why: str | None = Field(default=None, max_length=40)
     # Needed to answer a question for a yes, so that the yes is for that one and no other.
     asks: str | None = Field(default=None, max_length=100)
+    # Matching pending approval IDs in the same project to approve together with `allow`.
+    also_asks: list[Annotated[str, Field(max_length=100)]] = Field(default_factory=list, max_length=50)
     # For a commit.
     message: str | None = Field(default=None, max_length=20_000)
 
@@ -46,6 +50,15 @@ class StepRefused(RuntimeError):
 def _is_offered(wanted: StepRequest, work: Work) -> bool:
     offered = {step.do for step in (work.next, *work.also) if step is not None}
     return wanted.do in offered and wanted.why in (None, work.why)
+
+
+def _bundle_command(record: dict[str, Any]) -> str | None:
+    raw_sandboxed = record.get("sandboxed")
+    sandboxed = None if raw_sandboxed is None else bool(raw_sandboxed)
+    command = record.get("command")
+    if not can_bundle_approval(record.get("tool_name"), command, sandboxed):
+        return None
+    return str(command)
 
 
 class WorkSteps:
@@ -68,6 +81,7 @@ class WorkSteps:
         return self._locks.setdefault(session_id, asyncio.Lock())
 
     async def do(self, session: SessionSummary, wanted: StepRequest) -> None:
+        also: tuple[str, str, str, str, list[str]] | None = None
         async with self.lock_for(session.id):
             if self._keeper.is_paused(session.id):
                 raise StepRefused(words.NOT_OFFERED)
@@ -80,23 +94,49 @@ class WorkSteps:
             if not _is_offered(wanted, work) or (is_answer and (work.asks is None or wanted.asks != work.asks.id)):
                 raise StepRefused(words.NOT_OFFERED)
             try:
-                await self._do(session, wanted, work)
+                also = await self._do(session, wanted, work)
             except (git_work.GitProblem, CheckProblem) as exc:
                 raise StepRefused(str(exc)) from exc
+        if also is not None:
+            await self._allow_also(session.id, *also)
 
     def _work(self, session: SessionSummary) -> Work:
         return self._keeper.work_for(self._agent.with_status(session))
 
-    async def _do(self, session: SessionSummary, wanted: StepRequest, work: Work) -> None:
+    async def _do(
+        self, session: SessionSummary, wanted: StepRequest, work: Work
+    ) -> tuple[str, str, str, str, list[str]] | None:
         match wanted.do:
             case "allow" | "refuse" | "always_allow":
                 assert work.asks is not None
+                primary = (
+                    await self._agent.db.get_approval(work.asks.id)
+                    if wanted.do == "allow" and wanted.also_asks
+                    else None
+                )
+                primary_bundle: tuple[str, str, str] | None = None
+                if wanted.do == "allow" and primary is not None:
+                    if (command := _bundle_command(primary)) is not None:
+                        if (digest := self._keeper.bundle_digest(work.asks.id, session.id, command)) is not None:
+                            if (fresh_primary := await self._agent.db.get_session(session.id)) is not None:
+                                primary_bundle = (
+                                    self._keeper.project_of(fresh_primary),
+                                    fresh_primary.sandbox_policy,
+                                    digest,
+                                )
                 decision = {"allow": "approve", "refuse": "reject", "always_allow": "approve_always"}[wanted.do]
                 outcome = await self._agent.resolve_approval(
                     work.asks.id, decision, expected_session_id=session.id
                 )
                 if not outcome.ok:
                     raise StepRefused(words.NOT_OFFERED)
+                self._keeper.clear_approval(session.id, work.asks.id)
+                if wanted.do != "always_allow" and self._keeper.notifications is not None:
+                    await self._keeper.notifications.on_events_resolved(
+                        [f"approval:{work.asks.id}"], session_id=session.id
+                    )
+                if primary_bundle is not None:
+                    return (*primary_bundle, work.asks.id, list(wanted.also_asks))
             case "stop":
                 await self._stop(session)
             case "go_on" | "retry":
@@ -129,6 +169,56 @@ class WorkSteps:
                 await self._keeper.look(session.id)
             case _:
                 raise StepRefused(words.NEEDS_THE_APP)
+        return None
+
+    async def _allow_also(
+        self,
+        session_id: str,
+        project: str,
+        sandbox_policy: str,
+        primary_digest: str,
+        primary_id: str,
+        also_asks: list[str],
+    ) -> None:
+        """Approves matching sibling sandboxed commands outside the primary lock to avoid deadlocks."""
+        resolved_by_session: dict[str, list[str]] = {}
+        for extra_id in dict.fromkeys(also_asks):
+            if not extra_id or extra_id == primary_id:
+                continue
+            extra = await self._agent.db.get_approval(extra_id)
+            if extra is None or extra.get("status") != "pending":
+                continue
+            other_id = str(extra["session_id"])
+            if other_id == session_id:
+                continue
+            async with self.lock_for(other_id):
+                if self._keeper.is_paused(other_id):
+                    continue
+                extra = await self._agent.db.get_approval(extra_id)
+                if extra is None or extra.get("status") != "pending" or str(extra["session_id"]) != other_id:
+                    continue
+                extra_command = _bundle_command(extra)
+                if extra_command is None:
+                    continue
+                extra_digest = self._keeper.bundle_digest(extra_id, other_id, extra_command)
+                if extra_digest is None or not hmac.compare_digest(extra_digest, primary_digest):
+                    continue
+                other = await self._agent.db.get_session(other_id)
+                if (
+                    other is None
+                    or other.sandbox_policy != sandbox_policy
+                    or self._keeper.project_of(other) != project
+                ):
+                    continue
+                outcome = await self._agent.resolve_approval(
+                    extra_id, "approve", expected_session_id=other_id
+                )
+                if outcome.ok:
+                    self._keeper.clear_approval(other_id, extra_id)
+                    resolved_by_session.setdefault(other_id, []).append(f"approval:{extra_id}")
+        if resolved_by_session and self._keeper.notifications is not None:
+            for sid, event_ids in resolved_by_session.items():
+                await self._keeper.notifications.on_events_resolved(event_ids, session_id=sid)
 
     async def _go_on(self, session: SessionSummary) -> None:
         await self._agent.handle_user_message(session.id, words.GO_ON_MESSAGE, asked=Asked(do="go_on"))
