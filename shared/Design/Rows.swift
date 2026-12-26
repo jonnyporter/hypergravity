@@ -128,6 +128,7 @@ struct SegmentRow<Value: Hashable>: View {
     let options: [Value]
     @Binding var selection: Value
     var isMono = false
+    var minHeight: CGFloat = 44
     let title: (Value) -> String
 
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -144,7 +145,7 @@ struct SegmentRow<Value: Hashable>: View {
                         .minimumScaleFactor(0.75)
                         .foregroundStyle(isOn ? HG.ink : HG.muted)
                         .padding(.horizontal, 5)
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .frame(maxWidth: .infinity, minHeight: minHeight)
                         .background {
                             if isOn { RoundedRectangle(cornerRadius: 10).fill(HG.accentSoft) }
                         }

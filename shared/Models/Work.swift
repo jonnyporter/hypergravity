@@ -46,6 +46,8 @@ struct Work: Codable, Equatable, Hashable, Sendable {
     var landing: Landing?
     /// Files changed by hand since the last message. The next message takes them along.
     var byHand: [String] = []
+    /// Stable identifier for deduplicating and clearing notifications across devices.
+    var eventID: String? = nil
 
     var reason: Reason? { Reason(rawValue: why) }
 
@@ -121,6 +123,30 @@ struct Work: Codable, Equatable, Hashable, Sendable {
     struct Asked: Codable, Equatable, Hashable, Sendable {
         let kind: String
         let id: String
+        /// Defaults conservatively when an older helper omits these fields.
+        var atStake = true
+        var fitsBanner = false
+
+        init(kind: String, id: String, atStake: Bool = true, fitsBanner: Bool = false) {
+            self.kind = kind
+            self.id = id
+            self.atStake = atStake
+            self.fitsBanner = fitsBanner
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case kind, id
+            case atStake = "at_stake"
+            case fitsBanner = "fits_banner"
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            kind = try c.decode(String.self, forKey: .kind)
+            id = try c.decode(String.self, forKey: .id)
+            atStake = c.kindly(.atStake) ?? true
+            fitsBanner = c.kindly(.fitsBanner) ?? false
+        }
     }
 
     struct Changes: Codable, Equatable, Hashable, Sendable {
@@ -295,6 +321,7 @@ extension Work {
         case state, why, line, next, also, order, asks, changes, checks, clash, main, request, limit, landing
         case isSeen = "seen"
         case byHand = "by_hand"
+        case eventID = "event_id"
     }
 
     init(from decoder: Decoder) throws {
@@ -315,6 +342,7 @@ extension Work {
         limit = c.kindly(.limit)
         landing = c.kindly(.landing)
         byHand = (c.kindly(all: .byHand) as [String]).filter { !$0.isEmpty }
+        eventID = c.kindly(.eventID)
     }
 }
 

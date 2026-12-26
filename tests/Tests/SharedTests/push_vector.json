@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "mac_priv_hex": "4a3acbfdb163dec651dfa3194dece676d437029c62a408b4c5ea9114246e4893",
+  "mac_pub_hex": "31e0303fd6418d2f8c0e78b91f22e8caed0fbe48656dcf4767e4834f701b8f62",
+  "phone_priv_hex": "e61ef9919cde45dd5f82166404bd08e38bceb5dfdfded0a34c8df7ed542214d1",
+  "phone_pub_hex": "6bc3822a2aa7f4e6981d6538692b3cdf3e6df9eea6ed269eb41d93c22757b75a",
+  "secret_hex": "54686973206973206d7920417573747269616e20706572737065637469766521",
+  "ephemeral_priv_hex": "bbdb4cdbd309f1a1f2e1456967fe288cadd6f712d65dc7b7793d5e63da6b375b",
+  "ephemeral_pub_hex": "95ebc60d2b1fa672c1f46a8aa265ef51bfe38e7ccb39ec5be34069f144808843",
+  "plaintext_utf8": "{\"v\":1,\"kind\":\"alert\",\"event_id\":\"approval:7f3a1c\",\"session_id\":\"550e8400-e29b-41d4-a716-446655440000\",\"title\":\"Fix router clash\",\"project\":\"harbor-api\",\"body\":\"Deletes 14 files in dist, and does more\",\"why\":\"approval\",\"asks_id\":\"7f3a1c\",\"at_stake\":true,\"fits_banner\":false,\"may_always\":false,\"badge\":2,\"quiet\":false,\"dismiss_ids\":[\"approval:6a1b2c\"],\"live\":{\"needs_you\":2,\"working\":1,\"ready\":0,\"started_at\":\"2026-12-25T21:13:12Z\"}}",
+  "box": "AZXrxg0rH6ZywfRqiqJl71G_4458yznsW-NAafFEgIhDrnZAixqmf0eV01HQrfzwPO02-HDbfyObzPmnkcXrzbyLQ-dv158uDZcX9z4WrwpPJuLQIhce74y2wb9J0wcZGDG6OupKJ5NHDpb10FbG3htut1LhZTbGsReQHl49ORnz3E0o7rVDzi9G_WXEMz2y_j_LVvAmrbeF0DJ5VqmLb3ogePD-OSJdWbGMFvGPXGa8FZelg0v02CSU2Xg8WO0ZealzsXlgssm5vmUkxlc0wY74dg679h51nrx0o0QR-n2aeE1dlIhNm9Sn--St3b6Erl2DyUAP-3w-EcHJZHM-Bplr22JJeukCSjm1Yq68now7bgKIxfp-5KzGtGTnxNJNhKcP2krqeTp00cl499s4SwOLUNawDN-fClk3jgkv3jWzubFlReNOH9XiuPn3bgFOBUxrdWg88PULaDWwCccKSh9Ntqx7iJmbrvxrunNONp2C0xuKJwJQfl_q8pZZprG_PTyIRQYeemMEq9WQWdFTVulyT5tMEJ5HX3ikPz4uAfKUDFJpQagi0ZsUkDUXAu-EDrEdsaO_R7-SGE3j7g_MzguHg_NUMv1qOZ3MpkVA04GfKaXCrb_hUnutmFXvIyGsXQ"
+}

@@ -1055,6 +1055,10 @@ struct ServerStatus: Codable, Equatable, Sendable {
     let model: ModelNow?
     /// The model that was loaded before, and why it went out of memory.
     let lastModel: LastModel?
+    /// Whether push alerts can be sent through the relay for paired phones.
+    let pushReady: Bool
+    /// Number of paired phones registered for push alerts.
+    let pushDevices: Int
 
     enum CodingKeys: String, CodingKey {
         case serverID = "server_id"
@@ -1074,6 +1078,8 @@ struct ServerStatus: Codable, Equatable, Sendable {
         case modelMovedOutGB = "model_moved_out_gb"
         case model
         case lastModel = "last_model"
+        case pushReady = "push_ready"
+        case pushDevices = "push_devices"
     }
 
     init(from decoder: Decoder) throws {
@@ -1097,6 +1103,8 @@ struct ServerStatus: Codable, Equatable, Sendable {
         modelMovedOutGB = try c.decodeIfPresent(Double.self, forKey: .modelMovedOutGB)
         model = c.kindly(.model)
         lastModel = c.kindly(.lastModel)
+        pushReady = c.kindly(.pushReady) ?? false
+        pushDevices = max(0, c.kindly(.pushDevices) ?? 0)
     }
 
     var hasMemoryTelemetry: Bool {

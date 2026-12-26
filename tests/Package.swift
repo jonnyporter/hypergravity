@@ -8,6 +8,10 @@ let package = Package(
     platforms: [.macOS(.v14), .iOS(.v17)],
     targets: [
         .target(name: "Shared", path: "Sources/Shared", exclude: ["Fonts", "Shaders"]),
-        .testTarget(name: "SharedTests", dependencies: ["Shared"], resources: [.copy("works.json")]),
+        .testTarget(
+            name: "SharedTests",
+            dependencies: ["Shared"],
+            resources: [.copy("works.json"), .copy("push_vector.json")]
+        ),
     ]
 )

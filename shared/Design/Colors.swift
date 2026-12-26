@@ -389,23 +389,70 @@ final class ColorStore {
     private(set) var palette: Palette
 
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let sharedDefaults: UserDefaults?
     static let key = "HypergravityColors"
+    static let appGroup = "group.net.oovra.hypergravity"
 
-    init(defaults: UserDefaults = .standard) {
+    static var defaultSharedDefaults: UserDefaults? {
+        #if os(iOS)
+        UserDefaults(suiteName: appGroup)
+        #else
+        nil
+        #endif
+    }
+
+    init(defaults: UserDefaults = .standard, sharedDefaults: UserDefaults? = ColorStore.defaultSharedDefaults) {
         self.defaults = defaults
-        let stored = defaults.data(forKey: Self.key)
-            .flatMap { try? JSONDecoder().decode(ColorSettings.self, from: $0) } ?? .original
+        self.sharedDefaults = sharedDefaults
+        let stored: ColorSettings
+        var shouldMirror = false
+        if let data = defaults.data(forKey: Self.key) {
+            if let decoded = try? JSONDecoder().decode(ColorSettings.self, from: data) {
+                stored = decoded
+                shouldMirror = true
+            } else {
+                stored = .original
+            }
+        } else if let sharedDefaults, let data = sharedDefaults.data(forKey: Self.key) {
+            stored = (try? JSONDecoder().decode(ColorSettings.self, from: data)) ?? .original
+        } else {
+            stored = .original
+        }
         settings = stored
         palette = Palette(stored)
+        if shouldMirror { mirror(stored) }
     }
 
     func reset() { settings = .original }
 
+    private static func load(from store: UserDefaults) -> ColorSettings? {
+        store.data(forKey: key)
+            .flatMap { try? JSONDecoder().decode(ColorSettings.self, from: $0) }
+    }
+
     private func save() {
-        if settings == .original {
-            defaults.removeObject(forKey: Self.key)
-        } else if let data = try? JSONEncoder().encode(settings) {
-            defaults.set(data, forKey: Self.key)
+        Self.write(settings, to: defaults)
+        if let sharedDefaults {
+            Self.write(settings, to: sharedDefaults)
+        }
+    }
+
+    private func mirror(_ value: ColorSettings) {
+        guard let sharedDefaults else { return }
+        if value == .original {
+            if sharedDefaults.object(forKey: Self.key) != nil {
+                sharedDefaults.removeObject(forKey: Self.key)
+            }
+        } else if Self.load(from: sharedDefaults) != value {
+            Self.write(value, to: sharedDefaults)
+        }
+    }
+
+    private static func write(_ value: ColorSettings, to store: UserDefaults) {
+        if value == .original {
+            store.removeObject(forKey: key)
+        } else if let data = try? JSONEncoder().encode(value) {
+            store.set(data, forKey: key)
         }
     }
 }
