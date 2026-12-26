@@ -35,7 +35,7 @@ from .git_run import GitProblem
 from .lifecycle import STARTED_BY_APP
 from .local_api import require_this_mac
 from .models import AGENT_ID_PATTERN, is_valid_agent_id
-from .rights import allow, require_rights
+from .rights import MAC_ONLY, allow, caller_rights, require_rights
 from .work_steps import StepRefused
 
 AgentId = Annotated[str, Path(pattern=AGENT_ID_PATTERN)]
@@ -280,7 +280,10 @@ def register_agent_routes(
         itself when somebody has signed in somewhere else. `again` is for a button."""
         catalog: AgentCatalog = request.app.state.agent.agents
         infos = await catalog.look(again=again, in_view=in_view)
-        return {"agents": [info.model_dump() for info in infos]}
+        return {
+            "agents": [info.model_dump() for info in infos],
+            "supports_management": caller_rights(request) == MAC_ONLY,
+        }
 
     # Register literal management paths before `/api/agents/{id}/sign-in`.
     @app.post("/api/agents/accounts", dependencies=only_here, response_model=AgentInfo, status_code=201)

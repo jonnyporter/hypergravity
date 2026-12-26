@@ -322,3 +322,12 @@ struct RestoreTests {
         #expect(restore((0..<1_200).map { ("f\($0)", "back") }).action == "Restore 1,200 files")
     }
 }
+
+
+@Test func agentManagementRequiresAnExplicitCapability() throws {
+    let decoder = JSONDecoder()
+    let old = try decoder.decode(AgentsResponse.self, from: Data(#"{"agents":[]}"#.utf8))
+    #expect(old.supportsManagement == nil)
+    let current = try decoder.decode(AgentsResponse.self, from: Data(#"{"agents":[],"supports_management":true}"#.utf8))
+    #expect(current.supportsManagement == true)
+}

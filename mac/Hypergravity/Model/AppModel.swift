@@ -43,7 +43,7 @@ final class AppModel {
     private(set) var externalMCPProblem: String?
     private(set) var externalMCPNotice: String?
     private(set) var externalMCPUnsupported = false
-    private(set) var agentManagementUnsupported = false
+    private(set) var agentManagementUnsupported = true
     private(set) var isMutatingAgent = false
     private(set) var testingEndpointIDs: Set<String> = []
     private(set) var endpointTestResults: [String: EndpointTestResponse] = [:]
@@ -438,7 +438,7 @@ final class AppModel {
         externalMCPProblem = nil
         externalMCPNotice = nil
         externalMCPUnsupported = false
-        agentManagementUnsupported = false
+        agentManagementUnsupported = true
         isMutatingAgent = false
         testingEndpointIDs = []
         endpointTestResults = [:]
@@ -678,7 +678,7 @@ final class AppModel {
         let epoch = modelEpoch
         async let statusReply = client.fetchStatus()
         async let modelsReply = client.fetchModelsCatalog(again: false)
-        async let agents = client.fetchAgents()
+        async let agents = client.fetchAgentsResponse()
         let statusResult = try? await statusReply
         let modelsResult = try? await modelsReply
         if epoch == modelEpoch {
@@ -772,6 +772,11 @@ final class AppModel {
         }
     }
 
+    private func take(_ response: AgentsResponse) {
+        agentManagementUnsupported = response.supportsManagement != true
+        take(response.agents)
+    }
+
     private func take(_ new: [AgentInfo]) {
         if new != agents { agents = new }
         // The helper is still asking them, which takes a few seconds.
@@ -782,9 +787,9 @@ final class AppModel {
     /// or installed one.
     func watchAgents() async {
         while !Task.isCancelled {
-            if let new = try? await client?.fetchAgents(inView: true) {
+            if let new = try? await client?.fetchAgentsResponse(inView: true) {
                 take(new)
-                guard new.contains(where: { $0.looksByItself || $0.state == .checking }) else { return }
+                guard new.agents.contains(where: { $0.looksByItself || $0.state == .checking }) else { return }
             }
             try? await Task.sleep(for: .seconds(2))
         }
@@ -1103,7 +1108,7 @@ final class AppModel {
 
     /// After someone has installed one or signed in to it.
     func lookForAgents() async {
-        guard let client, let new = try? await client.fetchAgents(again: true) else { return }
+        guard let client, let new = try? await client.fetchAgentsResponse(again: true) else { return }
         take(new)
         refresh()
     }

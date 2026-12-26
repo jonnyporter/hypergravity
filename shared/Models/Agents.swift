@@ -772,6 +772,12 @@ extension SessionSummary {
 
 struct AgentsResponse: Codable, Sendable {
     let agents: [AgentInfo]
+    let supportsManagement: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case agents
+        case supportsManagement = "supports_management"
+    }
 }
 
 // MARK: - The work in a folder
@@ -921,12 +927,15 @@ extension APIClient {
     /// - Parameter inView: as long as a list of them can be seen. Only then the Mac looks whether
     ///   someone has signed in somewhere else.
     func fetchAgents(again: Bool = false, inView: Bool = false) async throws -> [AgentInfo] {
+        try await fetchAgentsResponse(again: again, inView: inView).agents
+    }
+
+    func fetchAgentsResponse(again: Bool = false, inView: Bool = false) async throws -> AgentsResponse {
         let query = [("again", again), ("in_view", inView)].filter(\.1).map { URLQueryItem(name: $0.0, value: "true") }
         do {
-            let answer: AgentsResponse = try await send(method: "GET", path: "/api/agents", queryItems: query, timeout: 15)
-            return answer.agents
+            return try await send(method: "GET", path: "/api/agents", queryItems: query, timeout: 15)
         } catch let error as APIError where error.statusCode == 404 {
-            return []
+            return AgentsResponse(agents: [], supportsManagement: false)
         }
     }
 

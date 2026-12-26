@@ -240,6 +240,7 @@ async def test_accounts_create_list_cancel_signin_and_delete(
     ):
         listed = await client.get("/api/agents", headers=_AUTH)
         assert listed.status_code == 200
+        assert listed.json()["supports_management"] is True
         ids = {row["id"] for row in listed.json()["agents"]}
         assert second_id in ids
         assert account_id not in ids
