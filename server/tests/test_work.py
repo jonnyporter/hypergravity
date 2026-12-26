@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import itertools
+import types
+import typing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -387,13 +389,36 @@ SPECIAL: dict[str, dict[str, list[Any]]] = {
 }
 
 
-def _example(kind: str) -> list[Any]:
-    """For something that nobody has given an example of yet: what fits its type."""
-    known: dict[str, list[Any]] = {
-        "bool": [True, False], "list": [["one"], ["one", "two", "three"]], "Sequence": [["one"], ["one", "two", "three"]],
-        "int": [1, 12], "float": [2.4],
-    }  # fmt: skip
-    return next((given for name, given in known.items() if name in kind), ["one"]) + ([None] if "None" in kind else [])
+def _fits(value: Any, kind: Any) -> bool:
+    """Would a type checker let this value through?"""
+    inside = typing.get_args(kind)
+    match typing.get_origin(kind):
+        case types.UnionType | typing.Union:
+            return any(_fits(value, one) for one in inside)
+        case typing.Literal:
+            return value in inside
+        case None:
+            return value is None if kind in (None, types.NoneType) else isinstance(value, (int, float) if kind is float else kind) and (kind is bool or not isinstance(value, bool))
+        case origin:
+            return isinstance(value, origin) and (origin is dict or not inside or all(_fits(one, inside[0]) for one in value))
+
+
+def _example(kind: Any) -> list[Any]:
+    """For something that has no example of its own, or whose name means something else elsewhere: what fits its type."""
+    inside = typing.get_args(kind)
+    match typing.get_origin(kind):
+        case types.UnionType | typing.Union:
+            return [value for one in inside for value in _example(one)]
+        case typing.Literal:
+            return list(inside)
+        case None:
+            simple: dict[Any, list[Any]] = {bool: [True, False], int: [1, 12], float: [2.4], str: ["one"], types.NoneType: [None], None: [None]}
+            return simple[kind]
+        case origin if origin is dict:
+            return [{key: value for key in _example(inside[0])[:1] for value in _example(inside[1])[:1]}]
+        case origin:
+            values = ["one", "two", "three"] if inside[0] is str else _example(inside[0]) * 2
+            return [origin(values[:1]), origin(values)]
 
 
 def _texts() -> list[tuple[str, str, str]]:
@@ -407,9 +432,10 @@ def _texts() -> list[tuple[str, str, str]]:
         kind = getattr(function, "__annotations__", {}).get("return")
         if name.startswith("_") or kind not in ("Line", "Button", "Note", "Part", "Sentence", "Question", "Message"):
             continue
-        wanted = [key for key in function.__annotations__ if key != "return"]
-        given = {**GIVEN, **SPECIAL.get(name, {})}
-        choices = [given[key] if key in given else _example(str(function.__annotations__[key])) for key in wanted]
+        wanted = {key: of for key, of in typing.get_type_hints(function).items() if key != "return"}
+        given = {key: values for key, values in GIVEN.items() if key in wanted and all(_fits(value, wanted[key]) for value in values)}
+        given |= SPECIAL.get(name, {})
+        choices = [given[key] if key in given else _example(of) for key, of in wanted.items()]
         texts += [(name, kind, function(**dict(zip(wanted, values, strict=True)))) for values in itertools.product(*choices)]
     return texts
 
