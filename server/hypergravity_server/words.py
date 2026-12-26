@@ -3216,3 +3216,10 @@ RULE_KEY_UNAVAILABLE: Sentence = "Can’t save web message secret because the Ma
 # Saving a rule file or instruction file whose contents moved since it was reviewed.
 # words: draft
 RULE_TARGET_CHANGED: Sentence = "This file changed elsewhere. Review it before saving."
+
+
+# ------------------------------------------------------------- terminal
+
+# A session already has 12 running PTY terminals.
+# words: draft
+TOO_MANY_TERMINALS: Sentence = "At most 12 terminals can run in one session. Close one first."

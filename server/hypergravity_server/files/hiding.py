@@ -335,6 +335,16 @@ class Values:
         if len(self._names) > before:
             self._longest_first = sorted(self._names, key=len, reverse=True)
 
+    def merge(self, other: Values) -> None:
+        """Add secrets from another `Values` set, keeping existing names on conflict."""
+        if other is self or not other._names:
+            return
+        before = len(self._names)
+        for piece, name in dict(other._names).items():
+            self._names.setdefault(piece, name)
+        if len(self._names) > before:
+            self._longest_first = sorted(self._names, key=len, reverse=True)
+
     def out_of(self, text: str, *, only_whole: bool = False) -> str:
         """Also when somebody has cut off the beginning or the end of one, as long as half of it is there."""
         spans: list[tuple[int, int, bool, str]] = []
@@ -374,14 +384,65 @@ class Stream:
     def __init__(self, values: Values) -> None:
         self._values = values
         self._kept, self._name = "", ""
+        # Remaining suffixes of secrets whose prefix was masked by `flush_idle`.
+        self._masked_tails: tuple[str, ...] = ()
+        self._tail_kept = ""
+
+    def _consume_masked_tail(self, piece: str) -> str:
+        if not self._masked_tails:
+            return piece
+        combined = self._tail_kept + piece
+        narrowed = tuple(tail for tail in self._masked_tails if tail.startswith(combined))
+        # Hold while a longer secret remainder could still arrive.
+        if any(len(tail) > len(combined) for tail in narrowed):
+            self._masked_tails = narrowed
+            self._tail_kept = combined
+            return ""
+        exact = [tail for tail in self._masked_tails if combined.startswith(tail)]
+        prefix_len = max((len(os.path.commonprefix([combined, tail])) for tail in self._masked_tails), default=0)
+        self._masked_tails = ()
+        self._tail_kept = ""
+        strip = max(
+            max((len(tail) for tail in exact), default=0),
+            prefix_len if prefix_len >= _SHORTEST else 0,
+        )
+        return combined[strip:] if strip else combined
 
     def next(self, piece: str) -> str:
         """What can be said now. What could be the beginning of a value waits for the next piece."""
+        if not piece:
+            return ""
+        piece = self._consume_masked_tail(piece)
+        if not piece:
+            return ""
         text = self._values.out_of(self._kept + piece, only_whole=True)
         at, self._name = self._values.begins_at(text)
         self._kept = text[at:]
         return self._values.out_of(text[:at])
 
+    def flush_idle(self) -> str:
+        """Flush buffered text after an idle pause: short prefixes echo, long ones mask."""
+        if not self._kept:
+            if self._tail_kept:
+                cut = len(self._tail_kept)
+                self._masked_tails = tuple(tail[cut:] for tail in self._masked_tails if len(tail) > cut)
+                self._tail_kept = ""
+            return ""
+        kept, name = self._kept, self._name
+        self._kept, self._name = "", ""
+        if len(kept) >= _BEGINNING:
+            self._masked_tails = tuple(
+                piece[len(kept) :]
+                for piece in self._values._longest_first
+                if piece.startswith(kept) and len(piece) > len(kept)
+            )
+            self._tail_kept = ""
+            return hidden(name)
+        return kept
+
     def rest(self) -> str:
-        kept, self._kept = self._kept, ""
-        return hidden(self._name) if len(kept) >= _BEGINNING else kept
+        kept, name = self._kept, self._name
+        self._kept, self._name = "", ""
+        self._masked_tails = ()
+        self._tail_kept = ""
+        return hidden(name) if len(kept) >= _BEGINNING else kept
