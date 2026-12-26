@@ -2240,6 +2240,12 @@ enum Copy {
         // words: draft
         /// Where: This Mac empty agents note on an older helper. Longest: 64.
         static let updateMacForAgents = "Update Hypergravity on your Mac to manage agents here."
+        // words: draft
+        /// Where: This Mac empty agents note when a current helper returns an empty list. Longest: 48.
+        static let noAgentsFound = "No agents available on your Mac."
+        // words: draft
+        /// Where: This Mac agents note when fetching agents fails with a non-404 error. Longest: 48.
+        static let agentsLoadFailed = "Couldn’t load agents from your Mac."
 
         // words: draft
         /// Where: Sidebar This Mac subtitle when no model is loaded and nothing is ready. Longest: 30.

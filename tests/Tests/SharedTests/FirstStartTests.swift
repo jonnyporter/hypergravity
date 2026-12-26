@@ -806,6 +806,8 @@ struct FirstStartTests {
             Copy.FirstStart.pairMacRequirement,
             Copy.FirstStart.agentsHeading,
             Copy.FirstStart.updateMacForAgents,
+            Copy.FirstStart.noAgentsFound,
+            Copy.FirstStart.agentsLoadFailed,
             Copy.FirstStart.noAgentOrModel,
             Copy.FirstStart.agentReady("Codex"),
             Copy.FirstStart.agentsReady(2),
