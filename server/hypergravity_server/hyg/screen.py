@@ -73,9 +73,9 @@ class Screen:
     def counts(self, added: int, removed: int) -> str:
         parts = []
         if added:
-            parts.append(self.good(f"+{added}"))
+            parts.append(self.good(f"+{added:,}"))
         if removed:
-            parts.append(self.bad(f"-{removed}"))
+            parts.append(self.bad(f"-{removed:,}"))
         return " ".join(parts)
 
     # -------------------------------------------------------------------- lines

@@ -265,7 +265,7 @@ def test_say_no_to_a_command(home: Home) -> None:
     there.sees("touch made.txt")
     there.press("a")  # Not offered for commands.
     there.press("n")
-    there.sees("Didn’t run touch made.txt, denied")
+    there.sees("Denied `touch made.txt`")
     assert there.ends() == 0
     assert not (folder / "made.txt").exists()
 
@@ -346,19 +346,23 @@ def test_a_stop_from_the_phone_is_no_answer(home: Home) -> None:
 
 
 async def test_names_everyone_whose_model_goes() -> None:
-    asked = []
+    for titles, expected in (
+        (("Plums",), "“Plums” is using the loaded model and will stop. Continue?"),
+        (("Plums", "Pears", "Figs"), "“Plums”, “Pears”, and “Figs” are using the loaded model and will stop. Continue?"),
+    ):
+        asked = []
 
-    class Desk:
-        async def sessions(self) -> list[dict[str, Any]]:
-            return [{"title": title, "is_active": True, "agent_id": "local"} for title in ("Plums", "Pears", "Figs")]
+        class Desk:
+            async def sessions(self) -> list[dict[str, Any]]:
+                return [{"title": title, "is_active": True, "agent_id": "local"} for title in titles]
 
-        async def confirm(self, question: str) -> bool:
-            asked.append(question)
-            return False
+            async def confirm(self, question: str) -> bool:
+                asked.append(question)
+                return False
 
-    with pytest.raises(HygProblem):
-        await _spare_the_work(Desk())  # type: ignore[arg-type]
-    assert asked == ["“Plums” and 2 more are using the loaded model and will stop. Continue?"]
+        with pytest.raises(HygProblem):
+            await _spare_the_work(Desk())  # type: ignore[arg-type]
+        assert asked == [expected]
 
 
 def test_answer_a_question_with_its_number(home: Home) -> None:
@@ -719,12 +723,12 @@ def test_steps_in_words() -> None:
     assert step("run_command", command="cd app && npm test") == "Ran npm test"
     assert step("run_command", "running", command="npm test") == "Running npm test"
     assert step("run_command", "error", "3 failed, 2 passed", command="npm test") == "Ran npm test, 3 failed"
-    assert step("run_command", "rejected", "Rejected by user", command="rm x") == "Didn’t run rm x, denied"
+    assert step("run_command", "rejected", "Rejected by user", command="rm x") == "Denied `rm x`"
     assert step("run_command", "rejected", "Skipped due to user steering interrupt.", command="x") == "Didn’t run x, skipped"
     assert step("run_command", "rejected", "Cancelled by user.", command="npm test") == "Didn’t finish npm test, stopped"
-    assert step("web_fetch", "rejected", "Rejected by user.", url="https://example.com/a") == "Didn’t read example.com/a, denied"
+    assert step("web_fetch", "rejected", "Rejected by user.", url="https://example.com/a") == "Denied example.com/a"
     assert step("list_dir", "rejected", "Skipped due to user steering update.", path="src") == "Didn’t look in src, skipped"
-    assert step("other_tool", "rejected", "Rejected by user.", tool="Sheets") == "Didn’t use Sheets, denied"
+    assert step("other_tool", "rejected", "Rejected by user.", tool="Sheets") == "Denied Sheets"
     assert step("write_file", path="a/new.py", diff="@@ -0,0 +1 @@\n+x") == "Wrote new.py"
     assert step("edit_file", path="a/b.py", diff="@@ -1 +1 @@\n-x\n+y") == "Changed b.py"
     assert step("other_tool", tool="Sheets") == "Used Sheets"

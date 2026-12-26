@@ -15,7 +15,7 @@ from websockets.exceptions import ConnectionClosed
 from .. import words as texts
 from .mac import HygProblem, Live, Mac
 from .screen import Keyboard, Screen
-from .words import count, ending_of, lines_changed, moment, one_line, plain, step_of, took, wish_of
+from .words import count, ending_of, lines_changed, moment, one_line, plain, sentence, span, step_of, took, wish_of
 
 DONE, FAILED, STOPPED = 0, 1, 130
 _LONGEST_DIFF = 80
@@ -48,7 +48,10 @@ def proof_of(screen: Screen, work: dict[str, Any], *, with_line: bool = True) ->
     after = texts.with_command(step["title"], command) if step and command else ""
     if not with_line:
         return screen.dim(after)
-    return f"{mark_of(screen, work)} {plain(work['line'])}" + (screen.dim(f". {after}") if after else "")
+    line = plain(work["line"])
+    if not after:
+        return f"{mark_of(screen, work)} {line}"
+    return f"{mark_of(screen, work)} {line.rstrip('.')}" + screen.dim(f". {after}")
 
 
 class Follower:
@@ -255,12 +258,12 @@ class Follower:
         if self._thoughts and thought:
             self._note("\n".join(self._screen.dim(line) for line in plain(thought).splitlines()), "thought")
         elif seconds >= 3:
-            self._note(self._screen.dim(f"· Thought for {round(seconds)} s"), "step")
+            self._note(self._screen.dim(f"· Thought for {span(round(seconds))}"), "step")
 
     def _step(self, tool: dict[str, Any]) -> None:
         if tool["id"] == self._asked_about and tool["status"] not in _ASKS:
             # Stopped or skipped, nobody answered. The line of the step says what became of it.
-            self._forget_question(None, quietly=step_of(tool).rest not in ("", ", denied"))
+            self._forget_question(None, quietly=bool(step_of(tool).rest))
         if tool["status"] in _OPEN:
             self._running[tool["id"]] = tool
             if tool["status"] == "running" and tool["name"] not in _SHOWN_ELSEWHERE:
@@ -302,7 +305,7 @@ class Follower:
             return
         for index, (old, new) in enumerate(zip(before, steps, strict=True), 1):
             if new["status"] == "in_progress" and old["status"] != "in_progress":
-                self._note(f"{screen.accent('◐')} {screen.dim(f'{index} of {len(steps)}')} {plain(new['title'])}", "plan")
+                self._note(f"{screen.accent('◐')} {screen.dim(f'{index:,} of {len(steps):,}')} {plain(new['title'])}", "plan")
 
     # -------------------------------------------------------------------- asked
 
@@ -459,7 +462,7 @@ class Follower:
         screen = self._screen
         if not self._as_json:
             screen.status(None)
-            line = words + (f" in {time_taken}" if (time_taken := took(session)) and is_good else "") + "."
+            line = sentence(words + (f" in {time_taken}" if (time_taken := took(session)) and is_good else ""))
             with contextlib.suppress(HygProblem):
                 line += await self._changes()
             self._note(line if is_good or code == STOPPED else screen.bad(line), "end")

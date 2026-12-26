@@ -15,6 +15,8 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any, NoReturn
 
+import httpx
+
 from .. import words as texts
 from ..efforts import is_effort
 from .follow import DONE, FAILED, Follower, mark_of
@@ -28,6 +30,7 @@ from .words import (
     number_of_gigabytes,
     one_line,
     plain,
+    sentence,
     short_path,
     when,
 )
@@ -72,9 +75,9 @@ def _bad_context(text: str) -> NoReturn:
 
 def _context_label(tokens: int) -> str:
     if tokens % 1_048_576 == 0:
-        return f"{tokens // 1_048_576}M"
+        return f"{tokens // 1_048_576:,}M"
     if tokens % 1024 == 0:
-        return f"{tokens // 1024}K"
+        return f"{tokens // 1024:,}K"
     return f"{tokens:,}"
 
 
@@ -88,7 +91,8 @@ class Desk:
     def folder(self) -> Path:
         folder = Path(getattr(self.args, "folder", None) or Path.cwd()).expanduser().resolve()
         if not folder.is_dir():
-            raise HygProblem(f"Folder not found: {folder}.")
+            shown = str(folder)
+            raise HygProblem(f"Folder not found: {shown}{'' if shown.endswith('.') else '.'}")
         return folder
 
     async def sessions(self) -> list[dict[str, Any]]:
@@ -504,7 +508,7 @@ async def stop(desk: Desk) -> int:
         for _ in range(100):
             await asyncio.sleep(0.1)
             if not (await desk.mac.get(f"/api/sessions/{session['id']}"))["is_active"]:
-                desk.screen.tell(f"Stopped {title}.")
+                desk.screen.tell(sentence(f"Stopped {title}"))
                 return DONE
     raise HygProblem("Session hasn’t stopped yet. Check the app.")
 
@@ -537,7 +541,7 @@ async def ls(desk: Desk) -> int:
         screen.tell(f"{mark} {screen.dim(short_id(session))}  {title}{' ' * max(2, room + 2 - len(title))}{screen.dim(time)}")
         screen.tell(f"        {screen.dim(f'{folder_of(session)}, {plain(work["line"])}')}")
     if len(shown) > limit:
-        screen.tell(screen.dim(f"{len(shown) - limit} more: hyg ls --all"))
+        screen.tell(screen.dim(f"{len(shown) - limit:,} more: hyg ls --all"))
     return DONE
 
 
@@ -675,21 +679,62 @@ async def back(desk: Desk) -> int:
 # ------------------------------------------------------------------ this Mac
 
 
+async def _lm_studio_responding(url: str) -> bool:
+    """Whether LM Studio's HTTP server answers at `url`."""
+    try:
+        async with httpx.AsyncClient(timeout=2.0, trust_env=False) as http:
+            return (await http.get(f"{url.rstrip('/')}/v1/models")).status_code == 200
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError):
+        return False
+
+
 async def status(desk: Desk) -> int:
     mac, tell = desk.mac, desk.screen.tell
     state = await mac.get("/api/status")
-    names = {m["id"]: m["display_name"] for m in (await mac.get("/api/models"))["models"]}
-    if not state["lm_studio_online"]:
-        tell("LM Studio isn’t responding. Models on this Mac can’t run.")
-    elif not state["loaded_models"]:
+    models_data = await mac.get("/api/models")
+    names = {m["id"]: m["display_name"] for m in models_data["models"]}
+    has_local_models = "engines" in models_data
+    settings = await mac.get("/api/models/settings") if has_local_models else {}
+    engines = models_data.get("engines") or {}
+    has_own = any(isinstance(info, dict) and info.get("there") for info in engines.values())
+    run_with = settings.get("run_with") or ("own" if has_own else "lmstudio")
+    info = state.get("model") if isinstance(state.get("model"), dict) else None
+    if run_with == "own" and has_own:
+        tell("Models on this Mac run in Hypergravity.")  # words: draft
+    else:
+        lm_online = bool(state.get("lm_studio_responding", state["lm_studio_online"]))
+        if (
+            lm_online
+            and has_local_models
+            and "lm_studio_responding" not in state
+            and not (info and info.get("engine") == "lmstudio")
+        ):
+            server_settings = await mac.get("/api/settings")
+            if url := server_settings.get("lm_studio_url"):
+                lm_online = await _lm_studio_responding(url)
+        if lm_online:
+            tell("Models on this Mac run in LM Studio.")  # words: draft
+        else:
+            tell("Models on this Mac run in LM Studio, which isn’t responding.")  # words: draft
+    if state["loaded_models"]:
+        for model in state["loaded_models"]:
+            title = (
+                info["display_name"]
+                if info and info.get("model_id") == model and info.get("display_name")
+                else names.get(model, model)
+            )
+            words = f"{title} loaded"
+            if used := state.get("model_memory_gb"):
+                words += f", {gigabytes(used)} in memory"
+            if moved := state.get("model_moved_out_gb"):
+                words += f", {gigabytes(moved)} moved to disk"
+            tell(sentence(words))
+    elif info and info.get("state") == "loading":
+        title = info.get("display_name") or names.get(info.get("model_id", ""), info.get("model_id", ""))
+        line = plain(info.get("line") or "") or "Loading"
+        tell(sentence(f"{title} {line[0].lower()}{line[1:]}"))  # words: draft
+    else:
         tell("No model loaded.")
-    for model in state["loaded_models"]:
-        words = f"{names.get(model, model)} loaded"
-        if used := state.get("model_memory_gb"):
-            words += f", {gigabytes(used)} in memory"
-        if moved := state.get("model_moved_out_gb"):
-            words += f", {gigabytes(moved)} moved to disk"
-        tell(words + ".")
     tell(f"{number_of_gigabytes(state['memory_available_gb'])} of {gigabytes(state['memory_total_gb'])} memory free.")
     if state["wormhole_url"]:
         tell("Relay connected." if state["wormhole_connected"] else "Relay isn’t responding.")
@@ -697,7 +742,7 @@ async def status(desk: Desk) -> int:
         tell("Relay is off. Your iPhone can reach this Mac on the same network only.")
     busy = [s for s in await desk.sessions() if s["is_active"] or s["work"]["state"] == "working"]
     for session in busy:
-        tell(f"{short_id(session)}  {one_line(session['title'], 60)}, {plain(session['work']['line'])}.")
+        tell(sentence(f"{short_id(session)}  {one_line(session['title'], 60)}, {plain(session['work']['line'])}"))
     if not busy:
         tell("No sessions working.")
     return DONE
@@ -799,7 +844,8 @@ async def _named(desk: Desk) -> dict[str, Any]:
 async def load(desk: Desk) -> int:
     model = await _named(desk)
     if not _can_load(model):
-        raise HygProblem(f"{model['display_name']} can’t be loaded. {model['line']}.")
+        why = plain(model.get("line") or "").rstrip(".")
+        raise HygProblem(f"{model['display_name']} can’t be loaded." + (f" {why}." if why else ""))
     if not model["fits_in_memory"] and not await desk.confirm(
         f"{model['display_name']} exceeds this Mac’s memory. Loading may slow down your Mac or fail. Load anyway?"
     ):
@@ -830,9 +876,17 @@ async def _spare_the_work(desk: Desk) -> None:
     busy = [s for s in await desk.sessions() if s["is_active"] and s["agent_id"] == "local"]
     if not busy:
         return
-    # words: draft
-    who = f"“{one_line(busy[0]['title'], 60)}”" + (f" and {len(busy) - 1} more are" if len(busy) > 1 else " is")
-    if not await desk.confirm(f"{who} using the loaded model and will stop. Continue?"):
+    names = [f"“{one_line(s['title'], 60)}”" for s in busy[:3]]
+    rest = len(busy) - len(names)
+    if rest:
+        who = f"{', '.join(names)}, and {rest:,} more are"  # words: draft
+    elif len(names) == 1:
+        who = f"{names[0]} is"  # words: draft
+    elif len(names) == 2:
+        who = f"{names[0]} and {names[1]} are"  # words: draft
+    else:
+        who = f"{names[0]}, {names[1]}, and {names[2]} are"  # words: draft
+    if not await desk.confirm(f"{who} using the loaded model and will stop. Continue?"):  # words: draft
         raise HygProblem("Nothing changed.")
 
 

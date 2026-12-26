@@ -342,7 +342,8 @@ def _pieces(desk: Desk, heading: str | None, pieces: list[dict[str, Any]], more:
             screen.tell(f"    {screen.dim(words.same_lines_as(one_line(clash['title'], 50), files))}")
     if hidden := len(pieces) - len(shown) + more:
         command = "" if desk.args.all else "hyg project --all"
-        screen.tell(screen.dim(words.and_more(hidden, command)))
+        text = words.and_more(hidden, command).replace(str(hidden), f"{hidden:,}", 1)
+        screen.tell(screen.dim(text))
 
 
 async def _lost_lines(desk: Desk, params: dict[str, str], piece: dict[str, Any], *, with_title: bool) -> None:

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import re
+import sys
 import unicodedata
 from dataclasses import dataclass
 from datetime import datetime
@@ -57,7 +59,13 @@ def span(seconds: float) -> str:
         rest = f" {whole % 60} s" if whole % 60 else ""
         return f"{whole // 60} min{rest}"
     rest = f" {whole % 3600 // 60} min" if whole % 3600 // 60 else ""
-    return f"{whole // 3600} h{rest}"
+    return f"{whole // 3600:,} h{rest}"
+
+
+def sentence(text: str) -> str:
+    """Ends with one period, never two."""
+    bare = text.rstrip(".")
+    return f"{bare}." if bare else text
 
 
 def count(number: int, one: str, many: str | None = None) -> str:
@@ -65,11 +73,64 @@ def count(number: int, one: str, many: str | None = None) -> str:
 
 
 def number_of_gigabytes(value: float) -> str:
-    return f"{value:.0f}" if value >= 99.95 else f"{value:.1f}".removesuffix(".0")
+    return f"{value:,.0f}" if value >= 99.95 else f"{value:.1f}".removesuffix(".0")
 
 
 def gigabytes(value: float) -> str:
     return f"{number_of_gigabytes(value)} GB"
+
+
+@functools.lru_cache(maxsize=1)
+def _mac_uses_24_hour() -> bool:
+    """Whether macOS is set to a 24-hour clock."""
+    if sys.platform != "darwin":
+        return False
+    try:
+        import ctypes
+        from ctypes import c_char_p, c_size_t, c_void_p
+
+        ctypes.CDLL("/System/Library/Frameworks/Foundation.framework/Foundation")
+        objc = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
+        for name in ("objc_getClass", "sel_registerName", "objc_autoreleasePoolPush"):
+            getattr(objc, name).restype = c_void_p
+        objc.objc_getClass.argtypes = [c_char_p]
+        objc.sel_registerName.argtypes = [c_char_p]
+        objc.objc_autoreleasePoolPop.argtypes = [c_void_p]
+        objc.objc_autoreleasePoolPop.restype = None
+
+        def send(to: Any, sel: str, *args: Any, takes: tuple[Any, ...] = (), gives: Any = c_void_p) -> Any:
+            if isinstance(to, str):
+                to = objc.objc_getClass(to.encode())
+            fn = ctypes.CFUNCTYPE(gives, c_void_p, c_void_p, *takes)(("objc_msgSend", objc))
+            return fn(to, objc.sel_registerName(sel.encode()), *args)
+
+        pool = objc.objc_autoreleasePoolPush()
+        try:
+            locale = send("NSLocale", "currentLocale")
+            template = send("NSString", "stringWithUTF8String:", b"j", takes=(c_char_p,))
+            if not locale or not template:
+                return False
+            fmt = send(
+                "NSDateFormatter",
+                "dateFormatFromTemplate:options:locale:",
+                template,
+                0,
+                locale,
+                takes=(c_void_p, c_size_t, c_void_p),
+            )
+            raw = send(fmt, "UTF8String", gives=c_char_p) if fmt else None
+            if not raw:
+                return False
+            clean = re.sub(r"'[^']*'", "", raw.decode("utf-8", "ignore"))
+            return "H" in clean or "k" in clean
+        finally:
+            objc.objc_autoreleasePoolPop(pool)
+    except (OSError, AttributeError):
+        return False
+
+
+def uses_24_hour_clock() -> bool:
+    return _mac_uses_24_hour()
 
 
 def moment(stamp: str | None) -> datetime | None:
@@ -86,7 +147,7 @@ def when(stamp: str | None, now: datetime | None = None) -> str:
     now = now or datetime.now().astimezone()
     days = (now.date() - at.date()).days
     if days == 0:
-        return f"{at:%I:%M %p}".removeprefix("0")
+        return f"{at:%H:%M}" if uses_24_hour_clock() else f"{at:%I:%M %p}".removeprefix("0")
     if days == 1:
         return "yesterday"
     return at.strftime("%A") if 1 < days < 7 else at.strftime("%b %-d")
@@ -125,7 +186,7 @@ class Step:
         return " ".join(part for part in (self.words, self.code) if part) + self.rest
 
 
-_FAILED = re.compile(r"\b(\d{1,6}) (?:failed|failures?|errors?)\b")
+_FAILED = re.compile(r"\b(\d{1,3}(?:,\d{3})+|\d{1,6}) (?:failed|failures?|errors?)\b")
 # What was not done, for "Didn’t …".
 _TO_DO = {
     "Ran": "run", "Wrote": "write", "Changed": "change", "Read": "read", "Looked in": "look in", "Looked for": "look for",
@@ -208,12 +269,17 @@ def step_of(tool: dict[str, Any]) -> Step:
         if output.startswith("Command timed out"):
             step.rest = ", timed out"
         elif name == "run_command":
-            failed = next((m[1] for m in _FAILED.finditer(output) if int(m[1])), None)
-            step.rest = f", {failed} failed" if failed else ", failed"
+            failed = next((n for m in _FAILED.finditer(output) if (n := int(m[1].replace(",", "")))), 0)
+            step.rest = f", {failed:,} failed" if failed else ", failed"
     elif status == "rejected":
         cut = next((words for start, words in _CUT.items() if output.startswith(start)), None)
-        done = "finish" if name == "run_command" and cut == ", stopped" else _TO_DO[words]
-        step.words, step.rest = f"Didn’t {done}", cut or ", denied"
+        if cut is None:
+            step.words, step.rest = "Denied", ""  # words: draft
+            if name == "run_command" and short_command(value("command")):
+                step.code = f"`{code}`"
+        else:
+            done = "finish" if name == "run_command" and cut == ", stopped" else _TO_DO[words]
+            step.words, step.rest = f"Didn’t {done}", cut
         step.added = step.removed = 0
     return step
 
@@ -274,7 +340,7 @@ def ending_of(session: dict[str, Any]) -> tuple[str, bool]:
     run = session.get("last_run") or {}
     steps = session.get("plan_steps") or []
     still_open = sum(s.get("status") in ("pending", "in_progress") for s in steps)
-    left = f", {still_open} of {count(len(steps), 'step')} left" if still_open else ""
+    left = f", {still_open:,} of {count(len(steps), 'step')} left" if still_open else ""
     outcome = run.get("outcome")
     if outcome == "error":
         detail = one_line(run.get("detail") or "", 400).rstrip(".")
@@ -282,7 +348,13 @@ def ending_of(session: dict[str, Any]) -> tuple[str, bool]:
     if outcome == "cut_off":
         return "Answer cut off, too long", False
     if outcome == "turn_limit":
-        return f"Reached limit of {run.get('detail') or 25} turns{left}", False
+        raw = run.get("detail")
+        turns = (
+            count(int(raw), "turn")
+            if raw is not None and str(raw).isdecimal()
+            else f"{raw} turns" if raw else count(25, "turn")
+        )
+        return f"Reached limit of {turns}{left}", False
     if outcome == "interrupted":
         return f"Cut off when Hypergravity closed on your Mac{left}", False
     if outcome == "stopped":
@@ -474,13 +546,13 @@ def env_not_found(name: str) -> str:
 # Shown when `hyg edit FILE` cannot find the file.
 # words: draft
 def edit_not_found(path: str) -> str:
-    return f"File not found: {path}."
+    return f"File not found: {path}{'' if path.endswith('.') else '.'}"  # words: draft
 
 
 # Shown when `hyg edit FILE` is given a folder instead of a file.
 # words: draft
 def edit_is_folder(path: str) -> str:
-    return f"{path} is a folder. Open it with hyg open {path}."
+    return f"{path} is a folder. Open it with `hyg open {path}`."  # words: draft
 
 
 # Shown when `hyg edit FILE` is given something that is neither a file nor a folder.
@@ -492,7 +564,7 @@ def edit_not_file(path: str) -> str:
 # Shown when `hyg edit -C FOLDER` names a folder that does not exist.
 # words: draft
 def edit_folder_not_found(path: str) -> str:
-    return f"Folder not found: {path}."
+    return f"Folder not found: {path}{'' if path.endswith('.') else '.'}"  # words: draft
 
 
 # Shown when `hyg edit` is given an empty file path.

@@ -43,10 +43,10 @@ def _json_file(path: Any) -> dict[str, Any]:
 class Mac:
     """The helper, once it answers. It is always this Mac, never another one."""
 
-    def __init__(self, address: str, token: str) -> None:
+    def __init__(self, address: str, token: str, *, client: httpx.AsyncClient | None = None) -> None:
         self.address = address
         self._headers = {"Authorization": f"Bearer {token}"}
-        self._http = httpx.AsyncClient(base_url=address, headers=self._headers, trust_env=False)
+        self._http = client or httpx.AsyncClient(base_url=address, headers=self._headers, trust_env=False)
 
     async def __aenter__(self) -> Self:
         return self

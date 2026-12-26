@@ -118,7 +118,8 @@ def _join_context(args: list[str]) -> list[str]:
 
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str) -> None:  # type: ignore[override]
-        raise HygProblem(f"{message[0].upper()}{message[1:]}. All commands: hyg help.")
+        text = f"{message[0].upper()}{message[1:]}".rstrip(".")
+        raise HygProblem(f"{text}. All commands: hyg help.")
 
 
 def _session_choices(parser: argparse.ArgumentParser) -> None:
