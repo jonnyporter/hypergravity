@@ -30,6 +30,7 @@ from .work_checkpoints import (
     RestoreCheckpointRequest,
     SaveCheckpointRequest,
 )
+from .work_agreed import AgreedAnswer, AgreedConflict, AgreedMissing, AgreedPatch, WorkAgreed
 from .work_checks import CheckList, CheckProblem, WrittenCheck
 from .work_clashes import ClashPlaces
 from .work_keeper import WorkKeeper
@@ -123,6 +124,33 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
         if problem is not None:
             return JSONResponse(status_code=409, content={"detail": problem, "work": work.model_dump()})
         return work
+
+    @app.get("/api/sessions/{session_id}/agreed", dependencies=guards)
+    async def get_agreed(session: Session, request: Request) -> AgreedAnswer:
+        try:
+            return await _agreed_of(request).get(session)
+        except AgreedMissing as exc:
+            raise HTTPException(status_code=404, detail="Session not found") from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=409, detail=words.NO_SUCH_FOLDER) from exc
+        except (CheckProblem, EngineProblem, GitProblem) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.patch("/api/sessions/{session_id}/agreed", dependencies=guards, response_model=AgreedAnswer)
+    async def patch_agreed(session: Session, body: AgreedPatch, request: Request) -> Any:
+        try:
+            return await _agreed_of(request).patch(session, body)
+        except AgreedMissing as exc:
+            raise HTTPException(status_code=404, detail="Session not found") from exc
+        except AgreedConflict as exc:
+            return JSONResponse(
+                status_code=409,
+                content={"detail": words.AGREED_CHANGED, "agreed": exc.current.model_dump()},
+            )
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=409, detail=words.NO_SUCH_FOLDER) from exc
+        except (CheckProblem, EngineProblem, GitProblem) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @app.get("/api/sessions/{session_id}/checks", dependencies=guards)
     async def get_checks(session: Session, request: Request) -> CheckAnswer:
@@ -240,6 +268,15 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
     @app.post("/api/running/stop", dependencies=guards)
     async def stop_program(body: StopRequest, request: Request) -> Stopped:
         return await tried(request.app.state.work.projects.stop(body))
+
+
+def _agreed_of(request: Request) -> WorkAgreed:
+    state = request.app.state
+    agreed: WorkAgreed | None = getattr(state, "agreed", None)
+    if agreed is None:
+        agreed = WorkAgreed(state.agent, state.projects, state.work)
+        state.agreed = agreed
+    return agreed
 
 
 async def _checks(session: SessionSummary, request: Request) -> CheckAnswer:

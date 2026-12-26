@@ -97,6 +97,8 @@ _ROUTES = {
     f"POST {_SESSION}/restore": 404,
     f"POST {_SESSION}/seen": 404,
     f"POST {_SESSION}/do": 404,
+    f"GET {_SESSION}/agreed": 404,
+    f"PATCH {_SESSION}/agreed": 404,
     f"GET {_SESSION}/checks": 404,
     f"POST {_SESSION}/checks": 404,
     f"DELETE {_SESSION}/checks": 404,

@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from . import words
 from .models import (
@@ -130,6 +130,102 @@ class OtherWork(BaseModel):
     kind: Literal["lines", "same_file"]
 
 
+FAILED_TRIES_LIMIT = 50
+
+
+class Agreed(BaseModel):
+    """What the person and agent agreed this piece of work is for."""
+
+    goal: str = ""
+    decisions: list[str] = Field(default_factory=list)
+    boundaries: list[str] = Field(default_factory=list)
+    checks: list[str] = Field(default_factory=list)
+    revision: int = 1
+    updated_at: str = ""
+
+
+class FailedTry(BaseModel):
+    """One approach that was tried and failed, kept so later workers do not repeat it."""
+
+    id: str
+    at: str
+    agent_id: str = ""
+    summary: str = ""
+    reason: str = ""
+    files: list[str] = Field(default_factory=list)
+    kind: str = ""
+
+
+class GuardFinding(BaseModel):
+    """One finding from tests_guard with a stable id."""
+
+    id: str
+    path: str
+    name: str
+    kind: str
+    clear: bool
+    before: str = ""
+    after: str = ""
+    before_line: int | None = None
+    after_line: int | None = None
+    fact: str = ""
+
+
+class ReadFact(BaseModel):
+    reason: str
+    weight: int
+
+
+class ReadPlace(BaseModel):
+    path: str
+    first: int
+    last: int
+    reason: str
+    facts: list[ReadFact] = Field(default_factory=list)
+    weight: int = 0
+    side: Literal["base", "head"] = "head"
+
+
+class ReadFolded(BaseModel):
+    path: str
+    lines: int
+    why: str
+    detail: str = ""
+
+
+class ReadTouch(BaseModel):
+    kind: str
+    path: str
+    line: int
+    detail: str = ""
+    callers: list[str] = Field(default_factory=list)
+
+
+class ReadFirst(BaseModel):
+    total: int = 0
+    places: list[ReadPlace] = Field(default_factory=list)
+    folded: list[ReadFolded] = Field(default_factory=list)
+    touches: list[ReadTouch] = Field(default_factory=list)
+    base: str | None = None
+    tree: str | None = None
+
+
+class ReviewNote(BaseModel):
+    path: str
+    line: int | None = None
+    kind: str = ""
+    text: str = ""
+
+
+class ChangeReview(BaseModel):
+    state: str = "done"
+    agent_id: str = ""
+    tree: str = ""
+    is_stale: bool = False
+    summary: str = ""
+    notes: list[ReviewNote] = Field(default_factory=list)
+
+
 class WorkRecord(BaseModel):
     """What the helper keeps about the work of a session. A session from before there were
     records has none, and counts as read."""
@@ -169,6 +265,24 @@ class WorkRecord(BaseModel):
     # Files that the person changed by hand since the last message, as seen from `folder`, the last one at the end,
     # each with its version before that. `None` when it was not there.
     by_hand: dict[str, str | None] = Field(default_factory=dict)
+    # Automatic check fix rounds used so far, and the tree that started the last one.
+    fix_round: int = 0
+    fix_tree: str | None = None
+    agreed: Agreed | None = None
+    failed_tries: list[FailedTry] = Field(default_factory=list)
+    guard_tree: str | None = None
+    guard_findings: list[GuardFinding] = Field(default_factory=list)
+    read_first: ReadFirst | None = None
+    review: ChangeReview | None = None
+    # Path to sha256 of the file content that the person marked fine.
+    fine_marks: dict[str, str] = Field(default_factory=dict)
+    # Path to canonical part ids left out of commits and merges.
+    excluded_parts: dict[str, list[str]] = Field(default_factory=dict)
+
+    @field_validator("failed_tries")
+    @classmethod
+    def _cap_failed_tries(cls, value: list[FailedTry]) -> list[FailedTry]:
+        return value[-FAILED_TRIES_LIMIT:]
 
     @property
     def is_in_main(self) -> bool:

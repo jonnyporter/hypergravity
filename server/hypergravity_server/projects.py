@@ -6,11 +6,18 @@ these choices, also the ones that work in a copy of their own.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from .db import Database
+
+MAX_ROUNDS = 3
+
+
+def clamp_rounds(value: int) -> int:
+    return max(0, min(MAX_ROUNDS, value))
 
 
 class ChosenCheck(BaseModel):
@@ -31,6 +38,20 @@ class Project(BaseModel):
     checks: list[ChosenCheck] = Field(default_factory=list)
     # They run when a run ends with changes.
     checks_by_itself: bool = True
+    # Automatic fix rounds after eligible failed checks, 0 to 3.
+    rounds: int = MAX_ROUNDS
+
+    @field_validator("rounds", mode="before")
+    @classmethod
+    def _reject_bool_rounds(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError("rounds must be an integer")
+        return value
+
+    @field_validator("rounds")
+    @classmethod
+    def _clamp_rounds(cls, value: int) -> int:
+        return clamp_rounds(value)
 
 
 class Projects:
@@ -39,6 +60,7 @@ class Projects:
     def __init__(self, db: Database) -> None:
         self._db = db
         self._known: dict[str, Project] = {}
+        self._lock = asyncio.Lock()
 
     async def start(self) -> None:
         found = await self._db.load_projects()
@@ -48,7 +70,18 @@ class Projects:
         return self._known.get(path) or Project()
 
     async def change(self, path: str, **values: Any) -> Project:
-        changed = Project.model_validate({**self.of(path).model_dump(), **values})
-        self._known[path] = changed
-        await self._db.save_project(path, changed.model_dump_json(exclude_defaults=True))
-        return changed
+        async with self._lock:
+            changed = Project.model_validate({**self.of(path).model_dump(), **values})
+            await self._db.save_project(path, changed.model_dump_json(exclude_defaults=True))
+            self._known[path] = changed
+            return changed
+
+    async def reload(self, path: str) -> Project:
+        """Refreshes one project from SQLite under the write lock."""
+        async with self._lock:
+            found = await self._db.load_projects()
+            if path in found:
+                self._known[path] = Project.model_validate_json(found[path])
+            else:
+                self._known.pop(path, None)
+            return self.of(path)

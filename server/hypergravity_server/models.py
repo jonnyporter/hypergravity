@@ -156,6 +156,22 @@ class Asked(BaseModel):
     do: Literal["fix_checks", "fix_clash", "go_on"]
     # Only for `fix_clash`: the branch that changed the same lines.
     branch: str | None = None
+    # Only for automatic check fix rounds.
+    round: int | None = None
+    of_rounds: int | None = None
+    auto: bool = False
+
+    @model_serializer(mode="wrap")
+    def _dump(self, handler: Any, info: Any) -> dict[str, Any]:
+        # Omit unset round fields so older clients and payloads stay unchanged.
+        out: dict[str, Any] = handler(self)
+        if self.round is None:
+            out.pop("round", None)
+        if self.of_rounds is None:
+            out.pop("of_rounds", None)
+        if not self.auto:
+            out.pop("auto", None)
+        return out
 
 
 class Instructions(BaseModel):
@@ -311,6 +327,10 @@ class WorkChecks(BaseModel):
     at: str | None = None
     first_failure: str | None = None
     where: Literal["copy", "folder"] | None = None
+    guard_blocked: int = 0
+    guard_warned: int = 0
+    fix_round: int = 0
+    fix_rounds: int = 3
 
 
 class ClashWith(BaseModel):

@@ -1533,6 +1533,17 @@ NO_SUCH_SECRET: Sentence = "This request is no longer waiting for an answer."
 EMPTY_SECRET: Sentence = "Enter a value, or decline the request."
 
 
+# ------------------------------------------------------------ agreed state
+
+# Someone saved changes to the agreed state using an older revision.
+# words: draft
+AGREED_CHANGED: Sentence = "Agreed state changed elsewhere. Reload before saving."
+
+# Someone tried to save a check whose command or folder contains a secret value.
+# words: draft
+CHECK_HAS_SECRET: Sentence = "Check commands and folders can’t include secret values."
+
+
 # ------------------------------------------------------ custom endpoints
 
 # A custom endpoint address does not use https:// and is not on this Mac.

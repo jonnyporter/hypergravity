@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from . import words
 from .db import utc_now
@@ -22,7 +22,7 @@ from .engine import Engine, EngineProblem
 from .git_run import GitProblem, ask, do
 from .git_work import project_of, takes_pull_requests
 from .models import NEW_SESSION_TITLE
-from .projects import Projects
+from .projects import MAX_ROUNDS, Projects, clamp_rounds
 from .work_checks import CheckProblem, ListedCheck, WrittenCheck
 
 if TYPE_CHECKING:
@@ -164,9 +164,22 @@ class ProjectChange(BaseModel):
     # These count from now on, and no others. The same as `trust` in a session.
     checks: list[str | WrittenCheck] | None = Field(default=None, max_length=50)
     checks_by_itself: bool | None = None
+    rounds: int | None = None
     lands_by: Literal["merge", "pull_request"] | None = None
     # Commands that are to be asked about again.
     no_longer_allowed: list[str] | None = Field(default=None, max_length=1000)
+
+    @field_validator("rounds", mode="before")
+    @classmethod
+    def _reject_bool_rounds(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError("rounds must be an integer")
+        return value
+
+    @field_validator("rounds")
+    @classmethod
+    def _clamp_rounds(cls, value: int | None) -> int | None:
+        return None if value is None else clamp_rounds(value)
 
 
 class ProjectPicture(BaseModel):
@@ -191,6 +204,7 @@ class ProjectPicture(BaseModel):
     web_pages: list[str] = Field(default_factory=list)
     checks: list[ListedCheck] = Field(default_factory=list)
     checks_by_itself: bool = True
+    rounds: int = MAX_ROUNDS
     lands_by: Literal["merge", "pull_request"] = "merge"
     # Whether pull requests can be made here.
     takes_requests: bool = False
@@ -248,7 +262,7 @@ class WorkProjects:
         )
         picture = ProjectPicture(
             path=root, name=Path(root).name, has_git=has_git is not None, headline=words.NO_GIT_HERE, programs=programs,
-            web_pages=web_pages, checks=checks, checks_by_itself=chosen.checks_by_itself, lands_by=chosen.lands_by,
+            web_pages=web_pages, checks=checks, checks_by_itself=chosen.checks_by_itself, rounds=chosen.rounds, lands_by=chosen.lands_by,
             takes_requests=takes_requests, always_allowed=chosen.always_allowed,
         )  # fmt: skip
         if has_git is None:
@@ -303,7 +317,7 @@ class WorkProjects:
         root = await project_of(path)
         if wanted.checks is not None:
             await self._keeper.checker.choose_in(root, root, wanted.checks)
-        values: dict[str, Any] = wanted.model_dump(include={"checks_by_itself", "lands_by"}, exclude_none=True)
+        values: dict[str, Any] = wanted.model_dump(include={"checks_by_itself", "lands_by", "rounds"}, exclude_none=True)
         if wanted.no_longer_allowed:
             allowed = self._chosen.of(root).always_allowed
             values["always_allowed"] = [command for command in allowed if command not in wanted.no_longer_allowed]
@@ -407,11 +421,16 @@ class WorkProjects:
 
     def _pieces(self, root: str, answer: dict[str, Any]) -> list[Piece]:
         sessions = self._sessions_of(root)
+        tips = self._merged_tips(root)
         records = self._keeper.records_in(root)
         titles: dict[str, str] = {}
         pieces = []
         for entry in answer["pieces"]:
-            session = sessions.get(entry.get("folder") or "") or sessions.get(entry.get("branch") or "")
+            session = (
+                sessions.get(entry.get("folder") or "")
+                or sessions.get(entry.get("branch") or "")
+                or (tips.get(entry.get("tip") or "") if entry["kind"] == "branch" else None)
+            )
             record = records.get(session) if session else None
             main_clash = (
                 list(record.facts.clash)
@@ -458,6 +477,16 @@ class WorkProjects:
                 found.setdefault(record.facts.branch or "", id)
         if len(together) == 1:
             found[root] = together[0]
+        return found
+
+    def _merged_tips(self, root: str) -> dict[str, str]:
+        """By landed commit when a copy is gone and a later look wrote the target into `facts.branch`."""
+        found: dict[str, str] = {}
+        for id, record in self._keeper.records_in(root).items():
+            if not record.is_copy and not record.touched:
+                tip = record.proven or (record.facts.landed.tip if record.facts is not None else None)
+                if tip:
+                    found.setdefault(tip, id)
         return found
 
     async def _checks(self, root: str) -> list[ListedCheck]:

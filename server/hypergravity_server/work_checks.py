@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field
@@ -18,9 +20,9 @@ from . import words
 from .db import utc_now
 from .engine import Engine, EngineProblem
 from .models import Asked, SessionSummary
-from .projects import ChosenCheck, Projects
+from .projects import MAX_ROUNDS, ChosenCheck, Projects
 from .tools import WorkspaceSecurityError, command_profile
-from .work import Checking, CheckResult, said_by
+from .work import Checking, CheckResult, GuardFinding, said_by
 
 if TYPE_CHECKING:
     from .agent import AgentRunner
@@ -79,6 +81,8 @@ class CheckList(BaseModel):
     checks: list[ListedCheck]
     # They run after every run with changes.
     by_itself: bool
+    rounds: int = MAX_ROUNDS
+    guard_findings: list[GuardFinding] = Field(default_factory=list)
 
 
 class WorkChecker:
@@ -103,6 +107,9 @@ class WorkChecker:
                         state="waiting" if is_waiting else "running", at=run.at or None, output=run.output.get(check.id, ""),
                         line=words.WAITS_FOR_CHECKS if is_waiting else words.runs_checks(check.name, 0),
                     )  # fmt: skip
+        record = self._keeper.record_of(session.id)
+        if record is not None and record.facts is not None and record.facts.tree is not None and record.guard_tree == record.facts.tree:
+            found.guard_findings = list(record.guard_findings)
         return found
 
     async def listed_in(self, root: str, folder: str) -> CheckList:
@@ -116,26 +123,50 @@ class WorkChecker:
                 check.result = _shown(check, CheckResult(**last), last.get("output"), is_old=not entry.get("is_current"))
         known = {check.id for check in found}
         gone = [ListedCheck(**check.model_dump(), is_chosen=True) for check in project.checks if check.id not in known]
-        return CheckList(checks=[*gone, *found], by_itself=bool(chosen) and project.checks_by_itself)
+        return CheckList(checks=[*gone, *found], by_itself=bool(chosen) and project.checks_by_itself, rounds=project.rounds)
 
     async def choose(self, session: SessionSummary, wanted: list[str | WrittenCheck]) -> list[ChosenCheck]:
         return await self.choose_in(self._keeper.project_of(session), session.workspace_path, wanted)
 
-    async def choose_in(self, root: str, folder: str, wanted: list[str | WrittenCheck]) -> list[ChosenCheck]:
-        """These and no others count for the project from now on."""
+    async def resolve_in(
+        self,
+        root: str,
+        folder: str,
+        wanted: list[str | WrittenCheck],
+        *,
+        scrub_name: Callable[[str], str] | None = None,
+    ) -> list[ChosenCheck]:
+        """Resolves and saves written checks in the engine without changing the project yet."""
         known = {check.id: check for check in (await self.listed_in(root, folder)).checks}
         chosen: dict[str, ChosenCheck] = {}
         for entry in wanted:
             if isinstance(entry, WrittenCheck):
                 saved = await self._ask("save_check", path=folder, **entry.model_dump())
+                if scrub_name is not None and isinstance(saved.get("name"), str):
+                    saved = {**saved, "name": scrub_name(saved["name"])}
                 chosen[saved["id"]] = ChosenCheck(**saved)
             elif entry in known:
-                chosen[entry] = ChosenCheck(**known[entry].model_dump())
+                picked = known[entry].model_dump()
+                if scrub_name is not None:
+                    picked["name"] = scrub_name(picked["name"])
+                chosen[entry] = ChosenCheck(**picked)
             else:
                 raise CheckProblem(words.NO_SUCH_CHECK)
-        await self._projects.change(root, checks=[check.model_dump() for check in chosen.values()])
-        self._keeper.tell_project(root)
         return list(chosen.values())
+
+    async def choose_in(
+        self,
+        root: str,
+        folder: str,
+        wanted: list[str | WrittenCheck],
+        *,
+        scrub_name: Callable[[str], str] | None = None,
+    ) -> list[ChosenCheck]:
+        """These and no others count for the project from now on."""
+        chosen = await self.resolve_in(root, folder, wanted, scrub_name=scrub_name)
+        await self._projects.change(root, checks=[check.model_dump() for check in chosen])
+        self._keeper.tell_project(root)
+        return chosen
 
     # Running
 
@@ -253,7 +284,13 @@ class WorkChecker:
         live = self._keeper.live(session.id)
         try:
             if not self._agent.nets.knows(session.id):  # What a check prints can have a value of `.env` in it.
-                await self._agent.nets.begin(session.id, session.workspace_path)
+                candidates = (
+                    (session.workspace_path, session.copy_of)
+                    if session.copy_of and session.copy_of != session.workspace_path
+                    else (session.workspace_path,)
+                )
+                if folders := tuple(folder for folder in candidates if os.path.isdir(folder)):
+                    await self._agent.nets.begin(session.id, *folders)
             await asyncio.gather(*(self._one(session, checking, check) for check in checking.checks))
             self._keeper.is_news(session.id)
             await self._keeper.look(session.id)
