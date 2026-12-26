@@ -793,7 +793,7 @@ def _facts(record: WorkRecord, now: Now) -> dict[str, Any]:
         if not record.touched:
             return base
         changes = WorkChanges(files=len(record.touched), open_files=len(record.touched))
-        if facts is not None and not facts.is_repo:
+        if not now.is_looking or (facts is not None and not facts.is_repo):
             return {**base, "changes": changes}
         looking: dict[str, Any] = {
             **base,

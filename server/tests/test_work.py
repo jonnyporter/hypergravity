@@ -498,6 +498,16 @@ def test_what_the_checks_say() -> None:
     assert checks(PASSED, Now()) == {}
 
 
+def test_a_finished_lookup_without_git_facts_does_not_keep_the_terminal_waiting() -> None:
+    changed = record(touched=["new.txt"])
+    pending = work_of(session(), changed, Now(is_looking=True))
+    assert pending.checks and pending.checks.state == "looking"
+    finished = work_of(session(), changed, Now())
+    assert finished.changes and finished.changes.files == 1
+    assert finished.next and finished.next.do == "show_changes"
+    assert finished.checks is finished.clash is finished.main is None
+
+
 def test_the_four_facts() -> None:
     known = record(start="b" * 40, facts=facts(clash=["a.py"], ahead=2, behind=1, commits=2, tip="a" * 40))
     work = work_of(session(), known, Now())
