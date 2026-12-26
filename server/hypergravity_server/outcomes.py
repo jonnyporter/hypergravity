@@ -335,7 +335,7 @@ def _cutoff_iso(days: int | None) -> str | None:
 def _where_clause(
     *,
     agent_id: str | None,
-    project_path: str | None,
+    project_path: str | set[str] | None,
     days: int | None,
     runs_only: bool = False,
 ) -> tuple[str, list[Any]]:
@@ -346,7 +346,11 @@ def _where_clause(
     if agent_id:
         clauses.append("agent_id = ?")
         params.append(agent_id)
-    if project_path:
+    if isinstance(project_path, set):
+        marks = ", ".join("?" for _ in project_path)
+        clauses.append(f"project_path IN ({marks})" if marks else "0")
+        params.extend(sorted(project_path))
+    elif project_path:
         clauses.append("project_path = ?")
         params.append(_canonical_project(project_path))
     if (cutoff := _cutoff_iso(days)) is not None:
@@ -737,7 +741,7 @@ class Outcomes:
         self,
         agent_id: str,
         *,
-        project_path: str | None = None,
+        project_path: str | set[str] | None = None,
         days: int | None = None,
     ) -> AgentRecord:
         """Aggregate landed, median duration, median rounds, and revert stats for one agent."""
@@ -791,7 +795,7 @@ class Outcomes:
         self,
         agent_id: str,
         *,
-        project_path: str | None = None,
+        project_path: str | set[str] | None = None,
         days: int | None = 7,
     ) -> AgentCost:
         """Aggregate token counts and API-equivalent cost estimate for one agent."""
@@ -910,7 +914,7 @@ class Outcomes:
         self,
         *,
         agent_id: str | None = None,
-        project_path: str | None = None,
+        project_path: str | set[str] | None = None,
         days: int | None = None,
         limit: int = 50,
         offset: int = 0,

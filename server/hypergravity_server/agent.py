@@ -1170,6 +1170,7 @@ class AgentRunner:
         self._load_tasks: dict[str, asyncio.Task[None]] = {}
         self._vision_cache: dict[str, bool] = {}
         self._closing: set[asyncio.Task[None]] = set()
+        self._finishing: dict[asyncio.Task[None], str] = {}
         self._rule_sessions: set[str] = set()
         # Takes notes on what each session changes, when there is one.
         self.keeper: WorkKeeper | None = None
@@ -1785,7 +1786,15 @@ class AgentRunner:
         )
         self._closing.add(task)
         task.add_done_callback(self._closing.discard)
+        self._finishing[task] = session_id
+        task.add_done_callback(self._finishing.pop)
         return task
+
+    async def finish_before_switch(self, session_id: str) -> None:
+        """Keep snapshots and costs with the original agent until its run closes."""
+        pending = [task for task, sid in self._finishing.items() if sid == session_id]
+        if pending:
+            await asyncio.wait(pending)
 
     async def _finish_end_run(
         self,
@@ -3556,8 +3565,9 @@ class AgentRunner:
                     },
                 )
                 return
-            if rt.active_run_id is not None or (
-                rt.active_task is not None and not rt.active_task.done()
+            pending = self.keeper.live(session_id).pending_send if self.keeper is not None else None
+            if (pending is not None and pending.owner is not asyncio.current_task()) or (
+                rt.active_run_id is not None or (rt.active_task is not None and not rt.active_task.done())
             ):
                 await self.broadcaster.broadcast(
                     session_id,
@@ -3729,6 +3739,8 @@ class AgentRunner:
                         rt.active_started_at = None
                 return
             user_msg = saved
+            if pending is not None and pending.asked == asked:
+                pending.message_id = user_msg.id
             if user_msg.attachments and self.keeper is not None:
                 for attachment in user_msg.attachments:
                     await self.keeper.taint(
@@ -3742,7 +3754,7 @@ class AgentRunner:
                     else:
                         rt.active_turn_audio = []
 
-            if session.title in UNNAMED_TITLES and content.strip():
+            if asked is None and session.title in UNNAMED_TITLES and content.strip():
                 if not keys_learned or not self.nets.knows(session_id):
                     if self.db.prepare_search is not None:
                         folders = tuple(self._session_folders(session))

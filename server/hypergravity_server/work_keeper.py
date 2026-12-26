@@ -25,17 +25,35 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
 from . import copy_setup, git_run, words
+from .agents import LOCAL_AGENT
 from .agents.catalog import AGENT_NAMES
 from .agents.external_mcp import ExternalMcpServer
 from .docs.tools import document_taint_source
 from .db import utc_now
+from .config import default_worker_settings, normalize_worker_settings
 from .engine import Engine, EngineProblem
 from .files.hiding import looks_secret, without_secrets
 from .git_merge import with_marks
 from .git_run import GitProblem
 from .git_work import _main_branch, current_branch, project_of, takes_pull_requests, tip_of
 from .hyg.words import given
-from .models import ApprovalRequest, Asked, LastRun, LeftOut, SessionMove, SessionSummary, ToolCallItem, Work, WorkAsks, WorkLanding
+from .models import (
+    ApprovalRequest,
+    Asked,
+    GuardKind,
+    LastRun,
+    LeftOut,
+    ModelInfo,
+    OtherStep,
+    SessionMove,
+    SessionSummary,
+    ToolCallItem,
+    Work,
+    WorkAsks,
+    WorkHandover,
+    WorkLanding,
+)
+from .pacing import Piece
 from .preview.browser_tools import (
     BROWSER_TOOL_NAMES,
     PREVIEW_INPUT_TOOL_NAMES,
@@ -76,7 +94,7 @@ from .work import (
 from .work_checkpoints import WorkCheckpoints
 from .work_checks import WorkChecker
 from .work_clashes import WorkClashes
-from .work_details import Guard, Limit, fits_banner, is_at_stake, limit_of, line_of, question_of, stake_of
+from .work_details import Guard, Limit, fits_banner, is_at_stake, limit_of, line_of, moment, question_of, stake_of
 from .work_landing import WorkLander
 from .work_projects import StopRequest, WorkProjects
 from .work_requests import WorkRequests
@@ -112,6 +130,11 @@ _LONG_LOOKS, _LONG_LOOK = 2, 120.0
 # So many folders at once, however many projects there are.
 _SIDE_BY_SIDE = 3
 _MOST_PATHS = 200
+MAX_AUTO_SWITCHES = 2
+_LOCAL_MODELS_FRESH = 30.0
+_LOCAL_MODELS_TIMEOUT = 2.0
+_LOCAL_MODELS_RETRY_DELAY = 5.0
+_LOCAL_MODELS_MAX_FAILURES = 3
 
 
 @dataclass
@@ -119,6 +142,8 @@ class _SendStatus:
     asked: Asked | None = None
     started: bool = False
     failed: bool = False
+    message_id: str | None = None
+    owner: asyncio.Task[Any] | None = None
 
 
 @dataclass
@@ -161,6 +186,12 @@ class Live:
     later: asyncio.Task[None] | None = None
     # It goes on by itself after a limit. If that is still used up, it waits once more.
     waits_again: bool = False
+    # Agents tried during the current user turn, auto switches used (max 2), and per-agent limit resets.
+    attempted_agents: list[str] = field(default_factory=list)
+    auto_switches: int = 0
+    run_number: int = 0
+    agent_blocked_until: dict[str, float] = field(default_factory=dict)
+    handover: WorkHandover | None = None
     # The checks that run, whether a person stopped the last ones, and whether they run after the next run in any case.
     checking: Checking | None = None
     checks_were_stopped: bool = False
@@ -242,6 +273,14 @@ class WorkKeeper:
         self._week_store: WeekStore | None = None
         self.on_branch_merged: Callable[..., Any] | None = None
         self.moves: MoveManager | None = None
+        self.worker_settings_provider: Callable[[], dict[str, Any]] | None = None
+        self.is_racing: Callable[[str], bool] = lambda _: False
+        self.on_auto_handover: Callable[[str], Coroutine[Any, Any, None]] | None = None
+        self._local_models: list[ModelInfo] = []
+        self._local_models_at: float = float("-inf")
+        self._local_models_retry_after: float = float("-inf")
+        self._local_models_failures: int = 0
+        self._local_models_lock = asyncio.Lock()
         engine.on_change = self._changed
         agent.keeper = self
         agent.broadcaster.on_event = self.hear
@@ -360,7 +399,20 @@ class WorkKeeper:
             ),
             helpers=self._helpers(session) if record is not None and record.limit is not None else [],
         )  # fmt: skip
-        return work_of(session, record, now, scrub=lambda text: self._scrub_text(session.id, text))
+        work = work_of(session, record, now, scrub=lambda text: self._scrub_text(session.id, text))
+        if (
+            work.why == "limit"
+            and work.next is not None
+            and work.next.do == "switch"
+            and len(work.also) < 2
+            and all(step.do != "clean_switch" for step in work.also)
+        ):
+            work = work.model_copy(
+                update={"also": [*work.also, OtherStep(do="clean_switch", title=words.CLEAN_HANDOVER)]}
+            )
+        if live.handover is not None and work.handover is None:
+            work = work.model_copy(update={"handover": live.handover})
+        return work
 
     def move_for(self, session_id: str) -> SessionMove | None:
         return self.moves.summary_for(session_id) if self.moves is not None else None
@@ -1339,6 +1391,114 @@ class WorkKeeper:
         await self.save(session_id)
         self.tell(session_id)
 
+    async def reset_guard_counter(self, session_id: str, kind: GuardKind) -> None:
+        """Reset the tripped guard's counter once and clear the active guard record."""
+        if session_id in self._paused:
+            return
+        rt = self._agent._runtimes.get(session_id)
+        if rt is not None:
+            if rt.guard is not None:
+                rt.guard.reset(kind)
+            if kind == "no_progress":
+                rt.guard_limit_baselines.clear()
+                rt.guard_limit_dirty = bool(
+                    rt.guard_agent_id
+                    and self._agent._has_other_guard_run(session_id, rt.guard_agent_id)
+                )
+        await self.clear_guard(session_id)
+
+    def worker_settings(self) -> dict[str, Any]:
+        """Return normalized worker routing settings from the active provider or defaults."""
+        provider = self.worker_settings_provider
+        if callable(provider):
+            try:
+                return normalize_worker_settings(provider())
+            except Exception:
+                logger.warning("Could not read worker settings; using defaults.")
+        return default_worker_settings()
+
+    def auto_handover_enabled(self) -> bool:
+        return bool(self.worker_settings()["hand_over_auto"])
+
+    def can_auto_switch(self, session_id: str) -> bool:
+        return (
+            not self.is_rule_session(session_id)
+            and not self._is_night_tracked(session_id)
+            and not self.is_racing(session_id)
+            and not self.is_move_locked(session_id)
+            and self.live(session_id).auto_switches < MAX_AUTO_SWITCHES
+        )
+
+    def clear_attempted_agents(self, session_id: str) -> None:
+        live = self.live(session_id)
+        live.attempted_agents.clear()
+        live.auto_switches = 0
+
+    def _record_limit_attempt(self, session_id: str, limit: Limit) -> None:
+        live = self.live(session_id)
+        until = moment(limit.until)
+        if until is not None and until.timestamp() <= time.time():
+            return
+        if limit.agent not in live.attempted_agents:
+            live.attempted_agents.append(limit.agent)
+        if until is not None:
+            live.agent_blocked_until[limit.agent] = until.timestamp()
+
+    @staticmethod
+    def _usable_local_models(models: list[ModelInfo]) -> list[ModelInfo]:
+        usable = [
+            model for model in models
+            if model.state in ("loaded", "ready") and model.fit == "yes" and model.uses_tools
+        ]
+        return sorted(usable, key=lambda model: (not model.loaded, -model.size_bytes, model.display_name.lower()))
+
+    def best_local_model(self) -> ModelInfo | None:
+        usable = self._usable_local_models(self._local_models)
+        return usable[0] if usable else None
+
+    async def refresh_local_models(self, *, force: bool = False) -> list[ModelInfo]:
+        """Cache local models from LM Studio with a short timeout; keep last good list on failure."""
+        async with self._local_models_lock:
+            now = time.monotonic()
+            if not force and (
+                now - self._local_models_at < _LOCAL_MODELS_FRESH
+                or now < self._local_models_retry_after
+            ):
+                return list(self._local_models)
+            before = [(m.id, m.display_name) for m in self._usable_local_models(self._local_models)]
+            lm = getattr(self._agent, "lmstudio", None)
+            if lm is None:
+                self._local_models = []
+                self._local_models_failures = 0
+                self._local_models_at = time.monotonic()
+                self._local_models_retry_after = float("-inf")
+            else:
+                try:
+                    async with asyncio.timeout(_LOCAL_MODELS_TIMEOUT):
+                        fetched = list(await lm.list_models())
+                except TimeoutError:
+                    # Keep the last good list on a transient timeout up to a small bound.
+                    self._local_models_failures += 1
+                    if self._local_models_failures >= _LOCAL_MODELS_MAX_FAILURES:
+                        self._local_models = []
+                    self._local_models_retry_after = time.monotonic() + _LOCAL_MODELS_RETRY_DELAY
+                except Exception:
+                    # Clear stale models on connection or client errors so offline engines are dropped.
+                    self._local_models = []
+                    self._local_models_failures += 1
+                    self._local_models_retry_after = time.monotonic() + _LOCAL_MODELS_RETRY_DELAY
+                else:
+                    self._local_models = fetched
+                    self._local_models_failures = 0
+                    self._local_models_at = time.monotonic()
+                    self._local_models_retry_after = float("-inf")
+            after = [(m.id, m.display_name) for m in self._usable_local_models(self._local_models)]
+            if after != before:
+                for sid, record in list(self._records.items()):
+                    if sid not in self._paused and record.limit is not None:
+                        self.tell(sid)
+            return list(self._local_models)
+
     def waiting_for_limits(self) -> list[tuple[str, str]]:
         """The sessions that go on by themselves, with the time."""
         found = []
@@ -1351,7 +1511,11 @@ class WorkKeeper:
         """The time has come. Whatever happens next, it is not tried twice for the same time."""
         record = self._records[session_id]
         assert record.limit is not None
-        self.live(session_id).waits_again = not record.limit.is_again
+        live = self.live(session_id)
+        live.waits_again = not record.limit.is_again
+        live.attempted_agents.clear()
+        live.auto_switches = 0
+        live.agent_blocked_until.pop(record.limit.agent, None)
         record.limit = record.limit.model_copy(update={"goes_on": False})
         await self.save(session_id)
 
@@ -1361,17 +1525,93 @@ class WorkKeeper:
         waiters = self._agent.approvals if asks.kind == "approval" else self._agent.questions
         return waiters.has_live_waiter(asks.id)[0]
 
-    def can_switch_to(self, session: SessionSummary, target: str) -> bool:
-        return any(worker == target for worker, _, _ in self._helpers(session))
-
     def _helpers(self, session: SessionSummary) -> list[tuple[str, str, float | None]]:
-        """Who could go on when a limit is used up, the one with the most left first."""
-        found = []
+        """Who could go on when a limit is used up, respecting fallback_order and Pacer.advise."""
+        if self.is_racing(session.id):
+            return []
+        now = time.time()
+        record = self._records.get(session.id)
+        live = self.live(session.id)
+
+        expired_agents: set[str] = set()
+        for agent_id, until in list(live.agent_blocked_until.items()):
+            if until <= now:
+                live.agent_blocked_until.pop(agent_id, None)
+                expired_agents.add(agent_id)
+        if expired_agents:
+            live.attempted_agents = [aid for aid in live.attempted_agents if aid not in expired_agents]
+
+        blocked = {session.agent_id, *live.attempted_agents}
+        if record is not None and record.limit is not None:
+            limit_until = moment(record.limit.until)
+            if limit_until is None or limit_until.timestamp() > now:
+                blocked.add(record.limit.agent)
+        blocked.update(live.agent_blocked_until.keys())
+
+        fallback_order: list[str] = self.worker_settings()["fallback_order"]
+        rank = {agent_id: idx for idx, agent_id in enumerate(fallback_order)}
+
+        pacer = getattr(self._agent.agents, "pacer", None)
+        candidates: dict[str, tuple[str, float | None]] = {}
+        plans_with_key: list[tuple[tuple[int, float, str], str]] = []
         for info in self._agent.agents.infos():
-            left = 1 - max((usage.used for usage in info.usage), default=0) if info.usage else None
-            if info.id != session.agent_id and info.state == "ready" and (left is None or left > 0.02):
-                found.append((info.id, info.name, left))
-        return sorted(found, key=lambda helper: -(helper[2] if helper[2] is not None else 0.5))
+            if info.id in blocked or info.state != "ready" or info.kind == "api":
+                continue
+            outlook = pacer.outlook(info.id, now) if pacer is not None else None
+            if outlook is not None and outlook.used_up_until is not None and outlook.used_up_until > now:
+                continue
+            active_usage = [u for u in info.usage if u.resets_at is None or u.resets_at > now]
+            seen_names = {u.name for u in active_usage}
+            left_values = [1 - u.used for u in active_usage]
+            if pacer is not None:
+                for reading in pacer.readings(info.id, now):
+                    if reading["name"] not in seen_names:
+                        left_values.append(1 - float(reading["used"]))
+            if left_values:
+                left: float | None = min(left_values)
+            elif outlook is not None:
+                left = outlook.left
+            else:
+                left = None
+            if left is not None and left <= 0.02:
+                continue
+            candidates[info.id] = (info.name, left)
+            sort_key = (rank.get(info.id, len(fallback_order)), -(left if left is not None else 0.5), info.id)
+            plans_with_key.append((sort_key, info.id))
+
+        plans = [agent_id for _, agent_id in sorted(plans_with_key)]
+        best_local = self.best_local_model()
+        local_ids: list[str] = []
+        if best_local is not None and LOCAL_AGENT not in blocked:
+            local_ids = [LOCAL_AGENT]
+            candidates[LOCAL_AGENT] = (best_local.display_name, None)
+
+        if pacer is not None and (plans or local_ids):
+            advice = pacer.advise(
+                Piece(is_hard=False, tried=tuple(live.attempted_agents)),
+                plans,
+                local_ids if LOCAL_AGENT in rank else [],
+                now,
+            )
+            ordered = [worker for worker in (advice.worker, *advice.others) if worker is not None]
+            if LOCAL_AGENT in ordered and LOCAL_AGENT in rank:
+                # Pacer.advise orders [*plenty, *local, *saving]; keep plenty plans and local ordered by fallback_order.
+                local_pos = ordered.index(LOCAL_AGENT)
+                head = sorted(
+                    [*ordered[:local_pos], LOCAL_AGENT],
+                    key=lambda aid: (rank.get(aid, len(fallback_order)), ordered.index(aid)),
+                )
+                ordered = [*head, *ordered[local_pos + 1 :]]
+            elif LOCAL_AGENT in local_ids and LOCAL_AGENT not in ordered:
+                # When local is omitted from fallback_order, keep it after ranked plans instead of ahead of saving plans.
+                ordered.append(LOCAL_AGENT)
+        else:
+            ordered = sorted(
+                [*plans, *local_ids],
+                key=lambda aid: (rank.get(aid, len(fallback_order)), plans.index(aid) if aid in plans else len(plans)),
+            )
+
+        return [(agent_id, candidates[agent_id][0], candidates[agent_id][1]) for agent_id in ordered if agent_id in candidates]
 
     # The beginning and the end
 
@@ -1520,7 +1760,7 @@ class WorkKeeper:
     def sending(self, session_id: str, asked: Asked) -> Iterator[_SendStatus]:
         """Carries `asked` into `before_message` and records silent send errors while `handle_user_message` runs."""
         live = self.live(session_id)
-        status = _SendStatus(asked=asked)
+        status = _SendStatus(asked=asked, owner=asyncio.current_task())
         previous_asked, live.pending_asked = live.pending_asked, asked
         previous_send, live.pending_send = live.pending_send, status
         try:
@@ -1558,6 +1798,7 @@ class WorkKeeper:
                 ):
                     live.pending_send.started = True
                 live.has_begun = True
+                live.run_number += 1
                 live.run_started_at = utc_now()
                 live.run_started_mono = time.monotonic()
                 live.run_agent_id = session.agent_id
@@ -1568,11 +1809,22 @@ class WorkKeeper:
                 live.run.clear()
                 self.checker.drop(session.id)
                 # Whoever writes has read what was there.
+                prev_limit = record.limit
                 record.seen, record.run_files, record.limit, record.guard, record.not_landed = True, 0, None, None, None
                 record.landing_pending = False
                 if effective_asked is None:
                     record.fix_round = 0
                     record.fix_tree = None
+                    self.clear_attempted_agents(session.id)
+                    live.handover = None
+                elif (
+                    effective_asked.do == "go_on"
+                    and prev_limit is not None
+                    and (until := moment(prev_limit.until)) is not None
+                    and until <= datetime.now(UTC)
+                ):
+                    self.clear_attempted_agents(session.id)
+                    live.agent_blocked_until.pop(prev_limit.agent, None)
                 if live.is_stale and record.facts is not None:
                     await self._look_now(session.id, limit=_MOST_WAIT)
             elif live.steps:
@@ -1729,13 +1981,20 @@ class WorkKeeper:
                             live.pending_asked = parsed
                             if live.pending_send is not None and live.pending_send.asked == parsed:
                                 live.pending_send.started = True
+                                msg_id = message.get("id")
+                                if isinstance(msg_id, str) and msg_id:
+                                    live.pending_send.message_id = msg_id
                         except ValueError:
                             pass
                     else:
                         live.pending_asked = None
             case "error":
                 if (live := self._lives.get(session_id)) is not None and live.pending_send is not None:
-                    live.pending_send.failed = True
+                    rt = self._agent._runtimes.get(session_id)
+                    if live.pending_send.owner is asyncio.current_task() and (
+                        rt is None or rt.active_task is None or rt.active_task.done()
+                    ):
+                        live.pending_send.failed = True
                 return
             case _:
                 return
@@ -2087,10 +2346,11 @@ class WorkKeeper:
             # Set at once, so that it does not look finished for a moment before they run.
             live.checking = self.checker.after_run(session_id, record.project)
         self.is_news(session_id)
-        self.in_background(self._settle(session_id, run, span_data))
+        self.in_background(self._settle(session_id, run, span_data, live.run_number))
 
     async def _settle(
-        self, session_id: str, run: LastRun, span_data: dict[str, Any] | None = None
+        self, session_id: str, run: LastRun, span_data: dict[str, Any] | None = None,
+        run_number: int | None = None,
     ) -> None:
         """After the end of a run, once it is known what its last commands did."""
         live, record = self.live(session_id), self._records[session_id]
@@ -2098,14 +2358,32 @@ class WorkKeeper:
             await self._record_run_span(span_data)
         if live.commands:
             await asyncio.wait(live.commands, timeout=10)
+        if run_number is not None and run_number != live.run_number:
+            return
         record.run_files = len(live.run)
         if run.outcome == "completed":
             await self.clashes.conclude(session_id)
         waits_again, live.waits_again = live.waits_again, False
+        should_auto_handover = False
+        limit: Limit | None = None
         if run.outcome == "error" and (session := await self._db.get_session(session_id)):
-            record.limit = self._limit(session, run)
-            if record.limit is not None and record.limit.until and waits_again:
-                record.limit = record.limit.model_copy(update={"goes_on": True, "is_again": True})
+            if session_id in self._paused or self._records.get(session_id) is not record:
+                return
+            if run_number is not None and run_number != live.run_number:
+                return
+            limit = self._limit(session, run)
+            record.limit = limit
+            if limit is not None:
+                self._record_limit_attempt(session_id, limit)
+                if limit.until and waits_again:
+                    limit = limit.model_copy(update={"goes_on": True, "is_again": True})
+                    record.limit = limit
+                elif (
+                    self.auto_handover_enabled()
+                    and self.can_auto_switch(session_id)
+                    and self.on_auto_handover is not None
+                ):
+                    should_auto_handover = True
         await self.save(session_id)
         if (checking := live.checking) is None:
             live.auto_fix_eligible = False
@@ -2123,6 +2401,14 @@ class WorkKeeper:
                 live.auto_fix_eligible = False
                 self._look(session_id)
         self.tell(session_id)
+        if (
+            should_auto_handover
+            and self.on_auto_handover is not None
+            and session_id not in self._paused
+            and self._records.get(session_id) is record
+            and record.limit is limit
+        ):
+            self.in_background(self.on_auto_handover(session_id))
 
     def _limit(self, session: SessionSummary, run: LastRun) -> Limit | None:
         info = next((info for info in self._agent.agents.infos() if info.id == session.agent_id), None)

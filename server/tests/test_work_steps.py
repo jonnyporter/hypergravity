@@ -118,11 +118,11 @@ async def test_another_agent_takes_over(office: Office) -> None:  # noqa: F811
     session = await office.desk.session("claude")
     assert await office.desk.says(session, "fail") == "error"
     work = await office.until(session, lambda work: work.why == "limit")
-    assert work.next is not None and work.next.agent == "antigravity"
+    assert work.next is not None and work.next.agent == "codex"
     await office.do(session, "switch")
     assert await office.desk.done(session) == "completed"
     now = await office.desk.runner.db.get_session(session.id)
-    assert now is not None and (now.agent_id, now.model_id) == ("antigravity", "default")
+    assert now is not None and (now.agent_id, now.model_id) == ("codex", "default")
     assert (await office.settled(session)).why == "answered"
 
 

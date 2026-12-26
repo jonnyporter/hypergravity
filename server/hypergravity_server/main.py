@@ -989,6 +989,7 @@ def create_app(
         projects = Projects(database)
         await projects.start()
         work = WorkKeeper(agent, Engine(), projects)
+        work.worker_settings_provider = lambda: cfg.workers
         await work.start()
         steps = WorkSteps(agent, work, lambda agent_id: default_model_of(agent_id, app))
         await steps.start()
@@ -1004,6 +1005,7 @@ def create_app(
             on_work_changed=prior_tell,
         )
         await races.start()
+        work.is_racing = races.is_racing
 
         def _work_for_with_race(session: SessionSummary) -> Work:
             return races.attach_work_to(session.id, prior_work_for(session))

@@ -15,11 +15,14 @@ from typing import TYPE_CHECKING, Annotated, Any
 from pydantic import BaseModel, Field, StrictBool
 
 from . import git_work, words
-from .models import AgentID, Asked, SessionSummary, Work
+from .agents import AGENT_NAMES, LOCAL_AGENT
+from .agents.run import _after_clean_tries
+from .db import _delete_search_row, utc_now
+from .models import AgentID, Asked, SessionSummary, Work, WorkHandover
 from .rights import DO_ANSWER_STEPS, has_rights
 from .work import can_bundle_approval
 from .work_checks import CheckProblem
-from .work_details import moment
+from .work_details import moment, step_of_plan
 from .work_keeper import _WEB_TOOLS, WorkKeeper
 
 if TYPE_CHECKING:
@@ -42,7 +45,9 @@ class StepRequest(BaseModel):
     also_asks: list[Annotated[str, Field(max_length=100)]] = Field(default_factory=list, max_length=50)
     # For a commit.
     message: str | None = Field(default=None, max_length=20_000)
+    # Optional target agent for `switch`, validated against `WorkKeeper._helpers()`.
     agent: AgentID | None = None
+    # For `switch`: keeps agreed state and progress while dropping failed tries and earlier thread.
     clean: StrictBool = False
 
 
@@ -55,6 +60,15 @@ def _is_offered(wanted: StepRequest, work: Work) -> bool:
         work.why == "tests_bent" or (work.checks is not None and work.checks.guard_blocked > 0)
     ):
         return False
+    if (
+        wanted.do in ("switch", "clean_switch")
+        and (wanted.clean or wanted.do == "clean_switch")
+        and wanted.agent is not None
+        and work.state != "working"
+        and work.asks is None
+        and wanted.why in (None, work.why)
+    ):
+        return True
     offered = {step.do for step in (work.next, *work.also) if step is not None}
     return wanted.do in offered and wanted.why in (None, work.why)
 
@@ -77,9 +91,12 @@ class WorkSteps:
         self._clock: asyncio.Task[None] | None = None
 
     async def start(self) -> None:
+        self._keeper.on_auto_handover = self._auto_handover
         self._clock = asyncio.create_task(self._watch_the_clock())
 
     async def close(self) -> None:
+        if self._keeper.on_auto_handover == self._auto_handover:
+            self._keeper.on_auto_handover = None
         if self._clock is not None:
             self._clock.cancel()
             await asyncio.gather(self._clock, return_exceptions=True)
@@ -125,6 +142,8 @@ class WorkSteps:
             fresh = await self._agent.db.get_session(session.id)
             if fresh is None:
                 raise StepRefused(words.NOT_OFFERED)
+            if wanted.do in ("switch", "clean_switch") and wanted.agent in (None, LOCAL_AGENT):
+                await self._keeper.refresh_local_models()
             work = self._work(fresh)
             is_answer = wanted.do in ("allow", "refuse", "always_allow", "allow_site")
             if not _is_offered(wanted, work) and not is_answer:
@@ -196,18 +215,44 @@ class WorkSteps:
             case "stop":
                 await self._stop(session)
             case "go_on" | "retry":
-                await self._go_on(session)
-            case "switch":
-                assert work.next is not None and work.next.agent is not None
-                target = wanted.agent or work.next.agent
-                if not self._keeper.can_switch_to(session, target):
+                record = self._keeper.record_of(session.id)
+                if wanted.do == "go_on" and work.why == "guard" and record is not None and record.guard is not None:
+                    prev_guard = record.guard
+                    prev_seen = record.seen
+                    try:
+                        await self._go_on(session, fail_on_error=True)
+                    except Exception:
+                        record.guard = prev_guard
+                        record.seen = prev_seen
+                        await self._keeper.save(session.id)
+                        self._keeper.tell(session.id)
+                        raise
+                    await self._keeper.reset_guard_counter(session.id, prev_guard.kind)
+                else:
+                    await self._go_on(session)
+            case "switch" | "clean_switch":
+                if session.agent_id == "phone":
                     raise StepRefused(words.NOT_OFFERED)
-                await self._agent.db.update_session(
-                    session.id,
-                    agent_id=target,
-                    model_id=await self._default_model_of(target),
+                helpers = self._keeper._helpers(session)
+                allowed = {helper_id: name for helper_id, name, _ in helpers}
+                target_agent = (
+                    wanted.agent
+                    if wanted.agent is not None
+                    else (
+                        work.next.agent
+                        if work.next is not None and work.next.agent is not None
+                        else (helpers[0][0] if helpers else None)
+                    )
                 )
-                await self._go_on(session, Asked(do="hand_over", clean=wanted.clean))
+                if not target_agent or target_agent not in allowed:
+                    raise StepRefused(words.hand_over_failed(self._agent_label(target_agent or "")))
+                await self._switch(
+                    session,
+                    target_agent=target_agent,
+                    target_name=allowed[target_agent],
+                    clean=bool(wanted.clean or wanted.do == "clean_switch"),
+                    auto=False,
+                )
             case "wait":
                 await self._keeper.wait_for_limit(session.id, True)
             case "check":
@@ -279,10 +324,239 @@ class WorkSteps:
             for sid, event_ids in resolved_by_session.items():
                 await self._keeper.notifications.on_events_resolved(event_ids, session_id=sid)
 
-    async def _go_on(self, session: SessionSummary, asked: Asked | None = None) -> None:
-        asked = asked or Asked(do="go_on")
-        with self._keeper.sending(session.id, asked):
+    def _agent_label(self, agent_id: str) -> str:
+        if agent_id == LOCAL_AGENT:
+            if best := self._keeper.best_local_model():
+                return best.display_name
+            return "this Mac"
+        for info in self._agent.agents.infos():
+            if info.id == agent_id and info.name:
+                return info.name
+        return AGENT_NAMES.get(agent_id, "that agent")
+
+    def _send_task_running(self, session_id: str) -> bool:
+        rt = self._agent._runtimes.get(session_id)
+        return rt is not None and rt.active_task is not None and not rt.active_task.done()
+
+    async def _delete_rolled_back_message(self, session_id: str, message_id: str) -> None:
+        db = self._agent.db
+
+        async def _op() -> None:
+            async with db._connect(isolation_level=None) as conn:
+                await db._configure_conn(conn)
+                await conn.execute("BEGIN IMMEDIATE")
+                try:
+                    await _delete_search_row(conn, session_id, "message", message_id)
+                    await conn.execute(
+                        "DELETE FROM messages WHERE id = ? AND session_id = ?",
+                        (message_id, session_id),
+                    )
+                    await conn.execute("COMMIT")
+                except Exception:
+                    await conn.execute("ROLLBACK")
+                    raise
+
+        try:
+            await db._run_write(_op)
+        except Exception:
+            logger.warning("Could not delete rolled-back hand-over message %s", message_id)
+
+    async def _switch(
+        self,
+        session: SessionSummary,
+        *,
+        target_agent: str,
+        target_name: str,
+        clean: bool,
+        auto: bool,
+    ) -> None:
+        prev_agent_id = session.agent_id
+        if prev_agent_id == "phone":
+            raise StepRefused(words.NOT_OFFERED)
+        prev_model_id = session.model_id
+        record = self._keeper.record_of(session.id)
+        prev_limit = record.limit if record is not None else None
+        prev_guard = record.guard if record is not None else None
+        prev_not_landed = record.not_landed if record is not None else None
+        prev_landing_pending = record.landing_pending if record is not None else False
+        prev_run_files = record.run_files if record is not None else 0
+        prev_seen = record.seen if record is not None else True
+        live = self._keeper.live(session.id)
+        prev_handover = live.handover
+        prev_attempted = list(live.attempted_agents)
+        prev_auto_switches = live.auto_switches
+
+        await self._agent.finish_before_switch(session.id)
+        if target_agent == LOCAL_AGENT:
+            best = self._keeper.best_local_model()
+            if best is None:
+                raise StepRefused(words.hand_over_failed(target_name))
+            target_model = best.id
+        else:
+            target_model = await self._default_model_of(target_agent)
+
+        step = step_of_plan(session.plan_steps)
+        if clean or record is None or not record.failed_tries:
+            kept_attempts = 0
+        else:
+            messages = await self._agent.db.list_messages(session.id)
+            kept_attempts = len(_after_clean_tries(record.failed_tries, messages))
+
+        handover_text = words.hand_over_message(target_name, step, kept_attempts, clean=clean)
+        if auto and prev_limit is not None:
+            handover_text = f"{words.limit_used_up(prev_limit.name)}. {handover_text}"
+        asked = Asked(do="hand_over", auto=auto, clean=clean)
+        handover = WorkHandover(
+            from_agent=prev_agent_id,
+            to_agent=target_agent,
+            step=step,
+            kept_attempts=kept_attempts,
+            clean=clean,
+            auto=auto,
+            at=utc_now(),
+        )
+        if (self._agent.is_running(session.id) or self._keeper.is_paused(session.id)
+                or (record is not None and record.limit is not prev_limit)):
+            raise StepRefused(words.NOT_OFFERED)
+        if auto and (
+            not self._keeper.auto_handover_enabled()
+            or record is None or record.limit is not prev_limit or prev_limit is None
+            or prev_limit.goes_on
+            or ((until := moment(prev_limit.until)) is not None and until <= datetime.now(UTC))
+        ):
+            raise StepRefused(words.NOT_OFFERED)
+        with self._keeper.sending(session.id, asked) as status:
+            updated = await self._agent.db.update_session(
+                session.id,
+                agent_id=target_agent,
+                model_id=target_model,
+            )
+            if updated is None:
+                raise StepRefused(words.hand_over_failed(target_name))
+            now_utc = datetime.now(UTC)
+            limit_active = prev_limit is not None and (
+                (limit_until := moment(prev_limit.until)) is None or limit_until > now_utc
+            )
+            if (
+                (auto or (limit_active and prev_limit is not None and prev_limit.agent == prev_agent_id))
+                and prev_agent_id not in live.attempted_agents
+            ):
+                live.attempted_agents.append(prev_agent_id)
+            if limit_active and prev_limit is not None and prev_limit.agent not in live.attempted_agents:
+                live.attempted_agents.append(prev_limit.agent)
+            if auto:
+                live.auto_switches += 1
+            live.handover = handover
+            try:
+                await self._agent.handle_user_message(session.id, handover_text, asked=asked)
+                if not status.started or (status.failed and not self._send_task_running(session.id)):
+                    raise RuntimeError("hand-over send failed")
+            except (Exception, asyncio.CancelledError) as exc:
+                if self._send_task_running(session.id):
+                    # Once the replacement run task is executing, rolling back agent_id would split state.
+                    raise
+                if status.message_id:
+                    await self._delete_rolled_back_message(session.id, status.message_id)
+                await self._agent.db.update_session(
+                    session.id,
+                    agent_id=prev_agent_id,
+                    model_id=prev_model_id,
+                )
+                if record is not None and (
+                    record.limit != prev_limit
+                    or record.guard != prev_guard
+                    or record.not_landed != prev_not_landed
+                    or record.landing_pending != prev_landing_pending
+                    or record.run_files != prev_run_files
+                    or record.seen != prev_seen
+                ):
+                    record.limit = prev_limit
+                    record.guard = prev_guard
+                    record.not_landed = prev_not_landed
+                    record.landing_pending = prev_landing_pending
+                    record.run_files = prev_run_files
+                    record.seen = prev_seen
+                    await self._keeper.save(session.id)
+                live.handover = prev_handover
+                live.attempted_agents = prev_attempted
+                live.auto_switches = prev_auto_switches
+                self._keeper.tell(session.id)
+                if isinstance(exc, (StepRefused, asyncio.CancelledError)):
+                    raise
+                raise StepRefused(words.hand_over_failed(target_name)) from exc
+
+    async def _auto_handover(self, session_id: str) -> None:
+        async with self.lock_for(session_id):
+            if self._keeper.is_paused(session_id) or not self._keeper.auto_handover_enabled():
+                return
+            if not self._keeper.can_auto_switch(session_id) or self._agent.is_running(session_id):
+                return
+            fresh = await self._agent.db.get_session(session_id)
+            if fresh is None:
+                return
+            record = self._keeper.record_of(session_id)
+            if record is None or record.limit is None or record.limit.goes_on:
+                return
+            limit = record.limit
+            if (until := moment(limit.until)) is not None and until <= datetime.now(UTC):
+                return
+            work = self._work(fresh)
+            if work.why != "limit" or self._keeper.is_racing(session_id):
+                return
+            await self._keeper.refresh_local_models(force=True)
+            if (
+                self._keeper.is_paused(session_id)
+                or not self._keeper.auto_handover_enabled()
+                or not self._keeper.can_auto_switch(session_id)
+                or self._agent.is_running(session_id)
+                or self._keeper.record_of(session_id) is not record
+                or record.limit is not limit
+            ):
+                return
+            if (until := moment(limit.until)) is not None and until <= datetime.now(UTC):
+                return
+            fresh = await self._agent.db.get_session(session_id)
+            if fresh is None:
+                return
+            fresh_work = self._work(fresh)
+            if fresh_work.why != "limit" or self._keeper.is_racing(session_id):
+                return
+            helpers = self._keeper._helpers(fresh)
+            if not helpers:
+                return
+            for target_agent, target_name, _ in helpers:
+                if (
+                    self._keeper.is_paused(session_id)
+                    or not self._keeper.auto_handover_enabled()
+                    or not self._keeper.can_auto_switch(session_id)
+                    or self._agent.is_running(session_id)
+                    or self._keeper.record_of(session_id) is not record
+                    or record.limit is not limit
+                ):
+                    return
+                if (until := moment(limit.until)) is not None and until <= datetime.now(UTC):
+                    return
+                try:
+                    await self._switch(
+                        fresh,
+                        target_agent=target_agent,
+                        target_name=target_name,
+                        clean=False,
+                        auto=True,
+                    )
+                    return
+                except StepRefused:
+                    logger.info("Auto hand-over to %s was refused for %s", target_agent, session_id)
+                    fresh = await self._agent.db.get_session(session_id)
+                    if fresh is None:
+                        return
+
+    async def _go_on(self, session: SessionSummary, *, fail_on_error: bool = False) -> None:
+        asked = Asked(do="go_on")
+        with self._keeper.sending(session.id, asked) as status:
             await self._agent.handle_user_message(session.id, words.GO_ON_MESSAGE, asked=asked)
+        if fail_on_error and (status.failed or not status.started):
+            raise StepRefused(words.NOT_OFFERED)
 
     async def _stop(self, session: SessionSummary) -> None:
         self._keeper.live(session.id).auto_fix_eligible = False

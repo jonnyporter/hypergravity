@@ -294,7 +294,7 @@ async def test_a_used_up_limit(office: Office) -> None:
     assert await office.desk.says(session, "fail") == "error"
     work = await office.settled(session)
     assert (work.state, work.why) == ("needs_you", "limit")
-    assert work.next is not None and (work.next.do, work.next.agent) == ("switch", "antigravity")
+    assert work.next is not None and (work.next.do, work.next.agent) == ("switch", "codex")
 
 
 async def test_without_the_engine_everything_else_goes_on(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811

@@ -55,35 +55,30 @@ class WorkerSettingsPatch(BaseModel):
     guards: GuardSettingsPatch | None = None
 
 
-async def _check_project_scope(path: str | None, request: Request) -> str | None:
-    if not path:
-        return None
+async def _allowed_scope(
+    path: str | None, request: Request
+) -> tuple[str | None, set[str] | None]:
     is_remote = "phone" in request.scope or not is_this_mac(
         request.client.host if request.client else None
     )
-    if is_remote:
-        state = request.app.state
-        sessions = await state.db.list_sessions()
-        known = {os.path.realpath(state.work.project_of(s)) for s in sessions}
-        copies = {os.path.realpath(s.workspace_path) for s in sessions if s.is_in_copy}
+    if not is_remote:
+        return _project_arg(path), None
+    state = request.app.state
+    sessions = await state.db.list_sessions()
+    known = {os.path.realpath(state.work.project_of(s)) for s in sessions}
+    copies = {os.path.realpath(s.workspace_path) for s in sessions if s.is_in_copy}
+    allowed = known | copies
+    if path:
         resolved = Path(os.path.realpath(Path(path).expanduser()))
-        if not any(resolved.is_relative_to(Path(allowed)) for allowed in known | copies):
+        if not any(resolved.is_relative_to(Path(item)) for item in allowed):
             raise HTTPException(status_code=403, detail=words.NO_KNOWN_PROJECT)
-    return path
+        return str(resolved), None
+    return None, allowed
 
 
 async def _usable_local_models(request: Request) -> list[ModelInfo]:
-    lm = request.app.state.lmstudio
-    try:
-        async with asyncio.timeout(2.0):
-            models = await lm.list_models()
-    except Exception:
-        return []
-    usable = [
-        m for m in models
-        if m.state in ("loaded", "ready") and m.fit == "yes" and m.uses_tools
-    ]
-    return sorted(usable, key=lambda m: (not m.loaded, -m.size_bytes, m.display_name.lower()))
+    keeper = request.app.state.work
+    return keeper._usable_local_models(await keeper.refresh_local_models(force=True))
 
 
 def _clock_at(timestamp: float | None) -> str | None:
@@ -127,6 +122,12 @@ def _ordered_plans(ready_ids: list[str], fallback_order: list[str]) -> list[str]
     return [primary, *sorted(rest, key=lambda aid: (rank.get(aid, len(fallback_order)), order_index[aid]))]
 
 
+def _project_arg(path: str | None) -> str | None:
+    if not path:
+        return None
+    return str(Path(path).expanduser())
+
+
 def register_worker_routes(
     app: FastAPI, require_auth: Guard, require_this_mac: Guard
 ) -> None:
@@ -134,17 +135,17 @@ def register_worker_routes(
     only_here = [Depends(require_auth), Depends(require_this_mac)]
     settings_lock = asyncio.Lock()
 
-    @app.get("/api/workers", dependencies=guards)
+    @app.get("/api/workers", dependencies=[*guards, allow("look")])
     async def get_workers(
         request: Request,
         path: str | None = Query(default=None, max_length=4096),
         days: int = Query(default=7, ge=1, le=365),
     ) -> dict[str, Any]:
         """Per-agent limits and pacing outlook, task-level advice, and worker settings."""
-        project = await _check_project_scope(path, request)
-        outcomes = request.app.state.agent.outcomes
+        project_path, allowed_projects = await _allowed_scope(path, request)
         cfg: ServerConfig = request.app.state.config
         catalog: AgentCatalog = request.app.state.agent.agents
+        outcomes = request.app.state.agent.outcomes
         settings = normalize_worker_settings(cfg.workers)
         now = time.time()
         infos = catalog.infos()
@@ -156,8 +157,11 @@ def register_worker_routes(
             if info.state == "ready":
                 ready_ids.append(info.id)
             outlook = catalog.pacer.outlook(info.id, now)
-            record = await outcomes.record_for(info.id, project_path=project, days=days)
-            cost = await outcomes.cost_for(info.id, project_path=project, days=days) if record.sessions else None
+            scope = project_path if allowed_projects is None else allowed_projects
+            record = await outcomes.record_for(info.id, project_path=scope, days=None)
+            cost = await outcomes.cost_for(info.id, project_path=scope, days=days)
+            has_record = bool(record.sessions or record.landed or record.undone)
+            has_cost = bool(cost.by_day or cost.tokens_in or cost.tokens_cached or cost.tokens_out)
             agents.append(
                 {
                     "id": info.id,
@@ -166,8 +170,8 @@ def register_worker_routes(
                     "plan": info.plan,
                     "usage": [entry.model_dump() for entry in info.usage],
                     "outlook": asdict(outlook) if outlook is not None else None,
-                    "record": record.model_dump() if record.sessions else None,
-                    "cost": cost.model_dump() if cost else None,
+                    "record": record.model_dump() if has_record else None,
+                    "cost": cost.model_dump() if has_cost else None,
                 }
             )
 
@@ -194,31 +198,35 @@ def register_worker_routes(
         }
 
     @app.get("/api/workers/runs", dependencies=[*guards, allow("look")])
-    async def get_runs(
+    async def get_worker_runs(
         request: Request,
-        agent: str | None = Query(default=None, max_length=200),
+        agent: str | None = Query(default=None, max_length=64),
         path: str | None = Query(default=None, max_length=4096),
-        days: int = Query(default=7, ge=1, le=365),
+        days: int | None = Query(default=None, ge=1, le=365),
         limit: int = Query(default=50, ge=1, le=200),
         offset: int = Query(default=0, ge=0),
     ) -> dict[str, Any]:
-        project = await _check_project_scope(path, request)
-        page = await request.app.state.agent.outcomes.list_runs(
-            agent_id=agent, project_path=project, days=days, limit=limit, offset=offset,
+        """Sessions behind a worker's record or cost figures, marking deleted rows."""
+        project_path, allowed_projects = await _allowed_scope(path, request)
+        agent_filter = agent.strip() or None if agent is not None else None
+        outcomes = request.app.state.agent.outcomes
+        found = await outcomes.list_runs(
+            agent_id=agent_filter,
+            project_path=project_path if allowed_projects is None else allowed_projects,
+            days=days, limit=limit, offset=offset,
         )
         return {
-            "total": page.total,
-            "has_more": offset + len(page.runs) < page.total,
+            **found.model_dump(),
             "runs": [
                 {
-                    "session_id": row.session_id, "title": row.title, "deleted": row.deleted,
-                    "agent_id": row.agent_id, "project": row.project_path, "outcome": row.outcome,
+                    **row.model_dump(),
+                    "project": row.project_path,
                     "minutes": row.duration_seconds / 60 if row.duration_seconds is not None else None,
-                    "rounds": row.rounds, "undone": row.undone, "estimated_usd": row.estimated_usd,
                     "at": row.last_at,
                 }
-                for row in page.runs
+                for row in found.runs
             ],
+            "has_more": found.offset + len(found.runs) < found.total,
         }
 
     @app.patch("/api/workers/settings", dependencies=only_here)

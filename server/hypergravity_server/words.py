@@ -2148,6 +2148,36 @@ def advice_plenty(plan_name: str) -> Line:
     return f"{plan_name} has room for long work"
 
 
+# Quiet button beside `Use Codex` for starting fresh with agreed goal and progress.
+CLEAN_HANDOVER: Button = "Clean hand-over"  # words: draft
+
+
+# Shown while switching a session to another agent.
+# words: draft
+def handing_over(name: str, step: str | None) -> Line:
+    return f"Handing over to {name} at {step}" if step else f"Handing over to {name}"
+
+
+# Transcript line recorded when handing work over to another agent.
+# words: draft
+def hand_over_message(name: str, step: str | None, kept_attempts: int, *, clean: bool) -> Line:
+    if clean:
+        return f"Started clean with {name}, kept agreed goal"
+    if step and kept_attempts:
+        return f"Handed over to {name} at {step}, kept {count(kept_attempts, 'attempt')}"
+    if step:
+        return f"Handed over to {name} at {step}"
+    if kept_attempts:
+        return f"Handed over to {name}, kept goal and {count(kept_attempts, 'failed attempt')}"
+    return f"Handed over to {name}"
+
+
+# Shown when handing work over fails and the original agent remains active.
+# words: draft
+def hand_over_failed(name: str) -> Sentence:
+    return f"Couldn’t hand over to {name}. Files are unchanged. Try again or pick another agent."
+
+
 # --------------------------------------------------------------- first start
 
 # Starter sentences shown below the message box before the first session message.

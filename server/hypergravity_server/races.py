@@ -541,6 +541,10 @@ class Races:
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
 
+    def is_racing(self, session_id: str) -> bool:
+        race = self._races.get(self._session_to_race.get(session_id, ""))
+        return race is not None and race.kept_session_id is None
+
     def attach_work_to(self, session_id: str, work: Work) -> Work:
         """Attaches `work.race` to a `Work` object from cached state without I/O."""
         race_id = self._session_to_race.get(session_id)
