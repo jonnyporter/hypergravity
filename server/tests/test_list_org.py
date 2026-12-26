@@ -751,7 +751,7 @@ def test_delete_undo_rechecks_goes_to_its_end_and_blocks_paused_step(
     client.portal.call(work.pause, sid)
     session = client.portal.call(db.get_session, sid)
     with pytest.raises(StepRefused, match=words.NOT_OFFERED):
-        client.portal.call(steps.do, session, StepRequest(do="land"))
+        client.portal.call(lambda: steps.do(session, StepRequest(do="land"), rights="all"))
     assert client.portal.call(work._look_now, sid) is None
 
 
@@ -1100,23 +1100,32 @@ async def test_delete_undo_schedules_purge_before_precheck_and_retries(
             # Slow _precheck_copy shares the deadline with undo_until instead of resetting 10 s.
             monkeypatch.setattr(main, "UNDO_DELETE_SECONDS", 0.35)
 
+            purge_started = asyncio.Event()
+            finish_purge = asyncio.Event()
+            purge = main._purge_session
+
+            async def held_purge(*args: Any, **kwargs: Any) -> None:
+                purge_started.set()
+                await finish_purge.wait()
+                await purge(*args, **kwargs)
+
             async def timed_precheck(session: Any) -> tuple[str | None, str | None]:
-                await asyncio.sleep(0.20)
+                await asyncio.wait_for(purge_started.wait(), timeout=5)
                 return None, None
 
             monkeypatch.setattr(main, "_precheck_copy", timed_precheck)
             two = (await ac.post("/api/sessions", json={"workspace_path": str(tmp_path)})).json()
             sid2 = two["id"]
-            started = time.monotonic()
-            resp = await ac.delete(f"/api/sessions/{sid2}", params={"undo": "true"})
-            assert resp.status_code == 200
-            while time.monotonic() - started < 2.0:
-                if await db.get_session(sid2, include_deleted=True) is None:
-                    break
-                await asyncio.sleep(0.02)
-            elapsed = time.monotonic() - started
+            with monkeypatch.context() as hold:
+                hold.setattr(main, "_purge_session", held_purge)
+                try:
+                    resp = await ac.delete(f"/api/sessions/{sid2}", params={"undo": "true"})
+                    assert resp.status_code == 200
+                    task = app.state.pending_purges[sid2]
+                finally:
+                    finish_purge.set()
+                await asyncio.wait_for(task, timeout=5)
             assert await db.get_session(sid2, include_deleted=True) is None
-            assert elapsed < 0.50
 
             # Transient pre-removal DB error retries and finishes purging.
             monkeypatch.setattr(main, "UNDO_DELETE_SECONDS", 0.1)

@@ -142,7 +142,7 @@ class WorkChecker:
         self._recorded_guards: dict[str, tuple[str, tuple[str, ...]]] = {}
         self._rounds: dict[str, asyncio.Task[None]] = {}
         # Sessions whose checks begin once a person has stopped typing.
-        self._waiting: set[str] = set()
+        self._waiting: dict[str, list[ChosenCheck]] = {}
         self.on_check_failed: Callable[..., Any] | None = None
 
     # What there is, and what of it counts
@@ -275,7 +275,7 @@ class WorkChecker:
         """Because a person said so."""
         live = self._keeper.live(session_id)
         live.auto_fix_eligible = False
-        if live.checking is None:
+        if live.checking is None and session_id not in self._waiting:
             return
         live.checks_were_stopped = True
         if task := self.drop(session_id):
@@ -283,6 +283,7 @@ class WorkChecker:
 
     def drop(self, session_id: str) -> asyncio.Task[None] | None:
         """What they would say is of no use any more."""
+        self._waiting.pop(session_id, None)
         self._keeper.live(session_id).checking = None
         task = self._rounds.pop(session_id, None)
         if task is not None and task is not asyncio.current_task():
@@ -307,15 +308,20 @@ class WorkChecker:
             return  # The end of the run or of the landing has checks of its own.
         was_running = live.checking.checks if live.checking is not None else []
         checks = chosen.checks if chosen.checks_by_itself else was_running
+        if session_id in self._waiting and live.checking is None:
+            return
         self.drop(session_id)
-        if checks and self._engine.is_there and session_id not in self._waiting:
-            self._waiting.add(session_id)
+        if checks and self._engine.is_there:
+            checks = list(checks)
+            self._waiting[session_id] = checks
             self._keeper.in_background(self._after_quiet(session_id, checks))
 
     async def _after_quiet(self, session_id: str, checks: list[ChosenCheck]) -> None:
         await self._quiet(session_id)
         # From here on a change needs a wait of its own, also one that we hear about late.
-        self._waiting.discard(session_id)
+        if self._waiting.get(session_id) is not checks:
+            return  # Stopped or replaced while waiting for typing to end.
+        del self._waiting[session_id]
         live = self._keeper.live(session_id)
         if self._agent.is_running(session_id) or live.checking is not None or live.landing is not None:
             return
@@ -716,6 +722,8 @@ class WorkChecker:
         if not live.auto_fix_eligible or live.checks_were_stopped or record is None:
             live.auto_fix_eligible = False
             return
+        if record.facts is not facts:
+            return  # A later check or edit superseded this result.
         project = self._projects.of(self._keeper.project_of(session))
         chosen = {check.id: check for check in project.checks}
         bad = [result for result in facts.results if result.check in chosen and result.state != "passed"]

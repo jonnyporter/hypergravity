@@ -53,21 +53,11 @@ def _session(agent_mode: str = "agent", updated_at: str = "2026-12-25T10:00:00.0
 
 
 def _facts(tree: str = "tree-1", **more: Any) -> Facts:
-    landed = more.pop("landed", Landed(state="open"))
-    clash = more.pop("clash", [])
-    return Facts(
-        branch="hyg/fix",
-        is_own_folder=True,
-        target="main",
-        files=2,
-        added=10,
-        removed=2,
-        open_files=2,
-        tree=tree,
-        clash=clash,
-        landed=landed,
-        **more,
+    defaults = dict(
+        branch="hyg/fix", is_own_folder=True, target="main", files=2, added=10,
+        removed=2, open_files=2, tree=tree, clash=[], landed=Landed(state="open"),
     )
+    return Facts(**{**defaults, **more})
 
 
 def _check_result(check: ChosenCheck, state: str = "passed", **more: Any) -> CheckResult:
@@ -417,6 +407,15 @@ async def test_auto_fix_conditions_and_resets(tmp_path: Path, monkeypatch: pytes
         record.guard_findings = [_finding(clear=True)]
         await keeper.checker._maybe_auto_fix(session, record.facts, Checking(checks=[check], ended={"c1": failing}))
         assert agent.sent == []
+
+        # A queued failure no longer describes this session once fresh facts replace it.
+        stale = record.facts
+        record.guard_findings = []
+        record.facts = _facts(tree="t1", results=[])
+        live.auto_fix_eligible = True
+        await keeper.checker._maybe_auto_fix(session, stale, Checking(checks=[check], ended={"c1": failing}))
+        assert agent.sent == []
+        record.facts = _facts(tree="t1", results=[failing])
 
         # Eligible failure drives rounds 1 and 2, then stops at Project.rounds == 2.
         record.guard_findings = []

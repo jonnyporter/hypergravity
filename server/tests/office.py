@@ -78,6 +78,8 @@ class Asks:
         made = super().__new__(cls)
         made.approvals = SimpleNamespace(register=Mock())
         made.resolve_approval = AsyncMock()
+        made.resolve_question = AsyncMock()
+        made._runtimes = {}
         return made
 
 

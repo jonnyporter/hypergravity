@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import shlex
 import sys
 import time
 from pathlib import Path
@@ -198,17 +199,23 @@ async def test_one_that_is_gone_fails_instead_of_vanishing(office: Office) -> No
     assert (work.state, work.line) == ("needs_you", words.check_failed("npm test", 0))
 
 
-async def test_checks_wait_for_each_other(office: Office) -> None:
+async def test_checks_wait_for_each_other(office: Office, tmp_path: Path) -> None:
     sessions = [await office.copy() for _ in range(3)]
-    await _choose(office, sessions[0], "sleep 1.5")
-    for session in sessions:
-        (Path(session.workspace_path) / "new.txt").write_text(session.id)
-        await office.keeper.look(session.id)
-        await office.keeper.checker.start(session)
-    waiting = await office.until(sessions[2], lambda work: work.why == "waiting")
-    assert (waiting.line, waiting.next and waiting.next.do) == (words.WAITS_FOR_CHECKS, "stop")
-    listed = (await office.keeper.checker.listed(sessions[2])).checks[0]
-    assert listed.result is not None and listed.result.state == "waiting"
+    # Hold both slots until the third check can be observed, even on a busy Mac.
+    gate = tmp_path / "hold"
+    gate.touch()
+    await _choose(office, sessions[0], f"while test -f {shlex.quote(str(gate))}; do sleep 0.1; done")
+    try:
+        for session in sessions:
+            (Path(session.workspace_path) / "new.txt").write_text(session.id)
+            await office.keeper.look(session.id)
+            await office.keeper.checker.start(session)
+        waiting = await office.until(sessions[2], lambda work: work.why == "waiting")
+        assert (waiting.line, waiting.next and waiting.next.do) == (words.WAITS_FOR_CHECKS, "stop")
+        listed = (await office.keeper.checker.listed(sessions[2])).checks[0]
+        assert listed.result is not None and listed.result.state == "waiting"
+    finally:
+        gate.unlink()
     for session in sessions:
         await _checked(office, session)
         facts = office.keeper.facts_of(session.id)
