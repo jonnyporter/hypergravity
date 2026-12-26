@@ -39,10 +39,10 @@ import Testing
         #expect(try await firstLine("/usr/bin/sandbox-exec", ["-p", "(version 1)(allow default)", Built.hands]) == refusal)
 
         // Packed as in the app, with a shell in the place of the app and one in the place of the helper.
-        let files = FileManager.default, contents = files.temporaryDirectory.appending(path: "\(UUID().uuidString)/Test.app/Contents")
+        let files = FileManager.default, contents = files.temporaryDirectory.appending(path: "\(UUID().uuidString)/Build/Contents")
         defer { try? files.removeItem(at: contents.deletingLastPathComponent().deletingLastPathComponent()) }
-        let hands = contents.appending(path: "Helpers/Hypergravity Hands.app/Contents/MacOS/hypergravity-hands")
-        let helper = contents.appending(path: "Resources/helper/bin/hypergravity-helper"), app = contents.appending(path: "MacOS/Test")
+        let hands = contents.appending(path: "Helpers/Hands/Contents/MacOS/hypergravity-hands")
+        let helper = contents.appending(path: "Resources/helper/bin/hypergravity-helper"), app = contents.appending(path: "MacOS/Hypergravity")
         for (from, to) in [(Built.hands, hands), ("/bin/bash", helper), ("/bin/bash", app)] {
             try files.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
             try files.copyItem(atPath: from, toPath: to.path)

@@ -9,16 +9,22 @@ import HandsKit
 signal(SIGPIPE, SIG_IGN)
 let arguments = CommandLine.arguments
 
-guard Own.mayWork else {
+func refuse() -> Never {
     FileHandle.standardOutput.write(Data("{\"error\":\"Only Hypergravity may start this.\"}\n".utf8))
     exit(1)
 }
 
-if !arguments.contains("--with-parent"), !arguments.contains("--again"), !Own.isResponsible {
-    Own.startAgain(arguments + ["--again"])
-}
-
+guard Own.mayWork else { refuse() }
 let only = arguments.firstIndex(of: "--only").flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil }
+
+switch Own.start(only: only, withParent: arguments.contains("--with-parent"),
+                 again: arguments.contains("--again"), responsible: Own.isResponsible) {
+case .refuse: refuse()
+case .restart:
+    Own.startAgain(arguments + ["--again"])
+    refuse()
+case .work: break
+}
 
 MainActor.assumeIsolated {
     let app = NSApplication.shared

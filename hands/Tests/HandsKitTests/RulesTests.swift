@@ -63,8 +63,8 @@ import Testing
         #expect(!Rules.mayOpen(NSHomeDirectory() + "/Library/Preferences"))
     }
 
-    @Test func onlyWhoSignedItMayStartIt() {
-        #expect(Own.team() == nil)
+    @Test func onlyWhoSignedItMayStartIt() throws {
+        #expect(try Own.team() == nil)
         // Signed by Apple, and by nobody with this name.
         #expect(!Own.isSigned(getpid(), by: "ABCDE12345"))
         #expect(!Own.isSigned(getpid(), by: "X\" or true"))
