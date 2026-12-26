@@ -213,6 +213,7 @@ struct RouteScreen: View {
         case let .projectCheckpoint(path, checkpoint): ProjectCheckpointScreen(path: path, checkpoint: checkpoint)
         case let .race(id): RaceScreen(raceID: id)
         case let .group(id): GroupScreen(groupID: id)
+        case let .decisions(ids): DecisionsScreen(sessionIDs: ids)
         case .rules: RulesScreen()
         case let .ruleDetail(id): RuleDetailScreen(ruleID: id)
         case let .newRule(editingID, prefilledSentence, projectPath):

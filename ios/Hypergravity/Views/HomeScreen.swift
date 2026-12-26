@@ -230,6 +230,12 @@ private struct BusyHome: View {
         List {
             Group {
                 listHeader(showsOrderToggle: showsOrderToggle)
+                if live.waiting.count >= 2 {
+                    Button(Copy.Decisions.summary(live.waiting.count, seconds: live.waiting.count * 20)) {
+                        navigator.open(.decisions(nil))
+                    }
+                    .buttonStyle(.quiet(HG.accentText, .body, alignment: .leading))
+                }
                 ForEach(groups) { group in
                     groupSection(
                         group,
