@@ -245,6 +245,7 @@ struct RuleWhen: Codable, Equatable, Hashable, Sendable {
     var event: String?
     var events: [String]
     var branch: String?
+    var agent: String?
     var intervalSeconds: Int?
     var labels: [String]
     var authorFilter: RuleAuthorFilter?
@@ -254,6 +255,7 @@ struct RuleWhen: Codable, Equatable, Hashable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case kind, days, time, zone, minute, hour, dom, month, dow, event, events, branch, labels, format, filters
+        case agent, scheme
         case missedPolicy = "missed_policy"
         case intervalSeconds = "interval_seconds"
         case authorFilter = "author_filter"
@@ -317,12 +319,51 @@ struct RuleWhen: Codable, Equatable, Hashable, Sendable {
         event = c.kindly(.event)
         events = c.kindly(all: .events)
         branch = c.kindly(.branch)
+        agent = c.kindly(.agent)
         intervalSeconds = c.kindly(.intervalSeconds)
         labels = c.kindly(all: .labels)
         authorFilter = (c.kindly(.authorFilter) as String?).flatMap { RuleAuthorFilter(rawValue: $0) ?? .unknown }
-        format = (c.kindly(.format) as String?).flatMap { RuleWebhookFormat(rawValue: $0) ?? .unknown }
+        let scheme: String? = c.kindly(.scheme) ?? c.kindly(.format)
+        format = scheme.flatMap { RuleWebhookFormat(rawValue: $0) ?? .unknown }
         filters = c.kindly(all: .filters)
         acceptQueued = c.kindly(.acceptQueued) ?? false
+    }
+
+    // The editor retains other tabs' defaults. Each trigger has a strict wire schema.
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(kind, forKey: .kind)
+        switch kind {
+        case .schedule:
+            try c.encode(zone, forKey: .zone)
+            try c.encode(missedPolicy, forKey: .missedPolicy)
+            if [minute, hour, dom, month, dow].allSatisfy({ $0 == nil }) {
+                try c.encode(days, forKey: .days)
+                try c.encodeIfPresent(time, forKey: .time)
+            } else {
+                try c.encodeIfPresent(minute, forKey: .minute)
+                try c.encodeIfPresent(hour, forKey: .hour)
+                try c.encodeIfPresent(dom, forKey: .dom)
+                try c.encodeIfPresent(month, forKey: .month)
+                try c.encodeIfPresent(dow, forKey: .dow)
+            }
+        case .local:
+            try c.encodeIfPresent(event, forKey: .event)
+            try c.encodeIfPresent(branch, forKey: .branch)
+            try c.encodeIfPresent(agent, forKey: .agent)
+        case .github:
+            try c.encodeIfPresent(events.first ?? event, forKey: .event)
+            try c.encodeIfPresent(branch, forKey: .branch)
+            try c.encodeIfPresent(intervalSeconds, forKey: .intervalSeconds)
+            try c.encode(labels, forKey: .labels)
+            try c.encodeIfPresent(authorFilter, forKey: .authorFilter)
+        case .webhook:
+            try c.encode(format ?? .hmacV1, forKey: .scheme)
+            try c.encode(filters, forKey: .filters)
+            try c.encode(acceptQueued, forKey: .acceptQueued)
+        case .unknown:
+            break
+        }
     }
 
     var localEvent: RuleLocalEvent? {

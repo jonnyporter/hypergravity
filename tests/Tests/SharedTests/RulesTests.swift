@@ -489,3 +489,27 @@ struct RulesWorkTests {
         }
     }
 }
+
+extension RulesDecodingTests {
+    @Test func savesOnlyFieldsAcceptedForEachTrigger() throws {
+        func fields(_ trigger: RuleWhen) throws -> [String: Any] {
+            let data = try JSONEncoder().encode(trigger)
+            return try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        }
+        let schedule = try fields(RuleWhen())
+        #expect(Set(schedule.keys) == ["kind", "days", "time", "zone", "missed_policy"])
+        let cron = try fields(RuleWhen(minute: "0", hour: "*"))
+        #expect(Set(cron.keys) == ["kind", "zone", "missed_policy", "minute", "hour"])
+        let local = try fields(Made.decode(RuleWhen.self, ["kind": "local", "event": "limit_reset", "agent": "codex"]))
+        #expect(Set(local.keys) == ["kind", "event", "agent"])
+        #expect(local["agent"] as? String == "codex")
+        let github = try fields(RuleWhen(kind: .github, events: ["issue_opened"], labels: ["bug"]))
+        #expect(Set(github.keys) == ["kind", "event", "labels"])
+        #expect(github["event"] as? String == "issue_opened")
+        for key in ["scheme", "format"] {
+            let hook = try fields(Made.decode(RuleWhen.self, ["kind": "webhook", key: "github"]))
+            #expect(Set(hook.keys) == ["kind", "scheme", "filters", "accept_queued"])
+            #expect(hook["scheme"] as? String == "github")
+        }
+    }
+}

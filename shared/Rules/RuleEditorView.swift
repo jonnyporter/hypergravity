@@ -240,7 +240,8 @@ struct RuleEditorView: View {
                     isOn: model.draft.when.events.contains(event.rawValue) || model.draft.when.event == event.rawValue,
                     hasRule: event != Self.githubEvents.first
                 ) {
-                    toggleGitHubEvent(event.rawValue)
+                    model.draft.when.events = []
+                    model.draft.when.event = event.rawValue
                 }
             }
             numberField(Copy.Rules.intervalLabel, value: Binding(
@@ -515,18 +516,6 @@ struct RuleEditorView: View {
                 (RuleDay.allCases.firstIndex(of: $0) ?? 0) < (RuleDay.allCases.firstIndex(of: $1) ?? 0)
             }
         }
-    }
-
-    private func toggleGitHubEvent(_ name: String) {
-        if model.draft.when.events.isEmpty, let single = model.draft.when.event {
-            model.draft.when.events = [single]
-        }
-        if let idx = model.draft.when.events.firstIndex(of: name) {
-            model.draft.when.events.remove(at: idx)
-        } else {
-            model.draft.when.events.append(name)
-        }
-        model.draft.when.event = model.draft.when.events.first
     }
 
     private func addFilter() {

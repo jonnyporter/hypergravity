@@ -416,7 +416,7 @@ enum RuleDraftValidation {
             }
         case .github:
             let events = spec.when.githubEvents
-            if events.isEmpty || events.contains(.unknown) {
+            if events.count != 1 || events.contains(.unknown) {
                 errors.append(ValidationError(field: .days, message: Copy.Rules.githubEventInvalidError))
             }
             if let interval = spec.when.intervalSeconds, !RuleLimits.githubIntervalRange.contains(interval) {
