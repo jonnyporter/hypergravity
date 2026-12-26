@@ -524,7 +524,21 @@ final class SessionSocket: ObservableObject {
     /// - Parameter shown: how the session stood on screen.
     func carryOut(_ step: Work.Action, shown: Work?, message: String? = nil) async -> Bool? {
         do {
-            if let new = try await apiClient.carryOut(step, sessionID: sessionID, shown: shown, message: message) { take(new) }
+            let reply: Work?
+            if step == .switch || step == .cleanSwitch {
+                let agent = shown?.offers(step)?.agentID ?? shown?.next?.agentID
+                reply = try await apiClient.carryOutStep(
+                    step,
+                    sessionID: sessionID,
+                    shown: shown,
+                    message: message,
+                    agent: agent,
+                    clean: step == .cleanSwitch
+                )
+            } else {
+                reply = try await apiClient.carryOut(step, sessionID: sessionID, shown: shown, message: message)
+            }
+            if let new = reply { take(new) }
             putAwayNotice()
             // Without its copy the session stands in another folder.
             if step == .cleanUp { await refreshHistoryNow() }
@@ -1947,5 +1961,452 @@ final class SessionSocket: ObservableObject {
                 }
             }
         }
+    }
+}
+
+// MARK: - Global /ws/events stream with polling fallback
+
+protocol EventsHelper: AnyObject, Sendable {
+    func fetchGroups() async throws -> [GroupSummary]
+    func fetchRace(id: String) async throws -> RaceComparison
+    func sessionFailoverRoutes(preferStandardOrder: Bool) async -> [ActiveRoute]
+    func prepareTransport(for route: ActiveRoute, path: String, timeout: TimeInterval) async throws -> SessionTransportTarget?
+}
+
+@MainActor
+final class EventsSocket: ObservableObject {
+    enum Mode: Equatable, Sendable {
+        case disconnected
+        case connecting
+        case socket
+        case polling
+    }
+
+    static let eventsPath = "/ws/events"
+
+    @Published private(set) var mode: Mode = .disconnected
+    @Published private(set) var groups: [GroupSummary] = []
+    @Published private(set) var races: [String: RaceComparison] = [:]
+    @Published private(set) var isUnsupported = false
+
+    var openRaceID: String?
+    var onGroupUpdated: ((GroupSummary) -> Void)?
+    var onRaceUpdated: ((RaceComparison) -> Void)?
+
+    private let client: any EventsHelper
+    private let pollInterval: Duration
+    private let urlSession: URLSession
+    private let redirectDelegate: StrictRedirectDelegate
+    private let decoder = JSONDecoder()
+    private let encoder = JSONEncoder()
+
+    private var webSocketTask: URLSessionWebSocketTask?
+    private var wormholeClient: MacChannel?
+    private var wormholeChannelID: String?
+    private var connectTask: Task<Void, Never>?
+    private var receiveTask: Task<Void, Never>?
+    private var pollTask: Task<Void, Never>?
+    private var reconnectTask: Task<Void, Never>?
+    private var reconnectAttempt = 0
+    private var shouldRun = false
+    private var generation = 0
+
+    init(client: any EventsHelper, pollInterval: Duration = .seconds(3)) {
+        self.client = client
+        self.pollInterval = pollInterval
+        self.redirectDelegate = StrictRedirectDelegate()
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 30
+        self.urlSession = URLSession(configuration: config, delegate: redirectDelegate, delegateQueue: nil)
+    }
+
+    deinit {
+        connectTask?.cancel()
+        receiveTask?.cancel()
+        pollTask?.cancel()
+        reconnectTask?.cancel()
+        webSocketTask?.cancel(with: .goingAway, reason: nil)
+        let client = wormholeClient
+        let channelID = wormholeChannelID
+        if let client, let channelID {
+            Task { await client.closeChannel(channelID: channelID) }
+        }
+        urlSession.invalidateAndCancel()
+    }
+
+    func start() {
+        guard !shouldRun else { return }
+        shouldRun = true
+        isUnsupported = false
+        reconnectAttempt = 0
+        generation += 1
+        let current = generation
+        mode = .connecting
+        connectTask = Task { [weak self] in
+            await self?.open(generation: current)
+        }
+    }
+
+    func stop() {
+        shouldRun = false
+        generation += 1
+        cancelTasks()
+        closeChannel()
+        mode = .disconnected
+    }
+
+    func clearCallbacks() {
+        onGroupUpdated = nil
+        onRaceUpdated = nil
+    }
+
+    private func cancelTasks() {
+        connectTask?.cancel()
+        connectTask = nil
+        receiveTask?.cancel()
+        receiveTask = nil
+        pollTask?.cancel()
+        pollTask = nil
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        webSocketTask?.cancel(with: .normalClosure, reason: nil)
+        webSocketTask = nil
+    }
+
+    private func stopForTerminalAuth() {
+        shouldRun = false
+        generation += 1
+        cancelTasks()
+        closeChannel()
+        mode = .disconnected
+    }
+
+    private func stopForUnsupported() {
+        shouldRun = false
+        isUnsupported = true
+        generation += 1
+        cancelTasks()
+        closeChannel()
+        mode = .disconnected
+    }
+
+    func seed(groups: [GroupSummary]) {
+        self.groups = groups
+    }
+
+    func seed(race: RaceComparison) {
+        races[race.id] = race
+    }
+
+    /// Merges one `/ws/events` JSON payload into cached groups and races.
+    func handleEventData(_ data: Data) {
+        guard let event = try? decoder.decode(GlobalEvent.self, from: data) else { return }
+        switch event {
+        case let .groupUpdated(update):
+            let merged: GroupSummary
+            if let idx = groups.firstIndex(where: { $0.id == update.id }) {
+                merged = groups[idx].merging(update)
+                guard merged != groups[idx] else { return }
+                groups[idx] = merged
+            } else {
+                merged = update
+                groups.append(merged)
+            }
+            onGroupUpdated?(merged)
+        case let .raceUpdated(update):
+            let merged: RaceComparison
+            if let existing = races[update.id] {
+                merged = existing.merging(update)
+                guard merged != existing else { return }
+            } else {
+                merged = update
+            }
+            races[update.id] = merged
+            onRaceUpdated?(merged)
+        case .pong, .unknown:
+            break
+        }
+    }
+
+    /// Polls `GET /api/groups` and the open race when `/ws/events` is unavailable.
+    func pollOnce() async {
+        var groupsNotFound = false
+        var raceNotFound = false
+
+        do {
+            let fetched = try await client.fetchGroups()
+            guard !Task.isCancelled else { return }
+            isUnsupported = false
+            let previous = Dictionary(uniqueKeysWithValues: groups.map { ($0.id, $0) })
+            groups = fetched
+            for group in fetched where previous[group.id] != group {
+                onGroupUpdated?(group)
+            }
+        } catch {
+            guard !error.isCancellation else { return }
+            if isTerminalAuth(error) {
+                stopForTerminalAuth()
+                return
+            }
+            if isNotFound(error) {
+                groupsNotFound = true
+            }
+        }
+
+        if let raceID = openRaceID {
+            do {
+                let fetched = try await client.fetchRace(id: raceID)
+                guard !Task.isCancelled else { return }
+                isUnsupported = false
+                if races[raceID] != fetched {
+                    races[raceID] = fetched
+                    onRaceUpdated?(fetched)
+                }
+            } catch {
+                guard !error.isCancellation else { return }
+                if isTerminalAuth(error) {
+                    stopForTerminalAuth()
+                    return
+                }
+                if isNotFound(error) {
+                    raceNotFound = true
+                }
+            }
+        }
+
+        if groupsNotFound && (openRaceID == nil || raceNotFound) {
+            stopForUnsupported()
+        }
+    }
+
+    private func open(generation current: Int) async {
+        guard shouldRun, current == generation, !Task.isCancelled else { return }
+        let routes = await client.sessionFailoverRoutes(preferStandardOrder: false)
+        guard shouldRun, current == generation, !Task.isCancelled else { return }
+        if routes.isEmpty {
+            stop()
+            return
+        }
+
+        for route in routes {
+            guard shouldRun, current == generation, !Task.isCancelled else { return }
+            let target: SessionTransportTarget
+            do {
+                guard let prepared = try await client.prepareTransport(for: route, path: Self.eventsPath, timeout: 3.5) else {
+                    continue
+                }
+                target = prepared
+            } catch {
+                guard !error.isCancellation, current == generation, shouldRun else { return }
+                if isNotFound(error) {
+                    await startPolling(generation: current)
+                    return
+                }
+                if isTerminalAuth(error) {
+                    stopForTerminalAuth()
+                    return
+                }
+                continue
+            }
+
+            switch target {
+            case let .directWebSocket(request):
+                let task = urlSession.webSocketTask(with: request)
+                webSocketTask = task
+                task.resume()
+                do {
+                    let ping = try encoder.encode(ClientEvent.ping)
+                    if let text = String(data: ping, encoding: .utf8) {
+                        try await task.send(.string(text))
+                    }
+                    guard shouldRun, current == generation, webSocketTask === task else {
+                        task.cancel(with: .goingAway, reason: nil)
+                        return
+                    }
+                    reconnectAttempt = 0
+                    mode = .socket
+                    startReceiveLoop(for: task, generation: current)
+                    return
+                } catch {
+                    task.cancel(with: .abnormalClosure, reason: nil)
+                    if webSocketTask === task { webSocketTask = nil }
+                    guard shouldRun, current == generation, !Task.isCancelled else { return }
+                    if isNotFound(error, task: task) {
+                        await startPolling(generation: current)
+                        return
+                    }
+                    if isTerminalAuth(error, task: task) {
+                        stopForTerminalAuth()
+                        return
+                    }
+                    continue
+                }
+
+            case let .channel(channel):
+                let channelID = UUID().uuidString.lowercased()
+                do {
+                    try await channel.openChannel(channelID: channelID, path: Self.eventsPath, timeout: 8.0)
+                    let ping = try encoder.encode(ClientEvent.ping)
+                    try await channel.sendChannelEvent(channelID: channelID, payloadData: ping)
+                    guard shouldRun, current == generation, !Task.isCancelled else {
+                        await channel.closeChannel(channelID: channelID)
+                        return
+                    }
+                    reconnectAttempt = 0
+                    wormholeClient = channel
+                    wormholeChannelID = channelID
+                    mode = .socket
+                    await channel.listen(
+                        channelID: channelID,
+                        onEvent: { [weak self] data in
+                            guard let self, self.generation == current, self.wormholeChannelID == channelID else { return }
+                            self.handleEventData(data)
+                        },
+                        onClose: { [weak self] code, reason in
+                            guard let self, self.generation == current, self.wormholeChannelID == channelID else { return }
+                            self.wormholeClient = nil
+                            self.wormholeChannelID = nil
+                            if code == 4404 {
+                                Task { await self.startPolling(generation: current) }
+                            } else if code == 4401 || code == 4403 {
+                                self.stopForTerminalAuth()
+                            } else if self.shouldRun {
+                                _ = reason
+                                self.scheduleReconnect(generation: current)
+                            }
+                        }
+                    )
+                    return
+                } catch {
+                    await channel.closeChannel(channelID: channelID)
+                    guard shouldRun, current == generation, !error.isCancellation else { return }
+                    // A single rogue route can spoof `.notKnown`, so keep trying other routes.
+                    let mayBeFalse = error as? MacChannelError == .notKnown
+                    let mapped = APIError.from(error)
+                    if isNotFound(mapped) {
+                        await startPolling(generation: current)
+                        return
+                    }
+                    if isTerminalAuth(mapped) && !mayBeFalse {
+                        stopForTerminalAuth()
+                        return
+                    }
+                    continue
+                }
+            }
+        }
+
+        if shouldRun, current == generation {
+            scheduleReconnect(generation: current)
+        }
+    }
+
+    private func scheduleReconnect(generation current: Int) {
+        guard shouldRun, current == generation else { return }
+        reconnectTask?.cancel()
+        receiveTask?.cancel()
+        receiveTask = nil
+        webSocketTask?.cancel(with: .normalClosure, reason: nil)
+        webSocketTask = nil
+        closeChannel()
+        reconnectAttempt = min(reconnectAttempt + 1, 5)
+        let delaySeconds = min(pow(2.0, Double(reconnectAttempt - 1)), 15.0)
+        mode = .connecting
+        reconnectTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delaySeconds))
+            guard let self, !Task.isCancelled, self.shouldRun, self.generation == current else { return }
+            self.reconnectTask = nil
+            self.generation += 1
+            let next = self.generation
+            self.connectTask = Task { [weak self] in
+                await self?.open(generation: next)
+            }
+        }
+    }
+
+    private func startReceiveLoop(for task: URLSessionWebSocketTask, generation current: Int) {
+        receiveTask?.cancel()
+        receiveTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do {
+                    let message = try await task.receive()
+                    guard let self, self.generation == current, self.webSocketTask === task, self.shouldRun else { break }
+                    switch message {
+                    case let .string(text):
+                        if let data = text.data(using: .utf8) { self.handleEventData(data) }
+                    case let .data(data):
+                        self.handleEventData(data)
+                    @unknown default:
+                        break
+                    }
+                } catch {
+                    guard let self, self.generation == current, self.webSocketTask === task, self.shouldRun else { break }
+                    self.webSocketTask = nil
+                    if self.isNotFound(error, task: task) {
+                        await self.startPolling(generation: current)
+                    } else if self.isTerminalAuth(error, task: task) {
+                        self.stopForTerminalAuth()
+                    } else {
+                        self.scheduleReconnect(generation: current)
+                    }
+                    break
+                }
+            }
+        }
+    }
+
+    private func startPolling(generation current: Int) async {
+        guard shouldRun, current == generation, pollTask == nil else { return }
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        receiveTask?.cancel()
+        receiveTask = nil
+        webSocketTask?.cancel(with: .normalClosure, reason: nil)
+        webSocketTask = nil
+        closeChannel()
+        mode = .polling
+        pollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, self.shouldRun, self.generation == current else { break }
+                await self.pollOnce()
+                if self.isUnsupported || !self.shouldRun || self.generation != current { break }
+                try? await Task.sleep(for: self.pollInterval)
+            }
+            if let self, self.generation == current { self.pollTask = nil }
+        }
+    }
+
+    private func closeChannel() {
+        let client = wormholeClient
+        let channelID = wormholeChannelID
+        wormholeClient = nil
+        wormholeChannelID = nil
+        if let client, let channelID {
+            Task { await client.closeChannel(channelID: channelID) }
+        }
+    }
+
+    private func isNotFound(_ error: Error, task: URLSessionWebSocketTask? = nil) -> Bool {
+        if let apiError = error as? APIError, let code = apiError.statusCode, code == 404 || code == 405 {
+            return true
+        }
+        if let http = task?.response as? HTTPURLResponse, http.statusCode == 404 || http.statusCode == 405 {
+            return true
+        }
+        return false
+    }
+
+    private func isTerminalAuth(_ error: Error, task: URLSessionWebSocketTask? = nil) -> Bool {
+        if let apiError = error as? APIError {
+            switch apiError {
+            case .unauthorized, .forbidden: return true
+            case let .serverError(statusCode, _): return statusCode == 401 || statusCode == 403
+            default: break
+            }
+        }
+        if let http = task?.response as? HTTPURLResponse, http.statusCode == 401 || http.statusCode == 403 {
+            return true
+        }
+        return false
     }
 }

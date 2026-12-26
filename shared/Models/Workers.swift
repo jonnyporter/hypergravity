@@ -1,0 +1,1023 @@
+import Foundation
+
+// MARK: - Formatting helpers
+
+enum WorkerFormatting {
+    /// "1.2M", "680K", or "420"
+    static func tokenCount(_ count: Int) -> String {
+        let value = max(0, count)
+        if value < 1_000 { return CountWords.number(value) }
+        if value < 1_000_000 {
+            let thousands = Int((Double(value) / 1_000.0).rounded())
+            if thousands >= 1_000 { return "1M" }
+            return "\(thousands)K"
+        }
+        let millions = Double(value) / 1_000_000.0
+        let text = millions.formatted(.number.precision(.fractionLength(0...1)).locale(CountWords.english))
+        return "\(text)M"
+    }
+
+    /// "$0", "$0.42", "$14.20"
+    static func usd(_ value: Double) -> String {
+        let clamped = max(0, value)
+        if clamped == 0 { return "$0" }
+        return String(format: "$%.2f", locale: CountWords.english, clamped)
+    }
+
+    /// "at 4:00 PM" today, "on Monday" within a week, or "on Jan 4" later. `nil` if in the past.
+    static func resetTime(_ timestamp: Double, now: Date = .now, calendar: Calendar = .current) -> String? {
+        let date = Date(timeIntervalSince1970: timestamp)
+        guard date > now else { return nil }
+        if calendar.isDate(date, inSameDayAs: now) {
+            return "at " + date.formatted(date: .omitted, time: .shortened)
+        }
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day ?? 8
+        if days < 7 {
+            return "on " + date.formatted(.dateTime.weekday(.wide))
+        }
+        return "on " + date.formatted(.dateTime.month(.abbreviated).day())
+    }
+}
+
+// MARK: - Pacing (matches server Pacer.Outlook and Pacer.Advice)
+
+/// Pacing outlook for a subscription plan, matching `Pacer.Outlook`.
+struct WorkerOutlook: Codable, Equatable, Sendable {
+    static let defaultSlack = 0.1
+    static let earlyShare = 1.0 / 7.0
+
+    var left: Double
+    var resetsAt: Double?
+    var toCome: Double
+    var usedUpUntil: Double?
+    var runsOutAt: Double?
+    var seenAt: Double
+
+    enum CodingKeys: String, CodingKey {
+        case left
+        case resetsAt = "resets_at"
+        case toCome = "to_come"
+        case usedUpUntil = "used_up_until"
+        case runsOutAt = "runs_out_at"
+        case seenAt = "seen_at"
+    }
+
+    init(
+        left: Double = 1.0,
+        resetsAt: Double? = nil,
+        toCome: Double = 1.0,
+        usedUpUntil: Double? = nil,
+        runsOutAt: Double? = nil,
+        seenAt: Double = 0
+    ) {
+        self.left = min(max(left, 0.0), 1.0)
+        self.resetsAt = resetsAt
+        self.toCome = min(max(toCome, 0.0), 1.0)
+        self.usedUpUntil = usedUpUntil
+        self.runsOutAt = runsOutAt
+        self.seenAt = seenAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        left = min(max(c.kindly(.left) ?? 1.0, 0.0), 1.0)
+        resetsAt = c.kindly(.resetsAt)
+        toCome = min(max(c.kindly(.toCome) ?? 1.0, 0.0), 1.0)
+        usedUpUntil = c.kindly(.usedUpUntil)
+        runsOutAt = c.kindly(.runsOutAt)
+        seenAt = c.kindly(.seenAt) ?? 0
+    }
+
+    var percentLeft: Int { Int((left * 100.0).rounded()) }
+
+    func isUsedUp(now: Date = .now) -> Bool {
+        guard let usedUpUntil else { return false }
+        return usedUpUntil > now.timeIntervalSince1970
+    }
+
+    func isBehindPace(slack: Double = defaultSlack) -> Bool {
+        left - toCome < -slack
+    }
+
+    func paceLine(now: Date = .now, slack: Double = defaultSlack) -> String {
+        if isUsedUp(now: now) { return Copy.Workers.aheadOfPace }
+        if isBehindPace(slack: slack) { return Copy.Workers.aheadOfPace }
+        if left < toCome || (toCome < 1.0 - Self.earlyShare && runsOutAt != nil) {
+            return Copy.Workers.paceTight
+        }
+        return Copy.Workers.roomForLongWork
+    }
+}
+
+/// Task-level routing advice, matching `Pacer.Advice`.
+struct WorkerAdvice: Codable, Equatable, Sendable {
+    enum Reason: String, Codable, Sendable {
+        case chosen
+        case plenty
+        case hard
+        case saving
+        case failed
+        case usedUp = "used up"
+        case nothing
+        case unknown
+    }
+
+    var worker: String?
+    var others: [String]
+    var because: String
+    var plan: String?
+    var outlook: WorkerOutlook?
+    var until: Double?
+    var line: String?
+
+    var reason: Reason? { Reason(rawValue: because) }
+
+    init(
+        worker: String? = nil,
+        others: [String] = [],
+        because: String = Reason.unknown.rawValue,
+        plan: String? = nil,
+        outlook: WorkerOutlook? = nil,
+        until: Double? = nil,
+        line: String? = nil
+    ) {
+        self.worker = worker
+        self.others = others
+        self.because = because
+        self.plan = plan
+        self.outlook = outlook
+        self.until = until
+        self.line = line
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        worker = c.kindly(.worker)
+        others = c.kindly(all: .others)
+        because = c.kindly(.because) ?? Reason.unknown.rawValue
+        plan = c.kindly(.plan)
+        outlook = c.kindly(.outlook)
+        until = c.kindly(.until)
+        line = c.kindly(.line)
+    }
+}
+
+// MARK: - Track record, cost, and settings
+
+struct WorkerRecord: Codable, Equatable, Sendable {
+    var sessions: Int
+    var landed: Int
+    var medianMinutes: Double?
+    var medianRounds: Double?
+    var undone: Int
+
+    enum CodingKeys: String, CodingKey {
+        case sessions, landed, undone
+        case medianMinutes = "median_minutes"
+        case medianRounds = "median_rounds"
+    }
+
+    init(
+        sessions: Int = 0,
+        landed: Int = 0,
+        medianMinutes: Double? = nil,
+        medianRounds: Double? = nil,
+        undone: Int = 0
+    ) {
+        self.sessions = sessions
+        self.landed = landed
+        self.medianMinutes = medianMinutes
+        self.medianRounds = medianRounds
+        self.undone = undone
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sessions = max(0, c.kindly(.sessions) ?? 0)
+        landed = max(0, c.kindly(.landed) ?? 0)
+        medianMinutes = c.kindly(.medianMinutes)
+        medianRounds = c.kindly(.medianRounds)
+        undone = max(0, c.kindly(.undone) ?? 0)
+    }
+
+    func line(projectName: String? = nil) -> String {
+        Copy.Workers.record(
+            project: projectName,
+            landed: landed,
+            sessions: sessions,
+            medianMinutes: medianMinutes,
+            medianRounds: medianRounds
+        )
+    }
+}
+
+struct WorkerCost: Codable, Equatable, Sendable {
+    struct Day: Codable, Equatable, Identifiable, Sendable {
+        var id: String { day }
+        let day: String
+        var tokensIn: Int
+        var estimatedUSD: Double?
+
+        enum CodingKeys: String, CodingKey {
+            case day
+            case tokensIn = "tokens_in"
+            case estimatedUSD = "estimated_usd"
+        }
+
+        init(day: String, tokensIn: Int = 0, estimatedUSD: Double? = nil) {
+            self.day = day
+            self.tokensIn = max(0, tokensIn)
+            self.estimatedUSD = estimatedUSD
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            day = try c.decode(String.self, forKey: .day)
+            tokensIn = max(0, c.kindly(.tokensIn) ?? 0)
+            estimatedUSD = c.kindly(.estimatedUSD)
+        }
+    }
+
+    var tokensIn: Int
+    var tokensCached: Int
+    var tokensOut: Int
+    var estimatedUSD: Double?
+    var isEstimate: Bool
+    var byDay: [Day]
+
+    enum CodingKeys: String, CodingKey {
+        case tokensIn = "tokens_in"
+        case tokensCached = "tokens_cached"
+        case tokensOut = "tokens_out"
+        case estimatedUSD = "estimated_usd"
+        case isEstimate = "is_estimate"
+        case byDay = "by_day"
+    }
+
+    init(
+        tokensIn: Int = 0,
+        tokensCached: Int = 0,
+        tokensOut: Int = 0,
+        estimatedUSD: Double? = nil,
+        isEstimate: Bool = true,
+        byDay: [Day] = []
+    ) {
+        self.tokensIn = max(0, tokensIn)
+        self.tokensCached = max(0, tokensCached)
+        self.tokensOut = max(0, tokensOut)
+        self.estimatedUSD = estimatedUSD
+        self.isEstimate = isEstimate
+        self.byDay = byDay
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        tokensIn = max(0, c.kindly(.tokensIn) ?? 0)
+        tokensCached = max(0, c.kindly(.tokensCached) ?? 0)
+        tokensOut = max(0, c.kindly(.tokensOut) ?? 0)
+        estimatedUSD = c.kindly(.estimatedUSD)
+        isEstimate = c.kindly(.isEstimate) ?? true
+        byDay = c.kindly(all: .byDay)
+    }
+
+    var cacheSharePercent: Int? {
+        guard tokensIn > 0, tokensCached > 0 else { return nil }
+        return min(100, max(0, Int((Double(tokensCached) / Double(tokensIn) * 100.0).rounded())))
+    }
+
+    func line(isLocal: Bool) -> String {
+        if tokensIn == 0 && tokensOut == 0 && estimatedUSD == nil {
+            return Copy.Workers.noCostReported
+        }
+        let read = WorkerFormatting.tokenCount(tokensIn)
+        if isLocal {
+            return Copy.Workers.localCost(read: "\(read) read")
+        }
+        return Copy.Workers.apiCost(
+            read: read,
+            cachePercent: cacheSharePercent,
+            usd: estimatedUSD.map(WorkerFormatting.usd)
+        )
+    }
+}
+
+struct GuardSettings: Codable, Equatable, Sendable {
+    static let sameErrorRange = 2...20
+    static let noProgressTurnsRange = 3...30
+    static let noProgressShareRange = 0.01...0.50
+    static let stallSecondsRange = 60...1800
+    static let emptiedMinLinesRange = 20...5000
+    static let emptiedMinBytesRange = 512...1_048_576
+    static let minFreeDiskGBRange = 0.5...50.0
+    static let maxRunDiskDropGBRange = 1.0...100.0
+
+    var sameErrorLimit: Int
+    var noProgressTurns: Int
+    var noProgressShare: Double
+    var stallSeconds: Int
+    var emptiedMinLines: Int
+    var emptiedMinBytes: Int
+    var minFreeDiskGB: Double
+    var maxRunDiskDropGB: Double
+
+    enum CodingKeys: String, CodingKey {
+        case sameErrorLimit = "same_error_limit"
+        case noProgressTurns = "no_progress_turns"
+        case noProgressShare = "no_progress_share"
+        case stallSeconds = "stall_seconds"
+        case emptiedMinLines = "emptied_min_lines"
+        case emptiedMinBytes = "emptied_min_bytes"
+        case minFreeDiskGB = "min_free_disk_gb"
+        case maxRunDiskDropGB = "max_run_disk_drop_gb"
+    }
+
+    init(
+        sameErrorLimit: Int = 4,
+        noProgressTurns: Int = 7,
+        noProgressShare: Double = 0.05,
+        stallSeconds: Int = 180,
+        emptiedMinLines: Int = 200,
+        emptiedMinBytes: Int = 8192,
+        minFreeDiskGB: Double = 2.0,
+        maxRunDiskDropGB: Double = 5.0
+    ) {
+        self.sameErrorLimit = sameErrorLimit
+        self.noProgressTurns = noProgressTurns
+        self.noProgressShare = noProgressShare
+        self.stallSeconds = stallSeconds
+        self.emptiedMinLines = emptiedMinLines
+        self.emptiedMinBytes = emptiedMinBytes
+        self.minFreeDiskGB = minFreeDiskGB
+        self.maxRunDiskDropGB = maxRunDiskDropGB
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sameErrorLimit = c.kindly(.sameErrorLimit) ?? 4
+        noProgressTurns = c.kindly(.noProgressTurns) ?? 7
+        noProgressShare = c.kindly(.noProgressShare) ?? 0.05
+        stallSeconds = c.kindly(.stallSeconds) ?? 180
+        emptiedMinLines = c.kindly(.emptiedMinLines) ?? 200
+        emptiedMinBytes = c.kindly(.emptiedMinBytes) ?? 8192
+        minFreeDiskGB = c.kindly(.minFreeDiskGB) ?? 2.0
+        maxRunDiskDropGB = c.kindly(.maxRunDiskDropGB) ?? 5.0
+    }
+
+    var isValid: Bool {
+        Self.sameErrorRange.contains(sameErrorLimit)
+            && Self.noProgressTurnsRange.contains(noProgressTurns)
+            && Self.noProgressShareRange.contains(noProgressShare)
+            && Self.stallSecondsRange.contains(stallSeconds)
+            && Self.emptiedMinLinesRange.contains(emptiedMinLines)
+            && Self.emptiedMinBytesRange.contains(emptiedMinBytes)
+            && Self.minFreeDiskGBRange.contains(minFreeDiskGB)
+            && Self.maxRunDiskDropGBRange.contains(maxRunDiskDropGB)
+    }
+
+    var summaryLine: String {
+        Copy.Workers.guardsSummary(
+            sameError: sameErrorLimit,
+            noProgress: noProgressTurns,
+            minFreeGB: minFreeDiskGB
+        )
+    }
+}
+
+struct WorkerSettings: Codable, Equatable, Sendable {
+    var handOverAuto: Bool
+    var suggestLocalWhenLow: Bool
+    var fallbackOrder: [String]
+    var guards: GuardSettings
+
+    enum CodingKeys: String, CodingKey {
+        case handOverAuto = "hand_over_auto"
+        case suggestLocalWhenLow = "suggest_local_when_low"
+        case fallbackOrder = "fallback_order"
+        case guards
+    }
+
+    init(
+        handOverAuto: Bool = false,
+        suggestLocalWhenLow: Bool = true,
+        fallbackOrder: [String] = [],
+        guards: GuardSettings = GuardSettings()
+    ) {
+        self.handOverAuto = handOverAuto
+        self.suggestLocalWhenLow = suggestLocalWhenLow
+        self.fallbackOrder = fallbackOrder
+        self.guards = guards
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        handOverAuto = c.kindly(.handOverAuto) ?? false
+        suggestLocalWhenLow = c.kindly(.suggestLocalWhenLow) ?? true
+        fallbackOrder = c.kindly(all: .fallbackOrder)
+        guards = c.kindly(.guards) ?? GuardSettings()
+    }
+}
+
+/// Only populated fields are sent to `PATCH /api/workers/settings`.
+struct WorkerSettingsUpdate: Encodable, Equatable, Sendable {
+    var handOverAuto: Bool?
+    var suggestLocalWhenLow: Bool?
+    var fallbackOrder: [String]?
+    var guards: GuardSettings?
+
+    enum CodingKeys: String, CodingKey {
+        case handOverAuto = "hand_over_auto"
+        case suggestLocalWhenLow = "suggest_local_when_low"
+        case fallbackOrder = "fallback_order"
+        case guards
+    }
+}
+
+struct WorkerEntry: Codable, Equatable, Identifiable, Sendable {
+    let id: String
+    var name: String
+    var state: AgentInfo.State
+    var plan: String?
+    var usage: [AgentInfo.Usage]
+    var outlook: WorkerOutlook?
+    var record: WorkerRecord?
+    var cost: WorkerCost?
+
+    init(
+        id: String,
+        name: String,
+        state: AgentInfo.State = .ready,
+        plan: String? = nil,
+        usage: [AgentInfo.Usage] = [],
+        outlook: WorkerOutlook? = nil,
+        record: WorkerRecord? = nil,
+        cost: WorkerCost? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.state = state
+        self.plan = plan
+        self.usage = usage
+        self.outlook = outlook
+        self.record = record
+        self.cost = cost
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = c.kindly(.name) ?? id
+        state = (try? c.decode(AgentInfo.State.self, forKey: .state)) ?? .problem
+        plan = c.kindly(.plan)
+        usage = c.kindly(all: .usage)
+        outlook = c.kindly(.outlook)
+        record = c.kindly(.record)
+        cost = c.kindly(.cost)
+    }
+
+    var isLocal: Bool { id == Worker.local }
+
+    func usageLine(now: Date = .now, calendar: Calendar = .current) -> String? {
+        if let first = usage.first {
+            return first.remainingWords(now: now, calendar: calendar)
+        }
+        guard let outlook else { return nil }
+        let reset = outlook.resetsAt.flatMap { WorkerFormatting.resetTime($0, now: now, calendar: calendar) }
+        return Copy.Workers.remainingUsage(percent: outlook.percentLeft, span: "week", reset: reset)
+    }
+}
+
+struct WorkersResponse: Codable, Equatable, Sendable {
+    var agents: [WorkerEntry]
+    var advice: WorkerAdvice?
+    var settings: WorkerSettings
+
+    init(
+        agents: [WorkerEntry] = [],
+        advice: WorkerAdvice? = nil,
+        settings: WorkerSettings = WorkerSettings()
+    ) {
+        self.agents = agents
+        self.advice = advice
+        self.settings = settings
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        agents = c.kindly(all: .agents)
+        advice = c.kindly(.advice)
+        settings = c.kindly(.settings) ?? WorkerSettings()
+    }
+}
+
+struct WorkerRun: Codable, Equatable, Identifiable, Sendable {
+    var sessionID: String?
+    var title: String?
+    var agentID: String
+    var project: String?
+    var outcome: String?
+    var minutes: Double?
+    var rounds: Int?
+    var undone: Bool
+    var estimatedUSD: Double?
+    var deleted: Bool
+    var at: String?
+
+    var id: String { sessionID ?? "\(agentID):\(at ?? ""):\(displayTitle)" }
+
+    var displayTitle: String {
+        if deleted { return Copy.Workers.deletedSession }
+        if let title, !title.isEmpty { return title }
+        return Copy.Workers.deletedSession
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case title, project, outcome, minutes, rounds, undone, deleted, at
+        case sessionID = "session_id"
+        case agentID = "agent_id"
+        case estimatedUSD = "estimated_usd"
+    }
+
+    init(
+        sessionID: String? = nil,
+        title: String? = nil,
+        agentID: String = "",
+        project: String? = nil,
+        outcome: String? = nil,
+        minutes: Double? = nil,
+        rounds: Int? = nil,
+        undone: Bool = false,
+        estimatedUSD: Double? = nil,
+        deleted: Bool = false,
+        at: String? = nil
+    ) {
+        self.sessionID = sessionID
+        self.title = title
+        self.agentID = agentID
+        self.project = project
+        self.outcome = outcome
+        self.minutes = minutes
+        self.rounds = rounds
+        self.undone = undone
+        self.estimatedUSD = estimatedUSD
+        self.deleted = deleted
+        self.at = at
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sessionID = c.kindly(.sessionID)
+        title = c.kindly(.title)
+        agentID = c.kindly(.agentID) ?? ""
+        project = c.kindly(.project)
+        outcome = c.kindly(.outcome)
+        minutes = c.kindly(.minutes)
+        rounds = c.kindly(.rounds)
+        undone = c.kindly(.undone) ?? false
+        estimatedUSD = c.kindly(.estimatedUSD)
+        deleted = c.kindly(.deleted) ?? false
+        at = c.kindly(.at)
+    }
+}
+
+struct WorkerRunsResponse: Codable, Equatable, Sendable {
+    var runs: [WorkerRun]
+    var total: Int?
+    var hasMore: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case runs, total
+        case hasMore = "has_more"
+    }
+
+    init(runs: [WorkerRun] = [], total: Int? = nil, hasMore: Bool = false) {
+        self.runs = runs
+        self.total = total
+        self.hasMore = hasMore
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        runs = c.kindly(all: .runs)
+        total = c.kindly(.total)
+        hasMore = c.kindly(.hasMore) ?? false
+    }
+}
+
+// MARK: - Races
+
+struct CreateRaceRequest: Encodable, Equatable, Sendable {
+    struct AgentChoice: Encodable, Equatable, Sendable {
+        let agentID: String
+        let modelID: String
+
+        enum CodingKeys: String, CodingKey {
+            case agentID = "agent_id"
+            case modelID = "model_id"
+        }
+
+        init(agentID: String, modelID: String = Worker.anyModel) {
+            self.agentID = agentID
+            self.modelID = modelID
+        }
+    }
+
+    let project: String
+    let prompt: String
+    let agents: [AgentChoice]
+    let agentMode: AgentMode
+
+    enum CodingKeys: String, CodingKey {
+        case project, prompt, agents
+        case agentMode = "agent_mode"
+    }
+
+    init(project: String, prompt: String, agents: [AgentChoice], agentMode: AgentMode = .agent) {
+        self.project = project
+        self.prompt = prompt
+        self.agents = agents
+        self.agentMode = agentMode
+    }
+}
+
+/// Side-by-side comparison of competing agent copies, from `GET /api/races/{race_id}`.
+struct RaceComparison: Codable, Equatable, Identifiable, Sendable {
+    struct Entry: Codable, Equatable, Identifiable, Sendable {
+        var id: String { sessionID }
+        let sessionID: String
+        var agentID: String
+        var modelID: String
+        var checksPassed: Int
+        var checksFailed: Int
+        var added: Int
+        var removed: Int
+        var files: Int
+        var seconds: Double?
+        var estimatedUSD: Double?
+        var limitShare: Double?
+        var copyRemoved: Bool
+
+        enum CodingKeys: String, CodingKey {
+            case added, removed, files, seconds
+            case sessionID = "session_id"
+            case agentID = "agent_id"
+            case modelID = "model_id"
+            case checksPassed = "checks_passed"
+            case checksFailed = "checks_failed"
+            case estimatedUSD = "estimated_usd"
+            case limitShare = "limit_share"
+            case copyRemoved = "copy_removed"
+        }
+
+        init(
+            sessionID: String,
+            agentID: String = "",
+            modelID: String = Worker.anyModel,
+            checksPassed: Int = 0,
+            checksFailed: Int = 0,
+            added: Int = 0,
+            removed: Int = 0,
+            files: Int = 0,
+            seconds: Double? = nil,
+            estimatedUSD: Double? = nil,
+            limitShare: Double? = nil,
+            copyRemoved: Bool = false
+        ) {
+            self.sessionID = sessionID
+            self.agentID = agentID
+            self.modelID = modelID
+            self.checksPassed = checksPassed
+            self.checksFailed = checksFailed
+            self.added = added
+            self.removed = removed
+            self.files = files
+            self.seconds = seconds
+            self.estimatedUSD = estimatedUSD
+            self.limitShare = limitShare
+            self.copyRemoved = copyRemoved
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            sessionID = try c.decode(String.self, forKey: .sessionID)
+            agentID = c.kindly(.agentID) ?? ""
+            modelID = c.kindly(.modelID) ?? Worker.anyModel
+            checksPassed = max(0, c.kindly(.checksPassed) ?? 0)
+            checksFailed = max(0, c.kindly(.checksFailed) ?? 0)
+            added = max(0, c.kindly(.added) ?? 0)
+            removed = max(0, c.kindly(.removed) ?? 0)
+            files = max(0, c.kindly(.files) ?? 0)
+            seconds = c.kindly(.seconds)
+            estimatedUSD = c.kindly(.estimatedUSD)
+            limitShare = c.kindly(.limitShare)
+            copyRemoved = c.kindly(.copyRemoved) ?? false
+        }
+
+        var checksLine: String {
+            if checksPassed == 0 && checksFailed == 0 { return Copy.Fact.notChecked }
+            return Copy.Checks.numbers(passed: checksPassed, failed: checksFailed)
+        }
+
+        var diffLine: String { "+\(added) -\(removed)" }
+
+        var durationLine: String? {
+            seconds.map { DurationFormatter.short(seconds: $0) }
+        }
+
+        var costLine: String? {
+            estimatedUSD.map { "\(WorkerFormatting.usd($0)) est." }
+        }
+    }
+
+    let id: String
+    var project: String
+    var baseCommit: String?
+    var keptSessionID: String?
+    var recommendedSessionID: String?
+    var whyRecommended: String?
+    var entries: [Entry]
+
+    enum CodingKeys: String, CodingKey {
+        case id, project, entries
+        case baseCommit = "base_commit"
+        case keptSessionID = "kept_session_id"
+        case recommendedSessionID = "recommended_session_id"
+        case whyRecommended = "why_recommended"
+    }
+
+    init(
+        id: String,
+        project: String = "",
+        baseCommit: String? = nil,
+        keptSessionID: String? = nil,
+        recommendedSessionID: String? = nil,
+        whyRecommended: String? = nil,
+        entries: [Entry] = []
+    ) {
+        self.id = id
+        self.project = project
+        self.baseCommit = baseCommit
+        self.keptSessionID = keptSessionID
+        self.recommendedSessionID = recommendedSessionID
+        self.whyRecommended = whyRecommended
+        self.entries = entries
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let rawID = try c.decode(String.self, forKey: .id)
+        guard !rawID.isEmpty else {
+            throw DecodingError.dataCorruptedError(forKey: .id, in: c, debugDescription: "Empty race ID.")
+        }
+        id = rawID
+        project = c.kindly(.project) ?? ""
+        baseCommit = c.kindly(.baseCommit)
+        keptSessionID = c.kindly(.keptSessionID)
+        recommendedSessionID = c.kindly(.recommendedSessionID)
+        whyRecommended = c.kindly(.whyRecommended)
+        entries = c.kindly(all: .entries)
+    }
+
+    var isDecided: Bool { keptSessionID != nil }
+
+    var recommendedEntry: Entry? {
+        guard let recommendedSessionID else { return nil }
+        return entries.first { $0.sessionID == recommendedSessionID }
+    }
+
+    var keptEntry: Entry? {
+        guard let keptSessionID else { return nil }
+        return entries.first { $0.sessionID == keptSessionID }
+    }
+
+    /// Applies a partial `/ws/events` update without wiping fields omitted by the socket event.
+    func merging(_ update: RaceComparison) -> RaceComparison {
+        var merged = self
+        if !update.project.isEmpty { merged.project = update.project }
+        if let baseCommit = update.baseCommit, !baseCommit.isEmpty { merged.baseCommit = baseCommit }
+        if let keptSessionID = update.keptSessionID { merged.keptSessionID = keptSessionID }
+        if let recommendedSessionID = update.recommendedSessionID { merged.recommendedSessionID = recommendedSessionID }
+        if let whyRecommended = update.whyRecommended { merged.whyRecommended = whyRecommended }
+        if !update.entries.isEmpty { merged.entries = update.entries }
+        return merged
+    }
+}
+
+// MARK: - Split plan groups
+
+/// A split plan and its linked parts, from `GET /api/groups`.
+struct GroupSummary: Codable, Equatable, Identifiable, Sendable {
+    struct Part: Codable, Equatable, Identifiable, Sendable {
+        let id: String
+        var sessionID: String?
+        var title: String
+        var prompt: String
+        var agentID: String
+        var modelID: String
+        var touches: [String]
+        var after: [String]
+        var stage: String
+
+        enum CodingKeys: String, CodingKey {
+            case id, title, prompt, touches, after, stage
+            case sessionID = "session_id"
+            case agentID = "agent_id"
+            case modelID = "model_id"
+        }
+
+        init(
+            id: String,
+            sessionID: String? = nil,
+            title: String = "",
+            prompt: String = "",
+            agentID: String = Worker.local,
+            modelID: String = Worker.anyModel,
+            touches: [String] = [],
+            after: [String] = [],
+            stage: String = "draft"
+        ) {
+            self.id = id
+            self.sessionID = sessionID
+            self.title = title
+            self.prompt = prompt
+            self.agentID = agentID
+            self.modelID = modelID
+            self.touches = touches
+            self.after = after
+            self.stage = stage
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decode(String.self, forKey: .id)
+            sessionID = c.kindly(.sessionID)
+            title = c.kindly(.title) ?? ""
+            prompt = c.kindly(.prompt) ?? ""
+            agentID = c.kindly(.agentID) ?? Worker.local
+            modelID = c.kindly(.modelID) ?? Worker.anyModel
+            touches = c.kindly(all: .touches)
+            after = c.kindly(all: .after)
+            stage = c.kindly(.stage) ?? "draft"
+        }
+    }
+
+    let id: String
+    var project: String
+    var title: String
+    var target: String
+    var integrationBranch: String?
+    var state: String
+    var line: String
+    var parts: [Part]
+
+    enum CodingKeys: String, CodingKey {
+        case id, project, title, target, state, line, parts
+        case integrationBranch = "integration_branch"
+    }
+
+    init(
+        id: String,
+        project: String = "",
+        title: String = "",
+        target: String = "main",
+        integrationBranch: String? = nil,
+        state: String = "draft",
+        line: String = "",
+        parts: [Part] = []
+    ) {
+        self.id = id
+        self.project = project
+        self.title = title
+        self.target = target
+        self.integrationBranch = integrationBranch
+        self.state = state
+        self.line = line
+        self.parts = parts
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let rawID = try c.decode(String.self, forKey: .id)
+        guard !rawID.isEmpty else {
+            throw DecodingError.dataCorruptedError(forKey: .id, in: c, debugDescription: "Empty group ID.")
+        }
+        id = rawID
+        project = c.kindly(.project) ?? ""
+        title = c.kindly(.title) ?? ""
+        target = c.kindly(.target) ?? ""
+        integrationBranch = c.kindly(.integrationBranch)
+        state = c.kindly(.state) ?? ""
+        line = c.kindly(.line) ?? ""
+        parts = c.kindly(all: .parts)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(project, forKey: .project)
+        try c.encode(title, forKey: .title)
+        if !target.isEmpty { try c.encode(target, forKey: .target) }
+        try c.encodeIfPresent(integrationBranch, forKey: .integrationBranch)
+        try c.encode(state, forKey: .state)
+        try c.encode(line, forKey: .line)
+        try c.encode(parts, forKey: .parts)
+    }
+
+    /// Target branch for display, defaulting to `"main"` when omitted by a partial payload.
+    var displayTarget: String { target.isEmpty ? "main" : target }
+
+    var workState: Work.State {
+        switch state {
+        case "needs_you", "failed", "blocked": return .needsYou
+        case "ready": return .ready
+        case "working", "landing", "starting": return .working
+        case "done", "landed": return .done
+        default: return .ready
+        }
+    }
+
+    /// Applies a partial `/ws/events` update without wiping fields omitted by the socket event.
+    func merging(_ update: GroupSummary) -> GroupSummary {
+        var merged = self
+        if !update.project.isEmpty { merged.project = update.project }
+        if !update.target.isEmpty { merged.target = update.target }
+        if !update.title.isEmpty { merged.title = update.title }
+        if let integrationBranch = update.integrationBranch, !integrationBranch.isEmpty {
+            merged.integrationBranch = integrationBranch
+        }
+        if !update.state.isEmpty { merged.state = update.state }
+        if !update.line.isEmpty || (!update.parts.isEmpty && !update.project.isEmpty) {
+            merged.line = update.line
+        }
+        if !update.parts.isEmpty { merged.parts = update.parts }
+        return merged
+    }
+}
+
+struct GroupsResponse: Codable, Equatable, Sendable {
+    var groups: [GroupSummary]
+
+    init(groups: [GroupSummary] = []) {
+        self.groups = groups
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        groups = c.kindly(all: .groups)
+    }
+}
+
+struct GroupProposeRequest: Encodable, Equatable, Sendable {
+    var sessionID: String?
+    var project: String?
+    var planSteps: [PlanStep]?
+
+    enum CodingKeys: String, CodingKey {
+        case project
+        case sessionID = "session_id"
+        case planSteps = "plan_steps"
+    }
+
+    init(sessionID: String? = nil, project: String? = nil, planSteps: [PlanStep]? = nil) {
+        self.sessionID = sessionID
+        self.project = project
+        self.planSteps = planSteps
+    }
+}
+
+struct GroupPatchRequest: Encodable, Equatable, Sendable {
+    var title: String?
+    var parts: [GroupSummary.Part]?
+
+    init(title: String? = nil, parts: [GroupSummary.Part]? = nil) {
+        self.title = title
+        self.parts = parts
+    }
+}
+
+// MARK: - Global /ws/events payloads
+
+enum GlobalEvent: Decodable, Equatable, Sendable {
+    case groupUpdated(GroupSummary)
+    case raceUpdated(RaceComparison)
+    case pong
+    case unknown(String)
+
+    private enum CodingKeys: String, CodingKey {
+        case type, group, race
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let type = try c.decode(String.self, forKey: .type)
+        switch type {
+        case "group_updated":
+            self = .groupUpdated(try c.decode(GroupSummary.self, forKey: .group))
+        case "race_updated":
+            self = .raceUpdated(try c.decode(RaceComparison.self, forKey: .race))
+        case "pong":
+            self = .pong
+        default:
+            self = .unknown(type)
+        }
+    }
+}

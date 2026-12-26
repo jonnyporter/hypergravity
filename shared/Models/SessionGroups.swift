@@ -17,6 +17,29 @@ enum ListOrder: String, Codable, CaseIterable, Identifiable, Sendable {
 
 /// The sessions by how they stand (first what needs a person) or by project.
 struct SessionGroups: Equatable, Sendable {
+    /// One roof row grouping linked split-plan parts across the session list.
+    struct PlanRoof: Equatable, Identifiable, Sendable {
+        let id: String
+        let title: String
+        let state: Work.State
+        let summary: String
+        let sessions: [SessionSummary]
+        let totalParts: Int
+    }
+
+    /// Row displayed inside a group when split-plan parts fold under one roof.
+    enum Entry: Equatable, Identifiable, Sendable {
+        case session(SessionSummary)
+        case plan(PlanRoof)
+
+        var id: String {
+            switch self {
+            case let .session(session): return "session:\(session.id)"
+            case let .plan(roof): return "plan:\(roof.id)"
+            }
+        }
+    }
+
     struct Group: Equatable, Identifiable, Sendable {
         enum Kind: Hashable, Sendable {
             case state(Work.State)
@@ -104,6 +127,9 @@ struct SessionGroups: Equatable, Sendable {
 
     let order: ListOrder
     private(set) var groups: [Group] = []
+    /// Split-plan groups built from all active sessions, ordered by worst state then recency.
+    private(set) var planRoofs: [PlanRoof] = []
+    private var roofByID: [String: PlanRoof] = [:]
     /// Active sessions put aside until a wake time or until they need you.
     private(set) var later: [SessionSummary] = []
     /// Archived sessions, newest first.
@@ -229,6 +255,148 @@ struct SessionGroups: Equatable, Sendable {
                 return (a.title.lowercased(), a.id) < (b.title.lowercased(), b.id)
             }
         }
+
+        let groupedPlans = Dictionary(grouping: active.filter { $0.work?.group != nil }) { $0.work!.group!.id }
+        planRoofs = groupedPlans.compactMap { groupID, members in
+            let ordered = members.sorted { a, b in
+                let pa = a.work?.group?.part ?? 0
+                let pb = b.work?.group?.part ?? 0
+                if pa != pb { return pa < pb }
+                return (a.updatedAt, a.id) > (b.updatedAt, b.id)
+            }
+            guard let first = ordered.first, let meta = first.work?.group else { return nil }
+            let worstState = ordered.map(sessionState(of:)).min { $0.rank < $1.rank } ?? .done
+            let maxOf = ordered.compactMap { $0.work?.group?.of }.max() ?? ordered.count
+            let title = ordered.compactMap { $0.work?.group?.title }.first { !$0.isEmpty } ?? meta.title
+            let summary = Self.planSummary(for: ordered, stateOf: sessionState(of:))
+            return PlanRoof(
+                id: groupID,
+                title: title.isEmpty ? first.title : title,
+                state: worstState,
+                summary: summary,
+                sessions: ordered,
+                totalParts: max(maxOf, ordered.count)
+            )
+        }.sorted { a, b in
+            if a.state.rank != b.state.rank { return a.state.rank < b.state.rank }
+            let aRecent = a.sessions.map(\.updatedAt).max() ?? ""
+            let bRecent = b.sessions.map(\.updatedAt).max() ?? ""
+            if aRecent != bRecent { return aRecent > bRecent }
+            return (a.title.lowercased(), a.id) < (b.title.lowercased(), b.id)
+        }
+        roofByID = Dictionary(uniqueKeysWithValues: planRoofs.map { ($0.id, $0) })
+    }
+
+    func planRoof(id: String) -> PlanRoof? { roofByID[id] }
+
+    /// Groups that still contain at least one visible entry after split-plan folding.
+    var visibleGroups: [Group] { visibleGroups(with: nil) }
+
+    /// Groups that still contain at least one visible entry after folding while keeping `openID` visible.
+    func visibleGroups(with openID: String? = nil) -> [Group] {
+        groups.filter { !entries(in: $0, with: openID).isEmpty }
+    }
+
+    /// Whether any visual entry in `group` is hidden when folded while keeping `openID` visible.
+    func hidesEntries(in group: Group, with openID: String? = nil) -> Bool {
+        entries(in: group, with: openID).count < allEntries(in: group).count
+    }
+
+    /// Collapses split-plan parts in `group` into one roof entry under the plan's worst state,
+    /// then applies `fewDone` / `fewPerProject` limits to the folded entries.
+    func entries(in group: Group, with openID: String? = nil) -> [Entry] {
+        let folded = allEntries(in: group)
+        let limit: Int
+        let isProject: Bool
+        switch group.kind {
+        case .state(.done):
+            limit = SessionGroups.fewDone
+            isProject = false
+        case .project:
+            limit = SessionGroups.fewPerProject
+            isProject = true
+        case .state, .pinned:
+            return folded
+        }
+        guard folded.count > limit else { return folded }
+        let keptIDs = Set(folded.prefix(limit).map(\.id))
+        return folded.filter { entry in
+            if keptIDs.contains(entry.id) { return true }
+            switch entry {
+            case let .session(session):
+                if session.id == openID { return true }
+                return isProject && (session.pinned || group.nonDoneIDs.contains(session.id))
+            case let .plan(roof):
+                if let openID, roof.sessions.contains(where: { $0.id == openID }) { return true }
+                return isProject && (roof.state != .done || roof.sessions.contains(where: \.pinned))
+            }
+        }
+    }
+
+    private func allEntries(in group: Group) -> [Entry] {
+        var result: [Entry] = []
+        var emittedPlans: Set<String> = []
+        for session in group.sessions {
+            guard let groupID = session.work?.group?.id, let roof = roofByID[groupID] else {
+                result.append(.session(session))
+                continue
+            }
+            guard shouldShow(roof, in: group.kind) else { continue }
+            if emittedPlans.insert(groupID).inserted {
+                result.append(.plan(roof))
+            }
+        }
+        return result
+    }
+
+    private func shouldShow(_ roof: PlanRoof, in kind: Group.Kind) -> Bool {
+        switch kind {
+        case .project:
+            return true
+        case .pinned:
+            return roof.state != .needsYou && roof.sessions.contains(where: \.pinned)
+        case let .state(bucket):
+            let belongsInPinned = roof.state != .needsYou && roof.sessions.contains(where: \.pinned)
+            return !belongsInPinned && roof.state == bucket
+        }
+    }
+
+    static func planSummary(for sessions: [SessionSummary]) -> String {
+        planSummary(for: sessions) { session in session.work?.state ?? session.plainState }
+    }
+
+    private static func planSummary(for sessions: [SessionSummary], stateOf: (SessionSummary) -> Work.State) -> String {
+        var working = 0
+        var waitingNames: [String] = []
+        var needsYou = 0
+        var ready = 0
+        var done = 0
+        for session in sessions {
+            let state = stateOf(session)
+            if state == .working, let waitsFor = session.work?.group?.waitsFor, !waitsFor.isEmpty {
+                waitingNames.append(waitsFor)
+                continue
+            }
+            switch state {
+            case .working: working += 1
+            case .needsYou: needsYou += 1
+            case .ready: ready += 1
+            case .done: done += 1
+            }
+        }
+        var parts: [String] = []
+        if working > 0 { parts.append("\(CountWords.number(working)) working") }
+        if waitingNames.count == 1 {
+            parts.append("1 waiting for \(waitingNames[0])")
+        } else if waitingNames.count > 1 {
+            parts.append("\(CountWords.number(waitingNames.count)) waiting")
+        }
+        if needsYou > 0 {
+            parts.append(needsYou == 1 ? "1 needs you" : "\(CountWords.number(needsYou)) need you")
+        }
+        if ready > 0 { parts.append("\(CountWords.number(ready)) ready") }
+        if done > 0 { parts.append("\(CountWords.number(done)) done") }
+        return parts.joined(separator: ", ")
     }
 
     /// As they stand in the list, for the number keys and arrow navigation.
@@ -355,6 +523,9 @@ struct SessionLine: Equatable, Sendable {
             }
         } else if let work, !work.line.isEmpty {
             reason = work.line
+            folder = session.workspaceName
+        } else if let guardLine = work?.guard?.line, !guardLine.isEmpty {
+            reason = guardLine
             folder = session.workspaceName
         } else if session.isActive {
             let focus = session.currentFocus?.inOneLine ?? ""

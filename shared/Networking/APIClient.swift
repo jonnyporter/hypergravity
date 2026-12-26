@@ -167,11 +167,13 @@ actor APIClient {
     /// The helper beside the app on the Mac has shown that it is the right one.
     private var isVerifiedHere = false
     private var networkEpoch = 0
+    /// Cached capability probe for `GET /api/workers` (200 means Step 5 fields and routes exist).
+    private var workersSupportCache: (epoch: Int, supported: Bool)?
 
-    init(config: ConnectionConfig) {
+    init(config: ConnectionConfig, urlSessionConfiguration: URLSessionConfiguration = .default) {
         self.config = config
         self.redirectDelegate = StrictRedirectDelegate()
-        let configuration = URLSessionConfiguration.default
+        let configuration = (urlSessionConfiguration.copy() as? URLSessionConfiguration) ?? .default
         configuration.timeoutIntervalForRequest = 30
         configuration.timeoutIntervalForResource = 240
         configuration.waitsForConnectivity = false
@@ -201,6 +203,10 @@ actor APIClient {
         if old.normalizedTailscaleURL != newConfig.normalizedTailscaleURL { moved.insert(.tailscale) }
         if old.normalizedWormholeURL != newConfig.normalizedWormholeURL || old.wormholeRoomID != newConfig.wormholeRoomID
             || old.wormholeKey != newConfig.wormholeKey { moved.insert(.wormhole) }
+        if isSomebodyElse || !moved.isEmpty || old.serverID != newConfig.serverID {
+            networkEpoch += 1
+            workersSupportCache = nil
+        }
         for route in moved { await channels.removeValue(forKey: route)?.disconnect() }
     }
 
@@ -218,6 +224,7 @@ actor APIClient {
     func invalidateVerifiedRoutes() async {
         networkEpoch += 1
         isVerifiedHere = false
+        workersSupportCache = nil
         await disconnect()
     }
 
@@ -661,4 +668,228 @@ actor APIClient {
         // Anything else is a page or a trace, which says nothing to the person reading it.
         return ""
     }
+
+    // MARK: - Limits, hand-over, races, and split plans
+
+    static func safePathSegment(_ raw: String, under prefix: String) throws -> String {
+        guard !raw.isEmpty, raw != ".", raw != "..", !raw.contains("/"), !raw.contains("\\") else {
+            throw APIError.invalidURL("\(prefix)/\(raw)")
+        }
+        return "\(prefix)/\(raw)"
+    }
+
+    enum WorkersSupport: Sendable {
+        case supported
+        case unsupported
+        case unavailable
+    }
+
+    /// Checks whether `GET /api/workers` returns HTTP 200. Caches only definitive 200/404/405
+    /// answers per network epoch so transient failures are retried instead of locking features off.
+    func probeWorkers() async -> WorkersSupport {
+        let epoch = networkEpoch
+        if let cached = workersSupportCache, cached.epoch == epoch {
+            return cached.supported ? .supported : .unsupported
+        }
+        let routes = orderedRoutes()
+        guard !routes.isEmpty, config.isConfigured else { return .unavailable }
+        for route in routes {
+            guard epoch == networkEpoch else { return .unavailable }
+            if !(await isVerified(route)) {
+                do {
+                    try await verify(route, timeout: 3.5)
+                } catch {
+                    if error.isCancellation { return .unavailable }
+                    continue
+                }
+            }
+            guard epoch == networkEpoch else { return .unavailable }
+            do {
+                let (status, _) = try await answer(
+                    "GET", "/api/workers", queryItems: [], bodyData: nil, on: route, timeout: 10
+                )
+                guard epoch == networkEpoch else { return .unavailable }
+                if status == 200 {
+                    if config.activeRoute != route { config.activeRoute = route }
+                    workersSupportCache = (epoch, true)
+                    return .supported
+                }
+                if status == 404 || status == 405 {
+                    workersSupportCache = (epoch, false)
+                    return .unsupported
+                }
+                return .unavailable
+            } catch {
+                if error.isCancellation { return .unavailable }
+                if case APIError.unauthorized = error { return .unavailable }
+                if case APIError.forbidden = error { return .unavailable }
+                continue
+            }
+        }
+        return .unavailable
+    }
+
+    func probeWorkersSupport() async -> Bool {
+        await probeWorkers() == .supported
+    }
+
+    /// Sends a step to `/api/sessions/{id}/do`, probing `GET /api/workers` before including
+    /// `agent` or `clean`. Refuses clean hand-over unless Step 5 support is confirmed with 200,
+    /// and omits `agent` on non-clean switches only after a definitive 404/405.
+    func carryOutStep(
+        _ step: Work.Action,
+        sessionID: String,
+        shown work: Work?,
+        message: String? = nil,
+        alsoAsks: [String] = [],
+        agent: String? = nil,
+        clean: Bool = false
+    ) async throws -> Work? {
+        struct Body: Encodable {
+            let `do`: String
+            let why: String?
+            let asks: String?
+            let message: String?
+            let alsoAsks: [String]?
+            let agent: String?
+            let clean: Bool?
+
+            enum CodingKeys: String, CodingKey {
+                case `do`, why, asks, message, agent, clean
+                case alsoAsks = "also_asks"
+            }
+        }
+
+        let isClean = clean || step == .cleanSwitch
+        let support: WorkersSupport = (agent != nil || isClean) ? await probeWorkers() : .supported
+        if isClean && support != .supported {
+            switch support {
+            case .unsupported:
+                throw APIError.serverError(
+                    statusCode: 501,
+                    message: "Update Hypergravity on your Mac to start a clean hand-over. Files are unchanged."
+                )
+            case .unavailable:
+                throw APIError.serverError(
+                    statusCode: 503,
+                    message: agent.map(Copy.Workers.handOverFailed) ?? "Your Mac isn’t responding. Files are unchanged."
+                )
+            case .supported:
+                break
+            }
+        }
+        if !isClean && agent != nil && support == .unavailable {
+            throw APIError.serverError(
+                statusCode: 503,
+                message: agent.map(Copy.Workers.handOverFailed) ?? "Your Mac isn’t responding. Files are unchanged."
+            )
+        }
+        let actionName = step == .cleanSwitch ? Work.Action.switch.rawValue : step.rawValue
+        let body = Body(
+            do: actionName,
+            why: work?.why,
+            asks: work?.asks?.id,
+            message: message,
+            alsoAsks: alsoAsks.isEmpty ? nil : alsoAsks,
+            agent: support == .supported ? agent : nil,
+            clean: isClean ? true : nil
+        )
+        let path = try Self.safePathSegment(sessionID, under: "/api/sessions") + "/do"
+        let reply: WorkAnswer = try await send(method: "POST", path: path, body: body, timeout: 900)
+        return reply.work
+    }
+
+    func fetchWorkers(path: String? = nil, days: Int = 7) async throws -> WorkersResponse {
+        let epoch = networkEpoch
+        var query = [URLQueryItem(name: "days", value: String(days))]
+        if let path, !path.isEmpty {
+            query.append(URLQueryItem(name: "path", value: path))
+        }
+        do {
+            let response: WorkersResponse = try await send(method: "GET", path: "/api/workers", queryItems: query, timeout: 20)
+            if epoch == networkEpoch { workersSupportCache = (epoch, true) }
+            return response
+        } catch let error as APIError where error.statusCode == 404 || error.statusCode == 405 {
+            if epoch == networkEpoch { workersSupportCache = (epoch, false) }
+            throw error
+        }
+    }
+
+    func fetchWorkerRuns(
+        agent: String? = nil,
+        path: String? = nil,
+        limit: Int = 50,
+        offset: Int = 0
+    ) async throws -> WorkerRunsResponse {
+        var query = [
+            URLQueryItem(name: "limit", value: String(limit)),
+            URLQueryItem(name: "offset", value: String(offset)),
+        ]
+        if let agent, !agent.isEmpty { query.append(URLQueryItem(name: "agent", value: agent)) }
+        if let path, !path.isEmpty { query.append(URLQueryItem(name: "path", value: path)) }
+        return try await send(method: "GET", path: "/api/workers/runs", queryItems: query, timeout: 20)
+    }
+
+    func updateWorkerSettings(_ update: WorkerSettingsUpdate) async throws -> WorkerSettings {
+        try await send(method: "PATCH", path: "/api/workers/settings", body: update, timeout: 20)
+    }
+
+    func createRace(_ request: CreateRaceRequest) async throws -> RaceComparison {
+        try await send(method: "POST", path: "/api/races", body: request, timeout: 60)
+    }
+
+    func fetchRace(id: String) async throws -> RaceComparison {
+        let path = try Self.safePathSegment(id, under: "/api/races")
+        return try await send(method: "GET", path: path, timeout: 20)
+    }
+
+    func keepRace(id: String, sessionID: String) async throws -> RaceComparison {
+        struct Body: Encodable {
+            let sessionID: String
+            enum CodingKeys: String, CodingKey { case sessionID = "session_id" }
+        }
+        let path = try Self.safePathSegment(id, under: "/api/races") + "/keep"
+        return try await send(method: "POST", path: path, body: Body(sessionID: sessionID), timeout: 30)
+    }
+
+    func removeRaceLoser(id: String, confirm: Bool) async throws -> RaceComparison {
+        struct Body: Encodable { let confirm: Bool }
+        let path = try Self.safePathSegment(id, under: "/api/races") + "/remove-loser"
+        return try await send(method: "POST", path: path, body: Body(confirm: confirm), timeout: 60)
+    }
+
+    func proposeGroup(_ request: GroupProposeRequest) async throws -> GroupSummary {
+        try await send(method: "POST", path: "/api/groups/propose", body: request, timeout: 60)
+    }
+
+    func createGroup(_ group: GroupSummary) async throws -> GroupSummary {
+        try await send(method: "POST", path: "/api/groups", body: group, timeout: 30)
+    }
+
+    func fetchGroups() async throws -> [GroupSummary] {
+        let response: GroupsResponse = try await send(method: "GET", path: "/api/groups", timeout: 20)
+        return response.groups
+    }
+
+    func fetchGroup(id: String) async throws -> GroupSummary {
+        let path = try Self.safePathSegment(id, under: "/api/groups")
+        return try await send(method: "GET", path: path, timeout: 20)
+    }
+
+    func updateGroup(id: String, _ patch: GroupPatchRequest) async throws -> GroupSummary {
+        let path = try Self.safePathSegment(id, under: "/api/groups")
+        return try await send(method: "PATCH", path: path, body: patch, timeout: 20)
+    }
+
+    func startGroup(id: String) async throws -> GroupSummary {
+        let path = try Self.safePathSegment(id, under: "/api/groups") + "/start"
+        return try await send(method: "POST", path: path, timeout: 60)
+    }
+
+    func landGroup(id: String) async throws -> GroupSummary {
+        let path = try Self.safePathSegment(id, under: "/api/groups") + "/land"
+        return try await send(method: "POST", path: path, timeout: 900)
+    }
 }
+
+extension APIClient: EventsHelper {}

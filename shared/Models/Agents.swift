@@ -146,6 +146,13 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
             words += ", resets \(time)"
             return words
         }
+
+        /// "8% of 5 hours left, resets at 4:00 PM"
+        func remainingWords(now: Date = .now, calendar: Calendar = .current) -> String {
+            let left = max(0, min(100, Int(((1.0 - used) * 100.0).rounded())))
+            let reset = resetsAt.flatMap { WorkerFormatting.resetTime($0, now: now, calendar: calendar) }
+            return Copy.Workers.remainingUsage(percent: left, span: name.lowercased(), reset: reset)
+        }
     }
 
     let id: String

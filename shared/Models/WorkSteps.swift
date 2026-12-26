@@ -233,7 +233,7 @@ extension Work.Action {
     /// Somebody goes on writing after it.
     var startsWriting: Bool {
         switch self {
-        case .goOn, .retry, .switch, .fixChecks, .fixClash: return true
+        case .goOn, .retry, .switch, .cleanSwitch, .fixChecks, .fixClash: return true
         default: return false
         }
     }

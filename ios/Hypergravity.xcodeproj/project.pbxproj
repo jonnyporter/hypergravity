@@ -95,6 +95,7 @@
 		796726723DFA02CCEAFA2A56 /* AgreedWork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66D274854C7158ED10B1F3F4 /* AgreedWork.swift */; };
 		79EE6225E76A0D5E7410AEDA /* MadeUpFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD30D7338BC912A70FC4B9FB /* MadeUpFiles.swift */; };
 		7BC5586DA644B8E5A71C734D /* EffortChooser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 740E41310905FB5788344290 /* EffortChooser.swift */; };
+		7DF301F14EA08ACD5D7F7129 /* Workers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34E5D6AB5CE514F3CED9A49B /* Workers.swift */; };
 		817EE8B7B28DDE0F44EAB5A9 /* LineChange.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C871BB37870D12DB8FE7862 /* LineChange.swift */; };
 		81AA740CC92DBA9210799F38 /* ProjectScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4A21218BC26B5658B9A5CBC /* ProjectScreen.swift */; };
 		81D8C86701A9D2DE58987482 /* LiveMark.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD0C9296FEF5FC1E5DA340DF /* LiveMark.swift */; };
@@ -257,6 +258,7 @@
 		34024C0433A2D4E8E3317683 /* ChatScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatScreen.swift; sourceTree = "<group>"; };
 		3442A920218C616C579FE5E9 /* SessionGroups.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionGroups.swift; sourceTree = "<group>"; };
 		34D82CB93627CB9888B8B85E /* FirstStartCalls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirstStartCalls.swift; sourceTree = "<group>"; };
+		34E5D6AB5CE514F3CED9A49B /* Workers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Workers.swift; sourceTree = "<group>"; };
 		3B4204D42FD3B2CA3709BF35 /* HypergravityLiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HypergravityLiveActivity.swift; sourceTree = "<group>"; };
 		3BF92B71A2C5D4A747F9F669 /* Newsreader-Italic.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Newsreader-Italic.ttf"; sourceTree = "<group>"; };
 		3C8CCE753A93DE5242630274 /* HomeScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeScreen.swift; sourceTree = "<group>"; };
@@ -618,6 +620,7 @@
 				3442A920218C616C579FE5E9 /* SessionGroups.swift */,
 				24BAB954AC759839036CD9D4 /* ToolsWork.swift */,
 				C9C7C0CA8B2F8253715AFFAA /* Work.swift */,
+				34E5D6AB5CE514F3CED9A49B /* Workers.swift */,
 				11051019D70983C8F168AFC4 /* WorkFacts.swift */,
 				A86101E3637E460729AC5444 /* WorkRow.swift */,
 				6668199D2FD326D7C783DB0F /* WorkSteps.swift */,
@@ -1028,6 +1031,7 @@
 				4C13EFBA80101495DD2714FB /* WorkScreen.swift in Sources */,
 				CB366FB5CE934F90590653AA /* WorkSteps.swift in Sources */,
 				1F92B9186213C8BA342F7D0F /* WorkerPicker.swift in Sources */,
+				7DF301F14EA08ACD5D7F7129 /* Workers.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

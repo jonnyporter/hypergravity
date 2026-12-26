@@ -167,6 +167,17 @@ extension WorkRow {
             since = work.checks?.at.flatMap(TimestampFormatter.parse)
         case .landing:
             since = work.landing?.at.flatMap(TimestampFormatter.parse)
+        case .guard?:
+            if line.isEmpty, let guardLine = work.guard?.line, !guardLine.isEmpty { line = guardLine }
+            when = work.guard?.at.flatMap { TimestampFormatter.parse($0) != nil ? TimestampFormatter.short($0) : nil } ?? ending?.when
+            if work.guard?.saved != true {
+                if self.next?.action == .goBack {
+                    self.next = nil
+                    note = Copy.Workers.noSnapshotNote
+                }
+                also.removeAll { $0.action == .goBack }
+                if note == nil { note = Copy.Workers.noSnapshotNote }
+            }
         default:
             break
         }

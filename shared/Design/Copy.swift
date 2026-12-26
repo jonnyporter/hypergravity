@@ -843,6 +843,23 @@ enum Copy {
         static func fixClash(_ branch: String) -> String { "Asked agent to resolve the clash with \(branch)" }
         /// When: the button was "Continue" or "Try again", after the last run had ended too early.
         static let goOn = "Asked agent to continue"
+        // words: draft
+        static let handOver = "Handed over to another agent"
+        // words: draft
+        static let handOverClean = "Started clean, kept agreed goal"
+        // words: draft
+        static func handOver(to agent: String, step: String?, keptAttempts: Int) -> String {
+            let place = step.flatMap { $0.isEmpty ? nil : " at \($0)" } ?? ""
+            if keptAttempts > 0 {
+                let tries = CountWords.number(keptAttempts, "failed attempt", "failed attempts")
+                return "Handed over to \(agent)\(place), kept goal and \(tries)" // words: draft
+            }
+            return "Handed over to \(agent)\(place), kept agreed goal" // words: draft
+        }
+        // words: draft
+        static func handOverClean(to agent: String) -> String {
+            "Started clean with \(agent), kept agreed goal" // words: draft
+        }
         /// When: another button of a newer helper, which this app does not know.
         static let something = "Sent request to agent"
         /// Where: VoiceOver only, as a hint on that line. Longest each: 60.
@@ -2954,5 +2971,120 @@ enum Copy {
         static let updateMac = "Update Hypergravity on your Mac to manage web, tool servers, and skills."
         // words: draft
         static func serverFailed(_ name: String) -> String { "\(name) couldn’t start. Other servers still work." }
+    }
+
+    // MARK: - Limits, hand-over, guards, races, and split work
+
+    enum Workers {
+        // words: draft
+        static let heading = "Agents and limits"
+        // words: draft
+        static let aheadOfPace = "Running ahead of pace"
+        // words: draft
+        static let roomForLongWork = "Room for long work"
+        // words: draft
+        static let paceTight = "Usage pace is tight"
+        // words: draft
+        static let noFinishedSessions = "No finished sessions yet"
+        // words: draft
+        static let deletedSession = "Deleted session"
+        // words: draft
+        static let usageHeading = "Usage, last 7 days"
+        // words: draft
+        static let noUsageRecorded = "No usage recorded in the last 7 days"
+        // words: draft
+        static let noCostReported = "Does not report cost"
+        // words: draft
+        static let checkingStatus = "Checking status"
+        // words: draft
+        static let loadingUsage = "Loading usage"
+        // words: draft
+        static let autoHandOver = "Auto hand-over when limit is reached"
+        // words: draft
+        static let suggestLocal = "Suggest a model on this Mac when a limit is low"
+        // words: draft
+        static let changeDefaultsOnMac = "Change defaults on your Mac."
+        // words: draft
+        static let stopGuards = "Stop guards"
+        // words: draft
+        static let noSnapshotNote = "No undo snapshot for this folder. Check changed files before continuing."
+        // words: draft
+        static let cleanHandOver = "Clean hand-over"
+        // words: draft
+        static let startRace = "Start race"
+        // words: draft
+        static let copyRemoved = "Copy removed"
+        // words: draft
+        static let removeOtherCopy = "Remove other copy"
+        // words: draft
+        static let raceNeedsGit = "Races require a Git project so each agent works in its own copy."
+        // words: draft
+        static let splitPlan = "Split plan"
+        // words: draft
+        static let splitNeedsGit = "Split plans require a Git project."
+        // words: draft
+        static let mergeIntoMain = "Merge into main"
+        // words: draft
+        static func keepRace(_ agent: String) -> String { "Keep \(agent)" }
+        // words: draft
+        static func startParts(_ count: Int) -> String {
+            count == 1 ? "Start 1 part" : "Start \(CountWords.number(count)) parts" // words: draft
+        }
+        // words: draft
+        static func mergeInto(_ branch: String) -> String { "Merge into \(branch)" }
+        // words: draft
+        static func handingOver(to agent: String, step: String?) -> String {
+            let place = step.flatMap { $0.isEmpty ? nil : " at \($0)" } ?? ""
+            return "Handing over to \(agent)\(place)" // words: draft
+        }
+        // words: draft
+        static func handOverFailed(_ agent: String) -> String {
+            "Couldn’t hand over to \(agent). Files are unchanged. Try again or pick another agent." // words: draft
+        }
+        // words: draft
+        static func remainingUsage(percent: Int, span: String, reset: String?) -> String {
+            let base = "\(CountWords.number(percent))% of \(span) left"
+            guard let reset, !reset.isEmpty else { return base }
+            return "\(base), resets \(reset)" // words: draft
+        }
+        // words: draft
+        static func guardsSummary(sameError: Int, noProgress: Int, minFreeGB: Double) -> String {
+            let free = MemoryWords.number(minFreeGB)
+            return "Same error \(CountWords.number(sameError)) times, \(CountWords.number(noProgress)) turns without progress, emptied file, under \(free) GB free" // words: draft
+        }
+        // words: draft
+        static func record(
+            project: String?,
+            landed: Int,
+            sessions: Int,
+            medianMinutes: Double?,
+            medianRounds: Double?
+        ) -> String {
+            guard sessions > 0 else { return noFinishedSessions }
+            let core = "\(CountWords.number(landed)) of \(CountWords.number(sessions)) reached main"
+            var parts: [String] = []
+            if let project, !project.isEmpty {
+                parts.append("In \(project), \(core)")
+            } else {
+                parts.append(core)
+            }
+            if let medianMinutes {
+                parts.append("\(Int(max(0, medianMinutes).rounded())) min median")
+            }
+            if let medianRounds {
+                let count = Int(max(0, medianRounds).rounded())
+                parts.append(CountWords.number(count, "round", "rounds"))
+            }
+            return parts.joined(separator: ", ")
+        }
+        // words: draft
+        static func localCost(read: String) -> String { "\(read), $0" }
+        // words: draft
+        static func apiCost(read: String, cachePercent: Int?, usd: String?) -> String {
+            var parts = ["\(read) read"]
+            if let cachePercent, cachePercent > 0 { parts.append("\(cachePercent)% cached") }
+            if let usd { parts.append("about \(usd) if billed by API") }
+            return parts.joined(separator: ", ")
+        }
     }
 }

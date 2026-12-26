@@ -20,6 +20,7 @@ struct Work: Codable, Equatable, Hashable, Sendable {
         case testsBent = "tests_bent"
         case roundsExhausted = "rounds_exhausted"
         case requestOpen = "request_open"
+        case `guard` = "guard"
         case unchecked, checked, committed, changed, answered
         case noChecks = "no_checks"
         case inMain = "in_main"
@@ -46,6 +47,10 @@ struct Work: Codable, Equatable, Hashable, Sendable {
     var request: Request?
     var limit: Limit?
     var landing: Landing?
+    var `guard`: Guard? = nil
+    var handover: Handover? = nil
+    var race: Race? = nil
+    var group: Group? = nil
     /// Files changed by hand since the last message. The next message takes them along.
     var byHand: [String] = []
     /// Stable identifier for deduplicating and clearing notifications across devices.
@@ -80,6 +85,12 @@ struct Work: Codable, Equatable, Hashable, Sendable {
         case pullRequest = "pull_request"
         case openRequest = "open_request"
         case cleanUp = "clean_up"
+        case cleanSwitch = "clean_switch"
+        case keepRace = "keep_race"
+        case removeLoser = "remove_loser"
+        case splitPlan = "split_plan"
+        case startGroup = "start_group"
+        case landGroup = "land_group"
     }
 
     struct Step: Codable, Equatable, Hashable, Identifiable, Sendable {
@@ -323,6 +334,66 @@ struct Work: Codable, Equatable, Hashable, Sendable {
         var known: Step? { Step(rawValue: step) }
         var isWaiting: Bool { step == Self.waitStep || place > 1 }
     }
+
+    /// Stop guard that halted a run from outside the model.
+    struct Guard: Codable, Equatable, Hashable, Sendable {
+        enum Kind: String, Codable, Sendable {
+            case sameError = "same_error"
+            case noProgress = "no_progress"
+            case stall
+            case fileEmptied = "file_emptied"
+            case diskLow = "disk_low"
+        }
+
+        let kind: String
+        var count: Int = 0
+        var at: String? = nil
+        var file: String? = nil
+        /// Defaults to false so missing data never claims an undo snapshot exists.
+        var saved: Bool = false
+        var line: String = ""
+
+        var knownKind: Kind? { Kind(rawValue: kind) }
+    }
+
+    /// Details of the latest agent hand-over on a session.
+    struct Handover: Codable, Equatable, Hashable, Sendable {
+        var fromAgent: String
+        var toAgent: String
+        var step: String? = nil
+        var keptAttempts: Int = 0
+        var clean: Bool = false
+        var auto: Bool = false
+        var at: String? = nil
+
+        enum CodingKeys: String, CodingKey {
+            case step, clean, auto, at
+            case fromAgent = "from_agent"
+            case toAgent = "to_agent"
+            case keptAttempts = "kept_attempts"
+        }
+    }
+
+    /// Reference to a side-by-side agent race attached to a session.
+    struct Race: Codable, Equatable, Hashable, Sendable {
+        let id: String
+        var recommended: Bool = false
+        var kept: Bool = false
+    }
+
+    /// Membership of a session inside a split plan group.
+    struct Group: Codable, Equatable, Hashable, Sendable {
+        let id: String
+        var title: String = ""
+        var part: Int = 0
+        var of: Int = 0
+        var waitsFor: String? = nil
+
+        enum CodingKeys: String, CodingKey {
+            case id, title, part, of
+            case waitsFor = "waits_for"
+        }
+    }
 }
 
 // MARK: - Reading it kindly
@@ -347,6 +418,7 @@ private struct Kindly<T: Decodable>: Decodable {
 extension Work {
     enum CodingKeys: String, CodingKey {
         case state, why, line, next, also, order, asks, changes, checks, clash, main, request, limit, landing
+        case `guard`, handover, race, group
         case isSeen = "seen"
         case byHand = "by_hand"
         case eventID = "event_id"
@@ -370,6 +442,10 @@ extension Work {
         request = c.kindly(.request)
         limit = c.kindly(.limit)
         landing = c.kindly(.landing)
+        self.`guard` = c.kindly(.`guard`)
+        handover = c.kindly(.handover)
+        race = c.kindly(.race)
+        group = c.kindly(.group)
         byHand = (c.kindly(all: .byHand) as [String]).filter { !$0.isEmpty }
         eventID = c.kindly(.eventID)
         outsideRead = (c.kindly(all: .outsideRead) as [String])
@@ -476,5 +552,62 @@ extension Work.Landing {
         line = c.kindly(.line) ?? ""
         place = c.kindly(.place) ?? 1
         at = c.kindly(.at)
+    }
+}
+
+extension Work.Guard {
+    enum CodingKeys: CodingKey { case kind, count, at, file, saved, line }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = c.kindly(.kind) ?? ""
+        count = c.kindly(.count) ?? 0
+        at = c.kindly(.at)
+        file = c.kindly(.file)
+        saved = c.kindly(.saved) ?? false
+        line = c.kindly(.line) ?? ""
+    }
+}
+
+extension Work.Handover {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        fromAgent = c.kindly(.fromAgent) ?? ""
+        toAgent = c.kindly(.toAgent) ?? ""
+        step = c.kindly(.step)
+        keptAttempts = c.kindly(.keptAttempts) ?? 0
+        clean = c.kindly(.clean) ?? false
+        auto = c.kindly(.auto) ?? false
+        at = c.kindly(.at)
+    }
+}
+
+extension Work.Race {
+    enum CodingKeys: CodingKey { case id, recommended, kept }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let rawID = try c.decode(String.self, forKey: .id)
+        guard !rawID.isEmpty else {
+            throw DecodingError.dataCorruptedError(forKey: .id, in: c, debugDescription: "Empty race ID.")
+        }
+        id = rawID
+        recommended = c.kindly(.recommended) ?? false
+        kept = c.kindly(.kept) ?? false
+    }
+}
+
+extension Work.Group {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let rawID = try c.decode(String.self, forKey: .id)
+        guard !rawID.isEmpty else {
+            throw DecodingError.dataCorruptedError(forKey: .id, in: c, debugDescription: "Empty group ID.")
+        }
+        id = rawID
+        title = c.kindly(.title) ?? ""
+        part = c.kindly(.part) ?? 0
+        of = c.kindly(.of) ?? 0
+        waitsFor = c.kindly(.waitsFor)
     }
 }
