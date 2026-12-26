@@ -8,6 +8,11 @@ from pathlib import Path
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
+from office import client, own_surroundings  # noqa: F401
+from hyg_review import with_preview
+
+from hypergravity_server.hyg.confirm import NotConfirmed
 
 from hypergravity_server.hyg.__main__ import HELP, main, read
 from hypergravity_server.hyg.commands import Desk
@@ -29,7 +34,7 @@ async def request(*args: str) -> httpx.Request:
 
     _, options, command = read([*args, "--json"])
     out = io.StringIO()
-    client = httpx.AsyncClient(transport=httpx.MockTransport(reply), base_url="http://test")
+    client = httpx.AsyncClient(transport=httpx.MockTransport(with_preview(reply)), base_url="http://test")
     async with Mac("http://test", "test", client=client) as mac:
         assert await command(Desk(mac, Screen(out, io.StringIO()), None, options)) == 0
     assert json.loads(out.getvalue()) == {"ok": True}
@@ -65,7 +70,7 @@ async def test_terminal_log() -> None:
 
     _, options, command = read(["terminals", "log", "foo", "--tail-bytes", "50"])
     out = io.StringIO()
-    client = httpx.AsyncClient(transport=httpx.MockTransport(reply), base_url="http://test")
+    client = httpx.AsyncClient(transport=httpx.MockTransport(with_preview(reply)), base_url="http://test")
     async with Mac("http://test", "test", client=client) as mac:
         assert await command(Desk(mac, Screen(out, io.StringIO()), None, options)) == 0
     assert "abc" in out.getvalue() and "\x1b" not in out.getvalue()
@@ -85,3 +90,108 @@ async def test_raw_file_is_binary() -> None:
         assert out.buffer.getvalue() == b"\x00\xff"
         with pytest.raises(HygProblem, match="Redirect"):
             await command(Desk(mac, Screen(io.StringIO(), io.StringIO()), None, args))
+
+
+async def test_session_and_review() -> None:
+    with pytest.raises(NotConfirmed, match="--yes"):
+        await request("session", "delete", "--session", "abc1")
+    req = await request("comments", "add", "--session", "abc1", "--line", "3", "--path", "a b", "--body", "Check", "--yes")
+    assert req.url.path == "/api/sessions/abc123/comments"
+    assert json.loads(req.content) == {"path": "a b", "line": 3, "body": "Check"}
+    req = await request("session", "delete", "--session", "abc1", "--yes")
+    assert req.method == "DELETE" and req.url.params["undo"] == "true"
+    req = await request("session", "restore", "abc123", "--yes")
+    assert req.url.path == "/api/sessions/abc123/undo-delete"
+    req = await request("parts", "include", "--path", "a", "--part-id", "x", "--included", "false", "--yes")
+    assert json.loads(req.content)["included"] is False
+    req = await request("requests", "act", "merge", "--head-sha", "abcd", "--yes")
+    assert req.url.path == "/api/sessions/abc123/request/merge"
+    assert json.loads(req.content) == {"head_sha": "abcd"}
+
+
+async def test_project(tmp_path: Path) -> None:
+    req = await request("issues", "edit", "72", "-C", str(tmp_path), "--labels", "a", "--labels", "b", "--yes")
+    assert req.method == "PATCH" and req.url.path == "/api/project/issues/72"
+    assert json.loads(req.content) == {"labels": ["a", "b"], "path": str(tmp_path.resolve())}
+    assert (await request("workers", "runs", "--days", "4")).url.params["days"] == "4"
+
+
+def test_usage(capsys: pytest.CaptureFixture[str]) -> None:
+    assert max(map(len, HELP.splitlines())) <= 78
+    for route in _ROUTES:
+        usage = help_for(route.name.split()) or ""
+        assert route.name in usage and max(map(len, usage.splitlines())) <= 78
+    assert main(["help", "parts"]) == 0
+    assert "--part-id" in capsys.readouterr().out
+    for line in ("session delete", "session delete --yes", "comments delete .. --yes", "groups edit x --yes",
+                 "comments edit a/b --body something --yes", "session send --unexpected private"):
+        with pytest.raises(HygProblem) as error:
+            read(line.split())
+        assert "hyg help" in str(error.value) and "private" not in str(error.value)
+
+
+async def test_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    req = await request("files", "words", "--query", "two words", "-C", str(tmp_path), "--whole", "true")
+    assert dict(req.url.params) == {"project": str(tmp_path.resolve()), "query": "two words", "whole": "true"}
+    req = await request("files", "restore", "gone", "--session", "abc1", "--yes")
+    assert dict(req.url.params) == {"session": "abc123"}
+    assert req.url.path == "/api/files/dropped/gone/back"
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"one\r\ntwo")))
+    req = await request("files", "save", "--path", "x", "--based-on", "abc", "--yes")
+    assert json.loads(req.content) == {"text": "one\r\ntwo", "path": "x", "based_on": "abc"}
+
+
+async def test_private(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def read_key(label: str) -> str:
+        return "example-private"
+
+    monkeypatch.setattr("hypergravity_server.hyg.more._private_input", read_key)
+    req = await request("secret", "answer", "first", "--yes")
+    assert json.loads(req.content) == {"value": "example-private"}
+    req = await request("secret", "answer", "second", "--refuse", "true", "--yes")
+    assert json.loads(req.content) == {"refused": True}
+    with pytest.raises(HygProblem) as exc:
+        read(["secret", "answer", "first", "--value", "example-private", "--yes"])
+    assert "example-private" not in str(exc.value)
+
+
+async def test_session_destination_and_image(tmp_path: Path) -> None:
+    with pytest.raises(HygProblem):
+        read(["session", "send", "--content", "hello"])
+    source = tmp_path / "photo.png"
+    source.write_bytes(b"\x89PNG\r\n\x1a\n")
+    req = await request("session", "send", "--session", "abc1", "--image", str(source))
+    assert req.url.path == "/api/sessions/abc123/messages"
+    assert json.loads(req.content) == {"images": ["data:image/png;base64,iVBORw0KGgo="]}
+    source.write_text("private")
+    with pytest.raises(HygProblem, match="PNG"):
+        await request("session", "send", "--session", "abc1", "--image", str(source))
+
+
+async def test_real_files_and_undo(client: TestClient, tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    client.post("/api/sessions", json={"workspace_path": str(project)}).raise_for_status()
+
+    def reply(req: httpx.Request) -> httpx.Response:
+        result = client.request(req.method, req.url.raw_path.decode(), content=req.content,
+                                headers={k: v for k, v in req.headers.items() if k.startswith("x-hypergravity-") or k == "content-type"})
+        result.raise_for_status()
+        return httpx.Response(result.status_code, content=result.content)
+
+    async def run(*args: str) -> dict:
+        _, options, command = read(["files", *args, "-C", str(project), "--json"])
+        out = io.StringIO()
+        connection = httpx.AsyncClient(transport=httpx.MockTransport(reply), base_url="http://test")
+        async with Mac("http://test", "test", client=connection) as mac:
+            assert await command(Desk(mac, Screen(out, io.StringIO()), None, options)) == 0
+        return json.loads(out.getvalue())
+
+    await run("new", "--path", "notes", "--text", "Hello")
+    with pytest.raises(NotConfirmed):
+        await run("delete", "--path", "notes")
+    assert (project / "notes").read_text() == "Hello"
+    deleted = await run("delete", "--path", "notes", "--yes")
+    assert not (project / "notes").exists()
+    await run("undo", "--undo", deleted["undo"])
+    assert (project / "notes").read_text() == "Hello"

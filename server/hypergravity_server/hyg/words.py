@@ -1743,8 +1743,8 @@ def week_items_more(shown: int, total: int, next_offset: int) -> str:
     return _i.t("hyg.week_items_more", "Showing {shown} of {total}. Next page: --offset {next_offset}", shown=_i.number(shown, ","), total=_i.number(total, ","), next_offset=_i.number(next_offset, ","))  # words: draft
 
 
-MORE_HELP = _i.Word("hyg.MORE_HELP", "More commands, see hyg help COMMAND\n  glance, pending, session, dictionary, workers, terminals, models\n  files, environment, folders, devices, guests, hosts, connections\n  servers, skills")  # words: draft
-MORE_FLAGS = _i.Word("hyg.MORE_FLAGS", "Use -C DIR for the project. Use --json for scripts.")  # words: draft
+MORE_HELP = _i.Word("hyg.MORE_HELP", "More commands, see hyg help COMMAND\n  glance, pending, session, comments, parts, dictionary, groups, workers\n  issues, requests, publish, actions, files, environment, secret, folders\n  terminals, simulators, models, devices, guests, hosts, connections\n  servers, skills")  # words: draft
+MORE_FLAGS = _i.Word("hyg.MORE_FLAGS", "Use -C DIR for the project. Repeat list options. Use --json for scripts.")  # words: draft
 MORE_DONE = _i.Word("hyg.MORE_DONE", "Done.")  # words: draft
 RAW_OUTPUT = _i.Word("hyg.RAW_OUTPUT", "Redirect file bytes to a file without --json. For details use hyg doc info.")  # words: draft
 RAW_FAILED = _i.Word("hyg.RAW_FAILED", "Couldn\u2019t copy all the bytes. Check the file with hyg doc info and retry.")  # words: draft
@@ -1754,6 +1754,17 @@ SURE_HELP = _i.Word("hyg.SURE_HELP", "Use --yes in scripts. Without it, a requir
 SURE_MESSAGE = _i.Word("hyg.SURE_MESSAGE", "Choose a message with --before ID, or use hyg back in a terminal.")  # words: draft
 SURE_YES = _i.Word("hyg.SURE_YES", "yes")  # words: draft
 SURE_NO = _i.Word("hyg.SURE_NO", "no")  # words: draft
+MORE_ENV = _i.Word("hyg.MORE_ENV", "Use hyg env to edit keys privately.")  # words: draft
+MORE_INPUT = _i.Word("hyg.MORE_INPUT", "Pipe UTF-8 text for files save or environment paste. Keep keys out of arguments.")  # words: draft
+MORE_PRIVATE = _i.Word("hyg.MORE_PRIVATE", "Couldn\u2019t save that value. Check the request in the app and try again.")  # words: draft
+MORE_IMAGE = _i.Word("hyg.MORE_IMAGE", "Attach a PNG or JPEG with --image FILE. Use up to 4 MB in total.")  # words: draft
+MORE_GROUPS = _i.Word("hyg.MORE_GROUPS", "Pass --parts as a JSON array of tasks. Each task needs a title.")  # words: draft
+
+
+def more_confirm(command: str, target: str) -> str:
+    return _i.t("hyg.more_confirm", "Run hyg {command} for {target}?", command=command, target=target)  # words: draft
+
+
 __getattr__ = _i.constants(globals())
 
 
