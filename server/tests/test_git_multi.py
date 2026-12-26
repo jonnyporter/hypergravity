@@ -1709,3 +1709,20 @@ async def test_take_snapshot_retries_when_file_ignored_mid_snapshot(
     assert kept is not None
     assert _git(repo, "rev-parse", "--verify", "refs/hypergravity/s-race/m1") == kept
     assert ".env" not in _git(repo, "ls-tree", "-r", "--name-only", kept)
+
+
+async def test_remove_multi_copy_checks_every_index_before_removing_the_first_folder(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    repos = [
+        ProjectRepo(id=name, name=name, rel_path=name, path=str(_make_repo(workspace / name)), kind="git", target="main")
+        for name in ("api", "web")
+    ]
+    made = await git_multi.make_multi_copy(str(workspace), "hidden", repos)
+    records = [_repo_record(repo, made.folders[repo.id]) for repo in repos]
+    web = Path(made.folders["web"])
+    _git(web, "update-index", "--assume-unchanged", "README.md")
+    (web / "README.md").write_text("local edits\n")
+    assert await git_multi.remove_multi_copy(made.copy_root, records, has_landed=True) is None
+    assert Path(made.folders["api"]).is_dir()
+    assert (web / "README.md").read_text() == "local edits\n"

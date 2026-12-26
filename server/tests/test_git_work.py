@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -17,6 +18,7 @@ from hypergravity_server.db import Database
 from hypergravity_server.git_work import GitProblem, branch_name
 from hypergravity_server.lmstudio import LMStudioClient
 from hypergravity_server.main import create_app
+from hypergravity_server.project_config import layout_trust_hash
 
 KEY = "test-key-of-some-length"
 
@@ -88,6 +90,36 @@ async def test_ignored_work_survives_removal(repo: Path, path: str) -> None:
 
 def in_trash(copy: Path) -> Path:
     return Path(os.environ["HYPERGRAVITY_TRASH"]) / copy.name
+
+
+async def test_removal_keeps_ignored_edits_made_during_layout_cleanup(repo: Path) -> None:
+    command = 'cd "$T3CODE_WORKTREE_PATH" && mkdir build && echo late > build/notes'
+    (repo / "t3.json").write_text(json.dumps({"worktreeLayout": {"remove": command}}))
+    approved = {"remove": layout_trust_hash("remove", command, str(repo))}
+    copy = Path(await git_work.make_copy(str(repo), "layout"))
+    assert await git_work.remove_copy(str(copy), approved_layout=approved) is None
+    assert (copy / "build/notes").read_text() == "late\n"
+    assert str(copy) in git(repo, "worktree", "list")
+
+
+@pytest.mark.parametrize("flag", ["--skip-worktree", "--assume-unchanged"])
+async def test_removal_keeps_edits_hidden_from_status(repo: Path, flag: str) -> None:
+    copy = Path(await git_work.make_copy(str(repo), "hidden"))
+    git(copy, "update-index", flag, "a.txt")
+    (copy / "a.txt").write_text("edited by hand\n")
+    assert not git(copy, "status", "--porcelain")
+    assert await git_work.remove_copy(str(copy), has_landed=True) is None
+    assert (copy / "a.txt").read_text() == "edited by hand\n"
+
+
+async def test_removal_keeps_a_paused_rebase(repo: Path) -> None:
+    copy = Path(await git_work.make_copy(str(repo), "rebase"))
+    git(copy, "commit", "-qm", "An edit", "--allow-empty")
+    result = subprocess.run(["git", "rebase", "--exec", "false", "HEAD~"], cwd=copy, capture_output=True)
+    assert result.returncode and not git(copy, "status", "--porcelain")
+    assert (Path(git(copy, "rev-parse", "--absolute-git-dir")) / "rebase-merge").is_dir()
+    assert await git_work.remove_copy(str(copy), has_landed=True) is None
+    git(copy, "rebase", "--abort")
 
 
 async def test_what_tools_make_again_goes_with_a_copy(repo: Path) -> None:
@@ -783,3 +815,12 @@ async def test_make_copy_with_base_commit_and_branch_name(repo: Path) -> None:
         await git_work.make_copy(str(repo), "empty-br", branch_name="...")
 
     assert await git_work.remove_copy(str(copy)) == git_work.Removed()
+
+
+async def test_removal_checks_untracked_files_even_if_status_hides_them(repo: Path) -> None:
+    copy = Path(await git_work.make_copy(str(repo), "hidden"))
+    git(copy, "config", "status.showUntrackedFiles", "no")
+    (copy / "notes").write_text("local\n")
+    assert not git(copy, "status", "--porcelain")
+    assert await git_work.remove_copy(str(copy), has_landed=True) is None
+    assert (copy / "notes").read_text() == "local\n"

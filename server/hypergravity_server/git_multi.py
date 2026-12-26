@@ -1195,6 +1195,8 @@ async def why_keep_multi_copy(
         if await _status_without_ignored(folder, ignore, child_targets):
             return f"{_repo_name(repo)} has uncommitted changes"  # words: draft
         top = await do(folder, "rev-parse", "--show-toplevel")
+        if reason := await git_work.why_keep_index(top):
+            return f"{_repo_name(repo)} stays because {reason}"  # words: draft
         if await git_work.holds_repositories(top, ignore=ignore):
             return f"{_repo_name(repo)} contains another Git repository"  # words: draft
         if not has_landed:

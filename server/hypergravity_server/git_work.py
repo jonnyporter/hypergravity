@@ -1821,15 +1821,35 @@ async def name_copy(folder: str, session_id: str, title: str) -> None:
             await _ask(folder, "branch", "--move", old, f"{_BRANCHES}/{name}-{short}")
 
 
+async def why_keep_index(folder: str) -> str | None:
+    """A clean status can hide local edits and an unfinished Git operation."""
+    git_dir = await _do(folder, "rev-parse", "--absolute-git-dir")
+    busy = {"index.lock", "rebase-merge", "rebase-apply", "sequencer", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"}
+    if busy.intersection(os.listdir(git_dir)):
+        return "a Git operation is in progress"  # words: draft
+    # Lowercase means assume-unchanged. S means skip-worktree.
+    files = await _do(folder, "ls-files", "-v", "-z")
+    if any(entry.startswith("S") or entry[:1].islower() for entry in files.split("\0")):
+        return "Git is set to skip some files"  # words: draft
+    return None
+
+
+async def _why_keep_files(folder: str, ignore: Collection[str]) -> str | None:
+    if await _ask(folder, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none") != "":
+        return "it has uncommitted changes"
+    if reason := await why_keep_index(folder):
+        return reason
+    if await holds_repositories(folder, ignore=ignore):
+        return "it contains another Git repository"  # words: draft
+    return None
+
+
 async def why_keep_copy(folder: str, *, ignore: Collection[str] = ()) -> str | None:
     """What would be lost with the copy, or `None` if nothing would."""
     if not Path(folder).is_dir():
         return None
-    if await _ask(folder, "status", "--porcelain") != "":
-        return "it has uncommitted changes"
-    if await holds_repositories(await _do(folder, "rev-parse", "--show-toplevel"), ignore=ignore):
-        # words: draft
-        return "it contains another Git repository"
+    if reason := await _why_keep_files(await _do(folder, "rev-parse", "--show-toplevel"), ignore):
+        return reason
     branch = await _ask(folder, "symbolic-ref", "--short", "HEAD")
     others = [f"--exclude={branch}"] if branch else []
     alone = await _ask(
@@ -1916,11 +1936,9 @@ async def remove_copy(
     root = await _do(folder, "rev-parse", "--show-toplevel")
     branch = await _ask(folder, "symbolic-ref", "--short", "HEAD")
     common = await _do(folder, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    if await holds_repositories(root, ignore=ignore):
-        return None
     only_there, made = await _ignored_only_here(root, common, original=original, ignore=ignore)
     move_to_trash = always_trash or only_there is not None
-    if await _ask(root, "status", "--porcelain", "--ignore-submodules=none") != "":
+    if await _why_keep_files(root, ignore):
         return None
     # copy_setup itself uses the copy helpers in this module.
     from .copy_setup import run_layout_remove
@@ -1943,6 +1961,13 @@ async def remove_copy(
             logger.warning("The layout removal command failed.")
             return None
         layout_warning = result.warning
+        # The command may have taken minutes. Git silently deletes ignored files.
+        if os.path.lexists(root):
+            if await _why_keep_files(root, ignore):
+                return None
+            late, _ = await _ignored_only_here(root, common, original=original, ignore=ignore)
+            if late is not None:
+                return None
     # Remove only this registration, even when the hook already removed its folder.
     gone = not os.path.lexists(root)
     if await _ask(common, f"--git-dir={common}", "worktree", "remove", root) is None and not gone:
