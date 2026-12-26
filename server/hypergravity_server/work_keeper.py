@@ -94,6 +94,7 @@ from .work import (
     active_guard_findings,
     can_bundle_approval,
     clean_taint_source,
+    order_of,
     work_of,
 )
 from .work_checkpoints import WorkCheckpoints
@@ -204,6 +205,7 @@ class Live:
     repo_checks: dict[str, Checking] = field(default_factory=dict)
     blocked_checks: dict[str, tuple[str | None, dict[str, CheckResult]]] = field(default_factory=dict)
     not_started: dict[str, CheckResult] = field(default_factory=dict)
+    held_rules: set[str] = field(default_factory=set)
     checks_were_stopped: bool = False
     checks_follow: bool = False
     # Eligible to start an automatic check fix round after this check run finishes.
@@ -433,6 +435,11 @@ class WorkKeeper:
                 for r in record.repos
             }
         work = work_of(session, record, now, scrub=lambda text: self._scrub_text(session.id, text))
+        if live.held_rules and work.state != "needs_you":
+            work = Work(
+                state="needs_you", why="rule_step", line=words.RULE_REVIEW_STEP,
+                order=order_of("needs_you", "approval", session.updated_at),
+            )
         if multi:
             work.landing_id = record.landing_id
             by_id = {r.id: r for r in record.repos}
@@ -1201,6 +1208,17 @@ class WorkKeeper:
             await self.save(session_id)
             self.tell(session_id)
 
+    def note_rule_run(self, session_id: str, run_id: str, state: str) -> None:
+        held = self.live(session_id).held_rules
+        before = bool(held)
+        if state in ("waiting_approval", "uncertain"):
+            held.add(run_id)
+        else:
+            held.discard(run_id)
+        if bool(held) != before:
+            self.is_news(session_id)
+            self.tell(session_id)
+
     def mark_rule_session(self, session_id: str) -> None:
         """Records a session as owned by a rule so bypasses and bundling stay disabled."""
         self._rule_sessions.add(session_id)
@@ -1769,6 +1787,12 @@ class WorkKeeper:
                 "SELECT DISTINCT session_id FROM rule_runs WHERE owner_kind = 'rule' AND session_id IS NOT NULL"
             ) as cur:
                 self._rule_sessions = {str(row[0]) for row in await cur.fetchall()}
+            async with conn.execute(
+                "SELECT session_id, run_id FROM rule_runs WHERE owner_kind = 'rule' AND session_id IS NOT NULL "
+                "AND ended_at IS NULL AND state IN ('waiting_approval', 'uncertain')"
+            ) as cur:
+                for session_id, run_id in await cur.fetchall():
+                    self.live(session_id).held_rules.add(run_id)
         sessions = await self._db.list_sessions()
         live_ids = {session.id for session in sessions}
         for session in sessions:

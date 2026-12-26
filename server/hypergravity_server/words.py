@@ -3873,6 +3873,7 @@ RULE_DISK_LOW: Sentence = _i.Word("RULE_DISK_LOW", "Paused until more disk space
 # Shown when an external_once step was interrupted and cannot be retried safely.
 # words: draft
 RULE_UNCERTAIN: Sentence = _i.Word("RULE_UNCERTAIN", "Check whether this finished before running it again.")
+RULE_REVIEW_STEP: Line = "Review the waiting step in Rules"  # words: draft
 
 # Shown when a local_copy step cannot restore from a checkpoint after restart.
 # words: draft

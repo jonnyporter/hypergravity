@@ -1008,6 +1008,9 @@ def register_speaking_routes(app: FastAPI, require_auth: Callable[..., Any]) -> 
             work = shown.work
             if work is None or work.state != "needs_you" or _is_snoozed(shown.later_until, now):
                 continue
+            # Held steps have their own decision payload below.
+            if work.why == "rule_step":
+                continue
             item = await _build_session_decision(shown, work, keeper, database, scrub)
             ranked.append((work.order, shown.id, item))
 

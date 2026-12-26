@@ -1200,6 +1200,7 @@ def create_app(
 
         agent.broadcaster.on_event = _on_session_event_with_guests
         rules_store = RulesStore(database)
+        rules_store.on_rule_run = work.note_rule_run
         await rules_store.start()
         rules_runner = RulesRunner(
             rules_store,

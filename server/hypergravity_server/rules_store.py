@@ -815,6 +815,11 @@ class RulesStore:
             values=webhook_values,
         )
         self._secrets_lock = asyncio.Lock()
+        self.on_rule_run: Callable[[str, str, str], None] | None = None
+
+    def _announce_run(self, run: dict[str, Any]) -> None:
+        if self.on_rule_run and run["owner_kind"] == "rule" and run["session_id"]:
+            self.on_rule_run(run["session_id"], run["run_id"], run["state"] if not run["ended_at"] else "ended")
 
     async def start(self) -> None:
         """Load saved webhook secrets into the helper-wide `Nets` scrubber."""
@@ -1104,7 +1109,9 @@ class RulesStore:
                     row = await cur.fetchone()
                 return dict(row)
 
-        return await self.db._run_write(_op)
+        result = await self.db._run_write(_op)
+        self._announce_run(result)
+        return result
 
     async def get_run(self, run_id: str) -> dict[str, Any] | None:
         async with self.db._connect() as conn:
@@ -1160,7 +1167,10 @@ class RulesStore:
                         await conn.execute("ROLLBACK")
                     raise
 
-        return await self.db._run_write(_op)
+        result = await self.db._run_write(_op)
+        if result is not None:
+            self._announce_run(result)
+        return result
 
     async def list_runs(
         self,

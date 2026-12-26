@@ -788,6 +788,8 @@ def _work_order(session: dict[str, Any]) -> int:
 
 
 def _next_hint(screen: Screen, work: dict[str, Any]) -> str:
+    if work.get("why") == "rule_step":
+        return "hyg rules"
     if work.get("state") not in ("needs_you", "ready") or not work.get("next"):
         return ""
     return proof_of(screen, work, with_line=False)

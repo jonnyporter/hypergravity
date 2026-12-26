@@ -1414,3 +1414,27 @@ def test_runs_scrubs_json_key_context_keys_and_nested_ids(tmp_path: Path) -> Non
         assert run_out["run_id"] == seeded["run_id"]
         assert step_out["step_run_id"] == seeded["step_run_id"]
         assert step_out["payload_sha256"] == seeded["payload_sha256"]
+
+
+def test_waiting_rule_is_visible_in_the_session_list_until_paused(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path / "project")
+    spec = _schedule_spec(steps=[
+        {"id": "choose", "kind": "ask", "effect": "read_only", "question": "Which colour?"},
+    ])
+    with TestClient(_make_app(tmp_path), headers={"Authorization": f"Bearer {KEY}"}) as mac:
+        rule = mac.post("/api/rules", json={"project_path": str(repo), "spec": spec, "confirm": True})
+        assert rule.status_code == 200, rule.text
+        path = "/api/rules/triage-issues"
+        enabled = mac.post(path + "/enable", json={"enabled": True, "expected_hash": rule.json()["current_hash"]})
+        assert enabled.status_code == 200, enabled.text
+        ran = mac.post(path + "/run", json={"confirm": True})
+        assert ran.status_code == 200, ran.text
+        sid = ran.json()["run"]["session_id"]
+        assert mac.get("/api/decisions").json()["count"] == 1
+        row = next(s for s in mac.get("/api/sessions").json()["sessions"] if s["id"] == sid)
+        assert row["work"]["state"] == "needs_you"
+        assert row["work"]["why"] == "rule_step"
+        assert mac.get("/api/glance").json()["counts"]["needs_you"] == 1
+        assert mac.get(f"/api/sessions/{sid}").json()["session"]["work"] == row["work"]
+        assert mac.post("/api/rules/pause-all", json={"paused": True}).status_code == 200
+        assert mac.get(f"/api/sessions/{sid}").json()["session"]["work"]["why"] != "rule_step"
