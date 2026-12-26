@@ -5,6 +5,7 @@ import SwiftUI
 struct WorkScreen: View {
     @ObservedObject var chat: ChatModel
     let place: WorkPlace
+    @ObservedObject private var multi: MultiRepoSessionModel
 
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var tipJar: TipJarManager
@@ -12,6 +13,12 @@ struct WorkScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var selectedTab: WorkTab = .primary
     @State private var workersSupported = false
+
+    init(chat: ChatModel, place: WorkPlace) {
+        self.chat = chat
+        self.place = place
+        multi = MultiRepoSessionModel.shared(for: chat)
+    }
 
     private enum WorkTab: Hashable {
         case request, primary, race, plan
@@ -111,6 +118,36 @@ struct WorkScreen: View {
                 .environmentObject(tipJar)
                 .environmentObject(navigator)
         }
+
+        .task {
+            guard chat.work?.isMultiRepo == true else { return }
+            switch place {
+            case .changes, .checks:
+                await multi.loadChecks()
+            case .main:
+                multi.captureLandingID()
+                await multi.loadChanges()
+            case .clash:
+                break
+            }
+        }
+        .onChange(of: chat.work?.isMultiRepo) { _, isMulti in
+            guard isMulti == true else { return }
+            Task {
+                switch place {
+                case .changes, .checks:
+                    await multi.loadChecks()
+                case .main:
+                    multi.captureLandingID()
+                    await multi.loadChanges()
+                case .clash:
+                    break
+                }
+            }
+        }
+        .onChange(of: chat.work?.landing?.landingID) { _, _ in
+            multi.captureLandingID()
+        }
     }
 
     private var workersActionsBar: some View {
@@ -189,16 +226,31 @@ struct WorkScreen: View {
         } else {
             switch place {
             case .changes, .checks:
-                ChecksView(
-                    checks: chat.checks, work: chat.work, project: session.workspaceName, path: path,
-                    running: chat.steps.running, loadProofMedia: chat.client.proofMediaLoader(),
+                if multi.showsMultiRepoChecks {
+                    MultiRepoChecksContent(chat: chat, model: multi, onStep: take)
+                } else {
+                    ChecksView(
+                        checks: chat.checks, work: chat.work, project: session.workspaceName, path: path,
+                        running: chat.steps.running, loadProofMedia: chat.client.proofMediaLoader(),
                     onStep: take
-                )
+                    )
+                }
             case .clash:
-                ClashView(
-                    clash: chat.clash, work: chat.work, ourName: "\(session.title), \(appState.name(session.worker))",
-                    running: chat.steps.running, onStep: take
-                )
+                if chat.work?.isMultiRepo == true,
+                   !multi.isUnsupported,
+                   (chat.work?.repos ?? []).contains(where: { $0.isWritableGit && ($0.clash?.state == .lines || $0.clash?.state == .sameFile) }) {
+                    MultiRepoClashContent(
+                        chat: chat,
+                        model: multi,
+                        ourName: "\(session.title), \(appState.name(session.worker))",
+                        onStep: take
+                    )
+                } else {
+                    ClashView(
+                        clash: chat.clash, work: chat.work, ourName: "\(session.title), \(appState.name(session.worker))",
+                        running: chat.steps.running, onStep: take
+                    )
+                }
             case .main:
                 if selectedTab == .request, let pr = activePR {
                     RequestScreenContent(
@@ -212,10 +264,20 @@ struct WorkScreen: View {
                     )
                 } else if let work = chat.work {
                     let showsHook = chat.need?.approval?.isHook == true
-                    MainView(
-                        main: chat.main, work: work, path: path, isOwnCopy: session.isInCopy, isQuiet: showsHook, running: chat.steps.running,
-                        onAsk: { navigator.ask(ChoiceWords.aboutLost(work.main?.branch ?? "main"), in: chat) }, onStep: take
-                    )
+                    if multi.showsMultiRepoChanges {
+                        MultiRepoMainContent(
+                            chat: chat,
+                            model: multi,
+                            work: work,
+                            isQuiet: showsHook,
+                            onStep: take
+                        )
+                    } else {
+                        MainView(
+                            main: chat.main, work: work, path: path, isOwnCopy: session.isInCopy, isQuiet: showsHook, running: chat.steps.running,
+                            onAsk: { navigator.ask(ChoiceWords.aboutLost(work.main?.branch ?? "main"), in: chat) }, onStep: take
+                        )
+                    }
                 } else {
                     Spacer(minLength: 0)
                 }

@@ -169,6 +169,8 @@ private struct ProjectScreenBody: View {
     @EnvironmentObject private var navigator: Navigator
     @Environment(\.scenePhase) private var scenePhase
 
+    @StateObject private var reposModel = MultiRepoProjectModel()
+    @State private var showsReposSheet = false
     @State private var dismissedOfflineKey: String?
     @State private var selectedTab: ProjectScreenTab = .overview
     @State private var pendingTrustAction: ProjectAction?
@@ -236,6 +238,14 @@ private struct ProjectScreenBody: View {
             }
         }
         .screen()
+        .task(id: "\(path)-\(appState.pairingGeneration)") {
+            await reposModel.load(client: appState.apiClient, path: path)
+        }
+        .sheet(isPresented: $showsReposSheet) {
+            if let snapshot = reposModel.snapshot {
+                MultiRepoProjectSheet(snapshot: snapshot, isOffline: offlineIssue != nil)
+            }
+        }
         .onChange(of: actionsSpace.state.availableTabs) { _, _ in
             selectedTab = ProjectScreenTab.resolved(
                 current: selectedTab,
@@ -279,6 +289,7 @@ private struct ProjectScreenBody: View {
                 Task {
                     await work.load()
                     await actionsSpace.loadAll()
+                    await reposModel.load(client: appState.apiClient, path: path)
                 }
             }
         }
@@ -361,7 +372,7 @@ private struct ProjectScreenBody: View {
                     .id(ObjectIdentifier(work))
                 }
             } projectExtras: {
-                EmptyView()
+                repositoriesRow
             }
             .disabled(offlineIssue != nil)
             .pullForNews { await retryProject() }
@@ -427,6 +438,25 @@ private struct ProjectScreenBody: View {
         }
     }
 
+    /// The repositories of a project that has several. They are changed on the Mac.
+    @ViewBuilder
+    private var repositoriesRow: some View {
+        if let snapshot = reposModel.snapshot, snapshot.isMultiRepo, !reposModel.isUnsupported {
+            Button { showsReposSheet = true } label: {
+                LinkRowLabel(
+                    title: Copy.Multi.repositoriesHeading,
+                    note: "\(Copy.Multi.repositories(MultiRepoViewLogic.allProjectRepos(in: snapshot).count)), \(Copy.Multi.changeOnMac)",
+                    minHeight: 52,
+                    hasRule: false
+                )
+                .padding(.horizontal, Space.side)
+                .overlay(alignment: .bottom) { Rule() }
+            }
+            .buttonStyle(.row)
+            .padding(.top, 28)
+        }
+    }
+
     private func handleRunAction(_ action: ProjectAction) {
         switch ActionRunDecision.evaluate(action) {
         case .runDirectly:
@@ -445,6 +475,7 @@ private struct ProjectScreenBody: View {
         guard !Task.isCancelled, wasConnected, appState.isConnected else { return }
         await work.load()
         await actionsSpace.loadAll()
+        await reposModel.load(client: appState.apiClient, path: path)
     }
 }
 

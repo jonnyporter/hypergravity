@@ -6,6 +6,7 @@ struct CommitScreen: View {
     /// Someone wants a pull request, so whatever is missing for it comes first.
     private let isForRequest: Bool
     @ObservedObject private var git: GitWork
+    @ObservedObject private var multi: MultiRepoSessionModel
 
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var tipJar: TipJarManager
@@ -31,7 +32,12 @@ struct CommitScreen: View {
         self.chat = chat
         self.isForRequest = isForRequest
         git = chat.git
+        multi = MultiRepoSessionModel.shared(for: chat)
         _showsExistingRequest = State(initialValue: isForRequest && chat.work?.request != nil)
+    }
+
+    private var showsMultiRepo: Bool {
+        multi.showsMultiRepoChanges
     }
 
     private var existingRequest: Work.Request? {
@@ -44,7 +50,10 @@ struct CommitScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if showsRequestView {
+            if showsMultiRepo {
+                ScreenHead(title: chat.session.title, isQuiet: true)
+                MultiRepoCommitContent(chat: chat, model: multi)
+            } else if showsRequestView {
                 ScreenHead(
                     title: (existingRequest?.number ?? git.state?.pullRequest?.number).map(Copy.PullRequest.tab) ?? Copy.PullRequest.heading,
                     isQuiet: true
@@ -104,6 +113,10 @@ struct CommitScreen: View {
         }
         .screen()
         .task {
+            if chat.work?.isMultiRepo == true {
+                await multi.loadChanges()
+                if multi.showsMultiRepoChanges { return }
+            }
             if git.message.isEmpty {
                 let first = GitWork.firstMessage(from: chat.session.title)
                 git.message = first

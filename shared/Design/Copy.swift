@@ -5356,6 +5356,60 @@ enum Copy {
         static let undoMissingLandingID = "Couldn’t find the merge to undo."
         // words: draft
         static let changesNotLoaded = "Couldn’t load changes. Try again before merging."
+        // words: draft
+        static let openPullRequest = "Open pull request"
+        // words: draft
+        static func pushRefusedNote(_ pushed: [String]) -> String {
+            "Remote \(pushed.joined(separator: ", ")) wasn’t changed."
+        }
+        // words: draft
+        static func retryRepo(_ name: String) -> String { "Retry \(name)" }
+        // words: draft
+        static let confirmMergeTargetsNote = "Review each repository, target branch, and message before merging."
+        // words: draft
+        static let confirmPushTargetsNote = "Repositories with a remote push in order."
+        // words: draft
+        static func confirmPRButton(_ count: Int) -> String { "Open \(CountWords.number(count))" }
+        // words: draft
+        static let undoChanges = "Undo changes"
+        // words: draft
+        static let revertMerged = "Revert merged"
+        // words: draft
+        static let retryRemaining = "Retry remaining"
+        // words: draft
+        static let confirmUndoTargetsNote = "Each repository returns to its state before this merge."
+        // words: draft
+        static let missingLandingID = "Merge details aren’t available yet. Refresh and try again."
+        // words: draft
+        static let missingExpectedTip = "Refresh before continuing so every branch matches."
+        // words: draft
+        static let missingMessage = "Enter a commit message for each changed repository."
+        // words: draft
+        static let missingPRTitle = "Enter a title for each pull request."
+        // words: draft
+        static let submoduleLabel = "Submodule"
+        // words: draft
+        static let plainFolderLabel = "Plain folder"
+        // words: draft
+        static let localOnlyLabel = "Local only"
+        // words: draft
+        static let includedLabel = "Included"
+        // words: draft
+        static let notIncludedLabel = "Not included"
+        // words: draft
+        static let showDetails = "Show details"
+        // words: draft
+        static let hideDetails = "Hide details"
+        // words: draft
+        static let cachedOffline = "Showing last known status."
+        // words: draft
+        static let checkingRepos = "Checking repositories"
+        // words: draft
+        static let clashSameLines = "Main changed the same lines"
+        // words: draft
+        static let showMissingLines = "Show missing lines"
+        // words: draft
+        static let hideMissingLines = "Hide missing lines"
     }
 
     // MARK: - Documents, media, formulas, and sandboxed previews

@@ -5,6 +5,7 @@ import SwiftUI
 struct ChangesScreen: View {
     @ObservedObject var chat: ChatModel
     @ObservedObject private var git: GitWork
+    @ObservedObject private var multi: MultiRepoSessionModel
 
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var navigator: Navigator
@@ -33,6 +34,11 @@ struct ChangesScreen: View {
     init(chat: ChatModel) {
         self.chat = chat
         git = chat.git
+        multi = MultiRepoSessionModel.shared(for: chat)
+    }
+
+    private var showsMultiRepo: Bool {
+        multi.showsMultiRepoChanges
     }
 
     private var answer: WorkspaceChangesResponse? { chat.changesResponse }
@@ -67,7 +73,7 @@ struct ChangesScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             ScreenHead(title: chat.session.title, isQuiet: true) {
-                if showsFindButton {
+                if !showsMultiRepo, showsFindButton {
                     Button(isFinding ? Copy.Changes.closeFind : Copy.Changes.find) {
                         isFinding.toggle()
                         if isFinding {
@@ -82,77 +88,97 @@ struct ChangesScreen: View {
                 }
             }
 
-            ScrollViewReader { proxy in
-                VStack(spacing: 0) {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 0) {
-                            heading
-                            notices
-                            if isFinding, showsFindButton {
-                                findBar
-                            }
-                            if let answer {
-                                if supportsStep3, answer.isGitRepo, !answer.files.isEmpty {
-                                    reviewSummary(answer, proxy: proxy)
+            if showsMultiRepo {
+                MultiRepoChangesContent(chat: chat, model: multi, canRestore: canRestore)
+            } else {
+                ScrollViewReader { proxy in
+                    VStack(spacing: 0) {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 0) {
+                                heading
+                                notices
+                                if isFinding, showsFindButton {
+                                    findBar
                                 }
-                                fileList(answer, proxy: proxy)
-                                if answer.isGitRepo, canRestore {
-                                    Button { navigator.open(.chatRestore(chat)) } label: {
-                                        LinkRowLabel(
-                                            title: Copy.Restore.name, note: "Back to before an earlier message",
-                                            hasRule: !filteredFiles.isEmpty && filteredFiles.last?.path != openPath
-                                        )
+                                if let answer {
+                                    if supportsStep3, answer.isGitRepo, !answer.files.isEmpty {
+                                        reviewSummary(answer, proxy: proxy)
                                     }
-                                    .buttonStyle(.row)
-                                    .padding(.horizontal, Space.side)
-                                    .accessibilityElement(children: .combine)
-                                    .accessibilityAddTraits(.isButton)
+                                    fileList(answer, proxy: proxy)
+                                    if answer.isGitRepo, canRestore {
+                                        Button { navigator.open(.chatRestore(chat)) } label: {
+                                            LinkRowLabel(
+                                                title: Copy.Restore.name, note: "Back to before an earlier message",
+                                                hasRule: !filteredFiles.isEmpty && filteredFiles.last?.path != openPath
+                                            )
+                                        }
+                                        .buttonStyle(.row)
+                                        .padding(.horizontal, Space.side)
+                                        .accessibilityElement(children: .combine)
+                                        .accessibilityAddTraits(.isButton)
+                                    }
+                                }
+                                if isBottomInPage {
+                                    bottomActions
+                                        .padding(.horizontal, Space.side)
+                                        .padding(.top, 24)
                                 }
                             }
-                            if isBottomInPage {
-                                bottomActions
-                                    .padding(.horizontal, Space.side)
-                                    .padding(.top, 24)
-                            }
-                        }
-                        .frame(maxWidth: ScreenWidth.column, alignment: .leading)
-                        .frame(maxWidth: .infinity)
-                        .padding(.bottom, 24)
-                        .goesOnBelow($goesOn, room: 24)
-                    }
-                    .scrollBounceBehavior(.basedOnSize)
-                    .scrollDismissesKeyboard(.interactively)
-                    .pullForNews { await load() }
-
-                    if !isBottomInPage {
-                        bottomActions
-                            .padding(.horizontal, Space.side)
-                            .padding(.top, 10)
-                            .padding(.bottom, bottomSpace)
-                            .frame(maxWidth: ScreenWidth.column)
+                            .frame(maxWidth: ScreenWidth.column, alignment: .leading)
                             .frame(maxWidth: .infinity)
-                            .ruledOff(goesOn)
+                            .padding(.bottom, 24)
+                            .goesOnBelow($goesOn, room: 24)
+                        }
+                        .scrollBounceBehavior(.basedOnSize)
+                        .scrollDismissesKeyboard(.interactively)
+                        .pullForNews { await load() }
+
+                        if !isBottomInPage {
+                            bottomActions
+                                .padding(.horizontal, Space.side)
+                                .padding(.top, 10)
+                                .padding(.bottom, bottomSpace)
+                                .frame(maxWidth: ScreenWidth.column)
+                                .frame(maxWidth: .infinity)
+                                .ruledOff(goesOn)
+                        }
                     }
-                }
-                .onAppear {
-                    applyFocus(proxy: proxy)
-                }
-                .onChange(of: chat.changesUpdatedAt) { _, _ in
-                    applyFocus(proxy: proxy)
+                    .onAppear {
+                        applyFocus(proxy: proxy)
+                    }
+                    .onChange(of: chat.changesUpdatedAt) { _, _ in
+                        applyFocus(proxy: proxy)
+                    }
                 }
             }
         }
         .screen()
         .environment(\.isMacInReach, chat.isInReach)
         .task {
-            async let loading: () = load()
             async let agents: () = appState.lookForAgents()
-            _ = await (loading, agents)
+            if chat.work?.isMultiRepo == true {
+                canRestore = !RestoreWork.messages(chat.socket.messages).isEmpty
+                await multi.loadChanges()
+                if !multi.showsMultiRepoChanges {
+                    await load()
+                }
+            } else {
+                await load()
+            }
+            _ = await agents
         }
-        .onChange(of: chat.work?.changes) { _, _ in Task { await load() } }
-        .sheet(item: $whyTarget) { target in
-            WhyLineSheet(target: target, client: chat.client) { id, messageID in
-                navigator.openSession(id: id, messageID: messageID, in: appState, tipJar: tipJar)
+        .onChange(of: chat.work?.isMultiRepo) { _, isMulti in
+            if isMulti == true { Task { await multi.loadChanges() } }
+        }
+        .onChange(of: chat.work?.changes) { _, _ in
+            if chat.work?.isMultiRepo == true {
+                Task {
+                    canRestore = !RestoreWork.messages(chat.socket.messages).isEmpty
+                    await multi.loadChanges()
+                    if !multi.showsMultiRepoChanges { await load() }
+                }
+            } else {
+                Task { await load() }
             }
         }
         .sheet(item: $takingBack) { item in
@@ -779,7 +805,7 @@ struct ChangesScreen: View {
 
 // MARK: - File row and open file
 
-private struct FileRow: View {
+struct FileRow: View {
     let file: ChangedFileItem
     let isOpen: Bool
     let hasRule: Bool

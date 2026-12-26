@@ -198,6 +198,7 @@
 		ADD51F6538DD33A99DEE38E6 /* SandboxPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E915BFD55511438E039C558 /* SandboxPolicy.swift */; };
 		AE17F05726C6DD7424C67D5B /* RulesWork.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1CE1E9DC33BE98CFA17E56F /* RulesWork.swift */; };
 		AFA08B020354ACE4DE213F23 /* MergeQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62C63E638F5682874DB15EA9 /* MergeQueue.swift */; };
+		AFD5DA6F7BB44D6C32B523CA /* MultiRepoScreens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 514FD395E2CAC5709F2F56A6 /* MultiRepoScreens.swift */; };
 		B25E8717C776B2BAB6D23E78 /* RunState.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7871666B42D9D719DBD7BC7 /* RunState.swift */; };
 		B31EAFFEA79C455D0659EC89 /* Newsreader-Italic.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 56C535065DFADBC3C6169BEC /* Newsreader-Italic.ttf */; };
 		B3A1964EA5ADA4A1EB56B6F6 /* VoiceControlState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DD630C6F3133423C6D14CE3 /* VoiceControlState.swift */; };
@@ -427,6 +428,7 @@
 		504D4216FD25E26C140C1152 /* PreviewWork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewWork.swift; sourceTree = "<group>"; };
 		50A883031BF452DF53946BC3 /* Plan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Plan.swift; sourceTree = "<group>"; };
 		513482E08DB8432A6FF27AFC /* Noise.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Noise.swift; sourceTree = "<group>"; };
+		514FD395E2CAC5709F2F56A6 /* MultiRepoScreens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultiRepoScreens.swift; sourceTree = "<group>"; };
 		51A6DCE6682F666077420D1F /* ModelScreens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelScreens.swift; sourceTree = "<group>"; };
 		53DB8E0A2B8EBB472BB5AA70 /* MadeUpEnv.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MadeUpEnv.swift; sourceTree = "<group>"; };
 		53F80B877B353F9512F6C2CE /* LiveActivityController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivityController.swift; sourceTree = "<group>"; };
@@ -962,6 +964,7 @@
 				CB76833972FDBE30A3EC89AE /* ImportScreen.swift */,
 				2716901414F87A2445C36E11 /* MacScreen.swift */,
 				51A6DCE6682F666077420D1F /* ModelScreens.swift */,
+				514FD395E2CAC5709F2F56A6 /* MultiRepoScreens.swift */,
 				F79497F0DD05CD598523D4FB /* NewSessionScreens.swift */,
 				644E3B7430B91C69CE0FEB2F /* NotificationsScreen.swift */,
 				A4BD472110515D121FE87800 /* PairScreens.swift */,
@@ -1414,6 +1417,7 @@
 				4A0A69F35CAA021DD06D3D9F /* MovingInCalls.swift in Sources */,
 				646258CFD283237F41CA93BF /* MultiRepo.swift in Sources */,
 				FB92CA1A072ABB2DC2D722A0 /* MultiRepoCalls.swift in Sources */,
+				AFD5DA6F7BB44D6C32B523CA /* MultiRepoScreens.swift in Sources */,
 				4FF93A192DD025DCCC93203C /* Navigator.swift in Sources */,
 				D3E3AC38DCB1D2509D0E0123 /* NewSessionDraft.swift in Sources */,
 				8B7C2C408E0AF21408AB12A9 /* NewSessionScreens.swift in Sources */,
