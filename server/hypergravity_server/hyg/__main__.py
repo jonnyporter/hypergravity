@@ -15,7 +15,7 @@ from typing import cast
 from .. import __version__
 from .. import words as texts
 from . import commands as c
-from . import tools
+from . import computer, tools
 from . import words as hyg_words
 from .mac import HygProblem, Mac
 from .screen import Keyboard, Screen
@@ -55,6 +55,7 @@ Sessions
   hyg later [SESSION]    set aside, --until TIME, --off
   hyg archive [SESSION]  archive or restore, --undo
 {link_help}
+{computer_help}
   hyg watch              follow a running session
   hyg stop               stop the current run
 
@@ -129,7 +130,7 @@ like a command, run: hyg run "stop the timer when the page closes".
     ).replace(
         "  Commands exit 1", f"{hyg_words.HELP_EXT}\n  Commands exit 1", 1
     ),
-).replace("{load_context}", _LOAD_CONTEXT_HELP).replace("{files}", hyg_words.HELP_WITH_FILES).replace("{tools}", tools.HELP_WITH_TOOLS).replace("{widgets}", hyg_words.HELP_WITH_WIDGETS).replace("{preview}", hyg_words.HELP_PREVIEW).replace("{rules}", hyg_words.HELP_WITH_RULES).replace("{night}", hyg_words.HELP_WITH_NIGHT).replace("{list_extra}", hyg_words.HELP_LIST_EXTRA).replace("{decisions_help}", hyg_words.HELP_DECISIONS).replace("{link_help}", hyg_words.HELP_LINK).replace("{moving_in}", hyg_words.HELP_WITH_MOVING_IN).replace("{terminal}", hyg_words.HELP_WITH_TERMINAL).replace("{workers_help}", hyg_words.HELP_WITH_WORKERS).replace("{go_extra}", hyg_words.HELP_WORKERS_GO)
+).replace("{computer_help}", computer.HELP).replace("{load_context}", _LOAD_CONTEXT_HELP).replace("{files}", hyg_words.HELP_WITH_FILES).replace("{tools}", tools.HELP_WITH_TOOLS).replace("{widgets}", hyg_words.HELP_WITH_WIDGETS).replace("{preview}", hyg_words.HELP_PREVIEW).replace("{rules}", hyg_words.HELP_WITH_RULES).replace("{night}", hyg_words.HELP_WITH_NIGHT).replace("{list_extra}", hyg_words.HELP_LIST_EXTRA).replace("{decisions_help}", hyg_words.HELP_DECISIONS).replace("{link_help}", hyg_words.HELP_LINK).replace("{moving_in}", hyg_words.HELP_WITH_MOVING_IN).replace("{terminal}", hyg_words.HELP_WITH_TERMINAL).replace("{workers_help}", hyg_words.HELP_WITH_WORKERS).replace("{go_extra}", hyg_words.HELP_WORKERS_GO)
 
 
 # These take a message.
@@ -239,6 +240,7 @@ def _parsers(*, basic: bool = False) -> dict[str, tuple[argparse.ArgumentParser,
     later.add_argument("--until")
     later.add_argument("--off", action="store_true")
     add("archive", c.archive, on_session=True).add_argument("--undo", action="store_true")
+    computer.add_parser(add("computer", computer.computer, on_session=True))
     watch = add("watch", c.watch, on_session=True)
     watch.add_argument("--thoughts", action="store_true")
     watch.add_argument("--json", action="store_true")

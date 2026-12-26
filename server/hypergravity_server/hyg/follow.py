@@ -13,6 +13,7 @@ from typing import Any
 from websockets.exceptions import ConnectionClosed
 
 from .. import words as texts
+from . import computer
 from .mac import HygProblem, Live, Mac
 from .screen import Keyboard, Screen
 from .words import count, ending_of, lines_changed, moment, one_line, plain, sentence, span, step_of, took, wish_of
@@ -21,7 +22,7 @@ DONE, FAILED, STOPPED = 0, 1, 130
 _LONGEST_DIFF = 80
 _ELSEWHERE = "Waiting for you. Answer in the app or on your phone."
 # Steps that something else on the screen already shows.
-_SHOWN_ELSEWHERE = {"update_plan", "update_focus", "ask_user"}
+_SHOWN_ELSEWHERE = {"update_plan", "update_focus", "ask_user", "work_list"}
 # What does the steps here that the apps have buttons for.
 _COMMANDS = {
     "allow": "hyg watch", "answer": "hyg watch", "check": "hyg check", "choose_checks": "hyg check", "clean_switch": "hyg go --clean", "clean_up": "hyg clean-up",
@@ -199,6 +200,16 @@ class Follower:
                 self._ask_question(event["question"])
             case "approval_cancelled" | "question_cancelled":
                 self._forget_question(event.get("approval_id") or event.get("question_id"))
+            case "computer_step":
+                step = event["step"]
+                if step.get("call"):
+                    self._shown.add(step["call"])
+                self._note(computer.step(step), "step")
+            case "work_list_updated":
+                self._note(computer.work_list(event), "step")
+            case "computer_changed":
+                if now := event["computer"].get("now"):
+                    self._status(plain(now, strict=True))
             case "plan_updated":
                 self._show_plan(event["steps"])
             case "turn_completed":
@@ -358,6 +369,15 @@ class Follower:
             self._note(self._screen.dim("Answered on another device."), "asked")
 
     async def _approve(self, approval: dict[str, Any]) -> None:
+        if approval.get("tool_name") in computer.COMPUTER_TOOLS:
+            text, options = computer.question(approval)
+            self._screen.status(None)
+            self._note(text, "asked")
+            if not options or self._keyboard is None:
+                return self._note(_ELSEWHERE, "asked")
+            answer = computer.decision(await self._key(computer.keys(options)))
+            self._answered = True
+            return await self._reply(f"/api/approvals/{approval['id']}", {"decision": answer})
         screen, wish = self._screen, wish_of(approval)
         lines = [screen.bold(wish.question)]
         rest: list[str] = []
@@ -437,6 +457,10 @@ class Follower:
         self._note("\n".join(lines), "asked")
         if self._keyboard is None:
             return self._note(_ELSEWHERE, "asked")
+        if question.get("allow_custom") is False and options == [computer.GO_ON]:
+            await self._key({"1": plain(options[0], strict=True)})
+            self._answered = True
+            return await self._reply(f"/api/questions/{question['id']}", {"answer": options[0]})
         hint = "Type a number or your own answer, then press Return." if options else "Type your answer, then press Return."
         screen.is_asking = True
         self._note(screen.dim(hint), "asked")

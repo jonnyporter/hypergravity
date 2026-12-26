@@ -433,6 +433,22 @@ The agent gives the items once and then says for each how it went. The helper co
 
 `state` is `open`, `done`, `skipped` or `failed`. `note` says why, 200 characters at most, and is often missing. There are 1,000 items at most. The list stays with the session when the work is over, and a new one takes its place. Items with the same text keep their state then.
 
+### In a terminal
+
+Run `hyg computer` to check this Mac. Use `--ask accessibility` or `--ask screen` on the Mac to ask for that permission. Use `--apps [NAME]` to see app IDs.
+
+Run `hyg computer SESSION` to see what is allowed, the last 200 steps, the work list and the open questions. Use `--last N` for up to 2000 steps. Pictures stay out of the terminal. The same command takes one of these options.
+
+| Option | What happens |
+| --- | --- |
+| `--on` or `--off` | Switch work in apps on or off in this session |
+| `--allow APP_ID` | Allow this app for the session. Add `--project` to allow it for the project |
+| `--revoke WHAT` | Take back the permission shown with that option |
+| `--answer ID DECISION` | Give one of the answers shown for this question |
+| `--go-on ID` | Tell the agent the person has done their part |
+
+While following the session with `hyg watch`, press the key beside an answer. Without a keyboard the question stays open.
+
 ## What macOS allows
 
 Tried with the test app on macOS 27.2.1 on December 25, 2026, unless it says "read".
