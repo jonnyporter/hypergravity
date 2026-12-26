@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+from decimal import Decimal
 import os
 import re
 import shutil
@@ -12,7 +13,7 @@ import subprocess
 import sys
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 from .. import words as texts
 from .follow import DONE, FAILED, Follower, mark_of
@@ -31,6 +32,47 @@ from .words import (
 AGENTS = {"claude": "claude", "claude-code": "claude", "codex": "codex", "antigravity": "antigravity", "agy": "antigravity", "mac": "local", "local": "local"}
 GO_ON = "Continue with the remaining work."
 _MOST_PIPED = 400_000
+_CONTEXT_RE = re.compile(
+    r"^(?:(?P<whole>[1-9]\d{0,2}(?:,\d{3})+|\d+)|(?P<num>\d+(?:\.\d+)?)(?P<unit>[kKmM]))$",
+    re.ASCII,
+)
+_CONTEXT_UNITS = {"k": 1024, "m": 1_048_576}
+
+
+def parse_context(text: str) -> int:
+    """A conversation length as people write it, in tokens. 0 is automatic."""
+    raw = text.strip()
+    if raw.lower() == "auto":
+        return 0
+    match = _CONTEXT_RE.fullmatch(raw) if len(raw) <= 32 else None
+    if match is None:
+        _bad_context(text)
+    if (whole := match.group("whole")) is not None:
+        value = int(whole.replace(",", ""))
+        # Bare numbers below 4,096 keep their older meaning of thousands (64 is 64K).
+        tokens = value * 1024 if "," not in whole and value < 4096 else value
+        if 0 < tokens < 1024:
+            _bad_context(text)
+        return tokens
+    tokens = round(Decimal(match.group("num")) * _CONTEXT_UNITS[match.group("unit").lower()])
+    if tokens < 1024:
+        _bad_context(text)
+    return tokens
+
+
+def _bad_context(text: str) -> NoReturn:
+    shown = one_line(text, 40)
+    what = f" “{shown}”" if shown else ""
+    # words: draft
+    raise HygProblem(f"Invalid conversation length{what}. Use a length such as 64K or 1M, or auto.")
+
+
+def _context_label(tokens: int) -> str:
+    if tokens % 1_048_576 == 0:
+        return f"{tokens // 1_048_576}M"
+    if tokens % 1024 == 0:
+        return f"{tokens // 1024}K"
+    return f"{tokens:,}"
 
 
 class Desk:
@@ -692,14 +734,15 @@ async def load(desk: Desk) -> int:
         return FAILED
     await _spare_the_work(desk)
     desk.screen.status(f"Loading {model['display_name']}")
-    body = {"model_id": model["id"], "context_length": desk.args.context * 1024}
+    body = {"model_id": model["id"], "context_length": desk.args.context}
     ticking = asyncio.create_task(_ticks(desk.screen))
     try:
         made = await desk.mac.post("/api/models/load", body, limit=900)
     finally:
         ticking.cancel()
         desk.screen.status(None)
-    room = f" Conversation length: {made['context_length'] // 1024}K." if made.get("context_length") else ""
+    length = made.get("context_length")
+    room = f" Conversation length: {_context_label(length)}." if length else ""
     desk.screen.tell(f"{model['display_name']} loaded.{room}")
     return DONE
 

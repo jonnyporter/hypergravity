@@ -34,9 +34,11 @@ The helper starts one process for the model that is loaded and ends it when the 
 | `progress` | 0 to 1 while `loading` or `downloading`, otherwise null |
 | `engine` | `mlx`, `llama`, `lmstudio`, or null where nothing here can run it |
 | `uses_tools`, `thinks` | Whether it can work as an agent, whether it thinks before it answers |
-| `context_max` | The longest conversation it was made for, in tokens |
-| `context_auto` | What it gets by itself on this Mac |
+| `context_max` | The longest conversation it was made for, in tokens, or null when the model names none. Also taken from LM Studio's `maxContextLength` |
+| `context_auto` | What it gets by itself on this Mac, up to 128K tokens or `context_max`. Null when it does not fit or nothing is known |
+| `context_possible` | The longest conversation that fits into this Mac at all, in tokens, with its helper model where one is used. Null when it does not fit at all or nothing is known |
 | `context_length` | What it has now, while loaded. Otherwise null |
+| `context_memory` | List of `{"tokens": …, "bytes": …}`: what the model needs in memory with a full conversation of that length, by the same count that decides about loading, with its helper model where one is used. For 8,192 tokens, each doubling below `context_max` (or up to 1,048,576 when no limit is named), and that limit itself. Empty when nothing is known |
 | `memory_bytes` | What it needs in memory with `context_auto`, or what it uses while loaded: the program's own memory, and what of the model's files is in memory. The Activity Monitor leaves out the files |
 | `fit` | `yes`, `tight` (only when other apps give memory back) or `no` |
 | `folder` | Where it is |
@@ -178,7 +180,11 @@ A screen without a session asks `GET /api/models/downloads` once a second while 
 
 ## Context
 
-`context_length` of a session may be 0, which means automatic. That is the default for new sessions. The model then gets as much as fits, in steps, up to 128K tokens or what it was made for. A number is a wish: the model gets exactly that, or the call says that it does not fit.
+`context_length` of a session may be 0, which means automatic. That is the default for new sessions. The model then gets as much as fits, in steps, up to 128K tokens or what it was made for (up to 128K when it names no limit). A number is a wish: the model gets exactly that, or the call says that it does not fit.
+
+`context_possible` is the longest conversation that fits into this Mac at all, up to the model's own limit or 1,048,576 tokens when it names none. `context_memory` gives what the model needs in memory with a full conversation at 8,192 tokens, each doubling below that limit, and the limit itself, using the same count as loading (including its helper model where one is used). Models that come only from LM Studio carry `context_max` from LM Studio's `maxContextLength`, with `context_possible` null and `context_memory` empty.
+
+In `hyg load NAME --context …`, K is 1,024 tokens and M is 1,048,576. A bare number below 4,096 counts in thousands (`64` is 64K), and `64K`, `1M`, `0.5M`, `300000`, `300,000` and `auto` (0) are accepted.
 
 ---
 

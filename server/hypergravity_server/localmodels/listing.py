@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Literal
 
 from ..lmstudio import is_abliterated
-from ..models import ModelHelper, ModelInfo, ModelState
+from ..models import ContextMemory, ModelHelper, ModelInfo, ModelState
 from . import fit, helpers, words
 from .find import Found, hub_repo
 from .library import Entry
@@ -25,12 +25,14 @@ def describe(
 ) -> ModelInfo:
     """`engine` is what runs it, or nothing where nothing can. `helper` is there for it, and `helps`
     says whether it does, where that is known because the model is loaded."""
-    found = counted = entry.found
+    found = entry.found
     length = fit.longest(found, room) if engine else 0
-    longest = fit.length_with_helper(found, helper.found, 0, room) if helper and engine else 0
-    if helper and longest:
-        length, counted = longest, fit.together(found, helper.found)
-    fits = fit.fits(found, length or fit.LEAST, room) if engine else "yes"
+    can_help = helper if engine in ("llama", "mlx") else None
+    longest = fit.length_with_helper(found, can_help.found, 0, room) if can_help else 0
+    uses_helper = bool(can_help) and (bool(longest) if helps is None else helps)
+    counted = fit.together(found, can_help.found) if can_help and uses_helper else found
+    context_auto = longest or length
+    fits = fit.fits(found, context_auto or fit.LEAST, room) if engine else "yes"
     state: ModelState = _STATES.get(entry.why, "unsupported") if not engine else "ready"
     line = entry.line
     if loaded:
@@ -59,16 +61,28 @@ def describe(
         uses_tools=found.uses_tools,
         thinks=found.thinks,
         context_max=found.context or None,
-        context_auto=length or None,
-        memory_bytes=fit.needed(counted, length or fit.LEAST),
+        context_auto=context_auto or None,
+        context_possible=(fit.most_possible(counted, room) or None) if engine and fits != "no" else None,
+        context_memory=_context_memory(counted) if engine else [],
+        memory_bytes=fit.needed(counted, context_auto or fit.LEAST),
         fit=fits,
         folder=str(Path(found.path).parent),
         owners=list(found.owners),
         publisher=found.publisher or None,
         repo=_repo_of(found) if state == "incomplete" else None,
-        helper=_helper(found, helper, bool(longest) if helps is None else helps)
+        helper=_helper(found, can_help, uses_helper)
         if engine in ("llama", "mlx") else None,
     )
+
+
+def _context_memory(found: Found) -> list[ContextMemory]:
+    limit = found.context or fit.MOST
+    tokens, points = fit.LEAST, []
+    while tokens < limit:
+        points.append(tokens)
+        tokens *= 2
+    points.append(limit)
+    return [ContextMemory(tokens=t, bytes=fit.needed(found, t)) for t in points]
 
 
 def _helper(found: Found, helper: Helper | None, is_used: bool) -> ModelHelper | None:

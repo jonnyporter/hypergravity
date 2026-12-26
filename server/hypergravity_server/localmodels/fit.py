@@ -22,6 +22,8 @@ STEPS = (131072, 98304, 65536, 49152, 32768, 24576, 16384, 8192)
 # An agent needs this much to work. Below it a model is only good for short questions.
 USEFUL = 32768
 LEAST = 8192
+# Upper bound for a model that names no limit of its own.
+MOST = 1_048_576
 # Above this, room for a second conversation comes first.
 PLENTY = 65536
 # Room the engines need beside the weights and the conversation: 1.1 GB for MLX and 0.7 GB for
@@ -151,8 +153,12 @@ def longest(found: Found, room: Room) -> int:
 
 
 def most_possible(found: Found, room: Room) -> int:
-    """The longest conversation that fits into this Mac at all, in steps of 1024 tokens."""
-    low, high = 0, (found.context or STEPS[0]) // 1024
+    """The longest conversation that fits into this Mac at all, up to the model's limit or in
+    steps of 1024 tokens."""
+    limit = found.context or MOST
+    if fits(found, limit, room) != "no":
+        return limit
+    low, high = 0, limit // 1024
     while low < high:
         middle = (low + high + 1) // 2
         if fits(found, middle * 1024, room) == "no":
@@ -189,7 +195,7 @@ def length_with_helper(found: Found, helper: Found | None, wished: int, room: Ro
     Words that come twice as fast are worth more than room for a very long conversation, but not
     less than one that is long enough to work."""
     both = together(found, helper)
-    most = found.context or STEPS[0]
+    most = found.context or MOST
     length = min(wished, most) if wished else longest(both, room)
     enough = length if wished else min(USEFUL, most)
     return length if length >= enough and fits(both, length, room) == "yes" else 0

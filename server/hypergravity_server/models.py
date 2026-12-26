@@ -52,6 +52,13 @@ class ModelHelper(BaseModel):
     download_id: str | None = None
 
 
+class ContextMemory(BaseModel):
+    """What a model needs in memory with a full conversation of this length."""
+
+    tokens: int
+    bytes: int
+
+
 class ModelInfo(BaseModel):
     """A model on this Mac. docs/plan/models.md says what each field means."""
 
@@ -74,7 +81,9 @@ class ModelInfo(BaseModel):
     thinks: bool = False
     context_max: int | None = None
     context_auto: int | None = None
+    context_possible: int | None = None
     context_length: int | None = None
+    context_memory: list[ContextMemory] = Field(default_factory=list)
     memory_bytes: int | None = None
     fit: Literal["yes", "tight", "no"] = "yes"
     folder: str | None = None

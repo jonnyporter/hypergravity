@@ -232,6 +232,7 @@ def _items_from_rest(payload: Any) -> list[dict[str, Any]]:
                 "vision": bool(
                     isinstance(capabilities, dict) and capabilities.get("vision")
                 ),
+                "maxContextLength": model.get("max_context_length"),
                 "instances": instances if isinstance(instances, list) else [],
             }
         )
@@ -251,6 +252,12 @@ def _model_from_item(
     size_bytes = int(item.get("sizeBytes") or 0)
     is_loaded = any(lm == model_id or lm.startswith(f"{model_id}:") for lm in loaded)
     fits = _fits_in_memory(size_bytes, total_mem_bytes)
+    raw_max = item.get("maxContextLength")
+    context_max = (
+        raw_max
+        if isinstance(raw_max, int) and not isinstance(raw_max, bool) and raw_max > 0
+        else None
+    )
     return ModelInfo(
         id=model_id,
         display_name=display_name,
@@ -269,6 +276,7 @@ def _model_from_item(
         state="loaded" if is_loaded else "ready" if fits else "too_large",
         line=words.LOADED if is_loaded else words.READY if fits else words.TOO_LARGE,
         engine="lmstudio",
+        context_max=context_max,
         fit="yes" if fits else "no",
     )
 
@@ -732,6 +740,7 @@ class LMStudioClient:
                     or raw.get("type") == "vlm"
                     or "vision" in model_id.lower()
                     or "glimmer" in model_id.lower(),
+                    "maxContextLength": raw.get("max_context_length"),
                     "isLoaded": raw.get("state") == "loaded",
                     **self._known_items.get(model_id, {}),
                 }
@@ -788,7 +797,11 @@ class LMStudioClient:
                 continue
             models.append(model)
             if model.size_bytes > 0:
-                known = {k: v for k, v in item.items() if k not in ("instances", "isLoaded")}
+                known = {
+                    k: v
+                    for k, v in item.items()
+                    if v is not None and k not in ("instances", "isLoaded")
+                }
                 self._known_items[model.id] = known
 
         models.sort(key=_model_sort_key)

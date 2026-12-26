@@ -42,23 +42,24 @@ def _cmd_ls(state: dict[str, Any], as_json: bool) -> int:
         if not isinstance(model, dict) or not model.get("id"):
             continue
         mid = str(model["id"])
-        items.append(
-            {
-                "type": "llm",
-                "modelKey": mid,
-                "id": mid,
-                "displayName": str(model.get("display_name") or mid),
-                "architecture": str(model.get("architecture") or "unknown"),
-                "paramsString": str(model.get("params") or ""),
-                "format": str(model.get("format") or "mlx"),
-                "quantization": str(model.get("quantization") or ""),
-                "sizeBytes": int(model.get("size_bytes") or 0),
-                "vision": bool(model.get("vision", False)),
-                "trainedForToolUse": bool(model.get("tool_use", False)),
-                "maxContextLength": int(model.get("max_context_length") or 131072),
-                "path": str(model.get("path") or mid),
-            }
-        )
+        item: dict[str, Any] = {
+            "type": "llm",
+            "modelKey": mid,
+            "id": mid,
+            "displayName": str(model.get("display_name") or mid),
+            "architecture": str(model.get("architecture") or "unknown"),
+            "paramsString": str(model.get("params") or ""),
+            "format": str(model.get("format") or "mlx"),
+            "quantization": str(model.get("quantization") or ""),
+            "sizeBytes": int(model.get("size_bytes") or 0),
+            "vision": bool(model.get("vision", False)),
+            "trainedForToolUse": bool(model.get("tool_use", False)),
+            "path": str(model.get("path") or mid),
+        }
+        max_ctx = model.get("max_context_length", 131072)
+        if max_ctx is not None:
+            item["maxContextLength"] = int(max_ctx)
+        items.append(item)
     if as_json:
         print(json.dumps(items))
     else:

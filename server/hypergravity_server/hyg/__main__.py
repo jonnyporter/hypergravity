@@ -17,6 +17,9 @@ from . import work
 from .mac import HygProblem, Mac
 from .screen import Keyboard, Screen
 
+# words: draft
+_LOAD_CONTEXT_HELP = "--context 64K, 1M, or auto sets conversation length"
+
 HELP = """\
 hyg, Hypergravity in Terminal
 
@@ -58,7 +61,7 @@ This Mac
   hyg status           model, memory, relay, and running sessions
   hyg agents           list available agents, sign-in NAME to sign in
   hyg models           list models on this Mac
-  hyg load NAME        --context 64 sets 64K conversation length
+  hyg load NAME        {load_context}
   hyg unload
   hyg get [WORDS]      find models on huggingface.co, or download one by name
                        --helper NAME to speed up an installed model
@@ -70,7 +73,7 @@ This Mac
 Session commands use the last session here, or one named by title or ID from
 hyg ls. Press Ctrl-C to stop a run, or twice to exit. If your message starts
 like a command, run: hyg run "stop the timer when the page closes".
-""".replace("{finished}", texts.HELP_WITH_FINISHED_WORK)
+""".replace("{finished}", texts.HELP_WITH_FINISHED_WORK).replace("{load_context}", _LOAD_CONTEXT_HELP)
 
 
 # These take a message.
@@ -79,6 +82,33 @@ _OTHER_NAMES = {"list": "ls", "sessions": "ls", "mac": "status", "checks": "chec
 # These are commands alone or with the number of a session. With other words they begin a task: hyg fix the importer
 _ALSO_TASKS = {"check", "fix"}
 _IS_ID = re.compile(r"[0-9a-f]{4,32}")
+_LOAD_OPTIONS = frozenset({"-C", "--folder", "--context", "--"})
+
+
+def _join_context(args: list[str]) -> list[str]:
+    """Keeps values like `-1M` attached to `--context` so argparse does not read them as flags."""
+    joined: list[str] = []
+    i = 0
+    while i < len(args):
+        if args[i] == "--":
+            joined.extend(args[i:])
+            break
+        if args[i] in ("-C", "--folder") and i + 1 < len(args):
+            joined.extend(args[i : i + 2])
+            i += 2
+            continue
+        if (
+            args[i] == "--context"
+            and i + 1 < len(args)
+            and args[i + 1] not in _LOAD_OPTIONS
+            and not args[i + 1].startswith(("-C", "--folder=", "--context="))
+        ):
+            joined.append(f"--context={args[i + 1]}")
+            i += 2
+            continue
+        joined.append(args[i])
+        i += 1
+    return joined
 
 
 class _Parser(argparse.ArgumentParser):
@@ -163,7 +193,7 @@ def _parsers() -> dict[str, tuple[argparse.ArgumentParser, c.Command]]:
     load = add("load", c.load)
     load.add_argument("name", nargs="+")
     # 0 is as much as there is room for.
-    load.add_argument("--context", type=int, default=0)
+    load.add_argument("--context", type=c.parse_context, default=0)
     add("unload", c.unload)
     # A name on huggingface.co, words to look for, or nothing for a few that suit this Mac.
     get = add("get", c.get)
@@ -191,6 +221,8 @@ def read(argv: list[str]) -> tuple[str, argparse.Namespace, c.Command]:
         is_command = False
     name = argv[0] if is_command else "run"
     rest = argv[1:] if is_command else argv
+    if name == "load":
+        rest = _join_context(rest)
     parser, command = parsers[name]
     args = parser.parse_intermixed_args(rest)
     if name in (*_STARTS, "go"):
