@@ -1525,12 +1525,15 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
     var thinkingSeconds: Double? = nil
     /// The button that wrote it. `nil` for what someone typed.
     var asked: Asked? = nil
+    /// Files changed by hand before this message and sent along to the agent.
+    var byHand: [String] = []
 
     enum CodingKeys: String, CodingKey {
         case id
         case sessionID = "session_id"
         case role
         case asked
+        case byHand = "by_hand"
         case content
         case reasoningContent = "reasoning_content"
         case imageDataURLs = "image_data_urls"
@@ -1548,7 +1551,8 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
         imageDataURLs: [String] = [],
         toolCalls: [ToolCallItem] = [],
         createdAt: String = ISO8601DateFormatter().string(from: Date()),
-        thinkingSeconds: Double? = nil
+        thinkingSeconds: Double? = nil,
+        byHand: [String] = []
     ) {
         self.id = id
         self.sessionID = sessionID
@@ -1559,6 +1563,7 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
         self.toolCalls = toolCalls
         self.createdAt = createdAt
         self.thinkingSeconds = thinkingSeconds
+        self.byHand = byHand
     }
 
     init(from decoder: Decoder) throws {
@@ -1574,6 +1579,7 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
         createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt) ?? ""
         thinkingSeconds = try c.decodeIfPresent(Double.self, forKey: .thinkingSeconds)
         asked = try? c.decodeIfPresent(Asked.self, forKey: .asked)
+        byHand = (c.kindly(all: .byHand) as [String]).filter { !$0.isEmpty }
     }
 }
 

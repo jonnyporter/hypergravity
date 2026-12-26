@@ -173,6 +173,10 @@ struct ComposerBar: View {
         }
         let files = PhoneFiles.of(chat.client), env = files.env(.session(chat.session.id))
         RunNotices(files: files, place: .session(chat.session.id)) { navigator.open(.chatFile(chat, path: $0)) }
+        if let byHand = chat.work?.byHand, byHand.contains(where: { !$0.isEmpty }) {
+            ByHandLine(paths: byHand)
+                .padding(.bottom, 8)
+        }
         if let secret = chat.socket.secret {
             SecretCard(secret: secret, env: env) { chat.socket.secret = nil }.id(secret.id).padding(.bottom, 10)
         }

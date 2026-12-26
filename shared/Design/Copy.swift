@@ -1157,6 +1157,25 @@ enum Copy {
 
         /// Where: read aloud as the name of the text one types in. Longest without the name: 20.
         static func textOf(_ name: String) -> String { "Contents of \(name)" }
+
+        // words: draft
+        /// Where: above the message box when files were changed by hand since the last message, and
+        /// above a sent message that took them along. When: 1 to 3 files were changed. True: the
+        /// agent hears about these files with the message. Longest without the file names: 34.
+        static func changedByHand(_ names: [String]) -> String {
+            let list: String
+            switch names.count {
+            case 0: list = ""
+            case 1: list = names[0]
+            case 2: list = "\(names[0]) and \(names[1])"
+            default: list = "\(names.dropLast().joined(separator: ", ")), and \(names[names.count - 1])"
+            }
+            return "You changed \(list)"
+        }
+        // words: draft
+        /// Where: the same place. When: more than 3 files were changed by hand. True: the agent
+        /// hears about all of them with the message. Longest: 34.
+        static func changedByHand(_ count: Int) -> String { "You changed \(CountWords.files(count))" }
     }
 
     // MARK: - Conversation length

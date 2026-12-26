@@ -218,6 +218,9 @@ struct ConversationView: View {
             if let files = app.files {
                 let env = files.env(.session(session.id))
                 RunNotices(files: files, place: .session(session.id)) { path in window.openFile(path) }.padding(.horizontal, 4)
+                if let byHand = now.work?.byHand, byHand.contains(where: { !$0.isEmpty }) {
+                    ByHandLine(paths: byHand).padding(.horizontal, 4)
+                }
                 if let secret = socket.secret { SecretCard(secret: secret, env: env) { socket.secret = nil }.id(secret.id) }
                 KeyNotice(text: Bindable(conversation).draft, keys: window.keys, env: env) { send(now: false) }.padding(.horizontal, 4)
             }

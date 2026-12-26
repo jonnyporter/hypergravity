@@ -46,7 +46,9 @@ class ClaudeCode:
         self._turn = turn
         self.ref = ref
         self._note_usage = note_usage or (lambda _: None)
-        self._bridge = PermissionBridge(self._decide, ask_for_key=self._turn.ask_for_key)
+        self._bridge = PermissionBridge(
+            self._decide, ask_for_key=lambda name, why: self._turn.ask_for_key(name, why)
+        )
         self._config: str | None = None
         self._process: AgentProcess | None = None
         self._started_with: list[str] = []
