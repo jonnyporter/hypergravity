@@ -71,6 +71,7 @@ More in [ARCHITECTURE.md](ARCHITECTURE.md).
 ```bash
 (cd server && uv run pytest -q)
 (cd tests && swift test)
+./mac/run-tests.sh
 (cd mac && xcodegen generate && xcodebuild test -project Hypergravity.xcodeproj -scheme HypergravityTests -destination 'platform=macOS')
 ```
 After a change to `ios/project.yml` or `mac/project.yml` run `xcodegen generate` in that folder.

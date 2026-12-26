@@ -59,11 +59,11 @@ targets:
   HypergravityTests:
     type: bundle.unit-test
     platform: macOS
-    # No host app: the tests must not open a window.
+    # No host app: the tests must not open a window. `run-tests.sh` runs the same ones without Xcode's builder.
     sources:
       - path: Tests
-      - path: Hypergravity/Helper
-      - path: Hypergravity/Model
+      - path: Hypergravity
+        excludes: [App/Main.swift, Info.plist, Assets.xcassets]
       - path: ../shared
     settings:
       base:

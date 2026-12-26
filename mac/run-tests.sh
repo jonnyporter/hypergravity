@@ -1,0 +1,26 @@
+#!/bin/bash
+# run-tests.sh [Class or Class/test ...]: compiles the Mac app together with its own tests and runs them, in about a
+# minute. No window, no app, no Xcode project. Works from any folder, writes only to the temporary folder.
+cd "$(dirname "$0")/.." || exit 1
+made="${TMPDIR:-/tmp}/hypergravity-mac-tests"; bundle="$made/HypergravityTests.xctest/Contents"; mkdir -p "$bundle/MacOS"
+developer="$(xcrun --sdk macosx --show-sdk-platform-path)/Developer"
+sources=(); while IFS= read -r file; do sources+=("$file"); done < <(find shared mac/Hypergravity mac/Tests -name "*.swift" ! -path "*/App/Main.swift")
+if ! xcrun --sdk macosx swiftc -disable-sandbox -emit-library -parse-as-library -wmo -num-threads 8 -Onone -swift-version 5 \
+  -module-name HypergravityTests -D DEBUG -D HG_TESTING -target arm64-apple-macos14.0 -module-cache-path "$made/cache" \
+  -F "$developer/Library/Frameworks" -I "$developer/usr/lib" -L "$developer/usr/lib" -framework XCTest -lXCTestSwiftSupport \
+  -Xlinker -bundle -Xlinker -rpath -Xlinker "$developer/Library/Frameworks" -Xlinker -rpath -Xlinker "$developer/usr/lib" \
+  -o "$bundle/MacOS/HypergravityTests" "${sources[@]}" > "$made/build.txt" 2>&1; then
+  grep -E "error:|^ld:" "$made/build.txt" | sort -u | head -40; echo "The Mac app does not compile together with its tests."; exit 1
+fi
+cat > "$bundle/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>net.oovra.hypergravity.mac.tests</string>
+<key>CFBundleExecutable</key><string>HypergravityTests</string>
+<key>CFBundlePackageType</key><string>BNDL</string>
+</dict></plist>
+PLIST
+only=(); for name in "$@"; do only+=(-XCTest "HypergravityTests.$name"); done
+xcrun xctest "${only[@]}" "$made/HypergravityTests.xctest" > "$made/run.txt" 2>&1; code=$?
+grep -E "error:|skipped|crashed|Fatal" "$made/run.txt" | sed "s#$PWD/##" | sort -u | head -60
+grep -E "Executed [0-9]+ tests" "$made/run.txt" | tail -1; exit $code
