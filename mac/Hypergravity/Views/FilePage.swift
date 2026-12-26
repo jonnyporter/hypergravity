@@ -26,6 +26,9 @@ struct FilesPage: View {
 
 /// One file. One can type in it right away, and it saves by itself.
 struct FilePage: View {
+    @Environment(AppModel.self) private var app
+    @State private var history: WhyLineTarget?
+    @State private var historyUnsupported = false
     @Environment(WindowModel.self) private var window: WindowModel?
 
     let work: FileWork
@@ -37,6 +40,17 @@ struct FilePage: View {
     /// Shows a file with keys as it is.
     var onText: (Int?) -> Void = { _ in }
 
+    private func showHistory(_ line: Int) {
+        guard !work.hasUnsaved, !work.isAsText else { return }
+        switch work.key.place {
+        case let .session(id):
+            guard let session = app.session(id) else { return }
+            history = WhyLineTarget(path: session.copyOf ?? session.workspacePath, file: work.key.path, line: line, sessionID: id)
+        case let .project(path):
+            history = WhyLineTarget(path: path, file: work.key.path, line: line, sessionID: nil)
+        }
+    }
+
     /// So many letters of a line are in sight where the window has the room.
     private static let columns = 100
 
@@ -46,6 +60,25 @@ struct FilePage: View {
             if work.asksForLine, let text = work.text { LineField(work: work, count: text.lines.count) }
             FileNotices(work: work, onClose: onBack)
             FileText.Page(work: work, files: files, folder: folder, palette: ColorStore.shared.palette, onText: onText)
+                .lineHistory(enabled: app.isConnected && !historyUnsupported && !work.isAsText) { showHistory($0) }
+                .popover(item: $history) { target in
+                    if let client = app.client {
+                        WhyLinePopover(
+                            target: target, client: client,
+                            onOpenMessage: { id, message in
+                                history = nil
+                                WhyLineNavigation.openMessage(
+                                    from: window ?? Desk.shared.openMain(), targetSessionID: id, messageID: message,
+                                    existingWindow: { Desk.shared.model(.session($0)) },
+                                    showExisting: { Desk.shared.show($0) },
+                                    openMainWindow: { Desk.shared.openMain() }
+                                )
+                            },
+                            onUnsupported: { historyUnsupported = true },
+                            onClose: { history = nil }
+                        )
+                    }
+                }
         }
         .onAppear {
             files.show(work)

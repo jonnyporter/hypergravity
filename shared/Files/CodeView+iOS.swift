@@ -5,6 +5,7 @@ import UIKit
 /// A file on the iPhone: line numbers with marks on the left, the text on the right. Long lines go
 /// on below, since a phone is too narrow to follow them to the right.
 struct CodeView: UIViewRepresentable {
+    @Environment(\.showLineOrigin) private var showLineOrigin
     let file: FileText
     let look: CodeLook
     /// A phone is for reading first. The keyboard comes only when somebody wants to type.
@@ -25,6 +26,7 @@ struct CodeView: UIViewRepresentable {
     }
 
     func updateUIView(_ text: CodeTextView, context: Context) {
+        text.showLineOrigin = isEditable ? nil : showLineOrigin
         text.onLeave = onLeave
         text.onClose = onClose
         text.accessibilityLabel = label
@@ -56,6 +58,7 @@ final class CodeTextView: UITextView, FilePageView, UITextViewDelegate {
         layout.addTextContainer(container)
         file.storage.addLayoutManager(layout)
         super.init(frame: CGRect(x: 0, y: 0, width: 320, height: 480), textContainer: container)
+        addGestureRecognizer(historyPress)
         beOnlyText()
         isEditable = false
         contentInsetAdjustmentBehavior = .never
@@ -177,6 +180,19 @@ final class CodeTextView: UITextView, FilePageView, UITextViewDelegate {
         layout.ensureLayout(for: textContainer)
         let height = layout.usedRect(for: textContainer).height + textContainerInset.top + textContainerInset.bottom
         contentOffset = CGPoint(x: 0, y: min(max(y, 0), max(0, height - bounds.height)))
+    }
+
+    private lazy var historyPress = UILongPressGestureRecognizer(target: self, action: #selector(history(_:)))
+    var showLineOrigin: (@MainActor (Int) -> Void)? {
+        didSet { historyPress.isEnabled = showLineOrigin != nil }
+    }
+
+    @objc private func history(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began, let showLineOrigin,
+              let position = closestPosition(to: gesture.location(in: self)) else { return }
+        let letter = offset(from: beginningOfDocument, to: position)
+        guard (0...file.length).contains(letter) else { return }
+        showLineOrigin(file.lines.line(at: letter) + 1)
     }
 
     private func lineRect(at letter: Int) -> CGRect {

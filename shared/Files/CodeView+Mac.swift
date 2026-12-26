@@ -4,6 +4,7 @@ import SwiftUI
 
 /// A file to type in: line numbers with marks on the left, the text on the right.
 struct CodeView: NSViewRepresentable {
+    @Environment(\.showLineOrigin) private var showLineOrigin
     let file: FileText
     let look: CodeLook
     var isEditable = true
@@ -23,6 +24,7 @@ struct CodeView: NSViewRepresentable {
     }
 
     func updateNSView(_ page: CodePage, context: Context) {
+        page.text.showLineOrigin = showLineOrigin
         page.text.onLeave = onLeave
         page.text.isEditable = isEditable
         page.text.setAccessibilityLabel(label)
@@ -324,6 +326,19 @@ final class CodeTextView: NSTextView, FilePageView {
         didChangeText()
     }
 
+    var showLineOrigin: (@MainActor (Int) -> Void)?
+
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.option), let showLineOrigin {
+            let point = convert(event.locationInWindow, from: nil)
+            let letter = characterIndexForInsertion(at: point)
+            guard letter <= file.length else { return }
+            showLineOrigin(file.lines.line(at: letter) + 1)
+            return
+        }
+        super.mouseDown(with: event)
+    }
+
     override func insertNewline(_ sender: Any?) { insertText(file.newLine(at: selectedRange()), replacementRange: selectedRange()) }
     // These would put in a character that only looks like a line break.
     override func insertLineBreak(_ sender: Any?) { insertNewline(sender) }
@@ -502,6 +517,10 @@ final class CodeGutter: NSView {
         let y = convert(event.locationInWindow, from: nil).y
         let lines = text.visibleLines().map { ($0.line, convert(NSPoint(x: 0, y: $0.y), from: text).y) }
         guard let line = lines.last(where: { $0.1 <= y })?.0 ?? lines.first?.0 else { return }
+        if event.modifierFlags.contains(.option), let showLineOrigin = text.showLineOrigin {
+            if event.type == .leftMouseDown { showLineOrigin(line + 1) }
+            return
+        }
         if first == nil { start = line }
         let from = min(first ?? line, line), to = max(first ?? line, line)
         text.selection = text.file.lines.range(of: from..<to + 1)

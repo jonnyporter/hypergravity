@@ -3,6 +3,19 @@ import Testing
 @testable import Shared
 
 struct DiffTests {
+    @Test func historyUsesOnlyLinesStillInTheFile() {
+        let rows: [DiffLine?] = [
+            DiffLine(id: 1, kind: .removed, text: "old", number: 3),
+            nil,
+            DiffLine(id: 2, kind: .context, text: "same", number: 4),
+            DiffLine(id: 3, kind: .added, text: "new", number: 5),
+        ]
+        let lines = [0, 21, 42, 63, 84].map {
+            DiffBlock.tappedLine(y: CGFloat($0), pitch: 21, in: rows)?.currentLine
+        }
+        #expect(lines == [nil, nil, 4, 5, nil])
+    }
+
     @Test func aGitDiffShowsNoHeaderLines() {
         let raw = """
         diff --git a/src/App.swift b/src/App.swift

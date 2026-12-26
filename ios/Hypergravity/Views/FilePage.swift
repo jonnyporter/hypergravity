@@ -58,6 +58,9 @@ struct FileScreen: View {
 }
 
 private struct FileContent: View {
+    @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var tipJar: TipJarManager
+    @State private var history: WhyLineTarget?
     let chat: ChatModel
     let work: FileWork
     let files: OpenFiles
@@ -89,6 +92,18 @@ private struct FileContent: View {
                     // The keyboard can be put away in other ways than with the button.
                     Task { isTyping = false }
                 } onClose: { work.place = $0 }
+                .lineHistory(enabled: chat.isInReach && !work.isAsText) { line in
+                    guard !work.hasUnsaved else { return }
+                    history = WhyLineTarget(
+                        path: chat.session.copyOf ?? chat.session.workspacePath,
+                        file: work.key.path, line: line, sessionID: chat.session.id
+                    )
+                }
+                .sheet(item: $history) { target in
+                    WhyLineSheet(target: target, client: chat.client) { id, _ in
+                        navigator.openSession(id: id, in: appState, tipJar: tipJar)
+                    }
+                }
             } else if work.file?.kind == .env {
                 EnvContent(chat: chat, only: work.key.path)
             } else if work.file?.kind == .secret {

@@ -852,6 +852,7 @@ private struct SplitDiffBlock: View {
     let minWidth: CGFloat
     let language: CodeLanguage?
     var onTapLine: ((DiffLine) -> Void)?
+    @Environment(\.showLineOrigin) private var showLineOrigin
 
     var body: some View {
         let added = HG.addedBack
@@ -869,12 +870,15 @@ private struct SplitDiffBlock: View {
         .contentShape(Rectangle())
         .simultaneousGesture(
             SpatialTapGesture(coordinateSpace: .local).onEnded { value in
-                guard let onTapLine,
-                      let line = SplitDiffLayout.tappedLine(y: value.location.y, pitch: pitch, in: rows, side: side.commentSide)
+                guard let line = SplitDiffLayout.tappedLine(y: value.location.y, pitch: pitch, in: rows, side: side.commentSide)
                 else { return }
-                onTapLine(line)
+                if NSEvent.modifierFlags.contains(.option), let showLineOrigin {
+                    if let number = line.currentLine { showLineOrigin(number) }
+                    return
+                }
+                onTapLine?(line)
             },
-            including: onTapLine == nil ? .none : .all
+            including: onTapLine == nil && showLineOrigin == nil ? .none : .all
         )
         .background(alignment: .topLeading) {
             Canvas { context, size in

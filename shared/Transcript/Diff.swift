@@ -1,5 +1,22 @@
 import SwiftUI
 
+private struct LineOriginAction: EnvironmentKey {
+    static var defaultValue: (@MainActor (Int) -> Void)? { nil }
+}
+
+extension EnvironmentValues {
+    var showLineOrigin: (@MainActor (Int) -> Void)? {
+        get { self[LineOriginAction.self] }
+        set { self[LineOriginAction.self] = newValue }
+    }
+}
+
+extension View {
+    func lineHistory(enabled: Bool, action: @escaping @MainActor (Int) -> Void) -> some View {
+        environment(\.showLineOrigin, enabled ? action : nil)
+    }
+}
+
 // MARK: - Reading a diff
 
 /// One line of a change.
@@ -20,6 +37,11 @@ struct DiffLine: Identifiable, Equatable, Sendable {
         case .added, .context: return .new
         case .note: return nil
         }
+    }
+
+    var currentLine: Int? {
+        guard commentSide == .new, let number, number > 0 else { return nil }
+        return number
     }
 
     var isCommentable: Bool { commentSide != nil && number != nil }
@@ -919,6 +941,7 @@ struct DiffBlock: View {
     let minWidth: CGFloat
     var language: CodeLanguage?
     var onTapLine: ((DiffLine) -> Void)?
+    @Environment(\.showLineOrigin) private var showLineOrigin
 
     nonisolated static func tappedLine(y: CGFloat, pitch: CGFloat, in lines: [DiffLine?]) -> DiffLine? {
         guard pitch > 0, y >= 0 else { return nil }
@@ -942,11 +965,28 @@ struct DiffBlock: View {
         .contentShape(Rectangle())
         .simultaneousGesture(
             SpatialTapGesture(coordinateSpace: .local).onEnded { value in
-                guard let onTapLine, let line = Self.tappedLine(y: value.location.y, pitch: pitch, in: lines) else { return }
-                onTapLine(line)
+                guard let line = Self.tappedLine(y: value.location.y, pitch: pitch, in: lines) else { return }
+                #if os(macOS)
+                if NSEvent.modifierFlags.contains(.option), let showLineOrigin {
+                    if let number = line.currentLine { showLineOrigin(number) }
+                    return
+                }
+                #endif
+                onTapLine?(line)
             },
-            including: onTapLine == nil ? .none : .all
+            including: onTapLine == nil && showLineOrigin == nil ? .none : .all
         )
+        #if os(iOS)
+        .simultaneousGesture(
+            LongPressGesture().simultaneously(with: DragGesture(minimumDistance: 0))
+                .onEnded { value in
+                    guard value.first == true, let point = value.second?.startLocation,
+                          let number = Self.tappedLine(y: point.y, pitch: pitch, in: lines)?.currentLine else { return }
+                    showLineOrigin?(number)
+                },
+            including: showLineOrigin == nil ? .none : .all
+        )
+        #endif
         .background(alignment: .topLeading) {
             Canvas { context, size in
                 for (row, line) in lines.enumerated() {

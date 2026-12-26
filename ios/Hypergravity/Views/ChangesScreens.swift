@@ -8,6 +8,8 @@ struct ChangesScreen: View {
 
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var navigator: Navigator
+    @EnvironmentObject private var tipJar: TipJarManager
+    @State private var whyTarget: WhyLineTarget?
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.verticalSizeClass) private var heightClass
@@ -148,6 +150,11 @@ struct ChangesScreen: View {
             _ = await (loading, agents)
         }
         .onChange(of: chat.work?.changes) { _, _ in Task { await load() } }
+        .sheet(item: $whyTarget) { target in
+            WhyLineSheet(target: target, client: chat.client) { id, _ in
+                navigator.openSession(id: id, in: appState, tipJar: tipJar)
+            }
+        }
         .sheet(item: $takingBack) { item in
             TakeBackPartSheet(chat: chat, item: item)
         }
@@ -553,6 +560,12 @@ struct ChangesScreen: View {
                 }
             }
         )
+        .lineHistory(enabled: chat.isInReach) { line in
+            whyTarget = WhyLineTarget(
+                path: chat.session.copyOf ?? chat.session.workspacePath,
+                file: file.path, line: line, sessionID: chat.session.id
+            )
+        }
         .id(file.path)
     }
 

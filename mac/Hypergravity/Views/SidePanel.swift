@@ -1267,6 +1267,9 @@ struct ChangedFile: View {
                             )
                         }
                     }
+                    .lineHistory(enabled: supportsStep3 && !whyLineUnsupported && isInReach && !isDeleted) { number in
+                        onWhyLine(file.path, number)
+                    }
                     .padding(.vertical, 8)
                     .background(HG.code)
                     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { diffWidth = $0 }
