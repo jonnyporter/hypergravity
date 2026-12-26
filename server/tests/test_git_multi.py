@@ -27,6 +27,7 @@ from hypergravity_server.git_run import GitProblem
 from hypergravity_server.lmstudio import LMStudioClient
 from hypergravity_server.models import ChatMessage, SessionSummary, ToolCallItem
 from hypergravity_server.projects import ProjectRepo
+from hypergravity_server.work import RepoRecord, WorkRecord
 
 
 def _git(folder: Path, *args: str) -> str:
@@ -1030,10 +1031,10 @@ async def test_agent_mid_run_delta_scrubbing_and_forwarding(
     wrapper.mkdir()
     api = _make_repo(wrapper / "api")
     vendor = _make_repo(wrapper / "vendor")
-    repos = [
-        _repo_record(ProjectRepo(id="api", name="api", rel_path="api", path=str(api), kind="git"), api),
-        _repo_record(ProjectRepo(id="vendor", name="vendor", rel_path="vendor", path=str(vendor), kind="git", read_only=True), vendor),
-    ]
+    record = WorkRecord(project=str(wrapper), folder=str(wrapper), repos=[
+        RepoRecord(id="api", name="api", rel_path="api", path=str(api), folder=str(api)),
+        RepoRecord(id="vendor", name="vendor", rel_path="vendor", path=str(vendor), folder=str(vendor), read_only=True),
+    ])
     session = SessionSummary(
         id="sess-run-1",
         title="Run",
@@ -1066,7 +1067,7 @@ async def test_agent_mid_run_delta_scrubbing_and_forwarding(
         questions=QuestionManager(),
     )
     agent.keeper = SimpleNamespace(
-        record_of=lambda _sid: SimpleNamespace(repos=repos, project=str(wrapper)),
+        record_of=lambda _sid: record,
         _wait_record_taint_tasks=AsyncMock(),
         tainted_by=lambda _sid: [],
         is_rule_session_async=AsyncMock(return_value=False),
