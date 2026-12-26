@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -874,7 +875,9 @@ def test_rules_suggest_list_accept_later_and_never(tmp_path: Path) -> None:
     assert "path=" in sent[-1][1]
     assert "Suggested rule for harbor-api" in out
     assert "Add to AGENTS.md:" in out
-    assert "Add export dialog (Dec 21), Checkout fix (Dec 23), Settings (Dec 25)" in out
+    # At noon UTC it is already tomorrow in Auckland.
+    first, second, third = (datetime(2026, 12, day, 12, tzinfo=UTC).astimezone().day for day in (21, 23, 25))
+    assert f"Add export dialog (Dec {first}), Checkout fix (Dec {second}), Settings (Dec {third})" in out
     assert "+Use our own Button component for actions." in out
     assert "hyg rules suggest --accept sg-1" in out
     assert "\x1b" not in out and "\u202e" not in out and "\\u202e" in out and "\\u000aNow" in out
