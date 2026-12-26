@@ -107,7 +107,7 @@ enum RightsPolicy {
         switch decision {
         case .approve, .reject:
             return allows(rights, scope: .answer)
-        case .approveSession, .approveAlways, .approveHook:
+        case .approveSession, .approveAlways, .approveHook, .allowSite:
             return allows(rights, scope: .all)
         }
     }
@@ -118,7 +118,7 @@ enum RightsPolicy {
             return allows(rights, scope: .look)
         case .allow, .refuse, .stop, .answer:
             return allows(rights, scope: .answer)
-        case .alwaysAllow, .land, .switch, .cleanSwitch, .wait, .retry, .check, .commit, .push,
+        case .alwaysAllow, .allowSite, .land, .switch, .cleanSwitch, .wait, .retry, .check, .commit, .push,
              .fixClash, .fixChecks, .chooseChecks, .goOn, .goBack, .pullRequest, .cleanUp,
              .keepRace, .removeLoser, .splitPlan, .startGroup, .landGroup, .undoMerge, .pushAll:
             return allows(rights, scope: .all)
@@ -133,7 +133,7 @@ enum RightsPolicy {
             return canDecide(decision, rights: rights)
         case .questionAnswer, .stopGeneration:
             return allows(rights, scope: .answer)
-        case .sendMessage, .steer, .cancelSteer, .loadModel:
+        case .sendMessage, .steer, .cancelSteer, .loadModel, .previewAttached, .previewDetached:
             return allows(rights, scope: .all)
         }
     }

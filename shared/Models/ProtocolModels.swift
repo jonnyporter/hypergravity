@@ -778,6 +778,8 @@ enum ApprovalDecision: String, Codable, Sendable {
     case approveAlways = "approve_always"
     /// The same Git hook file hash, in this project, from now on.
     case approveHook = "approve_hook"
+    /// Allow one external origin for this session only (non-risky browser requests).
+    case allowSite = "allow_site"
 }
 
 enum SteerMode: String, Codable, Sendable {
@@ -2042,6 +2044,8 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
     var attachments: [MessageAttachment] = []
     /// Metadata for recorded audio clips attached when this message was sent.
     var audioClips: [AudioClip] = []
+    /// Preview elements pointed at and attached to this message.
+    var pins: [PreviewPin] = []
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -2053,6 +2057,7 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
         case comments
         case attachments
         case audioClips = "audio_clips"
+        case pins
         case content
         case reasoningContent = "reasoning_content"
         case imageDataURLs = "image_data_urls"
@@ -2074,7 +2079,8 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
         byHand: [String] = [],
         comments: [LineComment] = [],
         attachments: [MessageAttachment] = [],
-        audioClips: [AudioClip] = []
+        audioClips: [AudioClip] = [],
+        pins: [PreviewPin] = []
     ) {
         self.id = id
         self.sessionID = sessionID
@@ -2089,6 +2095,7 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
         self.comments = comments
         self.attachments = attachments
         self.audioClips = audioClips
+        self.pins = pins
     }
 
     init(from decoder: Decoder) throws {
@@ -2109,6 +2116,7 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
         comments = c.kindly(all: .comments)
         attachments = MessageAttachment.capped(c.kindly(all: .attachments))
         audioClips = c.kindly(all: .audioClips)
+        pins = c.kindly(all: .pins)
     }
 }
 
@@ -2341,39 +2349,79 @@ struct QuestionAnswerResponse: Codable, Sendable {
 
 // MARK: - WebSocket Events
 
+/// RPC command pushed over `/ws/sessions/{id}` to an attached Mac Preview view.
+struct BrowserCommand: Codable, Equatable, Hashable, Sendable {
+    let requestID: String
+    let tool: String
+    var args: [String: JSONValue]
+    var origin: String?
+
+    enum CodingKeys: String, CodingKey {
+        case tool, args, origin
+        case requestID = "request_id"
+    }
+
+    init(requestID: String, tool: String, args: [String: JSONValue] = [:], origin: String? = nil) {
+        self.requestID = requestID
+        self.tool = tool
+        self.args = args
+        self.origin = origin
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let rawID = try c.decode(String.self, forKey: .requestID).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawID.isEmpty else {
+            throw DecodingError.dataCorruptedError(forKey: .requestID, in: c, debugDescription: "Empty browser command ID.")
+        }
+        let rawTool = try c.decode(String.self, forKey: .tool).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawTool.isEmpty else {
+            throw DecodingError.dataCorruptedError(forKey: .tool, in: c, debugDescription: "Empty browser command tool.")
+        }
+        requestID = rawID
+        tool = rawTool
+        args = c.kindly(.args) ?? [:]
+        origin = (c.kindly(.origin) as String?)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .flatMap { $0.isEmpty ? nil : $0 }
+    }
+}
+
 enum ClientEvent: Encodable, Sendable {
-    case sendMessage(content: String, images: [String], attachments: [MessageAttachment], audio: AudioPayload?)
-    case steer(content: String, mode: SteerMode, images: [String], attachments: [MessageAttachment], audio: AudioPayload?)
+    case sendMessage(content: String, images: [String], attachments: [MessageAttachment], pins: [PreviewPin], audio: AudioPayload?)
+    case steer(content: String, mode: SteerMode, images: [String], attachments: [MessageAttachment], pins: [PreviewPin], audio: AudioPayload?)
     case cancelSteer(steerID: String)
     case approvalDecision(approvalID: String, decision: ApprovalDecision)
     case questionAnswer(questionID: String, answer: String)
     case loadModel(modelID: String, contextLength: Int)
+    case previewAttached
+    case previewDetached
     case stopGeneration
     case ping
 
     /// Keeps existing two- and three-argument call sites working without Swift enum defaults.
-    static func sendMessage(content: String, images: [String]) -> ClientEvent {
-        .sendMessage(content: content, images: images, attachments: [], audio: nil)
+    static func sendMessage(content: String, images: [String], pins: [PreviewPin] = []) -> ClientEvent {
+        .sendMessage(content: content, images: images, attachments: [], pins: pins, audio: nil)
     }
 
     static func sendMessage(content: String, images: [String], attachments: [MessageAttachment]) -> ClientEvent {
-        .sendMessage(content: content, images: images, attachments: attachments, audio: nil)
+        .sendMessage(content: content, images: images, attachments: attachments, pins: [], audio: nil)
     }
 
     static func sendMessage(content: String, images: [String], audio: AudioPayload?) -> ClientEvent {
-        .sendMessage(content: content, images: images, attachments: [], audio: audio)
+        .sendMessage(content: content, images: images, attachments: [], pins: [], audio: audio)
     }
 
-    static func steer(content: String, mode: SteerMode, images: [String]) -> ClientEvent {
-        .steer(content: content, mode: mode, images: images, attachments: [], audio: nil)
+    static func steer(content: String, mode: SteerMode, images: [String], pins: [PreviewPin] = []) -> ClientEvent {
+        .steer(content: content, mode: mode, images: images, attachments: [], pins: pins, audio: nil)
     }
 
     static func steer(content: String, mode: SteerMode, images: [String], attachments: [MessageAttachment]) -> ClientEvent {
-        .steer(content: content, mode: mode, images: images, attachments: attachments, audio: nil)
+        .steer(content: content, mode: mode, images: images, attachments: attachments, pins: [], audio: nil)
     }
 
     static func steer(content: String, mode: SteerMode, images: [String], audio: AudioPayload?) -> ClientEvent {
-        .steer(content: content, mode: mode, images: images, attachments: [], audio: audio)
+        .steer(content: content, mode: mode, images: images, attachments: [], pins: [], audio: audio)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -2382,6 +2430,7 @@ enum ClientEvent: Encodable, Sendable {
         case images
         case attachments
         case audio
+        case pins
         case mode
         case steerID = "steer_id"
         case approvalID = "approval_id"
@@ -2395,17 +2444,18 @@ enum ClientEvent: Encodable, Sendable {
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         switch self {
-        case let .sendMessage(content, images, attachments, audio):
+        case let .sendMessage(content, images, attachments, pins, audio):
             try c.encode("send_message", forKey: .type)
             try c.encode(content, forKey: .content)
             try c.encode(images, forKey: .images)
             if !attachments.isEmpty {
                 try c.encode(MessageAttachment.capped(attachments), forKey: .attachments)
             }
+            if !pins.isEmpty { try c.encode(pins, forKey: .pins) }
             if let audio {
                 try c.encode(audio, forKey: .audio)
             }
-        case let .steer(content, mode, images, attachments, audio):
+        case let .steer(content, mode, images, attachments, pins, audio):
             try c.encode("steer", forKey: .type)
             try c.encode(content, forKey: .content)
             try c.encode(mode, forKey: .mode)
@@ -2416,6 +2466,7 @@ enum ClientEvent: Encodable, Sendable {
             if let audio {
                 try c.encode(audio, forKey: .audio)
             }
+            if !pins.isEmpty { try c.encode(pins, forKey: .pins) }
         case let .cancelSteer(steerID):
             try c.encode("cancel_steer", forKey: .type)
             try c.encode(steerID, forKey: .steerID)
@@ -2431,6 +2482,10 @@ enum ClientEvent: Encodable, Sendable {
             try c.encode("load_model", forKey: .type)
             try c.encode(modelID, forKey: .modelID)
             try c.encode(contextLength, forKey: .contextLength)
+        case .previewAttached:
+            try c.encode("preview_attached", forKey: .type)
+        case .previewDetached:
+            try c.encode("preview_detached", forKey: .type)
         case .stopGeneration:
             try c.encode("stop_generation", forKey: .type)
         case .ping:
@@ -2516,6 +2571,7 @@ enum ServerEvent: Decodable, Sendable {
     case guestSuggestion(GuestSuggestion)
     case checkOutput(check: String, text: String)
     case downloadUpdated(ModelDownload)
+    case browserCommand(BrowserCommand)
     case error(message: String)
     case pong
     case unknown(String)
@@ -2648,6 +2704,8 @@ enum ServerEvent: Decodable, Sendable {
             self = .checkOutput(check: check, text: try c.decodeIfPresent(String.self, forKey: .text) ?? "")
         case "download_updated":
             self = .downloadUpdated(try c.decode(ModelDownload.self, forKey: .download))
+        case "browser_command":
+            self = .browserCommand(try BrowserCommand(from: decoder))
         case "error":
             let message = try c.decodeIfPresent(String.self, forKey: .message) ?? "Failed with no details."
             self = .error(message: message)

@@ -46,7 +46,8 @@ def _received(source: str) -> dict[str, set[str]]:
 def _sent() -> dict[str, set[str]]:
     result: dict[str, set[str]] = defaultdict(set)
     for path in SERVER.rglob("*.py"):
-        if {"hyg", "places", "preview"}.intersection(path.relative_to(SERVER).parts) or path.name == "rules_runner.py":
+        if {"hyg", "places"}.intersection(path.relative_to(SERVER).parts) or path.name == "rules_runner.py" \
+                or ("preview" in path.relative_to(SERVER).parts and path.name != "browser_tools.py"):
             continue
         tree = ast.parse(path.read_text())
         for node in ast.walk(tree):
@@ -108,9 +109,9 @@ def test_event_fields() -> None:
         r'if msg_type == "(\w+)":(.*?)(?=\n    (?:elif |else:))', dispatch, re.S
     )}
     outgoing = re.findall(r'c.encode\("(\w+)", forKey: .type\)(.*?)(?=\n        (?:case |}))', client, re.S)
-    assert {k for k, _ in outgoing} == accepts.keys() - {"preview_attached", "preview_detached"}
+    assert {k for k, _ in outgoing} == accepts.keys()
     for name, block in outgoing:
-        assert _keys(client, block) == accepts[name] - {"pins"}, name
+        assert _keys(client, block) == accepts[name], name
     watch = _properties(FILES.split("struct Watched:")[1].split("}")[0])
     api = (SERVER / "files/api.py").read_text()
     assert watch == set(re.findall(r'one.get\("(\w+)"', api))

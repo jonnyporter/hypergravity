@@ -59,6 +59,8 @@ struct Work: Codable, Equatable, Hashable, Sendable {
     var eventID: String? = nil
     /// External hosts or items read in this session. While non-empty, actions ask first.
     var outsideRead: [String] = []
+    /// Proof status emitted even when `checks` is absent on non-Git folders or clean repos.
+    var proof: ProofStatus? = nil
 
     var reason: Reason? { Reason(rawValue: why) }
 
@@ -75,6 +77,7 @@ struct Work: Codable, Equatable, Hashable, Sendable {
     enum Action: String, CaseIterable, Sendable {
         case allow, refuse, answer, stop, land, `switch`, wait, retry, check, commit, push
         case alwaysAllow = "always_allow"
+        case allowSite = "allow_site"
         case showLost = "show_lost"
         case fixClash = "fix_clash"
         case showClash = "show_clash"
@@ -225,6 +228,8 @@ struct Work: Codable, Equatable, Hashable, Sendable {
         var guardWarned = 0
         var fixRound = 0
         var fixRounds = 3
+        var hasProof = false
+        var proofStale = false
 
         enum CodingKeys: String, CodingKey {
             case state, name, passed, failed, seconds, at
@@ -234,6 +239,8 @@ struct Work: Codable, Equatable, Hashable, Sendable {
             case guardWarned = "guard_warned"
             case fixRound = "fix_round"
             case fixRounds = "fix_rounds"
+            case hasProof = "has_proof"
+            case proofStale = "proof_stale"
         }
     }
 
@@ -433,6 +440,7 @@ extension Work {
         case byHand = "by_hand"
         case eventID = "event_id"
         case outsideRead = "outside_read"
+        case proof
     }
 
     init(from decoder: Decoder) throws {
@@ -468,6 +476,7 @@ extension Work {
         outsideRead = (c.kindly(all: .outsideRead) as [String])
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
+        proof = c.kindly(.proof)
     }
 }
 
@@ -498,6 +507,8 @@ extension Work.Checks {
         guardWarned = c.kindly(.guardWarned) ?? 0
         fixRound = c.kindly(.fixRound) ?? 0
         fixRounds = c.kindly(.fixRounds) ?? 3
+        hasProof = c.kindly(.hasProof) ?? false
+        proofStale = c.kindly(.proofStale) ?? false
     }
 }
 

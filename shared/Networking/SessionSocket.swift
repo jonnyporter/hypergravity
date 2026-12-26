@@ -136,7 +136,7 @@ final class SessionSocket: ObservableObject {
     private var isAttached = false
     private var reconnectAttempt = 0
     private var connectionGeneration = 0
-    private var eventClock: UInt64 = 0
+    private(set) var eventClock: UInt64 = 0
     /// Counts what the Mac said about its state, so that an older answer can't undo it.
     private var stateClock: UInt64 = 0
     /// The same for where the session stands.
@@ -147,6 +147,7 @@ final class SessionSocket: ObservableObject {
     private var backgroundedAt: Date?
     private var activeHistoryFetchCount: Int = 0
     private var activeLoadModelID: String?
+    private var isPreviewAttached = false
     private var approvalMessageIDs: [String: String] = [:]
     private var questionMessageIDs: [String: String] = [:]
     private let encoder = JSONEncoder()
@@ -164,6 +165,7 @@ final class SessionSocket: ObservableObject {
     var onModelLoaded: ((String) -> Void)?
     var onModelLoadFailed: ((String) -> Void)?
     var onDownloadUpdated: ((ModelDownload) -> Void)?
+    var onBrowserCommand: ((BrowserCommand) -> Void)?
 
     init(sessionID: String, apiClient: APIClient, initialActivityStartedAt: Date? = nil) {
         self.sessionID = sessionID
@@ -392,6 +394,8 @@ final class SessionSocket: ObservableObject {
         onModelLoaded = nil
         onModelLoadFailed = nil
         onDownloadUpdated = nil
+        onBrowserCommand = nil
+        isPreviewAttached = false
     }
 
     func reloadHistory() async {
@@ -883,6 +887,19 @@ final class SessionSocket: ObservableObject {
                         }
                         return
                     }
+                    if isPreviewAttached {
+                        try await sendEvent(.previewAttached, via: task)
+                        guard !Task.isCancelled,
+                              generation == connectionGeneration,
+                              webSocketTask === task,
+                              shouldStayConnected else {
+                            task.cancel(with: .goingAway, reason: nil)
+                            if webSocketTask === task && generation == connectionGeneration {
+                                webSocketTask = nil
+                            }
+                            return
+                        }
+                    }
                     await apiClient.setActiveRoute(route)
                     guard !Task.isCancelled,
                           generation == connectionGeneration,
@@ -1249,7 +1266,7 @@ final class SessionSocket: ObservableObject {
     ) throws -> Data {
         let embeddedAudio: AudioPayload?
         switch event {
-        case let .sendMessage(_, _, _, audio), let .steer(_, _, _, _, audio):
+        case let .sendMessage(_, _, _, _, audio), let .steer(_, _, _, _, _, audio):
             embeddedAudio = audio
         default:
             embeddedAudio = nil
@@ -1281,12 +1298,16 @@ final class SessionSocket: ObservableObject {
         content: String,
         images: [String],
         attachments: [MessageAttachment] = [],
+        pins: [PreviewPin] = [],
         audio: AudioPayload? = nil
     ) -> ClientEvent? {
         let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
         let capped = MessageAttachment.capped(attachments)
-        guard !trimmed.isEmpty || !images.isEmpty || !capped.isEmpty || audio != nil else { return nil }
-        return .sendMessage(content: trimmed, images: images, attachments: capped, audio: audio)
+        guard pins.count <= PreviewPin.maxPerMessage,
+              !trimmed.isEmpty || !images.isEmpty || !capped.isEmpty || !pins.isEmpty || audio != nil else {
+            return nil
+        }
+        return .sendMessage(content: trimmed, images: images, attachments: capped, pins: pins, audio: audio)
     }
 
     nonisolated static func outgoingSteerEvent(
@@ -1294,12 +1315,16 @@ final class SessionSocket: ObservableObject {
         mode: SteerMode,
         images: [String] = [],
         attachments: [MessageAttachment] = [],
+        pins: [PreviewPin] = [],
         audio: AudioPayload? = nil
     ) -> ClientEvent? {
         let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
         let capped = MessageAttachment.capped(attachments)
-        guard !trimmed.isEmpty || !images.isEmpty || !capped.isEmpty || audio != nil else { return nil }
-        return .steer(content: trimmed, mode: mode, images: images, attachments: capped, audio: audio)
+        guard pins.count <= PreviewPin.maxPerMessage,
+              !trimmed.isEmpty || !images.isEmpty || !capped.isEmpty || !pins.isEmpty || audio != nil else {
+            return nil
+        }
+        return .steer(content: trimmed, mode: mode, images: images, attachments: capped, pins: pins, audio: audio)
     }
 
     @discardableResult
@@ -1307,12 +1332,18 @@ final class SessionSocket: ObservableObject {
         content: String,
         images: [String],
         attachments: [MessageAttachment] = [],
+        pins: [PreviewPin] = [],
         audio: AudioPayload? = nil
     ) async -> Bool {
+        guard pins.count <= PreviewPin.maxPerMessage else {
+            lastError = Copy.Preview.pinLimit
+            return false
+        }
         guard let event = Self.outgoingSendMessageEvent(
             content: content,
             images: images,
             attachments: attachments,
+            pins: pins,
             audio: audio
         ) else {
             return false
@@ -1359,13 +1390,19 @@ final class SessionSocket: ObservableObject {
         mode: SteerMode,
         images: [String] = [],
         attachments: [MessageAttachment] = [],
+        pins: [PreviewPin] = [],
         audio: AudioPayload? = nil
     ) async -> Bool {
+        guard pins.count <= PreviewPin.maxPerMessage else {
+            lastError = Copy.Preview.pinLimit
+            return false
+        }
         guard let event = Self.outgoingSteerEvent(
             content: content,
             mode: mode,
             images: images,
             attachments: attachments,
+            pins: pins,
             audio: audio
         ) else {
             return false
@@ -1400,6 +1437,34 @@ final class SessionSocket: ObservableObject {
             lastError = "Your message isn’t sent yet. \(error.localizedDescription)"
             handleSocketFailure(error, generation: generation, task: webSocketTask)
             return false
+        }
+    }
+
+    /// Marks the Mac Preview view attached on the direct local socket (never sent from phones).
+    func sendPreviewAttached() async {
+        isPreviewAttached = true
+        guard connectionState.isConnected, let task = webSocketTask else { return }
+        let generation = connectionGeneration
+        do {
+            try await sendEvent(.previewAttached, via: task)
+        } catch {
+            if webSocketTask === task {
+                handleSocketFailure(error, generation: generation, task: task)
+            }
+        }
+    }
+
+    /// Marks the Mac Preview view detached on the direct local socket.
+    func sendPreviewDetached() async {
+        isPreviewAttached = false
+        guard connectionState.isConnected, let task = webSocketTask else { return }
+        let generation = connectionGeneration
+        do {
+            try await sendEvent(.previewDetached, via: task)
+        } catch {
+            if webSocketTask === task {
+                handleSocketFailure(error, generation: generation, task: task)
+            }
         }
     }
 
@@ -1975,6 +2040,9 @@ final class SessionSocket: ObservableObject {
 
         case let .downloadUpdated(download):
             onDownloadUpdated?(download)
+
+        case let .browserCommand(command):
+            onBrowserCommand?(command)
 
         case let .error(message):
             flushPendingDeltas()

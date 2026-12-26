@@ -88,7 +88,7 @@ final class WorkSteps: ObservableObject {
     /// Returns `nil` for non-hook approvals. Hook approvals with a hash route through `StepRequest`
     /// so `hook_sha256` travels on the wire; denying still works even if a hash is missing.
     nonisolated static func hookPlan(for step: Work.Action, approval: ApprovalRequest) -> HookActionPlan? {
-        guard approval.isHook else { return nil }
+        guard approval.isHook, step != .allowSite else { return nil }
         if let hash = approval.trimmedHookSHA256 {
             return .sendStep(hookSHA256: hash)
         }
@@ -120,9 +120,9 @@ final class WorkSteps: ObservableObject {
         running = step
         defer { running = nil }
         switch step {
-        case .allow, .refuse, .alwaysAllow:
+        case .allow, .refuse, .alwaysAllow, .allowSite:
             guard let approval else { return false }
-            if let plan = Self.hookPlan(for: step, approval: approval) {
+            if step != .allowSite, let plan = Self.hookPlan(for: step, approval: approval) {
                 switch plan {
                 case let .sendStep(hash):
                     return await carryOutHook(step, work: work, approval: approval, hookSHA256: hash)
@@ -268,6 +268,7 @@ extension Work.Action {
         case .allow: return .approve
         case .refuse: return .reject
         case .alwaysAllow: return .approveAlways
+        case .allowSite: return .allowSite
         default: return nil
         }
     }

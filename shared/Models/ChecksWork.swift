@@ -144,16 +144,28 @@ struct ChecksWords: Equatable, Sendable {
     var note: String?
     /// The first failure of all, with the name of its check.
     var firstFailure: (check: String, text: String)?
+    var proof: ProofSummary?
+    var hasProof = false
+    var proofStale = false
 
     static func == (a: ChecksWords, b: ChecksWords) -> Bool {
         a.stage == b.stage && a.isBlocked == b.isBlocked && a.title == b.title && a.note == b.note
             && a.firstFailure?.check == b.firstFailure?.check && a.firstFailure?.text == b.firstFailure?.text
+            && a.proof == b.proof && a.hasProof == b.hasProof && a.proofStale == b.proofStale
     }
 
     /// - Parameters:
     ///   - list: what the Mac said about each of them.
     ///   - work: how they stand as a whole, which arrives sooner.
     init(_ list: CheckList?, work: Work.Checks?, project: String) {
+        proof = list?.proof
+        if let summary = list?.proof {
+            hasProof = summary.hasAnyArtifact
+            proofStale = summary.isStale
+        } else {
+            hasProof = work?.hasProof ?? false
+            proofStale = work?.proofStale ?? false
+        }
         guard let list else {
             (stage, title) = (.looking, Copy.Checks.looking)
             return

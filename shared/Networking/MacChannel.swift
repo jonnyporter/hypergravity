@@ -30,6 +30,14 @@ enum RelayProblem: Equatable, Sendable {
 /// whole protocol on one page.
 actor MacChannel {
     static let chunk = Noise.maxPacket - Noise.tagSize - 5
+    /// Binary WebSocket frame kinds, distinct from text `M`/`T`.
+    static let binaryPartKind: Character = "C"
+    static let binaryFinalKind: Character = "B"
+    /// Ordered HTTP or WebSocket header preserving repeated names such as `Set-Cookie`.
+    struct Header: Equatable, Sendable {
+        let name: String
+        let value: String
+    }
     /// What may be on its way in one stream before the other side has taken it. Each frame counts a
     /// little more than its bytes, so many small ones cannot fill the memory either.
     static let window = 1024 * 1024
@@ -240,7 +248,8 @@ actor MacChannel {
             stream.frames.append((kind, data))
             stream.reader?.resume()
             stream.reader = nil
-        case UInt8(ascii: "D"), UInt8(ascii: "E"), UInt8(ascii: "M"), UInt8(ascii: "T"):
+        case UInt8(ascii: "D"), UInt8(ascii: "E"), UInt8(ascii: "M"), UInt8(ascii: "T"),
+             UInt8(ascii: "C"), UInt8(ascii: "B"):
             stream.mayCome -= Self.frame + data.count
             guard stream.hasHead, stream.mayCome >= 0 else { return false }
             stream.frames.append((kind, data))
@@ -365,13 +374,20 @@ actor MacChannel {
     final class Answer: AsyncSequence, Sendable {
         typealias Element = Data
         let status: Int
-        /// Names in lower case.
+        /// Names in lower case. When a header repeats, holds the last value; use `headerPairs` for all.
         let headers: [String: String]
+        /// All response headers in wire order with lowercased names, preserving repeated values.
+        let headerPairs: [Header]
         private let channel: MacChannel
         private let stream: Stream
 
         fileprivate init(_ head: Head, _ channel: MacChannel, _ stream: Stream) {
-            (status, headers, self.channel, self.stream) = (head.status, head.headers, channel, stream)
+            (status, headers, headerPairs, self.channel, self.stream) = (head.status, head.headers, head.headerPairs, channel, stream)
+        }
+
+        func headerValues(_ name: String) -> [String] {
+            let target = name.lowercased()
+            return headerPairs.compactMap { $0.name == target ? $0.value : nil }
         }
 
         deinit { Task { [channel, stream] in await channel.stop(stream, CancellationError()) } }
@@ -394,9 +410,50 @@ actor MacChannel {
         func makeAsyncIterator() -> Iterator { Iterator(self) }
     }
 
-    fileprivate struct Head: Decodable {
+    struct Head: Decodable {
         let status: Int
         let headers: [String: String]
+        let headerPairs: [Header]
+
+        private enum CodingKeys: String, CodingKey {
+            case status, headers
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            status = try c.decode(Int.self, forKey: .status)
+            if let pairs = try? c.decode([[String]].self, forKey: .headers) {
+                var parsed: [Header] = []
+                parsed.reserveCapacity(pairs.count)
+                var flat: [String: String] = [:]
+                for pair in pairs {
+                    guard pair.count == 2 else {
+                        throw DecodingError.dataCorruptedError(
+                            forKey: .headers,
+                            in: c,
+                            debugDescription: "Header pair must contain name and value."
+                        )
+                    }
+                    let name = pair[0].lowercased()
+                    parsed.append(Header(name: name, value: pair[1]))
+                    flat[name] = pair[1]
+                }
+                headerPairs = parsed
+                headers = flat
+            } else {
+                let dict = try c.decode([String: String].self, forKey: .headers)
+                var flat: [String: String] = [:]
+                var parsed: [Header] = []
+                parsed.reserveCapacity(dict.count)
+                for (key, value) in dict {
+                    let name = key.lowercased()
+                    flat[name] = value
+                    parsed.append(Header(name: name, value: value))
+                }
+                headers = flat
+                headerPairs = parsed
+            }
+        }
     }
 
     private struct Asked: Encodable {
@@ -456,9 +513,49 @@ actor MacChannel {
 
     // MARK: - Open sessions
 
+    static func splitPathAndQuery(_ target: String) -> (path: String, queryString: String) {
+        guard let index = target.firstIndex(of: "?") else {
+            return (target, "")
+        }
+        return (String(target[..<index]), String(target[target.index(after: index)...]))
+    }
+
+    private struct WebSocketOpen: Encodable {
+        let path: String
+        let headers: [[String]]
+        let subprotocols: [String]
+    }
+
+    /// Encodes a WS open payload: raw UTF-8 path when no headers/subprotocols are given, JSON otherwise.
+    static func encodeWebSocketOpen(
+        path: String,
+        headers: [Header] = [],
+        subprotocols: [String] = []
+    ) throws -> Data {
+        guard path.hasPrefix("/") else {
+            throw MacChannelError.ended
+        }
+        if headers.isEmpty && subprotocols.isEmpty {
+            return Data(path.utf8)
+        }
+        let payload = WebSocketOpen(
+            path: path,
+            headers: headers.map { [$0.name, $0.value] },
+            subprotocols: subprotocols
+        )
+        return try JSONEncoder().encode(payload)
+    }
+
     /// Returns when the Mac has taken it. What it says from then on waits for `listen`.
-    func openChannel(channelID: String, path: String, timeout: TimeInterval) async throws {
-        let stream = try await begin("W", Data(path.utf8), timeout: timeout)
+    func openChannel(
+        channelID: String,
+        path: String,
+        headers: [Header] = [],
+        subprotocols: [String] = [],
+        timeout: TimeInterval
+    ) async throws {
+        let openData = try Self.encodeWebSocketOpen(path: path, headers: headers, subprotocols: subprotocols)
+        let stream = try await begin("W", openData, timeout: timeout)
         watch(stream, timeout)
         guard try await next(stream).kind == UInt8(ascii: "W") else {
             stop(stream, MacChannelError.ended)
@@ -470,16 +567,24 @@ actor MacChannel {
         sessions[channelID] = stream
     }
 
-    /// Every text goes to `onEvent`, in order and one at a time, and the end to `onClose`, unless
-    /// this side has closed it.
+    /// Every text goes to `onEvent` and every binary frame to `onBinary`, in arrival order, and the end to `onClose`.
     func listen(
-        channelID: String, onEvent: @escaping @MainActor @Sendable (Data) -> Void,
+        channelID: String,
+        onEvent: @escaping @MainActor @Sendable (Data) -> Void,
+        onBinary: (@MainActor @Sendable (Data) -> Void)? = nil,
         onClose: @escaping @MainActor @Sendable (Int, String) -> Void
     ) {
         guard let stream = sessions[channelID] else { return }
         Task {
             do {
-                while true { await onEvent(try await text(from: stream)) }
+                while true {
+                    switch try await message(from: stream) {
+                    case let .text(data):
+                        await onEvent(data)
+                    case let .binary(data):
+                        if let onBinary { await onBinary(data) }
+                    }
+                }
             } catch {
                 // Closed on this side, and perhaps opened again since.
                 guard sessions[channelID] === stream else { return }
@@ -493,16 +598,44 @@ actor MacChannel {
         }
     }
 
-    private func text(from stream: Stream) async throws -> Data {
+    private enum ChannelMessage {
+        case text(Data)
+        case binary(Data)
+    }
+
+    private func message(from stream: Stream) async throws -> ChannelMessage {
         var whole = Data()
+        var isBinary: Bool?
         while true {
             let frame = try await next(stream)
+            let frameIsBinary: Bool
+            let isFinal: Bool
+            switch frame.kind {
+            case UInt8(ascii: "M"):
+                (frameIsBinary, isFinal) = (false, false)
+            case UInt8(ascii: "T"):
+                (frameIsBinary, isFinal) = (false, true)
+            case UInt8(ascii: "C"):
+                (frameIsBinary, isFinal) = (true, false)
+            case UInt8(ascii: "B"):
+                (frameIsBinary, isFinal) = (true, true)
+            default:
+                stop(stream, MacChannelError.ended)
+                throw MacChannelError.ended
+            }
+            if let current = isBinary, current != frameIsBinary {
+                stop(stream, MacChannelError.ended)
+                throw MacChannelError.ended
+            }
+            isBinary = frameIsBinary
             whole.append(frame.data)
             guard whole.count <= Self.maxText else {
                 stop(stream, MacChannelError.tooLarge)
                 throw MacChannelError.tooLarge
             }
-            if frame.kind == UInt8(ascii: "T") { return whole }
+            if isFinal {
+                return frameIsBinary ? .binary(whole) : .text(whole)
+            }
         }
     }
 
@@ -510,6 +643,12 @@ actor MacChannel {
         guard let stream = sessions[channelID] else { throw MacChannelError.ended }
         guard payloadData.count <= Self.maxText else { throw MacChannelError.tooLarge }
         try await write(payloadData, on: stream, "M", "T")
+    }
+
+    func sendChannelBinary(channelID: String, payloadData: Data) async throws {
+        guard let stream = sessions[channelID] else { throw MacChannelError.ended }
+        guard payloadData.count <= Self.maxText else { throw MacChannelError.tooLarge }
+        try await write(payloadData, on: stream, Self.binaryPartKind, Self.binaryFinalKind)
     }
 
     func closeChannel(channelID: String) {

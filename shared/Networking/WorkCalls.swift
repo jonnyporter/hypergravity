@@ -27,20 +27,22 @@ struct CheckList: Decodable, Equatable, Sendable {
     /// Maximum automatic fix rounds for this project (0 to 3).
     var rounds = 3
     var guardFindings: [GuardFinding] = []
+    var proof: ProofSummary? = nil
 
     var chosen: [Check] { checks.filter(\.isChosen) }
 
     enum CodingKeys: String, CodingKey {
-        case checks, rounds
+        case checks, rounds, proof
         case byItself = "by_itself"
         case guardFindings = "guard_findings"
     }
 
-    init(checks: [Check] = [], byItself: Bool = false, rounds: Int = 3, guardFindings: [GuardFinding] = []) {
+    init(checks: [Check] = [], byItself: Bool = false, rounds: Int = 3, guardFindings: [GuardFinding] = [], proof: ProofSummary? = nil) {
         self.checks = checks
         self.byItself = byItself
         self.rounds = min(max(rounds, 0), 3)
         self.guardFindings = guardFindings
+        self.proof = proof
     }
 
     init(from decoder: Decoder) throws {
@@ -49,6 +51,7 @@ struct CheckList: Decodable, Equatable, Sendable {
         byItself = c.kindly(.byItself) ?? false
         rounds = min(max(c.kindly(.rounds) ?? 3, 0), 3)
         guardFindings = c.kindly(all: .guardFindings)
+        proof = c.kindly(.proof)
     }
 }
 

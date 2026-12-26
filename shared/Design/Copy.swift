@@ -5880,6 +5880,108 @@ enum Copy {
         /// Where: ConnectionScreen heading above Colors, Trackers, Past conversations, and Support. Longest: 20.
         static let preferencesHeading = "Preferences"
     }
+
+    // MARK: - Preview and proof
+
+    enum Preview {
+        // words: draft
+        static let title = "Preview"
+        // words: draft
+        static let app = "App"
+        // words: draft
+        static let simulator = "Simulator"
+        // words: draft
+        static let window = "Window"
+        // words: draft
+        static let tablet = "Tablet"
+        // words: draft
+        static let phone = "Phone"
+        // words: draft
+        static let fit = "Fit"
+        // words: draft
+        static let desktop = "Desktop"
+        // words: draft
+        static let point = "Point"
+        // words: draft
+        static let record = "Record"
+        // words: draft
+        static let stopRecording = "Stop recording"
+        // words: draft
+        static let signIn = "Sign-in"
+        // words: draft
+        static let proof = "Proof"
+        // words: draft
+        static let reload = "Reload"
+        // words: draft
+        static let autoReload = "Auto-reload"
+        // words: draft
+        static let find = "Find"
+        // words: draft
+        static let noMatches = "No matches"
+        // words: draft
+        static let empty = "No running app found for this project."
+        // words: draft
+        static let looking = "Looking for a running app"
+        // words: draft
+        static let enterAddress = "Enter address"
+        // words: draft
+        static func runningOn(_ port: Int) -> String { "App running on port \(port)" }
+        // words: draft
+        static func overRelay(_ port: Int) -> String { "127.0.0.1:\(port) over relay" }
+        // words: draft
+        static func console(_ errs: Int, _ fails: Int) -> String {
+            let errWord = errs == 1 ? "error" : "errors"
+            let failWord = fails == 1 ? "failed load" : "failed loads"
+            return "Console: \(errs) \(errWord), \(fails) \(failWord)"
+        }
+        // words: draft
+        static func pinFallback(_ role: String, _ text: String, _ w: Int, _ h: Int) -> String {
+            "The \(role) “\(text)”, \(w) by \(h)"
+        }
+        // words: draft
+        static let pinLimit = "A message can include at most 8 pointed items."
+        // words: draft
+        static let signInNote = "Sign-ins stay inside Preview for this project only. Models never see them directly."
+        // words: draft
+        static let clearSignIn = "Clear sign-in"
+        // words: draft
+        static let signInMacOnly = "Sign in inside Preview on your Mac."
+        // words: draft
+        static let noSimulator = "No iOS simulator is available on this Mac."
+        // words: draft
+        static let askScreen = "macOS may ask for Screen Recording to show the simulator."
+        // words: draft
+        static let askAccessibility = "macOS may ask for Accessibility to tap inside the simulator."
+        // words: draft
+        static let portRefused = "Only apps started by this project can open here."
+        // words: draft
+        static let openMacView = "Open Preview on your Mac to use the browser."
+        // words: draft
+        static let updateMac = "Update Hypergravity on your Mac to use Preview and Proof."
+    }
+
+    enum Proof {
+        // words: draft
+        static let title = "Proof"
+        // words: draft
+        static let before = "Before"
+        // words: draft
+        static let after = "After"
+        // words: draft
+        static let capture = "Capture proof"
+        // words: draft
+        static let saveBefore = "Save before"
+        // words: draft
+        static let stale = "Out of date after edits."
+        // words: draft
+        static let captureAgain = "Capture again"
+        // words: draft
+        static let signInWarn = "Captured while signed in. Keep private."
+        // words: draft
+        static let macOnly = "Captured while signed in. View it on your Mac."
+        // words: draft
+        static let sliderLabel = "Compare before and after"
+    }
 }
 
 // MARK: - Agent management and external MCP
