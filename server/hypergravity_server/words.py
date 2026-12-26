@@ -21,9 +21,19 @@ What holds for all of them:
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
+from .files.hiding import without_secrets
 from .hyg.words import count, number_of_gigabytes
+
+# ECMA-48 CSI (including colon-separated SGR), OSC, DCS/SOS/PM/APC, and charset/two-byte escapes.
+_ANSI_CODES = re.compile(r"(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]")
+_OSC_CODES = re.compile(r"\x1b\][^\x07\x1b\n]*(?:\x07|\x1b\\|(?=\n|$))")
+_DCS_CODES = re.compile(r"\x1b[PX^_][^\x1b\n]*(?:\x1b\\|(?=\n|$))")
+_ESC_CODES = re.compile(r"\x1b(?:[()*+\-./%#][A-Za-z0-9]|[0-9A-Za-z=>\\~|}])")
+_MAX_SAID = 300
+_MAX_LIMIT_SAID = 500
 
 Line = Button = Note = Part = Sentence = Question = Message = str
 
@@ -39,6 +49,53 @@ def files_named(paths: list[str]) -> str:
     if any(Path(path).name == first for path in paths[1:]):
         first = paths[0]
     return first if len(paths) == 1 else f"{first} and {len(paths) - 1} more"
+
+
+def strip_escapes(text: str) -> str:
+    stripped = _DCS_CODES.sub("", _OSC_CODES.sub("", text))
+    stripped = _ESC_CODES.sub("", _ANSI_CODES.sub("", stripped))
+    # Replace control chars other than line breaks with spaces so adjacent words stay separate.
+    plain = "".join(ch if ch.isprintable() or ch == "\n" else " " for ch in stripped)
+    lines = [" ".join(line.split()) for line in plain.splitlines() if line.strip()]
+    return " ".join(lines)
+
+
+def clean_said(text: str) -> str:
+    return without_secrets(strip_escapes(text))
+
+
+def clean_error(said: str, limit: int = _MAX_LIMIT_SAID) -> str:
+    cleaned = clean_said(said)
+    if not cleaned:
+        return ""
+    return _trim_words(cleaned, limit) if len(cleaned) > limit else cleaned
+
+
+def _trim_words(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    if text[limit].isspace() and len(cut.rstrip()) < limit:
+        short = cut.rstrip()
+    elif " " in cut:
+        short = cut.rsplit(None, 1)[0]
+    else:
+        short = cut[: limit - 1]
+    return short.rstrip(" ,;:") + "…"
+
+
+# An error from another program: one plain sentence first, then the cleaned original behind it.
+def program_failed(opening: str, said: str, *, empty: str | None = None) -> str:
+    cleaned = clean_said(said)
+    if not cleaned:
+        return empty or opening
+    if len(cleaned) > _MAX_SAID:
+        return f"{opening} It said: {_trim_words(cleaned, _MAX_SAID)}"  # words: draft
+    if cleaned[-1] in ".!?…":
+        return f"{opening} It said: {cleaned}"  # words: draft
+    if len(cleaned) == _MAX_SAID:
+        return f"{opening} It said: {_trim_words(cleaned, _MAX_SAID - 1)}"  # words: draft
+    return f"{opening} It said: {cleaned}."  # words: draft
 
 
 # ------------------------------------------------------------------ it is over

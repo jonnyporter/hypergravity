@@ -13,7 +13,8 @@ from ..efforts import nearest
 from ..files.rules import FOR_AGENTS
 from ..models import PlanStep, SessionSummary
 from ..tools import _make_unified_diff
-from ..words import sign_in_first
+from ..words import clean_error, program_failed, sign_in_first
+from ..work_details import limit_of
 from .bridge import KEY_TOOL_NAME, SERVER_NAME, PermissionBridge
 from .process import AgentProblem, AgentProcess, RpcError, RpcPeer, SessionGone
 from .turn import AgentTurn, Ending, short_path
@@ -195,7 +196,7 @@ class Codex:
                 if _is_auth_error(str(exc)):
                     if self.ref:
                         raise SessionGone from exc
-                    raise AgentProblem(_in_words(str(exc))) from exc
+                    raise AgentProblem(_in_words(str(exc), "couldn’t start the session")) from exc
         # An older or minimal Codex that refuses config.mcp_servers still runs without it.
         await self._bridge.close()
         if self.ref:
@@ -212,7 +213,7 @@ class Codex:
         try:
             return await self._peer.ask(method, params)
         except RpcError as exc:
-            raise AgentProblem(_in_words(str(exc))) from exc
+            raise AgentProblem(_in_words(str(exc), "couldn’t complete the request")) from exc
 
     async def _interrupt(self) -> None:
         if self._peer is None or self._turn_id is None or self._done is None:
@@ -560,10 +561,17 @@ def _is_auth_error(problem: str) -> bool:
     return any(word in low for word in ("401", "not logged in", "unauthorized", "sign in again"))
 
 
-def _in_words(problem: str) -> str:
-    if _is_auth_error(problem):
+def _in_words(problem: str, action: str = "couldn’t finish the turn") -> str:
+    cleaned = clean_error(problem)
+    if _is_auth_error(cleaned):
         return sign_in_first("Codex")
-    return problem[:500] or "Codex reported an error without details."
+    if limit_of(cleaned, "", "", []) is not None:
+        return cleaned
+    return program_failed(
+        f"Codex {action}.",  # words: draft
+        cleaned,
+        empty=f"Codex {action} and gave no details.",  # words: draft
+    )
 
 
 def usage_of(limits: dict[str, Any]) -> list[dict[str, Any]]:

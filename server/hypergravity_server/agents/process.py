@@ -9,7 +9,9 @@ import signal
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
+from ..files.hiding import without_secrets
 from ..lifecycle import CommandRegistry
+from ..words import clean_error, program_failed, strip_escapes
 
 # One line can hold a whole file, or a picture.
 _LONGEST_LINE = 64 * 1024 * 1024
@@ -17,6 +19,10 @@ _LONGEST_LINE = 64 * 1024 * 1024
 
 class AgentProblem(RuntimeError):
     """Something went wrong with an agent, said in words for the person."""
+
+    def __init__(self, message: str, *, redacted: bool = False) -> None:
+        super().__init__(message)
+        self.redacted = redacted
 
 
 class SessionGone(Exception):
@@ -49,6 +55,7 @@ class AgentProcess:
     def __init__(self, process: asyncio.subprocess.Process) -> None:
         self._process = process
         self._errors = bytearray()
+        self.error_redacted = False
         self._error_task = asyncio.create_task(self._keep_errors())
         self._write_lock = asyncio.Lock()
 
@@ -81,10 +88,16 @@ class AgentProcess:
             self._errors += chunk
             del self._errors[:-4000]
 
-    def last_error(self) -> str:
+    def last_error(self, limit: int = 300) -> str:
         """The last line it wrote about a problem, if any."""
-        lines = self._errors.decode("utf-8", "replace").strip().splitlines()
-        return lines[-1].strip()[:300] if lines else ""
+        text = self._errors.decode("utf-8", "replace")
+        for raw_line in reversed(text.splitlines()):
+            raw_plain = strip_escapes(raw_line)
+            if cleaned := clean_error(raw_line, limit):
+                self.error_redacted = without_secrets(raw_plain) != raw_plain
+                return cleaned
+        self.error_redacted = False
+        return ""
 
     async def send(self, message: dict[str, Any]) -> None:
         stdin = self._process.stdin
@@ -196,7 +209,7 @@ class RpcPeer:
         await asyncio.wait({future, self._reader}, return_when=asyncio.FIRST_COMPLETED)
         if future.done():
             return future.result()
-        raise AgentProblem(self._ended_words())
+        raise self._ended_error()
 
     async def close(self) -> None:
         for task in self._answers:
@@ -237,14 +250,23 @@ class RpcPeer:
 
     def _ended_words(self, cause: Exception | None = None) -> str:
         detail = (str(cause or "") or self.process.last_error()).rstrip()
-        if not detail:
-            return f"{self._name} stopped unexpectedly."
-        return f"{self._name} stopped unexpectedly: {detail}" + ("" if detail[-1] in ".!?…" else ".")
+        opening = f"{self._name} stopped unexpectedly."  # words: draft
+        return program_failed(opening, detail, empty=opening)
+
+    def _ended_error(self, cause: Exception | None = None) -> AgentProblem:
+        cause_text = str(cause or "").rstrip()
+        detail = cause_text or self.process.last_error()
+        is_redacted = (
+            (bool(cause_text) and without_secrets(cause_text) != cause_text)
+            or (not cause_text and bool(getattr(self.process, "error_redacted", False)))
+        )
+        opening = f"{self._name} stopped unexpectedly."  # words: draft
+        return AgentProblem(program_failed(opening, detail, empty=opening), redacted=is_redacted)
 
     def _fail_all(self, cause: Exception | None = None) -> None:
         for future in self._waiting.values():
             if not future.done():
-                future.set_exception(AgentProblem(self._ended_words(cause)))
+                future.set_exception(self._ended_error(cause))
 
     async def _answer(self, number: Any, method: str, params: dict[str, Any]) -> None:
         reply: dict[str, Any] = {**self._stamp, "id": number}

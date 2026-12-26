@@ -21,6 +21,7 @@ from fastapi import WebSocket
 from . import conversation, instructions
 from . import words as app_words
 from .agents import AGENT_NAMES, LOCAL_AGENT, AgentCatalog
+from .agents.process import AgentProblem
 from .agents.run import run_agent
 from .db import Database, utc_now
 from .drafts import DraftFollower
@@ -28,9 +29,10 @@ from .files import env
 from .files.hiding import without_secrets
 from .files.net import Nets
 from .git_work import GitProblem, name_copy, take_snapshot
-from .lmstudio import DEFAULT_CONTEXT, AccumulatedToolCall, LMStudioClient, StreamEvent
+from .lmstudio import DEFAULT_CONTEXT, AccumulatedToolCall, LMStudioClient, LMStudioError, StreamEvent
 from .localmodels import words as model_words
-from .localmodels.process import ConversationTooLong
+from .localmodels.process import ConversationTooLong, EngineError
+from .work_details import limit_of
 from .models import (
     Asked,
     UNNAMED_TITLES,
@@ -147,17 +149,45 @@ DRAFT_CHECK_EVERY = 1.0
 # end. After this many seconds without a word it is said, so that it does not look stuck.
 DRAFT_SILENT_AFTER = 10.0
 _DRAFT_PATH_RE = re.compile(r'"path"\s*:\s*"((?:[^"\\]|\\.)+)"')
+_APP_TIMEOUT_RE = re.compile(
+    r"(?:`lms [^`\n]+`|Loading [^\n]+) timed out after \d+ (?:h|min|s)(?: \d+ (?:min|s))?\."
+)
 
 
-def in_words(exc: BaseException) -> str:
+def in_words(
+    exc: BaseException,
+    *,
+    who: str = "LM Studio",
+    action: str = "couldn’t complete the request",
+) -> str:
     """What went wrong, never empty. Many network errors come without a text of their own."""
+    who_mid = who[:1].lower() + who[1:] if who.startswith("The ") else who
     if isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout):
-        return "Couldn’t reach LM Studio. Check that it’s running."
-    if isinstance(exc, httpx.TimeoutException | TimeoutError) and not str(exc).strip():
-        return "LM Studio timed out. Try again."
+        return f"Couldn’t reach {who_mid}. Check that it’s running."  # words: draft
+    raw = str(exc).strip()
+    if isinstance(exc, httpx.TimeoutException | TimeoutError):
+        if not raw:
+            return f"{who} timed out. Try again."  # words: draft
+        if _APP_TIMEOUT_RE.fullmatch(raw) and app_words.clean_error(raw) == raw:
+            return raw
     if isinstance(exc, httpx.ReadError | httpx.RemoteProtocolError):
-        return "LM Studio disconnected mid-response. Try again."
-    return str(exc).strip() or f"Unexpected error ({type(exc).__name__})."
+        return f"{who} disconnected mid-response. Try again."  # words: draft
+    if not raw:
+        return f"Unexpected error ({type(exc).__name__})."
+    if isinstance(exc, (AgentProblem, GitProblem, EngineError, LMStudioError)):
+        return raw
+    if isinstance(exc, FileNotFoundError) and raw == "LM Studio `lms` command not found.":
+        return raw
+    cleaned = app_words.clean_error(raw)
+    if limit_of(cleaned, "", "", []) is not None:
+        return cleaned
+    if raw in ("Loading was stopped.", "LM Studio stopped responding."):
+        return raw
+    return app_words.program_failed(
+        f"{who} {action}.",  # words: draft
+        raw,
+        empty=f"{who} {action} and gave no details.",  # words: draft
+    )
 
 
 def draft_words(tool: str, arguments: str, silent_for: float = 0.0) -> str:
@@ -1085,8 +1115,15 @@ class AgentRunner:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
+                is_ours = self.lmstudio.is_ours(validated.model_id)
+                who, action = (
+                    ("The model", "couldn’t load")
+                    if is_ours
+                    else ("LM Studio", "couldn’t load the model")
+                )
                 await self.broadcaster.broadcast(
-                    session_id, {"type": "error", "message": in_words(exc)}
+                    session_id,
+                    {"type": "error", "message": in_words(exc, who=who, action=action)},
                 )
                 await _set_load_status("idle", "")
 
@@ -1787,6 +1824,7 @@ class AgentRunner:
 
     async def _run_loop(self, session_id: str, run_id: str) -> None:
         rt = self._rt(session_id)
+        session: SessionSummary | None = None
         current_assistant: ChatMessage | None = None
         max_turns = MAX_TOOL_TURNS
         turn = 0
@@ -2105,7 +2143,13 @@ class AgentRunner:
                         "outcome": "error",
                     },
                 )
-            words = in_words(exc)[:500]
+            if session is not None and session.agent_id != LOCAL_AGENT:
+                who = AGENT_NAMES.get(session.agent_id, session.agent_id)
+            elif session is not None and self.lmstudio.is_ours(session.model_id):
+                who = "The model"
+            else:
+                who = "LM Studio"
+            words = in_words(exc, who=who, action="couldn’t finish the turn")[:500]
             last_run = await self._end_run(session_id, "error", words, run_id=run_id)
             async with rt.lock:
                 if rt.active_run_id == run_id:

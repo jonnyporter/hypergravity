@@ -19,6 +19,7 @@ from typing import Any, Literal, TypeVar
 
 import httpx
 
+from . import words as app_words
 from .config import get_total_memory_bytes, is_local_lm_studio_url
 from .hyg.words import span
 from .localmodels import words
@@ -41,7 +42,10 @@ CHECK_EVERY_SECONDS = 15.0
 ProgressCallback = Callable[[float, str], Awaitable[None] | None]
 Messages = list[dict[str, Any]]
 
-_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+class LMStudioError(RuntimeError):
+    """Something went wrong with LM Studio, already written in plain words for the person."""
+
+
 _PERCENT_RE = re.compile(r"(\d+(?:\.\d+)?)\s*%")
 _PARAMS_FALLBACK_RE = re.compile(
     r"\b(\d+(?:\.\d+)?[bBmM](?:[-_][aA]\d+(?:\.\d+)?[bBmM])?)\b"
@@ -178,8 +182,8 @@ def _model_sort_key(model: ModelInfo) -> tuple[int, int, str]:
 
 
 def parse_load_progress_line(line: str) -> tuple[float | None, str]:
-    """Strip ANSI codes from an `lms load` line and extract percentage progress (0..1)."""
-    clean = _ANSI_RE.sub("", line).strip()
+    """Strip terminal escapes and secrets from an `lms load` line and extract progress (0..1)."""
+    clean = app_words.clean_said(line)
     if not clean:
         return None, ""
     match = _PERCENT_RE.search(clean)
@@ -678,8 +682,8 @@ class LMStudioClient:
 
     def _require_local_cli(self) -> str:
         if not is_local_lm_studio_url(self.base_url):
-            raise RuntimeError(
-                f"Can’t manage models on remote LM Studio at {self.base_url}."
+            raise LMStudioError(
+                f"Can’t manage models on remote LM Studio at {app_words.clean_said(self.base_url)}."
             )
         lms_bin = find_lms_binary()
         if not lms_bin:
@@ -1068,10 +1072,16 @@ class LMStudioClient:
             raise
 
         if self._load_cancelled:
-            raise RuntimeError("Loading was stopped.")
+            raise LMStudioError("Loading was stopped.")
         if (proc.returncode or 0) != 0:
             detail = " ".join(collected_lines[-5:]).strip()
-            raise RuntimeError(words.not_loaded_by_lm_studio(model_id, detail))
+            raise LMStudioError(
+                app_words.program_failed(
+                    f"LM Studio couldn’t load {model_id}.",  # words: draft
+                    detail,
+                    empty=f"LM Studio couldn’t load {model_id} and gave no details.",  # words: draft
+                )
+            )
 
         self._tracked_contexts = {model_id: int(context_length)}
         await invoke_progress(progress_cb, 1.0, f"Loaded {model_id}")
@@ -1091,7 +1101,7 @@ class LMStudioClient:
                 # Not whether our own engines are there, which is what `LocalModels` says.
                 missed = 0 if await LMStudioClient.is_online(self) else missed + 1
                 if missed >= 3:
-                    raise RuntimeError("LM Studio stopped responding.")
+                    raise LMStudioError("LM Studio stopped responding.")
         finally:
             if not task.done():
                 task.cancel()

@@ -143,6 +143,8 @@ def in_short(said: str, most: int = 90) -> str | None:
 
 def as_sentence(problem: AgentProblem) -> str | None:
     """What it says. When a program ends, that is its last line, which can be anything."""
+    if problem.redacted:
+        return None
     said = in_short(str(problem), 300)
     return f"{said}." if said else None
 

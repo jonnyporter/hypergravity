@@ -205,7 +205,12 @@ def _pieces(value: str) -> Iterator[str]:
 
 
 _IN_JSON = re.compile(r'"([\w.-]+)"\s*:\s*"((?:\\.|[^"\\\n])*)"', re.ASCII)
-_MAYBE_WITH_A_NAME = re.compile(r"(?:([\w.-]+)=)?([^\s\"'`,;<>()=]{6,}=*)", re.ASCII)
+_QUOTED_WITH_A_NAME = re.compile(
+    r'([\w.-]+)=(?:"((?:\\.|[^"\\\n])*)"|\'((?:\\.|[^\'\\\n])*)\'|`((?:\\.|[^`\\\n])*)`)',
+    re.ASCII,
+)
+_EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}\b", re.ASCII)
+_MAYBE_WITH_A_NAME = re.compile(r"(?:([\w.-]+)=)?([^\s\"'`,;<>()=“”‘’\[\]{}=]{6,}=*)", re.ASCII)
 
 
 def _secrets_in(path: str, text: str) -> Iterator[tuple[str, str]]:
@@ -225,10 +230,30 @@ def _secrets_in(path: str, text: str) -> Iterator[tuple[str, str]]:
 def without_secrets(text: str) -> str:
     """What looks like one goes, also when it stands in no file. For a title, and so for the name of a branch."""
 
+    def instead_json(found: re.Match[str]) -> str:
+        try:
+            value = json.loads(f'"{found[2]}"', strict=False)
+        except ValueError:
+            value = found[2]
+        if not _is_worth_it(found[1], value):
+            return found[0]
+        start, end = found.start(2) - found.start(0), found.end(2) - found.start(0)
+        return found[0][:start] + "..." + found[0][end:]
+
+    def instead_quoted(found: re.Match[str]) -> str:
+        group = next(i for i in (2, 3, 4) if found[i] is not None)
+        if not _is_worth_it(found[1], found[group]):
+            return found[0]
+        start, end = found.start(group) - found.start(0), found.end(group) - found.start(0)
+        return found[0][:start] + "..." + found[0][end:]
+
     def instead(found: re.Match[str]) -> str:
         return found[0][: -len(found[2])] + "..." if _is_worth_it(found[1] or "", found[2]) else found[0]
 
-    return _MAYBE_WITH_A_NAME.sub(instead, text)
+    text = _IN_JSON.sub(instead_json, text)
+    text = _QUOTED_WITH_A_NAME.sub(instead_quoted, text)
+    text = _MAYBE_WITH_A_NAME.sub(instead, text)
+    return _EMAIL.sub("...", text)
 
 
 def brings_keys(path: str, before: bytes, after: bytes) -> bool:

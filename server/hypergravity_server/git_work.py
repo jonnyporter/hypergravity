@@ -29,6 +29,7 @@ from .git_run import ask as _ask
 from .git_run import do as _do
 from .git_run import run as _run
 from .git_run import with_store
+from .hyg.words import span
 from .words import files_named
 
 _MARK = re.compile(rb"^(?:<{7}|\|{7}|>{7}) ", re.MULTILINE)
@@ -545,7 +546,14 @@ async def to_trash(path: str) -> bool:
     command = [_TRASH, path]
     if not os.access(_TRASH, os.X_OK):
         command = ["/usr/bin/osascript", "-l", "JavaScript", "-e", _TRASH_BEFORE, path]
-    code, _, _ = await _run(command, Path(path).parent, limit=120)
+    try:
+        code, _, _ = await _run(command, Path(path).parent, limit=120)
+    except GitProblem as exc:
+        if "timed out after " in str(exc):
+            raise GitProblem(
+                f"Moving to the Trash timed out after {span(120)}."  # words: draft
+            ) from exc
+        raise
     return code == 0 and not os.path.lexists(path)
 
 

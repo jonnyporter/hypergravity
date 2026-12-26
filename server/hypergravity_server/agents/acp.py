@@ -13,6 +13,8 @@ from ..efforts import nearest
 from ..files.rules import FOR_AGENTS
 from ..models import PlanStep, SessionSummary
 from ..tools import _make_unified_diff
+from ..words import clean_error, program_failed
+from ..work_details import limit_of
 from .bridge import KEY_TOOL_NAME, SERVER_NAME, PermissionBridge
 from .process import AgentProblem, AgentProcess, RpcError, RpcPeer, SessionGone
 from .turn import AgentTurn, Ending, short_path
@@ -138,7 +140,17 @@ class AcpAgent:
                 raise SessionGone from exc
             if exc.code == NEEDS_SIGN_IN:
                 raise AgentProblem(self._sign_in) from exc
-            raise AgentProblem(str(exc)[:500] or f"{self._name} reported an error.") from exc
+            cleaned = clean_error(str(exc))
+            if limit_of(cleaned, "", "", []) is not None:
+                raise AgentProblem(cleaned) from exc
+            action = "couldn’t finish the turn" if method == "session/prompt" else "couldn’t complete the request"
+            raise AgentProblem(
+                program_failed(
+                    f"{self._name} {action}.",  # words: draft
+                    cleaned,
+                    empty=f"{self._name} {action} and gave no details.",  # words: draft
+                )
+            ) from exc
 
     def _mode(self, session: SessionSummary) -> str:
         if session.agent_mode in ("ask", "plan"):

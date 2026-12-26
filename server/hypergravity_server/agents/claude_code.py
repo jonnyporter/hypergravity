@@ -18,7 +18,8 @@ from ..efforts import nearest
 from ..files.rules import claude_config_folder, for_claude_code
 from ..models import PlanStep, SessionSummary
 from ..tools import _make_unified_diff
-from ..words import sign_in_first
+from ..words import clean_error, clean_said, program_failed, sign_in_first
+from ..work_details import limit_of
 from .bridge import KEY_TOOL_NAME, SERVER_NAME, TOOL_NAME, PermissionBridge
 from .process import AgentProblem, AgentProcess, SessionGone
 from .turn import AgentTurn, Ending, read_text, short_path
@@ -197,7 +198,8 @@ class ClaudeCode:
         detail = process.last_error()
         if self.ref and "No conversation found" in detail:
             raise SessionGone
-        raise AgentProblem("Claude Code stopped unexpectedly" + (f": {detail}" if detail else "."))
+        opening = "Claude Code stopped unexpectedly."  # words: draft
+        raise AgentProblem(program_failed(opening, detail, empty=opening))
 
     # What it says
 
@@ -384,11 +386,24 @@ class ClaudeCode:
         subtype = message.get("subtype")
         if subtype == "error_max_turns":
             return Ending("turn_limit", str(message.get("num_turns") or ""))
-        errors = "; ".join(str(e) for e in message.get("errors") or [])
-        detail = words or errors or "Claude Code reported an error without details."
+        errors = "; ".join(
+            part for e in message.get("errors") or [] if (part := clean_said(str(e)))
+        )
+        detail = clean_said(words) or errors
+        if not detail:
+            return Ending("error", "Claude Code couldn’t finish the turn and gave no details.")  # words: draft
         if "/login" in detail or "authentication" in detail.lower():
-            detail = sign_in_first("Claude Code")
-        return Ending("error", detail[:500])
+            return Ending("error", sign_in_first("Claude Code"))
+        if limit_of(detail, "", "", []) is not None:
+            return Ending("error", clean_error(detail))
+        return Ending(
+            "error",
+            program_failed(
+                "Claude Code couldn’t finish the turn.",  # words: draft
+                detail,
+                empty="Claude Code couldn’t finish the turn and gave no details.",  # words: draft
+            ),
+        )
 
     # What it does
 
