@@ -1780,6 +1780,30 @@ def _preview_untracked_file(ws_root: Path, rel_path: str) -> str:
     return _make_unified_diff("", content, "/dev/null", f"b/{verified_rel}")
 
 
+async def _batch_diffs(root: Path, paths: list[str], flags: list[str]) -> dict[str, str]:
+    """Only use complete, unambiguous patches. Other paths keep the single-file read."""
+    patches: dict[str, str] = {}
+    for start in range(0, len(paths), 32):
+        batch = paths[start:start + 32]
+        if len(batch) < 2:
+            break
+        code, raw, _ = await _run_git_bytes(root, ["diff", *flags, "--no-renames", "HEAD", "--", *batch])
+        if code or len(raw) >= MAX_SUBPROCESS_COLLECT_BYTES:
+            continue
+        headers = {f"diff --git a/{path} b/{path}": path for path in batch}
+        found: dict[str, str] = {}
+        for patch in re.split(r"(?m)(?=^diff --git )", raw.decode("utf-8", errors="replace")):
+            if not patch:
+                continue
+            path = headers.get(patch.partition("\n")[0])
+            if path is None or path in found:
+                break
+            found[path] = truncate_output(patch)
+        else:
+            patches.update(found)
+    return patches
+
+
 async def get_workspace_git_changes(
     workspace_path: str | Path, *, ignore_space: bool = False
 ) -> dict[str, Any]:
@@ -1806,12 +1830,22 @@ async def get_workspace_git_changes(
         common_diff_flags.append("-w")
     files: list[dict[str, str]] = []
 
+    allowed = []
     for xy, rel_path in parsed_entries:
         try:
             resolve_workspace_path(ctx.ws_root, rel_path)
         except WorkspaceSecurityError:
             continue
+        allowed.append((xy, rel_path))
 
+    ordinary = [
+        path for xy, path in allowed
+        if xy in ("A ", "M ", " M", "MM", " D", "D ") and re.fullmatch(r"[a-zA-Z0-9_./-]+", path)
+        and not looks_secret(path)
+    ]
+    patches = await _batch_diffs(ctx.ws_root, ordinary, common_diff_flags) if has_head else {}
+
+    for xy, rel_path in allowed:
         status_code = _normalize_porcelain_status(xy)
         diff_text = ""
 
@@ -1821,6 +1855,8 @@ async def get_workspace_git_changes(
             )
         elif looks_secret(rel_path):
             diff_text = await _diff_by_name(ctx, rel_path, "HEAD" if has_head else None)
+        elif rel_path in patches:
+            diff_text = patches[rel_path]
         else:
             if has_head:
                 _, diff_out, _ = await _run_git(
