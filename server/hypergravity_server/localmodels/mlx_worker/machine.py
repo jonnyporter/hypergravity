@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -9,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 import mlx.core as mx
 
 from . import muse
+from .drafts import Costs
 from .helper import Helper
 from .networks import open_networks
 from .pictures import Eyes
@@ -95,6 +98,32 @@ class Machine:
         logits = self._pass(state, rows[None])[0]
         state.length += rows.size
         return logits
+
+    def measure(self, state: State, tokens: Sequence[int], halt: Callable[[], bool]) -> list[tuple[int, float, float]]:
+        """For each number of tokens how long a step takes here, and the helper's guesses for it. `tokens` is what
+        was read, and the state stays as it is. Nothing if somebody comes who wants something."""
+        least = dict.fromkeys(Costs.SIZES if len(tokens) >= max(Costs.SIZES) else (), (math.inf, math.inf))
+        for size in [*least] * 3:
+            if halt():
+                return []
+            alone, helped = self._timed(state, mx.array(tokens[-size:]))
+            least[size] = min(least[size][0], alone), min(least[size][1], helped)
+        return [(size, *both) for size, both in least.items()]
+
+    def _timed(self, state: State, tokens: mx.array) -> tuple[float, float]:
+        def seconds(work: mx.array) -> float:
+            """Without the time to prepare it: that goes on while the chip still has the step before."""
+            began = time.perf_counter()
+            mx.eval(work)
+            return time.perf_counter() - began
+
+        place = state.place()
+        alone = seconds(mx.argmax(self.step(state, tokens), axis=-1))
+        self.watch.taken()
+        state.return_to(place)
+        if self.helper is None or not 1 < tokens.size <= self.helper.most + 1:
+            return alone, 0.0
+        return alone, seconds(self.helper.guess(state, tokens[-1:], tokens.size - 1))
 
     @property
     def helper_most(self) -> int:

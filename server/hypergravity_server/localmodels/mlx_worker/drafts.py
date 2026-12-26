@@ -117,12 +117,16 @@ class Costs:
     """How long a step takes, by the number of tokens in it.
 
     One token is bound by how fast the weights come from memory. Up to eight share that and cost
-    little more. Then the chip has to compute, and takes them eight by eight. The shape of that was
-    measured on an M4 Max for a dense model of 30 billion weights in 4 bits.
+    little more. Then the chip has to compute, and takes them eight by eight. The shape of that is
+    another one for each kind of model and Mac, so it is measured once, when nobody waits. Until then
+    it is that of a dense model of 30 billion weights in 4 bits on an M4 Max.
 
     How fast the Mac is just now is learned from every step, whatever was in it. So a hot chip, or
     somebody else who works with it, does not look like guesses that cost too much.
     """
+
+    # What is measured. Any other number of tokens costs as much as the next larger one.
+    SIZES = (1, 2, 3, 4, 6, 8, 12, 16, 24, 32)
 
     # Up to so many tokens, and how much longer than for one.
     _USUAL = ((1, 1.0), (2, 1.05), (3, 1.14), (4, 1.23), (8, 1.5), (16, 2.6), (24, 4.5), (32, 4.6))
@@ -134,6 +138,14 @@ class Costs:
         self._steps = 0
         self._share = dict(self._USUAL)
         self._helped = {size: share + self._HELPER for size, share in self._USUAL}
+        self.measured: Sequence[Sequence[float]] = ()
+
+    def take(self, measured: Sequence[Sequence[float]]) -> None:
+        """For each size the seconds of a step, and those of the helper's guesses for it."""
+        if measured:
+            self.measured, self.one = measured, measured[0][1]
+            self._share = {int(size): alone / self.one for size, alone, _ in measured}
+            self._helped = {int(size): (alone + helped) / self.one for size, alone, helped in measured}
 
     def of(self, rows: int, helped: bool = False) -> float:
         return self.one * (self._helped if helped else self._share)[self._size(rows)]

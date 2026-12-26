@@ -223,6 +223,18 @@ def written(machine: Any, tokens: list[int], *, guesser: Guesser, most: int = 15
     return new, writer
 
 
+def test_measuring_leaves_a_conversation_as_it_is(helped: Any) -> None:
+    tokens, state = words(200), helped.fresh()
+    helped.read(state, tokens, lambda done: None)
+    measured = helped.measure(state, tokens, lambda: False)
+    assert [size for size, _, _ in measured] == list(Costs.SIZES)
+    assert all(alone > 0 and (helper > 0) == (1 < size <= 8) for size, alone, helper in measured)
+    more = words(20, seed=9)
+    assert state.length == 200 and guesses_after(helped, [*tokens, 7], 5) == helped.helper.guess(state, mx.array([7]), 5).tolist()
+    assert same(read(helped, state, more), plain(helped, [*tokens, *more])[-1])
+    assert helped.measure(state, tokens, lambda: True) == []
+
+
 def test_a_stop_while_the_next_token_is_on_its_way(tiny: Any) -> None:
     tokens, state, new = words(200), tiny.fresh(), []
     first = tiny.read(state, tokens, lambda done: None)
