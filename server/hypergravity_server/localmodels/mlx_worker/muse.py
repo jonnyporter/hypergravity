@@ -12,8 +12,6 @@ from typing import Any
 import mlx.core as mx
 import mlx.nn as nn
 
-from .rows import MOST, several
-
 # Threads that share one token.
 _THREADS = 512
 
@@ -129,9 +127,7 @@ def _opened(gate: mx.array, up: mx.array) -> mx.array:
 
 
 def _feed_forward(mlp: Any, x: mx.array) -> mx.array:
-    if x.shape[1] > MOST:
-        return mlp(x)
-    return mlp.down_proj(_opened(*several([mlp.gate_proj, mlp.up_proj], x)))
+    return mlp.down_proj(_opened(mlp.gate_proj(x), mlp.up_proj(x)))
 
 
 class QuickMuse:
@@ -171,7 +167,7 @@ class QuickMuse:
         how, tokens = layer.self_attn, x.shape[1]
         turns = how.rope._frequencies if how.use_rope else None
         eps, position = how.qk_norm.eps, kept.offset
-        keys, values, *asked = several([how.k_proj, how.v_proj, *([] if last else [how.q_proj, how.gate_proj])], x)
+        keys, values = how.k_proj(x), how.v_proj(x)
         keys = heads(keys, how.n_kv_heads, eps=eps, turns=turns, position=position)
         values = values.reshape(1, tokens, how.n_kv_heads, -1).transpose(0, 2, 1, 3)
         keys, values = kept.update_and_fetch(keys, values)
@@ -179,10 +175,9 @@ class QuickMuse:
             x, mask, position, tokens = x[:, -1:], None, position + tokens - 1, 1
             if layer.is_sliding:
                 keys, values = (a[..., -self._model.sliding_window :, :] for a in (keys, values))
-            asked = several([how.q_proj, how.gate_proj], x)
-        queries = heads(asked[0], how.n_heads, eps=eps, turns=turns, position=position, scale=how.qk_scale_factor)
+        queries = heads(how.q_proj(x), how.n_heads, eps=eps, turns=turns, position=position, scale=how.qk_scale_factor)
         found = mx.fast.scaled_dot_product_attention(queries, keys, values, scale=how.scale, mask=mask)
-        gate = asked[1].reshape(1, tokens, how.n_heads, -1)
+        gate = how.gate_proj(x).reshape(1, tokens, how.n_heads, -1)
         return how.o_proj(_gated(found.transpose(0, 2, 1, 3), gate).reshape(1, tokens, -1))
 
 
