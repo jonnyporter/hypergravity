@@ -4017,6 +4017,12 @@ enum Copy {
         static let allowPhoneNote = "Gives this phone full shell access on your Mac. Turn off anytime to disconnect."
         // words: draft
         static let updateMac = "Update Hypergravity on your Mac to use the terminal."
+        // words: draft
+        static let closeTab = "Close tab"
+        // words: draft
+        static let endShell = "End shell"
+        // words: draft
+        static let resize = "Resize terminal"
     }
 
     enum Actions {
@@ -4060,6 +4066,12 @@ enum Copy {
         static let showAll = "Show all"
         // words: draft
         static let runsOnNewCopy = "runs on new copy"
+        // words: draft
+        static let searchPlaceholder = "Search actions"
+        // words: draft
+        static let noMatches = "No matching actions."
+        // words: draft
+        static func running(_ age: String) -> String { "running \(age)" }
     }
 
     enum Setup {
