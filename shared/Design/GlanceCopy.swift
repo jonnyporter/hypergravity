@@ -104,7 +104,7 @@ enum GlanceCopy {
     static var privacyHeading: String { tr("GlanceCopy.privacyHeading", "Widgets and Lock Screen") } // words: draft
     static var privacyToggle: String { tr("GlanceCopy.privacyToggle", "Show titles and file names on Lock Screen") } // words: draft
     static var privacyNote: String { tr("GlanceCopy.privacyNote", "Hides code, commands, file names, and titles on locked screens.") } // words: draft
-    static var noCustomSaved: String { tr("GlanceCopy.noCustomSaved", "No agent widgets saved.") } // words: draft
+    static var noCustomSaved: String { tr("GlanceCopy.noCustomSaved", "No agent widgets saved") } // words: draft
     static var removeButton: String { tr("GlanceCopy.removeButton", "Remove") } // words: draft
     static var removeFailed: String { tr("GlanceCopy.removeFailed", "Couldn’t remove widget.") } // words: draft
 

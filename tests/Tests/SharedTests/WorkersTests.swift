@@ -446,18 +446,18 @@ struct WorkersCopyTests {
         )
         #expect(
             Copy.Agents.endpointTestFailed("The request timed out.")
-                == "Couldn’t reach endpoint: The request timed out. Key stays saved."
+                == "Endpoint test failed: The request timed out. Key stays saved."
         )
         #expect(
             Copy.Agents.endpointTestFailed("  The request timed out. \n")
-                == "Couldn’t reach endpoint: The request timed out. Key stays saved."
+                == "Endpoint test failed: The request timed out. Key stays saved."
         )
-        #expect(Copy.Agents.endpointTestFailed("") == "Couldn’t reach endpoint. Key stays saved.")
-        #expect(Copy.Agents.endpointTestFailed("   \n") == "Couldn’t reach endpoint. Key stays saved.")
-        #expect(Copy.Agents.endpointTestFailed(".") == "Couldn’t reach endpoint. Key stays saved.")
+        #expect(Copy.Agents.endpointTestFailed("") == "Endpoint test failed. Key stays saved.")
+        #expect(Copy.Agents.endpointTestFailed("   \n") == "Endpoint test failed. Key stays saved.")
+        #expect(Copy.Agents.endpointTestFailed(".") == "Endpoint test failed. Key stays saved.")
         #expect(
             Copy.Agents.endpointTestFailed("timed out...")
-                == "Couldn’t reach endpoint: timed out.... Key stays saved."
+                == "Endpoint test failed: timed out.... Key stays saved."
         )
 
         let samples = [
@@ -1045,7 +1045,7 @@ struct AgentManagementRequestsTests {
             EndpointTestResponse.self,
             from: Data(#"{"ok":false,"detail":"HTTP 401 unauthorized."}"#.utf8)
         )
-        #expect(failed.statusMessage == "Couldn’t reach endpoint: HTTP 401 unauthorized. Key stays saved.")
+        #expect(failed.statusMessage == "Endpoint test failed: HTTP 401 unauthorized. Key stays saved.")
 
         let deleted = try JSONDecoder().decode(
             DeleteAgentResponse.self,
@@ -1054,8 +1054,8 @@ struct AgentManagementRequestsTests {
         #expect(deleted.deleted)
         #expect(deleted.envDir == "/tmp/accounts/work")
 
-        #expect(failed.statusMessage(hasKey: false) == "Couldn’t reach endpoint: HTTP 401 unauthorized.")
-        #expect(EndpointTestResponse(ok: false, detail: "").statusMessage(hasKey: false) == "Couldn’t reach endpoint.")
+        #expect(failed.statusMessage(hasKey: false) == "Endpoint test failed: HTTP 401 unauthorized.")
+        #expect(EndpointTestResponse(ok: false, detail: "").statusMessage(hasKey: false) == "Endpoint test failed.")
         let verbatim = EndpointTestResponse(ok: false, rawMessage: Copy.Agents.olderHelper)
         #expect(verbatim.statusMessage(hasKey: true) == Copy.Agents.olderHelper)
         #expect(verbatim.statusMessage(hasKey: false) == Copy.Agents.olderHelper)

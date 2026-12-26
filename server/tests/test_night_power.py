@@ -63,7 +63,7 @@ def test_healthy_probe_allows_two_parallel_tasks_and_exact_summary() -> None:
     assert status.max_parallel == 2
     assert status.reason is None
     assert status.reasons == []
-    assert status.summary == "Disk space 42.1 GB free (floor 5.0 GB), plugged in, cool, idle 12 min"
+    assert status.summary == "42.1 GB free disk space (minimum 5.0 GB), plugged in, cool, idle 12 min"
     assert status.power_source == "ac"
     assert status.on_battery is False
     assert status.battery_percent == 100
@@ -146,13 +146,13 @@ def test_disk_floors_multi_path_minimum_and_truncation() -> None:
     assert floor_96.can_start is False
     assert floor_96.disk_free_gb == 4.9
     assert floor_96.reason == "Free disk space fell to 4.9 GB, minimum is 4.96 GB."
-    assert "floor 4.96 GB" in floor_96.summary
+    assert "minimum 4.96 GB" in floor_96.summary
 
     floor_91 = _probe(disk_reader=lambda _: 4.90, disk_floor_gb=4.91)
     assert floor_91.can_start is False
     assert floor_91.disk_free_gb == 4.9
     assert floor_91.reason == "Free disk space fell to 4.9 GB, minimum is 4.91 GB."
-    assert "floor 4.91 GB" in floor_91.summary
+    assert "minimum 4.91 GB" in floor_91.summary
 
 
 def test_mixed_readable_and_unreadable_disks() -> None:
@@ -166,7 +166,7 @@ def test_mixed_readable_and_unreadable_disks() -> None:
     assert healthy_and_offline.disk_low_path is None
     assert healthy_and_offline.disk_readings == {"/data": 42.0, "/work/offline": None}
     assert healthy_and_offline.reason == words.NIGHT_DISK_UNREADABLE
-    assert "Disk space unknown (floor 5.0 GB)" in healthy_and_offline.summary
+    assert "Free disk space unknown (minimum 5.0 GB)" in healthy_and_offline.summary
 
     low_and_offline = _probe(
         data_dir="/data",
@@ -613,7 +613,7 @@ def test_combined_reasons_and_default_wiring(
     assert status.can_start is True
     assert status.max_parallel == 2
     assert status.disk_free_gb == 10.0
-    assert status.summary == "Disk space 10.0 GB free (floor 5.0 GB), plugged in, cool, idle 10 min"
+    assert status.summary == "10.0 GB free disk space (minimum 5.0 GB), plugged in, cool, idle 10 min"
 
     # Voice checks on drafted lines.
     for text in (

@@ -45,7 +45,7 @@ async def places(desk: Desk) -> int:
             if row.get("kind") != "ssh":
                 raise HygProblem("Choose an SSH computer.")  # words: draft
             # words: draft
-            if not await desk.confirm(f"Install the helper on {describe(row)}? Uses about 45 MB at ~/.hypergravity/remote."):
+            if not await desk.confirm(f"Install Hypergravity on {describe(row)}? Uses about 45 MB of disk space at ~/.hypergravity/remote."):
                 return FAILED
             result = await desk.mac.post(f"/api/places/{pid}/install", {"confirmed": True}, limit=180)
         else:

@@ -16,7 +16,7 @@ from .mac import HygProblem
 from .screen import Screen
 from .words import count, one_line, plain, when
 
-_OLD_HELPER = "Hypergravity is older than this version of hyg. Update the app."
+_OLD_HELPER = "Update Hypergravity on your Mac to use this command."
 _LIST_LIMIT = 50
 _SOURCE_LABELS = {
     "claude": "Claude Code",

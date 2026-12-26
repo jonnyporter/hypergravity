@@ -28,7 +28,7 @@ from .mac import KEY_CHANGED, HygProblem
 from .screen import Screen
 from .words import count, plain, short_path
 
-_OLD_HELPER = "Hypergravity is older than this version of hyg. Update the app."
+_OLD_HELPER = "Update Hypergravity on your Mac to use this command."
 _DEFAULT_COLS = 80
 _DEFAULT_ROWS = 24
 _MIN_COLS = 1

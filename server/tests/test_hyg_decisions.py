@@ -226,7 +226,7 @@ def test_safe_approval_allow_deny_later_aside_and_guard() -> None:
     delta = (parsed - datetime.now(UTC)).total_seconds()
     assert 3500 <= delta <= 3700
     assert len(sent) == 4
-    assert "1 decision still waiting." in out
+    assert "1 decision still waiting" in out
 
     # All handled cleanly returns exit 0 and hides `1 of 1` for a single item.
     sent.clear()
@@ -779,7 +779,7 @@ def test_conflicts_invisible_chars_and_quit() -> None:
     assert "Reason\\u000aMore" in out
     assert "fix\\u000anow" in err
     assert words.NOT_OFFERED in err
-    assert "4 decisions still waiting." in out
+    assert "4 decisions still waiting" in out
 
 
 def test_malformed_items_summary_matches_json_and_exit_code() -> None:

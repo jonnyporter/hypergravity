@@ -14,7 +14,7 @@ from .mac import HygProblem
 from .screen import Screen
 from .words import one_line, plain
 
-_OLD_HELPER = "Hypergravity is older than this version of hyg. Update the app."
+_OLD_HELPER = "Update Hypergravity on your Mac to use this command."
 _MAX_DIFF_LINES = 12
 _RULE_KEYS = ("rule_id", "step_run_id", "payload_sha256", "effect", "is_uncertain")
 _RULE_WHYS = frozenset({"rule_step", "external_once", "change_rule", "uncertain"})

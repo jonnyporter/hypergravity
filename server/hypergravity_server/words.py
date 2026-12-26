@@ -921,7 +921,7 @@ ALWAYS_ALLOW: Button = _i.Word("ALWAYS_ALLOW", "Always here")
 
 # The agent has a question. Opens it.
 ANSWER: Button = _i.Word("ANSWER", "Answer")
-QUESTION_PENDING: Line = "Waiting for your answer"  # words: draft
+QUESTION_PENDING: Line = _i.Word("QUESTION_PENDING", "Waiting for your answer")  # words: draft
 
 
 # The limit is used up. Another agent takes the session over and goes on.
@@ -1537,11 +1537,11 @@ FILE_IN_GIT: Sentence = _i.Word("FILE_IN_GIT", "This belongs to Git. Hypergravit
 FILE_NOT_ALLOWED: Sentence = _i.Word("FILE_NOT_ALLOWED", "macOS denied access to this file. Nothing was changed.")
 
 # words: draft
-DISK_IS_FULL: Sentence = _i.Word("DISK_IS_FULL", "Not saved, the disk is full. The file is as it was.")
+DISK_IS_FULL: Sentence = _i.Word("DISK_IS_FULL", "Not saved, the disk is full. The file is unchanged.")
 
 # The disk did not do what it was asked to, and nobody knows more.
 # words: draft
-FILE_TROUBLE: Sentence = _i.Word("FILE_TROUBLE", "Not saved, the disk reported an error. The file is as it was.")
+FILE_TROUBLE: Sentence = _i.Word("FILE_TROUBLE", "Not saved, the disk reported an error. The file is unchanged.")
 
 # For a new file, or a new name for one.
 # words: draft
@@ -1553,15 +1553,15 @@ NAME_DOES_NOT_WORK: Sentence = _i.Word("NAME_DOES_NOT_WORK", "This name can’t 
 
 # More than 2 MB. Such a file can be looked at, but not changed.
 # words: draft
-FILE_TOO_LARGE: Sentence = _i.Word("FILE_TOO_LARGE", "Files over 2 MB can’t be changed here. The file is as it was.")
+FILE_TOO_LARGE: Sentence = _i.Word("FILE_TOO_LARGE", "Files over 2 MB can’t be edited here. The file is unchanged.")
 
 # It is not a text any more, or one that would come out different when it is written.
 # words: draft
-NOT_A_TEXT: Sentence = _i.Word("NOT_A_TEXT", "Not saved, this can’t be written as text. The file is as it was.")
+NOT_A_TEXT: Sentence = _i.Word("NOT_A_TEXT", "Not saved, this file can’t be written as text. The file is unchanged.")
 
 # A program writes to the same file so often that nothing of the person fits in between.
 # words: draft
-SOMEBODY_ELSE_WRITES: Sentence = _i.Word("SOMEBODY_ELSE_WRITES", "Not saved, another program keeps writing this file. Try again in a moment.")
+SOMEBODY_ELSE_WRITES: Sentence = _i.Word("SOMEBODY_ELSE_WRITES", "Not saved, another program keeps changing this file. Try again in a moment.")
 
 # The iPhone asked for a file with keys or sent one, on a way that others in the same network could listen to.
 # words: draft
@@ -1573,7 +1573,7 @@ NO_KNOWN_PROJECT: Sentence = _i.Word("NO_KNOWN_PROJECT", "This folder isn’t on
 
 # Hypergravity was started again since, or macOS does not let it take a folder out of the Trash.
 # words: draft
-CANNOT_UNDO: Sentence = _i.Word("CANNOT_UNDO", "Couldn’t bring it back. It may still be in the Trash.")
+CANNOT_UNDO: Sentence = _i.Word("CANNOT_UNDO", "Couldn’t restore it. It may still be in the Trash.")
 
 # Somebody looks for words with a pattern that has a mistake in it.
 # words: draft
@@ -1593,7 +1593,7 @@ NOT_A_NAME_FOR_KEYS: Sentence = _i.Word("NOT_A_NAME_FOR_KEYS", "Names can only h
 
 # Too odd a mix of quotes and signs for one line. Nothing was written, and the page of the file as text can do it.
 # words: draft
-KEYS_NEED_THE_TEXT: Sentence = _i.Word("KEYS_NEED_THE_TEXT", "Nothing was saved, programs could misread this value. Edit the file as text instead.")
+KEYS_NEED_THE_TEXT: Sentence = _i.Word("KEYS_NEED_THE_TEXT", "Nothing was saved because programs could misread this value. Edit the file as text instead.")
 
 
 # An agent asked for a key to put into `.env` and waits for the person to enter or decline it.
@@ -1630,7 +1630,7 @@ COMMENT_ALREADY_SENT: Sentence = _i.Word("COMMENT_ALREADY_SENT", "This comment w
 # Reason appended to `not_landed` when parts of changed files are left out.
 # words: draft
 def part_excluded_reason(parts: int, paths: list[str]) -> Part:
-    return _i.t("part_excluded_reason", "{count} left out in {files_named}", count=count(parts, 'part'), files_named=files_named(paths))
+    return _i.t("part_excluded_reason", "{count} discarded in {files_named}", count=count(parts, 'part'), files_named=files_named(paths))
 
 
 # Full line when landing stops because parts are left out.
@@ -1649,23 +1649,23 @@ PART_CHANGED: Sentence = _i.Word("PART_CHANGED", "This section changed on disk. 
 
 # Taking back a part could not save an undo snapshot first.
 # words: draft
-COULD_NOT_SAVE_UNDO: Sentence = _i.Word("COULD_NOT_SAVE_UNDO", "Couldn’t save an undo copy for this part. Nothing was changed.")
+COULD_NOT_SAVE_UNDO: Sentence = _i.Word("COULD_NOT_SAVE_UNDO", "Couldn’t save a backup for this section. Nothing was changed.")
 
 # Someone tried to leave out a part ID that is no longer in the file.
 # words: draft
-PART_NOT_FOUND: Sentence = _i.Word("PART_NOT_FOUND", "This part is not in the file anymore.")
+PART_NOT_FOUND: Sentence = _i.Word("PART_NOT_FOUND", "This section isn’t in the file anymore.")
 
 # Someone tried to leave out a part while a merge into main is already running.
 # words: draft
-PART_LANDING_IN_PROGRESS: Sentence = _i.Word("PART_LANDING_IN_PROGRESS", "A merge is in progress. Wait for it to finish before leaving out a part.")
+PART_LANDING_IN_PROGRESS: Sentence = _i.Word("PART_LANDING_IN_PROGRESS", "A merge is in progress. Wait for it to finish before discarding a section.")
 
 # Someone targeted a secret file with part or fine actions.
 # words: draft
-SECRET_FILE_PARTS: Sentence = _i.Word("SECRET_FILE_PARTS", "Parts of a secret file can’t be changed or marked fine here.")
+SECRET_FILE_PARTS: Sentence = _i.Word("SECRET_FILE_PARTS", "Sections of a secret file can’t be changed or marked reviewed here.")
 
 # Someone tried to undo a single part of a deleted file.
 # words: draft
-PART_DELETED_WHOLE: Sentence = _i.Word("PART_DELETED_WHOLE", "This file was deleted. Restore the file as a whole instead of taking back one part.")
+PART_DELETED_WHOLE: Sentence = _i.Word("PART_DELETED_WHOLE", "This file was deleted. Restore the whole file instead of discarding a section.")
 
 # Someone tried to undo a part while the agent is still running.
 # words: draft
@@ -1684,7 +1684,7 @@ NO_REVIEW_AGENT: Sentence = _i.Word("NO_REVIEW_AGENT", "No agent ready on this M
 
 # No local model is available when reviewing locally.
 # words: draft
-NO_LOCAL_MODEL: Sentence = _i.Word("NO_LOCAL_MODEL", "No local model is ready to review these changes.")
+NO_LOCAL_MODEL: Sentence = _i.Word("NO_LOCAL_MODEL", "No model on this Mac is ready to review these changes.")
 
 # The session has no non-secret changes for a reviewer to inspect.
 # words: draft
@@ -1901,7 +1901,7 @@ ENDPOINT_BAD_RESPONSE: Part = _i.Word("ENDPOINT_BAD_RESPONSE", "Unexpected respo
 
 # words: draft
 def endpoint_test_failed(reason: str) -> Sentence:
-    return _i.t("endpoint_test_failed", "Couldn’t reach endpoint: {reason}. Key stays saved.", reason=reason)
+    return _i.t("endpoint_test_failed", "Endpoint test failed: {reason}. Key stays saved.", reason=reason)
 
 
 # ------------------------------------------------------------- notifications
@@ -1976,7 +1976,7 @@ def push_ready(phones: int) -> Sentence:
 
 # Shown by `hyg status` when paired iPhones exist but push alerts cannot send yet.
 # words: draft
-PUSH_WAITING: Sentence = _i.Word("PUSH_WAITING", "Push alerts waiting on the relay.")
+PUSH_WAITING: Sentence = _i.Word("PUSH_WAITING", "Push alerts waiting for the relay.")
 
 
 # ------------------------------------------------------------- project page
@@ -1987,7 +1987,7 @@ ALREADY_HAS_GIT: Sentence = _i.Word("ALREADY_HAS_GIT", "This folder already uses
 
 # Someone tried to start Git in the home folder or above it.
 # words: draft
-CANNOT_INIT_HERE: Sentence = _i.Word("CANNOT_INIT_HERE", "Can’t start Git in this folder.")
+CANNOT_INIT_HERE: Sentence = _i.Word("CANNOT_INIT_HERE", "Can’t set up Git in this folder.")
 
 # Someone tried to restore a checkpoint while an agent is working in that folder.
 # words: draft
@@ -2033,7 +2033,7 @@ def hook_runs(name: str, command: str | None) -> Line:
 
 # Button that saves a hook file's SHA-256 hash for this project.
 # words: draft
-TRUST_HOOK: Button = _i.Word("TRUST_HOOK", "Trust hook")
+TRUST_HOOK: Button = _i.Word("TRUST_HOOK", "Allow hook")
 
 # A previously approved Git hook changed on disk.
 # words: draft
@@ -2082,24 +2082,24 @@ def host_action_failed(name: str, action: str, detail: str) -> Sentence:
 
 # words: draft
 def host_auto_merge_unsupported(name: str, cli: str) -> Sentence:
-    return _i.t("host_auto_merge_unsupported", "{name} auto-merge isn’t available through `{cli}`. Open it on {name} to turn it on.", name=name, cli=cli)
+    return _i.t("host_auto_merge_unsupported", "{name} auto-merge isn’t available through `{cli}`. Open the pull request on {name} to turn it on.", name=name, cli=cli)
 
 
 # words: draft
 def host_ready_unsupported(name: str, cli: str) -> Sentence:
-    return _i.t("host_ready_unsupported", "Marking draft pull requests ready isn’t available through `{cli}`. Open it on {name}.", cli=cli, name=name)
+    return _i.t("host_ready_unsupported", "Marking a draft pull request ready isn’t available through `{cli}`. Open it on {name}.", cli=cli, name=name)
 
 
 # words: draft
 def host_reply_unsupported(name: str, cli: str) -> Sentence:
-    return _i.t("host_reply_unsupported", "Replying to review threads isn’t available through `{cli}`. Open it on {name}.", cli=cli, name=name)
+    return _i.t("host_reply_unsupported", "Replying to review comments isn’t available through `{cli}`. Open the pull request on {name}.", cli=cli, name=name)
 
 
 # words: draft
 def host_account_mismatch(name: str, account: str, active: str | None, typed: str) -> Sentence:
     if active:
-        return _fit_sentence(_i.t("host_account_mismatch", "{name} is signed in as {active}, not {account}. Switch accounts in Terminal, or run `{typed}`", name=name, active=active, account=account, typed=typed))
-    return _fit_sentence(_i.t("host_account_mismatch.2", "Couldn’t confirm {name} is signed in as {account}. Run `{typed}` in Terminal", name=name, account=account, typed=typed))
+        return _fit_sentence(_i.t("host_account_mismatch", "Signed in to {name} as {active}, not {account}. Switch accounts in Terminal, or run `{typed}`", name=name, active=active, account=account, typed=typed))
+    return _fit_sentence(_i.t("host_account_mismatch.2", "Couldn’t confirm you’re signed in to {name} as {account}. Run `{typed}` in Terminal", name=name, account=account, typed=typed))
 
 
 # words: draft
@@ -2179,7 +2179,7 @@ def batch_halted_lost(lines: int, branch: str | None) -> Sentence:
 BATCH_ALREADY_RUNNING: Sentence = _i.Word("BATCH_ALREADY_RUNNING", "A merge queue is already running for this project.")
 
 # words: draft
-BATCH_EMPTY: Sentence = _i.Word("BATCH_EMPTY", "Select at least one session to merge.")
+BATCH_EMPTY: Sentence = _i.Word("BATCH_EMPTY", "Select at least 1 session to merge.")
 
 # words: draft
 BATCH_TARGET_CHANGED: Sentence = _i.Word("BATCH_TARGET_CHANGED", "The target branch changed, so nothing was queued.")
@@ -2191,7 +2191,7 @@ BATCH_NOT_ELIGIBLE: Sentence = _i.Word("BATCH_NOT_ELIGIBLE", "One or more sessio
 BATCH_STATE_CHANGED: Sentence = _i.Word("BATCH_STATE_CHANGED", "Session state changed, so nothing was queued.")
 
 BATCH_FILES_CHANGED: Sentence = _i.Word("BATCH_FILES_CHANGED", "The files changed while waiting to merge.")  # words: draft
-BATCH_CHECK_FAILED: Line = _i.Word("BATCH_CHECK_FAILED", "Checks failed after taking in changes")  # words: draft
+BATCH_CHECK_FAILED: Line = _i.Word("BATCH_CHECK_FAILED", "Checks failed after merging changes")  # words: draft
 BATCH_NOT_MERGED: Line = _i.Word("BATCH_NOT_MERGED", "Queue stopped, changes kept in the copy")  # words: draft
 BATCH_UNPROVEN: Line = _i.Word("BATCH_UNPROVEN", "Couldn’t verify every line after the merge")  # words: draft
 
@@ -2202,16 +2202,16 @@ BATCH_UNPROVEN: Line = _i.Word("BATCH_UNPROVEN", "Couldn’t verify every line a
 # words: draft
 def advice_saving(recommended: str, plan_name: str, until: str | None) -> Line:
     if until:
-        return _i.t("advice_saving", "Small fixes suggest {recommended} until {value}", recommended=recommended, value=until.removeprefix('at '))
-    return _i.t("advice_saving.2", "Small fixes suggest {recommended} while {plan_name} catches up", recommended=recommended, plan_name=plan_name)
+        return _i.t("advice_saving", "Suggesting {recommended} for small fixes until {value}", recommended=recommended, value=until.removeprefix('at '))
+    return _i.t("advice_saving.2", "Suggesting {recommended} for small fixes while {plan_name} catches up", recommended=recommended, plan_name=plan_name)
 
 
 # Task-level pacing note when a subscription limit is reached.
 # words: draft
 def advice_used_up(recommended: str, plan_name: str, until: str | None) -> Line:
     if until:
-        return _i.t("advice_used_up", "{plan_name} limit resets {until}, small fixes suggest {recommended}", plan_name=plan_name, until=until, recommended=recommended)
-    return _i.t("advice_used_up.2", "{plan_name} limit reached, small fixes suggest {recommended}", plan_name=plan_name, recommended=recommended)
+        return _i.t("advice_used_up", "{plan_name} limit resets {until}, suggesting {recommended} for small fixes", plan_name=plan_name, until=until, recommended=recommended)
+    return _i.t("advice_used_up.2", "{plan_name} limit reached, suggesting {recommended} for small fixes", plan_name=plan_name, recommended=recommended)
 
 
 # Task-level pacing note when a subscription has room.
@@ -2372,7 +2372,7 @@ OUTSIDE_COMMANDS_NOTE: Sentence = _i.Word("OUTSIDE_COMMANDS_NOTE", "Commands alr
 
 # Button clearing session taint.
 # words: draft
-RESET_CARE: Button = _i.Word("RESET_CARE", "Reset care")
+RESET_CARE: Button = _i.Word("RESET_CARE", "Restore mode")
 
 # Confirmation heading for clearing session taint.
 # words: draft
@@ -2398,13 +2398,13 @@ UPDATE_FOR_TOOLS: Sentence = _i.Word("UPDATE_FOR_TOOLS", "Update Hypergravity on
 # Error line when one MCP server fails to start while others remain usable.
 # words: draft
 def server_did_not_start(name: str) -> Sentence:
-    return _i.t("server_did_not_start", "{name} couldn’t start. Other servers still work.", name=name)
+    return _i.t("server_did_not_start", "{name} couldn’t start. Other MCP servers still work.", name=name)
 
 
 # Boundary note shown on external agents describing what taint protection covers.
 # words: draft
 EXTERNAL_TAINT_BOUNDARY: Sentence = (
-    _i.Word("EXTERNAL_TAINT_BOUNDARY", "Hypergravity checks every tool call it mediates. Built-in actions or commands already started by this agent can’t be stopped mid-turn.")
+    _i.Word("EXTERNAL_TAINT_BOUNDARY", "Hypergravity checks every tool call it handles. Built-in actions or commands already started by this agent can’t be stopped mid-turn.")
 )
 
 
@@ -2430,7 +2430,7 @@ BAD_ACTION_FIELDS: Sentence = _i.Word("BAD_ACTION_FIELDS", "Enter a name and com
 
 # A paired phone tried to open or control a terminal without explicit Mac approval.
 # words: draft
-TERMINAL_NOT_ALLOWED: Sentence = _i.Word("TERMINAL_NOT_ALLOWED", "Terminal access isn’t enabled for this phone.")
+TERMINAL_NOT_ALLOWED: Sentence = _i.Word("TERMINAL_NOT_ALLOWED", "Terminal access isn’t enabled for this device.")
 
 # A session already reached the active terminal cap.
 # words: draft
@@ -2474,7 +2474,7 @@ NIGHT_LOW_MEMORY: Sentence = _i.Word("NIGHT_LOW_MEMORY", "Low memory, waiting to
 
 # words: draft
 NIGHT_LOW_MEMORY_LOCAL_PAUSED: Sentence = (
-    _i.Word("NIGHT_LOW_MEMORY_LOCAL_PAUSED", "Low memory, pausing local tasks and running 1 at a time.")
+    _i.Word("NIGHT_LOW_MEMORY_LOCAL_PAUSED", "Low memory, pausing models on this Mac and running 1 task at a time.")
 )
 
 # words: draft
@@ -2560,10 +2560,10 @@ def night_power_summary(
     memory_part: Part | None = None,
 ) -> str:
     if disk_free_gb is None:
-        disk_part = _i.t("night_power_summary", "Disk space unknown (floor {_night_floor_gb} GB)", _night_floor_gb=_night_floor_gb(disk_floor_gb))
+        disk_part = _i.t("night_power_summary", "Free disk space unknown (minimum {_night_floor_gb} GB)", _night_floor_gb=_night_floor_gb(disk_floor_gb))
     else:
         disk_part = (
-            _i.t("night_power_summary.2", "Disk space {_night_gb} GB free (floor {_night_floor_gb} GB)", _night_gb=_night_gb(disk_free_gb), _night_floor_gb=_night_floor_gb(disk_floor_gb))
+            _i.t("night_power_summary.2", "{_night_gb} GB free disk space (minimum {_night_floor_gb} GB)", _night_gb=_night_gb(disk_free_gb), _night_floor_gb=_night_floor_gb(disk_floor_gb))
         )
     parts = [disk_part, power_part, thermal_part]
     if memory_part:
@@ -2654,7 +2654,7 @@ NIGHT_UNCOMMITTED_SAVED: Sentence = _i.Word("NIGHT_UNCOMMITTED_SAVED", "Stopped 
 NIGHT_NEEDS_REVIEW: Sentence = _i.Word("NIGHT_NEEDS_REVIEW", "Review this task’s copy before continuing.")
 
 # words: draft
-NIGHT_RESTRICTED_SANDBOX: Sentence = _i.Word("NIGHT_RESTRICTED_SANDBOX", "Night shift doesn’t allow unrestricted sandbox mode.")
+NIGHT_RESTRICTED_SANDBOX: Sentence = _i.Word("NIGHT_RESTRICTED_SANDBOX", "Night shift doesn’t allow unrestricted access.")
 
 # words: draft
 NIGHT_NO_TASKS: Sentence = _i.Word("NIGHT_NO_TASKS", "No tasks queued for tonight.")
@@ -2663,7 +2663,7 @@ NIGHT_NO_TASKS: Sentence = _i.Word("NIGHT_NO_TASKS", "No tasks queued for tonigh
 NIGHT_ALREADY_RUNNING: Sentence = _i.Word("NIGHT_ALREADY_RUNNING", "Night shift is already running.")
 
 # words: draft
-NIGHT_NO_ACTIVE_SHIFT: Sentence = _i.Word("NIGHT_NO_ACTIVE_SHIFT", "No active night shift.")
+NIGHT_NO_ACTIVE_SHIFT: Sentence = _i.Word("NIGHT_NO_ACTIVE_SHIFT", "Night shift isn’t running.")
 
 # words: draft
 NIGHT_PLAN_CHANGED: Sentence = _i.Word("NIGHT_PLAN_CHANGED", "Tonight’s plan changed. Review it before starting.")
@@ -2825,7 +2825,7 @@ GROUP_PART_LAND_BLOCKED: Sentence = _i.Word("GROUP_PART_LAND_BLOCKED", "Merge th
 
 # Tried to start a split plan using a local model while no local engine is running.
 # words: draft
-GROUP_NO_LOCAL_ENGINE: Sentence = _i.Word("GROUP_NO_LOCAL_ENGINE", "No local model engine is running.")
+GROUP_NO_LOCAL_ENGINE: Sentence = _i.Word("GROUP_NO_LOCAL_ENGINE", "The model runner on this Mac isn’t running.")
 
 # Tried to save or start a split plan with a secret in a part ID or target branch name.
 # words: draft
@@ -2859,7 +2859,7 @@ def group_landing_line(target: str) -> Line:
 
 # words: draft
 def group_part_waiting(target: str) -> Line:
-    return _i.t("group_part_waiting", "Waiting for group merge into {target}", target=target)
+    return _i.t("group_part_waiting", "Waiting for split plan to merge into {target}", target=target)
 
 
 # words: draft
@@ -2899,7 +2899,7 @@ ARCHIVE_UNSUPPORTED: Sentence = _i.Word("ARCHIVE_UNSUPPORTED", "Can’t read thi
 
 # An archive could not be parsed because it is damaged or uses an unsupported method.
 # words: draft
-ARCHIVE_CORRUPT: Sentence = _i.Word("ARCHIVE_CORRUPT", "Couldn’t read this archive. It stayed unchanged on disk.")
+ARCHIVE_CORRUPT: Sentence = _i.Word("ARCHIVE_CORRUPT", "Couldn’t read this archive. Nothing was changed.")
 
 # The requested item is not in the archive.
 # words: draft
@@ -2915,7 +2915,7 @@ ARCHIVE_ENTRY_ENCRYPTED: Sentence = _i.Word("ARCHIVE_ENTRY_ENCRYPTED", "This ite
 
 # An archive item exceeds the safe preview size or compression ratio limit.
 # words: draft
-ARCHIVE_ENTRY_TOO_LARGE: Sentence = _i.Word("ARCHIVE_ENTRY_TOO_LARGE", "Entry is too large to preview safely.")
+ARCHIVE_ENTRY_TOO_LARGE: Sentence = _i.Word("ARCHIVE_ENTRY_TOO_LARGE", "This item is too large to preview safely.")
 
 # An archive item is binary or uses an unsupported encoding.
 # words: draft
@@ -2935,11 +2935,11 @@ MCP_APP_BAD_URI: Sentence = _i.Word("MCP_APP_BAD_URI", "This preview address isn
 
 # The MCP server named in an MCP App preview request does not exist.
 # words: draft
-MCP_APP_SERVER_NOT_FOUND: Sentence = _i.Word("MCP_APP_SERVER_NOT_FOUND", "This tool server wasn’t found.")
+MCP_APP_SERVER_NOT_FOUND: Sentence = _i.Word("MCP_APP_SERVER_NOT_FOUND", "This MCP server wasn’t found.")
 
 # The MCP server named in an MCP App preview request is turned off.
 # words: draft
-MCP_APP_SERVER_DISABLED: Sentence = _i.Word("MCP_APP_SERVER_DISABLED", "Turn on this tool server to load its preview.")
+MCP_APP_SERVER_DISABLED: Sentence = _i.Word("MCP_APP_SERVER_DISABLED", "Turn on this MCP server to load its preview.")
 
 # The MCP server cannot serve the requested interactive preview right now.
 # words: draft
@@ -2947,7 +2947,7 @@ MCP_APP_UNAVAILABLE: Sentence = _i.Word("MCP_APP_UNAVAILABLE", "Couldn’t load 
 
 # The requested ui:// URI does not match an enabled tool on that server.
 # words: draft
-MCP_APP_NOT_ALLOWED: Sentence = _i.Word("MCP_APP_NOT_ALLOWED", "This preview isn’t offered by an enabled tool on that server.")
+MCP_APP_NOT_ALLOWED: Sentence = _i.Word("MCP_APP_NOT_ALLOWED", "This preview isn’t offered by an enabled tool on that MCP server.")
 
 # The MCP App resource did not use text/html;profile=mcp-app with text content.
 # words: draft
@@ -2975,7 +2975,7 @@ NO_DOCS_HELPER: Sentence = _i.Word("NO_DOCS_HELPER", "Can’t read PDFs. A requi
 
 # The document helper binary stopped or returned an invalid reply.
 # words: draft
-DOC_HELPER_FAILED: Sentence = _i.Word("DOC_HELPER_FAILED", "Couldn’t read this PDF. It stayed unchanged on disk.")
+DOC_HELPER_FAILED: Sentence = _i.Word("DOC_HELPER_FAILED", "Couldn’t read this PDF. The file is unchanged.")
 
 # The document helper binary exceeded its timeout.
 # words: draft
@@ -3066,7 +3066,7 @@ ENGINE_UNAVAILABLE: Sentence = _i.Word("ENGINE_UNAVAILABLE", "Can’t check runn
 # A booted simulator is already free when another simulator boot is requested.
 # words: draft
 def simulator_already_booted(name: str) -> Sentence:
-    return _i.t("simulator_already_booted", "{name} is already booted and free. Use it to save memory.", name=name)
+    return _i.t("simulator_already_booted", "{name} is already running and available. Use it to save memory.", name=name)
 
 
 # No iOS simulator or simctl tool is available on this Mac.
@@ -3144,8 +3144,8 @@ def wants_to_submit(action: str, origin: str | None = None) -> Line:
 def signed_in_look(origin: str | None = None) -> Line:
     cleaned = (origin or "").strip()
     if not cleaned:
-        return _i.t("signed_in_look", "Waiting to look at signed-in page")
-    return _fit_with_origin(_i.t("signed_in_look.2", "Waiting to look at signed-in "), cleaned)
+        return _i.t("signed_in_look", "Waiting to view a signed-in page")
+    return _fit_with_origin(_i.t("signed_in_look.2", "Waiting to view signed-in "), cleaned)
 
 
 # Error when browser tools are called with no Mac Preview view attached.
@@ -3154,7 +3154,7 @@ OPEN_MAC_VIEW: Sentence = _i.Word("OPEN_MAC_VIEW", "Open Preview on your Mac to 
 
 # Error when an attached Mac Preview view does not answer a browser_command in time.
 # words: draft
-BROWSER_TIMED_OUT: Sentence = _i.Word("BROWSER_TIMED_OUT", "Preview didn’t respond in time.")
+BROWSER_TIMED_OUT: Sentence = _i.Word("BROWSER_TIMED_OUT", "Preview timed out.")
 
 # Error when a preview address uses a disallowed scheme or non-project port.
 # words: draft
@@ -3276,7 +3276,7 @@ NO_REMOTE_LOCAL_ONLY: Note = _i.Word("NO_REMOTE_LOCAL_ONLY", "No remote, local o
 
 # Shown beside a partial multi-repository merge.
 # words: draft
-MULTI_PARTIAL_NOTE: Sentence = _i.Word("MULTI_PARTIAL_NOTE", "Review per-repository state before retrying.")
+MULTI_PARTIAL_NOTE: Sentence = _i.Word("MULTI_PARTIAL_NOTE", "Review each repository before retrying.")
 
 # Shown when a merge stopped after a crash before any branch moved.
 # words: draft
@@ -3411,9 +3411,9 @@ def multi_clash(clash_names: list[str], waiting_names: list[str]) -> Line:
 def multi_clash_note(clash_names: list[str], repo_count: int = 2) -> Note:
     if len(clash_names) == 1:
         if repo_count == 2:
-            prefix = _i.t("multi_clash_note", "Both repositories wait until ")
+            prefix = _i.t("multi_clash_note", "Both repositories are waiting until ")
         elif repo_count > 2:
-            prefix = _i.t("multi_clash_note.2", "All {repo_count} repositories wait until ", repo_count=repo_count) if repo_count < 100 else _i.t("multi_clash_note.3", "All repositories wait until ")
+            prefix = _i.t("multi_clash_note.2", "All {repo_count} repositories are waiting until ", repo_count=repo_count) if repo_count < 100 else _i.t("multi_clash_note.3", "All repositories are waiting until ")
         else:
             prefix = _i.t("multi_clash_note.4", "Waiting until ")
         suffix = _i.t("multi_clash_note.5", " is resolved")
@@ -3470,7 +3470,7 @@ def multi_partial(merged_names: list[str], unmerged_names: list[str]) -> Line:
     if not unmerged_names:
         return _fit_short(_i.t("multi_partial", "{_repo_list} merged", _repo_list=_repo_list(merged_names, 53)))
     if not merged_names:
-        return _fit_short(_i.t("multi_partial.2", "{_repo_list} wasn’t merged", _repo_list=_repo_list(unmerged_names, 46)))
+        return _fit_short(_i.t("multi_partial.2", "{_repo_list} didn’t merge", _repo_list=_repo_list(unmerged_names, 46)))
     room = 60 - len(_i.t("multi_partial.3", " merged,  didn’t"))
     merged_room = max(room // 2, 6)
     merged_label = _repo_list(merged_names, merged_room)
@@ -3481,7 +3481,7 @@ def multi_partial(merged_names: list[str], unmerged_names: list[str]) -> Line:
 # Note when rollback skipped a repository whose target branch moved.
 # words: draft
 def multi_unsafe_note(unsafe_names: list[str], branch: str | None) -> Sentence:
-    target = branch or _i.t("multi_unsafe_note", "target")
+    target = branch or _i.t("multi_unsafe_note", "the target branch")
     who = _repo_list(unsafe_names, 48)
     return _fit_sentence(
         _i.t("multi_unsafe_note.2", "Couldn’t revert {who} because {target} moved. Nothing was overwritten.", who=who, target=target)
@@ -3509,8 +3509,8 @@ def multi_push_refused(pushed_names: list[str], refused_names: list[str]) -> Lin
 # words: draft
 def multi_push_refused_note(pushed_names: list[str]) -> Sentence:
     if len(pushed_names) == 1:
-        return _fit_sentence(_i.t("multi_push_refused_note", "Remote {_short_repo_name} wasn’t changed.", _short_repo_name=_short_repo_name(pushed_names[0], 60)))
-    return _fit_sentence(_i.t("multi_push_refused_note.2", "Remotes for {_repo_list} weren’t changed.", _repo_list=_repo_list(pushed_names, 60)))
+        return _fit_sentence(_i.t("multi_push_refused_note", "The remote for {_short_repo_name} wasn’t reverted.", _short_repo_name=_short_repo_name(pushed_names[0], 60)))
+    return _fit_sentence(_i.t("multi_push_refused_note.2", "Remotes for {_repo_list} weren’t reverted.", _repo_list=_repo_list(pushed_names, 60)))
 
 
 # Line after a restart found a push partly finished.
@@ -3661,9 +3661,9 @@ def multi_undo_push_blocked(repo_name: str, remote_name: str) -> Sentence:
 # Explains why Undo merge refused because a target branch moved.
 # words: draft
 def multi_undo_moved_blocked(repo_name: str, branch: str | None) -> Sentence:
-    target = branch or _i.t("multi_undo_moved_blocked", "target")
+    target = branch or _i.t("multi_undo_moved_blocked", "the target branch")
     return _fit_sentence(
-        _i.t("multi_undo_moved_blocked.2", "Couldn’t undo merge because {target} moved in {_short_repo_name}. Nothing changed.", target=target, _short_repo_name=_short_repo_name(repo_name, 40))
+        _i.t("multi_undo_moved_blocked.2", "Couldn’t undo merge because {target} moved in {_short_repo_name}. Nothing was changed.", target=target, _short_repo_name=_short_repo_name(repo_name, 40))
     )
 
 
@@ -3737,7 +3737,7 @@ IMPORT_NOT_FOUND: Sentence = _i.Word("IMPORT_NOT_FOUND", "This conversation wasn
 
 # Tried to continue an imported conversation whose source file was removed.
 # words: draft
-IMPORT_FILE_MISSING: Sentence = _i.Word("IMPORT_FILE_MISSING", "The original file was removed. You can start with the cached summary.")
+IMPORT_FILE_MISSING: Sentence = _i.Word("IMPORT_FILE_MISSING", "The original file was removed. You can start with the saved summary.")
 
 # Tried to start a scan or clear the index while another scan is still running.
 # words: draft
@@ -3782,7 +3782,7 @@ def key_invalid_modifier(modifier: str) -> Sentence:
 # A keybinding uses an unsupported context name.
 # words: draft
 def key_invalid_context(context: str) -> Sentence:
-    return _i.t("key_invalid_context", "Unrecognized context: {context}.", context=context)
+    return _i.t("key_invalid_context", "Unrecognized scope: {context}.", context=context)
 
 
 # A keybinding uses a shortcut reserved by macOS.
@@ -3841,7 +3841,7 @@ PHONE_SESSION_READ_ONLY: Sentence = _i.Word("PHONE_SESSION_READ_ONLY", "Copied f
 
 # Creating or rotating a web message secret when Keychain cannot provide the encryption key.
 # words: draft
-RULE_KEY_UNAVAILABLE: Sentence = _i.Word("RULE_KEY_UNAVAILABLE", "Can’t save web message secret because the Mac Keychain key is unavailable.")
+RULE_KEY_UNAVAILABLE: Sentence = _i.Word("RULE_KEY_UNAVAILABLE", "Couldn’t access your Mac’s Keychain to save the web message secret.")
 
 # Saving a rule file or instruction file whose contents moved since it was reviewed.
 # words: draft
@@ -3864,7 +3864,7 @@ RULE_FAILED_THREE: Sentence = _i.Word("RULE_FAILED_THREE", "Failed 3 times, stop
 
 # Shown when a rule TOML file on disk no longer matches the approved hash.
 # words: draft
-RULE_FILE_CHANGED: Sentence = _i.Word("RULE_FILE_CHANGED", "Rule file changed. Review it before turning back on.")
+RULE_FILE_CHANGED: Sentence = _i.Word("RULE_FILE_CHANGED", "Rule file changed. Review it before turning the rule back on.")
 
 # Shown when rules pause globally due to low disk space or ENOSPC.
 # words: draft
@@ -3885,7 +3885,7 @@ RULE_EXTERNAL_BUDGET: Sentence = _i.Word("RULE_EXTERNAL_BUDGET", "This agent rep
 
 # Shown when a rule tries to edit files or run commands in a folder without Git.
 # words: draft
-RULE_NON_GIT_ASK_ONLY: Sentence = _i.Word("RULE_NON_GIT_ASK_ONLY", "Projects without Git only allow read-only ask rules.")
+RULE_NON_GIT_ASK_ONLY: Sentence = _i.Word("RULE_NON_GIT_ASK_ONLY", "Projects without Git only allow read-only Ask rules.")
 
 # Shown when the global rules kill switch is enabled.
 # words: draft
@@ -3901,7 +3901,7 @@ RULE_TIME_BUDGET: Sentence = _i.Word("RULE_TIME_BUDGET", "Stopped at the time li
 
 # Shown when a rule run exceeds its max_tokens budget.
 # words: draft
-RULE_TOKEN_BUDGET: Sentence = _i.Word("RULE_TOKEN_BUDGET", "Stopped at the token limit for this rule.")
+RULE_TOKEN_BUDGET: Sentence = _i.Word("RULE_TOKEN_BUDGET", "Stopped at the usage limit for this rule.")
 
 # Shown when a second run is requested while the same rule is already running.
 # words: draft
@@ -3915,7 +3915,7 @@ RULE_DECISION_CONFLICT: Sentence = _i.Word("RULE_DECISION_CONFLICT", "This step 
 
 # Shown when macOS Seatbelt cannot sandbox a rule command.
 # words: draft
-RULE_SANDBOX_UNAVAILABLE: Sentence = _i.Word("RULE_SANDBOX_UNAVAILABLE", "This Mac can’t sandbox rule commands, so the command didn’t run.")
+RULE_SANDBOX_UNAVAILABLE: Sentence = _i.Word("RULE_SANDBOX_UNAVAILABLE", "Command didn’t run because this Mac can’t restrict rule commands.")
 
 
 # Shown when a rule stops after a configured consecutive failure count.
@@ -4044,7 +4044,7 @@ def week_empty(days: int) -> Sentence:
 
 # words: draft
 def week_in_main(sessions: int, lines: int, branch: str | None) -> Line:
-    verb = _i.t("week_in_main", "reached {branch}", branch=branch) if branch else _i.t("week_in_main.2", "merged")
+    verb = _i.t("week_in_main", "merged into {branch}", branch=branch) if branch else _i.t("week_in_main.2", "merged")
     base = _i.t("week_in_main.3", "{count} {verb}", count=count(sessions, 'session'), verb=verb)
     if lines > 0:
         return _i.t("week_in_main.4", "{base}, {count} verified", base=base, count=count(lines, 'line'))
@@ -4089,7 +4089,7 @@ def week_guard_caught(total: int, label: str, *, stopped: bool) -> Line:
 def week_rework_agent(name: str, in_main: int, needed_fixes: int, undone: int) -> Line:
     parts = [_i.t("week_rework_agent", "{in_main} in main", in_main=_i.number(in_main, ","))]
     if needed_fixes:
-        fix_word = _i.tn("week_rework_agent.2", needed_fixes, {"one": "fix", "other": "fixes"})
+        fix_word = _i.tn("week_rework_agent.2", needed_fixes, {"one": "a fix", "other": "fixes"})
         parts.append(_i.t("week_rework_agent.3", "{needed_fixes} needed {fix_word}", needed_fixes=_i.number(needed_fixes, ","), fix_word=fix_word))
     if undone:
         parts.append(_i.t("week_rework_agent.4", "{undone} undone", undone=_i.number(undone, ",")))
@@ -4122,7 +4122,7 @@ def week_item_lines(lines: int) -> Note:
 
 # words: draft
 def week_item_in_main(branch: str | None) -> Note:
-    return _i.t("week_item_in_main", "Reached {branch}", branch=branch) if branch else _i.t("week_item_in_main.2", "Merged")
+    return _i.t("week_item_in_main", "Merged into {branch}", branch=branch) if branch else _i.t("week_item_in_main.2", "Merged")
 
 
 # words: draft
@@ -4178,15 +4178,15 @@ NOT_SSH_PLACE: Sentence = _i.Word("NOT_SSH_PLACE", "That action is only for SSH 
 
 # Tried to install an SSH helper without confirmation.
 # words: draft
-INSTALL_CONFIRM_REQUIRED: Sentence = _i.Word("INSTALL_CONFIRM_REQUIRED", "Confirm installation before adding the helper.")
+INSTALL_CONFIRM_REQUIRED: Sentence = _i.Word("INSTALL_CONFIRM_REQUIRED", "Confirm before installing Hypergravity.")
 
 # Tried to install an SSH helper when no verified bundle is available.
 # words: draft
-INSTALL_BUNDLE_MISSING: Sentence = _i.Word("INSTALL_BUNDLE_MISSING", "No helper bundle is available for that computer yet.")
+INSTALL_BUNDLE_MISSING: Sentence = _i.Word("INSTALL_BUNDLE_MISSING", "No Hypergravity installer is available for that computer yet.")
 
 # Tried to remove an SSH helper without confirmation.
 # words: draft
-REMOVE_CONFIRM_REQUIRED: Sentence = _i.Word("REMOVE_CONFIRM_REQUIRED", "Confirm removal before deleting the helper.")
+REMOVE_CONFIRM_REQUIRED: Sentence = _i.Word("REMOVE_CONFIRM_REQUIRED", "Confirm before removing Hypergravity.")
 
 # Tried to forward a port outside 1024..65535.
 # words: draft
@@ -4297,7 +4297,7 @@ AUDIO_INVALID: Sentence = (
 # The uploaded audio clip uses a format other than audio/mp4.
 # words: draft
 AUDIO_BAD_FORMAT: Sentence = (
-    _i.Word("AUDIO_BAD_FORMAT", "Only audio/mp4 clips are supported. Record a clip again or dictate instead.")
+    _i.Word("AUDIO_BAD_FORMAT", "Only MP4 audio clips are supported. Record again or dictate instead.")
 )
 # Session move requested to the same computer that already holds it.
 # words: draft
@@ -4341,11 +4341,11 @@ MOVE_CONFLICT: Sentence = _i.Word("MOVE_CONFLICT", "This move no longer matches 
 
 # Incoming move archive failed SHA-256 verification.
 # words: draft
-MOVE_CHECKSUM_MISMATCH: Sentence = _i.Word("MOVE_CHECKSUM_MISMATCH", "Move checksum didn’t match. Nothing was changed.")
+MOVE_CHECKSUM_MISMATCH: Sentence = _i.Word("MOVE_CHECKSUM_MISMATCH", "Couldn’t verify the moved session. Nothing was changed. Try again.")
 
 # Transport dropped mid-move.
 # words: draft
-MOVE_DROPPED: Sentence = _i.Word("MOVE_DROPPED", "Connection dropped during move.")
+MOVE_DROPPED: Sentence = _i.Word("MOVE_DROPPED", "Connection dropped during the move.")
 
 
 # Write blocked while a session is transferring, verifying, or awaiting finalize.
@@ -4353,7 +4353,7 @@ MOVE_DROPPED: Sentence = _i.Word("MOVE_DROPPED", "Connection dropped during move
 def move_in_progress(place_name: str | None = None) -> Sentence:
     if place_name:
         return _i.t("move_in_progress", "Moving to {place_name}. Wait until it finishes.", place_name=place_name)
-    return _i.t("move_in_progress.2", "This session is moving right now. Wait until it finishes.")
+    return _i.t("move_in_progress.2", "Moving this session. Wait until it finishes.")
 
 
 # Write blocked because another place owns this session.
@@ -4361,7 +4361,7 @@ def move_in_progress(place_name: str | None = None) -> Sentence:
 def move_held_elsewhere(place_name: str | None = None) -> Sentence:
     if place_name:
         return _i.t("move_held_elsewhere", "This session is on {place_name}. Open it there or fork it here.", place_name=place_name)
-    return _i.t("move_held_elsewhere.2", "This session is held on another computer. Fork it here to keep working.")
+    return _i.t("move_held_elsewhere.2", "This session is on another computer. Fork it here to keep working.")
 
 
 # Move refused because Git history tracks one or more secret files.
@@ -4369,10 +4369,10 @@ def move_held_elsewhere(place_name: str | None = None) -> Sentence:
 def move_blocked_by_secrets(paths: list[str]) -> Sentence:
     shown = _i.listed(paths[:5])
     more = _i.t("move_blocked_by_secrets", " and {value} more", value=len(paths) - 5) if len(paths) > 5 else ""
-    return _i.t("move_blocked_by_secrets.2", "Tracked secret files block moving: {shown}{more}.", shown=shown, more=more)
+    return _i.t("move_blocked_by_secrets.2", "Can’t move this session. Secrets tracked in Git: {shown}{more}.", shown=shown, more=more)
 
 # words: draft
-MOVE_HISTORY_SECRET: Sentence = _i.Word("MOVE_HISTORY_SECRET", "A possible secret in the project history blocked the move.")
+MOVE_HISTORY_SECRET: Sentence = _i.Word("MOVE_HISTORY_SECRET", "Can’t move this session. Project history may contain a secret.")
 
 
 def multi_progress(step: str, name: str) -> str:

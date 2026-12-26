@@ -14,7 +14,7 @@ from .screen import Screen
 from .words import plain
 
 _NOT_RUNNING = "Hypergravity isn’t running. Open the app or run hyg open."
-_OLD_HELPER = "Hypergravity is older than this version of hyg. Update the app."
+_OLD_HELPER = "Update Hypergravity on your Mac to use this command."
 _UNREACHABLE = frozenset({"Hypergravity timed out.", "Hypergravity stopped responding."})
 
 

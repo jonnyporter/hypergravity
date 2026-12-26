@@ -487,9 +487,9 @@ def test_clash_rollback_partial_push_refused_and_crash_states() -> None:
     )
     assert w_clash.state == "needs_you"
     assert w_clash.why == "clash"
-    assert w_clash.line == "Clash in app, api wasn’t merged"
+    assert w_clash.line == "Clash in app, api didn’t merge"
     assert w_clash.next is not None and w_clash.next.do == "fix_clash"
-    assert w_clash.next.note == "Both repositories wait until app is resolved"
+    assert w_clash.next.note == "Both repositories are waiting until app is resolved"
     assert [other.do for other in w_clash.also] == ["show_clash"]
 
     # Rollback after mid-apply failure.
@@ -526,7 +526,7 @@ def test_clash_rollback_partial_push_refused_and_crash_states() -> None:
     assert w_partial.line == "api merged, app didn’t"
     assert w_partial.next is not None and w_partial.next.do == "land"
     assert w_partial.next.title == "Retry remaining"
-    assert w_partial.next.note == "Review per-repository state before retrying."
+    assert w_partial.next.note == "Review each repository before retrying."
     assert [other.do for other in w_partial.also] == ["undo_merge"]
 
     # Partial merge where earlier repo cannot safely revert hides Revert merged.
@@ -566,7 +566,7 @@ def test_clash_rollback_partial_push_refused_and_crash_states() -> None:
     assert w_push.line == "Pushed api, app push refused"
     assert w_push.next is not None and w_push.next.do == "push_all"
     assert w_push.next.title == "Retry app"
-    assert w_push.next.note == "Remote api wasn’t changed."
+    assert w_push.next.note == "The remote for api wasn’t reverted."
     assert [other.do for other in w_push.also] == ["pull_request"]
 
     # Crash interrupted cleanly before any branch moved.
@@ -643,7 +643,7 @@ def test_long_names_stay_within_line_cap() -> None:
     line = words.multi_clash([long_name], ["api"])
     assert len(line) <= 60
     assert line.startswith("Clash in billing-")
-    assert "api wasn’t merged" in line
+    assert "api didn’t merge" in line
 
     rolled = words.multi_rolled_back("release-2026-12-main", [long_name], ["payments-api-service"])
     assert len(rolled) <= 60
@@ -734,14 +734,14 @@ def test_multi_repo_words_match_contract_drafts_and_avoid_banned_jargon() -> Non
         words.multi_changes_summary(2, 1),
         words.NO_REMOTE_LOCAL_ONLY,
     ]
-    assert samples[0] == "Clash in app, api wasn’t merged"
+    assert samples[0] == "Clash in app, api didn’t merge"
     assert samples[2] == "Checks failed in api, nothing merged"
     assert samples[3] == "Not merged into main, app failed, api reverted"
     assert samples[4] == "api merged, app didn’t"
-    assert samples[5] == "Review per-repository state before retrying."
+    assert samples[5] == "Review each repository before retrying."
     assert samples[6] == "Couldn’t revert api because main moved. Nothing was overwritten."
     assert samples[7] == "Pushed api, app push refused"
-    assert samples[8] == "Remote api wasn’t changed."
+    assert samples[8] == "The remote for api wasn’t reverted."
     assert samples[9] == "Merge interrupted before any branch changed. Ready to retry."
     assert samples[11] == "Merge interrupted, api merged, app didn’t"
     assert samples[12] == "All 64 lines in main across 3 repositories"
@@ -751,7 +751,7 @@ def test_multi_repo_words_match_contract_drafts_and_avoid_banned_jargon() -> Non
     assert samples[16] == "Merges all or none, verifying every added line."
     assert samples[17] == "Merge 3"
     assert samples[18] == "Can’t undo after pushing api to origin."
-    assert samples[19] == "Couldn’t undo merge because main moved in api. Nothing changed."
+    assert samples[19] == "Couldn’t undo merge because main moved in api. Nothing was changed."
     assert samples[20] == "Committed api. Stopped at app: billing.env may contain secrets."
     assert samples[21] == "Opened api#42. Stopped at app: not signed in to GitHub."
     assert samples[22] == "notes, 1 file changed"
@@ -844,7 +844,7 @@ def test_review_pushing_crash_reports_interrupted_instead_of_in_main() -> None:
     assert work.line == "Push interrupted, api pushed, app didn’t"
     assert work.next is not None and work.next.do == "push_all"
     assert work.next.title == "Retry app"
-    assert work.next.note == "Remote api wasn’t changed."
+    assert work.next.note == "The remote for api wasn’t reverted."
 
 
 def test_review_aborted_errors_partial_unreached_sibling_and_zero_counts() -> None:
@@ -941,8 +941,8 @@ def test_review_word_truncation_clash_count_and_sentence_endings() -> None:
     assert len(rolled) <= 60
     assert rolled.endswith("reverted")
 
-    assert words.multi_clash_note(["app"], repo_count=2) == "Both repositories wait until app is resolved"
-    assert words.multi_clash_note(["app"], repo_count=3) == "All 3 repositories wait until app is resolved"
+    assert words.multi_clash_note(["app"], repo_count=2) == "Both repositories are waiting until app is resolved"
+    assert words.multi_clash_note(["app"], repo_count=3) == "All 3 repositories are waiting until app is resolved"
     assert len(words.multi_clash_note(["app"], repo_count=3)) <= 60
 
     long_commit = words.multi_commit_partial(["api"], "app", "word " * 40)

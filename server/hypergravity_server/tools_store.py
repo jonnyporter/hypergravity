@@ -851,7 +851,7 @@ class ToolsStore:
             if auth_kind == "env":
                 raise ToolsError("Environment authentication is only for local command servers.", status_code=400)  # words: draft
             if not url or not url.strip():
-                raise ToolsError("Enter a server URL.", status_code=400)  # words: draft
+                raise ToolsError("Enter a server address.", status_code=400)  # words: draft
             clean_url = await self._validate_url(url, is_mac=is_mac, for_mcp=True)
             resolved_auth: AuthKind = auth_kind or ("header" if clean_header else "none")
             server = ServerRecord(

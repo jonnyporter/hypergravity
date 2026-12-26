@@ -28,7 +28,7 @@ from .mac import HygProblem
 from .screen import Screen
 from .words import plain, when
 
-_OLD_HELPER = "Hypergravity is older than this version of hyg. Update the app."
+_OLD_HELPER = "Update Hypergravity on your Mac to use this command."
 _SET_ATTRS = (
     "form",
     "title",

@@ -236,7 +236,7 @@ enum Copy {
         // words: draft
         static let searchEmpty = "No sessions yet."
         // words: draft
-        static let searchNoMatch = "No matching sessions."
+        static let searchNoMatch = "No matching sessions"
         // words: draft
         /// Where: search status notices. Longest: 110 each.
         static let searchIndexing = "Indexing older messages. More results appear shortly."
@@ -1016,14 +1016,14 @@ enum Copy {
         // words: draft
         static func endpointTestFailed(_ reason: String) -> String {
             let cleaned = cleanedTestReason(reason)
-            guard !cleaned.isEmpty else { return "Couldn’t reach endpoint. Key stays saved." }
-            return "Couldn’t reach endpoint: \(cleaned). Key stays saved."
+            guard !cleaned.isEmpty else { return "Endpoint test failed. Key stays saved." }
+            return "Endpoint test failed: \(cleaned). Key stays saved."
         }
         // words: draft
         static func endpointTestFailedNoKey(_ reason: String) -> String {
             let cleaned = cleanedTestReason(reason)
-            guard !cleaned.isEmpty else { return "Couldn’t reach endpoint." }
-            return "Couldn’t reach endpoint: \(cleaned)."
+            guard !cleaned.isEmpty else { return "Endpoint test failed." }
+            return "Endpoint test failed: \(cleaned)."
         }
         private static func cleanedTestReason(_ reason: String) -> String {
             var cleaned = reason.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2185,7 +2185,7 @@ enum Copy {
 
         // words: draft
         /// Where: quiet line below the list of models. `places` is like "LM Studio and Hugging Face".
-        static func lookedIn(_ places: String) -> String { "Looked in \(places)." }
+        static func lookedIn(_ places: String) -> String { "Checked \(places)." }
         // words: draft
         /// Where: second sentence of that quiet line when non-chat files were skipped.
         static func leftOut(_ count: Int) -> String {
@@ -2487,7 +2487,7 @@ enum Copy {
         }
         // words: draft
         /// Where: note shown when HEAD moved since the checkpoint was saved. Longest: 90.
-        static let branchMovedNote = "Commits stay as they are. Only the selected files change."
+        static let branchMovedNote = "Commits stay unchanged. Only the selected files change."
         // words: draft
         /// Where: note shown after a checkpoint restore completes. Longest: 90.
         static let restoredNote = "Files restored. A safety checkpoint was saved first."
@@ -3136,7 +3136,7 @@ enum Copy {
             "Hook \(name) runs `\(summary)`"
         }
         // words: draft
-        static let trust = "Trust hook"
+        static let trust = "Allow hook"
         // words: draft
         static let changed = "This hook changed since you allowed it."
         // words: draft
@@ -3539,7 +3539,7 @@ enum Copy {
         // words: draft
         static let updateMac = "Update Hypergravity on your Mac to manage web access, MCP servers, and skills."
         // words: draft
-        static func serverFailed(_ name: String) -> String { "\(name) couldn’t start. Other servers still work." }
+        static func serverFailed(_ name: String) -> String { "\(name) couldn’t start. Other MCP servers still work." }
 
         // words: draft
         /// Where: Mac Tools forms, detail rows, and inline notes.
@@ -4293,7 +4293,7 @@ enum Copy {
             return "Missing environment keys on \(place): \(list). Add them there before running."
         }
         // words: draft
-        static let moveDropped = "Connection dropped during move."
+        static let moveDropped = "Connection dropped during the move."
         // words: draft
         static let forkHere = "Fork here"
         // words: draft
@@ -4628,7 +4628,7 @@ enum Copy {
         // words: draft
         static let failedThree = "Failed 3 times, stopped."
         // words: draft
-        static let fileChanged = "Rule file changed. Review it before turning back on."
+        static let fileChanged = "Rule file changed. Review it before turning the rule back on."
         // words: draft
         static let diskLow = "Paused until more disk space is free."
         // words: draft
@@ -4664,7 +4664,7 @@ enum Copy {
         // words: draft
         static let agentRefused = "Agents can suggest rules, not create, change, or start them."
         // words: draft
-        static let keyUnavailable = "Can’t save web message secret because the Mac Keychain key is unavailable."
+        static let keyUnavailable = "Couldn’t access your Mac’s Keychain to save the web message secret."
         // words: draft
         static let budgetMinutesError = "Time limit must be between 1 and 120 minutes."
         // words: draft
@@ -5441,7 +5441,7 @@ enum Copy {
         // words: draft
         static let unsafeEntry = "Skipped, unsafe path"
         // words: draft
-        static let entryTooLarge = "Entry is too large to preview safely."
+        static let entryTooLarge = "This item is too large to preview safely."
         // words: draft
         static let unsupportedArchive = "Can’t read this archive format. Open it on your Mac."
         // words: draft

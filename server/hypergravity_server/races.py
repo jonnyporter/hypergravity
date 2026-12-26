@@ -640,7 +640,7 @@ class Races:
         for spec in agents:
             if spec.agent_id == LOCAL_AGENT:
                 if not await self._agent.lmstudio.is_online():
-                    raise RaceConflict("No local model engine is running.")  # words: draft
+                    raise RaceConflict("The model runner on this Mac isn’t running.")  # words: draft
                 continue
             info = infos.get(spec.agent_id)
             if info is None:

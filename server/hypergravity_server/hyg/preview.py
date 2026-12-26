@@ -17,7 +17,7 @@ from .screen import Screen
 from .words import one_line, plain
 
 OLD_HELPER_ERRORS = frozenset({
-    "Hypergravity is older than this version of hyg. Update the app.",
+    "Update Hypergravity on your Mac to use this command.",
     "Method Not Allowed",
     "Hypergravity returned error 405.",
 })

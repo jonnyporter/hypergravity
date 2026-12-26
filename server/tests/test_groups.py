@@ -1260,7 +1260,7 @@ def test_excluded_parts_block_merge_into_group_branch(
     client.portal.call(app.state.work.tell, p1["session_id"])
     failed = _wait_group(client, group["id"], lambda g: g["parts"][0]["stage"] == "failed")
     assert failed["state"] == "failed"
-    assert failed["error"] is not None and "left out" in failed["error"]
+    assert failed["error"] is not None and "discarded" in failed["error"]
     assert git(repo, "show", f"{failed['integration_branch']}:app.py") == "base"
     assert (p1_copy / "app.py").read_text() == "excluded change\n"
 

@@ -45,7 +45,7 @@ _REJECTED_KEY = "External agents access key was rejected. Try again, or reset it
 # words: draft
 _ACCESS_DENIED = "Hypergravity refused this connection."
 # words: draft
-_UNREACHABLE = "Can’t reach Hypergravity’s external agents listener. Make sure Hypergravity is running."
+_UNREACHABLE = "Couldn’t reach Hypergravity. Make sure Hypergravity is running."
 # words: draft
 _CONNECTION_FAILED = "Connection to Hypergravity failed."
 # words: draft

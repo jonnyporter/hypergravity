@@ -188,7 +188,7 @@ struct TerminalWorkTests {
         }
         #expect(await dummyServer.openedPaths().isEmpty)
 
-        let deniedServer = FakeMacTerminalServer(closeImmediatelyWithCode: 4403, reason: "Terminal access isn’t enabled for this phone.")
+        let deniedServer = FakeMacTerminalServer(closeImmediatelyWithCode: 4403, reason: "Terminal access isn’t enabled for this device.")
         let deniedChannel = MacChannel(keys: deniedServer.makePhoneKeys(), about: ["name": "iPhone"]) {
             deniedServer.makeLine()
         }
@@ -196,7 +196,7 @@ struct TerminalWorkTests {
             try await TerminalSocket.openChannel(deniedChannel, path: path, timeout: 5)
         }
         await deniedSocket.connect()
-        #expect(await deniedSocket.currentState() == .phoneNotAllowed("Terminal access isn’t enabled for this phone."))
+        #expect(await deniedSocket.currentState() == .phoneNotAllowed("Terminal access isn’t enabled for this device."))
         #expect(await deniedServer.openedPaths() == ["/ws/terminal/t1"])
 
         let missingRouteServer = FakeMacTerminalServer(closeImmediatelyWithCode: 4404, reason: "Not Found")
@@ -452,7 +452,7 @@ struct TerminalWorkTests {
                 connectChannel: { _ in
                     let route: ActiveRoute = forbiddenLog.connected.isEmpty ? .lan : .wormhole
                     forbiddenLog.recordConnect(route)
-                    throw APIError.forbidden("Terminal access isn’t enabled for this phone.")
+                    throw APIError.forbidden("Terminal access isn’t enabled for this device.")
                 }
             )
             Issue.record("Expected authenticated 403 to stop failover")
@@ -1147,7 +1147,7 @@ struct TerminalWorkTests {
             #expect(error.statusCode == 404)
         }
 
-        await sender.enqueueError(APIError.forbidden("Terminal access isn’t enabled for this phone."))
+        await sender.enqueueError(APIError.forbidden("Terminal access isn’t enabled for this device."))
         do {
             _ = try await sender.fetchTerminalList(sessionID: "s1")
             Issue.record("Expected 403 to propagate")

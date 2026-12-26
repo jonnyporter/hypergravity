@@ -282,7 +282,7 @@ def test_pin_later_and_archive_commands_with_off_and_undo(home: Home) -> None:
     future = (datetime.now(UTC) + timedelta(hours=3)).replace(microsecond=0)
     stamp = future.strftime("%Y-%m-%dT%H:%M:%SZ")
     timed = home.hyg(folder, "later", sid, "--until", stamp)
-    assert timed.returncode == 0 and "Put aside “Rate limits” until " in timed.stdout
+    assert timed.returncode == 0 and "Set aside “Rate limits” until " in timed.stdout
     assert home.api("GET", f"/api/sessions/{sid}")["session"]["later_until"] == stamp
     assert json.loads(home.hyg(folder, "ls", "--later", "--json").stdout)[0]["id"] == sid
 
@@ -312,7 +312,7 @@ def test_pin_later_and_archive_commands_with_off_and_undo(home: Home) -> None:
     assert home.hyg(folder, "later", "--off", sid).returncode == 0
 
     undo_full = home.hyg(folder, "archive", "--undo", sid)
-    assert undo_full.returncode == 0 and undo_full.stdout.strip() == "Unarchived “Rate limits”."
+    assert undo_full.returncode == 0 and undo_full.stdout.strip() == "Restored “Rate limits”."
     assert home.api("GET", f"/api/sessions/{sid}")["session"]["archived_at"] is None
     assert "Rate limits" in home.hyg(folder, "ls").stdout
 
@@ -321,7 +321,7 @@ def test_pin_later_and_archive_commands_with_off_and_undo(home: Home) -> None:
 
     assert home.hyg(folder, "archive", sid).returncode == 0
     undo_short = home.hyg(folder, "archive", "--undo", sid[:4])
-    assert undo_short.returncode == 0 and undo_short.stdout.strip() == "Unarchived “Rate limits”."
+    assert undo_short.returncode == 0 and undo_short.stdout.strip() == "Restored “Rate limits”."
     assert home.api("GET", f"/api/sessions/{sid}")["session"]["archived_at"] is None
 
     # Running session cannot be archived until stopped. Use a scripted model wait so the test
@@ -393,7 +393,7 @@ def test_ready_hint_and_older_helper_without_org_fields(tmp_path: Path) -> None:
         ["ls", "--later"],
         ["ls", "--later", "--json"],
     ):
-        with pytest.raises(HygProblem, match="older than this version"):
+        with pytest.raises(HygProblem, match="Update Hypergravity on your Mac to use this command"):
             _run_with_mock(old_handler, argv, tmp_path)
 
 

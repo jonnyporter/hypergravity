@@ -385,7 +385,7 @@ async def test_review_prints_findings_read_first_notes_and_exit_codes() -> None:
     assert await work.review(desk) == 1
     text = out.getvalue()
     assert text.index("auth.test.ts:42") < text.index("date.test.ts:12")
-    assert "blocked" in text and "warning" in text
+    assert "blocks merge" in text and "warning" in text
     assert "expect(valid).toBe(true)" in text
     assert "expect(true).toBe(true)\\u001b[31m\\u2028+ fake_line\\u000doverwritten" in text
     assert sum(1 for line in text.splitlines() if line.startswith("    + ")) == 1

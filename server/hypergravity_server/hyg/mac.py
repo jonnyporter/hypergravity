@@ -127,7 +127,7 @@ class Mac:
             return body
         detail = body.get("detail") if isinstance(body, dict) else None
         if answer.status_code == 404 and detail == "Not Found":
-            raise HygProblem("Hypergravity is older than this version of hyg. Update the app.")
+            raise HygProblem("Update Hypergravity on your Mac to use this command.")
         words = detail if isinstance(detail, str) and detail else f"Hypergravity returned error {answer.status_code}."
         raise (NeedsYes if isinstance(body, dict) and body.get("question") else HygProblem)(words)
 

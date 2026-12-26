@@ -170,7 +170,7 @@ def _sample_workers() -> dict[str, Any]:
             "because": "saving",
             "plan": "claude",
             "until": soon,
-            "line": "Small fixes suggest Qwen3 14B while Claude Code catches up",
+            "line": "Suggesting Qwen3 14B for small fixes while Claude Code catches up",
         },
         "settings": {
             "hand_over_auto": False,
@@ -445,7 +445,7 @@ def test_workers_output_json_and_handover_switch() -> None:
     assert "Room for long work" in out
     assert "No finished sessions yet" in out
     assert "signed out" in out
-    assert "Small fixes suggest Qwen3 14B while Claude Code catches up" in out
+    assert "Suggesting Qwen3 14B for small fixes while Claude Code catches up" in out
     assert "Usage, last 7 days" in out
     assert "1.2M read, 84% cached, about $14.20 if billed by API" in out
     assert "420K read, $0" in out
@@ -1101,7 +1101,7 @@ def test_go_clean_probes_workers_and_sends_switch_clean() -> None:
     )
 
     # Missing agent when neither -a nor work.next.agent is present raises clearly.
-    with pytest.raises(HygProblem, match="Specify which agent"):
+    with pytest.raises(HygProblem, match="Choose an agent"):
         _run_cli(ready_handler, ["go", "--clean"])
 
 

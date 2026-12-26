@@ -293,7 +293,7 @@ def why_not(agent: dict[str, Any]) -> str:
 
 
 _READY_AGENT_ORDER = ("claude", "codex", "antigravity")
-_OLD_HELPER = "Hypergravity is older than this version of hyg. Update the app."
+_OLD_HELPER = "Update Hypergravity on your Mac to use this command."
 _THIS_MAC_ONLY = "This can only be done on your Mac."
 _SETTINGS_TIMEOUT = 5.0
 _UNRUNNABLE_MODEL_STATES = frozenset(
@@ -572,7 +572,7 @@ def _require_effort(model_name: str, available: list[str], effort: str, shown: s
         return
     if not available:
         # words: draft
-        raise HygProblem(f"{model_name} doesn’t have thinking levels.")
+        raise HygProblem(f"{model_name} doesn’t support effort levels.")
     # words: draft
     raise HygProblem(f"{model_name} doesn’t support “{shown}” effort. Available: {', '.join(available)}.")
 
@@ -1460,7 +1460,7 @@ async def later(desk: Desk) -> int:
         desk.screen.tell(f"Brought back “{title}”.")  # words: draft
     else:
         until = _until_text(str(updated["later_until"]))
-        desk.screen.tell(f"Put aside “{title}” {until[0].lower()}{until[1:]}.")  # words: draft
+        desk.screen.tell(f"Set aside “{title}” {until[0].lower()}{until[1:]}.")  # words: draft
     return DONE
 
 
@@ -1471,7 +1471,7 @@ async def archive(desk: Desk) -> int:
     if "archived_at" not in updated:
         raise HygProblem(_OLD_HELPER)
     title = one_line(updated["title"], 60)
-    verb = "Archived" if want else "Unarchived"
+    verb = "Archived" if want else "Restored"
     desk.screen.tell(f"{verb} “{title}”.")  # words: draft
     return DONE
 
@@ -1968,7 +1968,7 @@ async def _spare_the_work(desk: Desk) -> None:
     else:
         who = f"{names[0]}, {names[1]}, and {names[2]} are"  # words: draft
     if not await desk.confirm(f"{who} using the loaded model and will stop. Continue?"):  # words: draft
-        raise HygProblem("Nothing changed.")
+        raise HygProblem("Nothing was changed.")
 
 
 async def get(desk: Desk) -> int:

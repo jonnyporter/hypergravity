@@ -43,7 +43,7 @@ Session options
       --mode MODE      ask, plan, agent (asks first), or auto (never asks)
       --copy           work in a separate copy on a new Git branch
       --edits          edit files without asking, still ask before commands
-      --effort LEVEL   how long to think, such as low, medium or high
+      --effort LEVEL   how long to think, such as low, medium, or high
   -C, --folder PATH    run in another folder
   -d, --detach         start in the background and return immediately
       --thoughts       show thinking
@@ -93,9 +93,9 @@ Changes
 Places
   hyg places           list computers, -P NAME to inspect one
   hyg places --ssh HOST    check and add an SSH computer
-  hyg places --install NAME    install its helper after confirmation
-  hyg move PLACE       confirm move, -s SESSION, --target-path PATH
-  hyg move --fork      make a separate copy here after an interrupted move
+  hyg places --install NAME    install Hypergravity after confirmation
+  hyg move PLACE       move a session, -s SESSION, --target-path PATH
+  hyg move --fork      make a separate session here after an interrupted move
   hyg share            print a guest link once, --ttl day or week
 
 {workers_help}

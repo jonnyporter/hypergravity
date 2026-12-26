@@ -23,7 +23,7 @@ from .commands import DONE, Desk, in_own_copy
 from .mac import HygProblem, Mac
 from .words import count, gigabytes, plain, span
 
-_OLD_HELPER = "Hypergravity is older than this version of hyg. Update the app."
+_OLD_HELPER = "Update Hypergravity on your Mac to use this command."
 _DEFAULT_ROWS = 50
 _MAX_INDEX_DIGITS = 12
 _DIGITS_RE = re.compile(r"^[0-9]+$", re.ASCII)

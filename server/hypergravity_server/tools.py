@@ -2472,7 +2472,7 @@ def command_profile(
         raise ValueError("is_rule_run requires a workspace path.")
     if sys.platform != "darwin":
         if is_rule_run:
-            raise WorkspaceSecurityError("This Mac can’t sandbox rule commands, so the command didn’t run.")  # words: draft
+            raise WorkspaceSecurityError("Command didn’t run because this Mac can’t restrict rule commands.")  # words: draft
         return None
     try:
         settings = get_config_path().stat()
@@ -2488,7 +2488,7 @@ def command_profile(
     effective_policy = "workspace" if is_rule_run and policy == "unrestricted" else policy
     if not is_shell_sandbox_enabled(effective_policy):
         if is_rule_run:
-            raise WorkspaceSecurityError("This Mac can’t sandbox rule commands, so the command didn’t run.")  # words: draft
+            raise WorkspaceSecurityError("Command didn’t run because this Mac can’t restrict rule commands.")  # words: draft
         if read_only_paths:
             if is_shell_sandbox_enabled("workspace"):
                 return _build_sandbox_profile(

@@ -491,7 +491,7 @@ async def test_persisted_sign_in_gates_look_and_screenshot_across_restart(tmp_pa
         assert policy.may_allow_site is False
         assert policy.may_always is False
         assert policy.at_stake is True
-        assert policy.summary.startswith("Waiting to look at signed-in ")
+        assert policy.summary.startswith("Waiting to view signed-in ")
 
     # Clearing the persisted origin lifts the gate.
     await store2.set_active(project, "https://app.example.com", False)
@@ -817,7 +817,7 @@ def test_work_asking_and_details_for_preview_tools(tmp_path: Path) -> None:
 
     look_line = words.signed_in_look("https://accounts.example-company.com:8443")
     assert len(look_line) <= 60
-    assert look_line.startswith("Waiting to look at signed-in https://")
+    assert look_line.startswith("Waiting to view signed-in https://")
     assert "company.com:8443" in look_line and look_line.endswith(":8443")
 
 

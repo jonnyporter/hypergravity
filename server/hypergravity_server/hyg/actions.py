@@ -15,7 +15,7 @@ from .mac import HygProblem
 from .screen import Screen
 from .words import count, plain, span
 
-_OLD_HELPER = "Hypergravity is older than this version of hyg. Update the app."
+_OLD_HELPER = "Update Hypergravity on your Mac to use this command."
 _RUN_TIMEOUT_SECONDS = 360.0
 
 

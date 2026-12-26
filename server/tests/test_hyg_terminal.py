@@ -178,7 +178,7 @@ def _session(sid: str = "s1", folder: str = "/work/harbor-api", copy_of: str | N
 
 
 def _old_helper() -> HygProblem:
-    return HygProblem("Hypergravity is older than this version of hyg. Update the app.")
+    return HygProblem("Update Hypergravity on your Mac to use this command.")
 
 
 def _tty_stdin(fd: int) -> Any:

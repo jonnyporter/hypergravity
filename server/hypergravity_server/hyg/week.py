@@ -15,7 +15,7 @@ from .mac import HygProblem
 from .screen import Screen
 from .words import one_line, plain, when
 
-_OLD_HELPER = "Hypergravity is older than this version of hyg. Update the app."
+_OLD_HELPER = "Update Hypergravity on your Mac to use this command."
 _DEFAULT_DAYS = 7
 _MIN_DAYS = 1
 _MAX_DAYS = 365

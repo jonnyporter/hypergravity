@@ -18,7 +18,7 @@ from .mac import HygProblem
 from .screen import Screen
 from .words import count, moment, one_line, plain, span, uses_24_hour_clock, when
 
-_OLD_HELPER = "Hypergravity is older than this version of hyg. Update the app."
+_OLD_HELPER = "Update Hypergravity on your Mac to use this command."
 _MIN_MORNING_HOUR = 4
 _MAX_MORNING_HOUR = 11
 _MIN_DISK_FLOOR_GB = 1.0

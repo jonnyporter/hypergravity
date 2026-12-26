@@ -665,7 +665,7 @@ struct ToolsStepWordsTests {
         #expect(Copy.Tools.outsideReadNotice("docs.rs") == "Read outside text from docs.rs. Commands and sends ask first, even in Auto.")
         #expect(Copy.Tools.outsideReadNotice("docs.rs", moreCount: -1) == "Read outside text from docs.rs. Commands and sends ask first, even in Auto.")
         #expect(Copy.Tools.outsideReadNotice("docs.rs", moreCount: 2) == "Read outside text from docs.rs and 2 more. Commands and sends ask first, even in Auto.")
-        #expect(Copy.Tools.serverFailed("GitHub") == "GitHub couldn’t start. Other servers still work.")
+        #expect(Copy.Tools.serverFailed("GitHub") == "GitHub couldn’t start. Other MCP servers still work.")
 
         let all = [
             Copy.Tools.title, Copy.Tools.back, Copy.Tools.searchPlaceholder, Copy.Tools.searchLabel,

@@ -49,6 +49,11 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def _tells_of_excluded_parts(line: str) -> bool:
+    """Whether a kept `not_landed` came from `part_excluded_reason`, today's or the one of an earlier version."""
+    return " discarded in " in line or " left out in " in line
+
+
 class ReviewProblem(RuntimeError):
     """Base error for change review, part, and fine actions."""
 
@@ -457,7 +462,7 @@ async def undo_part(
                 record.excluded_parts[repo_path] = remaining
             else:
                 del record.excluded_parts[repo_path]
-            if not record.excluded_parts and record.not_landed and "left out in " in record.not_landed:
+            if not record.excluded_parts and record.not_landed and _tells_of_excluded_parts(record.not_landed):
                 record.not_landed = None
         new_hash = answer.get("content_hash")
         if repo_path in record.fine_marks and record.fine_marks[repo_path] != new_hash:
@@ -582,7 +587,7 @@ async def shift_excluded_after_commit(
             else:
                 del record.excluded_parts[repo_path]
     if changed:
-        if not record.excluded_parts and record.not_landed and "left out in " in record.not_landed:
+        if not record.excluded_parts and record.not_landed and _tells_of_excluded_parts(record.not_landed):
             record.not_landed = None
         await keeper.save(session_id)
         keeper.tell(session_id)
@@ -639,7 +644,7 @@ async def set_part_included(
             record.excluded_parts[repo_path] = remaining
         else:
             del record.excluded_parts[repo_path]
-        if not record.excluded_parts and record.not_landed and "left out in " in record.not_landed:
+        if not record.excluded_parts and record.not_landed and _tells_of_excluded_parts(record.not_landed):
             record.not_landed = None
 
     await keeper.save(session.id)

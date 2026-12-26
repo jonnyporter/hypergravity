@@ -114,7 +114,7 @@ async def test_spare_the_work_names_up_to_three_sessions(titles: list[str], expe
             asked.append(question)
             return False
 
-    with pytest.raises(HygProblem, match="Nothing changed"):
+    with pytest.raises(HygProblem, match="Nothing was changed"):
         await commands._spare_the_work(Desk())  # type: ignore[arg-type]
     assert asked == [expected]
 

@@ -178,7 +178,7 @@ struct LimitsTests {
                 "because": "saving",
                 "plan": "claude",
                 "until": 1_798_256_880,
-                "line": "Small fixes suggest Qwen3 14B while Claude Code catches up",
+                "line": "Suggesting Qwen3 14B for small fixes while Claude Code catches up",
             ],
             "settings": [
                 "hand_over_auto": false,

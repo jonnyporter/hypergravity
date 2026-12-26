@@ -169,7 +169,7 @@ struct ToolsWorkTests {
             Made.decode(SkillFolder.self, ["path": "/Users/me/.claude/skills"]),
             Made.decode(SkillFolder.self, ["path": "/Users/me/.codex/skills"]),
         ]
-        #expect(ToolsList.skillFoldersSummary(unnamedFolders) == "Looked in ~/.claude/skills and ~/.codex/skills.")
+        #expect(ToolsList.skillFoldersSummary(unnamedFolders) == "Checked ~/.claude/skills and ~/.codex/skills.")
     }
 
     // MARK: - Work.outside_read (shared with s4)
@@ -312,7 +312,7 @@ struct ToolsWorkTests {
         #expect(one.skillsTrailing == "1 on")
 
         let failedSnapshot = ToolsSnapshot(servers: [
-            ToolServer(id: "gh", name: "GitHub", state: .failed, lastError: "GitHub couldn’t start. Other servers still work."),
+            ToolServer(id: "gh", name: "GitHub", state: .failed, lastError: "GitHub couldn’t start. Other MCP servers still work."),
         ])
         let errored = ToolsOverview.make(
             snapshot: failedSnapshot,
@@ -320,7 +320,7 @@ struct ToolsWorkTests {
             device: .mac
         )
         #expect(errored.topProblem == "Couldn’t save web settings.")
-        #expect(errored.servers.items[0].rowProblem == "GitHub couldn’t start. Other servers still work.")
+        #expect(errored.servers.items[0].rowProblem == "GitHub couldn’t start. Other MCP servers still work.")
         #expect(errored.servers.items[0].offersRetry)
     }
 

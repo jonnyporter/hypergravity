@@ -1052,9 +1052,9 @@ enum ToolsList {
         }.filter { !$0.isEmpty }
         switch names.count {
         case 0: return nil
-        case 1: return "Looked in \(names[0])." // words: draft
-        case 2: return "Looked in \(names[0]) and \(names[1])." // words: draft
-        default: return "Looked in \(names[0]), \(names[1]), and \(CountWords.number(names.count - 2)) more." // words: draft
+        case 1: return "Checked \(names[0])." // words: draft
+        case 2: return "Checked \(names[0]) and \(names[1])." // words: draft
+        default: return "Checked \(names[0]), \(names[1]), and \(CountWords.number(names.count - 2)) more." // words: draft
         }
     }
 }

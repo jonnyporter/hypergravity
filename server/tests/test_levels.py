@@ -793,7 +793,7 @@ def test_hyg_help_and_effort_validation(mac: Mac, tmp_path: Path) -> None:
         ("antigravity", "orchestrator"),
         ("local", "flint"),
     ):
-        with pytest.raises(HygProblem, match="thinking levels"):
+        with pytest.raises(HygProblem, match="effort levels"):
             asyncio.run(check(agent, model, "low"))
 
     # Unlisted model still rejects a non-word.
@@ -900,9 +900,9 @@ def test_hyg_validates_default_local_model_when_none_loaded(mac: Mac, tmp_path: 
 
     # When `default_model` is not installed, both `begin` and `go` fall back to Flint even with a prior local session.
     bridge_flint = _BridgeMac(mac.helper, local_models=models, settings={"default_model": "missing"})
-    with pytest.raises(HygProblem, match="thinking levels"):
+    with pytest.raises(HygProblem, match="effort levels"):
         asyncio.run(hyg_commands.begin(hyg_commands.Desk(bridge_flint, _QuietScreen(), None, bad_begin)))  # type: ignore[arg-type]
-    with pytest.raises(HygProblem, match="thinking levels"):
+    with pytest.raises(HygProblem, match="effort levels"):
         asyncio.run(hyg_commands.go(hyg_commands.Desk(bridge_flint, _QuietScreen(), None, go_gemma_bad)))  # type: ignore[arg-type]
 
     # Tool-capable ready models take precedence over larger non-tool models, matching `LocalModels.default_model`.
@@ -953,5 +953,5 @@ def test_hyg_validates_default_local_model_when_none_loaded(mac: Mac, tmp_path: 
     ]
     bridge_big = _BridgeMac(mac.helper, local_models=too_large_default, settings={"default_model": "too-big"})
     assert asyncio.run(hyg_commands.choose_worker(bridge_big, "local", None, [])) == ("local", "flint")  # type: ignore[arg-type]
-    with pytest.raises(HygProblem, match="thinking levels"):
+    with pytest.raises(HygProblem, match="effort levels"):
         asyncio.run(hyg_commands.check_effort(bridge_big, "local", None, "ultra"))  # type: ignore[arg-type]

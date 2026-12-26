@@ -156,7 +156,7 @@ def test_preview_prints_url_origins_and_booted_simulators_read_only() -> None:
     assert "ports 5173, 5174" in out
     assert "https://docs.stripe.com" in out
     assert "https://api.example.com" in out
-    assert "iPhone 16" in out and "selected" in out and "free" in out
+    assert "iPhone 16" in out and "selected" in out and "available" in out
     assert "iPhone 16 Pro" in out and "in use" in out
     assert "iPhone SE" not in out
     assert "Checkout" in err

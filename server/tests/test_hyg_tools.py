@@ -282,7 +282,7 @@ def test_tools_overview_skills_and_server_lifecycle(home: ToolsHome) -> None:
     assert "shadowed" in listed_skills.stdout
     assert "contains invisible characters" in listed_skills.stdout
     assert "mentions network" in listed_skills.stdout
-    assert "Looked in" in listed_skills.stdout
+    assert "Checked" in listed_skills.stdout
 
     # Non-TTY gate rejects `add` with exit 1.
     mcp_script = _write_fake_mcp(home.root / "fake_mcp.py")
@@ -497,7 +497,7 @@ async def test_unit_states_add_flows_missing_fields_and_errors(tmp_path: Path) -
         "args": ["-y", "@scope/mcp", "--", "/work"], "env_keys": ["API_TOKEN", "SECOND_KEY"],
         "auth_kind": "env", "scope": "global",
     }
-    assert "FS" in stdio_out.getvalue() and "Add saved keys" in stdio_err.getvalue()
+    assert "FS" in stdio_out.getvalue() and "Add keys" in stdio_err.getvalue()
 
     secret_kb = _FakeKeyboard(lines=["FS", "stdio", "npx", "", "TOKEN=secret_val_99", "global"], keys=["y"])
     secret_desk, _, _ = _desk(_FakeMac({("GET", "/api/tools"): {}}), "servers", "add", keyboard=secret_kb)
@@ -592,7 +592,7 @@ async def test_unit_states_add_flows_missing_fields_and_errors(tmp_path: Path) -
     )
     assert await tools.tools(env_desk) == 0
     assert env_mac.calls[-1][2]["auth_kind"] == "env"
-    assert "Add saved keys under This Mac, Tools in Hypergravity." in env_err.getvalue()
+    assert "Add keys under This Mac, Tools in Hypergravity." in env_err.getvalue()
 
 
 def test_argument_parsing_and_help(home: ToolsHome) -> None:

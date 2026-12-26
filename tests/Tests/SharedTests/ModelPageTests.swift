@@ -521,7 +521,7 @@ struct ModelPageTests {
         #expect(ModelPlacesSummary.line(places: []) == nil)
 
         let single = [ModelPlace(path: "/a", name: "LM Studio", kind: .app, leftOut: 0)]
-        #expect(ModelPlacesSummary.line(places: single) == "Looked in LM Studio.")
+        #expect(ModelPlacesSummary.line(places: single) == "Checked LM Studio.")
 
         let duplicated = [
             ModelPlace(path: "/a", name: "LM Studio", kind: .app, leftOut: 1),
@@ -530,7 +530,7 @@ struct ModelPageTests {
         ]
         #expect(
             ModelPlacesSummary.line(places: duplicated)
-                == "Looked in LM Studio and Hugging Face. Skipped 1 file that isn’t a conversation model."
+                == "Checked LM Studio and Hugging Face. Skipped 1 file that isn’t a conversation model."
         )
 
         let three = [
@@ -540,13 +540,13 @@ struct ModelPageTests {
         ]
         #expect(
             ModelPlacesSummary.line(places: three)
-                == "Looked in LM Studio, Hugging Face, and Ollama. Skipped 3 files that aren’t conversation models."
+                == "Checked LM Studio, Hugging Face, and Ollama. Skipped 3 files that aren’t conversation models."
         )
 
         let four = three + [ModelPlace(path: "/d", name: "Hypergravity", leftOut: 0)]
         #expect(
             ModelPlacesSummary.line(places: four)
-                == "Looked in LM Studio, Hugging Face, and 2 more. Skipped 3 files that aren’t conversation models."
+                == "Checked LM Studio, Hugging Face, and 2 more. Skipped 3 files that aren’t conversation models."
         )
     }
 

@@ -25,8 +25,8 @@ Tools
   hyg tools servers      list, add, stop, remove, or retry MCP servers
   hyg tools skills       list discovered skills"""
 
-_OLD_HELPER = "Hypergravity is older than this version of hyg. Update the app."
-_TOOLS_USAGE = "Use hyg tools, hyg tools servers [list|add|stop|remove|retry], or hyg tools skills."  # words: draft
+_OLD_HELPER = "Update Hypergravity on your Mac to use this command."
+_TOOLS_USAGE = "Use hyg tools, hyg tools skills, or hyg tools servers (list, add, stop, remove, or retry)."  # words: draft
 _ADD_NEEDS_TERMINAL = "Run hyg tools servers add in a terminal."  # words: draft
 _REMOVE_NEEDS_TERMINAL = "Needs confirmation in a terminal."
 _NOTHING_CHANGED = "Nothing changed."
@@ -247,13 +247,13 @@ def _server_summary(servers: list[dict[str, Any]]) -> str:
     too_many = sum(1 for s in servers if s.get("state") == "too_many_tools")
     parts: list[str] = []
     if active:
-        parts.append(f"{active:,} active")  # words: draft
+        parts.append(f"{active:,} ready")  # words: draft
     if sign_in:
-        parts.append(f"{sign_in:,} needs sign-in")  # words: draft
+        parts.append(f"{sign_in:,} needing sign-in")  # words: draft
     if failed:
         parts.append(f"{failed:,} failed")  # words: draft
     if too_many:
-        parts.append(f"{too_many:,} too many tools")  # words: draft
+        parts.append(f"{too_many:,} with too many tools")  # words: draft
     return ", ".join(parts) if parts else count(len(servers), "server")
 
 
@@ -347,14 +347,14 @@ def _folders_line(folders: list[dict[str, Any]]) -> str:
     if not names:
         return ""
     if len(names) == 1:
-        return f"Looked in {names[0]}."  # words: draft
+        return f"Checked {names[0]}."  # words: draft
     if len(names) == 2:
-        return f"Looked in {names[0]} and {names[1]}."  # words: draft
-    return f"Looked in {names[0]}, {names[1]}, and {len(names) - 2:,} more."  # words: draft
+        return f"Checked {names[0]} and {names[1]}."  # words: draft
+    return f"Checked {names[0]}, {names[1]}, and {len(names) - 2:,} more."  # words: draft
 
 
 def _print_web(screen: Screen, web: dict[str, Any]) -> None:
-    screen.tell(screen.bold("Web"))  # words: draft
+    screen.tell(screen.bold("Web access"))  # words: draft
     state = "On" if web.get("enabled") else "Off"
     provider = str(web.get("provider") or "duckduckgo")
     provider_label = _WEB_PROVIDERS.get(provider, plain(provider, strict=True).replace("_", " ").capitalize())
@@ -499,10 +499,10 @@ async def _add_server(desk: Desk) -> int:
         url = (
             args.url.strip()
             if args.url is not None
-            else await _ask_required(desk, "Server URL (https://...)?", "Enter a server URL.")  # words: draft
+            else await _ask_required(desk, "Server address (https://...)?", "Enter a server address.")  # words: draft
         )
         if not url:
-            raise HygProblem("Enter a server URL.")  # words: draft
+            raise HygProblem("Enter a server address.")  # words: draft
         _check_url_credentials(url)
         body["url"] = url
         auth = args.auth
@@ -557,7 +557,7 @@ async def _add_server(desk: Desk) -> int:
         if args.env_keys is not None:
             body["env_keys"] = list(args.env_keys)
         elif not skip_optional:
-            raw_env = await _ask_optional(desk, "Environment variable names (optional, names only)?")  # words: draft
+            raw_env = await _ask_optional(desk, "Environment keys (optional, names only)?")  # words: draft
             keys = [item for item in raw_env.replace(",", " ").split() if item]
             if any("=" in item for item in keys):
                 raise HygProblem(_ENV_VALUE_CLI)
@@ -587,7 +587,7 @@ async def _add_server(desk: Desk) -> int:
         desk.screen.say(f"  {plain(preview, strict=True)}", "asked")
         if body.get("env_keys"):
             env_shown = ", ".join(plain(k, strict=True) for k in body["env_keys"])
-            desk.screen.say(desk.screen.dim(f"  Env names: {env_shown}"), "asked")  # words: draft
+            desk.screen.say(desk.screen.dim(f"  Environment keys: {env_shown}"), "asked")  # words: draft
         question = f"Add and start {shown_name}?"  # words: draft
     else:
         desk.screen.say(f"  {plain(body['url'], strict=True)}", "asked")
@@ -605,7 +605,7 @@ async def _add_server(desk: Desk) -> int:
     if shown.get("auth_kind") == "oauth":
         desk.screen.say(desk.screen.dim("Sign in from This Mac, Tools in Hypergravity to finish connecting."))  # words: draft
     elif shown.get("auth_kind") in ("header", "env") or shown.get("env_keys"):
-        desk.screen.say(desk.screen.dim("Add saved keys under This Mac, Tools in Hypergravity."))  # words: draft
+        desk.screen.say(desk.screen.dim("Add keys under This Mac, Tools in Hypergravity."))  # words: draft
     return DONE
 
 
