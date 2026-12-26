@@ -10,6 +10,7 @@ struct ApprovalScreen: View {
     var reason: String?
     var folder: String?
     var isStillOpen = true
+    var isLoading = false
     var isSending = false
     var problem: String?
     /// The way to the conversation, from the home screen.
@@ -48,14 +49,29 @@ struct ApprovalScreen: View {
                         }
                     }
                 }
-            } else {
+            } else if isLoading {
                 ScreenPage {
-                    Text("Already answered")
+                    Text("Loading approval") // words: draft
                         .type(.headline)
                         .foregroundStyle(HG.ink)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, Space.side)
                         .padding(.top, 12)
+                }
+            } else {
+                ScreenPage {
+                    if let problem {
+                        ProblemText(problem)
+                            .padding(.horizontal, Space.side)
+                            .padding(.top, 12)
+                    } else {
+                        Text("Already answered")
+                            .type(.headline)
+                            .foregroundStyle(HG.ink)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, Space.side)
+                            .padding(.top, 12)
+                    }
                 } bottom: {
                     Button("Back") { navigator.back() }.buttonStyle(.pill(.outlined))
                 }
@@ -75,26 +91,65 @@ struct ApprovalScreen: View {
     }
 }
 
-/// An approval opened from the home screen, without a connection to its session.
+/// An approval opened from the home screen or a notification banner, without a live session socket.
 struct HomeApprovalScreen: View {
     let sessionID: String
-    let approval: ApprovalRequest
+    let asksID: String
+    let initialApproval: ApprovalRequest?
+    let requiresFaceID: Bool
+
+    init(sessionID: String, approval: ApprovalRequest, requiresFaceID: Bool = false) {
+        self.sessionID = sessionID
+        self.asksID = approval.id
+        self.initialApproval = approval
+        self.requiresFaceID = requiresFaceID
+    }
+
+    init(sessionID: String, asksID: String, requiresFaceID: Bool) {
+        self.sessionID = sessionID
+        self.asksID = asksID
+        self.initialApproval = nil
+        self.requiresFaceID = requiresFaceID
+    }
 
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var tipJar: TipJarManager
     @EnvironmentObject private var navigator: Navigator
     @Environment(\.scenePhase) private var scenePhase
 
+    @State private var loadedApproval: ApprovalRequest?
+    @State private var hasFinishedLoading = false
+    @State private var hasConfirmedAnswered = false
     @State private var reason: String?
     @State private var problem: String?
+    @State private var armedID: String?
+    @State private var isCheckingFace = false
+    @State private var decisionTask: Task<Void, Never>?
 
     private var session: SessionSummary? { appState.sessions.first { $0.id == sessionID } }
 
+    private var approval: ApprovalRequest? {
+        if let pending = appState.needs[sessionID]?.approval, pending.id == asksID {
+            return pending
+        }
+        return loadedApproval ?? initialApproval
+    }
+
+    private var route: Route {
+        if let initialApproval {
+            return .approval(sessionID: sessionID, approval: initialApproval)
+        }
+        return .approvalByID(sessionID: sessionID, asksID: asksID, requiresFaceID: requiresFaceID)
+    }
+
     /// Still what the session waits for. Unknown counts as open: the Mac has the last word.
     private var isStillOpen: Bool {
-        guard let session else { return false }
-        guard let need = appState.needs[sessionID] else { return session.isWaiting }
-        return need.approval?.id == approval.id
+        if let need = appState.needs[sessionID] {
+            return need.approval?.id == asksID
+        }
+        if hasConfirmedAnswered { return false }
+        guard let session else { return loadedApproval != nil }
+        return session.isWaiting
     }
 
     var body: some View {
@@ -105,19 +160,78 @@ struct HomeApprovalScreen: View {
             reason: reason,
             folder: session?.workspacePath,
             isStillOpen: isStillOpen,
-            isSending: appState.submittingApprovalIDs.contains(approval.id),
+            isLoading: approval == nil && !hasFinishedLoading,
+            isSending: isCheckingFace || appState.submittingApprovalIDs.contains(asksID),
             problem: problem,
             onOpenSession: session == nil ? nil : { openSession() }
-        ) { approval, decision in
-            Task {
-                problem = await appState.decide(approval, decision)
-                guard problem == nil, navigator.path.last == .approval(sessionID: sessionID, approval: approval) else { return }
+        ) { currentApproval, decision in
+            guard armedID == currentApproval.id, !isCheckingFace, decisionTask == nil else { return }
+            let expectedGeneration = appState.pairingGeneration
+            let expectedRoute = route
+            decisionTask = Task {
+                defer {
+                    if !Task.isCancelled {
+                        decisionTask = nil
+                    }
+                }
+                problem = nil
+                if requiresFaceID && decision != .reject {
+                    isCheckingFace = true
+                    let checker = FaceCheck(
+                        reason: NotificationCopy.faceReason,
+                        noPasscode: NotificationCopy.noPasscode,
+                        cachesResult: false
+                    )
+                    let passed: Bool
+                    do {
+                        passed = try await checker.ask()
+                    } catch {
+                        if !Task.isCancelled, appState.pairingGeneration == expectedGeneration {
+                            isCheckingFace = false
+                            problem = error.localizedDescription
+                        }
+                        return
+                    }
+                    if !Task.isCancelled {
+                        isCheckingFace = false
+                    }
+                    guard passed,
+                          !Task.isCancelled,
+                          appState.pairingGeneration == expectedGeneration,
+                          navigator.path.last == expectedRoute,
+                          isStillOpen else {
+                        return
+                    }
+                }
+                guard !Task.isCancelled,
+                      appState.pairingGeneration == expectedGeneration,
+                      navigator.path.last == expectedRoute,
+                      isStillOpen else {
+                    return
+                }
+                problem = await appState.decide(currentApproval, decision)
+                guard problem == nil,
+                      appState.pairingGeneration == expectedGeneration,
+                      navigator.path.last == expectedRoute else {
+                    return
+                }
                 navigator.back()
             }
         }
-        .task {
-            guard let detail = try? await appState.apiClient?.fetchSessionDetail(id: sessionID) else { return }
-            reason = Transcript.reason(for: approval, in: detail.messages)
+        .onDisappear {
+            cancelPendingDecision()
+        }
+        .onChange(of: appState.pairingGeneration) { _, _ in
+            cancelPendingDecision()
+        }
+        .task(id: "\(sessionID):\(asksID):\(appState.pairingGeneration)") {
+            await loadApproval()
+        }
+        .task(id: approval?.id) {
+            armedID = nil
+            guard let id = approval?.id else { return }
+            try? await Task.sleep(for: ApprovalGuard.delay)
+            if !Task.isCancelled { armedID = id }
         }
         .task(id: scenePhase) {
             while scenePhase == .active, !Task.isCancelled {
@@ -126,6 +240,71 @@ struct HomeApprovalScreen: View {
                 await appState.refreshLiveSilently()
             }
         }
+    }
+
+    private func loadApproval() async {
+        guard let client = appState.apiClient else {
+            hasFinishedLoading = true
+            return
+        }
+        let expectedGeneration = appState.pairingGeneration
+        var lastError: Error?
+        var found = initialApproval
+
+        if initialApproval == nil {
+            do {
+                let pending = try await client.fetchPending()
+                guard !Task.isCancelled, appState.pairingGeneration == expectedGeneration else { return }
+                if let match = pending.approvals.first(where: { $0.id == asksID && $0.sessionID == sessionID }) {
+                    found = match
+                    loadedApproval = match
+                }
+            } catch let error as APIError where error.isUnknownCall {
+                // Older helpers fall through to fetchSessionDetail below.
+            } catch {
+                guard !error.isCancellation else { return }
+                lastError = error
+            }
+        }
+
+        do {
+            let detail = try await client.fetchSessionDetail(id: sessionID)
+            guard !Task.isCancelled, appState.pairingGeneration == expectedGeneration else { return }
+            appState.upsertLocalSession(detail.session)
+            if let liveMatch = detail.pendingApprovals.first(where: { $0.id == asksID }) {
+                found = liveMatch
+                loadedApproval = liveMatch
+                appState.setNeed(.approval(liveMatch), sessionID: sessionID)
+            } else {
+                hasConfirmedAnswered = true
+                appState.setNeed(
+                    detail.pendingApprovals.first.map(SessionNeed.approval)
+                        ?? detail.pendingQuestions.first.map(SessionNeed.question),
+                    sessionID: sessionID
+                )
+            }
+            if let found {
+                reason = Transcript.reason(for: found, in: detail.messages)
+            }
+        } catch let error as APIError where error.statusCode == 404 {
+            guard appState.pairingGeneration == expectedGeneration else { return }
+            hasConfirmedAnswered = true
+        } catch {
+            guard !error.isCancellation, appState.pairingGeneration == expectedGeneration else { return }
+            if found == nil {
+                problem = appState.message(for: error) ?? lastError.flatMap { appState.message(for: $0) }
+            }
+        }
+
+        if appState.pairingGeneration == expectedGeneration {
+            hasFinishedLoading = true
+        }
+    }
+
+    private func cancelPendingDecision() {
+        decisionTask?.cancel()
+        decisionTask = nil
+        isCheckingFace = false
     }
 
     private func openSession() {

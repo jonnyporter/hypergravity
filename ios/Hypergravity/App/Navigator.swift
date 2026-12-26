@@ -7,6 +7,7 @@ enum Route: Hashable {
     case getModel
     case loading
     case connection
+    case notifications
     case pairAgain
     case byHand
     case colors
@@ -20,6 +21,8 @@ enum Route: Hashable {
     case modelForNew(NewSessionDraft)
     /// An approval looked at from the home screen, without opening its session.
     case approval(sessionID: String, approval: ApprovalRequest)
+    /// An approval opened from a notification banner, loaded live by ID.
+    case approvalByID(sessionID: String, asksID: String, requiresFaceID: Bool)
     case chat(ChatModel)
     case chatApproval(ChatModel, approvalID: String)
     case chatQuestion(ChatModel, questionID: String)
@@ -63,6 +66,7 @@ final class Navigator: ObservableObject {
     @Published var path: [Route] = [] {
         didSet { closeChats(notIn: path, before: oldValue) }
     }
+    private var sessionOpenTask: Task<Void, Never>?
 
     func open(_ route: Route) { path.append(route) }
 
@@ -70,7 +74,20 @@ final class Navigator: ObservableObject {
         if !path.isEmpty { path.removeLast() }
     }
 
-    func home() { path = [] }
+    func home() {
+        cancelSessionOpen()
+        path = []
+    }
+
+    func cancelSessionOpen() {
+        sessionOpenTask?.cancel()
+        sessionOpenTask = nil
+    }
+
+    func replaceSessionOpen(with task: Task<Void, Never>) {
+        sessionOpenTask?.cancel()
+        sessionOpenTask = task
+    }
 
     /// Puts another screen in place of the one on top.
     func replaceTop(with route: Route) {

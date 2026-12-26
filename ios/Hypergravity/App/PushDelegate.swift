@@ -1,0 +1,340 @@
+import ActivityKit
+import Foundation
+import UIKit
+import UserNotifications
+
+/// Bridges APNs registration, silent pushes, notification categories, and banner actions.
+final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    static var currentEnvironment: APNsEnvironment {
+        #if DEBUG
+        return .sandbox
+        #else
+        return .production
+        #endif
+    }
+
+    private let actionCoordinator = NotificationActionCoordinator()
+
+    @MainActor private var onDeviceToken: ((String) -> Void)?
+    @MainActor private var onSilentPush: ((PushPayload) async -> Void)?
+    @MainActor private var onNavigate: ((NotificationNavigationTarget) -> Void)?
+    @MainActor private var onDecisionCompleted: (() -> Void)?
+    @MainActor private var clientProvider: (() -> APIClient?)?
+    @MainActor private var activeSessionIDProvider: (() -> String?)?
+    @MainActor private var bufferedToken: String?
+    @MainActor private var pendingNavigation: NotificationNavigationTarget?
+
+    func application(
+        _ application: UIApplication,
+        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        center.setNotificationCategories(Self.categories())
+        return true
+    }
+
+    @MainActor
+    func attach(
+        appState: AppState,
+        openTarget: @escaping (NotificationNavigationTarget) -> Void
+    ) {
+        onDeviceToken = { [weak appState] token in
+            appState?.didReceiveAPNsToken(token)
+        }
+        onSilentPush = { [weak appState] payload in
+            await appState?.handleSilentPush(payload)
+        }
+        onNavigate = openTarget
+        onDecisionCompleted = { [weak appState] in
+            Task { await appState?.refreshLiveSilently() }
+        }
+        clientProvider = { [weak appState] in
+            appState?.apiClient
+        }
+        activeSessionIDProvider = { [weak appState] in
+            appState?.currentActiveSessionID
+        }
+
+        if let bufferedToken {
+            self.bufferedToken = nil
+            appState.didReceiveAPNsToken(bufferedToken)
+        }
+        if let pendingNavigation {
+            self.pendingNavigation = nil
+            openTarget(pendingNavigation)
+        }
+    }
+
+    func application(
+        _ application: UIApplication,
+        didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
+    ) {
+        let hex = deviceToken.map { String(format: "%02x", $0) }.joined()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if let onDeviceToken {
+                onDeviceToken(hex)
+            } else {
+                bufferedToken = hex
+            }
+        }
+    }
+
+    func application(
+        _ application: UIApplication,
+        didFailToRegisterForRemoteNotificationsWithError error: Error
+    ) {
+        // Simulator and offline launches cannot register for APNs tokens.
+    }
+
+    func application(
+        _ application: UIApplication,
+        didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+        fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
+    ) {
+        let decrypted = NotificationDecrypter.decrypt(userInfo: userInfo, keys: PushKeyStore.load())
+        guard decrypted.didDecrypt else {
+            completionHandler(.noData)
+            return
+        }
+        Task { @MainActor [weak self] in
+            guard let self else {
+                completionHandler(.noData)
+                return
+            }
+            if let onSilentPush = self.onSilentPush, let payload = decrypted.payload {
+                await onSilentPush(payload)
+            } else {
+                if let badge = decrypted.badge {
+                    let applied = NotificationPreferenceStore().choice == .off
+                        ? 0
+                        : NotificationPolicy.badgeCount(needsYou: badge)
+                    try? await UNUserNotificationCenter.current().setBadgeCount(applied)
+                }
+                if !decrypted.dismissIDs.isEmpty {
+                    await Self.sweepDelivered(matching: decrypted.dismissIDs)
+                }
+                if let payload = decrypted.payload {
+                    await self.updateLiveActivityFromPayload(payload)
+                }
+            }
+            completionHandler(.newData)
+        }
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        let sessionID = notification.request.content.userInfo[NotificationDecrypter.sessionIDKey] as? String
+        let hasSound = notification.request.content.sound != nil
+        Task { @MainActor [weak self] in
+            if let sessionID, !sessionID.isEmpty, self?.activeSessionIDProvider?() == sessionID {
+                completionHandler([])
+                return
+            }
+            var options: UNNotificationPresentationOptions = [.banner, .list, .badge]
+            if hasSound { options.insert(.sound) }
+            completionHandler(options)
+        }
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        let actionIdentifier = response.actionIdentifier
+        let categoryIdentifier = response.notification.request.content.categoryIdentifier
+        let userInfo = response.notification.request.content.userInfo
+        let outcome = NotificationActionDispatcher.resolve(
+            actionIdentifier: actionIdentifier,
+            categoryIdentifier: categoryIdentifier,
+            userInfo: userInfo
+        )
+        let asksID = userInfo[NotificationDecrypter.asksIDKey] as? String
+        let eventID = userInfo[NotificationDecrypter.eventIDKey] as? String
+
+        switch outcome {
+        case let .sendDecision(decision, resolvedAsksID, sessionID):
+            Task { @MainActor [weak self] in
+                await self?.performBannerDecision(
+                    decision: decision,
+                    asksID: resolvedAsksID,
+                    sessionID: sessionID,
+                    eventID: eventID
+                )
+                completionHandler()
+            }
+        case .openApproval, .openSession:
+            if let target = NotificationActionDispatcher.navigationTarget(for: outcome, asksID: asksID) {
+                Task { @MainActor [weak self] in
+                    self?.deliverNavigation(target)
+                    completionHandler()
+                }
+            } else {
+                completionHandler()
+            }
+        case .ignore:
+            completionHandler()
+        }
+    }
+
+    @MainActor
+    private func deliverNavigation(_ target: NotificationNavigationTarget) {
+        if let onNavigate {
+            onNavigate(target)
+        } else {
+            pendingNavigation = target
+        }
+    }
+
+    @MainActor
+    private func updateLiveActivityFromPayload(_ payload: PushPayload) async {
+        guard NotificationPreferenceStore().choice != .off,
+              let existing = Self.currentActivity() else {
+            return
+        }
+        guard payload.live != nil || payload.kind == .clear else {
+            return
+        }
+        let reduced = NotificationPolicy.reduce(current: existing.content.state, payload: payload)
+        if reduced.shouldShow {
+            await existing.update(ActivityContent(state: reduced, staleDate: reduced.staleDate))
+        } else {
+            await existing.end(ActivityContent(state: LiveState.empty, staleDate: nil), dismissalPolicy: .immediate)
+        }
+    }
+
+    static func currentActivityState() -> LiveState? {
+        currentActivity()?.content.state
+    }
+
+    private static func currentActivity() -> Activity<HypergravityActivityAttributes>? {
+        Activity<HypergravityActivityAttributes>.activities
+            .filter { $0.activityState == .active || $0.activityState == .stale }
+            .max { lhs, rhs in
+                let lhsActive = lhs.activityState == .active
+                let rhsActive = rhs.activityState == .active
+                if lhsActive != rhsActive { return !lhsActive && rhsActive }
+                return lhs.content.state.updatedAt < rhs.content.state.updatedAt
+            }
+    }
+
+    @MainActor
+    private func performBannerDecision(
+        decision: String,
+        asksID: String,
+        sessionID: String,
+        eventID: String?
+    ) async {
+        let assertion = BackgroundAssertion(name: "net.oovra.hypergravity.bannerAction")
+        defer { assertion.end() }
+
+        let client: APIClient?
+        let transientClient: APIClient?
+        if let existing = clientProvider?() {
+            client = existing
+            transientClient = nil
+        } else if let saved = ConnectionConfigStore.load(), saved.isConfigured {
+            let made = APIClient(config: saved)
+            client = made
+            transientClient = made
+        } else {
+            client = nil
+            transientClient = nil
+        }
+
+        guard let client else {
+            await Self.postFailureAlert()
+            return
+        }
+
+        let result = await actionCoordinator.runDecision(
+            decision: decision,
+            asksID: asksID,
+            sessionID: sessionID,
+            eventID: eventID,
+            send: { decision, sessionID, asksID in
+                _ = try await client.decideNotificationStep(
+                    decision,
+                    sessionID: sessionID,
+                    asksID: asksID,
+                    why: "approval",
+                    timeout: 15
+                )
+            },
+            onDismiss: { eventIDs in
+                await Self.sweepDelivered(matching: eventIDs)
+            },
+            onFailure: {
+                await Self.postFailureAlert()
+            }
+        )
+
+        if let transientClient {
+            await transientClient.disconnect()
+        }
+        if result == .sent || result == .conflict {
+            onDecisionCompleted?()
+        }
+    }
+
+    static func categories() -> Set<UNNotificationCategory> {
+        Set(NotificationCategory.allCases.map { category in
+            let actions = NotificationPolicy.actions(for: category, isMac: false).map { spec in
+                var options: UNNotificationActionOptions = []
+                if spec.requiresForeground { options.insert(.foreground) }
+                if spec.requiresAuthentication { options.insert(.authenticationRequired) }
+                if spec.isDestructive { options.insert(.destructive) }
+                return UNNotificationAction(identifier: spec.id.rawValue, title: spec.title, options: options)
+            }
+            return UNNotificationCategory(identifier: category.rawValue, actions: actions, intentIdentifiers: [])
+        })
+    }
+
+    static func sweepDelivered(matching dismissIDs: [String]) async {
+        guard !dismissIDs.isEmpty else { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            NotificationDecrypter.sweepDelivered(
+                matching: dismissIDs,
+                in: UNUserNotificationCenter.current()
+            ) {
+                continuation.resume()
+            }
+        }
+    }
+
+    private static func postFailureAlert() async {
+        let content = UNMutableNotificationContent()
+        content.title = NotificationCopy.appName
+        content.body = NotificationCopy.actionFailed
+        content.sound = .default
+        let request = UNNotificationRequest(
+            identifier: "hg-action-failed-\(UUID().uuidString)",
+            content: content,
+            trigger: nil
+        )
+        try? await UNUserNotificationCenter.current().add(request)
+    }
+}
+
+@MainActor
+private final class BackgroundAssertion {
+    private var identifier: UIBackgroundTaskIdentifier = .invalid
+
+    init(name: String) {
+        identifier = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            self?.end()
+        }
+    }
+
+    func end() {
+        guard identifier != .invalid else { return }
+        let current = identifier
+        identifier = .invalid
+        UIApplication.shared.endBackgroundTask(current)
+    }
+}

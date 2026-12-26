@@ -53,22 +53,34 @@ struct EnvContent: View {
     }
 }
 
-/// Asks for the face, the finger or the code of the phone, once for as long as a page is open.
+/// Asks for the face, the finger or the code of the phone, optionally cached while a page stays open.
 @MainActor
 final class FaceCheck {
-    private struct NoCode: LocalizedError { var errorDescription: String? { Copy.Env.noPasscode } }
-    private var isKnown = false
+    private let gate: FaceCheckGate
 
-    func ask() async throws -> Bool {
-        if isKnown { return true }
-        let context = LAContext()
-        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else { throw NoCode() }
-        // Whoever puts the question away sees nothing, and needs no word about it.
-        isKnown = (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: Copy.Env.faceReason)) ?? false
-        return isKnown
+    init(
+        reason: String = Copy.Env.faceReason,
+        noPasscode: String = Copy.Env.noPasscode,
+        cachesResult: Bool = true
+    ) {
+        self.gate = FaceCheckGate(
+            reason: reason,
+            noPasscodeMessage: noPasscode,
+            cachesResult: cachesResult,
+            canEvaluate: {
+                LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil)
+            },
+            evaluate: { prompt in
+                let context = LAContext()
+                // Whoever puts the question away sees nothing, and needs no word about it.
+                return (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: prompt)) ?? false
+            }
+        )
     }
 
-    func forget() { isKnown = false }
+    func ask() async throws -> Bool { try await gate.ask() }
+
+    func forget() { gate.forget() }
 }
 
 extension View {

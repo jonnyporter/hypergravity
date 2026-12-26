@@ -2,6 +2,8 @@ import Foundation
 import Combine
 import Network
 import Observation
+import UIKit
+import UserNotifications
 
 @MainActor
 final class AppState: ObservableObject {
@@ -49,6 +51,14 @@ final class AppState: ObservableObject {
     /// It is there, and still runs a version from then. It has to be updated before its code is good.
     @Published private(set) var isMacBeforeOld = false
     @Published private(set) var pairingGeneration: Int = 0
+    @Published private(set) var notificationChoice: NotificationChoice
+    @Published private(set) var notificationPermission: NotificationPermissionState = .unknown
+    @Published private(set) var pushStatus: PushRegistrationResponse?
+    @Published private(set) var pushUnsupported = false
+    @Published private(set) var pushError: String?
+    @Published private(set) var isSyncingPush = false
+
+    let liveActivity = LiveActivityController()
 
     private(set) var apiClient: APIClient?
     private var projectWorks: [String: ProjectWork] = [:]
@@ -59,6 +69,7 @@ final class AppState: ObservableObject {
     private let pathMonitor = NWPathMonitor()
     private var network: NetworkSnapshot?
     private var wasInBackground = false
+    private var isAppActive = false
     private var missedAnswers = 0
     private var loadTask: Task<Void, Never>?
     private var isStoppingLoad = false
@@ -69,7 +80,24 @@ final class AppState: ObservableObject {
     private var modelSettingsGeneration: UInt64 = 0
     private var modelSettingsUnsupported = false
     private var modelsWorkObservationID: UInt64 = 0
+    private let pushPrefs: NotificationPreferenceStore
+    private var apnsToken: String?
+    private var registeredAPNSToken: String?
+    private var liveActivityToken: String?
+    private var liveActivityStartToken: String?
+    private var lastLiveState: LiveState?
+    private var notificationChoiceTask: Task<Void, Never>?
+    private var notificationChoiceGeneration: UInt64 = 0
+    private var liveActivitySyncTask: Task<Void, Never>?
+    private var pushSyncTask: Task<Void, Never>?
+    private var needsReconcileDelivered = false
+    private var presenceLoopTask: Task<Void, Never>?
+    private var presenceTask: Task<Void, Never>?
+    private var presenceSequencer = PhonePresenceSequencer()
+    private var activeSessionID: String?
     private let defaults: UserDefaults
+
+    private static let presenceHeartbeatSeconds: TimeInterval = PhonePresenceSequencer.heartbeatInterval
 
     private enum Key {
         static let lastHeard = "connection.lastHeard"
@@ -78,9 +106,17 @@ final class AppState: ObservableObject {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        let store = NotificationPreferenceStore(
+            defaults: UserDefaults(suiteName: PushKeyStore.appGroup) ?? defaults
+        )
+        self.pushPrefs = store
+        self.notificationChoice = store.choice
         lastHeardAt = defaults.object(forKey: Key.lastHeard) as? Date
         if let saved = ConnectionConfigStore.load() {
             if saved.isConfigured {
+                if let keys = saved.keys {
+                    try? PushKeyStore.save(keys)
+                }
                 let client = APIClient(config: saved)
                 let work = ModelsWork(client, device: .phone)
                 self.connectionConfig = saved
@@ -88,8 +124,18 @@ final class AppState: ObservableObject {
                 self.modelsWork = work
                 observeModelsWork(work)
             } else {
+                try? PushKeyStore.clear()
                 self.macBefore = MacBefore(name: saved.macName, address: saved.normalizedLANURL, token: saved.token)
             }
+        }
+        liveActivity.onPushToken = { [weak self] token in
+            self?.didReceiveLiveActivityToken(token)
+        }
+        liveActivity.onPushToStartToken = { [weak self] token in
+            self?.didReceiveLiveActivityStartToken(token)
+        }
+        if isPaired {
+            liveActivity.start()
         }
         pathMonitor.pathUpdateHandler = { [weak self] path in
             let snapshot = NetworkSnapshot(path)
@@ -125,12 +171,26 @@ final class AppState: ObservableObject {
 
     func sceneDidEnterBackground() {
         wasInBackground = true
+        isAppActive = false
+        presenceLoopTask?.cancel()
+        presenceLoopTask = nil
+        reportBackgroundInactivePresence()
     }
 
     func sceneDidBecomeActive() {
-        guard wasInBackground else { return }
-        wasInBackground = false
-        reconnect()
+        isAppActive = true
+        if let keys = connectionConfig?.keys, PushKeyStore.load() != keys {
+            try? PushKeyStore.save(keys)
+        }
+        needsReconcileDelivered = true
+        Task { await refreshNotificationPermission() }
+        startPresenceLoop()
+        if wasInBackground {
+            wasInBackground = false
+            reconnect()
+        } else {
+            reportPresence(active: true, sessionID: activeSessionID, force: true)
+        }
     }
 
     /// Re-verifies the Mac's identity before anything else, because the network underneath
@@ -140,10 +200,21 @@ final class AppState: ObservableObject {
         modelSettingsUnsupported = false
         supportsProjects = true
         shouldResetProjectCapabilities = true
+        pushUnsupported = false
+        presenceTask?.cancel()
+        presenceTask = nil
+        presenceSequencer.reset()
+        needsReconcileDelivered = true
+        let expectedGeneration = pairingGeneration
         Task {
             await client.invalidateVerifiedRoutes()
             networkGeneration += 1
             await refreshAll()
+            guard pairingGeneration == expectedGeneration, apiClient === client else { return }
+            if isAppActive {
+                reportPresence(active: true, sessionID: activeSessionID, force: true)
+            }
+            await syncPushRegistration(fullSnapshot: true)
         }
     }
 
@@ -429,6 +500,9 @@ final class AppState: ObservableObject {
 
             // 3. Persist securely as ONE atomic Keychain record BEFORE committing active state
             try ConnectionConfigStore.save(updated)
+            if let keys = updated.keys {
+                try? PushKeyStore.save(keys)
+            }
             status = fetchedStatus
         } catch {
             await client.disconnect()
@@ -463,6 +537,22 @@ final class AppState: ObservableObject {
         self.modelSettingsTask = nil
         self.modelSettingsGeneration &+= 1
         self.modelSettingsUnsupported = false
+        self.pushStatus = nil
+        self.registeredAPNSToken = nil
+        self.pushUnsupported = false
+        self.pushError = nil
+        self.notificationChoiceGeneration &+= 1
+        self.notificationChoiceTask?.cancel()
+        self.notificationChoiceTask = nil
+        self.liveActivitySyncTask?.cancel()
+        self.liveActivitySyncTask = nil
+        self.pushSyncTask?.cancel()
+        self.pushSyncTask = nil
+        self.presenceTask?.cancel()
+        self.presenceTask = nil
+        self.presenceSequencer.reset()
+        self.lastLiveState = nil
+        self.needsReconcileDelivered = true
         self.loadedContexts.reset()
         self.agents = []
         self.sessions = []
@@ -476,6 +566,7 @@ final class AppState: ObservableObject {
         defaults.set(Date(), forKey: Key.pairedAt)
         connectionSucceeded()
         self.lastError = nil
+        liveActivity.start()
 
         // The keys from before are over when new ones came with a new code.
         if let previousClient, previousClient !== client {
@@ -483,6 +574,16 @@ final class AppState: ObservableObject {
         }
 
         await refreshAll()
+        let expectedGeneration = pairingGeneration
+        Task {
+            await refreshNotificationPermission()
+            guard pairingGeneration == expectedGeneration, apiClient === client else { return }
+            await syncPushRegistration(fullSnapshot: true)
+            guard pairingGeneration == expectedGeneration, apiClient === client else { return }
+            if isAppActive {
+                reportPresence(active: true, sessionID: activeSessionID, force: true)
+            }
+        }
     }
 
     func disconnectAndUnpair() {
@@ -495,12 +596,37 @@ final class AppState: ObservableObject {
 
         let previousClient = apiClient
         ConnectionConfigStore.clear()
+        try? PushKeyStore.clear()
         apiClient = nil
         modelsWorkObservationID &+= 1
         modelsWork = nil
         if let previousClient {
             Task { await previousClient.leave() }
         }
+        presenceLoopTask?.cancel()
+        presenceLoopTask = nil
+        presenceTask?.cancel()
+        presenceTask = nil
+        presenceSequencer.reset()
+        notificationChoiceGeneration &+= 1
+        notificationChoiceTask?.cancel()
+        notificationChoiceTask = nil
+        liveActivitySyncTask?.cancel()
+        liveActivitySyncTask = nil
+        pushSyncTask?.cancel()
+        pushSyncTask = nil
+        pushStatus = nil
+        registeredAPNSToken = nil
+        pushUnsupported = false
+        pushError = nil
+        isSyncingPush = false
+        activeSessionID = nil
+        lastLiveState = nil
+        needsReconcileDelivered = false
+        liveActivity.stop()
+        Task { await liveActivity.end() }
+        Task { try? await UNUserNotificationCenter.current().setBadgeCount(0) }
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
         connectionConfig = nil
         macBefore = nil
         serverStatus = nil
@@ -621,6 +747,7 @@ final class AppState: ObservableObject {
                 self.sessions = fetchedSessions
                 self.hasLoadedSessions = true
                 self.syncProjectMerges()
+                self.syncNotificationsFromSessions(reconcileDelivered: true)
                 self.connectionSucceeded()
                 if self.shouldResetProjectCapabilities {
                     self.resetDegradedProjectWorks()
@@ -631,6 +758,11 @@ final class AppState: ObservableObject {
                 async let needsTask: Void = self.refreshNeeds()
                 async let projectsTask: Void = self.refreshProjects()
                 _ = await (needsTask, projectsTask)
+                if (self.pushStatus == nil || (self.apnsToken != nil && self.registeredAPNSToken != self.apnsToken)),
+                   !self.pushUnsupported,
+                   self.notificationChoice != .off {
+                    Task { await self.syncPushRegistration(fullSnapshot: true) }
+                }
 
                 if var cfg = self.connectionConfig {
                     var changed = false
@@ -733,6 +865,7 @@ final class AppState: ObservableObject {
             if !hasLoadedSessions { hasLoadedSessions = true }
 
             syncProjectMerges()
+            syncNotificationsFromSessions(reconcileDelivered: true)
             connectionSucceeded()
         } catch {
             guard pairingGeneration == expectedGeneration, apiClient === client else { return }
@@ -823,11 +956,16 @@ final class AppState: ObservableObject {
                     syncModelsFromWork()
                 }
             }
-            if sessions != fetchedSessions {
+            let didChangeSessions = sessions != fetchedSessions
+            if didChangeSessions {
                 sessions = fetchedSessions
                 syncProjectMerges()
             }
             if !hasLoadedSessions { hasLoadedSessions = true }
+
+            if didChangeSessions || needsReconcileDelivered {
+                syncNotificationsFromSessions(reconcileDelivered: true)
+            }
             connectionSucceeded()
             async let needsTask: Void = refreshNeeds()
             if supportsProjects {
@@ -1450,6 +1588,7 @@ final class AppState: ObservableObject {
             guard pairingGeneration == expectedGeneration, apiClient === client else { return }
             sessions.removeAll { $0.id == id }
             syncProjectMerges()
+            syncNotificationsFromSessions(reconcileDelivered: true)
             if let kept = answer.kept { lastError = kept }
             news = answer.note
         } catch {
@@ -1507,28 +1646,498 @@ final class AppState: ObservableObject {
     }
 
     func upsertLocalSession(_ summary: SessionSummary) {
+        let shouldSync: Bool
         if let idx = sessions.firstIndex(where: { $0.id == summary.id }) {
+            let previous = sessions[idx]
             sessions[idx] = summary
+            shouldSync = NotificationReconciler.shouldSync(old: previous, new: summary)
         } else {
             sessions.insert(summary, at: 0)
+            shouldSync = true
+        }
+        if shouldSync {
+            needsReconcileDelivered = true
+            syncNotificationsFromSessions(reconcileDelivered: true)
         }
         syncProjectMerges()
     }
 
     func setPendingApprovalFlag(sessionID: String, hasPending: Bool) {
-        if let idx = sessions.firstIndex(where: { $0.id == sessionID }) {
-            sessions[idx].hasPendingApproval = hasPending
-        }
+        guard let idx = sessions.firstIndex(where: { $0.id == sessionID }),
+              sessions[idx].hasPendingApproval != hasPending else { return }
+        sessions[idx].hasPendingApproval = hasPending
+        needsReconcileDelivered = true
+        syncNotificationsFromSessions(reconcileDelivered: true)
     }
 
     func setPendingQuestionFlag(sessionID: String, hasPending: Bool) {
-        if let idx = sessions.firstIndex(where: { $0.id == sessionID }) {
-            sessions[idx].hasPendingQuestion = hasPending
-        }
+        guard let idx = sessions.firstIndex(where: { $0.id == sessionID }),
+              sessions[idx].hasPendingQuestion != hasPending else { return }
+        sessions[idx].hasPendingQuestion = hasPending
+        needsReconcileDelivered = true
+        syncNotificationsFromSessions(reconcileDelivered: true)
     }
 
     /// Kept in step with an open conversation, which hears of it first.
     func setNeed(_ need: SessionNeed?, sessionID: String) {
         if needs[sessionID] != need { needs[sessionID] = need }
+    }
+
+    // MARK: - Notifications, Live Activity, and Presence
+
+    var currentActiveSessionID: String? { activeSessionID }
+
+    var closedAppPushStatus: PushClosedAppStatus {
+        PushClosedAppStatus.resolve(
+            choice: notificationChoice,
+            isUnsupported: pushUnsupported,
+            hasAPNSToken: apnsToken != nil && registeredAPNSToken == apnsToken,
+            response: pushStatus,
+            serverStatus: serverStatus,
+            lastError: pushError
+        )
+    }
+
+    func setActiveSessionID(_ sessionID: String?) {
+        guard activeSessionID != sessionID else { return }
+        activeSessionID = sessionID
+        if isAppActive, isPaired {
+            reportPresence(active: true, sessionID: sessionID)
+        }
+    }
+
+    func setNotificationChoice(_ choice: NotificationChoice) {
+        guard notificationChoice != choice else { return }
+        notificationChoiceGeneration &+= 1
+        let expectedChoiceGeneration = notificationChoiceGeneration
+        notificationChoiceTask?.cancel()
+        notificationChoice = choice
+        pushPrefs.choice = choice
+        pushError = nil
+        updateBadge()
+        if choice == .off {
+            lastLiveState = nil
+            notificationChoiceTask = Task { [weak self] in
+                guard let self else { return }
+                await self.scheduleLiveActivityEnd(expectedChoiceGeneration: expectedChoiceGeneration)
+                guard !Task.isCancelled,
+                      self.notificationChoiceGeneration == expectedChoiceGeneration,
+                      self.notificationChoice == .off else {
+                    return
+                }
+                await self.scheduleClearPush()
+            }
+        } else {
+            notificationChoiceTask = Task { [weak self] in
+                guard let self else { return }
+                await self.refreshNotificationPermission()
+                guard !Task.isCancelled,
+                      self.notificationChoiceGeneration == expectedChoiceGeneration,
+                      self.notificationChoice != .off else {
+                    return
+                }
+                if self.notificationPermission == .notDetermined {
+                    _ = await self.requestNotificationPermission()
+                } else {
+                    if self.notificationPermission == .authorized, self.isPaired {
+                        UIApplication.shared.registerForRemoteNotifications()
+                    }
+                    await self.syncPushRegistration(fullSnapshot: true)
+                }
+                guard !Task.isCancelled,
+                      self.notificationChoiceGeneration == expectedChoiceGeneration,
+                      self.notificationChoice != .off else {
+                    return
+                }
+                self.syncNotificationsFromSessions(reconcileDelivered: false)
+            }
+        }
+    }
+
+    func refreshNotificationPermission() async {
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        guard !Task.isCancelled else { return }
+        let next: NotificationPermissionState
+        switch settings.authorizationStatus {
+        case .notDetermined: next = .notDetermined
+        case .denied: next = .denied
+        case .authorized, .provisional, .ephemeral: next = .authorized
+        @unknown default: next = .unknown
+        }
+        if notificationPermission != next {
+            notificationPermission = next
+        }
+        if next == .authorized, isPaired, notificationChoice != .off {
+            UIApplication.shared.registerForRemoteNotifications()
+        }
+    }
+
+    func requestNotificationPermission() async -> Bool {
+        guard isPaired, notificationChoice != .off else { return false }
+        let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+        guard !Task.isCancelled else { return granted }
+        await refreshNotificationPermission()
+        guard !Task.isCancelled, isPaired, notificationChoice != .off else { return granted }
+        if granted {
+            UIApplication.shared.registerForRemoteNotifications()
+            await syncPushRegistration(fullSnapshot: true)
+        }
+        return granted
+    }
+
+    func requestNotificationPermissionIfNeededForFirstMessage() {
+        guard isPaired, notificationChoice != .off, !pushPrefs.hasAskedOnFirstMessage else { return }
+        let expectedChoiceGeneration = notificationChoiceGeneration
+        Task {
+            await refreshNotificationPermission()
+            guard !Task.isCancelled,
+                  notificationChoiceGeneration == expectedChoiceGeneration,
+                  notificationPermission == .notDetermined,
+                  isPaired,
+                  notificationChoice != .off else {
+                return
+            }
+            pushPrefs.hasAskedOnFirstMessage = true
+            _ = await requestNotificationPermission()
+        }
+    }
+
+    func retryPushRegistration() async {
+        pushError = nil
+        pushUnsupported = false
+        await syncPushRegistration(fullSnapshot: true)
+    }
+
+    func didReceiveAPNsToken(_ token: String) {
+        let clean = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        guard apnsToken != clean || registeredAPNSToken != clean || pushStatus == nil else { return }
+        apnsToken = clean
+        guard isPaired, notificationChoice != .off, !pushUnsupported else { return }
+        schedulePushSync(fullSnapshot: true, apns: .set(clean))
+    }
+
+    func didReceiveLiveActivityToken(_ token: String?) {
+        let clean = token?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = (clean?.isEmpty == false) ? clean : nil
+        guard liveActivityToken != normalized else { return }
+        liveActivityToken = normalized
+        guard isPaired, notificationChoice != .off, !pushUnsupported else { return }
+        schedulePushSync(fullSnapshot: false, live: normalized.map(PushTokenChange.set) ?? .clear)
+    }
+
+    func didReceiveLiveActivityStartToken(_ token: String?) {
+        let clean = token?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = (clean?.isEmpty == false) ? clean : nil
+        guard liveActivityStartToken != normalized else { return }
+        liveActivityStartToken = normalized
+        guard isPaired, notificationChoice != .off, !pushUnsupported else { return }
+        schedulePushSync(fullSnapshot: false, start: normalized.map(PushTokenChange.set) ?? .clear)
+    }
+
+    func handleSilentPush(_ payload: PushPayload) async {
+        if let badge = payload.badge {
+            let applied = notificationChoice == .off ? 0 : NotificationPolicy.badgeCount(needsYou: badge)
+            try? await UNUserNotificationCenter.current().setBadgeCount(applied)
+        }
+        if !payload.dismissIDs.isEmpty {
+            await PushDelegate.sweepDelivered(matching: payload.dismissIDs)
+        }
+        guard notificationChoice != .off else { return }
+        let current = lastLiveState ?? PushDelegate.currentActivityState()
+        guard payload.live != nil || (payload.kind == .clear && current != nil) else { return }
+        let next = NotificationPolicy.reduce(current: current, payload: payload)
+        lastLiveState = next
+        await scheduleLiveActivitySync(with: next, expectedChoiceGeneration: notificationChoiceGeneration)
+    }
+
+    private func scheduleLiveActivitySync(with state: LiveState, expectedChoiceGeneration: UInt64) async {
+        let prior = liveActivitySyncTask
+        let task = Task { [weak self] in
+            await prior?.value
+            guard !Task.isCancelled,
+                  let self,
+                  self.notificationChoiceGeneration == expectedChoiceGeneration,
+                  self.notificationChoice != .off else {
+                return
+            }
+            await self.liveActivity.sync(with: state)
+        }
+        liveActivitySyncTask = task
+        await task.value
+    }
+
+    private func scheduleLiveActivityEnd(expectedChoiceGeneration: UInt64) async {
+        let prior = liveActivitySyncTask
+        let task = Task { [weak self] in
+            await prior?.value
+            guard !Task.isCancelled,
+                  let self,
+                  self.notificationChoiceGeneration == expectedChoiceGeneration,
+                  self.notificationChoice == .off else {
+                return
+            }
+            await self.liveActivity.end()
+        }
+        liveActivitySyncTask = task
+        await task.value
+    }
+
+    private func schedulePushSync(
+        fullSnapshot: Bool,
+        apns: PushTokenChange = .unchanged,
+        live: PushTokenChange = .unchanged,
+        start: PushTokenChange = .unchanged
+    ) {
+        let prior = pushSyncTask
+        pushSyncTask = Task { [weak self] in
+            await prior?.value
+            guard let self else { return }
+            await self.performPushSync(fullSnapshot: fullSnapshot, apns: apns, live: live, start: start)
+        }
+    }
+
+    private func scheduleClearPush() async {
+        let prior = pushSyncTask
+        let task = Task { [weak self] in
+            await prior?.value
+            guard !Task.isCancelled, let self, self.notificationChoice == .off else { return }
+            await self.clearRemotePush()
+        }
+        pushSyncTask = task
+        await task.value
+    }
+
+    func syncPushRegistration(
+        fullSnapshot: Bool = false,
+        apns: PushTokenChange = .unchanged,
+        live: PushTokenChange = .unchanged,
+        start: PushTokenChange = .unchanged
+    ) async {
+        let prior = pushSyncTask
+        let task = Task { [weak self] in
+            await prior?.value
+            guard let self else { return }
+            await self.performPushSync(fullSnapshot: fullSnapshot, apns: apns, live: live, start: start)
+        }
+        pushSyncTask = task
+        await task.value
+    }
+
+    private func performPushSync(
+        fullSnapshot: Bool,
+        apns: PushTokenChange,
+        live: PushTokenChange,
+        start: PushTokenChange
+    ) async {
+        guard isPaired, let client = apiClient, !pushUnsupported else { return }
+        if notificationChoice == .off {
+            await clearRemotePush()
+            return
+        }
+        let expectedGeneration = pairingGeneration
+        let effectiveAPNS: PushTokenChange = fullSnapshot && apns == .unchanged
+            ? (apnsToken.map(PushTokenChange.set) ?? .unchanged)
+            : apns
+        let request = PushRegistrationRequest(
+            apnsToken: effectiveAPNS,
+            liveActivityToken: fullSnapshot && live == .unchanged ? (liveActivityToken.map(PushTokenChange.set) ?? .unchanged) : live,
+            liveActivityStartToken: fullSnapshot && start == .unchanged ? (liveActivityStartToken.map(PushTokenChange.set) ?? .unchanged) : start,
+            environment: PushDelegate.currentEnvironment,
+            level: notificationChoice
+        )
+        isSyncingPush = true
+        defer {
+            if pairingGeneration == expectedGeneration {
+                isSyncingPush = false
+            }
+        }
+        do {
+            let response = try await client.registerPush(request)
+            guard !Task.isCancelled,
+                  pairingGeneration == expectedGeneration,
+                  apiClient === client,
+                  notificationChoice != .off else {
+                return
+            }
+            pushStatus = response
+            if case let .set(sentToken) = effectiveAPNS {
+                registeredAPNSToken = sentToken
+            } else if case .clear = effectiveAPNS {
+                registeredAPNSToken = nil
+            }
+            pushError = nil
+            pushUnsupported = false
+        } catch let error as APIError where error.isUnknownCall {
+            guard pairingGeneration == expectedGeneration, apiClient === client else { return }
+            pushUnsupported = true
+            pushStatus = nil
+            registeredAPNSToken = nil
+            pushError = nil
+        } catch {
+            guard !error.isCancellation,
+                  pairingGeneration == expectedGeneration,
+                  apiClient === client,
+                  notificationChoice != .off else {
+                return
+            }
+            pushError = "Couldn’t update notification settings." // words: draft
+        }
+    }
+
+    private func clearRemotePush() async {
+        guard isPaired, let client = apiClient, !pushUnsupported, notificationChoice == .off else { return }
+        let expectedGeneration = pairingGeneration
+        isSyncingPush = true
+        defer {
+            if pairingGeneration == expectedGeneration {
+                isSyncingPush = false
+            }
+        }
+        do {
+            _ = try await client.clearPush()
+            guard !Task.isCancelled,
+                  pairingGeneration == expectedGeneration,
+                  apiClient === client,
+                  notificationChoice == .off else {
+                return
+            }
+            pushStatus = nil
+            registeredAPNSToken = nil
+            pushError = nil
+        } catch let error as APIError where error.isUnknownCall {
+            guard pairingGeneration == expectedGeneration, apiClient === client else { return }
+            pushUnsupported = true
+            pushStatus = nil
+            registeredAPNSToken = nil
+            pushError = nil
+        } catch {
+            guard !error.isCancellation,
+                  pairingGeneration == expectedGeneration,
+                  apiClient === client,
+                  notificationChoice == .off else {
+                return
+            }
+            pushError = "Couldn’t update notification settings." // words: draft
+        }
+    }
+
+    private func syncNotificationsFromSessions(reconcileDelivered: Bool) {
+        updateBadge()
+        if notificationChoice != .off {
+            let expectedChoiceGeneration = notificationChoiceGeneration
+            let next = WorkNotifications.liveState(from: sessions, previous: lastLiveState)
+            lastLiveState = next
+            Task { [weak self] in
+                await self?.scheduleLiveActivitySync(with: next, expectedChoiceGeneration: expectedChoiceGeneration)
+            }
+        }
+        if reconcileDelivered {
+            needsReconcileDelivered = false
+            NotificationReconciler.reconcile(sessions: sessions, in: UNUserNotificationCenter.current())
+        }
+    }
+
+    private func updateBadge() {
+        let count = notificationChoice == .off ? 0 : WorkNotifications.badgeCount(for: sessions)
+        Task { try? await UNUserNotificationCenter.current().setBadgeCount(count) }
+    }
+
+    private func startPresenceLoop() {
+        presenceLoopTask?.cancel()
+        presenceLoopTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(Self.presenceHeartbeatSeconds))
+                guard !Task.isCancelled, let self, self.isAppActive else { break }
+                self.reportPresence(active: true, sessionID: self.activeSessionID)
+            }
+        }
+    }
+
+    private func reportPresence(active: Bool, sessionID: String?, force: Bool = false) {
+        enqueuePresence(active: active, sessionID: sessionID, force: force, timeout: 10, useBackgroundAssertion: false)
+    }
+
+    private func reportBackgroundInactivePresence() {
+        enqueuePresence(active: false, sessionID: nil, force: true, timeout: 5, useBackgroundAssertion: true)
+    }
+
+    private func enqueuePresence(
+        active: Bool,
+        sessionID: String?,
+        force: Bool,
+        timeout: TimeInterval,
+        useBackgroundAssertion: Bool
+    ) {
+        guard isPaired, let client = apiClient else { return }
+        let normalizedSessionID = active ? sessionID : nil
+        let now = Date()
+        guard let seq = presenceSequencer.begin(
+            active: active,
+            sessionID: normalizedSessionID,
+            force: force,
+            now: now
+        ) else {
+            return
+        }
+        let expectedGeneration = pairingGeneration
+        let prior = presenceTask
+        prior?.cancel()
+        let assertion = useBackgroundAssertion
+            ? PresenceBackgroundAssertion(name: "net.oovra.hypergravity.presence")
+            : nil
+        let request = PhonePresenceRequest(active: active, sessionID: normalizedSessionID)
+        presenceTask = Task { [weak self] in
+            defer { assertion?.end() }
+            await prior?.value
+            guard !Task.isCancelled,
+                  let self,
+                  self.presenceSequencer.generation == seq,
+                  self.pairingGeneration == expectedGeneration,
+                  self.apiClient === client else {
+                return
+            }
+            do {
+                _ = try await client.reportPhonePresence(request, timeout: timeout)
+                guard !Task.isCancelled,
+                      self.pairingGeneration == expectedGeneration,
+                      self.apiClient === client else {
+                    return
+                }
+                self.presenceSequencer.markSent(
+                    generation: seq,
+                    active: active,
+                    sessionID: normalizedSessionID,
+                    at: now
+                )
+            } catch let error as APIError where error.isUnknownCall {
+                guard !Task.isCancelled,
+                      self.pairingGeneration == expectedGeneration,
+                      self.apiClient === client else {
+                    return
+                }
+                self.presenceSequencer.markUnsupported(generation: seq)
+            } catch {
+                // Transient errors retry on the next heartbeat or transition.
+            }
+        }
+    }
+}
+
+@MainActor
+private final class PresenceBackgroundAssertion {
+    private var identifier: UIBackgroundTaskIdentifier = .invalid
+
+    init(name: String) {
+        identifier = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            self?.end()
+        }
+    }
+
+    func end() {
+        guard identifier != .invalid else { return }
+        let current = identifier
+        identifier = .invalid
+        UIApplication.shared.endBackgroundTask(current)
     }
 }

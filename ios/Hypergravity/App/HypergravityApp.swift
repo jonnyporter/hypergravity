@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct HypergravityApp: App {
+    @UIApplicationDelegateAdaptor(PushDelegate.self) private var pushDelegate
     @StateObject private var appState = AppState()
     @StateObject private var tipJar = TipJarManager()
     @StateObject private var navigator = Navigator()
@@ -10,16 +11,23 @@ struct HypergravityApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView()
+            RootView(pushDelegate: pushDelegate, openNotification: openNotification)
                 .environmentObject(appState)
                 .environmentObject(tipJar)
                 .environmentObject(navigator)
                 .environmentObject(pairing)
                 .onOpenURL { url in
-                    appState.handleIncomingURL(url)
+                    switch DeepLinkRouter.route(for: url) {
+                    case let .pair(pairURL):
+                        appState.handleIncomingURL(pairURL)
+                    case let .session(sessionID):
+                        openSessionDeepLink(sessionID)
+                    case .ignore:
+                        break
+                    }
                 }
         }
-        .onChange(of: scenePhase) { _, phase in
+        .onChange(of: scenePhase, initial: true) { _, phase in
             switch phase {
             case .active: appState.sceneDidBecomeActive()
             case .background: appState.sceneDidEnterBackground()
@@ -27,9 +35,96 @@ struct HypergravityApp: App {
             }
         }
     }
+
+    private func openSessionDeepLink(_ sessionID: String?) {
+        guard appState.isPaired else { return }
+        guard let sessionID, !sessionID.isEmpty else {
+            navigator.home()
+            return
+        }
+        openChat(sessionID: sessionID, then: nil)
+    }
+
+    private func openNotification(_ target: NotificationNavigationTarget) {
+        guard appState.isPaired else { return }
+        switch target {
+        case let .approvalByID(sessionID, asksID, requiresFaceID):
+            navigator.cancelSessionOpen()
+            if case let .approvalByID(openSession, openAsks, openFace)? = navigator.path.last,
+               openSession == sessionID, openAsks == asksID, openFace == requiresFaceID {
+                return
+            }
+            navigator.open(.approvalByID(sessionID: sessionID, asksID: asksID, requiresFaceID: requiresFaceID))
+        case let .chatQuestion(sessionID, questionID):
+            openChat(sessionID: sessionID) { chat in
+                navigator.open(.chatQuestion(chat, questionID: questionID))
+            }
+        case let .chatEnv(sessionID):
+            openChat(sessionID: sessionID) { chat in
+                navigator.open(.chatEnv(chat))
+            }
+        case let .chat(sessionID):
+            openChat(sessionID: sessionID, then: nil)
+        }
+    }
+
+    private func openChat(sessionID: String, then followUp: ((ChatModel) -> Void)?) {
+        if followUp == nil, case .chat = navigator.path.last, navigator.path.last?.chat?.session.id == sessionID {
+            navigator.cancelSessionOpen()
+            return
+        }
+        if let openChat = navigator.path.last(where: { $0.chat?.session.id == sessionID })?.chat {
+            navigator.cancelSessionOpen()
+            if navigator.path.last != .chat(openChat) {
+                navigator.back(to: { $0 == .chat(openChat) })
+            }
+            followUp?(openChat)
+            return
+        }
+        if let existing = appState.sessions.first(where: { $0.id == sessionID }),
+           let chat = ChatModel(session: existing, appState: appState, tipJar: tipJar) {
+            navigator.cancelSessionOpen()
+            navigator.open(.chat(chat))
+            followUp?(chat)
+            return
+        }
+        guard let client = appState.apiClient else {
+            navigator.home()
+            return
+        }
+        let expectedGeneration = appState.pairingGeneration
+        let task = Task { @MainActor in
+            do {
+                let detail = try await client.fetchSessionDetail(id: sessionID)
+                guard !Task.isCancelled,
+                      appState.pairingGeneration == expectedGeneration,
+                      appState.apiClient === client else {
+                    return
+                }
+                appState.upsertLocalSession(detail.session)
+                guard let chat = ChatModel(session: detail.session, appState: appState, tipJar: tipJar) else {
+                    navigator.home()
+                    return
+                }
+                navigator.open(.chat(chat))
+                followUp?(chat)
+            } catch {
+                guard !Task.isCancelled,
+                      appState.pairingGeneration == expectedGeneration,
+                      appState.apiClient === client else {
+                    return
+                }
+                navigator.home()
+            }
+        }
+        navigator.replaceSessionOpen(with: task)
+    }
 }
 
 private struct RootView: View {
+    let pushDelegate: PushDelegate
+    let openNotification: (NotificationNavigationTarget) -> Void
+
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var navigator: Navigator
 
@@ -45,6 +140,13 @@ private struct RootView: View {
         }
         .preferredColorScheme(.dark)
         .tint(HG.accent)
+        .onAppear {
+            pushDelegate.attach(appState: appState, openTarget: openNotification)
+            appState.setActiveSessionID(navigator.path.last?.chat?.session.id)
+        }
+        .onChange(of: navigator.path.last?.chat?.session.id, initial: true) { _, sessionID in
+            appState.setActiveSessionID(sessionID)
+        }
         // Another Mac, or none: whatever is open belongs to the old one.
         .onChange(of: appState.pairingGeneration) { _, _ in navigator.home() }
         .alert(
@@ -88,6 +190,7 @@ struct RouteScreen: View {
         case .getModel: GetModelScreen()
         case .loading: LoadingScreen()
         case .connection: ConnectionScreen()
+        case .notifications: NotificationsScreen()
         case .pairAgain: PairByCamera()
         case .byHand: ManualScreen()
         case .colors: ColorsScreen()
@@ -104,6 +207,8 @@ struct RouteScreen: View {
             }
         case let .modelForNew(draft): ModelForNewScreen(draft: draft)
         case let .approval(sessionID, approval): HomeApprovalScreen(sessionID: sessionID, approval: approval)
+        case let .approvalByID(sessionID, asksID, requiresFaceID):
+            HomeApprovalScreen(sessionID: sessionID, asksID: asksID, requiresFaceID: requiresFaceID)
         case let .chat(chat): ChatScreen(chat: chat)
         case let .chatApproval(chat, approvalID): ChatApprovalScreen(chat: chat, approvalID: approvalID)
         case let .chatQuestion(chat, questionID): QuestionScreen(chat: chat, questionID: questionID)

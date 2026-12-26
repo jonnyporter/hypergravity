@@ -5,6 +5,7 @@ import UIKit
 struct ConnectionScreen: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var navigator: Navigator
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var milliseconds: Int?
     @State private var asksToUnpair = false
@@ -29,6 +30,7 @@ struct ConnectionScreen: View {
                     SectionLabel("This pairing").padding(.top, 20).padding(.bottom, 8)
                     link(config?.macName ?? "Your Mac", pairedText, to: .pairAgain)
                     link("Address and keys", address, to: .byHand)
+                    link(NotificationCopy.title, notificationsNote, to: .notifications)
                     link("Colors", "Accent, black hole, changed lines", to: .colors)
                     link("Support Hypergravity", "One-time tip", to: .tip)
                 }
@@ -42,6 +44,12 @@ struct ConnectionScreen: View {
         }
         .screen()
         .task(id: "\(route.rawValue) \(appState.isConnected) \(appState.networkGeneration)") { await measure() }
+        .task { await appState.refreshNotificationPermission() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                Task { await appState.refreshNotificationPermission() }
+            }
+        }
         .confirmationDialog(
             "Unpair \(config?.macName ?? "your Mac")?", isPresented: $asksToUnpair, titleVisibility: .visible
         ) {
@@ -135,6 +143,13 @@ struct ConnectionScreen: View {
         let url = [config?.normalizedLANURL, config?.normalizedTailscaleURL].compactMap { $0 }.first { !$0.isEmpty }
         guard let url else { return "Relay only" }
         return url.hasPrefix("http://") ? String(url.dropFirst(7)) : url
+    }
+
+    private var notificationsNote: String {
+        if appState.notificationChoice != .off && appState.notificationPermission == .denied {
+            return NotificationCopy.osOff
+        }
+        return NotificationPolicy.title(for: appState.notificationChoice)
     }
 
     private func link(_ title: String, _ note: String, to route: Route) -> some View {
