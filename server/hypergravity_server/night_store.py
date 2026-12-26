@@ -21,6 +21,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import suppress
 from pathlib import Path
 from typing import Any, TypeVar
+from weakref import WeakKeyDictionary
 
 import aiosqlite
 
@@ -29,7 +30,7 @@ from . import git_work, words
 from .db import Database, utc_now
 from .files import text as texts
 from .files.hiding import Values, _is_worth_it, looks_secret, without_secrets
-from .files.net import Nets, combine_values, get_global_values
+from .files.net import Nets, _Net, combine_values, get_global_values
 from .files.spots import Refused
 from .files.where import LARGEST, files_with_keys
 from .git_run import GitProblem, ask
@@ -614,7 +615,7 @@ class NightStore:
         self._schema_lock = asyncio.Lock()
         self._values_lock = asyncio.Lock()
         self._values: dict[str, tuple[_Marks, Values]] = {}
-        self._watching: dict[str, tuple[str, ...]] = {}
+        self._watching: WeakKeyDictionary[_Net, tuple[str, ...]] = WeakKeyDictionary()
 
     async def ensure_schema(self) -> None:
         """Lazily initialize `night_shifts` and `night_tasks` through `Database._run_write()`."""
@@ -659,20 +660,24 @@ class NightStore:
                         del self._values[next(iter(self._values))]
                     self._values[folder] = marks, known
                     # A new nested key file needs a new watch and Git exclusion.
-                    for sid, watched in list(self._watching.items()):
+                    for net, watched in list(self._watching.items()):
                         if folder in watched:
-                            del self._watching[sid]
+                            del self._watching[net]
                 values.merge(known)
         return values
 
     async def watch_session(self, sid: str, folders: Sequence[str], nets: Nets) -> None:
-        if nets is self.nets and self._watching.get(sid) == tuple(folders) and nets.knows(sid):
-            return
+        net = nets._of.get(sid)
+        paths = tuple(os.path.realpath(folder) for folder in folders)
+        if net is not None and self._watching.get(net) == paths:
+            # The runner can request a watch before the next journal write.
+            marks = [self._values[p][0] for p in paths if p in self._values]
+            if len(marks) == len(paths) and await asyncio.to_thread(lambda: all(map(_unchanged, marks))):
+                if nets._of.get(sid) is net and self._watching.get(net) == paths:
+                    return
         await nets.begin(sid, *folders)
-        if nets is self.nets:
-            if sid not in self._watching and len(self._watching) >= 128:
-                del self._watching[next(iter(self._watching))]
-            self._watching[sid] = tuple(folders)
+        if (net := nets._of.get(sid)) is not None:
+            self._watching[net] = paths
 
     async def _scrub_values(
         self,

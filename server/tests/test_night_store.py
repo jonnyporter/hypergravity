@@ -1148,3 +1148,24 @@ async def test_shift_scrubbing_reuses_unchanged_folders(tmp_path: Path, monkeypa
     (nested / ".env.local").write_text(f"NEXT_KEY={added}\n")
     saved = await store.update_shift(shift, stop_reason=f"{old} {rotated} {added}")
     assert saved and all(value not in saved["stop_reason"] for value in (old, rotated, added))
+
+
+async def test_watches_follow_nested_keys_and_reopened_sessions(tmp_path: Path) -> None:
+    repo = _init_git_repo(tmp_path / "project")
+    nested = repo / "child"
+    nested.mkdir()
+    nets = Nets()
+    _, _, store = await _make_store(tmp_path, nets=nets)
+    folders = [str(repo)]
+    await store.project_values(folders)
+    await store.watch_session("sid", folders, nets)
+    key = "violet-secret-482613"
+    (nested / ".env").write_text(f"API_KEY={key}\n")
+    await store.watch_session("sid", folders, nets)
+    assert key not in nets.out_of("sid", key)
+    await store.project_values(folders)
+    await store.watch_session("sid", folders, nets)
+    nets.forget("sid")
+    await nets.begin("sid")
+    await store.watch_session("sid", folders, nets)
+    assert key not in nets.out_of("sid", key)
