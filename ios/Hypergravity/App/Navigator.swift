@@ -182,17 +182,38 @@ final class Navigator: ObservableObject {
 
     /// Opens an existing session on `path`, from cached summaries, or by fetching its detail.
     func openSession(id sessionID: String, in appState: AppState, tipJar: TipJarManager) {
+        openSession(id: sessionID, messageID: nil, in: appState, tipJar: tipJar)
+    }
+
+    /// Opens a session summary (caching archived rows so refreshes keep them open) and optionally
+    /// scrolls the conversation to `messageID`.
+    func openSession(
+        _ session: SessionSummary,
+        messageID: String? = nil,
+        in appState: AppState,
+        tipJar: TipJarManager
+    ) {
+        if session.isArchived || !appState.sessions.contains(where: { $0.id == session.id }) {
+            appState.cacheSession(session)
+        }
+        openSession(id: session.id, messageID: messageID, in: appState, tipJar: tipJar)
+    }
+
+    /// Opens an existing session on `path` and optionally scrolls its conversation to `messageID`.
+    func openSession(id sessionID: String, messageID: String?, in appState: AppState, tipJar: TipJarManager) {
         guard !sessionID.isEmpty else { return }
         if let openChat = path.last(where: { $0.chat?.session.id == sessionID })?.chat {
             cancelSessionOpen()
+            openChat.jump(to: messageID)
             if path.last != .chat(openChat) {
                 back(to: { $0 == .chat(openChat) })
             }
             return
         }
-        if let existing = appState.sessions.first(where: { $0.id == sessionID }),
+        if let existing = appState.session(id: sessionID),
            let chat = ChatModel(session: existing, appState: appState, tipJar: tipJar) {
             cancelSessionOpen()
+            chat.jump(to: messageID)
             open(.chat(chat))
             return
         }
@@ -210,6 +231,7 @@ final class Navigator: ObservableObject {
                 guard let chat = ChatModel(session: detail.session, appState: appState, tipJar: tipJar) else {
                     return
                 }
+                chat.jump(to: messageID)
                 self?.open(.chat(chat))
             } catch {
                 guard !Task.isCancelled,

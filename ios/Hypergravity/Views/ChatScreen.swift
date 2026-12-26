@@ -1002,6 +1002,15 @@ private struct Conversation: View {
     @State private var window = TranscriptWindow()
     @State private var restoring: ChatMessage?
 
+    private struct JumpKey: Equatable {
+        let messageID: String?
+        let nonce: UInt64
+        let itemCount: Int
+        let hasHistory: Bool
+        let isAttached: Bool
+        let completedRefreshKey: String?
+    }
+
     private var isEmpty: Bool {
         chat.items.isEmpty && chat.need?.approval == nil && chat.socket.queuedSteers.isEmpty
     }
@@ -1017,48 +1026,115 @@ private struct Conversation: View {
                 Opening(isInReach: chat.isInReach)
             }
         } else {
-            let hidden = window.hidden(of: chat.items.count)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    if hidden > 0 {
-                        EarlierMessages(count: hidden) { showEarlier() }
+            let items = chat.items
+            let hidden = window.hidden(of: items.count)
+            let jumpKey = JumpKey(
+                messageID: chat.targetMessageID,
+                nonce: chat.targetMessageNonce,
+                itemCount: items.count,
+                hasHistory: chat.socket.hasHistory,
+                isAttached: chat.socket.connectionState != .disconnected,
+                completedRefreshKey: chat.completedTargetRefreshKey
+            )
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        if hidden > 0 {
+                            EarlierMessages(count: hidden) { showEarlier() }
+                        }
+                        ForEach(items.dropFirst(hidden)) { item in
+                            view(for: item)
+                                .id(item.id)
+                        }
+                        ending
                     }
-                    ForEach(chat.items.dropFirst(hidden)) { item in
-                        view(for: item)
-                    }
-                    ending
+                    .padding(.horizontal, Space.side)
+                    .padding(.top, 18)
+                    .padding(.bottom, 17)
+                    .frame(maxWidth: ScreenWidth.column)
+                    .frame(maxWidth: .infinity)
+                    .standsAt(end)
                 }
-                .padding(.horizontal, Space.side)
-                .padding(.top, 18)
-                .padding(.bottom, 17)
-                .frame(maxWidth: ScreenWidth.column)
-                .frame(maxWidth: .infinity)
-                .standsAt(end)
-            }
-            .keeps(end)
-            .scrollDismissesKeyboard(.interactively)
-            .pullForNews { await chat.socket.refreshNow() }
-            .overlay(alignment: .bottomTrailing) {
-                if !end.isAtEnd {
-                    Button { end.go(animated: !reduceMotion) } label: {
-                        Chevron(direction: .down, width: 14, lineWidth: 1.8)
-                            .foregroundStyle(HG.ink)
-                            .frame(width: 44, height: 44)
-                            .background { Circle().fill(HG.raised) }
-                            .overlay { Circle().strokeBorder(HG.rule, lineWidth: 1) }
+                .keeps(end)
+                .scrollDismissesKeyboard(.interactively)
+                .pullForNews { await chat.socket.refreshNow() }
+                .overlay(alignment: .bottomTrailing) {
+                    if !end.isAtEnd {
+                        Button { end.go(animated: !reduceMotion) } label: {
+                            Chevron(direction: .down, width: 14, lineWidth: 1.8)
+                                .foregroundStyle(HG.ink)
+                                .frame(width: 44, height: 44)
+                                .background { Circle().fill(HG.raised) }
+                                .overlay { Circle().strokeBorder(HG.rule, lineWidth: 1) }
+                        }
+                        .buttonStyle(.row)
+                        .padding(.trailing, Space.side)
+                        .padding(.bottom, 12)
+                        .accessibilityLabel("Go to end")
                     }
-                    .buttonStyle(.row)
-                    .padding(.trailing, Space.side)
-                    .padding(.bottom, 12)
-                    .accessibilityLabel("Go to end")
                 }
+                .onChange(of: items.count, initial: true) { _, count in window.changed(count: count, isAtEnd: end.isAtEnd) }
+                .onChange(of: chat.sentCount) { _, _ in end.go(animated: false) }
+                .onChange(of: chat.endRequests) { _, _ in end.go(animated: !reduceMotion) }
+                .onChange(of: end.isAtEnd, initial: true) { _, isAtEnd in chat.isAtEnd = isAtEnd }
+                .task(id: jumpKey) {
+                    await jumpToTargetMessage(in: items, proxy: proxy)
+                }
+                .sheet(item: $restoring) { RestoreSheet(chat: chat, message: $0) }
             }
-            .onChange(of: chat.items.count, initial: true) { _, count in window.changed(count: count, isAtEnd: end.isAtEnd) }
-            .onChange(of: chat.sentCount) { _, _ in end.go(animated: false) }
-            .onChange(of: chat.endRequests) { _, _ in end.go(animated: !reduceMotion) }
-            .onChange(of: end.isAtEnd, initial: true) { _, isAtEnd in chat.isAtEnd = isAtEnd }
-            .sheet(item: $restoring) { RestoreSheet(chat: chat, message: $0) }
         }
+    }
+
+    private func jumpToTargetMessage(in items: [TranscriptItem], proxy: ScrollViewProxy) async {
+        guard let targetID = chat.targetMessageID else { return }
+        let nonce = chat.targetMessageNonce
+        let refreshKey = "\(nonce):\(targetID)"
+        guard let index = ChatModel.transcriptItemIndex(for: targetID, in: items, messages: chat.socket.messages) else {
+            let action = ChatModel.missingTargetAction(
+                connectionState: chat.socket.connectionState,
+                needsManualRetry: chat.socket.needsManualRetry,
+                isLoadingHistory: chat.socket.isLoadingHistory,
+                hasHistory: chat.socket.hasHistory,
+                hasAttemptedRefresh: chat.completedTargetRefreshKey == refreshKey,
+                hasConnectionError: chat.socket.connectionError != nil
+            )
+            switch action {
+            case .wait:
+                return
+            case .clear:
+                chat.clearTargetMessage(ifMatching: targetID, nonce: nonce)
+                return
+            case .refresh:
+                chat.refreshForTargetMessage(targetID: targetID, nonce: nonce)
+                return
+            }
+        }
+        await revealAndScroll(targetID: targetID, nonce: nonce, index: index, in: items, proxy: proxy)
+    }
+
+    private func revealAndScroll(
+        targetID: String,
+        nonce: UInt64,
+        index: Int,
+        in items: [TranscriptItem],
+        proxy: ScrollViewProxy
+    ) async {
+        let targetItemID = items[index].id
+        let pauses = ChatModel.shouldPauseFollowing(forTargetIndex: index, itemCount: items.count)
+        if pauses {
+            end.pauseFollowing()
+        }
+        window.reveal(index: index, of: items.count)
+        // Wait for newly revealed earlier items to lay out before scrolling to the target.
+        await Task.yield()
+        try? await Task.sleep(for: .milliseconds(40))
+        guard !Task.isCancelled,
+              chat.targetMessageID == targetID,
+              chat.targetMessageNonce == nonce else {
+            return
+        }
+        proxy.scrollTo(targetItemID, anchor: pauses ? .center : .bottom)
+        chat.clearTargetMessage(ifMatching: targetID, nonce: nonce)
     }
 
     private func showEarlier() {

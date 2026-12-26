@@ -41,6 +41,18 @@ final class AppState: ObservableObject {
     @Published private(set) var guestsProblem: String?
     @Published var sessions: [SessionSummary] = []
     @Published private(set) var hasLoadedSessions = false
+    @Published private(set) var listOrder: ListOrder
+    /// Archived session count reported by the helper; `nil` on older helpers without organization support.
+    @Published private(set) var archivedCount: Int?
+    var supportsOrganization: Bool { archivedCount != nil }
+    @Published private(set) var archivedSessions: [SessionSummary] = []
+    @Published private(set) var archivedHasMore = false
+    @Published private(set) var isLoadingArchived = false
+    @Published private(set) var hasLoadedArchived = false
+    @Published var archivedError: String?
+    /// Cached archived sessions so open conversations and search hits survive list refreshes.
+    @Published private(set) var cachedSessions: [String: SessionSummary] = [:]
+    @Published private(set) var listUndo = ListUndo()
     @Published private(set) var projects: [ProjectRow] = []
     @Published private(set) var supportsProjects = true
     @Published private(set) var rulesSupport = RulesPhoneEntry.SupportState()
@@ -53,6 +65,8 @@ final class AppState: ObservableObject {
     /// What the sessions that wait are waiting for, by session.
     @Published private(set) var needs: [String: SessionNeed] = [:]
     @Published private(set) var externalRequests: [ExternalAgentRequest] = []
+    /// Maps an approval ID to matching pending sandboxed commands in the same project.
+    @Published private(set) var sameInProject: [String: [PendingWork.SameCommand]] = [:]
     @Published private(set) var submittingApprovalIDs: Set<String> = []
     /// The model on its way into memory, until its screen is closed.
     @Published private(set) var load: ModelLoad?
@@ -127,16 +141,29 @@ final class AppState: ObservableObject {
     private var presenceSequencer = PhonePresenceSequencer()
     private var activeSessionID: String?
     private let defaults: UserDefaults
+    private var confirmedSessions: [SessionSummary] = []
+    private var pendingOrgChanges: [String: PendingChanges] = [:]
+    private var orgSaving: [String: Task<Void, Never>] = [:]
+    @Published private(set) var deleting: Set<String> = []
+    private var deleteGenerations: [String: Int] = [:]
+    private var undoingSessionIDs: [String: Int] = [:]
+    private var undoExpiryTask: Task<Void, Never>?
+    private var deleteKeptNotice: String?
+    private var savedCount = 0
+    private var archivedGeneration = 0
 
+    static let archivedPageSize = 50
     private static let presenceHeartbeatSeconds: TimeInterval = PhonePresenceSequencer.heartbeatInterval
 
     private enum Key {
         static let lastHeard = "connection.lastHeard"
         static let pairedAt = "connection.pairedAt"
+        static let listOrder = "sessions.listOrder"
     }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        self.listOrder = defaults.string(forKey: Key.listOrder).flatMap(ListOrder.init) ?? .state
         #if os(iOS)
         let store = NotificationPreferenceStore(
             defaults: UserDefaults(suiteName: PushKeyStore.appGroup) ?? defaults
@@ -689,10 +716,13 @@ final class AppState: ObservableObject {
         self.guestsSupport = .unknown
         self.isLoadingGuests = false
         self.guestsProblem = nil
+        self.confirmedSessions = []
         self.sessions = []
         self.hasLoadedSessions = false
+        self.resetOrganizationState()
         self.needs = [:]
         self.externalRequests = []
+        self.sameInProject = [:]
         self.projects = []
         self.supportsProjects = true
         self.projectWorks = [:]
@@ -807,10 +837,13 @@ final class AppState: ObservableObject {
         guestsSupport = .unknown
         isLoadingGuests = false
         guestsProblem = nil
+        self.confirmedSessions = []
         sessions = []
         hasLoadedSessions = false
+        resetOrganizationState()
         needs = [:]
         externalRequests = []
+        sameInProject = [:]
         projects = []
         supportsProjects = true
         projectWorks = [:]
@@ -880,9 +913,10 @@ final class AppState: ObservableObject {
                 }
 
                 let epoch = self.loadedContexts.epoch
+                let startedSavedCount = self.savedCount
                 async let statusTask = client.fetchStatus()
                 async let modelsTask = client.fetchModelsCatalog()
-                async let sessionsTask = client.fetchSessions()
+                async let sessionsTask = client.fetchSessionsList()
 
                 let (status, fetchedCatalog, fetchedSessions) = try await (statusTask, modelsTask, sessionsTask)
                 guard !Task.isCancelled,
@@ -907,15 +941,14 @@ final class AppState: ObservableObject {
                         modelsRefreshed: true
                     )
                 }
-                self.sessions = fetchedSessions
-                self.hasLoadedSessions = true
+                self.applySessionsSnapshot(fetchedSessions, startedSavedCount: startedSavedCount)
                 self.syncProjectMerges()
                 self.syncNotificationsFromSessions(reconcileDelivered: true)
                 self.connectionSucceeded()
                 if self.shouldResetProjectCapabilities {
                     self.resetDegradedProjectWorks()
                 }
-                self.lastError = nil
+                self.clearRequestError()
                 // Nothing on this screen waits for them.
                 Task { await self.lookForAgents() }
                 async let needsTask: Void = self.refreshNeeds()
@@ -1023,13 +1056,13 @@ final class AppState: ObservableObject {
     func refreshSessions() async {
         guard let client = apiClient else { return }
         let expectedGeneration = pairingGeneration
+        let startedSavedCount = savedCount
         do {
-            let fetched = try await patiently { try await client.fetchSessions() }
+            let fetched = try await patiently { try await client.fetchSessionsList() }
             guard !Task.isCancelled,
                   pairingGeneration == expectedGeneration,
                   apiClient === client else { return }
-            sessions = fetched
-            if !hasLoadedSessions { hasLoadedSessions = true }
+            applySessionsSnapshot(fetched, startedSavedCount: startedSavedCount)
 
             syncProjectMerges()
             syncNotificationsFromSessions(reconcileDelivered: true)
@@ -1080,8 +1113,9 @@ final class AppState: ObservableObject {
             }
 
             let epoch = loadedContexts.epoch
+            let startedSavedCount = savedCount
             async let statusTask = client.fetchStatus()
-            async let sessionsTask = client.fetchSessions()
+            async let sessionsTask = client.fetchSessionsList()
             let (status, fetchedSessions) = try await (statusTask, sessionsTask)
 
             guard !Task.isCancelled,
@@ -1123,12 +1157,12 @@ final class AppState: ObservableObject {
                     syncModelsFromWork()
                 }
             }
-            let didChangeSessions = sessions != fetchedSessions
+            let previousSessions = sessions
+            applySessionsSnapshot(fetchedSessions, startedSavedCount: startedSavedCount)
+            let didChangeSessions = sessions != previousSessions
             if didChangeSessions {
-                sessions = fetchedSessions
                 syncProjectMerges()
             }
-            if !hasLoadedSessions { hasLoadedSessions = true }
 
             if didChangeSessions || needsReconcileDelivered {
                 syncNotificationsFromSessions(reconcileDelivered: true)
@@ -1605,6 +1639,7 @@ final class AppState: ObservableObject {
         // External questions can be waiting even on a Mac without sessions.
         var requests: [ExternalAgentRequest] = []
         var found: [String: SessionNeed] = [:]
+        var foundSame: [String: [PendingWork.SameCommand]] = [:]
         do {
             let pending = try await client.fetchPending()
             requests = pending.externalRequests
@@ -1613,6 +1648,13 @@ final class AppState: ObservableObject {
             }
             for approval in pending.approvals where found[approval.sessionID]?.approval == nil {
                 found[approval.sessionID] = .approval(approval)
+            }
+            let activeIDs = Set(pending.approvals.map(\.id).filter { !submittingApprovalIDs.contains($0) })
+            for (key, siblings) in pending.sameInProject where activeIDs.contains(key) {
+                let filtered = siblings.filter { $0.id != key && !submittingApprovalIDs.contains($0.id) }
+                if !filtered.isEmpty {
+                    foundSame[key] = filtered
+                }
             }
         } catch let error as APIError where error.isUnknownCall {
             for session in sessions where session.hasPendingApproval || session.hasPendingQuestion {
@@ -1629,24 +1671,193 @@ final class AppState: ObservableObject {
         guard !Task.isCancelled, pairingGeneration == expectedGeneration, apiClient === client else { return }
         if needs != found { needs = found }
         if externalRequests != requests { externalRequests = requests }
+
+        if sameInProject != foundSame { sameInProject = foundSame }
     }
 
-    /// Answers one approval, by its own number, so nothing else can be approved with it.
+    func sameCommands(for approvalID: String) -> [PendingWork.SameCommand] {
+        sameInProject[approvalID] ?? []
+    }
+
+    private func removeSameCommandReferences(to approvalID: String) {
+        var updated: [String: [PendingWork.SameCommand]] = [:]
+        for (key, siblings) in sameInProject where key != approvalID {
+            let remaining = siblings.filter { $0.id != approvalID }
+            if !remaining.isEmpty { updated[key] = remaining }
+        }
+        if sameInProject != updated { sameInProject = updated }
+    }
+
+    static func batchApprovalShownWork(current: Work?, approvalID: String) -> Work {
+        if var work = current {
+            if work.reason != .approval || work.asks?.id != approvalID {
+                work.why = Work.Reason.approval.rawValue
+                work.asks = Work.Asked(kind: "approval", id: approvalID)
+            }
+            return work
+        }
+        return Work(
+            state: .needsYou,
+            why: Work.Reason.approval.rawValue,
+            line: "",
+            next: nil,
+            asks: Work.Asked(kind: "approval", id: approvalID),
+            changes: nil,
+            checks: nil,
+            clash: nil,
+            main: nil,
+            request: nil,
+            limit: nil,
+            landing: nil
+        )
+    }
+
+    /// Answers one approval, or a batch of matching sandboxed commands in the same project.
     /// Returns what went wrong, if anything did.
-    func decide(_ approval: ApprovalRequest, _ decision: ApprovalDecision) async -> String? {
+    func decide(_ approval: ApprovalRequest, _ decision: ApprovalDecision, alsoAsks: [String] = []) async -> String? {
         guard let client = apiClient, !submittingApprovalIDs.contains(approval.id) else { return nil }
+        let extras: [String]
+        if decision == .approve {
+            var seen = Set([approval.id])
+            extras = Array(
+                alsoAsks
+                    .filter { !submittingApprovalIDs.contains($0) && seen.insert($0).inserted }
+                    .prefix(ListRowActions.maxBatchApprovals)
+            )
+        } else {
+            extras = []
+        }
+        let expectedGeneration = pairingGeneration
         submittingApprovalIDs.insert(approval.id)
-        defer { submittingApprovalIDs.remove(approval.id) }
+        submittingApprovalIDs.formUnion(extras)
+        defer {
+            submittingApprovalIDs.remove(approval.id)
+            submittingApprovalIDs.subtract(extras)
+        }
+        if !extras.isEmpty {
+            do {
+                let shown = Self.batchApprovalShownWork(current: session(id: approval.sessionID)?.work, approvalID: approval.id)
+                if let updated = try await client.carryOut(.allow, sessionID: approval.sessionID, shown: shown, alsoAsks: extras) {
+                    guard pairingGeneration == expectedGeneration, apiClient === client else { return nil }
+                    applyWork(updated, for: approval.sessionID)
+                }
+            } catch let error as APIError where error.isUnknownCall {
+                do {
+                    _ = try await client.submitApproval(approvalID: approval.id, decision: decision)
+                } catch let fallbackError as APIError where fallbackError.statusCode == 409 {
+                    guard pairingGeneration == expectedGeneration, apiClient === client else { return nil }
+                    removeSameCommandReferences(to: approval.id)
+                    await settle(approval)
+                    return "Already answered. Nothing changed."
+                } catch {
+                    guard pairingGeneration == expectedGeneration, apiClient === client else { return nil }
+                    return message(for: error) ?? "Couldn’t send your decision. Try again."
+                }
+            } catch APIError.refused(let reason, let updated) {
+                guard pairingGeneration == expectedGeneration, apiClient === client else { return nil }
+                applyWork(updated, for: approval.sessionID)
+                if WorkSteps.shouldRemoveApproval(approval.id, afterRefusal: updated) {
+                    if needs[approval.sessionID]?.approval?.id == approval.id {
+                        needs[approval.sessionID] = nil
+                    }
+                    setPendingApprovalFlag(sessionID: approval.sessionID, hasPending: false)
+                    removeSameCommandReferences(to: approval.id)
+                }
+                await refreshLiveSilently()
+                return reason.isEmpty ? Copy.Row.changedMeanwhile : reason
+            } catch {
+                guard pairingGeneration == expectedGeneration, apiClient === client else { return nil }
+                await refreshLiveSilently()
+                return message(for: error) ?? "Couldn’t send your decision. Try again."
+            }
+            guard pairingGeneration == expectedGeneration, apiClient === client else { return nil }
+            removeSameCommandReferences(to: approval.id)
+            await settle(approval)
+            return nil
+        }
         do {
             _ = try await client.submitApproval(approvalID: approval.id, decision: decision)
         } catch let error as APIError where error.statusCode == 409 {
+            guard pairingGeneration == expectedGeneration, apiClient === client else { return nil }
+            removeSameCommandReferences(to: approval.id)
             await settle(approval)
             return "Already answered. Nothing changed."
         } catch {
+            guard pairingGeneration == expectedGeneration, apiClient === client else { return nil }
             return message(for: error) ?? "Couldn’t send your decision. Try again."
         }
+        guard pairingGeneration == expectedGeneration, apiClient === client else { return nil }
+        removeSameCommandReferences(to: approval.id)
         await settle(approval)
         return nil
+    }
+
+    func answerQuestionInline(questionID: String, answer: String, sessionID: String) async -> String? {
+        let trimmed = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let client = apiClient else { return nil }
+        let expectedGeneration = pairingGeneration
+        do {
+            _ = try await client.submitQuestionAnswer(questionID: questionID, answer: trimmed)
+            guard pairingGeneration == expectedGeneration, apiClient === client else { return nil }
+            if needs[sessionID]?.question?.id == questionID {
+                needs[sessionID] = nil
+                setPendingQuestionFlag(sessionID: sessionID, hasPending: false)
+            }
+            await refreshLiveSilently()
+            return nil
+        } catch let error as APIError where error.statusCode == 409 {
+            guard pairingGeneration == expectedGeneration, apiClient === client else { return nil }
+            if needs[sessionID]?.question?.id == questionID {
+                needs[sessionID] = nil
+                setPendingQuestionFlag(sessionID: sessionID, hasPending: false)
+            }
+            await refreshLiveSilently()
+            return Copy.Row.changedMeanwhile
+        } catch {
+            guard pairingGeneration == expectedGeneration, apiClient === client else { return nil }
+            return message(for: error) ?? "Couldn’t send answer. Try again." // words: draft
+        }
+    }
+
+    func carryOutRowStep(_ step: Work.Step, session: SessionSummary) async -> String? {
+        guard let action = step.action, let client = apiClient else { return nil }
+        let expectedGeneration = pairingGeneration
+        let shown = action == .stop ? nil : session.work
+        do {
+            let updated: Work?
+            if action == .switch || action == .cleanSwitch {
+                let agent = step.agentID ?? shown?.offers(action)?.agentID ?? shown?.next?.agentID
+                updated = try await client.carryOutStep(
+                    action,
+                    sessionID: session.id,
+                    shown: shown,
+                    message: nil,
+                    agent: agent,
+                    clean: action == .cleanSwitch
+                )
+            } else {
+                updated = try await client.carryOut(action, sessionID: session.id, shown: shown)
+            }
+            if let updated {
+                guard pairingGeneration == expectedGeneration, apiClient === client else { return nil }
+                applyWork(updated, for: session.id)
+            }
+            guard pairingGeneration == expectedGeneration, apiClient === client else { return nil }
+            await refreshLiveSilently()
+            return nil
+        } catch APIError.refused(let reason, let updated) {
+            guard pairingGeneration == expectedGeneration, apiClient === client else { return nil }
+            applyWork(updated, for: session.id)
+            await refreshLiveSilently()
+            return reason.isEmpty ? Copy.Row.changedMeanwhile : reason
+        } catch {
+            guard pairingGeneration == expectedGeneration, apiClient === client else { return nil }
+            await refreshLiveSilently()
+            let fallback = action == .stop
+                ? "Couldn’t stop session. Try again." // words: draft
+                : "Couldn’t run that step. Try again." // words: draft
+            return message(for: error) ?? fallback
+        }
     }
 
     private func settle(_ approval: ApprovalRequest) async {
@@ -2071,8 +2282,10 @@ final class AppState: ObservableObject {
         guard pairingGeneration == expectedGeneration, apiClient === client else {
             throw CancellationError()
         }
-        sessions.removeAll { $0.id == created.id }
-        sessions.insert(created, at: 0)
+        savedCount += 1
+        confirmedSessions.removeAll { $0.id == created.id }
+        confirmedSessions.insert(created, at: 0)
+        applyConfirmedSessions()
         return created
     }
 
@@ -2086,7 +2299,10 @@ final class AppState: ObservableObject {
         contextLength: Int? = nil,
         autoApprove: Bool? = nil,
         workspacePath: String? = nil,
-        currentPlaceID: String? = nil
+        currentPlaceID: String? = nil,
+        pinned: Bool? = nil,
+        later: String? = nil,
+        archived: Bool? = nil
     ) async throws -> SessionSummary {
         guard let client = apiClient else { throw APIError.notConfigured }
         if let worker,
@@ -2098,6 +2314,7 @@ final class AppState: ObservableObject {
             throw APIError.serverError(statusCode: 400, message: Copy.Places.switchPlaceInMove)
         }
         let expectedGeneration = pairingGeneration
+        let deleteGen = deleteGenerations[id, default: 0]
         let req = UpdateSessionRequest(
             title: title,
             agentID: worker?.agentID,
@@ -2107,34 +2324,541 @@ final class AppState: ObservableObject {
             sandboxPolicy: sandboxPolicy,
             contextLength: contextLength,
             autoApprove: autoApprove,
-            workspacePath: workspacePath
+            workspacePath: workspacePath,
+            pinned: pinned,
+            later: later,
+            archived: archived
         )
         let updated = try await client.updateSession(id: id, request: req)
         guard pairingGeneration == expectedGeneration, apiClient === client else {
             throw CancellationError()
         }
+        guard deleteGenerations[id, default: 0] == deleteGen else {
+            return updated
+        }
         upsertLocalSession(updated)
         return updated
     }
 
-    func deleteSession(id: String) async {
-        guard let client = apiClient else { return }
+    // MARK: - List order, organization, and undo
+
+    func setListOrder(_ order: ListOrder) {
+        guard listOrder != order else { return }
+        listOrder = order
+        defaults.set(order.rawValue, forKey: Key.listOrder)
+    }
+
+    func session(id: String) -> SessionSummary? {
+        sessions.first(where: { $0.id == id })
+            ?? cachedSessions[id]
+            ?? archivedSessions.first(where: { $0.id == id })
+    }
+
+    var allKnownSessions: [SessionSummary] {
+        var seen = Set<String>()
+        var combined: [SessionSummary] = []
+        let sortedCached = cachedSessions.values.sorted {
+            (($0.archivedAt ?? $0.updatedAt), $0.id) > (($1.archivedAt ?? $1.updatedAt), $1.id)
+        }
+        for item in sessions + archivedSessions + sortedCached where seen.insert(item.id).inserted {
+            combined.append(item)
+        }
+        return combined
+    }
+
+    func cacheSession(_ summary: SessionSummary) {
+        cachedSessions[summary.id] = summary
+    }
+
+    func loadArchivedSessions(reset: Bool = true) async {
+        guard supportsOrganization, let client = apiClient else { return }
+        if isLoadingArchived && !reset { return }
         let expectedGeneration = pairingGeneration
-        // Gone at once, and back again if the Mac says no.
-        let before = sessions
-        sessions.removeAll { $0.id == id }
+        archivedGeneration &+= 1
+        let requestGen = archivedGeneration
+        let startedSavedCount = savedCount
+        let offset = reset ? 0 : archivedSessions.count
+        isLoadingArchived = true
+        archivedError = nil
+        defer {
+            if archivedGeneration == requestGen, pairingGeneration == expectedGeneration {
+                isLoadingArchived = false
+            }
+        }
         do {
-            let answer = try await client.deleteSession(id: id)
+            let reply = try await client.fetchSessionsList(
+                archivedOnly: true,
+                limit: Self.archivedPageSize,
+                offset: offset
+            )
+            guard !Task.isCancelled,
+                  pairingGeneration == expectedGeneration,
+                  apiClient === client,
+                  archivedGeneration == requestGen else {
+                return
+            }
+            if reset {
+                archivedSessions = reply.sessions
+            } else {
+                var seen = Set(archivedSessions.map(\.id))
+                for item in reply.sessions where seen.insert(item.id).inserted {
+                    archivedSessions.append(item)
+                }
+            }
+            for item in reply.sessions {
+                cachedSessions[item.id] = item
+            }
+            if savedCount == startedSavedCount, let count = reply.archivedCount {
+                archivedCount = count
+            }
+            archivedHasMore = reply.hasMore ?? false
+            hasLoadedArchived = true
+            archivedError = nil
+        } catch {
+            guard !error.isCancellation,
+                  pairingGeneration == expectedGeneration,
+                  apiClient === client,
+                  archivedGeneration == requestGen else {
+                return
+            }
+            archivedError = message(for: error)
+        }
+    }
+
+    func setPinned(_ id: String, _ pinned: Bool, now: Date = Date()) {
+        guard supportsOrganization, let current = session(id: id) else { return }
+        let displaced = listUndo.push(
+            sessionID: id,
+            title: current.title,
+            action: .pin(previous: current.pinned),
+            now: now
+        )
+        applyDeleteNotices(displaced)
+        scheduleUndoExpiry()
+        saveOrganizationChange(id, SessionChanges(pinned: pinned), undoToken: listUndo.current?.token)
+    }
+
+    func setLater(_ id: String, _ later: String, now: Date = Date()) {
+        guard supportsOrganization, let current = session(id: id), !current.isArchived else { return }
+        let displaced = listUndo.push(
+            sessionID: id,
+            title: current.title,
+            action: .later(previous: current.laterUntil, isOff: later == "off"),
+            now: now
+        )
+        applyDeleteNotices(displaced)
+        scheduleUndoExpiry()
+        saveOrganizationChange(id, SessionChanges(later: later), undoToken: listUndo.current?.token)
+    }
+
+    func setArchived(_ id: String, _ archived: Bool, now: Date = Date()) {
+        guard supportsOrganization, let current = session(id: id) else { return }
+        if archived, !ListRowActions.canArchive(current) { return }
+        let displaced = listUndo.push(
+            sessionID: id,
+            title: current.title,
+            action: .archive(previous: current.isArchived),
+            now: now
+        )
+        applyDeleteNotices(displaced)
+        scheduleUndoExpiry()
+        saveOrganizationChange(id, SessionChanges(archived: archived), undoToken: listUndo.current?.token)
+    }
+
+    private func saveOrganizationChange(_ id: String, _ change: SessionChanges, undoToken: Int?) {
+        guard let client = apiClient else {
+            if let undoToken, listUndo.current?.token == undoToken, !listUndo.isUndoing {
+                undoExpiryTask?.cancel()
+                undoExpiryTask = nil
+                _ = listUndo.dismiss()
+            }
+            return
+        }
+        let expectedGeneration = pairingGeneration
+        let deleteGen = deleteGenerations[id, default: 0]
+        let token = pendingOrgChanges[id, default: PendingChanges()].add(change)
+        applyConfirmedSessions()
+        let earlier = orgSaving[id]
+        let task = Task { [weak self] in
+            await earlier?.value
+            guard let self else { return }
+            defer {
+                if self.pairingGeneration == expectedGeneration, self.apiClient === client {
+                    self.pendingOrgChanges[id]?.remove(token)
+                    if self.pendingOrgChanges[id]?.isEmpty == true {
+                        self.pendingOrgChanges[id] = nil
+                        self.orgSaving[id] = nil
+                    }
+                    self.applyConfirmedSessions()
+                }
+            }
+            do {
+                let req = UpdateSessionRequest(
+                    title: nil,
+                    agentID: nil,
+                    modelID: nil,
+                    reasoningEffort: nil,
+                    agentMode: nil,
+                    sandboxPolicy: nil,
+                    contextLength: nil,
+                    autoApprove: nil,
+                    workspacePath: nil,
+                    pinned: change.pinned,
+                    later: change.later,
+                    archived: change.archived
+                )
+                let updated = try await client.updateSession(id: id, request: req)
+                guard self.pairingGeneration == expectedGeneration, self.apiClient === client else { return }
+                self.pendingOrgChanges[id]?.remove(token)
+                guard self.deleteGenerations[id, default: 0] == deleteGen else { return }
+                self.savedCount += 1
+                self.clearRequestError()
+                self.upsertLocalSession(updated)
+            } catch {
+                guard self.pairingGeneration == expectedGeneration, self.apiClient === client else { return }
+                guard self.deleteGenerations[id, default: 0] == deleteGen else { return }
+                if let undoToken, self.listUndo.current?.token == undoToken, !self.listUndo.isUndoing {
+                    self.undoExpiryTask?.cancel()
+                    self.undoExpiryTask = nil
+                    _ = self.listUndo.dismiss()
+                }
+                self.requestFailed(error)
+            }
+        }
+        orgSaving[id] = task
+    }
+
+    func deleteSession(id: String, now: Date = Date()) async {
+        guard let client = apiClient, !deleting.contains(id) else { return }
+        let expectedGeneration = pairingGeneration
+        let snapshot = session(id: id)
+        deleting.insert(id)
+        applyConfirmedSessions()
+        await orgSaving[id]?.value
+        guard pairingGeneration == expectedGeneration, apiClient === client else {
+            deleting.remove(id)
+            return
+        }
+        let latestSnapshot = cachedSessions[id] ?? confirmedSessions.first(where: { $0.id == id }) ?? snapshot
+        do {
+            let answer = try await client.deleteSession(id: id, undo: supportsOrganization)
             guard pairingGeneration == expectedGeneration, apiClient === client else { return }
-            sessions.removeAll { $0.id == id }
+            applyDeleteResponse(answer, for: id, snapshot: latestSnapshot, now: now)
+            deleting.remove(id)
+            applyConfirmedSessions()
             syncProjectMerges()
             syncNotificationsFromSessions(reconcileDelivered: true)
-            if let kept = answer.kept { lastError = kept }
-            news = answer.note
         } catch {
             guard pairingGeneration == expectedGeneration, apiClient === client else { return }
-            if let kept = before.first(where: { $0.id == id }), !sessions.contains(where: { $0.id == id }) { sessions.append(kept) }
+            deleting.remove(id)
+            applyConfirmedSessions()
             requestFailed(error)
+        }
+    }
+
+    private func applyDeleteResponse(_ answer: DeleteSessionResponse, for id: String, snapshot: SessionSummary?, now: Date) {
+        guard answer.deleted else {
+            if let kept = answer.kept { showDeleteKept(kept) }
+            if let note = answer.note { news = note }
+            return
+        }
+        savedCount += 1
+        deleteGenerations[id, default: 0] += 1
+        let wasArchived = (cachedSessions[id]?.isArchived == true || snapshot?.isArchived == true)
+            && !confirmedSessions.contains(where: { $0.id == id })
+        confirmedSessions.removeAll { $0.id == id }
+        cachedSessions.removeValue(forKey: id)
+        archivedSessions.removeAll { $0.id == id }
+        if wasArchived, let count = archivedCount {
+            archivedCount = max(0, count - 1)
+        }
+        if let rawUntil = answer.undoUntil, let deadline = TimestampFormatter.parse(rawUntil) {
+            let displaced = listUndo.push(
+                sessionID: id,
+                title: snapshot?.title ?? "this session",
+                action: .delete(kept: answer.kept, note: answer.note),
+                now: now,
+                serverDeadline: deadline
+            )
+            applyDeleteNotices(displaced)
+            scheduleUndoExpiry()
+        } else {
+            if let kept = answer.kept { showDeleteKept(kept) }
+            if let note = answer.note { news = note }
+        }
+    }
+
+    /// Merges late `kept`/`note` fields from a helper `session_purged` event into the active undo
+    /// entry, or displays them immediately when the undo window no longer holds that session.
+    func applySessionPurged(sessionID: String, kept: String?, note: String?) {
+        listUndo.updateDeleteNotice(sessionID: sessionID, kept: kept, note: note)
+        let isHeld = listUndo.current?.sessionID == sessionID || undoingSessionIDs[sessionID, default: 0] > 0
+        if !isHeld && session(id: sessionID) == nil {
+            if let kept { showDeleteKept(kept) }
+            if let note { news = note }
+        }
+    }
+
+    func undoLastListAction(at now: Date = Date()) async {
+        guard let entry = listUndo.beginUndo(at: now) else { return }
+        undoExpiryTask?.cancel()
+        undoExpiryTask = nil
+        undoingSessionIDs[entry.sessionID, default: 0] += 1
+        let expectedGeneration = pairingGeneration
+        defer {
+            if pairingGeneration == expectedGeneration {
+                let remaining = undoingSessionIDs[entry.sessionID, default: 1] - 1
+                undoingSessionIDs[entry.sessionID] = remaining > 0 ? remaining : nil
+            }
+        }
+        guard let client = apiClient else {
+            handleUndoFailure(entry.token, error: APIError.networkError(Copy.List.couldNotUndo))
+            return
+        }
+        let change: SessionChanges?
+        switch entry.action {
+        case let .pin(previous):
+            change = SessionChanges(pinned: previous)
+        case let .later(previous, _):
+            change = SessionChanges(later: previous ?? "off")
+        case let .archive(previous):
+            change = SessionChanges(archived: previous)
+        case .delete:
+            change = nil
+        }
+        if let change {
+            let deleteGen = deleteGenerations[entry.sessionID, default: 0]
+            let token = pendingOrgChanges[entry.sessionID, default: PendingChanges()].add(change)
+            applyConfirmedSessions()
+            let earlier = orgSaving[entry.sessionID]
+            let task = Task { [weak self] in
+                await earlier?.value
+                guard let self else { return }
+                defer {
+                    if self.pairingGeneration == expectedGeneration, self.apiClient === client {
+                        self.pendingOrgChanges[entry.sessionID]?.remove(token)
+                        if self.pendingOrgChanges[entry.sessionID]?.isEmpty == true {
+                            self.pendingOrgChanges[entry.sessionID] = nil
+                            self.orgSaving[entry.sessionID] = nil
+                        }
+                        self.applyConfirmedSessions()
+                    }
+                }
+                do {
+                    let req = UpdateSessionRequest(
+                        title: nil,
+                        agentID: nil,
+                        modelID: nil,
+                        reasoningEffort: nil,
+                        agentMode: nil,
+                        sandboxPolicy: nil,
+                        contextLength: nil,
+                        autoApprove: nil,
+                        workspacePath: nil,
+                        pinned: change.pinned,
+                        later: change.later,
+                        archived: change.archived
+                    )
+                    let updated = try await client.updateSession(id: entry.sessionID, request: req)
+                    guard self.pairingGeneration == expectedGeneration, self.apiClient === client else { return }
+                    self.pendingOrgChanges[entry.sessionID]?.remove(token)
+                    if self.deleteGenerations[entry.sessionID, default: 0] == deleteGen {
+                        self.savedCount += 1
+                        self.clearRequestError()
+                        self.upsertLocalSession(updated)
+                    }
+                    self.listUndo.finishUndo(entry.token)
+                } catch {
+                    guard self.pairingGeneration == expectedGeneration, self.apiClient === client else { return }
+                    if self.deleteGenerations[entry.sessionID, default: 0] == deleteGen {
+                        self.handleUndoFailure(entry.token, error: error)
+                    } else {
+                        self.listUndo.finishUndo(entry.token)
+                    }
+                }
+            }
+            orgSaving[entry.sessionID] = task
+            await task.value
+        } else {
+            do {
+                let restored = try await client.undoDeleteSession(id: entry.sessionID)
+                guard pairingGeneration == expectedGeneration, apiClient === client else { return }
+                savedCount += 1
+                clearRequestError()
+                if restored.isArchived {
+                    let isNewToCache = cachedSessions[restored.id] == nil
+                    cachedSessions[restored.id] = restored
+                    if hasLoadedArchived || !archivedSessions.isEmpty {
+                        upsertArchivedSession(restored)
+                    }
+                    if isNewToCache, let count = archivedCount { archivedCount = count + 1 }
+                } else {
+                    upsertLocalSession(restored)
+                }
+                listUndo.finishUndo(entry.token)
+                await refreshLiveSilently()
+            } catch {
+                guard pairingGeneration == expectedGeneration, apiClient === client else { return }
+                handleUndoFailure(entry.token, error: error)
+            }
+        }
+    }
+
+    func dismissListUndo() {
+        undoExpiryTask?.cancel()
+        undoExpiryTask = nil
+        if let notice = listUndo.dismiss() {
+            applyDeleteNotices([notice])
+        }
+    }
+
+    func expireListUndo(at now: Date = Date()) {
+        if let notice = listUndo.expire(at: now) {
+            applyDeleteNotices([notice])
+        }
+    }
+
+    private func handleUndoFailure(_ token: Int, error: Error) {
+        if let displaced = listUndo.failUndo(token) {
+            applyDeleteNotices([displaced])
+            return
+        }
+        if !error.isCancellation {
+            lastError = message(for: error) ?? Copy.List.couldNotUndo
+        }
+        if listUndo.isActive {
+            scheduleUndoExpiry()
+        } else {
+            expireListUndo()
+        }
+    }
+
+    private func applyDeleteNotices(_ outcomes: [ListUndo.Outcome]) {
+        for outcome in outcomes {
+            if let kept = outcome.kept { showDeleteKept(kept) }
+            if let note = outcome.note { news = note }
+        }
+    }
+
+    private func showDeleteKept(_ kept: String) {
+        deleteKeptNotice = kept
+        lastError = kept
+    }
+
+    private func clearRequestError() {
+        if let kept = deleteKeptNotice, lastError == kept {
+            return
+        }
+        deleteKeptNotice = nil
+        lastError = nil
+    }
+
+    private func scheduleUndoExpiry() {
+        undoExpiryTask?.cancel()
+        guard let entry = listUndo.current else { return }
+        let delay = max(0, entry.expiresAt.timeIntervalSinceNow)
+        undoExpiryTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { return }
+            self?.expireListUndo()
+        }
+    }
+
+    private func resetOrganizationState() {
+        undoExpiryTask?.cancel()
+        undoExpiryTask = nil
+        listUndo = ListUndo()
+        undoingSessionIDs = [:]
+        pendingOrgChanges = [:]
+        orgSaving = [:]
+        deleting = []
+        deleteGenerations = [:]
+        deleteKeptNotice = nil
+        savedCount = 0
+        archivedCount = nil
+        archivedSessions = []
+        archivedHasMore = false
+        isLoadingArchived = false
+        hasLoadedArchived = false
+        archivedError = nil
+        archivedGeneration &+= 1
+        cachedSessions = [:]
+    }
+
+    private func applySessionsSnapshot(_ reply: SessionsResponse, startedSavedCount: Int) {
+        if !hasLoadedSessions { hasLoadedSessions = true }
+        guard startedSavedCount == savedCount else { return }
+        let new = reply.sessions
+        let newIDs = Set(new.map(\.id))
+        for session in confirmedSessions where !newIDs.contains(session.id) {
+            if let pending = pendingOrgChanges[session.id]?.applied(to: session), pending.isArchived {
+                cachedSessions[session.id] = pending
+            } else if session.isArchived {
+                cachedSessions[session.id] = session
+            }
+        }
+        for id in newIDs {
+            cachedSessions.removeValue(forKey: id)
+            archivedSessions.removeAll { $0.id == id }
+        }
+        if reply.archivedCount == nil {
+            if !cachedSessions.isEmpty { cachedSessions = [:] }
+            if !archivedSessions.isEmpty { archivedSessions = [] }
+            if archivedHasMore { archivedHasMore = false }
+            if hasLoadedArchived { hasLoadedArchived = false }
+            if archivedError != nil { archivedError = nil }
+        } else if reply.archivedCount == 0 {
+            let kept = cachedSessions.filter { pendingOrgChanges[$0.key] != nil }
+            if kept != cachedSessions { cachedSessions = kept }
+            if !archivedSessions.isEmpty { archivedSessions = [] }
+            if archivedHasMore { archivedHasMore = false }
+        }
+        if archivedCount != reply.archivedCount {
+            archivedCount = reply.archivedCount
+        }
+        confirmedSessions = new
+        applyConfirmedSessions()
+    }
+
+    private func applyConfirmedSessions() {
+        let activeIDs = Set(confirmedSessions.map(\.id))
+        let unarchiving = cachedSessions.values.filter { cached in
+            !activeIDs.contains(cached.id)
+                && !deleting.contains(cached.id)
+                && pendingOrgChanges[cached.id]?.applied(to: cached).isArchived == false
+        }
+        let shown = (confirmedSessions + unarchiving)
+            .filter { !deleting.contains($0.id) }
+            .map { pendingOrgChanges[$0.id]?.applied(to: $0) ?? $0 }
+        if sessions != shown {
+            sessions = shown
+        }
+    }
+
+    private func upsertArchivedSession(_ summary: SessionSummary) {
+        if let idx = archivedSessions.firstIndex(where: { $0.id == summary.id }) {
+            archivedSessions[idx] = summary
+        } else {
+            archivedSessions.insert(summary, at: 0)
+        }
+        archivedSessions.sort {
+            (($0.archivedAt ?? $0.updatedAt), $0.id) > (($1.archivedAt ?? $1.updatedAt), $1.id)
+        }
+    }
+
+    private func applyWork(_ work: Work, for sessionID: String) {
+        if let idx = confirmedSessions.firstIndex(where: { $0.id == sessionID }) {
+            guard confirmedSessions[idx].work != work else { return }
+            confirmedSessions[idx].work = work
+            savedCount += 1
+            applyConfirmedSessions()
+            syncNotificationsFromSessions(reconcileDelivered: true)
+        } else if var cached = cachedSessions[sessionID], cached.work != work {
+            cached.work = work
+            cachedSessions[sessionID] = cached
+            if let idx = archivedSessions.firstIndex(where: { $0.id == sessionID }) {
+                archivedSessions[idx] = cached
+            }
         }
     }
 
@@ -2187,14 +2911,34 @@ final class AppState: ObservableObject {
 
     func upsertLocalSession(_ summary: SessionSummary) {
         let shouldSync: Bool
-        if let idx = sessions.firstIndex(where: { $0.id == summary.id }) {
-            let previous = sessions[idx]
-            sessions[idx] = summary
-            shouldSync = NotificationReconciler.shouldSync(old: previous, new: summary)
+        if summary.isArchived {
+            let wasInConfirmed = confirmedSessions.contains { $0.id == summary.id }
+            confirmedSessions.removeAll { $0.id == summary.id }
+            let wasInCache = cachedSessions[summary.id]?.isArchived == true
+            cachedSessions[summary.id] = summary
+            if hasLoadedArchived || !archivedSessions.isEmpty {
+                upsertArchivedSession(summary)
+            }
+            if wasInConfirmed && !wasInCache, let count = archivedCount {
+                archivedCount = count + 1
+            }
+            shouldSync = wasInConfirmed
         } else {
-            sessions.insert(summary, at: 0)
-            shouldSync = true
+            let wasArchived = cachedSessions.removeValue(forKey: summary.id)?.isArchived == true
+            archivedSessions.removeAll { $0.id == summary.id }
+            if let idx = confirmedSessions.firstIndex(where: { $0.id == summary.id }) {
+                let previous = confirmedSessions[idx]
+                confirmedSessions[idx] = summary
+                shouldSync = NotificationReconciler.shouldSync(old: previous, new: summary)
+            } else {
+                confirmedSessions.insert(summary, at: 0)
+                shouldSync = true
+            }
+            if wasArchived, let count = archivedCount {
+                archivedCount = max(0, count - 1)
+            }
         }
+        applyConfirmedSessions()
         if shouldSync {
             needsReconcileDelivered = true
             syncNotificationsFromSessions(reconcileDelivered: true)
@@ -2203,17 +2947,35 @@ final class AppState: ObservableObject {
     }
 
     func setPendingApprovalFlag(sessionID: String, hasPending: Bool) {
-        guard let idx = sessions.firstIndex(where: { $0.id == sessionID }),
-              sessions[idx].hasPendingApproval != hasPending else { return }
-        sessions[idx].hasPendingApproval = hasPending
+        var didChange = false
+        if let idx = confirmedSessions.firstIndex(where: { $0.id == sessionID }),
+           confirmedSessions[idx].hasPendingApproval != hasPending {
+            confirmedSessions[idx].hasPendingApproval = hasPending
+            didChange = true
+        }
+        if let idx = sessions.firstIndex(where: { $0.id == sessionID }),
+           sessions[idx].hasPendingApproval != hasPending {
+            sessions[idx].hasPendingApproval = hasPending
+            didChange = true
+        }
+        guard didChange else { return }
         needsReconcileDelivered = true
         syncNotificationsFromSessions(reconcileDelivered: true)
     }
 
     func setPendingQuestionFlag(sessionID: String, hasPending: Bool) {
-        guard let idx = sessions.firstIndex(where: { $0.id == sessionID }),
-              sessions[idx].hasPendingQuestion != hasPending else { return }
-        sessions[idx].hasPendingQuestion = hasPending
+        var didChange = false
+        if let idx = confirmedSessions.firstIndex(where: { $0.id == sessionID }),
+           confirmedSessions[idx].hasPendingQuestion != hasPending {
+            confirmedSessions[idx].hasPendingQuestion = hasPending
+            didChange = true
+        }
+        if let idx = sessions.firstIndex(where: { $0.id == sessionID }),
+           sessions[idx].hasPendingQuestion != hasPending {
+            sessions[idx].hasPendingQuestion = hasPending
+            didChange = true
+        }
+        guard didChange else { return }
         needsReconcileDelivered = true
         syncNotificationsFromSessions(reconcileDelivered: true)
     }

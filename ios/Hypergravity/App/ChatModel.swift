@@ -45,6 +45,13 @@ final class ChatModel: ObservableObject, Hashable {
     @Published private(set) var boxInSight: String?
     /// Counts how often the end of the conversation was asked for.
     @Published private(set) var endRequests = 0
+    /// Message requested by session search, cleared once `ChatScreen` scrolls to it.
+    @Published private(set) var targetMessageID: String?
+    @Published private(set) var targetMessageNonce: UInt64 = 0
+    /// Key (`"nonce:messageID"`) whose single missing-target refresh has finished.
+    @Published private(set) var completedTargetRefreshKey: String?
+    private var attemptedTargetRefreshKey: String?
+    private var targetRefreshTask: Task<Void, Never>?
     /// Told by the conversation. Nothing is drawn with it.
     var isAtEnd = true
 
@@ -149,6 +156,8 @@ final class ChatModel: ObservableObject, Hashable {
     func close() {
         guard isOpen else { return }
         isOpen = false
+        targetRefreshTask?.cancel()
+        targetRefreshTask = nil
         watchers = []
         socket.disconnect()
     }
@@ -404,7 +413,139 @@ final class ChatModel: ObservableObject, Hashable {
         if isInSight { boxInSight = id } else if boxInSight == id { boxInSight = nil }
     }
 
-    func goToEnd() { endRequests += 1 }
+    func goToEnd() {
+        resetTargetRefresh()
+        targetMessageID = nil
+        endRequests += 1
+    }
+
+    func jump(to messageID: String?) {
+        resetTargetRefresh()
+        guard let messageID, !messageID.isEmpty else {
+            targetMessageID = nil
+            return
+        }
+        targetMessageNonce &+= 1
+        targetMessageID = messageID
+    }
+
+    func clearTargetMessage(ifMatching messageID: String, nonce: UInt64) {
+        guard targetMessageID == messageID, targetMessageNonce == nonce else { return }
+        resetTargetRefresh()
+        targetMessageID = nil
+    }
+
+    /// Runs at most one history refresh per `(nonce, targetID)` outside `.task(id:)` so
+    /// `socket.isLoadingHistory` changes never cancel the request or trigger a retry loop.
+    func refreshForTargetMessage(targetID: String, nonce: UInt64) {
+        let key = "\(nonce):\(targetID)"
+        guard targetMessageID == targetID,
+              targetMessageNonce == nonce,
+              attemptedTargetRefreshKey != key else {
+            return
+        }
+        attemptedTargetRefreshKey = key
+        targetRefreshTask?.cancel()
+        targetRefreshTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.socket.refreshNow()
+            guard !Task.isCancelled,
+                  self.targetMessageID == targetID,
+                  self.targetMessageNonce == nonce else {
+                return
+            }
+            // Rebuild before publishing completion so `items` matches the fetched `socket.messages`.
+            self.rebuild()
+            self.completedTargetRefreshKey = key
+            self.targetRefreshTask = nil
+        }
+    }
+
+    private func resetTargetRefresh() {
+        targetRefreshTask?.cancel()
+        targetRefreshTask = nil
+        attemptedTargetRefreshKey = nil
+        completedTargetRefreshKey = nil
+    }
+
+    enum MissingTargetAction: Equatable {
+        case wait
+        case refresh
+        case clear
+    }
+
+    static func missingTargetAction(
+        connectionState: SocketConnectionState,
+        needsManualRetry: Bool,
+        isLoadingHistory: Bool,
+        hasHistory: Bool,
+        hasAttemptedRefresh: Bool,
+        hasConnectionError: Bool
+    ) -> MissingTargetAction {
+        guard connectionState != .disconnected else { return .wait }
+        if needsManualRetry { return .wait }
+        if hasAttemptedRefresh {
+            return hasHistory && !hasConnectionError ? .clear : .wait
+        }
+        if isLoadingHistory { return .wait }
+        return .refresh
+    }
+
+    static func shouldPauseFollowing(forTargetIndex index: Int, itemCount: Int) -> Bool {
+        guard itemCount > 0 else { return false }
+        return index < itemCount - 1
+    }
+
+    static func transcriptItemIndex(
+        for messageID: String,
+        in items: [TranscriptItem],
+        messages: [ChatMessage] = []
+    ) -> Int? {
+        if let exact = items.firstIndex(where: { $0.id == messageID }) {
+            return exact
+        }
+        if let directActivity = activityIndex(for: messageID, in: items) {
+            return directActivity
+        }
+        // Short assistant remarks whose tool calls are all pending carry no ID in TranscriptItem;
+        // walk back through the same assistant run to find the enclosing activity.
+        let visible = messages.filter { $0.role != .tool }
+        guard let msgIndex = visible.firstIndex(where: { $0.id == messageID }) else { return nil }
+        let message = visible[msgIndex]
+        guard message.role == .assistant,
+              !message.toolCalls.isEmpty,
+              msgIndex + 1 < visible.count,
+              visible[msgIndex + 1].role == .assistant,
+              !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        var back = msgIndex - 1
+        while back >= 0 && visible[back].role == .assistant {
+            let prev = visible[back]
+            if let found = activityIndex(for: prev.id, in: items) {
+                return found
+            }
+            if prev.toolCalls.isEmpty && !prev.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                break
+            }
+            back -= 1
+        }
+        return nil
+    }
+
+    private static func activityIndex(for messageID: String, in items: [TranscriptItem]) -> Int? {
+        let stepPrefix = "STEP_\(messageID)_"
+        let thoughtID = "THOUGHT_\(messageID)"
+        let activityID = "ACTIVITY_\(messageID)"
+        let toolsActivityID = "ACTIVITY_\(messageID)_TOOLS"
+        return items.firstIndex { item in
+            guard case let .activity(activity) = item else { return false }
+            if activity.id == activityID || activity.id == toolsActivityID { return true }
+            return activity.steps.contains { step in
+                step.id.hasPrefix(stepPrefix) || step.thoughts.contains { $0.id == thoughtID }
+            }
+        }
+    }
 
     /// Carries out a step for what is on screen right now.
     func run(_ step: Work.Step) {
@@ -909,6 +1050,8 @@ final class ChatModel: ObservableObject, Hashable {
         let words = draft, sentPictures = pictures
         draft = ""
         pictures = []
+        resetTargetRefresh()
+        targetMessageID = nil
         sentCount += 1
         Task {
             let arrived: Bool
@@ -1021,7 +1164,7 @@ final class ChatModel: ObservableObject, Hashable {
             await refreshChanges()
             await agreed.look()
             await appState.refreshSessions()
-            if let fresh = appState.sessions.first(where: { $0.id == session.id }) { take(fresh) }
+            if let fresh = appState.session(id: session.id) { take(fresh) }
         }
     }
 
