@@ -8,14 +8,19 @@ folder ever stands in the middle of a merge.
 from __future__ import annotations
 
 import asyncio
+import json
+import sys
+import tempfile
 import os
 import unicodedata
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from . import git_solve
+from .models import SolvedPlace
 from .git_run import GitProblem, ask, do, in_words, run
 from .git_work import (
     COMMIT_HOOKS,
@@ -36,7 +41,8 @@ _NO_HOOKS: tuple[str, ...] = ("-c", "core.hooksPath=/dev/null")
 class Clash(GitProblem):
     """Both sides changed the same lines. Nothing was done."""
 
-    def __init__(self, files: list[str]) -> None:
+    def __init__(self, files: list[str], tree: str = "") -> None:
+        self.tree = tree
         super().__init__(f"Clash in {files_named(files)}. Nothing was merged.")
         self.files = files
 
@@ -166,9 +172,13 @@ async def join(folder: str, ours: str, theirs: str, message: str) -> str:
     )
     tree, *files = out.split("\0")
     if code == 1:
-        raise Clash(sorted({path for path in files if path}))
+        raise Clash(sorted({path for path in files if path}), tree)
     if code != 0:
         raise GitProblem(in_words(err or out))
+    return await _commit(folder, tree, ours, theirs, message)
+
+
+async def _commit(folder: str, tree: str, ours: str, theirs: str, message: str) -> str:
     if alike := await _alike(folder, ours, tree):
         raise SameName(alike)
     signed = ["-S"] if await ask(folder, "config", "--type=bool", "--get", "commit.gpgSign") == "true" else []
@@ -230,10 +240,100 @@ async def _is_busy(folder: str) -> bool:
     return await _is_rebasing(folder) or bool(await unmerged(folder))
 
 
+async def _version(root: str, side: str | Path, path: str) -> tuple[str, str] | None:
+    if isinstance(side, Path):
+        def read() -> tuple[str, str] | None:
+            file = side / path
+            if file.resolve() != side.resolve() / path or not file.is_file():
+                return None
+            with file.open("rb") as stream:
+                data = stream.read(git_solve.LIMIT + 1)
+                mode = os.fstat(stream.fileno()).st_mode
+            return ("100755" if mode & 0o100 else "100644", data.decode()) if len(data) <= git_solve.LIMIT else None
+
+        return await asyncio.to_thread(read)
+    row = await do(root, "--literal-pathspecs", "ls-tree", "-lz", "--full-tree", side, "--", path)
+    if not row:
+        return None
+    mode, kind, oid, size = row.partition("\t")[0].split()
+    if kind != "blob" or mode not in ("100644", "100755") or int(size) > git_solve.LIMIT:
+        return None
+    code, data, _ = await run(["git", "cat-file", "blob", oid], root)
+    return None if code or "\ufffd" in data else (mode, data)
+
+
+async def solves(
+    root: str, ours: Path | str, theirs: Path | str, paths: Collection[str]
+) -> dict[str, tuple[str, git_solve.Solution]]:
+    """Only a single common ancestor, regular files and the default merge driver."""
+    found: dict[str, tuple[str, git_solve.Solution]] = {}
+    if not paths or len(paths) > 40:
+        return found
+    for path in paths:
+        if (not git_solve.knows(path) or not path.isprintable() or "\ufffd" in path
+                or any(part.casefold() in ("", ".", "..", ".git") for part in path.split("/"))):
+            continue
+        try:
+            async with asyncio.timeout(0.5):
+                tips = [await do(s, "rev-parse", "HEAD") if isinstance(s, Path) else s for s in (ours, theirs)]
+                bases = (await do(root, "merge-base", "--all", *tips)).split()
+                if len(bases) != 1:
+                    continue
+                attrs = await asyncio.gather(*(
+                    do(root, "check-attr", *source, "-z", "merge", "filter", "--", path)
+                    for source in ([], *([f"--source={tip}"] for tip in tips))
+                ), return_exceptions=True)
+                if any(not isinstance(row, str) or row.split("\0")[2::3] != ["unspecified", "unspecified"] for row in attrs):
+                    continue
+                versions = await asyncio.gather(
+                    *(_version(root, s, path) for s in (bases[0], ours, theirs)), return_exceptions=True
+                )
+                known = [v for v in versions if isinstance(v, tuple)]
+                if len(known) != 3 or len({v[0] for v in known}) != 1:
+                    continue
+                code, data, _ = await run(
+                    [sys.executable, "-IS", git_solve.__file__], root,
+                    given=json.dumps([path, *(v[1] for v in known)]),
+                )
+                if not code and (result := json.loads(data)):
+                    found[path] = known[0][0], git_solve.Solution(**result)
+        except (GitProblem, OSError, ValueError, TimeoutError, RuntimeError):
+            continue
+    return found
+
+
+async def _with_solved(root: str, tree: str, files: dict[str, tuple[str, git_solve.Solution]]) -> str:
+    with tempfile.TemporaryDirectory() as place:
+        env = {"GIT_INDEX_FILE": str(Path(place) / "index")}
+        await do(root, "read-tree", tree, env=env)
+        rows = []
+        for path, (mode, solution) in files.items():
+            oid = await do(root, "hash-object", "-w", "--stdin", given=solution.text)
+            rows.append(f"{mode} {oid}\t{path}\0")
+        await do(root, "update-index", "-z", "--index-info", given="".join(rows), env=env)
+        return await do(root, "write-tree", env=env)
+
+
+async def take_back(root: str, merge: str, ref: str) -> bool:
+    """Never move a different branch or discard edits, even if a check wrote them."""
+    if await _is_busy(root) or await ask(root, "status", "--porcelain", "-z") != "":
+        return False
+    if await ask(root, "for-each-ref", "--format=%(refname)", "--contains", merge, "refs/heads", "refs/remotes") != ref:
+        return False
+    removed = await do(root, "diff", "--no-renames", "--diff-filter=D", "--name-only", "-z", merge + "^1", merge)
+    if any(os.path.lexists(Path(root) / path) for path in removed.split("\0") if path):
+        return False
+    if await ask(root, "symbolic-ref", "-q", "HEAD") != ref or await tip_of(root, "HEAD") != merge:
+        return False
+    return await ask(root, *_NO_HOOKS, "reset", "--keep", "--quiet", merge + "^1") is not None
+
+
 async def take_in(
     root: str,
     branch: str,
     *,
+    remember: Callable[[list[SolvedPlace]], Awaitable[None]] | None = None,
+    blocked: Collection[str] = (),
     approved_hooks: Mapping[str, str] | None = None,
     skip_hooks: bool = False,
 ) -> None:
@@ -242,7 +342,25 @@ async def take_in(
     ours, theirs = await tip_of(root, "HEAD"), await tip_of(root, f"refs/heads/{branch}")
     if not ours or not theirs:
         raise Moved
-    both = await join(root, ours, theirs, f"Merge branch '{branch}' into {own}")
+    ref = await ask(root, "symbolic-ref", "-q", "HEAD")
+    message = f"Merge branch '{branch}' into {own}"
+    places: list[SolvedPlace] = []
+    try:
+        both = await join(root, ours, theirs, message)
+    except Clash as clash:
+        if not remember or not ref or not clash.tree or not clash.files or set(blocked).intersection(clash.files):
+            raise
+        if await ask(root, "status", "--porcelain", "-z") != "":
+            raise
+        files = await solves(root, ours, theirs, clash.files)
+        if set(files) != set(clash.files):
+            raise
+        tree = await _with_solved(root, clash.tree, files)
+        both = await _commit(root, tree, ours, theirs, message)
+        places = [
+            SolvedPlace(path=path, first_line=s.first, ours=s.ours, theirs=s.theirs, commit=both, before=ours, ref=ref)
+            for path, (_, s) in files.items()
+        ]
     if await tip_of(root, "HEAD") != ours:
         raise Moved
     if await _is_busy(root):
@@ -250,7 +368,9 @@ async def take_in(
     hook_args = await hooks_args(root, MERGE_HOOKS, approved_hooks=approved_hooks, skip_hooks=skip_hooks)
     if not hook_args:
         await check_incoming_hooks(root, both, MERGE_HOOKS, approved_hooks=approved_hooks)
-    await _move_to(root, both, hook_args=hook_args)
+    if places and remember:
+        await remember(places)
+    await _move_to(root, both, hook_args=hook_args, expected_tip=ours, expected_ref=ref)
 
 
 async def put_into(

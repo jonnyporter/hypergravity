@@ -1,0 +1,143 @@
+"""Clashes that solve themselves on the way into main, with real Git and the real engine."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from office import Office, desk, git, make_repo, needs_engine, office, own_surroundings  # noqa: F401
+
+from hypergravity_server import git_merge
+from hypergravity_server.models import SessionSummary, SolvedPlace, Work
+from hypergravity_server.work import WorkRecord
+from hypergravity_server.work_checks import WrittenCheck
+
+FILE = '"""Tools."""\n\nimport json\n\n\ndef first() -> str:\n    return json.dumps(1)\n'
+
+
+def added(name: str) -> str:
+    return f"\n\ndef test_{name}() -> str:\n    return json.dumps({name!r})\n"
+
+
+def commit(folder: Path, message: str = "Something", **files: str | bytes) -> str:
+    for name, text in files.items():
+        (folder / ".".join(name.rsplit("_", 1))).write_bytes(text.encode() if isinstance(text, str) else text)
+    git(folder, "add", "-A")
+    git(folder, "commit", "-qm", message)
+    return git(folder, "rev-parse", "HEAD")
+
+
+async def adds(office: Office, session: SessionSummary, name: str, file: str = "test_a.py") -> None:
+    path = Path(session.workspace_path) / file
+    text = path.read_text() + added(name)
+    await office.step(session, "edit_file", f'{{"path": "{file}"}}', lambda: path.write_text(text))
+
+
+async def worker(office: Office, name: str) -> SessionSummary:
+    """A session with a copy that has put a test at the end of test_a.py."""
+    made = await office.copy()
+    await office.desk.runner.db.update_session(made.id, title=name)
+    session = await office.desk.runner.db.get_session(made.id)
+    assert session is not None and await office.desk.says(session, "hello") == "completed"
+    await adds(office, session, name)
+    return session
+
+
+async def lands(office: Office, session: SessionSummary) -> Work:
+    await office.keeper.look(session.id)
+    await office.until(session, lambda work: work.next and work.next.do in ("land", "check"))
+    await office.do(session, "land")
+    return await office.until(session, lambda work: work.landing is None and "looking" not in work.model_dump_json(), 30)
+
+
+
+@pytest.mark.parametrize("passed", [False, True])
+@needs_engine
+async def test_land(office: Office, passed: bool) -> None:
+    commit(office.repo, test_a_py=FILE)
+    session = await worker(office, "pears")
+    check = "grep -q apples test_a.py" if passed else "grep -q oranges test_a.py"
+    await office.keeper.checker.choose(session, [WrittenCheck(command=check)])
+    main = commit(office.repo, test_a_py=FILE + added("apples"))
+    work = await lands(office, session)
+    folder = Path(session.workspace_path)
+    assert work.main, work
+    places = work.main.solved if passed else work.main.taken_back
+    assert [(p.path, p.first_line, p.ours, p.theirs) for p in places] == [("test_a.py", 8, 4, 4)], work
+    if passed:
+        assert work.why == "in_main"
+        assert (office.repo / "test_a.py").read_text() == FILE + added("pears") + added("apples")
+    else:
+        assert work.why == "clash" and not work.main.solved
+        assert git(office.repo, "rev-parse", "main") == main
+        assert git(folder, "rev-parse", "HEAD") == places[0].before
+        assert (folder / "test_a.py").read_text() == FILE + added("pears")
+        facts = await office.keeper.look(session.id)
+        assert facts and facts.clash == ["test_a.py"]
+
+
+@pytest.mark.parametrize("mixed", [False, True])
+async def test_all_or_none(tmp_path: Path, mixed: bool) -> None:
+    repo = make_repo(tmp_path / "repo")
+    root = str(repo)
+    commit(repo, test_a_py=FILE, test_b_py=FILE)
+    git(repo, "branch", "copy")
+    commit(repo, test_a_py=FILE + added("a"), test_b_py=FILE + added("b"))
+    git(repo, "switch", "copy")
+    before = commit(repo, test_a_py=FILE + added("x"), test_b_py=FILE + added("b" if mixed else "y").replace("json.dumps", "str"))
+    journal: list[SolvedPlace] = []
+
+    async def save(places: list[SolvedPlace]) -> None:
+        assert git(repo, "rev-parse", "HEAD") == before
+        journal.extend(places)
+
+    if mixed:
+        with pytest.raises(git_merge.Clash):
+            await git_merge.take_in(root, "main", remember=save)
+        assert not journal and git(repo, "rev-parse", "HEAD") == before
+        return
+    await git_merge.take_in(root, "main", remember=save)
+    assert [p.path for p in journal] == ["test_a.py", "test_b.py"]
+    first = journal[0]
+    file = repo / "test_a.py"
+    contents = file.read_text()
+    file.write_text("Later\n")
+    assert not await git_merge.take_back(root, first.commit, first.ref)
+    assert file.read_text() == "Later\n"
+    file.write_text(contents)
+    assert await git_merge.take_back(root, first.commit, first.ref)
+    assert git(repo, "rev-parse", "HEAD") == before and not git(repo, "status", "--porcelain")
+
+
+@needs_engine
+async def test_recover_journal(office: Office) -> None:
+    commit(office.repo, test_a_py=FILE)
+    session = await worker(office, "pears")
+    folder = Path(session.workspace_path)
+    before = commit(folder)
+    commit(office.repo, test_a_py=FILE + added("apples"))
+    sid = session.id
+    await office.keeper.look(sid)
+    saved = ""
+
+    async def journal(places: list[SolvedPlace]) -> None:
+        nonlocal saved
+        record = office.keeper.record_of(sid)
+        assert record
+        record.pending_solve = places
+        await office.keeper.save(sid)
+        saved = (await office.desk.runner.db.load_work())[sid]
+
+    await git_merge.take_in(str(folder), "main", remember=journal)
+    # Restore only the bytes durable before Git moved the branch.
+    recovered = WorkRecord.model_validate_json(saved)
+    office.keeper._records[sid] = recovered
+    await office.keeper.look(sid)
+    assert recovered.solved and recovered.solved == recovered.pending_solve
+    recovered.undo_solve = True
+    await office.keeper.save(sid)
+    archived = (await office.desk.runner.db.load_work())[sid]
+    office.keeper._records[sid] = WorkRecord.model_validate_json(archived)
+    await office.keeper.look(sid)
+    assert git(folder, "rev-parse", "HEAD") == before
+    assert (await office.work(session)).main.taken_back == recovered.solved

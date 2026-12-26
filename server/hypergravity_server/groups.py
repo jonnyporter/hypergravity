@@ -1504,7 +1504,7 @@ class Groups:
             excluded = {path: list(ids) for path, ids in record.excluded_parts.items() if ids}
             if excluded:
                 total = sum(len(ids) for ids in excluded.values())
-                return _scrub(words.part_excluded_reason(total, list(excluded)), values)
+                return _scrub(words.group_excluded(total, list(excluded)), values)
         for _ in range(_MERGE_TRIES):
             try:
                 status = await ask(part.copy_path, "status", "--porcelain")

@@ -499,7 +499,19 @@ class WorkClash(BaseModel):
         return {"state": self.state, "with": [other.model_dump() for other in self.others]}
 
 
+class SolvedPlace(BaseModel):
+    path: str
+    first_line: int
+    ours: int
+    theirs: int
+    commit: str
+    before: str
+    ref: str
+
+
 class WorkMain(BaseModel):
+    solved: list[SolvedPlace] = Field(default_factory=list)
+    taken_back: list[SolvedPlace] = Field(default_factory=list)
     state: Literal["open", "in_main", "lost", "unclear", "looking"]
     branch: str | None = None
     ahead: int = 0

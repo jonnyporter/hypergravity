@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
-from . import copy_setup, git_run, git_work, i18n, words
+from . import copy_setup, git_run, git_solve, git_work, i18n, words
 from .work_cleaner import WorkCleaner
 from .work_why import WorkWhy
 from .agents import LOCAL_AGENT
@@ -36,7 +36,7 @@ from .db import utc_now
 from .config import default_worker_settings, normalize_worker_settings
 from .engine import Engine, EngineProblem
 from .files.hiding import looks_secret, without_secrets
-from .git_merge import with_marks
+from .git_merge import is_merging, solves, take_back, with_marks
 from .git_run import GitProblem
 from .git_work import _main_branch, current_branch, project_of, takes_pull_requests, tip_of
 from .hyg.words import given
@@ -2045,6 +2045,7 @@ class WorkKeeper:
             record.read_first = None
             record.start, record.touched, record.facts, record.proven = new_start, [], None, None
             record.others, record.sorted_out, record.request = [], [], None
+            record.solved, record.pending_solve, record.taken_back, record.undo_solve = [], [], [], False
 
     async def noted(self, session_id: str, can_go_back: bool) -> None:
         """Whether the files can be put back to how they were before the last message."""
@@ -3022,6 +3023,38 @@ class WorkKeeper:
         await self.save(sid)
         self.tell(sid)
 
+    async def _solutions(self, sid: str, record: WorkRecord, facts: Facts) -> bool:
+        """Reconcile the journal even on the first look after a restart."""
+        root = record.root or record.folder
+        if pending := record.pending_solve:
+            first = pending[0]
+            if facts.tip == first.commit and first.ref == f"refs/heads/{facts.branch}":
+                if first not in record.solved:
+                    record.solved.extend(pending)
+                    await self.save(sid)
+                if facts.is_in_main:
+                    record.pending_solve, record.undo_solve = [], False
+                    await self.save(sid)
+                elif record.undo_solve or any(result.state == "failed" for result in facts.results):
+                    record.undo_solve = True
+                    await self.save(sid)
+                    if await take_back(root, first.commit, first.ref):
+                        return True
+            if record.undo_solve and facts.tip == first.before and first.ref == f"refs/heads/{facts.branch}":
+                record.solved = [s for s in record.solved if s.commit != first.commit]
+                record.taken_back.extend(pending)
+                record.pending_solve, record.undo_solve = [], False
+                await self.save(sid)
+        if (facts.clash and facts.target_tip and not facts.is_on_target
+                and all(map(git_solve.knows, facts.clash))
+                and not any(s.path in facts.clash for s in record.taken_back)
+                and not await is_merging(root)):
+            files = await solves(root, Path(root), facts.target_tip, facts.clash)
+            if set(files) == set(facts.clash):
+                facts.same_files = sorted(set(facts.same_files) | set(files))
+                facts.clash = []
+        return False
+
     async def _look_now(
         self,
         session_id: str,
@@ -3049,6 +3082,10 @@ class WorkKeeper:
             try:
                 answer = await self._engine.ask("facts", limit=limit, **asked)
                 facts = _facts_in(answer)
+                if record.is_copy and facts.is_repo and await self._solutions(session_id, record, facts):
+                    answer = await self._engine.ask("facts", limit=limit, **asked)
+                    facts = _facts_in(answer)
+                    await self._solutions(session_id, record, facts)
                 if facts.is_repo and not facts.files and record.proven and record.proven != facts.tip:
                     await self._add_proven(record, facts, limit, asked)
                 if facts.is_repo and not facts.is_on_target:

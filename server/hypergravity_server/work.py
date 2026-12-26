@@ -23,6 +23,7 @@ from .models import (
     RepoKind,
     ProofStatus,
     SessionSummary,
+    SolvedPlace,
     ToolCallItem,
     Work,
     WorkAsks,
@@ -314,6 +315,11 @@ class RepoRecord(BaseModel):
 class WorkRecord(BaseModel):
     """What the helper keeps about the work of a session. A session from before there were
     records has none, and counts as read."""
+
+    solved: list[SolvedPlace] = Field(default_factory=list)
+    pending_solve: list[SolvedPlace] = Field(default_factory=list)
+    taken_back: list[SolvedPlace] = Field(default_factory=list)
+    undo_solve: bool = False
 
     folder: str = ""
     is_copy: bool = False
@@ -878,6 +884,7 @@ def _facts(record: WorkRecord, now: Now) -> dict[str, Any]:
             others=others,
         ),
         "main": WorkMain(
+            solved=record.solved, taken_back=record.taken_back,
             state="looking" if now.is_looking or not facts.landed.is_complete else states.get(facts.landed.state, facts.landed.state),
             branch=facts.target, ahead=facts.ahead, behind=facts.behind, lines=facts.landed.lines,
             missing=facts.landed.missing, changed=facts.landed.changed, at=facts.landed.at, piece=_piece(record, facts),

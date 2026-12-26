@@ -1630,7 +1630,13 @@ COMMENT_ALREADY_SENT: Sentence = _i.Word("COMMENT_ALREADY_SENT", "This comment w
 # Reason appended to `not_landed` when parts of changed files are left out.
 # words: draft
 def part_excluded_reason(parts: int, paths: list[str]) -> Part:
-    return _i.t("part_excluded_reason", "{count} discarded in {files_named}", count=count(parts, 'part'), files_named=files_named(paths))
+    return _i.t("part_excluded_reason", "{count} left out in {files_named}", count=count(parts, 'part'), files_named=files_named(paths))
+
+
+# words: draft
+def group_excluded(parts: int, paths: list[str]) -> str:
+    return _i.t("group_excluded", "{count} left out in {files_named}. No changes discarded.",
+                count=count(parts, "part"), files_named=files_named(paths))
 
 
 # Full line when landing stops because parts are left out.

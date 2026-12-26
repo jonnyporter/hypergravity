@@ -38,7 +38,8 @@ def _tests(lines: list[str], start: int, count: int, original: list[str]) -> set
             return set()
         if node.name in names or node.decorator_list or node.args.defaults or any(node.args.kw_defaults):
             return set()
-        if node.returns or any(isinstance(arg, ast.arg) and arg.annotation for arg in ast.walk(node.args)):
+        annotations = [node.returns, *(arg.annotation for arg in ast.walk(node.args) if isinstance(arg, ast.arg))]
+        if any(value and not isinstance(value, (ast.Name, ast.Constant)) for value in annotations):
             return set()
         if not node.end_lineno or node.end_lineno > start + count:
             return set()

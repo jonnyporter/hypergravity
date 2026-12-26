@@ -30,7 +30,7 @@ from .files.hiding import without_secrets
 from .files.where import bring_keys
 from .git_run import GitProblem, ask
 from .git_work import project_of
-from .models import Asked, SessionSummary, WorkLanding
+from .models import Asked, SessionSummary, SolvedPlace, WorkLanding
 from .projects import ChosenCheck, Projects
 from .tests_guard import compare
 from .tools import WorkspaceSecurityError, command_profile
@@ -1350,6 +1350,12 @@ class WorkLander:
                 self._say(entry, "take_in", words.takes_in(facts.behind, branch))
                 take_kwargs = await self._keeper.git_options(id, root, git_merge._ALL_MERGE_HOOKS)
                 try:
+                    async def remember(places: list[SolvedPlace]) -> None:
+                        record.pending_solve = places
+                        await self._keeper.save(id)
+
+                    if record.is_copy:
+                        take_kwargs.update(remember=remember, blocked=[s.path for s in record.taken_back])
                     await git_merge.take_in(root, branch, **take_kwargs)
                 except git_merge.Moved:
                     continue
@@ -1368,6 +1374,10 @@ class WorkLander:
                 await git_work.refuse_keys_in(root, facts.target_tip, facts.tip)
             checked = await self._checked(entry, facts)
             if checked is None:
+                if record.pending_solve and record.pending_solve[0].commit == facts.tip:
+                    record.undo_solve = True
+                    await self._keeper.save(id)
+                    await self._look(id)
                 if batch:
                     await self._halt_batch(batch, id, words.BATCH_CHECK_FAILED, "check")
                 return None
