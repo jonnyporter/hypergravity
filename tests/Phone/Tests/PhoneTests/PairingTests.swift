@@ -193,4 +193,26 @@ final class PairingTests: XCTestCase {
         XCTAssertEqual(problem, "Update Hypergravity on your Mac, then scan its new code.")
         XCTAssertFalse(app.isPaired)
     }
+
+    /// Running phone tests on macOS must not write or clear `push_keys` in the login Keychain.
+    func testPairingLeavesMacPushKeyStoreUntouched() async throws {
+        let before = PushKeyStore.load()
+        try ConnectionConfigStore.save(ConnectionConfig(
+            macName: "Studio", lanURL: mac.address, tailscaleURL: nil, token: String(repeating: "k", count: 43), activeRoute: .lan, serverID: "mac-1"
+        ))
+        let legacy = open()
+        XCTAssertEqual(PushKeyStore.load(), before)
+
+        try await scan(try await mac.code(), with: legacy)
+        XCTAssertEqual(PushKeyStore.load(), before)
+
+        let reopened = open()
+        XCTAssertEqual(PushKeyStore.load(), before)
+        reopened.sceneDidBecomeActive()
+        XCTAssertEqual(PushKeyStore.load(), before)
+
+        reopened.disconnectAndUnpair()
+        try await wait(for: "no phone") { try await mac.phones.isEmpty }
+        XCTAssertEqual(PushKeyStore.load(), before)
+    }
 }

@@ -2,8 +2,10 @@ import Foundation
 import Combine
 import Network
 import Observation
+#if os(iOS)
 import UIKit
 import UserNotifications
+#endif
 
 @MainActor
 final class AppState: ObservableObject {
@@ -60,7 +62,9 @@ final class AppState: ObservableObject {
     @Published private(set) var pushError: String?
     @Published private(set) var isSyncingPush = false
 
+    #if os(iOS)
     let liveActivity = LiveActivityController()
+    #endif
 
     private(set) var apiClient: APIClient?
     private var projectWorks: [String: ProjectWork] = [:]
@@ -109,17 +113,23 @@ final class AppState: ObservableObject {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        #if os(iOS)
         let store = NotificationPreferenceStore(
             defaults: UserDefaults(suiteName: PushKeyStore.appGroup) ?? defaults
         )
+        #else
+        let store = NotificationPreferenceStore(defaults: defaults)
+        #endif
         self.pushPrefs = store
         self.notificationChoice = store.choice
         lastHeardAt = defaults.object(forKey: Key.lastHeard) as? Date
         if let saved = ConnectionConfigStore.load() {
             if saved.isConfigured {
+                #if os(iOS)
                 if let keys = saved.keys {
                     try? PushKeyStore.save(keys)
                 }
+                #endif
                 let client = APIClient(config: saved)
                 let work = ModelsWork(client, device: .phone)
                 self.connectionConfig = saved
@@ -127,10 +137,13 @@ final class AppState: ObservableObject {
                 self.modelsWork = work
                 observeModelsWork(work)
             } else {
+                #if os(iOS)
                 try? PushKeyStore.clear()
+                #endif
                 self.macBefore = MacBefore(name: saved.macName, address: saved.normalizedLANURL, token: saved.token)
             }
         }
+        #if os(iOS)
         liveActivity.onPushToken = { [weak self] token in
             self?.didReceiveLiveActivityToken(token)
         }
@@ -140,6 +153,7 @@ final class AppState: ObservableObject {
         if isPaired {
             liveActivity.start()
         }
+        #endif
         pathMonitor.pathUpdateHandler = { [weak self] path in
             let snapshot = NetworkSnapshot(path)
             Task { @MainActor [weak self] in
@@ -182,9 +196,11 @@ final class AppState: ObservableObject {
 
     func sceneDidBecomeActive() {
         isAppActive = true
+        #if os(iOS)
         if let keys = connectionConfig?.keys, PushKeyStore.load() != keys {
             try? PushKeyStore.save(keys)
         }
+        #endif
         needsReconcileDelivered = true
         Task { await refreshNotificationPermission() }
         startPresenceLoop()
@@ -542,9 +558,11 @@ final class AppState: ObservableObject {
 
             // 3. Persist securely as ONE atomic Keychain record BEFORE committing active state
             try ConnectionConfigStore.save(updated)
+            #if os(iOS)
             if let keys = updated.keys {
                 try? PushKeyStore.save(keys)
             }
+            #endif
             status = fetchedStatus
         } catch {
             await client.disconnect()
@@ -610,7 +628,9 @@ final class AppState: ObservableObject {
         defaults.set(Date(), forKey: Key.pairedAt)
         connectionSucceeded()
         self.lastError = nil
+        #if os(iOS)
         liveActivity.start()
+        #endif
 
         // The keys from before are over when new ones came with a new code.
         if let previousClient, previousClient !== client {
@@ -640,7 +660,9 @@ final class AppState: ObservableObject {
 
         let previousClient = apiClient
         ConnectionConfigStore.clear()
+        #if os(iOS)
         try? PushKeyStore.clear()
+        #endif
         apiClient = nil
         modelsWorkObservationID &+= 1
         modelsWork = nil
@@ -667,10 +689,12 @@ final class AppState: ObservableObject {
         activeSessionID = nil
         lastLiveState = nil
         needsReconcileDelivered = false
+        #if os(iOS)
         liveActivity.stop()
         Task { await liveActivity.end() }
         Task { try? await UNUserNotificationCenter.current().setBadgeCount(0) }
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+        #endif
         connectionConfig = nil
         macBefore = nil
         serverStatus = nil
@@ -1785,9 +1809,11 @@ final class AppState: ObservableObject {
                 if self.notificationPermission == .notDetermined {
                     _ = await self.requestNotificationPermission()
                 } else {
+                    #if os(iOS)
                     if self.notificationPermission == .authorized, self.isPaired {
                         UIApplication.shared.registerForRemoteNotifications()
                     }
+                    #endif
                     await self.syncPushRegistration(fullSnapshot: true)
                 }
                 guard !Task.isCancelled,
@@ -1801,6 +1827,7 @@ final class AppState: ObservableObject {
     }
 
     func refreshNotificationPermission() async {
+        #if os(iOS)
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         guard !Task.isCancelled else { return }
         let next: NotificationPermissionState
@@ -1816,10 +1843,12 @@ final class AppState: ObservableObject {
         if next == .authorized, isPaired, notificationChoice != .off {
             UIApplication.shared.registerForRemoteNotifications()
         }
+        #endif
     }
 
     func requestNotificationPermission() async -> Bool {
         guard isPaired, notificationChoice != .off else { return false }
+        #if os(iOS)
         let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) ?? false
         guard !Task.isCancelled else { return granted }
         await refreshNotificationPermission()
@@ -1829,6 +1858,9 @@ final class AppState: ObservableObject {
             await syncPushRegistration(fullSnapshot: true)
         }
         return granted
+        #else
+        return false
+        #endif
     }
 
     func requestNotificationPermissionIfNeededForFirstMessage() {
@@ -1882,6 +1914,7 @@ final class AppState: ObservableObject {
     }
 
     func handleSilentPush(_ payload: PushPayload) async {
+        #if os(iOS)
         if let badge = payload.badge {
             let applied = notificationChoice == .off ? 0 : NotificationPolicy.badgeCount(needsYou: badge)
             try? await UNUserNotificationCenter.current().setBadgeCount(applied)
@@ -1889,8 +1922,13 @@ final class AppState: ObservableObject {
         if !payload.dismissIDs.isEmpty {
             await PushDelegate.sweepDelivered(matching: payload.dismissIDs)
         }
+        #endif
         guard notificationChoice != .off else { return }
+        #if os(iOS)
         let current = lastLiveState ?? PushDelegate.currentActivityState()
+        #else
+        let current = lastLiveState
+        #endif
         guard payload.live != nil || (payload.kind == .clear && current != nil) else { return }
         let next = NotificationPolicy.reduce(current: current, payload: payload)
         lastLiveState = next
@@ -1898,6 +1936,7 @@ final class AppState: ObservableObject {
     }
 
     private func scheduleLiveActivitySync(with state: LiveState, expectedChoiceGeneration: UInt64) async {
+        #if os(iOS)
         let prior = liveActivitySyncTask
         let task = Task { [weak self] in
             await prior?.value
@@ -1911,9 +1950,11 @@ final class AppState: ObservableObject {
         }
         liveActivitySyncTask = task
         await task.value
+        #endif
     }
 
     private func scheduleLiveActivityEnd(expectedChoiceGeneration: UInt64) async {
+        #if os(iOS)
         let prior = liveActivitySyncTask
         let task = Task { [weak self] in
             await prior?.value
@@ -1927,6 +1968,7 @@ final class AppState: ObservableObject {
         }
         liveActivitySyncTask = task
         await task.value
+        #endif
     }
 
     private func schedulePushSync(
@@ -1985,11 +2027,18 @@ final class AppState: ObservableObject {
         let effectiveAPNS: PushTokenChange = fullSnapshot && apns == .unchanged
             ? (apnsToken.map(PushTokenChange.set) ?? .unchanged)
             : apns
+        #if os(iOS)
+        let environment = PushDelegate.currentEnvironment
+        #elseif DEBUG
+        let environment = APNsEnvironment.sandbox
+        #else
+        let environment = APNsEnvironment.production
+        #endif
         let request = PushRegistrationRequest(
             apnsToken: effectiveAPNS,
             liveActivityToken: fullSnapshot && live == .unchanged ? (liveActivityToken.map(PushTokenChange.set) ?? .unchanged) : live,
             liveActivityStartToken: fullSnapshot && start == .unchanged ? (liveActivityStartToken.map(PushTokenChange.set) ?? .unchanged) : start,
-            environment: PushDelegate.currentEnvironment,
+            environment: environment,
             level: notificationChoice
         )
         isSyncingPush = true
@@ -2080,13 +2129,17 @@ final class AppState: ObservableObject {
         }
         if reconcileDelivered {
             needsReconcileDelivered = false
+            #if os(iOS)
             NotificationReconciler.reconcile(sessions: sessions, in: UNUserNotificationCenter.current())
+            #endif
         }
     }
 
     private func updateBadge() {
+        #if os(iOS)
         let count = notificationChoice == .off ? 0 : WorkNotifications.badgeCount(for: sessions)
         Task { try? await UNUserNotificationCenter.current().setBadgeCount(count) }
+        #endif
     }
 
     private func startPresenceLoop() {
@@ -2197,6 +2250,7 @@ extension APIClient {
 
 @MainActor
 private final class PresenceBackgroundAssertion {
+    #if os(iOS)
     private var identifier: UIBackgroundTaskIdentifier = .invalid
 
     init(name: String) {
@@ -2211,4 +2265,8 @@ private final class PresenceBackgroundAssertion {
         identifier = .invalid
         UIApplication.shared.endBackgroundTask(current)
     }
+    #else
+    init(name: String) {}
+    func end() {}
+    #endif
 }
