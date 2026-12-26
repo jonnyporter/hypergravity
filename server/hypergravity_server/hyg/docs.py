@@ -429,7 +429,8 @@ async def _call_pdf_helper_async(payload: dict[str, Any], *, timeout: float) -> 
     try:
         stderr_task = asyncio.create_task(_drain_stderr(proc.stderr))
         try:
-            async with asyncio.timeout(timeout):
+            cold = payload.get("progress") is True
+            async with asyncio.timeout(timeout) as timer:
                 if proc.stdin is not None:
                     try:
                         proc.stdin.write(raw_request)
@@ -454,6 +455,11 @@ async def _call_pdf_helper_async(payload: dict[str, Any], *, timeout: float) -> 
                         line = bytes(stdout_buf[:nl])
                         del stdout_buf[: nl + 1]
                         if (found := extract._parse_reply_line(line, request_id)) is not None:
+                            if type(page := found.get("ocr_page")) is int and page > 0:
+                                if cold and (deadline := timer.when()) is not None:
+                                    timer.reschedule(deadline + extract._FIRST_OCR_TIMEOUT)
+                                    cold = False
+                                continue
                             reply = found
                             break
                     if reply is not None:
@@ -481,6 +487,10 @@ async def _call_pdf_helper_async(payload: dict[str, Any], *, timeout: float) -> 
         return reply["ok"]
     why = str(reply.get("why") or "").lower()
     err = str(reply.get("error") or "").lower()
+    if why == "timeout":
+        raise Refused(504, texts.DOC_HELPER_TIMEOUT)
+    if why == "limit":
+        raise Refused(413, texts.DOC_UNREADABLE)
     if why == "encrypted" or "password" in err or "encrypted" in err:
         raise Refused(400, texts.DOC_ENCRYPTED)
     raise Refused(400, texts.DOC_HELPER_FAILED)
@@ -512,7 +522,7 @@ async def _read_pdf_async(path: str, page_num: int, known_pages: Any) -> extract
         return extract.DocumentSlice("pdf", "page", page_num, total, total, text, truncated=truncated)
 
     fetched = await _call_pdf_helper_async(
-        {"do": "pdf_pages", "path": abs_path, "start": page_num, "end": page_num, "ocr": False},
+        {"do": "pdf_pages", "path": abs_path, "start": page_num, "end": page_num, "ocr": False, "progress": True},
         timeout=extract._PDF_PAGE_TIMEOUT + extract._PDF_TIMEOUT_SLACK,
     )
     raw_list = fetched.get("pages")

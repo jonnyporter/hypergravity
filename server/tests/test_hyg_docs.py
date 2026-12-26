@@ -74,6 +74,10 @@ def _write_fake_docs_helper(
         "        else:\n"
         "            reply = {'id': rid, 'ok': {'pages': len(data['pages']), 'encrypted': False, 'title': data.get('title', '')}}\n"
         "    elif action == 'pdf_pages':\n"
+        "        if data.get('scan'):\n"
+        "            if req.get('progress'):\n"
+        "                print(json.dumps({'id': rid, 'ocr_page': req['start']}), flush=True)\n"
+        "            time.sleep(1.25)\n"
         "        if data.get('encrypted'):\n"
         "            reply = {'id': rid, 'error': 'Password required', 'why': 'encrypted'}\n"
         "        else:\n"
@@ -665,3 +669,14 @@ async def test_argument_validation_and_help(home: DocsHome) -> None:
     assert helped.returncode == 0
     assert "hyg doc info FILE" in helped.stdout
     assert "hyg doc read FILE [--page N | --rows A:B]" in helped.stdout
+
+
+async def test_first_scan_extends_terminal_page_deadline(tmp_path, monkeypatch):
+    helper = _write_fake_docs_helper(tmp_path / "hypergravity-docs")
+    monkeypatch.setenv("HYPERGRAVITY_DOCS", str(helper))
+    monkeypatch.setattr(docs.extract, "_PDF_PAGE_TIMEOUT", 1.0)
+    monkeypatch.setattr(docs.extract, "_PDF_TIMEOUT_SLACK", 0.0)
+    pdf = tmp_path / "scan.pdf"
+    pdf.write_text(json.dumps({"pages": ["Recovered"], "scan": True}))
+    page = await docs._read_pdf_async(str(pdf), 1, 1)
+    assert "Recovered" in page.text
