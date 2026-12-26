@@ -131,6 +131,8 @@ from .rights import (
 )
 from .search import SearchIndex, register_search_routes
 from .speaking_api import register_speaking_routes
+from .terminal import TerminalManager
+from .terminal_api import TerminalSocketHub, register_terminal_routes
 from .tools import (
     BinaryFileError,
     FileTooLargeError,
@@ -239,6 +241,9 @@ async def _purge_session(
     if files_started is not None:
         files_started.append(True)
     # Remove copy and snapshots before dropping the row so a crash retries on next startup.
+    await app.state.terminal_sockets.close_session(session_id)
+    await app.state.terminals.close_session(session_id, remove_logs=True)
+    await database.delete_session_terminals(session_id)
     kept, note = await _remove_session_files(session, agent)
     deleted = await database.delete_session(session_id, only_deleted=True)
     if not deleted:
@@ -939,6 +944,18 @@ def create_app(
         app.state.delete_tokens = {}
         app.state.purging_sessions = set()
         app.state.active_purges = set()
+        terminals = TerminalManager(logs_dir=None if db is None else database.db_path.parent / "terminals")
+        terminal_sockets = TerminalSocketHub()
+        previous_terminal_revoke = devices.on_terminal_revoke
+
+        def _on_terminal_revoke(device_id: str) -> None:
+            terminal_sockets.revoke_device(device_id)
+            previous_terminal_revoke(device_id)
+
+        devices.on_terminal_revoke = _on_terminal_revoke
+        app.state.terminals = terminals
+        app.state.terminal_sockets = terminal_sockets
+        app.state.terminals_closing = False
         for deleted in await database.list_deleted_sessions():
             await _purge_session(app, deleted.id, broadcast=False)
         relay.start()
@@ -978,11 +995,15 @@ def create_app(
                 with suppress(asyncio.CancelledError):
                     await night_task
             await night_runner.close()
+            app.state.terminals_closing = True
             await notifications.close()
             await relay.stop()
             await devices.close()
             await tunnels.close_all()
             await places.close()
+            await terminal_sockets.close_all()
+            await terminals.close_all()
+            devices.on_terminal_revoke = previous_terminal_revoke
             await search.close()
             await losses.close()
             await keys.close()
@@ -1071,6 +1092,7 @@ def create_app(
         as_it_is_now=_as_it_is_now,
     )
     register_places_routes(app, require_auth, require_this_mac, socket_is_allowed)
+    register_terminal_routes(app, require_auth)
 
     @app.get("/health", dependencies=[allow("public")])
     async def health(request: Request) -> dict[str, str]:
@@ -1452,6 +1474,9 @@ def create_app(
             await request.app.state.notifications.on_session_deleted(session_id)
             agent.nets.forget(session_id)
             await request.app.state.lmstudio.forget(session_id)
+            await request.app.state.terminal_sockets.close_session(session_id)
+            await request.app.state.terminals.close_session(session_id, remove_logs=True)
+            await database.delete_session_terminals(session_id)
             kept, note = await _remove_session_files(session, agent)
             return {
                 "deleted": True,

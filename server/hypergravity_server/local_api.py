@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlparse
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictBool
 
 from . import __version__, words
 from .before import Before
@@ -31,9 +31,10 @@ from .config import (
     update_saved_config,
 )
 from .db import Database
+from .devices import _device_allow_terminal, _device_kind, _device_rights
 from .lmstudio import LMStudioClient, start_local_server
 from .notifications import PRESENCE_TTL_SECONDS, Notifications, PresenceRequest, PushRegistrationRequest
-from .rights import allow, caller_rights
+from .rights import ALL, RIGHTS_RANK, VALID_DEVICE_RIGHTS, allow, caller_rights
 from .work import can_bundle_approval
 
 if TYPE_CHECKING:
@@ -48,7 +49,64 @@ class UpdateSettingsRequest(BaseModel):
 
 
 class UpdateDeviceRightsRequest(BaseModel):
-    rights: Literal["look", "answer", "all"]
+    rights: Literal["look", "answer", "all"] | None = None
+    allow_terminal: StrictBool | None = None
+
+
+def _update_device_atomic(
+    devices: Any,
+    device_id: str,
+    *,
+    rights: str | None,
+    allow_terminal: bool | None,
+) -> dict[str, Any] | None:
+    """Validate and save rights and allow_terminal in one config write and one callback pass."""
+    record = devices._config.devices.get(device_id)
+    if record is None:
+        return None
+    old_rights = _device_rights(record)
+    old_terminal = _device_allow_terminal(record)
+    target_rights = rights if rights is not None else old_rights
+    if rights is not None and rights not in VALID_DEVICE_RIGHTS:
+        raise ValueError(f"Invalid device rights: {rights!r}")
+    if allow_terminal is not None and not isinstance(allow_terminal, bool):
+        raise ValueError("allow_terminal must be a boolean")
+    if allow_terminal is True and target_rights != ALL:
+        raise ValueError("Terminal access requires full rights")
+    if target_rights is None:
+        # Preserve invalid saved rights when only turning allow_terminal off.
+        new_terminal = False
+        updated = {**record, "allow_terminal": new_terminal}
+        changed = record.get("allow_terminal") is not new_terminal
+    else:
+        if allow_terminal is not None:
+            new_terminal = allow_terminal
+        else:
+            new_terminal = old_terminal if target_rights == ALL else False
+        updated = {
+            **record,
+            "kind": _device_kind(record),
+            "rights": target_rights,
+            "allow_terminal": new_terminal,
+        }
+        changed = (
+            (rights is not None and record.get("rights") != target_rights)
+            or (rights is not None and "kind" not in record)
+            or record.get("allow_terminal") is not new_terminal
+        )
+    if changed:
+        devices._keep({**devices._config.devices, device_id: updated}, at_once=True)
+    if rights is not None and (old_rights is None or RIGHTS_RANK[rights] < RIGHTS_RANK[old_rights]):
+        # Downgrading rights aborts the whole phone channel immediately (client sees 1006);
+        # only revoking allow_terminal on its own keeps the channel open and sends 4403.
+        devices._end(device_id)
+    if rights == "look" and old_rights != "look":
+        devices.on_rights_downgraded(device_id)
+    if old_terminal and not new_terminal:
+        devices.on_terminal_revoke(device_id)
+    if old_rights != target_rights or old_terminal != new_terminal:
+        devices.on_change(device_id)
+    return devices._row(device_id, devices._config.devices[device_id], devices.on_push_status())
 
 
 async def require_this_mac(request: Request) -> None:
@@ -249,8 +307,20 @@ def register_local_routes(
     async def update_device(
         device_id: str, body: UpdateDeviceRightsRequest, request: Request
     ) -> dict[str, Any]:
+        if body.rights is None and body.allow_terminal is None:
+            raise HTTPException(status_code=422, detail="Specify rights or allow_terminal.")
+        if body.rights is not None and body.rights != "all" and body.allow_terminal is True:
+            raise HTTPException(status_code=422, detail="Terminal access requires full rights")
+        devices = request.app.state.devices
         try:
-            updated = request.app.state.devices.set_rights(device_id, body.rights)
+            updated = _update_device_atomic(
+                devices,
+                device_id,
+                rights=body.rights,
+                allow_terminal=body.allow_terminal,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         except (ConfigError, OSError) as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
         if updated is None:

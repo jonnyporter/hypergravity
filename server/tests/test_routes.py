@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from starlette.types import Receive, Scope, Send
 from starlette.websockets import WebSocketDisconnect
 
+from hypergravity_server import words
 from hypergravity_server.before import WORDS
 from hypergravity_server.callers import FROM_AN_AGENT, Callers
 from hypergravity_server.config import decode_key, load_or_create_config
@@ -240,14 +241,27 @@ _ROUTES = {
     "POST /api/places/{place_id}/ports": 422,
     "DELETE /api/places/{place_id}/ports/{tunnel_id}": 404,
     "WS /ws/places/tunnel/{port}": 4400,
+    "GET /api/terminals": 403,
+    "POST /api/terminals": 403,
+    "GET /api/terminals/{terminal_id}/log": 403,
+    "POST /api/terminals/{terminal_id}/excerpt": 403,
+    "DELETE /api/terminals/{terminal_id}": 403,
     "WS /ws/sessions/{session_id}": 4404,
     "WS /ws/sessions/{session_id}/preview/proxy/{port}/{path:path}": 4404,
     "WS /ws/sessions/{session_id}/preview/stream": 4404,
+    "WS /ws/terminal/{terminal_id}": 4403,
     "WS /ws/files": 101,
     "WS /ws/events": 101,
     # Last because taking itself off the list ends the connection.
     "DELETE /api/devices/me": None,
 }
+_TERMINAL_OFF = frozenset({
+    "GET /api/terminals",
+    "POST /api/terminals",
+    "GET /api/terminals/{terminal_id}/log",
+    "POST /api/terminals/{terminal_id}/excerpt",
+    "DELETE /api/terminals/{terminal_id}",
+})
 
 
 async def test_every_route(tmp_path: Path) -> None:
@@ -327,7 +341,9 @@ async def test_every_route(tmp_path: Path) -> None:
                         assert reply.status in expected, route
                     else:
                         assert reply.status == expected, route
-                    if expected == _HERE:
+                    if route in _TERMINAL_OFF:
+                        assert reply.json() == {"detail": words.TERMINAL_NOT_ALLOWED}, route
+                    elif expected == _HERE:
                         assert reply.json() == {"detail": "This can only be done on your Mac."}, route
             callers.problem.assert_awaited_once_with(*local)
         await phone.leave()
