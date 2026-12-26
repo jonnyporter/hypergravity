@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any
 
 import mlx.core as mx
 import mlx.nn as nn
@@ -38,17 +38,6 @@ _walk = mx.fast.metal_kernel(
         }
     """,
 )
-
-
-class _View(NamedTuple):
-    """What a block of guesses sees of the text before it."""
-
-    # The first token in the window that it is given.
-    first: int
-    # Where the block begins.
-    position: int | mx.array
-    # Which of all these tokens count, the block included, where it is not all of them.
-    mask: mx.array | None = None
 
 
 class Helper:
@@ -113,28 +102,15 @@ class Helper:
         for cache in state.helper:
             cache.clear(state.length)
 
-    def guess(self, state: State, token: mx.array, count: int, wrong: mx.array | None = None) -> mx.array:
-        """The `count` tokens after this one, which was written but not read yet.
-
-        `wrong` is how many of the last tokens it has followed do not count. The chip may be the only
-        one who knows that so far.
-        """
+    def guess(self, state: State, token: mx.array, count: int) -> mx.array:
+        """The `count` tokens after this one, which was written but not read yet."""
         net, config = self._net, self._config
         block = mx.concatenate([token.reshape(1), mx.full((count,), config.mask_token_id, token.dtype)])[None]
         hidden = net._embed_input_tokens(block)
-        view = self._view(state, count, wrong)
         for layer, cache in zip(net.layers, state.helper, strict=True):
-            hidden = layer._forward(hidden, lambda x, layer=layer, cache=cache: self._attend(layer, x, cache, view))
+            hidden = layer._forward(hidden, lambda x, layer=layer, cache=cache: self._attend(layer, x, cache))
         hidden = net.norm(hidden)[:, 1:]
         return self._path(hidden, net._logits(hidden), token.reshape(1)).astype(token.dtype)
-
-    def _view(self, state: State, count: int, wrong: mx.array | None) -> _View:
-        kept, position = state.helper[0]._idx, state.length
-        if wrong is None:
-            return _View(max(0, kept - self.window), position)
-        first = max(0, kept - self.window - self.most)
-        places, end = mx.arange(first, kept + count + 1), kept - wrong
-        return _View(first, position - wrong, ((places >= end - self.window) & (places < end) | (places >= kept))[None, None, None])
 
     def _path(self, hidden: mx.array, logits: mx.array, token: mx.array) -> mx.array:
         """The best words for each place, and of those the ones that go well behind each other."""
@@ -154,20 +130,21 @@ class Helper:
         )[0]
         return mx.take_along_axis(words, steps[:, None], axis=-1)[:, 0]
 
-    def _attend(self, layer: Any, x: mx.array, cache: Window, view: _View) -> mx.array:
+    def _attend(self, layer: Any, x: mx.array, cache: Window) -> mx.array:
         """Each token of the block looks at what was said before, and at the whole block."""
         attention = layer.self_attn
         size = x.shape[1]
         queries = attention.q_norm(attention.q_proj(x).reshape(1, size, attention.n_heads, -1)).transpose(0, 2, 1, 3)
         keys, values = _keys_and_values(attention, x)
-        queries, keys = (self._turn(layer, a, view.position) for a in (queries, keys))
+        queries, keys = (self._turn(layer, a, cache.offset) for a in (queries, keys))
         if cache.keys is not None:
-            keys = mx.concatenate([cache.keys[..., view.first : cache._idx, :], keys], axis=2)
-            values = mx.concatenate([cache.values[..., view.first : cache._idx, :], values], axis=2)
-        out = mx.fast.scaled_dot_product_attention(queries, keys, values, scale=attention.scale, mask=view.mask)
+            first = max(0, cache._idx - self.window)
+            keys = mx.concatenate([cache.keys[..., first : cache._idx, :], keys], axis=2)
+            values = mx.concatenate([cache.values[..., first : cache._idx, :], values], axis=2)
+        out = mx.fast.scaled_dot_product_attention(queries, keys, values, scale=attention.scale, mask=None)
         return attention.o_proj(out.transpose(0, 2, 1, 3).reshape(1, size, -1))
 
-    def _turn(self, layer: Any, x: mx.array, position: int | mx.array) -> mx.array:
+    def _turn(self, layer: Any, x: mx.array, position: int) -> mx.array:
         return self._net.rope(x, offset=position) if layer.use_rope else x
 
 

@@ -303,27 +303,6 @@ def guesses_after(machine: Any, tokens: list[int], count: int) -> list[int]:
     return machine.helper.guess(state, mx.array(tokens[-1:]), count).tolist()
 
 
-def test_the_helper_guesses_while_a_step_is_computed(tiny: Any, helped: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    """How much of that step was right it learns on the chip. It guesses the same as if it had waited."""
-    tokens = words(90)
-    alone, _ = written(tiny, tokens, guesser=Guesser(Lookup(), Costs(), on=False))
-    text, usual, asked = mx.array([*tokens, *alone, *[0] * 20]), helped.helper.guess, []
-
-    def knows_much(state: State, token: Any, count: int, wrong: Any = None) -> Any:
-        begin = state.length + 1 - (0 if wrong is None else wrong)
-        asked.append((mx.array(begin), wrong is not None, usual(state, token, count, wrong)))
-        places = mx.arange(count) + begin
-        return mx.where(places % 5 == 0, 3, text[places])
-
-    monkeypatch.setattr(helped.helper, "guess", knows_much)
-    new, writer = written(helped, tokens, guesser=Guesser(Lookup(), cheap(), 7))
-    assert new == alone and writer.guessed > 90
-    monkeypatch.undo()
-    assert [ahead for _, ahead, _ in asked] == [False] + [True] * (len(asked) - 1)
-    for begin, _, guesses in asked[:-1]:
-        assert guesses.tolist() == guesses_after(helped, [*tokens, *alone][: begin.item()], guesses.size)
-
-
 def test_a_mark_has_buffers_of_its_own() -> None:
     """A part of an old one would keep all of that in memory."""
     from hypergravity_server.localmodels.mlx_worker.state import _copy
