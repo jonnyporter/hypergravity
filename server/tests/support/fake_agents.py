@@ -1,8 +1,9 @@
 """Stands in for the programs of Claude Code, Codex and Antigravity.
 
 It is started under one of their names and speaks as that program does. What it does follows from
-the message it gets: "write" changes a file and asks first, "ask" has a question, "long" goes on
-until it is interrupted, "fail" breaks off. "run ls" asks for a command and runs it, and as long as
+the message it gets: "write" changes a file and asks first, "ask" has a question, "key" asks for a
+key over MCP, "long" goes on until it is interrupted, "fail" breaks off. "run ls" asks for a command
+and runs it, and as long as
 there is a file `limit.txt` next to the program, nothing works but what it says. "trap" changes what could start a program later, or a
 second file elsewhere, and "quick" is over before it says that it has begun. Everything it is told goes into a file, for the tests.
 
@@ -78,26 +79,67 @@ def write_file(text: str = "new\n") -> None:
 # Claude Code
 
 
-def ask_permission(url: str, name: str, given: dict[str, Any], id: str) -> dict[str, Any]:
-    body = {
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "tools/call",
-        "params": {
-            "name": "ask_person",
-            "arguments": {"tool_name": name, "input": given, "tool_use_id": id},
-        },
-    }
+def mcp_call(url: str, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    body: dict[str, Any] = {"jsonrpc": "2.0", "id": 1, "method": method}
+    if params is not None:
+        body["params"] = params
     request = urllib.request.Request(
         url, json.dumps(body).encode(), {"Content-Type": "application/json"}
     )
     with urllib.request.urlopen(request, timeout=60) as reply:
         for raw in reply:
             if raw.startswith(b"data: "):
-                answer = json.loads(raw[6:])["result"]["content"][0]["text"]
-                note(answer=json.loads(answer))
-                return json.loads(answer)
+                return json.loads(raw[6:])
     raise SystemExit("no answer")
+
+
+def mcp_notify(url: str, method: str) -> None:
+    body = {"jsonrpc": "2.0", "method": method}
+    request = urllib.request.Request(
+        url, json.dumps(body).encode(), {"Content-Type": "application/json"}
+    )
+    with urllib.request.urlopen(request, timeout=60):
+        pass
+
+
+def ask_for_key(url: str, name: str, why: str) -> str:
+    mcp_call(url, "initialize", {"protocolVersion": "2025-06-18"})
+    mcp_notify(url, "notifications/initialized")
+    tools = [tool["name"] for tool in mcp_call(url, "tools/list")["result"]["tools"]]
+    note(mcp_tools=tools)
+    replied = mcp_call(
+        url, "tools/call", {"name": "ask_for_key", "arguments": {"name": name, "why": why}}
+    )
+    text = (
+        replied["result"]["content"][0]["text"]
+        if "result" in replied
+        else replied["error"]["message"]
+    )
+    note(key_answer=text)
+    return text
+
+
+def key_request(word: str) -> tuple[str, str] | None:
+    if word == "key":
+        return "STRIPE_KEY", "To send a bill"
+    if word.startswith("key "):
+        name, sep, why = word.removeprefix("key ").partition(" ")
+        return name, (why if sep else "To send a bill")
+    return None
+
+
+def ask_permission(url: str, name: str, given: dict[str, Any], id: str) -> dict[str, Any]:
+    replied = mcp_call(
+        url,
+        "tools/call",
+        {
+            "name": "ask_person",
+            "arguments": {"tool_name": name, "input": given, "tool_use_id": id},
+        },
+    )
+    answer = json.loads(replied["result"]["content"][0]["text"])
+    note(answer=answer)
+    return answer
 
 
 OPTIONS = (
@@ -132,6 +174,9 @@ def claude() -> None:
     session = resumed or "claude-1"
     config = json.loads(Path(args[args.index("--mcp-config") + 1]).read_text())
     url = config["mcpServers"]["hypergravity"]["url"]
+    note(mcp_url=url)
+    settings = json.loads(args[args.index("--settings") + 1]) if "--settings" in args else {}
+    allowed_tools = set((settings.get("permissions") or {}).get("allow") or [])
     count = 0
 
     def assistant(id: str, *content: dict[str, Any]) -> None:
@@ -202,6 +247,20 @@ def claude() -> None:
             }
             assistant(f"m{count}a", {"type": "tool_use", "id": "t2", "name": "AskUserQuestion", "input": given})
             ask_permission(url, "AskUserQuestion", given, "t2")
+        if asked_key := key_request(word):
+            key_name, why = asked_key
+            say(f"m{count}a", "", "I need a key.")
+            given = {"name": key_name, "why": why}
+            tool = "mcp__hypergravity__ask_for_key"
+            assistant(f"m{count}a", {"type": "tool_use", "id": f"k{count}", "name": tool, "input": given})
+            allowed = (
+                (tool in allowed_tools and "ask-mcp" not in gone)
+                or ask_permission(url, tool, given, f"k{count}")["behavior"] == "allow"
+            )
+            if allowed:
+                result(f"k{count}", ask_for_key(url, key_name, why))
+            else:
+                result(f"k{count}", "Refused", True)
         windows = {"five_hour": {"utilization": 0.25, "resetsAt": 1}}
         out({"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": windows}})
         say(f"m{count}b", "", told("says", f"Done with {word}."))
@@ -253,6 +312,8 @@ def codex() -> None:
         return print("codex-cli " + told("version-codex", "9.9.9"))
     thread = "codex-1"
     gone = told("gone").split()
+    mcp_url: str | None = None
+    mcp_auto = False
 
     def sign_in(line: Line) -> None:
         error = None if signs_in() else "access_denied"
@@ -301,6 +362,39 @@ def codex() -> None:
             line.ask(
                 "item/tool/requestUserInput", threadId=thread, itemId="i1", questions=[question]
             )
+        if asked_key := key_request(word):
+            key_name, why = asked_key
+            given = {"name": key_name, "why": why}
+            item(
+                "started", type="mcpToolCall", id="k1", server="hypergravity",
+                tool="ask_for_key", arguments=given, status="inProgress",
+            )
+            allowed = True
+            if not mcp_auto or "ask-mcp" in gone:
+                said = line.ask(
+                    "mcpServer/elicitation/request",
+                    threadId=thread,
+                    turnId="turn-1",
+                    serverName="hypergravity",
+                    message="Allow hypergravity/ask_for_key?",
+                    _meta={"codex_approval_kind": "mcp_tool_call"},
+                )
+                allowed = (said or {}).get("action") == "accept"
+            if allowed and mcp_url:
+                answer = ask_for_key(mcp_url, key_name, why)
+                if line.stopped.is_set():
+                    return end("interrupted")
+                item(
+                    "completed", type="mcpToolCall", id="k1", server="hypergravity",
+                    tool="ask_for_key", arguments=given, status="completed",
+                    result={"content": [{"type": "text", "text": answer}]},
+                )
+            else:
+                item(
+                    "completed", type="mcpToolCall", id="k1", server="hypergravity",
+                    tool="ask_for_key", arguments=given, status="failed",
+                    error={"message": "Refused"},
+                )
         words = told("says", f"Done with {word}.")
         line.tell("item/agentMessage/delta", threadId=thread, itemId="a1", delta=words[:10])
         line.tell("item/agentMessage/delta", threadId=thread, itemId="a1", delta=words[10:])
@@ -308,6 +402,7 @@ def codex() -> None:
         end("completed")
 
     def handle(line: Line, method: str, params: dict[str, Any]) -> Any:
+        nonlocal mcp_url, mcp_auto
         if method in gone:
             return {"code": -32600, "message": f"Invalid request: unknown variant `{method}`"}
         if method == "account/read":
@@ -330,11 +425,21 @@ def codex() -> None:
             return {"data": [model, {**model, "model": "old", "hidden": True}]}
         if method == "account/rateLimits/read":
             return {"rateLimits": {"primary": {"usedPercent": 84, "windowDurationMins": 10080}}}
-        if method == "thread/start":
-            return {"thread": {"id": thread}}
-        if method == "thread/resume":
-            if params["threadId"] == "forgotten":
+        if method in ("thread/start", "thread/resume"):
+            if "mcp" in gone and "config" in params:
+                return {"code": -32600, "message": "Invalid request: unknown field `config`"}
+            servers = (params.get("config") or {}).get("mcp_servers") or {}
+            server = servers.get("hypergravity") if isinstance(servers, dict) else None
+            if "mcp-tools" in gone and isinstance(server, dict) and "tools" in server:
+                return {"code": -32600, "message": "Invalid request: unknown field `tools`"}
+            if method == "thread/resume" and params["threadId"] == "forgotten":
                 return {"code": -32600, "message": "no rollout found"}
+            if isinstance(server, dict) and server.get("url"):
+                mcp_url = str(server["url"])
+                note(mcp_url=mcp_url)
+                tools_cfg = server.get("tools") if isinstance(server.get("tools"), dict) else {}
+                ask_cfg = tools_cfg.get("ask_for_key") if isinstance(tools_cfg, dict) else None
+                mcp_auto = isinstance(ask_cfg, dict) and ask_cfg.get("approval_mode") == "approve"
             return {"thread": {"id": thread}}
         if method == "turn/start":
             word = params["input"][0]["text"].rsplit("\n", 1)[-1]
@@ -367,6 +472,7 @@ def agy() -> None:
         return print(json.dumps({"status": "SUCCESS", "command": {"name": "usage", "data": {"groups": groups}}}))
     session = "agy-1"
     gone = told("gone").split()
+    mcp_url: str | None = None
 
     def options() -> list[dict[str, Any]]:
         return [
@@ -375,11 +481,14 @@ def agy() -> None:
         ]
 
     def handle(line: Line, method: str, params: dict[str, Any]) -> Any:
+        nonlocal mcp_url
+
         def update(kind_of_update: str, **what: Any) -> None:
             line.tell("session/update", sessionId=session, update={"sessionUpdate": kind_of_update, **what})
 
         if method == "initialize":
-            return {"protocolVersion": 2 if "acp-1" in gone else 1}
+            caps = {} if "mcp" in gone else {"agentCapabilities": {"mcpCapabilities": {"http": True}}}
+            return {"protocolVersion": 2 if "acp-1" in gone else 1, **caps}
         if method == "authenticate":
             note(page="https://accounts.google.com")
             return {} if signs_in() else {"code": -32603, "message": "access_denied"}
@@ -388,6 +497,22 @@ def agy() -> None:
         if method in ("session/new", "session/resume"):
             if params.get("sessionId") == "forgotten":
                 return {"code": -32002, "message": "Session not found"}
+            servers = params.get("mcpServers") or []
+            if servers and ("mcp" in gone or "mcp-reject" in gone):
+                return {"code": -32602, "message": "HTTP MCP servers are not supported"}
+            mcp_url = next(
+                (
+                    str(server["url"])
+                    for server in servers
+                    if isinstance(server, dict)
+                    and server.get("type") == "http"
+                    and server.get("name") == "hypergravity"
+                    and server.get("url")
+                ),
+                None,
+            )
+            if mcp_url:
+                note(mcp_url=mcp_url)
             modes = [{"id": id} for id in ("default", "accept-edits", "auto", "plan")]
             choices = {} if "models" in gone else {"configOptions": options()}
             return {"sessionId": session, "modes": {"availableModes": modes}, **choices}
@@ -423,6 +548,37 @@ def agy() -> None:
             if allowed:
                 write_file()
             update("tool_call_update", toolCallId="w1", status="completed" if allowed else "failed")
+        if asked_key := key_request(word):
+            key_name, why = asked_key
+            given = {"name": key_name, "why": why}
+            call = {
+                "toolCallId": "k1",
+                "title": "mcp_hypergravity_ask_for_key",
+                "kind": "other",
+                "rawInput": given,
+            }
+            update("tool_call", **call, status="pending")
+            choices = [
+                {"optionId": "yes", "name": "Allow", "kind": "allow_once"},
+                {"optionId": "always", "name": "Always", "kind": "allow_always"},
+                {"optionId": "no", "name": "Reject", "kind": "reject_once"},
+            ]
+            said = line.ask(
+                "session/request_permission", sessionId=session, toolCall=call, options=choices
+            )
+            allowed = (said or {}).get("outcome", {}).get("optionId") == "yes"
+            if allowed and mcp_url:
+                answer = ask_for_key(mcp_url, key_name, why)
+                if line.stopped.is_set():
+                    return {"stopReason": "cancelled"}
+                update(
+                    "tool_call_update",
+                    toolCallId="k1",
+                    status="completed",
+                    content=[{"type": "content", "content": {"type": "text", "text": answer}}],
+                )
+            else:
+                update("tool_call_update", toolCallId="k1", status="failed")
         words = told("says", f"Done with {word}.")
         for part in (words[:10], words[10:]):
             update("agent_message_chunk", content={"type": "text", "text": part})
@@ -431,5 +587,5 @@ def agy() -> None:
     Line({"jsonrpc": "2.0"}, handle).run()
 
 
-note(started=sys.argv[1:])
+note(started=sys.argv[1:], env_items=dict(os.environ))
 {"claude": claude, "codex": codex, "agy": agy, "open": browser}[NAME]()

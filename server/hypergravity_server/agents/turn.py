@@ -14,7 +14,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .. import words
 from ..db import utc_now
+from ..files import env
 from ..models import (
     ApprovalRequest,
     ChatMessage,
@@ -55,6 +57,8 @@ class AgentTurn:
         self._steps: dict[str, tuple[ChatMessage, ToolCallItem]] = {}
         self._status = ("", "")
         self._has_spoken = False
+        self._prompt_open = True
+        self._key_waits: list[tuple[str, str]] = []
 
     @property
     def folder(self) -> str:
@@ -69,11 +73,28 @@ class AgentTurn:
         """Before each prompt. What may be done can have changed since the last one."""
         self.session = session
         self._has_spoken = False
+        self._prompt_open = True
+
+    def close_prompt(self) -> None:
+        """Marks the current prompt as ending so late tool calls cannot open new key cards."""
+        self._prompt_open = False
+
+    def _is_ending(self) -> bool:
+        rt = self._runner._rt(self.session.id)
+        return (
+            not self._prompt_open
+            or rt.stopping_run_id == self._run_id
+            or rt.pending_interrupt
+            or (rt.active_run_id is not None and rt.active_run_id != self._run_id)
+        )
 
     async def _tell(self, event: dict[str, Any]) -> None:
         await self._runner.broadcaster.broadcast(self.session.id, event)
 
     async def status(self, state: str, words: str) -> None:
+        words = self._runner.nets.out_of(self.session.id, words)
+        if self._key_waits and state not in ("waiting_answer", "waiting_approval"):
+            state, words = "waiting_answer", self._key_waits[0][1]
         if self._status == (state, words):
             return
         if state == "thinking" and self._status[0] != "thinking":
@@ -180,7 +201,8 @@ class AgentTurn:
                 "tool_call": tool.model_dump(),
             }
         )
-        await self.status("running_tool", name)
+        if self._status[0] not in ("waiting_answer", "waiting_approval"):
+            await self.status("running_tool", name)
 
     async def step_output(self, id: str, words: str) -> None:
         if (known := self._steps.get(id)) and words:
@@ -347,6 +369,41 @@ class AgentTurn:
         await self.status("thinking", "Thinking")
         return answer
 
+    async def ask_for_key(self, name: str, why: str, who: str | None = None) -> str:
+        """Asks the person for a key, which goes straight to `.env` without returning here."""
+        asked = self._runner.asked
+        if asked is None:
+            return self._runner.nets.out_of(self.session.id, "Asking for keys is not available.")
+        if self._is_ending():
+            return self._runner.nets.out_of(self.session.id, "Stopped before the person answered.")
+        if who is None:
+            from .checks import AGENT_NAMES
+
+            who = AGENT_NAMES.get(self.session.agent_id)
+        allowed = env.may_be_new(name) and not env.is_risky(name)
+        waiting = self._runner.nets.out_of(self.session.id, words.wants_a_key(name))
+        wait_entry: tuple[str, str] | None = None
+        try:
+            if allowed:
+                wait_entry = (uuid.uuid4().hex, waiting)
+                self._key_waits.append(wait_entry)
+                await self.status("waiting_answer", waiting)
+                # Re-check right before asked.ask registers _Pending with no await in between.
+                if self._is_ending():
+                    return self._runner.nets.out_of(
+                        self.session.id, "Stopped before the person answered."
+                    )
+            answer = await asked.ask(self.session.id, name, why, who)
+        finally:
+            if wait_entry is not None and wait_entry in self._key_waits:
+                self._key_waits.remove(wait_entry)
+        if allowed and not self._is_ending():
+            if self._key_waits:
+                await self.status("waiting_answer", self._key_waits[0][1])
+            elif self._status[0] == "waiting_answer":
+                await self.status("thinking", "Thinking")
+        return self._runner.nets.out_of(self.session.id, answer)
+
     def has_change(self, id: str) -> bool:
         """Whether it is known already what a step does to its file."""
         known = self._steps.get(id)
@@ -362,6 +419,8 @@ class AgentTurn:
 
     async def settle(self, outcome: RunOutcome, why: str = "Cancelled by user.") -> None:
         """Nothing may look as if it still ran once the work is over."""
+        self._prompt_open = False
+        self._key_waits.clear()
         for id, (_, tool) in list(self._steps.items()):
             if tool.status in _OPEN:
                 await self.refuse_step(id, why)

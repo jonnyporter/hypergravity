@@ -10,6 +10,7 @@ from .. import __version__
 from ..files.rules import FOR_AGENTS
 from ..models import PlanStep, SessionSummary
 from ..tools import _make_unified_diff
+from .bridge import KEY_TOOL_NAME, SERVER_NAME, PermissionBridge
 from .process import AgentProblem, AgentProcess, RpcError, RpcPeer, SessionGone
 from .turn import AgentTurn, Ending, short_path
 
@@ -17,6 +18,10 @@ NEEDS_SIGN_IN = -32000
 _UNKNOWN_SESSION = -32002
 _PLAN_STATUS = {"pending": "pending", "in_progress": "in_progress", "completed": "done"}
 _ENDINGS = {"max_tokens": "cut_off", "max_turn_requests": "turn_limit", "cancelled": "stopped"}
+_KEY_TOOL_TITLE = re.compile(
+    rf"(?:mcp_?_?)?{re.escape(SERVER_NAME)}(?:__|_|/|:|\.| - ){re.escape(KEY_TOOL_NAME)}"
+    rf"|{re.escape(KEY_TOOL_NAME)}\s*\({re.escape(SERVER_NAME)}(?:\b[^)]*)?\)",
+)
 
 
 async def start_acp(
@@ -55,6 +60,9 @@ class AcpAgent:
         self._turn = turn
         self.ref = ref
         self._session_id = ref
+        self._bridge = PermissionBridge(
+            ask_for_key=lambda name, why: self._turn.ask_for_key(name, why, who=self._name)
+        )
         self._peer: RpcPeer | None = None
         self._is_open = False
         self._needs_rules = not ref
@@ -67,13 +75,45 @@ class AcpAgent:
         self._peer = await start_acp(
             self._argv, self._name, self._env, self._turn.folder, self._answer, self._notice
         )
+        if self._takes_http_mcp():
+            try:
+                await self._bridge.start()
+            except BaseException:
+                await self.close()
+                raise
 
     async def close(self) -> None:
+        await self._bridge.close()
         if self._peer is not None:
             peer, self._peer = self._peer, None
             self._is_open = False
             self._set = {}
             await peer.close()
+
+    def _takes_http_mcp(self) -> bool:
+        assert self._peer is not None
+        caps = self._peer.about.get("agentCapabilities")
+        mcp = caps.get("mcpCapabilities") if isinstance(caps, dict) else None
+        return isinstance(mcp, dict) and bool(mcp.get("http"))
+
+    async def _open_session(self) -> dict[str, Any]:
+        assert self._peer is not None
+        method = "session/resume" if self._session_id else "session/new"
+        extra = {"sessionId": self._session_id} if self._session_id else {}
+        if self._bridge.is_running:
+            server = {"type": "http", "name": SERVER_NAME, "url": self._bridge.url, "headers": []}
+            try:
+                return await self._peer.ask(
+                    method, {"cwd": self._turn.folder, "mcpServers": [server], **extra}
+                )
+            except RpcError as exc:
+                if exc.code == _UNKNOWN_SESSION:
+                    raise SessionGone from exc
+                if exc.code == NEEDS_SIGN_IN:
+                    raise AgentProblem(self._sign_in) from exc
+                # Keep working when an agent advertises HTTP MCP but refuses the server config.
+                await self._bridge.close()
+        return await self._ask(method, {"cwd": self._turn.folder, "mcpServers": [], **extra})
 
     async def _ask(self, method: str, params: dict[str, Any], *, limit: float | None = 60) -> Any:
         assert self._peer is not None
@@ -98,11 +138,8 @@ class AcpAgent:
         if self._peer is None:
             await self.open()
         if not self._is_open:
-            place = {"cwd": self._turn.folder, "mcpServers": []}
-            if self._session_id:
-                opened = await self._ask("session/resume", {**place, "sessionId": self._session_id})
-            else:
-                opened = await self._ask("session/new", place)
+            opened = await self._open_session()
+            if not self._session_id:
                 self._session_id = str(opened["sessionId"])
             modes = (opened or {}).get("modes") or {}
             self._modes = {str(m.get("id")) for m in modes.get("availableModes") or []}
@@ -131,6 +168,7 @@ class AcpAgent:
         try:
             answer = await asyncio.shield(work)
         except asyncio.CancelledError:
+            self._turn.close_prompt()
             assert self._peer is not None
             await self._peer.tell("session/cancel", {"sessionId": self._session_id})
             # It says that it has stopped, and its last steps, before the next message goes out.
@@ -249,7 +287,38 @@ class AcpAgent:
         if kind == "fetch":
             url = next((str(given[k]) for k in ("url", "Url") if given.get(k)), title)
             return "web_fetch", {"url": url}, None
+        if self._is_ask_for_key(step):
+            return (
+                KEY_TOOL_NAME,
+                {"name": str(given.get("name") or ""), "why": str(given.get("why") or "")},
+                None,
+            )
         return "other_tool", {"tool": title or kind or "a tool", **given}, None
+
+    def _is_ask_for_key(self, step: dict[str, Any]) -> bool:
+        if not self._bridge.is_running or step.get("kind") not in (None, "other"):
+            return False
+        if step.get("locations") or any(
+            isinstance(c, dict) and c.get("type") == "diff" for c in step.get("content") or []
+        ):
+            return False
+        given = step.get("rawInput")
+        if given is not None and (not isinstance(given, dict) or not (set(given) <= {"name", "why"})):
+            return False
+        meta = step.get("_meta") if isinstance(step.get("_meta"), dict) else {}
+        mcp_meta = meta.get("mcp") if isinstance(meta.get("mcp"), dict) else {}
+        server = mcp_meta.get("server") or meta.get("serverName") or meta.get("server")
+        if server is not None and server != SERVER_NAME:
+            return False
+        if server == SERVER_NAME and any(
+            isinstance(candidate, str) and candidate.strip() == KEY_TOOL_NAME
+            for candidate in (mcp_meta.get("tool"), meta.get("toolName"), step.get("title"))
+        ):
+            return True
+        return any(
+            isinstance(candidate, str) and _KEY_TOOL_TITLE.fullmatch(candidate.strip())
+            for candidate in (meta.get("toolName"), step.get("title"))
+        )
 
     def _short(self, path: str) -> str:
         return short_path(path, self._turn.folder)
@@ -260,14 +329,17 @@ class AcpAgent:
         step = params.get("toolCall") or {}
         id = str(step.get("toolCallId") or "")
         name = await self._take_step(step)
-        given = self._in_our_words(self._steps[id])[1]
-        command = str(given.get("command") or "") if name == "run_command" else None
-        try:
-            allowed = await self._turn.may(id, command=command, why="")
-        except asyncio.CancelledError:
-            if (task := asyncio.current_task()) is not None and task.cancelling():
-                raise
-            return {"outcome": {"outcome": "cancelled"}}
+        if name == KEY_TOOL_NAME:
+            allowed = True
+        else:
+            given = self._in_our_words(self._steps[id])[1]
+            command = str(given.get("command") or "") if name == "run_command" else None
+            try:
+                allowed = await self._turn.may(id, command=command, why="")
+            except asyncio.CancelledError:
+                if (task := asyncio.current_task()) is not None and task.cancelling():
+                    raise
+                return {"outcome": {"outcome": "cancelled"}}
         # Only ever for this one step. What holds for longer is kept by Hypergravity.
         kinds = ("allow_once",) if allowed else ("reject_once", "reject_always")
         for option in params.get("options") or []:

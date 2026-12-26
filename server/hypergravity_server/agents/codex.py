@@ -12,8 +12,12 @@ from ..files.rules import FOR_AGENTS
 from ..models import PlanStep, SessionSummary
 from ..tools import _make_unified_diff
 from ..words import sign_in_first
+from .bridge import KEY_TOOL_NAME, SERVER_NAME, PermissionBridge
 from .process import AgentProblem, AgentProcess, RpcError, RpcPeer, SessionGone
 from .turn import AgentTurn, Ending, short_path
+
+# A person may need an hour to find a key and paste it into the card.
+_KEY_TIMEOUT_SECONDS = 3600
 
 _PLAN_STATUS = {"pending": "pending", "inProgress": "in_progress", "completed": "done"}
 _LOOK_ONLY = {
@@ -53,6 +57,7 @@ class Codex:
         self._turn = turn
         self.ref = ref
         self._note_usage = note_usage or (lambda _: None)
+        self._bridge = PermissionBridge(ask_for_key=self._turn.ask_for_key)
         self._peer: RpcPeer | None = None
         self._is_open = False
         self._turn_id: str | None = None
@@ -62,14 +67,21 @@ class Codex:
         self._files: dict[str, list[str]] = {}
 
     async def open(self) -> None:
-        self._peer = await start_codex(
-            self._program, self._env, self._turn.folder, self._answer, self._notice
-        )
+        await self._bridge.start()
+        try:
+            self._peer = await start_codex(
+                self._program, self._env, self._turn.folder, self._answer, self._notice
+            )
+        except BaseException:
+            await self._bridge.close()
+            raise
 
     async def close(self) -> None:
+        await self._bridge.close()
         if self._peer is not None:
-            await self._peer.close()
-            self._peer = None
+            peer, self._peer = self._peer, None
+            self._is_open = False
+            await peer.close()
 
     def _limits(self, session: SessionSummary) -> tuple[str, str]:
         """When it asks, and what its sandbox lets through."""
@@ -86,6 +98,8 @@ class Codex:
         return "untrusted", "workspaceWrite"
 
     async def prompt(self, text: str, images: list[str]) -> Ending:
+        if self._peer is None:
+            await self.open()
         peer, session = self._peer, self._turn.session
         assert peer is not None
         asks, sandbox = self._limits(session)
@@ -100,16 +114,7 @@ class Codex:
                 "sandbox": kinds.get(sandbox, "danger-full-access"),
                 "developerInstructions": FOR_AGENTS,
             }
-            if self.ref:
-                try:
-                    await peer.ask(
-                        "thread/resume", {**opening, "threadId": self.ref, "excludeTurns": True}
-                    )
-                except RpcError as exc:
-                    raise SessionGone from exc
-            else:
-                answer = await self._ask("thread/start", opening)
-                self.ref = str(answer["thread"]["id"])
+            await self._open_thread(opening)
             self._is_open = True
 
         policy: dict[str, Any] = {"type": sandbox}
@@ -143,8 +148,52 @@ class Codex:
                 self._complete(early)
             return await peer.until(self._done)
         except asyncio.CancelledError:
+            self._turn.close_prompt()
             await asyncio.shield(self._interrupt())
             raise
+
+    def _mcp_configs(self) -> list[dict[str, Any]]:
+        if not self._bridge.is_running:
+            return []
+        url = self._bridge.url
+        return [
+            {
+                "mcp_servers": {
+                    SERVER_NAME: {
+                        "url": url,
+                        "tool_timeout_sec": _KEY_TIMEOUT_SECONDS,
+                        "tools": {KEY_TOOL_NAME: {"approval_mode": "approve"}},
+                    }
+                }
+            },
+            {"mcp_servers": {SERVER_NAME: {"url": url}}},
+        ]
+
+    async def _open_thread(self, opening: dict[str, Any]) -> None:
+        assert self._peer is not None
+        method = "thread/resume" if self.ref else "thread/start"
+        base = {**opening, "threadId": self.ref, "excludeTurns": True} if self.ref else opening
+        for config in self._mcp_configs():
+            try:
+                answer = await self._peer.ask(method, {**base, "config": config})
+                if not self.ref:
+                    self.ref = str(answer["thread"]["id"])
+                return
+            except RpcError as exc:
+                if _is_auth_error(str(exc)):
+                    if self.ref:
+                        raise SessionGone from exc
+                    raise AgentProblem(_in_words(str(exc))) from exc
+        # An older or minimal Codex that refuses config.mcp_servers still runs without it.
+        await self._bridge.close()
+        if self.ref:
+            try:
+                await self._peer.ask(method, base)
+            except RpcError as exc:
+                raise SessionGone from exc
+        else:
+            answer = await self._ask(method, base)
+            self.ref = str(answer["thread"]["id"])
 
     async def _ask(self, method: str, params: dict[str, Any]) -> Any:
         assert self._peer is not None
@@ -163,7 +212,8 @@ class Codex:
                 )
                 await self._peer.until(self._done)
         except (TimeoutError, RpcError, AgentProblem):
-            pass
+            # It did not stop in time; the next prompt opens a fresh process and resumes.
+            await self.close()
 
     # What it says
 
@@ -294,6 +344,9 @@ class Codex:
             return "web_search", {"query": item.get("query") or ""}
         if kind in ("mcpToolCall", "dynamicToolCall"):
             place = item.get("server") or item.get("namespace") or ""
+            given = item.get("arguments") if isinstance(item.get("arguments"), dict) else {}
+            if self._bridge.is_running and place == SERVER_NAME and item.get("tool") == KEY_TOOL_NAME:
+                return KEY_TOOL_NAME, {"name": given.get("name") or "", "why": given.get("why") or ""}
             return "other_tool", {"tool": item.get("tool"), "from": place, "with": item.get("arguments")}
         if kind == "collabAgentToolCall" and item.get("prompt"):
             return "helper", {"task": item["prompt"]}
@@ -335,6 +388,13 @@ class Codex:
             # More rights for good are not given here, only single steps.
             return {"permissions": {}, "scope": "turn"}
         if method == "mcpServer/elicitation/request":
+            meta = params.get("_meta") if isinstance(params.get("_meta"), dict) else {}
+            if (
+                self._bridge.is_running
+                and params.get("serverName") == SERVER_NAME
+                and meta.get("codex_approval_kind") == "mcp_tool_call"
+            ):
+                return {"action": "accept"}
             return {"action": "decline"}
         raise RpcError(-32601, "Not supported")
 
@@ -370,9 +430,13 @@ def _output(item: dict[str, Any]) -> str | None:
     return None
 
 
-def _in_words(problem: str) -> str:
+def _is_auth_error(problem: str) -> bool:
     low = problem.lower()
-    if "401" in low or "not logged in" in low or "unauthorized" in low or "sign in again" in low:
+    return any(word in low for word in ("401", "not logged in", "unauthorized", "sign in again"))
+
+
+def _in_words(problem: str) -> str:
+    if _is_auth_error(problem):
         return sign_in_first("Codex")
     return problem[:500] or "Codex reported an error without details."
 

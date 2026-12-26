@@ -93,6 +93,8 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
                 session_id, run_id, prompt(new, before)
             )
             if interrupted:
+                if runner.asked is not None:
+                    await runner.asked.stop(session_id)
                 await turn.settle("stopped", "Interrupted by user steering.")
             else:
                 await turn.settle(ending.outcome, "Interrupted.")

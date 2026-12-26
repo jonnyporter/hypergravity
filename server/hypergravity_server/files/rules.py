@@ -13,7 +13,8 @@ from .hiding import looks_like_env
 
 FOR_AGENTS = (
     "Files with keys or secrets (such as .env, .env.*, and .envrc) belong to the person: "
-    "do not open, print, or copy them. A program that you start may read them."
+    "do not open, print, or copy them. A program that you start may read them. "
+    "If you need a key from the person, call ask_for_key so it goes straight into .env."
 )
 
 # Examples such as `.env.example` stay out, so agents can still read them.

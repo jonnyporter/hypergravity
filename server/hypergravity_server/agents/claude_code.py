@@ -18,7 +18,7 @@ from ..files.rules import claude_config_folder, for_claude_code
 from ..models import PlanStep, SessionSummary
 from ..tools import _make_unified_diff
 from ..words import sign_in_first
-from .bridge import SERVER_NAME, TOOL_NAME, PermissionBridge
+from .bridge import KEY_TOOL_NAME, SERVER_NAME, TOOL_NAME, PermissionBridge
 from .process import AgentProblem, AgentProcess, SessionGone
 from .turn import AgentTurn, Ending, read_text, short_path
 
@@ -46,7 +46,7 @@ class ClaudeCode:
         self._turn = turn
         self.ref = ref
         self._note_usage = note_usage or (lambda _: None)
-        self._bridge = PermissionBridge(self._decide)
+        self._bridge = PermissionBridge(self._decide, ask_for_key=self._turn.ask_for_key)
         self._config: str | None = None
         self._process: AgentProcess | None = None
         self._started_with: list[str] = []
@@ -78,7 +78,10 @@ class ClaudeCode:
         key = str(get_config_path().resolve())
         settings: dict[str, Any] = {
             "showThinkingSummaries": True,
-            "permissions": {"deny": [f"Read(/{key})", f"Edit(/{key})"]},
+            "permissions": {
+                "allow": [f"mcp__{SERVER_NAME}__{KEY_TOOL_NAME}"],
+                "deny": [f"Read(/{key})", f"Edit(/{key})"],
+            },
         }
         if mode == "auto" and policy == "workspace":
             # Commands run without a question where its sandbox keeps them in the folder.
@@ -164,6 +167,7 @@ class ClaudeCode:
                 if ending := await self._take(message):
                     return ending
         except asyncio.CancelledError:
+            self._turn.close_prompt()
             # It writes down what it has done until then, and goes on from there next time.
             process.interrupt()
             self._process = None
@@ -342,6 +346,8 @@ class ClaudeCode:
                 return "web_fetch", {"url": given.get("url") or ""}
             case "Task" | "Agent":
                 return "helper", {"task": given.get("description") or "", **given}
+        if name == f"mcp__{SERVER_NAME}__{KEY_TOOL_NAME}":
+            return KEY_TOOL_NAME, {"name": given.get("name") or "", "why": given.get("why") or ""}
         if match := re.fullmatch(r"mcp__(.+?)__(.+)", name):
             return "other_tool", {"tool": match[2], "from": match[1], **given}
         return "other_tool", {"tool": name, **given}
@@ -377,6 +383,8 @@ class ClaudeCode:
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(self._told[id].wait(), _PATIENCE)
         allowed = {"behavior": "allow", "updatedInput": given}
+        if name == f"mcp__{SERVER_NAME}__{KEY_TOOL_NAME}":
+            return allowed
         if name == "AskUserQuestion":
             answers: dict[str, str] = {}
             for asked in given.get("questions") or []:
