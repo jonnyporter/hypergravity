@@ -16,9 +16,14 @@ extension Desk {
 
     func can(_ command: AppCommand) -> Bool {
         guard current?.ask == nil else { return false }
-        switch command {
         // While something is looked for, Return belongs to what was found.
-        case .send, .steerNow, .stop, .approve, .reject where current?.finding != nil || current?.isSearching == true: return false
+        if current?.finding != nil || current?.isSearching == true {
+            switch command {
+            case .send, .steerNow, .stop, .approve, .reject: return false
+            default: break
+            }
+        }
+        switch command {
         case .findFile, .findWords: return session != nil && app.files != nil
         case .goToLine, .save: return command.action.map { NSApplication.shared.target(forAction: $0) != nil } ?? false
         case .newSession, .openFolder, .search, .listOrder, .thisMac, .pair, .keyboard: return true

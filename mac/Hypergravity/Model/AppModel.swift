@@ -1778,6 +1778,7 @@ final class AppModel {
         verifyingDropped.remove(id)
         if wasArchived, let count = archivedCount { archivedCount = max(0, count - 1) }
         drop(id)
+        showSessions()
         if let rawUntil = answer.undoUntil, let deadline = TimestampFormatter.parse(rawUntil) {
             let displaced = listUndo.push(
                 sessionID: id,

@@ -5,13 +5,12 @@ import XCTest
 /// Tests for Mac list state, archived session cache, shortcuts, and responder-chain undo.
 @MainActor
 final class ListModelTests: XCTestCase {
-    private func makeDesk() throws -> (Desk, AppModel, UserDefaults, String) {
-        let name = "hypergravity.list.tests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+    private func makeDesk() throws -> (Desk, AppModel, UserDefaults) {
+        let defaults = try TestDefaults.make(in: self)
         let keeper = LoginItem.Keeper(read: { .off }, add: {}, remove: {}, openSettings: {})
         let app = AppModel(preferences: Preferences(defaults: defaults), login: LoginItem(keeper: keeper))
         let desk = Desk(app: app)
-        return (desk, app, defaults, name)
+        return (desk, app, defaults)
     }
 
     private func session(
@@ -78,7 +77,7 @@ final class ListModelTests: XCTestCase {
         XCTAssertEqual(AppCommand.previousSession.keys, "⌥⌘↑")
         XCTAssertEqual(AppCommand.nextSession.keys, "⌥⌘↓")
         XCTAssertEqual(AppCommand.listOrder.keys, "⌥⌘G")
-        XCTAssertEqual(AppCommand.pin.keys, "⌥⌘P")
+        XCTAssertEqual(AppCommand.pin.keys, "⌃⌘P")
         XCTAssertEqual(AppCommand.later.keys, "⇧⌘L")
         XCTAssertEqual(AppCommand.archive.keys, "⇧⌘E")
 
@@ -98,8 +97,7 @@ final class ListModelTests: XCTestCase {
     }
 
     func testSteerNowIsDisabledWhileSearching() throws {
-        let (desk, app, defaults, name) = try makeDesk()
-        defer { defaults.removePersistentDomain(forName: name) }
+        let (desk, app, _) = try makeDesk()
 
         app.setClientForTesting(APIClient(config: ConnectionConfig(
             macName: "Test",
@@ -132,8 +130,7 @@ final class ListModelTests: XCTestCase {
     // MARK: - Archived Cache and Older Helpers
 
     func testArchivedSessionSurvivesRefreshWithArchiveActionEnabled() throws {
-        let (desk, app, defaults, name) = try makeDesk()
-        defer { defaults.removePersistentDomain(forName: name) }
+        let (desk, app, _) = try makeDesk()
 
         let active = session("active-1", title: "Active work", workState: "ready")
         let archived = session("arch-1", title: "Old draft", archivedAt: "2026-12-24T12:00:00Z", workState: "done")
@@ -176,8 +173,7 @@ final class ListModelTests: XCTestCase {
     }
 
     func testOlderHelperHidesUnsupportedOrganizationActions() throws {
-        let (desk, app, defaults, name) = try makeDesk()
-        defer { defaults.removePersistentDomain(forName: name) }
+        let (desk, app, _) = try makeDesk()
 
         let active = session("s1", title: "Work", workState: "ready")
         app.take([active], PendingWork(), archivedCount: nil)
@@ -207,8 +203,7 @@ final class ListModelTests: XCTestCase {
     // MARK: - PendingWork.sameInProject
 
     func testAppModelReadsAndFiltersSameInProject() throws {
-        let (_, app, defaults, name) = try makeDesk()
-        defer { defaults.removePersistentDomain(forName: name) }
+        let (_, app, _) = try makeDesk()
 
         let s1 = session("s1", title: "Rate limits")
         let s2 = session("s2", title: "Auth fix")
@@ -239,8 +234,7 @@ final class ListModelTests: XCTestCase {
     // MARK: - Deferred Delete Notices and Desk Undo
 
     func testDeferredDeleteHoldsNoticesUntilExpiryOrDisplacement() throws {
-        let (_, app, defaults, name) = try makeDesk()
-        defer { defaults.removePersistentDomain(forName: name) }
+        let (_, app, _) = try makeDesk()
 
         let now = Date()
         let deadline = TimestampFormatter.iso(now.addingTimeInterval(10))
@@ -312,8 +306,7 @@ final class ListModelTests: XCTestCase {
     }
 
     func testDeskUndoFiresOnlyWhenListUndoIsActive() throws {
-        let (desk, app, defaults, name) = try makeDesk()
-        defer { defaults.removePersistentDomain(forName: name) }
+        let (desk, app, _) = try makeDesk()
 
         let undoItem = NSMenuItem(title: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
         XCTAssertFalse(desk.validateMenuItem(undoItem))
@@ -360,8 +353,7 @@ final class ListModelTests: XCTestCase {
             override var undoManager: UndoManager? { customUndo }
         }
 
-        let (desk, app, defaults, name) = try makeDesk()
-        defer { defaults.removePersistentDomain(forName: name) }
+        let (desk, app, _) = try makeDesk()
 
         let textView = UndoableTextView()
         textView.isEditable = true
@@ -386,8 +378,7 @@ final class ListModelTests: XCTestCase {
         XCTAssertTrue(app.listUndo.isUndoing)
 
         // When the focused text view has an undoable edit, Undo targets the text view instead of ListUndo.
-        let (desk2, app2, defaults2, name2) = try makeDesk()
-        defer { defaults2.removePersistentDomain(forName: name2) }
+        let (desk2, app2, _) = try makeDesk()
         let editor = UndoableTextView()
         editor.isEditable = true
         editor.allowsUndo = true
@@ -406,9 +397,140 @@ final class ListModelTests: XCTestCase {
         XCTAssertFalse(app2.listUndo.isUndoing)
     }
 
+    func testMainMenuUndoWalksPastTextViewToAncestorAndKeepsValidatorPrecedence() throws {
+        final class UndoableTextView: NSTextView {
+            let customUndo: UndoManager
+            var vetoUndo = false
+            init(undoManager: UndoManager = UndoManager()) {
+                customUndo = undoManager
+                super.init(frame: .zero, textContainer: nil)
+            }
+            @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
+            override var undoManager: UndoManager? { customUndo }
+            override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+                if vetoUndo, item.action == MainMenu.undoSelector { return false }
+                return super.validateUserInterfaceItem(item)
+            }
+        }
+
+        final class AncestorUndoResponder: NSResponder {
+            let customUndo: UndoManager
+            var undoActionCalls = 0
+            init(undoManager: UndoManager = UndoManager()) {
+                customUndo = undoManager
+                super.init()
+            }
+            @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
+            override var undoManager: UndoManager? { customUndo }
+            @objc func undo(_ sender: Any?) {
+                undoActionCalls += 1
+                customUndo.undo()
+            }
+        }
+
+        final class MenuVetoResponder: NSResponder, NSMenuItemValidation, NSUserInterfaceValidations {
+            let customUndo = UndoManager()
+            override var undoManager: UndoManager? { customUndo }
+            @objc func undo(_ sender: Any?) {}
+            func validateMenuItem(_ menuItem: NSMenuItem) -> Bool { false }
+            func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool { true }
+        }
+
+        final class EmptyAlwaysValidResponder: NSResponder, NSUserInterfaceValidations {
+            let customUndo = UndoManager()
+            override var undoManager: UndoManager? { customUndo }
+            @objc func undo(_ sender: Any?) {}
+            func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool { true }
+        }
+
+        // Empty, non-editable, or no-undo text views do not cut off an ancestor with its own UndoManager.
+        for (editable, allowsUndo) in [(true, true), (false, true), (true, false)] {
+            let (desk, app, _) = try makeDesk()
+            let child = UndoableTextView()
+            child.isEditable = editable
+            child.allowsUndo = allowsUndo
+            let ancestor = AncestorUndoResponder()
+            var ancestorUndid = false
+            ancestor.customUndo.registerUndo(withTarget: ancestor) { _ in ancestorUndid = true }
+            child.nextResponder = ancestor
+
+            let menu = MainMenu(desk: desk, firstResponder: { child })
+            let undoItem = try XCTUnwrap(menu.buildMenu().bar.item(withTitle: "Edit")?.submenu?.item(withTitle: "Undo"))
+            XCTAssertTrue(menu.validateMenuItem(undoItem))
+            _ = NSApplication.shared.sendAction(undoItem.action!, to: undoItem.target, from: undoItem)
+            XCTAssertEqual(ancestor.undoActionCalls, 1)
+            XCTAssertTrue(ancestorUndid)
+            XCTAssertFalse(app.listUndo.isUndoing)
+        }
+
+        // A non-editable text view sharing the ancestor's UndoManager keeps that manager locked out.
+        let (lockedDesk, lockedApp, _) = try makeDesk()
+        let shared = UndoManager()
+        let lockedChild = UndoableTextView(undoManager: shared)
+        lockedChild.isEditable = false
+        lockedChild.allowsUndo = true
+        let lockedAncestor = AncestorUndoResponder(undoManager: shared)
+        var lockedUndid = false
+        shared.registerUndo(withTarget: lockedAncestor) { _ in lockedUndid = true }
+        lockedChild.nextResponder = lockedAncestor
+        let future = TimestampFormatter.iso(Date().addingTimeInterval(10))
+        lockedApp.applyDeleteResponse(
+            DeleteSessionResponse(deleted: true, kept: nil, note: nil, undoUntil: future),
+            for: "s-locked",
+            snapshot: session("s-locked", title: "Deleted")
+        )
+        let lockedMenu = MainMenu(desk: lockedDesk, firstResponder: { lockedChild })
+        let lockedUndoItem = try XCTUnwrap(lockedMenu.buildMenu().bar.item(withTitle: "Edit")?.submenu?.item(withTitle: "Undo"))
+        XCTAssertTrue(lockedMenu.validateMenuItem(lockedUndoItem))
+        _ = NSApplication.shared.sendAction(lockedUndoItem.action!, to: lockedUndoItem.target, from: lockedUndoItem)
+        XCTAssertEqual(lockedAncestor.undoActionCalls, 0)
+        XCTAssertFalse(lockedUndid)
+        XCTAssertTrue(lockedApp.listUndo.isUndoing)
+
+        // An editable text view routes through an ancestor `undo:` handler for the shared UndoManager.
+        let (routedDesk, routedApp, _) = try makeDesk()
+        let routedManager = UndoManager()
+        let routedChild = UndoableTextView(undoManager: routedManager)
+        routedChild.isEditable = true
+        routedChild.allowsUndo = true
+        let routedAncestor = AncestorUndoResponder(undoManager: routedManager)
+        var routedUndid = false
+        routedManager.registerUndo(withTarget: routedAncestor) { _ in routedUndid = true }
+        routedChild.nextResponder = routedAncestor
+        let routedMenu = MainMenu(desk: routedDesk, firstResponder: { routedChild })
+        let routedUndoItem = try XCTUnwrap(routedMenu.buildMenu().bar.item(withTitle: "Edit")?.submenu?.item(withTitle: "Undo"))
+        XCTAssertTrue(routedMenu.validateMenuItem(routedUndoItem))
+        _ = NSApplication.shared.sendAction(routedUndoItem.action!, to: routedUndoItem.target, from: routedUndoItem)
+        XCTAssertEqual(routedAncestor.undoActionCalls, 1)
+        XCTAssertTrue(routedUndid)
+        XCTAssertFalse(routedApp.listUndo.isUndoing)
+
+        // A text view returning false from validateUserInterfaceItem cannot bypass validation via manager.undo().
+        let (vetoDesk, vetoApp, _) = try makeDesk()
+        let vetoedChild = UndoableTextView()
+        vetoedChild.isEditable = true
+        vetoedChild.allowsUndo = true
+        vetoedChild.vetoUndo = true
+        var vetoedUndid = false
+        vetoedChild.customUndo.registerUndo(withTarget: vetoedChild) { _ in vetoedUndid = true }
+        let vetoMenu = MainMenu(desk: vetoDesk, firstResponder: { vetoedChild })
+        let vetoUndoItem = try XCTUnwrap(vetoMenu.buildMenu().bar.item(withTitle: "Edit")?.submenu?.item(withTitle: "Undo"))
+        XCTAssertFalse(vetoMenu.validateMenuItem(vetoUndoItem))
+        _ = NSApplication.shared.sendAction(vetoUndoItem.action!, to: vetoUndoItem.target, from: vetoUndoItem)
+        XCTAssertFalse(vetoedUndid)
+        XCTAssertFalse(vetoApp.listUndo.isUndoing)
+
+        // NSMenuItemValidation wins over NSUserInterfaceValidations, and empty UndoManager still blocks undo.
+        let menuVeto = MenuVetoResponder()
+        menuVeto.customUndo.registerUndo(withTarget: menuVeto) { _ in }
+        XCTAssertFalse(MainMenu.responderCanUndo(menuVeto))
+
+        let emptyValid = EmptyAlwaysValidResponder()
+        XCTAssertFalse(MainMenu.responderCanUndo(emptyValid))
+    }
+
     func testBatchApprovalShownWorkAndRemoveResolvedApproval() throws {
-        let (_, app, defaults, name) = try makeDesk()
-        defer { defaults.removePersistentDomain(forName: name) }
+        let (_, app, _) = try makeDesk()
         app.setClientForTesting(APIClient(config: ConnectionConfig(
             macName: "Test",
             lanURL: "http://127.0.0.1:8765",
@@ -463,8 +585,7 @@ final class ListModelTests: XCTestCase {
     }
 
     func testArchivedCacheTracksLocalAndRemoteArchivesAndPrunesStaleEntries() throws {
-        let (_, app, defaults, name) = try makeDesk()
-        defer { defaults.removePersistentDomain(forName: name) }
+        let (_, app, _) = try makeDesk()
 
         // Local archive race: poll drops s1 before PATCH reply returns.
         let s1 = session("s1", title: "Open work", workState: "ready")
@@ -518,8 +639,7 @@ final class ListModelTests: XCTestCase {
     }
 
     func testStaleSaveReplyAfterDeleteDoesNotResurrectSession() throws {
-        let (_, app, defaults, name) = try makeDesk()
-        defer { defaults.removePersistentDomain(forName: name) }
+        let (_, app, _) = try makeDesk()
 
         let s1 = session("s1", title: "Race", workState: "ready")
         app.take([s1], PendingWork(), archivedCount: 0)
@@ -539,8 +659,7 @@ final class ListModelTests: XCTestCase {
     // MARK: - List Order and Later Presets
 
     func testListOrderPersistsAndRegroups() throws {
-        let (desk, app, defaults, name) = try makeDesk()
-        defer { defaults.removePersistentDomain(forName: name) }
+        let (desk, app, defaults) = try makeDesk()
 
         let s1 = session("s1", title: "One", workState: "done")
         let s2 = session("s2", title: "Two", workState: "ready")

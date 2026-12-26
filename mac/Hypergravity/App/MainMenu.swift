@@ -204,23 +204,56 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         if let command = Self.command(of: item) { desk.perform(command) }
     }
 
+    private enum UndoTarget {
+        case responder(NSResponder)
+        case manager(UndoManager)
+    }
+
     @objc private func performUndo(_ item: NSMenuItem) {
-        if let target = undoTarget() {
+        switch undoTarget() {
+        case let .responder(target):
             NSApplication.shared.sendAction(Self.undoSelector, to: target, from: item)
-        } else {
+        case let .manager(manager):
+            manager.undo()
+        case nil:
             desk.undo(item)
         }
     }
 
-    private func undoTarget() -> NSResponder? {
+    private func undoTarget() -> UndoTarget? {
+        var fallbackManager: UndoManager?
+        var blockedManager: UndoManager?
         var candidate = firstResponder()
         while let responder = candidate {
             if responder.responds(to: Self.undoSelector) {
-                return Self.responderCanUndo(responder) ? responder : nil
+                if let blockedManager, responder.undoManager === blockedManager {
+                    return nil
+                }
+                if Self.responderCanUndo(responder) {
+                    return .responder(responder)
+                }
+                if let fallbackManager, responder.undoManager !== fallbackManager {
+                    return .manager(fallbackManager)
+                }
+                return nil
+            }
+            if let textView = responder as? NSTextView {
+                if !textView.isEditable, blockedManager == nil {
+                    blockedManager = textView.undoManager
+                } else if fallbackManager == nil,
+                          blockedManager == nil,
+                          textView.isEditable,
+                          textView.allowsUndo,
+                          let manager = textView.undoManager,
+                          manager.canUndo,
+                          Self.responderCanUndo(textView) {
+                    // Remember a valid editable text view's UndoManager in case no ancestor implements `undo:`.
+                    fallbackManager = manager
+                }
             }
             candidate = responder.nextResponder
         }
-        return nil
+        return fallbackManager.map(UndoTarget.manager)
     }
 
     static func responderCanUndo(_ responder: NSResponder) -> Bool {

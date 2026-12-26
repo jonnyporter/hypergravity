@@ -409,6 +409,25 @@ struct NotificationPolicyTests {
         #expect(!d2.allowsBackgroundAllow)
         #expect(d2.actions[0].title == NotificationCopy.review)
 
+        for action in [NotificationActionID.allow, .alwaysAllow] {
+            #expect(NotificationPolicy.resolveTap(
+                actionID: action,
+                category: .commandReview,
+                sessionID: "s1",
+                asksID: "4",
+                why: "approval",
+                atStake: false
+            ) == .openApproval(sessionID: "s1", asksID: "4", requiresFaceID: false))
+            #expect(NotificationPolicy.resolveTap(
+                actionID: action,
+                category: .commandReview,
+                sessionID: "s1",
+                asksID: "3",
+                why: "approval",
+                atStake: true
+            ) == .openApproval(sessionID: "s1", asksID: "3", requiresFaceID: true))
+        }
+
         let missingBody = PushPayload(
             kind: .alert,
             eventID: "approval:5",
@@ -751,13 +770,11 @@ struct NotificationPolicyTests {
 
 struct ColorStoreMirrorTests {
     @Test func mirrorsToAndReadsFromSharedDefaults() {
-        let primaryName = "hypergravity.tests.primary.\(UUID().uuidString)"
-        let sharedName = "hypergravity.tests.shared.\(UUID().uuidString)"
-        let primary = UserDefaults(suiteName: primaryName)!
-        let shared = UserDefaults(suiteName: sharedName)!
+        let (primary, cleanPrimary) = TestDefaults.make()
+        let (shared, cleanShared) = TestDefaults.make()
         defer {
-            primary.removePersistentDomain(forName: primaryName)
-            shared.removePersistentDomain(forName: sharedName)
+            cleanPrimary()
+            cleanShared()
         }
 
         let appStore = ColorStore(defaults: primary, sharedDefaults: shared)
@@ -766,17 +783,15 @@ struct ColorStoreMirrorTests {
         #expect(shared.data(forKey: ColorStore.key) != nil)
 
         // An extension with an empty standard container reads the mirrored settings.
-        let widgetName = "hypergravity.tests.widget.\(UUID().uuidString)"
-        let widgetDefaults = UserDefaults(suiteName: widgetName)!
-        defer { widgetDefaults.removePersistentDomain(forName: widgetName) }
+        let (widgetDefaults, cleanWidget) = TestDefaults.make()
+        defer { cleanWidget() }
         let widgetStore = ColorStore(defaults: widgetDefaults, sharedDefaults: shared)
         #expect(widgetStore.settings == appStore.settings)
         #expect(widgetStore.palette == appStore.palette)
 
         // Pre-existing primary settings mirror into an empty shared group on launch.
-        let freshSharedName = "hypergravity.tests.fresh.\(UUID().uuidString)"
-        let freshShared = UserDefaults(suiteName: freshSharedName)!
-        defer { freshShared.removePersistentDomain(forName: freshSharedName) }
+        let (freshShared, cleanFreshShared) = TestDefaults.make()
+        defer { cleanFreshShared() }
         let relaunched = ColorStore(defaults: primary, sharedDefaults: freshShared)
         #expect(relaunched.settings.accent == .teal)
         #expect(freshShared.data(forKey: ColorStore.key) != nil)
@@ -795,9 +810,8 @@ struct ColorStoreMirrorTests {
         #expect(ColorStore(defaults: widgetDefaults, sharedDefaults: shared).settings == relaunched.settings)
 
         // Corrupt shared data read from an empty extension store stays untouched.
-        let corruptSharedName = "hypergravity.tests.corruptShared.\(UUID().uuidString)"
-        let corruptShared = UserDefaults(suiteName: corruptSharedName)!
-        defer { corruptShared.removePersistentDomain(forName: corruptSharedName) }
+        let (corruptShared, cleanCorruptShared) = TestDefaults.make()
+        defer { cleanCorruptShared() }
         corruptShared.set(Data("broken".utf8), forKey: ColorStore.key)
         #expect(ColorStore(defaults: widgetDefaults, sharedDefaults: corruptShared).settings == .original)
         #expect(corruptShared.data(forKey: ColorStore.key) == Data("broken".utf8))

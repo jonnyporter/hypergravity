@@ -692,9 +692,8 @@ struct PushWireAndStatusTests {
             ) == .checking
         )
 
-        let suiteName = "hypergravity.tests.notifications.prefs.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let (defaults, cleanUp) = TestDefaults.make()
+        defer { cleanUp() }
 
         let store = NotificationPreferenceStore(defaults: defaults)
         #expect(store.choice == .needsYou)

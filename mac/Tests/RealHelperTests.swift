@@ -162,9 +162,7 @@ final class RealHelperTests: XCTestCase {
     }
 
     func testAChoiceShowsAtOnceIsSavedAndComesBackWhenRefused() async throws {
-        let name = "hypergravity.tests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = try TestDefaults.make(in: self)
         let supervisor = make()
         supervisor.start(newPort: port)
         try await wait(for: "running") { supervisor.running != nil }

@@ -99,10 +99,7 @@ struct PaletteTests {
 
 struct ColorStoreTests {
     private func withDefaults(_ body: (UserDefaults) throws -> Void) rethrows {
-        let name = "hypergravity.tests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
-        try body(defaults)
+        try TestDefaults.with(body)
     }
 
     @Test func choicesAreKeptAndComeBack() {

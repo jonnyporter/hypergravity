@@ -231,17 +231,14 @@ struct LiveActivityStateTests {
     }
 
     @Test func appGroupPaletteDecodesSavedSettingsAndFallsBackOnCorruptData() throws {
-        let suiteName = "hypergravity.tests.widgetpalette.\(UUID().uuidString)"
-        let shared = try #require(UserDefaults(suiteName: suiteName))
-        defer { shared.removePersistentDomain(forName: suiteName) }
+        let (shared, cleanShared) = TestDefaults.make()
+        defer { cleanShared() }
 
-        let emptyPrimaryName = "hypergravity.tests.widgetprimary.\(UUID().uuidString)"
-        let primary = try #require(UserDefaults(suiteName: emptyPrimaryName))
-        defer { primary.removePersistentDomain(forName: emptyPrimaryName) }
+        let (primary, cleanPrimary) = TestDefaults.make()
+        defer { cleanPrimary() }
 
-        let appPrimaryName = "hypergravity.tests.appprimary.\(UUID().uuidString)"
-        let appPrimary = try #require(UserDefaults(suiteName: appPrimaryName))
-        defer { appPrimary.removePersistentDomain(forName: appPrimaryName) }
+        let (appPrimary, cleanAppPrimary) = TestDefaults.make()
+        defer { cleanAppPrimary() }
 
         let appStore = ColorStore(defaults: appPrimary, sharedDefaults: shared)
         appStore.settings.accent = .amber

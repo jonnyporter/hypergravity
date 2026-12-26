@@ -657,9 +657,7 @@ final class NotificationTests: XCTestCase {
     // MARK: - Preferences and PairedPhone
 
     func testNotificationsPreferenceDefaultsPersistsAndMigratesOldFlags() throws {
-        let name = "net.oovra.hypergravity.mac.tests.notifications"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = try TestDefaults.make(name: "net.oovra.hypergravity.mac.tests.notifications", in: self)
 
         let fresh = Preferences(defaults: defaults)
         XCTAssertEqual(fresh.notifications, .needsYou)

@@ -145,9 +145,7 @@ final class ModelTests: XCTestCase {
     }
 
     func testTheWelcomeAndTheHintsAreShownOnce() throws {
-        let name = "hypergravity.tests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = try TestDefaults.make(in: self)
         let first = Preferences(defaults: defaults)
         XCTAssertFalse(first.isWelcomed || first.knowsMenuBar || first.hidesReachHint)
         // Launch and old-phone pairing no longer wait for `isWelcomed`.
@@ -190,12 +188,10 @@ final class ModelTests: XCTestCase {
 
     // MARK: - First start
 
-    private func makeApp() throws -> (AppModel, UserDefaults, String) {
-        let name = "hypergravity.tests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+    private func makeApp() throws -> AppModel {
+        let defaults = try TestDefaults.make(in: self)
         let keeper = LoginItem.Keeper(read: { .off }, add: {}, remove: {}, openSettings: {})
-        let app = AppModel(preferences: Preferences(defaults: defaults), login: LoginItem(keeper: keeper))
-        return (app, defaults, name)
+        return AppModel(preferences: Preferences(defaults: defaults), login: LoginItem(keeper: keeper))
     }
 
     private func localModel(_ id: String, state: ModelState, fits: Bool = true, line: String? = nil) -> ModelInfo {
@@ -293,8 +289,7 @@ final class ModelTests: XCTestCase {
     }
 
     func testWindowModelStartEligibilityAndQueuedStartLifecycle() throws {
-        let (app, defaults, name) = try makeApp()
-        defer { defaults.removePersistentDomain(forName: name) }
+        let app = try makeApp()
         let window = WindowModel()
 
         XCTAssertEqual(app.firstStartLayout, .loading)
@@ -332,9 +327,11 @@ final class ModelTests: XCTestCase {
         XCTAssertTrue(window.canSendFromStart(suggestedWorker: nil, selectedDownload: paused, models: [], isConnected: true))
         XCTAssertFalse(window.canSendFromStart(suggestedWorker: nil, selectedDownload: failed, models: [], isConnected: true))
         XCTAssertFalse(window.canSendFromStart(suggestedWorker: nil, selectedDownload: helper, models: [], isConnected: true))
+        window.new.worker = nil
         XCTAssertTrue(window.canSendFromStart(suggestedWorker: claude, selectedDownload: nil, models: [], agents: [claudeReady], isConnected: true))
         XCTAssertFalse(window.canSendFromStart(suggestedWorker: claude, selectedDownload: nil, models: [], agents: [claudeSignedOut], isConnected: true))
         XCTAssertFalse(window.canSendFromStart(suggestedWorker: Worker(modelID: "missing"), selectedDownload: nil, models: [readyModel], isConnected: true))
+        window.new.worker = Worker(modelID: "download:d1")
 
         // Key check runs before Auto confirmation.
         XCTAssertEqual(window.armQueuedStart(download: running, app: app), .needsKeyReview)
@@ -412,6 +409,8 @@ final class ModelTests: XCTestCase {
 
         // Failed download also cancels and keeps draft intact.
         window.new.worker = Worker(modelID: "download:d1")
+        window.keys.read(window.new.text)
+        window.keys.leave(window.new.text)
         _ = window.armQueuedStart(download: running, app: app, autoConfirmed: true)
         window.advanceQueuedStart(downloads: [failed], models: [], app: app)
         XCTAssertNil(window.queuedStart)
@@ -486,6 +485,8 @@ final class ModelTests: XCTestCase {
 
         // Editing text, folder, or worker disarms while keeping edits intact.
         window.new.worker = Worker(modelID: "download:d1")
+        window.keys.read(window.new.text)
+        window.keys.leave(window.new.text)
         _ = window.armQueuedStart(download: running, app: app, autoConfirmed: true)
         XCTAssertNotNil(window.queuedStart)
         window.new.text += " now"
@@ -493,20 +494,29 @@ final class ModelTests: XCTestCase {
         XCTAssertNil(window.queuedStart)
         XCTAssertTrue(window.new.text.hasSuffix(" now"))
 
+        window.keys.read(window.new.text)
+        window.keys.leave(window.new.text)
         _ = window.armQueuedStart(download: running, app: app, autoConfirmed: true)
+        XCTAssertNotNil(window.queuedStart)
         window.new.worker = claude
         window.disarmQueuedStartIfNeeded(fallbackFolder: nil)
         XCTAssertNil(window.queuedStart)
         XCTAssertEqual(window.new.worker, claude)
 
         window.new.worker = Worker(modelID: "download:d1")
+        window.keys.read(window.new.text)
+        window.keys.leave(window.new.text)
         _ = window.armQueuedStart(download: running, app: app, autoConfirmed: true)
+        XCTAssertNotNil(window.queuedStart)
         window.new.folder = "/Users/sam/Developer/other"
         window.disarmQueuedStartIfNeeded(fallbackFolder: nil)
         XCTAssertNil(window.queuedStart)
         XCTAssertEqual(window.new.folder, "/Users/sam/Developer/other")
 
+        window.keys.read(window.new.text)
+        window.keys.leave(window.new.text)
         _ = window.armQueuedStart(download: running, app: app, autoConfirmed: true)
+        XCTAssertNotNil(window.queuedStart)
         window.cancelQueuedStart()
         XCTAssertNil(window.queuedStart)
         XCTAssertEqual(window.new.folder, "/Users/sam/Developer/other")
@@ -741,8 +751,7 @@ final class ModelTests: XCTestCase {
     // MARK: - Keys and choices
 
     func testNoTwoCommandsShareAKey() throws {
-        let (app, defaults, name) = try makeApp()
-        defer { defaults.removePersistentDomain(forName: name) }
+        let app = try makeApp()
         let built = MainMenu(desk: Desk(app: app)).buildMenu()
         var seen: [String: String] = [:]
         var menuCommandKeys: [String: String] = [:]
@@ -788,11 +797,7 @@ final class ModelTests: XCTestCase {
     }
 
     func testChoicesAreKeptButAutoIsNot() throws {
-        // Always the same name: macOS keeps an empty file for each.
-        let name = "net.oovra.hypergravity.mac.tests.choices"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-        defaults.removePersistentDomain(forName: name)
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = try TestDefaults.make(name: "net.oovra.hypergravity.mac.tests.choices", in: self)
 
         let first = Preferences(defaults: defaults)
         XCTAssertFalse(first.hasQuickQuestion)

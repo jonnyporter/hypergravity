@@ -278,13 +278,13 @@ enum NotificationPolicy {
                 return .sendDecision(decision: "allow", asksID: cleanAsks, sessionID: cleanSession)
             }
             if isApprovalCategory {
-                return .openApproval(sessionID: cleanSession, asksID: cleanAsks, requiresFaceID: true)
+                return .openApproval(sessionID: cleanSession, asksID: cleanAsks, requiresFaceID: needsFaceID)
             }
             return .ignore
         case .alwaysAllow:
             guard isApprovalCategory, let cleanSession, let cleanAsks else { return .ignore }
-            if needsFaceID {
-                return .openApproval(sessionID: cleanSession, asksID: cleanAsks, requiresFaceID: true)
+            if needsFaceID || category == .commandReview {
+                return .openApproval(sessionID: cleanSession, asksID: cleanAsks, requiresFaceID: needsFaceID)
             }
             guard category == .commandSafeAlways else { return .ignore }
             return .sendDecision(decision: "always_allow", asksID: cleanAsks, sessionID: cleanSession)
