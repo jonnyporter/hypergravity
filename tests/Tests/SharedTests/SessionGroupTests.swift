@@ -18,6 +18,17 @@ struct SessionGroupTests {
     }
 
 
+    @Test func eachLaterDateIsReadOnce() throws {
+        let sessions = try (0..<100).map { try Made.session(String($0), with: ["later_until": String(100 - $0)]) }
+        var reads = 0
+        let later = SessionGroups.orderedLater(sessions) { value in
+            reads += 1
+            return Double(value).map { Date(timeIntervalSince1970: $0) }
+        }
+        #expect(reads == sessions.count)
+        #expect(later.map(\.id) == sessions.reversed().map(\.id))
+    }
+
     @MainActor @Test func repeatedDrawsReuseTheSameSessionOrder() throws {
         let cache = SessionGroups.Cache()
         let ready = try work("ready", "answered")

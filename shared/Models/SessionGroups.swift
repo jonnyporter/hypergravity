@@ -169,16 +169,7 @@ struct SessionGroups: Equatable, Sendable {
         archived = sessions.filter(\.isArchived).sorted {
             (($0.archivedAt ?? $0.updatedAt), $0.id) > (($1.archivedAt ?? $1.updatedAt), $1.id)
         }
-        later = sessions.filter(\.isLater).sorted { a, b in
-            let aDate = a.laterUntil.flatMap(TimestampFormatter.parse)
-            let bDate = b.laterUntil.flatMap(TimestampFormatter.parse)
-            switch (aDate, bDate) {
-            case let (ad?, bd?) where ad != bd: return ad < bd
-            case (_?, nil): return true
-            case (nil, _?): return false
-            default: return (a.updatedAt, a.id) > (b.updatedAt, b.id)
-            }
-        }
+        later = Self.orderedLater(sessions.filter(\.isLater), parse: TimestampFormatter.parse)
 
         let active = sessions.filter { !$0.isArchived && !$0.isLater }
         // An older helper knows three states, under the names they had.
@@ -269,13 +260,14 @@ struct SessionGroups: Equatable, Sendable {
                     nonDoneIDs: nonDone
                 )
             }
-            groups = projectGroups.sorted { a, b in
-                if a.state.rank != b.state.rank { return a.state.rank < b.state.rank }
-                let aRecent = a.sessions.map(\.updatedAt).max() ?? ""
-                let bRecent = b.sessions.map(\.updatedAt).max() ?? ""
-                if aRecent != bRecent { return aRecent > bRecent }
-                return (a.title.lowercased(), a.id) < (b.title.lowercased(), b.id)
+            let ranked = projectGroups.map { group in
+                (group: group, recent: group.sessions.lazy.map(\.updatedAt).max() ?? "", name: group.title.lowercased())
             }
+            groups = ranked.sorted { a, b in
+                if a.group.state != b.group.state { return a.group.state.rank < b.group.state.rank }
+                if a.recent != b.recent { return a.recent > b.recent }
+                return (a.name, a.group.id) < (b.name, b.group.id)
+            }.map(\.group)
         }
 
         let groupedPlans = Dictionary(grouping: active.filter { $0.work?.group != nil }) { $0.work!.group!.id }
@@ -307,6 +299,19 @@ struct SessionGroups: Equatable, Sendable {
             return (a.title.lowercased(), a.id) < (b.title.lowercased(), b.id)
         }
         roofByID = Dictionary(uniqueKeysWithValues: planRoofs.map { ($0.id, $0) })
+    }
+
+    /// Parse each deadline once, even if it is compared with many others.
+    static func orderedLater(_ sessions: [SessionSummary], parse: (String) -> Date?) -> [SessionSummary] {
+        let dated = sessions.map { (session: $0, date: $0.laterUntil.flatMap(parse)) }
+        return dated.sorted { a, b in
+            switch (a.date, b.date) {
+            case let (ad?, bd?) where ad != bd: return ad < bd
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default: return (a.session.updatedAt, a.session.id) > (b.session.updatedAt, b.session.id)
+            }
+        }.map(\.session)
     }
 
     func planRoof(id: String) -> PlanRoof? { roofByID[id] }
