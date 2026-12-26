@@ -884,7 +884,7 @@ class Notifications:
                         at_stake = asks.at_stake if asks is not None else False
                         fits = bool(asks is not None and asks.fits_banner and body == shown.line)
                         may_always = bool(
-                            asks is not None and asks.kind == "approval"
+                            asks is not None and asks.kind == "approval" and not at_stake and fits
                             and any(step.do == "always_allow" for step in shown.also)
                         )
                         top = snapshot.top_session

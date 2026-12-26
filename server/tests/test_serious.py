@@ -215,3 +215,13 @@ async def test_auto_commands(rig: Rig, provider: str, tmp_path: Path, monkeypatc
             assert command in ORDINARY, command
     if provider == "local":
         assert executed == ORDINARY
+
+
+@pytest.mark.parametrize(("command", "allowed"), [("rm -rf dist && pytest", False), ("npm test", True)])
+async def test_command_suggestions_follow_decisions(rig: Rig, command: str, allowed: bool) -> None:
+    session = await rig.session()
+    approval, _ = await rig.ask(session, "run_command", {"command": command}, command=command, sandboxed=True)
+    shown = (await rig.work(session)).model_dump(mode="json")
+    assert shown["asks"]["at_stake"] == (not allowed)
+    assert any(step["do"] == "always_allow" for step in shown["also"]) == allowed
+    assert (await rig.desk.runner.resolve_approval(approval.id, "reject")).ok

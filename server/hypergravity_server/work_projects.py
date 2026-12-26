@@ -513,6 +513,10 @@ class WorkProjects:
                     scrubbed = combined_values.out_of(command)
                     if scrubbed != command or "(hidden:" in scrubbed:
                         raise CheckProblem(words.ALWAYS_ALLOWED_HAS_SECRET)
+            from .work_details import command_at_stake
+
+            if await asyncio.to_thread(lambda: any(command_at_stake(cmd, root) for cmd in added)):
+                raise CheckProblem(words.NOT_OFFERED)
         if values or removed or added or wanted.revoke_hooks is not None:
             def mutate(current: Project) -> Project:
                 updates = dict(values)

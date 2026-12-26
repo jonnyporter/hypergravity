@@ -1322,3 +1322,27 @@ async def test_top_blocker_scrubs_copy_only_env_secret(tmp_path: Path) -> None:
     assert report.waiting.top_blocker.command == "deploy (hidden: API_KEY)"
     assert report.waiting.top_blocker.can_always_allow is False
     assert "Always allow" not in (report.waiting.insight or "")
+
+
+@pytest.mark.parametrize("case", ["risk", "rule", "serious", "script"])
+async def test_week_never_recommends_a_command_that_needs_review(tmp_path: Path, case: str) -> None:
+    repo = _make_repo(tmp_path / "repo")
+    db = await _make_db(tmp_path)
+    session = await db.create_session(title="Task", workspace_path=str(repo), model_id="local")
+    end = _NOW - timedelta(hours=1)
+    command = "rm -rf dist && pytest" if case == "risk" else "npm test"
+    if case == "rule":
+        await _exec(db, "INSERT INTO rule_runs(run_id, owner_id, trigger_kind, session_id, state, started_at) "
+                    "VALUES ('r','rule','schedule',?,'done',?)", (session.id, _iso(end)))
+    if case == "script":
+        (repo / "package.json").write_text('{"scripts":{"test":"git push origin main"}}')
+    await db.create_approval(ApprovalRequest(
+        id="a", session_id=session.id, tool_call_id="tc", tool_name="run_command",
+        summary="Run", arguments_json="{}", command=command, sandboxed=True, serious=case == "serious",
+        created_at=_iso(end - timedelta(minutes=2)),
+    ))
+    await db.resolve_approval("a", "approve")
+    await _exec(db, "UPDATE approvals SET resolved_at = ? WHERE id = 'a'", (_iso(end),))
+    report = await build_week_report(db, days=7, path=str(repo), now=_NOW)
+    assert report.waiting.top_blocker and not report.waiting.top_blocker.can_always_allow
+    assert "Always allow" not in (report.waiting.insight or "")

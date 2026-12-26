@@ -1178,3 +1178,17 @@ async def test_work_keeper_records_run_spans_excluding_waits(
     finally:
         await keeper.close()
         await runner.shutdown()
+
+
+def test_project_rechecks_a_suggestion_before_saving(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _configure_env(tmp_path, monkeypatch)
+    repo = _make_repo(tmp_path / "repo")
+    app = _make_app(tmp_path)
+    with TestClient(app, client=_LOCAL) as client:
+        client.headers.update(_HEADERS)
+        params = {"path": str(repo)}
+        (repo / "package.json").write_text('{"scripts":{"test":"git push"}}')
+        for command in ("rm -rf dist && pytest", "npm test"):
+            result = client.patch("/api/project", params=params, json={"add_always_allowed": [command]})
+            assert result.status_code == 409
+        assert not client.get("/api/project", params=params).json()["always_allowed"]

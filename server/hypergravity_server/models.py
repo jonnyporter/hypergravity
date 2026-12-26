@@ -426,6 +426,7 @@ class WorkAsks(BaseModel):
     at_stake: bool = False
     fits_banner: bool = False
     same_count: int = 0
+    is_command: bool = Field(False, exclude=True)
 
 
 class LeftOut(BaseModel):
@@ -682,6 +683,10 @@ class Work(BaseModel):
         out: dict[str, Any] = handler(self)
         if self.repos is None:
             out.pop("repos", None)
+        # An explicit grant from an older client can still be understood. Never
+        # suggest one for a command that Decisions sends to review.
+        if self.asks and self.asks.is_command and self.asks.at_stake and "also" in out:
+            out["also"] = [step for step in out["also"] if step.get("do") != "always_allow"]
         return out
 
 

@@ -786,7 +786,11 @@ def is_at_stake(approval: ApprovalRequest, folder: str = "") -> bool:
         return _write_document_at_stake(approval, folder)
     if approval.tool_name != "run_command" or approval.sandboxed is not True:
         return True
-    command = _command_text(approval)
+    return approval.serious or command_at_stake(_command_text(approval), folder)
+
+
+def command_at_stake(command: str, folder: str) -> bool:
+    """Whether the command itself needs full review, even inside a sandbox."""
     if not _is_plain_single_line(command, 80):
         return True
     # Only `&&` is permitted as a separator; reject all other shell operators and escapes.
@@ -817,7 +821,12 @@ def is_at_stake(approval: ApprovalRequest, folder: str = "") -> bool:
         if not _is_safe_segment(part):
             return True
         has_command = True
-    return not has_command
+    if not has_command:
+        return True
+    # Even an ordinary test command can invoke a project script that publishes.
+    from .stakes.serious import serious
+
+    return bool(folder) and serious(command, folder)
 
 
 def fits_banner(approval: ApprovalRequest, body: str) -> bool:

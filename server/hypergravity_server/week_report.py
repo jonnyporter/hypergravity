@@ -7,6 +7,7 @@ and text fields are scrubbed against freshly loaded project `Values` before stor
 
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 import os
@@ -21,6 +22,7 @@ import aiosqlite
 from pydantic import BaseModel, Field
 
 from . import words
+from .work_details import command_at_stake
 from .agents.adapters import ADAPTERS
 from .db import Database, utc_now
 from .files.hiding import Values, has_secret, without_secrets
@@ -614,7 +616,11 @@ async def _load_week_facts(
                     }
 
         async with conn.execute(
-            "SELECT session_id, tool_name, command, sandboxed, status, created_at, resolved_at FROM approvals"
+            "SELECT DISTINCT session_id FROM rule_runs WHERE owner_kind = 'rule' AND session_id IS NOT NULL"
+        ) as cur:
+            rule_sessions = {row[0] for row in await cur.fetchall()}
+        async with conn.execute(
+            "SELECT session_id, tool_name, command, sandboxed, serious, status, created_at, resolved_at FROM approvals"
         ) as cur:
             approval_rows = [dict(row) for row in await cur.fetchall()]
 
@@ -787,11 +793,12 @@ async def _load_week_facts(
         if row.get("tool_name") == "run_command" and isinstance(raw_command, str) and raw_command.strip():
             group = command_groups.setdefault(
                 (proj, raw_command),
-                {"wait": 0.0, "count": 0, "sessions": {}, "all_sandboxed": True},
+                {"wait": 0.0, "count": 0, "sessions": {}, "eligible": True},
             )
             group["wait"] += seconds
             group["count"] += 1
-            group["all_sandboxed"] = group["all_sandboxed"] and (row.get("sandboxed") == 1)
+            if row.get("sandboxed") != 1 or row["serious"] or sid in rule_sessions:
+                group["eligible"] = False
             add_wait(group["sessions"], sid, seconds, iso_stamp)
         else:
             approval_fallback_wait += seconds
@@ -889,9 +896,12 @@ async def _load_week_facts(
                     and is_clean
                     and is_single_line
                     and not already_allowed
-                    and group["all_sandboxed"]
+                    and group["eligible"]
                     and all_untainted
                     and all_writable_mode
+                    and not await asyncio.to_thread(
+                        lambda: any(command_at_stake(cmd, folder) for folder in {proj, *extra_folders})
+                    )
                 ),
             )
         elif winner == "approval":

@@ -2359,6 +2359,7 @@ class WorkKeeper:
         asks = WorkAsks(
             kind="approval",
             id=approval.id,
+            is_command=approval.tool_name == "run_command",
             at_stake=approval.serious or bool(tainted) or is_rule or allow_once or (False if may_allow_site else bool(computed_at_stake)),
             fits_banner=not approval.serious and fits_banner(approval, line),
         )
