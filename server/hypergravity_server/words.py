@@ -3972,3 +3972,58 @@ def week_item_rework(in_main: bool, needed_fixes: bool, undone: bool) -> Note:
 def week_item_spend(read_label: str | None, cost_label: str | None) -> Note:
     parts = [part for part in (f"{read_label} read" if read_label else None, cost_label) if part]
     return ", ".join(parts) if parts else "no usage recorded"
+
+
+# ------------------------------------------------------------- places
+
+# Label for the computer running this helper.
+# words: draft
+THIS_MAC: Part = "This Mac"
+
+# A requested place ID does not exist.
+# words: draft
+PLACE_NOT_FOUND: Sentence = "That computer wasn’t found."
+
+# Tried to remove this Mac from Places.
+# words: draft
+CANNOT_FORGET_THIS_MAC: Sentence = "This Mac can’t be removed from Places."
+
+# An action that requires an SSH computer was called on another kind.
+# words: draft
+NOT_SSH_PLACE: Sentence = "That action is only for SSH computers."
+
+# Tried to install an SSH helper without confirmation.
+# words: draft
+INSTALL_CONFIRM_REQUIRED: Sentence = "Confirm installation before adding the helper."
+
+# Tried to install an SSH helper when no verified bundle is available.
+# words: draft
+INSTALL_BUNDLE_MISSING: Sentence = "No helper bundle is available for that computer yet."
+
+# Tried to remove an SSH helper without confirmation.
+# words: draft
+REMOVE_CONFIRM_REQUIRED: Sentence = "Confirm removal before deleting the helper."
+
+# Tried to forward a port outside 1024..65535.
+# words: draft
+INVALID_TUNNEL_PORT: Sentence = "Pick a port between 1024 and 65535."
+
+# Tried to forward the helper's own port.
+# words: draft
+TUNNEL_HELPER_PORT_BLOCKED: Sentence = "Can’t forward Hypergravity’s own port."
+
+# Too many preview tunnels are already open for one place.
+# words: draft
+TUNNEL_LIMIT_REACHED: Sentence = "Too many open previews for this computer. Close one and try again."
+
+# Tried to close a preview tunnel that is not open.
+# words: draft
+TUNNEL_NOT_FOUND: Sentence = "That preview tunnel isn’t open."
+
+
+# Preview tunnel could not reach the requested remote port.
+# words: draft
+def tunnel_unreachable(port: int, place_name: str | None = None) -> Sentence:
+    if place_name:
+        return f"Couldn’t reach port {port} on {place_name}. The tunnel was closed."
+    return f"Couldn’t reach port {port}. The tunnel was closed."

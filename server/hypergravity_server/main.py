@@ -113,6 +113,9 @@ from .preview import proof as preview_proof
 from .preview.api import register_preview_routes
 from .preview.browser_tools import browser_commands
 from .preview.simulators import SimulatorConflictError, SimulatorInputError, SimulatorService
+from .places.api import register_places_routes
+from .places.registry import PlaceRegistry
+from .places.tunnels import TunnelManager
 from .projects import Projects
 from .races import Races
 from .relay import Relay
@@ -243,6 +246,8 @@ async def _purge_session(
     work.forget(session_id)
     if (simulators := getattr(app.state, "simulators", None)) is not None:
         simulators.release_session(session_id)
+    if (tunnels := getattr(app.state, "tunnels", None)) is not None:
+        await tunnels.close_for_session(session_id)
     await app.state.notifications.on_session_deleted(session_id)
     agent.nets.forget(session_id)
     await app.state.lmstudio.forget(session_id)
@@ -867,6 +872,11 @@ def create_app(
         app.state.imports = ImportStore(database)
         app.state.live_sockets = set()
         app.state.model_memory = ModelMemory()
+        places = PlaceRegistry(config=cfg, lmstudio=lm_client, database=database)
+        await places.start()
+        tunnels = TunnelManager(places, own_port=cfg.port)
+        app.state.places = places
+        app.state.tunnels = tunnels
         tools_store = ToolsStore(
             on_prune_tools=lambda server_id, names: prune_allowed_tools(database, projects, server_id, names)
         )
@@ -971,6 +981,8 @@ def create_app(
             await notifications.close()
             await relay.stop()
             await devices.close()
+            await tunnels.close_all()
+            await places.close()
             await search.close()
             await losses.close()
             await keys.close()
@@ -1058,6 +1070,7 @@ def create_app(
         default_model_of=default_model_of,
         as_it_is_now=_as_it_is_now,
     )
+    register_places_routes(app, require_auth, require_this_mac, socket_is_allowed)
 
     @app.get("/health", dependencies=[allow("public")])
     async def health(request: Request) -> dict[str, str]:
@@ -1435,6 +1448,7 @@ def create_app(
             work.forget(session_id)
             if (simulators := getattr(request.app.state, "simulators", None)) is not None:
                 simulators.release_session(session_id)
+            await request.app.state.tunnels.close_for_session(session_id)
             await request.app.state.notifications.on_session_deleted(session_id)
             agent.nets.forget(session_id)
             await request.app.state.lmstudio.forget(session_id)

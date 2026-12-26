@@ -174,6 +174,16 @@ _EXPECTED_SCOPES: dict[str, str] = {
     "POST /api/models/downloads/{id}": "all",
     "POST /api/models/trash": "all",
     "POST /api/models/reveal": "mac_only",
+    # places/api.py
+    "GET /api/places": "look",
+    "GET /api/places/{place_id}": "look",
+    "POST /api/places/ssh": "mac_only",
+    "POST /api/places/{place_id}/install": "mac_only",
+    "DELETE /api/places/{place_id}/helper": "mac_only",
+    "DELETE /api/places/{place_id}": "mac_only",
+    "POST /api/places/{place_id}/ports": "all",
+    "DELETE /api/places/{place_id}/ports/{tunnel_id}": "all",
+    "WS /ws/places/tunnel/{port}": "all",
 }
 
 

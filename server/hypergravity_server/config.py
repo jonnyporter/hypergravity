@@ -344,6 +344,11 @@ def get_db_path() -> Path:
     return DEFAULT_CONFIG_DIR / "hypergravity.db"
 
 
+def get_peers_path(config_path: Path | None = None) -> Path:
+    base = config_path if config_path is not None else get_config_path()
+    return base.parent / "peers.json"
+
+
 def _ensure_config_parent_dir(parent: Path) -> None:
     """Create parent directory if missing; only chmod if newly created or app-owned."""
     parent_existed = parent.exists()
@@ -569,6 +574,11 @@ def _write_private_file(path: Path, payload: str) -> None:
             except OSError:
                 pass
             raise
+
+
+def write_private_file(path: Path, payload: str) -> None:
+    """Replace the file atomically, readable by its owner only."""
+    _write_private_file(path, payload)
 
 
 def update_saved_config(

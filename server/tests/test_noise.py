@@ -16,11 +16,11 @@ from hypergravity_server.noise import (
     REKEY_AFTER,
     TAG,
     Channel,
+    Initiator,
     NoiseError,
     Responder,
     public,
 )
-from tests.phone import Initiator
 
 VECTOR = Path(__file__).parents[2] / "tests/Channel/Tests/ChannelTests/vector.json"
 

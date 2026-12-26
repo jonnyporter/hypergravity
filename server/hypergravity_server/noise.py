@@ -1,8 +1,8 @@
 """Noise_IKpsk2_25519_AESGCM_SHA256: the handshake of WireGuard, with the ciphers CryptoKit has.
 
-Written after revision 34 of https://noiseprotocol.org/noise.html, only this pattern and only the
-side that answers. The phone's side is `shared/Networking/Noise.swift`. Both are checked against
-the public vectors in `tests/Channel/Tests/ChannelTests/vector.json`.
+Written after revision 34 of https://noiseprotocol.org/noise.html, only this pattern, for both the
+side that calls and the side that answers. The phone's Swift side is `shared/Networking/Noise.swift`.
+Both are checked against the public vectors in `tests/Channel/Tests/ChannelTests/vector.json`.
 """
 
 from __future__ import annotations
@@ -89,6 +89,46 @@ class Symmetric:
     def split(self) -> list[bytes]:
         """The key for what the phone sends, and the key for what the Mac sends."""
         return self._expand(b"", 2)
+
+
+class Initiator:
+    """Makes the first message and reads the answer to it."""
+
+    def __init__(
+        self,
+        own: X25519PrivateKey,
+        responder: bytes,
+        prologue: bytes,
+        payload: bytes,
+        *,
+        ephemeral: X25519PrivateKey | None = None,
+    ) -> None:
+        self._own = own
+        self._ephemeral = ephemeral or X25519PrivateKey.generate()
+        self._state = state = Symmetric(prologue, responder)
+        state.mix_ephemeral(public(self._ephemeral))
+        state.mix_key(agree(self._ephemeral, responder))
+        me = state.encrypt(public(own))
+        state.mix_key(agree(own, responder))
+        self.message = public(self._ephemeral) + me + state.encrypt(payload)
+
+    def finish(self, secret: bytes, answer: bytes) -> tuple[bytes, Channel]:
+        if len(answer) < KEY + TAG:
+            raise NoiseError("Too short")
+        # Work on a copy so a rejected answer leaves the handshake state untouched.
+        state = Symmetric.__new__(Symmetric)
+        state.chain = self._state.chain
+        state.hash = self._state.hash
+        state.key = self._state.key
+        theirs = answer[:KEY]
+        state.mix_ephemeral(theirs)
+        state.mix_key(agree(self._ephemeral, theirs))
+        state.mix_key(agree(self._own, theirs))
+        state.mix_secret(secret)
+        payload = state.decrypt(answer[KEY:])
+        ours, others = state.split()
+        self._state = state
+        return payload, Channel(send=ours, receive=others)
 
 
 class Responder:
