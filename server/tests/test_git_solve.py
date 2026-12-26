@@ -9,6 +9,7 @@ from hypergravity_server.git_solve import LIMIT, solve
 
 BASE = "def helper(): return 1\n"
 ONE = "def test_one(): assert helper()\n"
+KELVIN = "def test_\u212a(): pass\n"
 TWO = "def test_two(): assert helper() == 1\n"
 
 
@@ -39,6 +40,9 @@ def test_independent(tmp_path: Path, newline: str, ends: bool, file: str, base: 
 
 @pytest.mark.parametrize("file,base,a,b", [
     ("test_a.py", BASE, BASE + ONE, BASE + TWO.replace("test_two", "test_one")),
+    ("test_a.py", KELVIN, KELVIN + "def test_K(): pass\n", KELVIN + TWO),
+    ("test_a.py", BASE, BASE + ONE, BASE + "def test_other(): test_\uff4fne()\n"),
+    ("test_a.py", BASE, BASE + "def test_q\u0301(): pass\n", BASE + "def test_x(): test_q\u0301()\n"),
     ("test_a.py", ONE, ONE.replace("helper()", "True"), ONE.replace("helper()", "False")),
     ("test_a.py", BASE, BASE.replace("helper", "new") + ONE, BASE + TWO),
     ("test_a.py", BASE, BASE + ONE, BASE + "def support(): pass\n"),

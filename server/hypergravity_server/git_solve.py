@@ -6,6 +6,7 @@ import ast
 import json
 import re
 import sys
+import unicodedata
 from dataclasses import dataclass
 
 LIMIT = 220_000
@@ -34,7 +35,7 @@ def _tests(lines: list[str], start: int, count: int, original: list[str]) -> set
         if not start < node.lineno <= start + count:
             kept.append(ast.dump(node))
             continue
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or not node.name.startswith("test_"):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or not re.fullmatch(r"test_\w*", node.name):
             return set()
         if node.name in names or node.decorator_list or node.args.defaults or any(node.args.kw_defaults):
             return set()
@@ -50,6 +51,11 @@ def _tests(lines: list[str], start: int, count: int, original: list[str]) -> set
                 return set()
         names.add(node.name)
     return names if kept == original else set()
+
+
+def _words(source: str) -> set[str]:
+    # Python compares identifiers after NFKC normalization.
+    return set(re.findall(r"\w+", unicodedata.normalize("NFKC", source)))
 
 
 def solve(path: str, base: str, ours: str, theirs: str) -> Solution | None:
@@ -94,7 +100,7 @@ def solve(path: str, base: str, ours: str, theirs: str) -> Solution | None:
             mine, other = _tests(a, start, left, original), _tests(b, start, right, original)
             if not mine or not other or mine & other:
                 return None
-            if mine & set(re.findall(r"\w+", versions[2])) or other & set(re.findall(r"\w+", versions[1])):
+            if mine & _words(versions[2]) or other & _words(versions[1]):
                 return None
             if _tests(joined, start, left + right, original) != mine | other:
                 return None
