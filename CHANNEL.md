@@ -66,7 +66,7 @@ A packet is at most 65535 bytes and holds one frame: kind (1 byte), stream (4 by
 | `H` | same | Mac | JSON `{"status", "headers"}`, the answer to it |
 | `D` | same | both | A piece of the body |
 | `E` | same | both | The last piece, perhaps empty. Only this makes a body whole |
-| `W` | new | phone | A path, opens a session. The Mac answers with `W` |
+| `W` | new | phone | The path `/ws/sessions/{id}` or `/ws/files`. The Mac answers with `W` |
 | `M`, `T` | same | both | A piece of a text, and its last piece. A text is UTF-8 and at most 16 MB |
 | `G` | same | both | 4 bytes: so many more bytes may be sent |
 | `X` | same | both | 2 bytes of a code as for a WebSocket, then a reason: this stream is over |
