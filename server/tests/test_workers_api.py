@@ -24,6 +24,7 @@ from hypergravity_server.db import Database
 from hypergravity_server.main import create_app
 from hypergravity_server.models import ModelInfo
 from hypergravity_server.pacing import Pacer
+from tests.test_rights import _with_scope
 from tests.test_server import MockLMStudioClient
 
 NOW = 1_800_000_000.0
@@ -168,7 +169,9 @@ async def test_get_workers_uses_persisted_pacer_and_advice(tmp_path: Path) -> No
         assert without_claude["advice"]["plan"] == "antigravity"
 
 
-async def test_get_workers_project_scope_for_remote_client(tmp_path: Path) -> None:
+async def test_get_workers_project_scope_for_remote_client(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     project = tmp_path / "harbor-api"
     project.mkdir()
     other = tmp_path / "other"
@@ -189,12 +192,23 @@ async def test_get_workers_project_scope_for_remote_client(tmp_path: Path) -> No
             "/api/workers", params={"path": str(other)}, headers=headers
         )
         assert denied.status_code == 403
-        allowed = await remote.get(
-            "/api/workers", params={"path": str(project)}, headers=headers
-        )
-        assert allowed.status_code == 200
-        unscoped = await remote.get("/api/workers", headers=headers)
-        assert unscoped.status_code == 200
+        unpaired = await remote.get("/api/workers", params={"path": str(project)}, headers=headers)
+        assert unpaired.status_code == 403
+
+        rights_of = app.state.devices.rights_of
+        monkeypatch.setattr(app.state.devices, "rights_of", lambda did: "look" if did == "p1" else rights_of(did))
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=_with_scope(app, {"phone": "p1"}), client=REMOTE),
+            base_url="http://mac",
+        ) as phone:
+            denied = await phone.get("/api/workers", params={"path": str(other)}, headers=headers)
+            assert denied.status_code == 403
+            allowed = await phone.get(
+                "/api/workers", params={"path": str(project)}, headers=headers
+            )
+            assert allowed.status_code == 200
+            unscoped = await phone.get("/api/workers", headers=headers)
+            assert unscoped.status_code == 200
 
 
 @pytest.mark.parametrize(
