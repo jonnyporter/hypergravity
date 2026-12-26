@@ -85,7 +85,9 @@ enum Transcript {
 
             if !words.isEmpty {
                 let isFollowed = index + 1 < visible.count && visible[index + 1].role == .assistant
-                let isRemark = !topLevelSlots.isEmpty && isFollowed && !steps.isEmpty && isShortRemark(words)
+                // A call that waits for a yes counts as well. Only what a sub-agent did stands somewhere else.
+                let hasCalls = !topLevelSlots.isEmpty || message.toolCalls.contains { isPending($0, message.id) }
+                let isRemark = hasCalls && isFollowed && !steps.isEmpty && isShortRemark(words)
                 if isRemark {
                     waitingRemarks.append(words)
                 } else {
