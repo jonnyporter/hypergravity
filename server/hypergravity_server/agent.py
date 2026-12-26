@@ -24,6 +24,7 @@ from . import words as app_words
 from .agents import AGENT_NAMES, LOCAL_AGENT, AgentCatalog
 from .agents.process import AgentProblem
 from .agents.run import run_agent
+from .agents.turn import is_taint_gated
 from .db import Database, utc_now
 from .drafts import DraftFollower
 from .files import env
@@ -36,6 +37,7 @@ from .localmodels import words as model_words
 from .localmodels.process import ConversationTooLong, EngineError
 from .outcomes import Outcomes
 from .work_details import limit_of
+from .work import clean_taint_source
 from .models import (
     Asked,
     UNNAMED_TITLES,
@@ -591,6 +593,7 @@ class _SessionRuntime:
     active_detail: str = ""
     active_started_at: str | None = None
     policy_revision: int = 0
+    session_policy_revision: int = 0
     in_flight_commit: asyncio.Task[Any] | None = None
     steer_queue: list[QueuedSteer] = field(default_factory=list)
     # How many tokens its conversation really has for each one that is estimated.
@@ -737,6 +740,7 @@ class AgentRunner:
         rt = self._rt(session_id)
         async with rt.lock:
             rt.policy_revision += 1
+            rt.session_policy_revision += 1
             fut_ids = self.approvals.invalidate_for_session(session_id)
             fut_secret_ids = (
                 self.asked.cancel_for_session(session_id, "Workspace changed before the person answered.")
@@ -932,13 +936,31 @@ class AgentRunner:
         return True
 
     async def wait_for_approval(
-        self, approval: ApprovalRequest, run_id: str
+        self,
+        approval: ApprovalRequest,
+        run_id: str,
+        *,
+        expected_policy_rev: int | None = None,
+        expected_session_policy_rev: int | None = None,
+        was_tainted: bool | None = None,
     ) -> asyncio.Future[str]:
         """Before it is stored or shown, so that no answer can come too early."""
         rt = self._rt(approval.session_id)
         async with rt.lock:
             if rt.stopping_run_id == run_id:
                 raise asyncio.CancelledError()
+            if (
+                (expected_policy_rev is not None and rt.policy_revision != expected_policy_rev)
+                or (
+                    expected_session_policy_rev is not None
+                    and rt.session_policy_revision != expected_session_policy_rev
+                )
+                or (was_tainted is False and bool(self.tainted_by(approval.session_id)))
+            ):
+                loop = asyncio.get_running_loop()
+                stale: asyncio.Future[str] = loop.create_future()
+                stale.set_result(_APPROVAL_INVALIDATED)
+                return stale
             return self.approvals.register(approval, run_id=run_id)
 
     async def wait_for_answer(self, question: UserQuestion, run_id: str) -> asyncio.Future[str]:
@@ -1084,8 +1106,12 @@ class AgentRunner:
                 "Approval doesn’t belong to this session.",
             )
 
+        if decision == "approve_always":
+            await self._wait_pending_taint(session_id)
         rt = self._rt(session_id)
         async with rt.lock:
+            if decision == "approve_always" and self.tainted_by(session_id):
+                return ResolveOutcome("invalid", app_words.NOT_OFFERED)
             has_live, waiter_run_id = self.approvals.has_live_waiter(
                 approval_id, session_id=session_id
             )
@@ -1116,11 +1142,36 @@ class AgentRunner:
                 await self.db.update_session(session_id, auto_approve=True)
 
         if decision == "approve_always" and self.keeper is not None:
-            await self.keeper.always_allow(session_id, str(always))
+            await self._wait_pending_taint(session_id)
+            if not self.tainted_by(session_id):
+                await self.keeper.always_allow(session_id, str(always))
         return ResolveOutcome("ok")
+
+    async def _wait_pending_taint(self, session_id: str) -> None:
+        # Drain deferred taint tasks queued before WorkRecord existed.
+        if self.keeper is not None:
+            await self.keeper._wait_record_taint_tasks(session_id)
+
+    def tainted_by(self, session_id: str) -> list[str]:
+        """External sources recorded on this session."""
+        if self.keeper is None:
+            return []
+        return [
+            source
+            for source in self.keeper.tainted_by(session_id)
+            if source and source.strip()
+        ]
+
+    def _taint_summary(self, session_id: str, summary: str, tainted: list[str]) -> str:
+        if not tainted:
+            return summary
+        source = clean_taint_source(self.nets.out_of(session_id, tainted[0]))
+        return app_words.after_reading(source, summary) if source else summary
 
     def is_always_allowed(self, session: SessionSummary, command: str | None) -> bool:
         """Whether a person said once that this project may run exactly this command."""
+        if self.tainted_by(session.id):
+            return False
         asked = self.nets.out_of(session.id, command or "")  # As it stood in the question.
         return bool(asked) and self.keeper is not None and self.keeper.is_always_allowed(session, asked)
 
@@ -2921,15 +2972,18 @@ class AgentRunner:
         mutation_plan = None
         pinned_workspace = session.workspace_path
         pinned_sandbox_policy = session.sandbox_policy
+        approved_by_person = False
+        start_tainted = False
 
         # Mutating / execution tools: enforce agent_mode, policy revision, and approval gates.
-        if tc.name in APPROVAL_REQUIRED_TOOLS:
+        await self._wait_pending_taint(session_id)
+        tainted = self.tainted_by(session_id)
+        if tc.name in APPROVAL_REQUIRED_TOOLS or (bool(tainted) and is_taint_gated(tc.name)):
             session = await self.db.get_session(session_id)
             if session is None:
                 return
             pinned_workspace = session.workspace_path
             pinned_sandbox_policy = session.sandbox_policy
-            start_policy_rev = rt.policy_revision
 
             if session.agent_mode in ("ask", "plan"):
                 tc.status = "rejected"
@@ -2956,6 +3010,7 @@ class AgentRunner:
                 )
                 return
 
+            start_session_policy_rev = rt.session_policy_revision
             try:
                 preview = await asyncio.to_thread(
                     build_tool_preview,
@@ -2975,15 +3030,58 @@ class AgentRunner:
             )
             mutation_plan = preview.mutation_plan
 
+            # Re-fetch session after preview so mode, workspace, or sandbox changes apply.
+            session = await self.db.get_session(session_id)
+            if session is None:
+                return
+            if (
+                rt.session_policy_revision != start_session_policy_rev
+                or session.agent_mode in ("ask", "plan")
+                or session.workspace_path != pinned_workspace
+                or session.sandbox_policy != pinned_sandbox_policy
+            ):
+                tc.status = "rejected"
+                tc.output = (
+                    "Blocked: session mode, workspace, or sandbox policy changed before execution."
+                )
+                await self.db.update_message(assistant_msg)
+                await self.broadcaster.broadcast(
+                    session_id,
+                    {
+                        "type": "tool_call_started",
+                        "message_id": assistant_msg.id,
+                        "tool_call": tc.model_dump(),
+                    },
+                )
+                await self.broadcaster.broadcast(
+                    session_id,
+                    {
+                        "type": "tool_call_updated",
+                        "message_id": assistant_msg.id,
+                        "tool_call": tc.model_dump(),
+                    },
+                )
+                return
+
+            # Capture taint and policy revision together right before checking or waiting.
+            await self._wait_pending_taint(session_id)
+            tainted = self.tainted_by(session_id)
+            start_tainted = bool(tainted)
+            approval_policy_rev = rt.policy_revision
+            taint_gated = start_tainted and is_taint_gated(tc.name)
+
             # C01: In `agent` mode, `auto_approve` only auto-approves file edits;
             # `run_command` always requires per-command approval unless in `auto` mode.
             # What could start programs later on is always asked about, as long as there are limits.
+            # Reading outside text forces fresh approval for taint-gated tools even in `auto`.
             is_touchy = (
                 tc.name != "run_command"
                 and session.sandbox_policy != "unrestricted"
                 and starts_programs(str(arguments.get("path") or ""), pinned_workspace)
             )
-            if session.agent_mode == "auto":
+            if taint_gated:
+                requires_approval = True
+            elif session.agent_mode == "auto":
                 requires_approval = is_touchy
             elif tc.name == "run_command":
                 requires_approval = not self.is_always_allowed(session, preview.command)
@@ -2996,7 +3094,7 @@ class AgentRunner:
                     session_id=session_id,
                     tool_call_id=tc.id,
                     tool_name=tc.name,
-                    summary=scrub(preview.summary),
+                    summary=scrub(self._taint_summary(session_id, scrub(preview.summary), tainted)),
                     arguments_json=scrub(tc.arguments_json),
                     diff_preview=tc.diff_preview,
                     command=scrub(preview.command) if preview.command is not None else None,
@@ -3007,15 +3105,28 @@ class AgentRunner:
                 tc.approval_id = approval.id
 
                 # Register waiter BEFORE persisting or broadcasting (H03).
+                stale_reason: str | None = None
                 async with rt.lock:
                     if rt.stopping_run_id == run_id:
                         raise asyncio.CancelledError()
-                    fut = self.approvals.register(approval, run_id=run_id)
+                    if (
+                        rt.session_policy_revision != start_session_policy_rev
+                        or rt.policy_revision != approval_policy_rev
+                        or (not start_tainted and bool(self.tainted_by(session_id)))
+                    ):
+                        stale_reason = (
+                            "Blocked: this session read outside content before this step ran."
+                            if not start_tainted and bool(self.tainted_by(session_id))
+                            else "Blocked: session mode, workspace, or sandbox policy changed before execution."
+                        )
+                    else:
+                        fut = self.approvals.register(approval, run_id=run_id)
 
-                try:
-                    await self.db.create_approval(approval)
+                if stale_reason is not None:
+                    tc.status = "rejected"
+                    tc.approval_id = None
+                    tc.output = stale_reason
                     await self.db.update_message(assistant_msg)
-
                     await self.broadcaster.broadcast(
                         session_id,
                         {
@@ -3027,16 +3138,50 @@ class AgentRunner:
                     await self.broadcaster.broadcast(
                         session_id,
                         {
-                            "type": "approval_required",
+                            "type": "tool_call_updated",
                             "message_id": assistant_msg.id,
-                            "approval": approval.model_dump(),
+                            "tool_call": tc.model_dump(),
                         },
                     )
-                    await self._set_status_and_broadcast(
-                        session_id, "waiting_approval", approval.summary
-                    )
+                    return
 
-                    decision = await fut
+                created_in_db = False
+                started_emitted = False
+                try:
+                    if fut.done():
+                        if fut.cancelled():
+                            raise asyncio.CancelledError()
+                        decision = fut.result()
+                    else:
+                        await self.db.create_approval(approval)
+                        created_in_db = True
+                        if fut.done():
+                            if fut.cancelled():
+                                raise asyncio.CancelledError()
+                            decision = fut.result()
+                        else:
+                            await self.db.update_message(assistant_msg)
+                            await self.broadcaster.broadcast(
+                                session_id,
+                                {
+                                    "type": "tool_call_started",
+                                    "message_id": assistant_msg.id,
+                                    "tool_call": tc.model_dump(),
+                                },
+                            )
+                            started_emitted = True
+                            await self.broadcaster.broadcast(
+                                session_id,
+                                {
+                                    "type": "approval_required",
+                                    "message_id": assistant_msg.id,
+                                    "approval": approval.model_dump(),
+                                },
+                            )
+                            await self._set_status_and_broadcast(
+                                session_id, "waiting_approval", approval.summary
+                            )
+                            decision = await fut
                 except BaseException:
                     await self.db.cancel_approval(approval.id)
                     raise
@@ -3044,9 +3189,30 @@ class AgentRunner:
                     self.approvals.cleanup(approval.id)
 
                 if decision == _APPROVAL_INVALIDATED:
+                    if created_in_db and await self.db.cancel_approval(approval.id):
+                        await self.broadcaster.broadcast(
+                            session_id,
+                            {"type": "approval_cancelled", "approval_id": approval.id},
+                        )
                     tc.status = "rejected"
-                    tc.output = "Blocked: approval invalidated because session mode, workspace, or sandbox policy changed."
+                    if not started_emitted:
+                        tc.approval_id = None
+                    await self._wait_pending_taint(session_id)
+                    tc.output = (
+                        "Blocked: approval invalidated because this session read outside content."
+                        if not start_tainted and self.tainted_by(session_id)
+                        else "Blocked: approval invalidated because session mode, workspace, or sandbox policy changed."
+                    )
                     await self.db.update_message(assistant_msg)
+                    if not started_emitted:
+                        await self.broadcaster.broadcast(
+                            session_id,
+                            {
+                                "type": "tool_call_started",
+                                "message_id": assistant_msg.id,
+                                "tool_call": tc.model_dump(),
+                            },
+                        )
                     await self.broadcaster.broadcast(
                         session_id,
                         {
@@ -3061,6 +3227,15 @@ class AgentRunner:
                     tc.status = "rejected"
                     tc.output = "Rejected by user."
                     await self.db.update_message(assistant_msg)
+                    if not started_emitted:
+                        await self.broadcaster.broadcast(
+                            session_id,
+                            {
+                                "type": "tool_call_started",
+                                "message_id": assistant_msg.id,
+                                "tool_call": tc.model_dump(),
+                            },
+                        )
                     await self.broadcaster.broadcast(
                         session_id,
                         {
@@ -3071,18 +3246,25 @@ class AgentRunner:
                     )
                     return
 
-                # Re-verify session policy & workspace after approval wait (H04).
+                # Re-verify session policy, workspace, and taint state after approval wait (H04).
                 fresh_session = await self.db.get_session(session_id)
+                await self._wait_pending_taint(session_id)
+                fresh_tainted = self.tainted_by(session_id)
+                tainted_meanwhile = not start_tainted and bool(fresh_tainted)
                 if (
                     fresh_session is None
-                    or rt.policy_revision != start_policy_rev
+                    or rt.session_policy_revision != start_session_policy_rev
+                    or rt.policy_revision != approval_policy_rev
                     or fresh_session.agent_mode in ("ask", "plan")
                     or fresh_session.workspace_path != pinned_workspace
                     or fresh_session.sandbox_policy != pinned_sandbox_policy
+                    or tainted_meanwhile
                 ):
                     tc.status = "rejected"
                     tc.output = (
-                        "Blocked: session mode, workspace, or sandbox policy changed before execution."
+                        "Blocked: approval invalidated because this session read outside content."
+                        if tainted_meanwhile
+                        else "Blocked: session mode, workspace, or sandbox policy changed before execution."
                     )
                     await self.db.update_message(assistant_msg)
                     await self.broadcaster.broadcast(
@@ -3095,6 +3277,7 @@ class AgentRunner:
                     )
                     return
 
+                approved_by_person = True
                 tc.status = "running"
                 await self.db.update_message(assistant_msg)
                 await self.broadcaster.broadcast(
@@ -3131,6 +3314,20 @@ class AgentRunner:
         await self._set_status_and_broadcast(
             session_id, "running_tool", f"Running {tc.name}..."
         )
+        await self._wait_pending_taint(session_id)
+        if (not approved_by_person or not start_tainted) and is_taint_gated(tc.name) and self.tainted_by(session_id):
+            tc.status = "rejected"
+            tc.output = "Blocked: this session read outside content before this step ran."
+            await self.db.update_message(assistant_msg)
+            await self.broadcaster.broadcast(
+                session_id,
+                {
+                    "type": "tool_call_updated",
+                    "message_id": assistant_msg.id,
+                    "tool_call": tc.model_dump(),
+                },
+            )
+            return
 
         delta_scrubber = (
             delta_scrubber_factory()

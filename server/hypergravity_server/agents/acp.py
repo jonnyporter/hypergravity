@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import re
 from collections.abc import Callable
 from typing import Any
@@ -21,6 +22,7 @@ from .process import AgentProblem, AgentProcess, RpcError, RpcPeer, SessionGone
 from .turn import AgentTurn, Ending, short_path
 
 NEEDS_SIGN_IN = -32000
+logger = logging.getLogger(__name__)
 # How soon a change of the mode counts while it works, in seconds.
 FOLLOW_EVERY = 1.0
 _UNKNOWN_SESSION = -32002
@@ -83,6 +85,7 @@ class AcpAgent:
         self._set: dict[str, str] = {}
         self._steps: dict[str, dict[str, Any]] = {}
         self._speaks = False
+        self._warned_taint_mode = False
 
     async def open(self) -> None:
         self._peer = await start_acp(
@@ -104,6 +107,7 @@ class AcpAgent:
             self._options = {}
             self._has_options = False
             self._default_model = None
+            self._warned_taint_mode = False
             await peer.close()
 
     def _takes_http_mcp(self) -> bool:
@@ -158,6 +162,12 @@ class AcpAgent:
             return "plan"
         if session.sandbox_policy == "read_only":
             return "default"
+        if self._turn._runner.tainted_by(session.id):
+            if "default" in self._modes:
+                return "default"
+            if "plan" in self._modes:
+                return "plan"
+            return "default"
         if session.agent_mode != "auto":
             return "default"
         # Its own Auto keeps commands in its sandbox, and asks only before what can't be taken back. Without it
@@ -165,10 +175,27 @@ class AcpAgent:
         return "auto" if "auto" in self._modes else "accept-edits"
 
     async def _settle_mode(self, session: SessionSummary) -> None:
+        await self._turn._runner._wait_pending_taint(session.id)
         mode = self._mode(session)
         if mode in self._modes and self._set.get("mode") != mode:
             await self._ask("session/set_mode", {"sessionId": self._session_id, "modeId": mode})
             self._set["mode"] = mode
+            if mode not in ("auto", "accept-edits"):
+                self._warned_taint_mode = False
+        elif (
+            self._turn._runner.tainted_by(session.id)
+            and mode not in self._modes
+            and self._set.get("mode") in ("auto", "accept-edits")
+            and not self._warned_taint_mode
+        ):
+            self._warned_taint_mode = True
+            logger.warning(
+                "%s offers no non-auto mode after outside text was read.", self._name
+            )
+            await self._turn.status(
+                "thinking",
+                f"{self._name} offers no safer mode after outside text",  # words: draft
+            )
 
     async def _follow_mode(self) -> None:
         """The person can change the mode while it works. That has to count at once: in Auto it no longer asks."""

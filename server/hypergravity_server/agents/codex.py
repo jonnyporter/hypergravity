@@ -3,27 +3,32 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import shlex
+import uuid
 from collections.abc import Callable
 from typing import Any
 
 from .. import __version__
 from ..efforts import nearest
 from ..files.rules import FOR_AGENTS
-from ..models import PlanStep, SessionSummary
+from ..models import PlanStep, SessionSummary, ToolCallItem
 from ..outcomes import record_ending
 from ..tools import _make_unified_diff
 from ..words import clean_error, program_failed, sign_in_first
 from ..work_details import limit_of, moment
 from .bridge import KEY_TOOL_NAME, SERVER_NAME, PermissionBridge
 from .process import AgentProblem, AgentProcess, RpcError, RpcPeer, SessionGone
-from .turn import AgentTurn, Ending, short_path
+from .turn import AgentTurn, Ending, is_taint_gated, short_path
 
 # A person may need an hour to find a key and paste it into the card.
 _KEY_TIMEOUT_SECONDS = 3600
 
 _PLAN_STATUS = {"pending": "pending", "inProgress": "in_progress", "completed": "done"}
+_CODEX_AUTO_MCP_TOOLS = frozenset({KEY_TOOL_NAME, "describe_tool", "use_skill"})
+_ELICIT_MESSAGE_RE = re.compile(rf"Allow\s+{re.escape(SERVER_NAME)}/([A-Za-z0-9_.-]+)\??")
+_ELICIT_REF_RE = re.compile(rf"{re.escape(SERVER_NAME)}/([A-Za-z0-9_.-]+)")
 _LOOK_ONLY = {
     "ask": "The person wants answers only. Look at files, but change nothing and run nothing that "
     "changes something.",
@@ -68,6 +73,9 @@ class Codex:
         self._bridge = PermissionBridge(ask_for_key=self._turn.ask_for_key)
         self._peer: RpcPeer | None = None
         self._is_open = False
+        self._started_tainted = False
+        self._started_asks: str | None = None
+        self._active_asks: str | None = None
         self._turn_id: str | None = None
         self._ended: dict[str, dict[str, Any]] = {}
         self._done: asyncio.Future[Ending] | None = None
@@ -97,19 +105,28 @@ class Codex:
         if self._peer is not None:
             peer, self._peer = self._peer, None
             self._is_open = False
+            self._started_tainted = False
+            self._started_asks = None
+            self._active_asks = None
+            self._streamed.clear()
+            self._files.clear()
+            self._child_parents.clear()
+            self._helper_names.clear()
+            self._last_total = None
             await peer.close()
 
     def _limits(self, session: SessionSummary) -> tuple[str, str]:
         """When it asks, and what its sandbox lets through."""
         mode, policy = session.agent_mode, session.sandbox_policy
+        tainted = bool(self._turn._runner.tainted_by(session.id))
         if mode in ("ask", "plan"):
             return "never", "readOnly"
         if policy == "read_only":
-            return "on-request", "readOnly"
+            return ("untrusted" if tainted else "on-request"), "readOnly"
         if mode == "auto":
             if policy == "unrestricted":
-                return "never", "dangerFullAccess"
-            return "on-request", "workspaceWrite"
+                return ("untrusted" if tainted else "never"), "dangerFullAccess"
+            return ("untrusted" if tainted else "on-request"), "workspaceWrite"
         # It asks before every change and every command that is not known to be harmless.
         return "untrusted", "workspaceWrite"
 
@@ -120,11 +137,24 @@ class Codex:
         return nearest(session.reasoning_effort, known)
 
     async def prompt(self, text: str, images: list[str]) -> Ending:
+        session = self._turn.session
+        await self._turn._runner._wait_pending_taint(session.id)
+        tainted = bool(self._turn._runner.tainted_by(session.id))
+        asks, sandbox = self._limits(session)
+        # Restart on taint change so the app server drops its previous approval policy.
+        if (
+            self._peer is not None
+            and self._is_open
+            and self._started_tainted != tainted
+        ):
+            if self._started_asks != asks or self._active_asks != asks:
+                await self.close()
+            else:
+                self._started_tainted = tainted
         if self._peer is None:
             await self.open()
-        peer, session = self._peer, self._turn.session
+        peer = self._peer
         assert peer is not None
-        asks, sandbox = self._limits(session)
         model = session.model_id if session.model_id not in ("", "default") else None
         if not self._is_open:
             # The same names, written another way here.
@@ -138,6 +168,8 @@ class Codex:
             }
             await self._open_thread(opening)
             self._is_open = True
+            self._started_tainted = tainted
+            self._started_asks = asks
 
         policy: dict[str, Any] = {"type": sandbox}
         if sandbox == "workspaceWrite":
@@ -166,6 +198,7 @@ class Codex:
             }
             if effort := self._effort(session):
                 turn_params["effort"] = effort
+            self._active_asks = asks
             started = await self._ask("turn/start", turn_params)
             self._turn_id = str(started["turn"]["id"])
             self._fold_pending_usage(self._turn_id)
@@ -198,6 +231,7 @@ class Codex:
 
     async def _open_thread(self, opening: dict[str, Any]) -> None:
         assert self._peer is not None
+        self._started_resumed = bool(self.ref)
         method = "thread/resume" if self.ref else "thread/start"
         base = {**opening, "threadId": self.ref, "excludeTurns": True} if self.ref else opening
         for config in self._mcp_configs():
@@ -590,6 +624,33 @@ class Codex:
                 and params.get("serverName") == SERVER_NAME
                 and meta.get("codex_approval_kind") == "mcp_tool_call"
             ):
+                tool_name = _elicitation_tool(params, meta)
+                if tool_name in _CODEX_AUTO_MCP_TOOLS:
+                    return {"action": "accept"}
+                await self._turn._runner._wait_pending_taint(self._turn.session.id)
+                if self._turn._runner.tainted_by(self._turn.session.id):
+                    if id and self._turn.has_step(id) and self._turn.parent_of(id) != parent_call_id:
+                        return {"action": "decline"}
+                    reuse = bool(
+                        id
+                        and (existing := self._turn._steps.get(id)) is not None
+                        and _matches_elicitation_step(existing[1], tool_name)
+                    )
+                    synthetic = not reuse
+                    step_id = id if reuse else f"elicit_{uuid.uuid4().hex[:8]}"
+                    if synthetic:
+                        # Map approval-only steps to other_tool so closing them never records fake taint.
+                        await self._turn.step(
+                            step_id,
+                            "other_tool",
+                            {"tool": tool_name or "a tool", "from": SERVER_NAME},
+                            parent_call_id=parent_call_id,
+                            helper_name=helper,
+                        )
+                    allowed = await self._allowed(step_id, why=str(params.get("message") or ""))
+                    if synthetic and allowed:
+                        await self._turn.end_step(step_id, output="Approved.", worked=True)
+                    return {"action": "accept" if allowed else "decline"}
                 return {"action": "accept"}
             return {"action": "decline"}
         raise RpcError(-32601, "Not supported")
@@ -613,6 +674,51 @@ def _decline(method: str) -> Any:
     if method == "item/tool/requestUserInput":
         return {"answers": {}}
     raise RpcError(-32601, "Not supported")
+
+
+def _matches_elicitation_step(tool: ToolCallItem, tool_name: str | None) -> bool:
+    if tool.status != "running":
+        return False
+    if tool_name and tool.name == tool_name and tool_name in ("call_tool", "web_search", "web_fetch"):
+        return True
+    if tool.name != "other_tool" or not tool_name:
+        return False
+    try:
+        args = json.loads(tool.arguments_json or "{}")
+    except (TypeError, ValueError):
+        return False
+    return isinstance(args, dict) and args.get("from") == SERVER_NAME and args.get("tool") == tool_name
+
+
+def _elicitation_tool(params: dict[str, Any], meta: dict[str, Any]) -> str | None:
+    explicit: set[str] = set()
+    for mapping in (params, meta):
+        for key in ("toolName", "tool"):
+            if key in mapping and mapping[key] is not None:
+                value = mapping[key]
+                if not isinstance(value, str) or not value.strip():
+                    return None
+                explicit.add(value.strip())
+    if len(explicit) > 1:
+        return None
+    message = params.get("message")
+    if message is not None and not isinstance(message, str):
+        return None
+    stripped = message.strip() if isinstance(message, str) else ""
+    msg_match = _ELICIT_MESSAGE_RE.fullmatch(stripped) if stripped else None
+    msg_tool = msg_match.group(1) if msg_match is not None else None
+    refs = set(_ELICIT_REF_RE.findall(stripped)) if stripped else set()
+    if len(explicit) == 1:
+        chosen = next(iter(explicit))
+        if stripped:
+            if refs and refs != {chosen}:
+                return None
+            if chosen in _CODEX_AUTO_MCP_TOOLS and msg_tool != chosen:
+                return None
+        return chosen
+    if msg_tool is not None and refs == {msg_tool}:
+        return msg_tool
+    return None
 
 
 def _helper_name(item: dict[str, Any]) -> str | None:

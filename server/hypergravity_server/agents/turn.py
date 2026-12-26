@@ -34,6 +34,7 @@ from ..models import (
 )
 from ..tools import starts_programs, truncate_output
 from ..work_agreed import AgreedMissing, WorkAgreed
+from ..work import clean_taint_source
 
 if TYPE_CHECKING:
     from ..agent import AgentRunner
@@ -74,6 +75,13 @@ def _failed_try_details(tool: ToolCallItem) -> tuple[str, str, list[str], str]:
     summary = words.clean_said(f"{tool.name}: {detail}" if detail else tool.name)
     reason = words.clean_said(tool.output or "")
     return summary, reason, list(dict.fromkeys(files)), tool.name
+TAINT_GATED_TOOLS = frozenset({"run_command", "web_search", "web_fetch", "call_tool", "git push"})
+
+
+def is_taint_gated(tool_name: str, *, command: str | None = None) -> bool:
+    """Whether an action needs fresh approval whenever outside text has been read."""
+    # External MCP tools from Claude, Codex, and ACP map to other_tool until 3b separates them.
+    return tool_name in TAINT_GATED_TOOLS or tool_name == "other_tool" or command is not None
 
 
 @dataclass
@@ -422,23 +430,37 @@ class AgentTurn:
         if session.sandbox_policy == "read_only" and is_change:
             await self.refuse_step(id, "Blocked: this session may not change files.")
             return False
-        # Alone it may do everything only where nothing holds it back. Otherwise the agent
-        # has settled by itself what is safe, and what it still asks about goes to the person.
-        if session.agent_mode == "auto" and session.sandbox_policy == "unrestricted":
-            return True
-        if is_change and self._is_harmless_place(tool) and (
-            session.auto_approve or session.agent_mode == "auto"
-        ):
-            return True
-        if tool.name == "run_command" and self._runner.is_always_allowed(session, command):
-            return True
+        await self._runner._wait_pending_taint(session.id)
+        tainted = self._runner.tainted_by(session.id)
+        start_tainted = bool(tainted)
+        taint_gated = start_tainted and is_taint_gated(tool.name, command=command)
+        # Check taint before the auto + unrestricted early return so tainted calls always ask.
+        if not taint_gated:
+            # Alone it may do everything only where nothing holds it back. Otherwise the agent
+            # has settled by itself what is safe, and what it still asks about goes to the person.
+            if session.agent_mode == "auto" and session.sandbox_policy == "unrestricted":
+                return True
+            if is_change and self._is_harmless_place(tool) and (
+                session.auto_approve or session.agent_mode == "auto"
+            ):
+                return True
+            if tool.name == "run_command" and self._runner.is_always_allowed(session, command):
+                return True
 
+        summary = why or _in_short(tool)
+        if tainted:
+            source = clean_taint_source(self._runner.nets.out_of(session.id, tainted[0]))
+            if source:
+                summary = words.after_reading(source, summary)
+        runner = self._runner
+        start_policy_rev = runner._rt(session.id).policy_revision
+        start_session_policy_rev = runner._rt(session.id).session_policy_revision
         approval = ApprovalRequest(
             id=str(uuid.uuid4()),
             session_id=session.id,
             tool_call_id=id,
             tool_name=tool.name,
-            summary=why or _in_short(tool),
+            summary=summary,
             arguments_json=tool.arguments_json,
             diff_preview=tool.diff_preview,
             command=command,
@@ -448,36 +470,89 @@ class AgentTurn:
         )
         tool.status = "pending_approval"
         tool.approval_id = approval.id
-        runner = self._runner
-        future = await runner.wait_for_approval(approval, self._run_id)
+        future = await runner.wait_for_approval(
+            approval,
+            self._run_id,
+            expected_policy_rev=start_policy_rev,
+            expected_session_policy_rev=start_session_policy_rev,
+            was_tainted=start_tainted,
+        )
+        created_in_db = False
+        shown = False
         try:
-            await runner.db.create_approval(approval)
-            await self._changed(message, tool)
-            await self._tell(
-                {
-                    "type": "approval_required",
-                    "message_id": message.id,
-                    "approval": approval.model_dump(),
-                }
-            )
-            await self.status("waiting_approval", approval.summary)
-            decision = await future
+            if future.done():
+                if future.cancelled():
+                    raise asyncio.CancelledError()
+                decision = future.result()
+            else:
+                await runner.db.create_approval(approval)
+                created_in_db = True
+                if future.done():
+                    if future.cancelled():
+                        raise asyncio.CancelledError()
+                    decision = future.result()
+                else:
+                    await self._changed(message, tool)
+                    await self._tell(
+                        {
+                            "type": "approval_required",
+                            "message_id": message.id,
+                            "approval": approval.model_dump(),
+                        }
+                    )
+                    shown = True
+                    await self.status("waiting_approval", approval.summary)
+                    decision = await future
         except BaseException:
             await runner.db.cancel_approval(approval.id)
             raise
         finally:
             runner.approvals.cleanup(approval.id)
         if decision in ("approve", "approve_session", "approve_always"):
+            fresh_session = await self.session_now()
+            await runner._wait_pending_taint(session.id)
+            fresh_tainted = runner.tainted_by(session.id)
+            tainted_meanwhile = not start_tainted and bool(fresh_tainted)
+            if (
+                fresh_session.agent_mode in ("ask", "plan")
+                or (fresh_session.sandbox_policy == "read_only" and is_change)
+                or fresh_session.workspace_path != session.workspace_path
+                or fresh_session.sandbox_policy != session.sandbox_policy
+                or runner._rt(session.id).session_policy_revision != start_session_policy_rev
+                or runner._rt(session.id).policy_revision != start_policy_rev
+                or tainted_meanwhile
+            ):
+                await self.refuse_step(
+                    id,
+                    "Blocked: this session read outside content before this step ran."
+                    if tainted_meanwhile
+                    else "Blocked: what this session may do was changed meanwhile.",
+                )
+                return False
             tool.status = "running"
             await self._changed(message, tool)
             await self.status("running_tool", tool.name)
+            await runner._wait_pending_taint(session.id)
+            if not start_tainted and runner.tainted_by(session.id):
+                await self.refuse_step(
+                    id, "Blocked: this session read outside content before this step ran."
+                )
+                return False
             return True
-        await self.refuse_step(
-            id,
-            "Rejected by user."
-            if decision == "reject"
-            else "Blocked: what this session may do was changed meanwhile.",
-        )
+        if decision == "reject":
+            refusal = "Rejected by user."
+        else:
+            if created_in_db and await runner.db.cancel_approval(approval.id):
+                await self._tell({"type": "approval_cancelled", "approval_id": approval.id})
+            if not shown:
+                tool.approval_id = None
+            await runner._wait_pending_taint(session.id)
+            refusal = (
+                "Blocked: this session read outside content before this step ran."
+                if not start_tainted and runner.tainted_by(session.id)
+                else "Blocked: what this session may do was changed meanwhile."
+            )
+        await self.refuse_step(id, refusal)
         return False
 
     async def answer_to(
@@ -611,6 +686,10 @@ def _in_short(tool: ToolCallItem) -> str:
             return f"Read {given.get('url') or 'a web page'}"
         case "web_search":
             return f"Search the web for {given.get('query') or 'something'}"
+        case "call_tool":
+            server = given.get("server")
+            name = given.get("tool") or "a tool"
+            return f"Run {name} on {server}" if server else f"Run {name}"
     return f"Use {given.get('tool') or tool.name.replace('_', ' ')}"
 
 

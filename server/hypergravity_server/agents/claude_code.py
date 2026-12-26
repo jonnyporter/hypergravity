@@ -80,11 +80,22 @@ class ClaudeCode:
         with os.fdopen(fd, "w") as file:
             json.dump(self._bridge.config, file)
 
+    def _reset_process_state(self) -> None:
+        self._streamed.clear()
+        self._drafts.clear()
+        self._child_parents.clear()
+        self._parent_owned.clear()
+        self._provisional.clear()
+        self._provisional_children.clear()
+        self._helper_names.clear()
+        self._told.clear()
+
     async def close(self) -> None:
         await self._bridge.close()
         if self._process is not None:
             await self._process.stop()
             self._process = None
+        self._reset_process_state()
         if self._config is not None:
             Path(self._config).unlink(missing_ok=True)
             self._config = None
@@ -116,12 +127,15 @@ class ClaudeCode:
             },
         }
         if mode == "auto" and policy == "workspace":
-            # Commands run without a question where its sandbox keeps them in the folder.
-            settings["sandbox"] = {
+            # Commands run without a question where its sandbox keeps them in the folder,
+            # unless outside text has been read.
+            sandbox: dict[str, Any] = {
                 "enabled": True,
-                "autoAllowBashIfSandboxed": True,
                 "filesystem": {"denyRead": deny_paths},
             }
+            if not self._turn._runner.tainted_by(session.id):
+                sandbox["autoAllowBashIfSandboxed"] = True
+            settings["sandbox"] = sandbox
         # Changes of files come here in every mode, and `may` settles them.
         permission = "plan" if mode == "plan" else "default"
         words = [
@@ -170,6 +184,7 @@ class ClaudeCode:
             return []
 
     async def prompt(self, text: str, images: list[str]) -> Ending:
+        await self._turn._runner._wait_pending_taint(self._turn.session.id)
         arguments = self._arguments(self._turn.session, await self._key_file_names())
         if self._process is not None and (
             arguments != self._started_with or not self._process.is_running
@@ -177,6 +192,7 @@ class ClaudeCode:
             await self._process.stop()
             self._process = None
         if self._process is None:
+            self._reset_process_state()
             self._started_with = arguments
             resume = ["--resume", self.ref] if self.ref else []
             self._process = await AgentProcess.start(
