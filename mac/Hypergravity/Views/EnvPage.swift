@@ -30,7 +30,11 @@ struct EnvPage: View {
             EnvNotices(env: env)
             ScrollView {
                 EnvSections(env: env, only: only, width: width, onText: onText)
+                    // A click on an empty place leaves the field, and that saves it.
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .background { LeavingArea() }
             }
+            .background { LeavingArea() }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onAppear {
@@ -43,4 +47,14 @@ struct EnvPage: View {
         }
         .background { EnvWatch(env: env, files: files) }
     }
+}
+
+/// A click on an empty place leaves the field one was in, as everywhere on the Mac.
+private struct LeavingArea: NSViewRepresentable {
+    final class Area: NSView {
+        override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(nil) }
+    }
+
+    func makeNSView(context: Context) -> Area { Area() }
+    func updateNSView(_ area: Area, context: Context) {}
 }

@@ -104,7 +104,7 @@ private struct EnvSection: View {
                 if hasTitle {
                     Text(verbatim: file.path).type(Sized.mono).foregroundStyle(HG.ink).lineLimit(1).truncationMode(.head).accessibilityAddTraits(.isHeader)
                 }
-                SavingWord(saving: env.saving, alsoIn: env.alsoIn)
+                SavingWord(saving: env.saving, alsoIn: env.alsoIn, isEdited: env.isEdited)
                 if let before = env.before, before.file == file.path {
                     Button(Copy.Files.undo) { env.undo() }.plainButton().accessibilityLabel(Copy.Env.undo(before.name))
                 }
@@ -149,9 +149,11 @@ private struct EnvSection: View {
 struct SavingWord: View {
     let saving: FileWork.Saving
     var alsoIn = 0
+    var isEdited = false
 
     var body: some View {
         switch saving {
+        case .saved where isEdited: word(Copy.Files.edited, HG.muted)
         case .saved: word(alsoIn > 0 ? Copy.Env.savedToo(alsoIn) : Copy.Files.saved, HG.dim)
         case .underWay: word(Copy.Files.saving, HG.dim)
         case .stopped: word(Copy.Files.notSaved, HG.bad)
@@ -207,7 +209,7 @@ private struct EnvRow: View {
             } value: {
                 EnvField(
                     label: Copy.Env.value(of: name.name), visible: visible, prompt: visible == nil ? EnvField.dots : Copy.Env.empty,
-                    onPaste: { env.paste($0, into: row.file) }
+                    onPaste: { env.paste($0, into: row.file) }, onEdit: { env.isEdited = $0 }
                 ) { env.save(row, $0) }
             } signs: {
                 if isSecret {
@@ -285,14 +287,21 @@ struct EnvField: View {
     var prompt = ""
     /// Many lines with names, which are no value.
     var onPaste: ((String) -> Void)?
+    /// What stands here is not what is in the file.
+    var onEdit: (Bool) -> Void = { _ in }
     let onSave: (String) -> Void
 
     @State private var text: String
+    /// Saved already, while the cursor is still in it.
+    @State private var given: String?
     @State private var isOver = false
     @FocusState private var isTyping: Bool
 
-    init(label: String, visible: String?, prompt: String = "", onPaste: ((String) -> Void)? = nil, onSave: @escaping (String) -> Void) {
-        (self.label, self.visible, self.prompt, self.onPaste, self.onSave) = (label, visible, prompt, onPaste, onSave)
+    init(
+        label: String, visible: String?, prompt: String = "", onPaste: ((String) -> Void)? = nil, onEdit: @escaping (Bool) -> Void = { _ in },
+        onSave: @escaping (String) -> Void
+    ) {
+        (self.label, self.visible, self.prompt, self.onPaste, self.onEdit, self.onSave) = (label, visible, prompt, onPaste, onEdit, onSave)
         _text = State(initialValue: visible ?? "")
     }
 
@@ -323,7 +332,15 @@ struct EnvField: View {
                 isTyping = false
             }
             #endif
-            .onChange(of: isTyping) { _, isOn in if !isOn { leave() } }
+            .onChange(of: isTyping) { _, isOn in
+                guard !isOn else { return }
+                if text == given { text = visible ?? "" } else { leave() }
+                given = nil
+                onEdit(false)
+            }
+            .onChange(of: text) { _, new in if isTyping { onEdit(new != visible ?? "" && new != given) } }
+            // Somebody goes on in another window or app, and may start the program there.
+            .onLeavingWindow { if isTyping { leave() } }
             .onChange(of: visible) { _, new in if !isTyping { text = new ?? "" } }
             .onDisappear(perform: leave)
             .padding(.horizontal, 8)
@@ -336,13 +353,35 @@ struct EnvField: View {
     }
 
     private func leave() {
-        guard text != visible ?? "" else { return }
+        guard text != visible ?? "", text != given else { return }
+        given = text
+        onEdit(false)
         if let onPaste, EnvLines.count(text) > 1 {
             onPaste(text)
             text = visible ?? ""
         } else {
             onSave(text)
         }
+    }
+}
+
+extension View {
+    /// The window is no longer the one that gets the keys, or the app is left.
+    func onLeavingWindow(_ action: @escaping () -> Void) -> some View { modifier(LeavingWindow(action: action)) }
+}
+
+private struct LeavingWindow: ViewModifier {
+    let action: () -> Void
+    #if os(iOS)
+    @Environment(\.scenePhase) private var scenePhase
+    #endif
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.onChange(of: scenePhase) { _, phase in if phase != .active { action() } }
+        #else
+        content.onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in action() }
+        #endif
     }
 }
 
@@ -357,7 +396,7 @@ private struct MissingRow: View {
             EnvColumns(nameWidth: nameWidth) {
                 NameText(name: missing.name)
             } value: {
-                EnvField(label: Copy.Env.value(of: missing.name), visible: env.changes[missing.id]?.value ?? "", prompt: Copy.Env.missing, onPaste: { env.paste($0, into: missing.into) }) { env.fill(missing, $0) }
+                EnvField(label: Copy.Env.value(of: missing.name), visible: env.changes[missing.id]?.value ?? "", prompt: Copy.Env.missing, onPaste: { env.paste($0, into: missing.into) }, onEdit: { env.isEdited = $0 }) { env.fill(missing, $0) }
             } signs: {}
             if missing.path != nil || missing.from != nil {
                 Flow(spacing: 14) {
@@ -418,6 +457,8 @@ private struct NewNameRow: View {
             }
         }
         .onChange(of: focus) { _, new in if new == nil { finish() } }
+        .onChange(of: value) { _, new in env.isEdited = !new.isEmpty }
+        .onLeavingWindow(finish)
         .onDisappear(perform: finish)
     }
 

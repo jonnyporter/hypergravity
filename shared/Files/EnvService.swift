@@ -186,7 +186,7 @@ extension EnvName: Decodable {
         name = try box.decode(String.self, forKey: .name)
         value = try box.decodeIfPresent(String.self, forKey: .value)
         line = try box.decodeIfPresent(Int.self, forKey: .line) ?? 0
-        note = try box.decodeIfPresent(String.self, forKey: .note)
+        note = try box.decodeIfPresent(String.self, forKey: .note).flatMap { $0.isEmpty ? nil : $0 }
         isEmpty = try box.decodeIfPresent(Bool.self, forKey: .isEmpty) ?? false
         isRisky = try box.decodeIfPresent(Bool.self, forKey: .isRisky) ?? false
         isPublic = try box.decodeIfPresent(Bool.self, forKey: .isPublic) ?? false
@@ -207,7 +207,7 @@ extension MissingName: Decodable {
         path = try box.decodeIfPresent(String.self, forKey: .path)
         line = try box.decodeIfPresent(Int.self, forKey: .line)
         from = try box.decodeIfPresent(String.self, forKey: .from)
-        note = try box.decodeIfPresent(String.self, forKey: .note)
+        note = try box.decodeIfPresent(String.self, forKey: .note).flatMap { $0.isEmpty ? nil : $0 }
     }
 }
 

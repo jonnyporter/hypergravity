@@ -176,7 +176,7 @@ private struct FileHead: View {
             }
         }
         // A window of its own has its three buttons here.
-        .padding(.leading, onBack == nil ? 84 : 10)
+        .padding(.leading, onBack == nil ? 96 : 10)
         .padding(.trailing, 12)
         .frame(height: 54)
         .background { if onBack == nil { WindowDragArea() } }

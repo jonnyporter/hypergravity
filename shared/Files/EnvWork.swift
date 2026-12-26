@@ -48,6 +48,8 @@ final class EnvWork {
     private(set) var before: Before?
     /// So many copies got the last change too.
     private(set) var alsoIn = 0
+    /// Something is typed in a field and not in the file yet.
+    var isEdited = false
     /// The row whose value was just copied.
     private(set) var copied: String?
 
