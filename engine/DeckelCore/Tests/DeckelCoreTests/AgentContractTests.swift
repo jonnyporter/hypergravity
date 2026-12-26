@@ -246,8 +246,8 @@ struct AgentContractTests {
     }
 
     @Test("kill waits for a slow exit and does not report success while the process is still there", arguments: [
-        ("trap 'sleep 1.2; exit 0' TERM; while :; do sleep 0.1; done", 0),
-        ("trap '' TERM; while :; do sleep 0.1; done", 2),
+        ("trap 'sleep 1.2; exit 0' TERM; for i in $(seq 600); do sleep 0.1; done", 0),
+        ("trap '' TERM; for i in $(seq 600); do sleep 0.1; done", 2),
     ])
     func killExitCode(script: String, expected: Int32) async throws {
         let setup = try Setup("kill")

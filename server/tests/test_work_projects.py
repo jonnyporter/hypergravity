@@ -20,11 +20,13 @@ from hypergravity_server.work_checks import WrittenCheck
 from hypergravity_server.work_projects import ProjectChange, ProjectPicture, StopRequest
 from hypergravity_server.work_steps import StepRefused
 
+# Ends by itself when the tests are cut off: as soon as the folder is gone, or after two minutes.
 SERVER = """
-import socket, sys, time
+import os, socket, sys, time
 s = socket.socket(); s.bind(("127.0.0.1", 0)); s.listen()
 open("port", "w").write(str(s.getsockname()[1]))
-while True: time.sleep(0.2)
+end = time.time() + 120
+while time.time() < end and os.path.exists("port"): time.sleep(0.2)
 """
 
 

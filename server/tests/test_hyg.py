@@ -51,6 +51,15 @@ def git(folder: Path, *args: str) -> str:
     return subprocess.run(["git", *who, *args], cwd=folder, check=True, capture_output=True, text=True).stdout
 
 
+# Runs a script, and is gone as soon as nobody holds its input any more, also when the tests are cut off.
+ENDS_WITH_THE_TEST = """
+import os, runpy, sys, threading
+threading.Thread(target=lambda: (sys.stdin.buffer.read(), os._exit(0)), daemon=True).start()
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
 class Home:
     """A Mac of its own: settings, a helper, models, and a folder under Git."""
 
@@ -79,7 +88,9 @@ class Home:
         }
         fake = [str(SUPPORT / "fake_lmstudio.py"), "--port", str(self.model_port), "--state", str(self.state), "--delay", "0.002"]
         self._running = [
-            subprocess.Popen([sys.executable, *fake], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL),
+            subprocess.Popen(
+                [sys.executable, "-c", ENDS_WITH_THE_TEST, *fake], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            ),
             subprocess.Popen(
                 [sys.executable, "-m", "hypergravity_server.cli", "--app-owned", "--no-lms-autostart", "--port", str(self.port)],
                 env=self.env, cwd=root, stdin=subprocess.PIPE, stdout=(root / "helper.log").open("wb"), stderr=subprocess.STDOUT,
@@ -571,7 +582,8 @@ def test_the_project_and_what_runs(home: Home) -> None:
     assert "Another name" in shown.stdout and texts.has_arrived("main") in shown.stdout
     assert json.loads(home.hyg(folder, "project", "--json").stdout)["name"] == "whole"
 
-    server = subprocess.Popen(["/usr/bin/python3", "-m", "http.server", str(port := free_port()), "--bind", "127.0.0.1"], cwd=copy, stderr=subprocess.DEVNULL)
+    code = f"import socket, time; s = socket.create_server(('127.0.0.1', {(port := free_port())})); time.sleep(120)"
+    server = subprocess.Popen(["/usr/bin/python3", "-c", code], cwd=copy)
     try:
         until(lambda: f"port {port}" in home.hyg(folder, "running").stdout)
         assert home.hyg(folder, "running", "--stop", "1").returncode == 1

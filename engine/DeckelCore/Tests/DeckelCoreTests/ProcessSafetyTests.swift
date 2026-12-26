@@ -6,10 +6,11 @@ import Testing
 /// Signals are only ever sent to processes these tests start themselves.
 @Suite("Process safety")
 struct ProcessSafetyTests {
-    private func start(_ executable: String, _ arguments: [String]) throws -> Process {
+    private func start(_ executable: String, _ arguments: [String], input: Pipe? = nil) throws -> Process {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
+        if let input { process.standardInput = input }
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         try process.run()
@@ -50,11 +51,12 @@ struct ProcessSafetyTests {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let file = folder.appendingPathComponent("raider-invite.txt")
         try Data("x".utf8).write(to: file)
-        let child = try start("/usr/bin/tail", ["-f", file.path])
-        defer { child.terminate(); child.waitUntilExit(); try? FileManager.default.removeItem(at: folder) }
+        // Waits for its input, so it is gone as well when the test is cut off.
+        let input = Pipe(), child = try start("/bin/cat", [file.path, "-"], input: input)
+        defer { child.terminate(); child.waitUntilExit(); try? FileManager.default.removeItem(at: folder); withExtendedLifetime(input) {} }
         try await Task.sleep(for: .milliseconds(300))
         let rows = await ProcessDeckService().sample(workspaces: [])
-        #expect(rows.first { $0.key.pid == child.processIdentifier } == nil)
+        #expect(child.isRunning && rows.first { $0.key.pid == child.processIdentifier } == nil)
     }
 
     @Test("Agents and dev servers started through an interpreter are recognised")
