@@ -113,6 +113,10 @@ def test_200_sessions_with_pinned_needs_you_all_returned(
 ) -> None:
     target_id = "session-60"
 
+    # Keep the database and its changing journal outside the project being indexed.
+    project = tmp_path / "project"
+    project.mkdir()
+
     async def fill() -> None:
         db: Database = client.app.state.db  # type: ignore[attr-defined]
         work = client.app.state.work  # type: ignore[attr-defined]
@@ -121,7 +125,7 @@ def test_200_sessions_with_pinned_needs_you_all_returned(
             made = await db.create_session(
                 session_id=sid,
                 title=f"Session {number}",
-                workspace_path=str(tmp_path),
+                workspace_path=str(project),
                 agent_id="claude",
                 agent_mode="agent",
                 model_id="default",
@@ -136,7 +140,7 @@ def test_200_sessions_with_pinned_needs_you_all_returned(
             arch = await db.create_session(
                 session_id=f"archived-{number}",
                 title=f"Archived {number}",
-                workspace_path=str(tmp_path),
+                workspace_path=str(project),
                 agent_id="claude",
                 agent_mode="agent",
                 model_id="default",
@@ -154,7 +158,7 @@ def test_200_sessions_with_pinned_needs_you_all_returned(
     item = next(s for s in sessions if s["id"] == target_id)
     assert item["pinned"] is True
     assert item["work"]["state"] == "needs_you"
-    assert item["project_path"] == os.path.realpath(tmp_path)
+    assert item["project_path"] == os.path.realpath(project)
     assert item["branch"] == "hyg/pinned-60"
     assert item["work"]["asks"] is None
 

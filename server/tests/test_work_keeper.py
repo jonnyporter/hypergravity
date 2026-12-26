@@ -337,11 +337,15 @@ def test_the_api_serves_the_state(client: TestClient, tmp_path: Path) -> None:
 
 
 def test_a_long_list_answers_at_once(client: TestClient, tmp_path: Path) -> None:
+    # Keep the database and its changing journal outside the project being indexed.
+    project = tmp_path / "project"
+    project.mkdir()
+
     async def fill() -> None:
         db = client.app.state.db  # type: ignore[attr-defined]
         for number in range(200):
             made = await db.create_session(
-                title=f"Session {number}", workspace_path=str(tmp_path), agent_id="claude", agent_mode="agent",
+                title=f"Session {number}", workspace_path=str(project), agent_id="claude", agent_mode="agent",
                 model_id="default",
             )  # fmt: skip
             await client.app.state.work.created(made)  # type: ignore[attr-defined]
