@@ -21,6 +21,8 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import quote
 
+from websockets.exceptions import ConnectionClosed
+
 from .. import words
 from ..config import get_db_path
 from ..lifecycle import lock_path_for
@@ -766,3 +768,362 @@ def _program_lines(desk: Desk, programs: list[dict[str, Any]], *, with_place: bo
         lines.append(f"{mark} {name:<{room}}  {port:<{wide}}  {screen.dim(', '.join(about))}{note}")
         lines.append(f"    {screen.dim(one_line(program['command'], max(20, screen.width - 6)))}")
     return lines
+
+
+# ----------------------------------------------------------- agreed and review
+
+
+def _pos_int(value: Any) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return None
+
+
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _format_location(path: str, line: Any) -> str:
+    clean_path = plain(path, strict=True)
+    line_num = _pos_int(line)
+    return f"{clean_path}:{line_num}" if line_num is not None else clean_path
+
+
+def _has_agreed_edits(args: argparse.Namespace) -> bool:
+    return any(
+        getattr(args, name, None) is not None
+        for name in ("goal", "decisions", "boundaries", "clear_failed")
+    )
+
+
+def check_agreed_args(args: argparse.Namespace) -> None:
+    """Rejects invalid `hyg agreed` flags before contacting the helper."""
+    revision = getattr(args, "revision", None)
+    if revision is not None and revision < 0:
+        raise HygProblem(hyg_words.AGREED_REVISION_NEGATIVE)
+    if revision is not None and not _has_agreed_edits(args):
+        raise HygProblem(hyg_words.AGREED_REVISION_NEEDS_EDIT)
+    clear_failed = getattr(args, "clear_failed", None)
+    if clear_failed is not None and not clear_failed.strip():
+        raise HygProblem(hyg_words.AGREED_CLEAR_FAILED_EMPTY)
+
+
+_REVIEW_WAIT_SECONDS = 195.0
+_REVIEW_POLL_SECONDS = 5.0
+
+
+def _dropped_items(current: dict[str, Any], key: str, replacement: list[str] | None) -> list[str]:
+    if replacement is None:
+        return []
+    old_items = [str(item) for item in (current.get(key) or ()) if str(item).strip()]
+    kept = {item.strip() for item in replacement if item.strip()}
+    return [item for item in old_items if item.strip() not in kept]
+
+
+def _format_dropped(dropped: list[tuple[str, list[str]]]) -> str:
+    lines: list[str] = []
+    for heading, items in dropped:
+        lines.append(hyg_words.agreed_replaces(heading.lower()))
+        lines += [f"  - {plain(item, strict=True)}" for item in items]
+    return "\n".join(lines)
+
+
+async def agreed(desk: Desk) -> int:
+    """Shows or edits what was agreed for a session."""
+    args = desk.args
+    check_agreed_args(args)
+    session = await desk.session()
+    path = f"/api/sessions/{session['id']}/agreed"
+    _name_it(desk, session)
+    dropped: list[tuple[str, list[str]]] = []
+    confirmed = False
+    if not _has_agreed_edits(args):
+        found = await desk.mac.get(path)
+    else:
+        if args.revision is not None:
+            revision = args.revision
+        else:
+            current = await desk.mac.get(path)
+            raw_rev = current.get("revision") if isinstance(current, dict) else None
+            if not _is_int(raw_rev):
+                raise HygProblem(hyg_words.AGREED_OLD_HELPER)
+            revision = raw_rev
+            if isinstance(current, dict):
+                for heading, key, replacement in (
+                    (hyg_words.AGREED_DECISIONS, "decisions", args.decisions),
+                    (hyg_words.AGREED_BOUNDARIES, "boundaries", args.boundaries),
+                ):
+                    if lost := _dropped_items(current, key, replacement):
+                        dropped.append((heading, lost))
+        if dropped and not args.json and desk.keyboard is not None:
+            desk.screen.say(_format_dropped(dropped), "asked")
+            if not await desk.confirm(hyg_words.AGREED_REPLACE_CONFIRM):
+                return FAILED
+            confirmed = True
+        body: dict[str, Any] = {"revision": revision}
+        if args.goal is not None:
+            body["goal"] = args.goal
+        if args.decisions is not None:
+            body["decisions"] = list(args.decisions)
+        if args.boundaries is not None:
+            body["boundaries"] = list(args.boundaries)
+        if args.clear_failed is not None:
+            body["clear_failed_try_id"] = args.clear_failed.strip()
+        found = await desk.mac.patch(path, body)
+        if dropped and not args.json and not confirmed:
+            desk.screen.say(_format_dropped(dropped))
+    if not isinstance(found, dict):
+        raise HygProblem(hyg_words.AGREED_OLD_HELPER)
+    if args.json:
+        _json(desk, found)
+        return DONE
+    _print_agreed(desk.screen, found)
+    return DONE
+
+
+def _print_agreed(screen: Screen, found: dict[str, Any]) -> None:
+    goal = str(found.get("goal") or "").strip()
+    if goal:
+        screen.tell(f"{screen.bold(hyg_words.AGREED_GOAL)}  {plain(goal, strict=True)}")
+    else:
+        screen.tell(screen.dim(hyg_words.AGREED_NO_GOAL))
+
+    meta: list[str] = []
+    if _is_int(found.get("revision")):
+        meta.append(f"revision {found['revision']}")
+    if stamp := when(found.get("updated_at")):
+        meta.append(stamp)
+    if meta:
+        screen.tell(screen.dim(", ".join(meta)))
+
+    for heading, key in (
+        (hyg_words.AGREED_DECISIONS, "decisions"),
+        (hyg_words.AGREED_BOUNDARIES, "boundaries"),
+    ):
+        items = [str(item) for item in (found.get(key) or ()) if str(item).strip()]
+        if items:
+            screen.tell(f"\n{screen.bold(heading)}")
+            for item in items:
+                screen.tell(f"  - {plain(item, strict=True)}")
+
+    checks = [plain(str(name), strict=True) for name in (found.get("checks") or ()) if str(name).strip()]
+    if checks:
+        screen.tell(f"\n{screen.bold(hyg_words.AGREED_CHECKS)}  {', '.join(checks)}")
+
+    tries = [item for item in (found.get("failed_tries") or ()) if isinstance(item, dict)]
+    if tries:
+        screen.tell(f"\n{screen.bold(hyg_words.AGREED_FAILED_TRIES)}")
+        for entry in tries:
+            entry_id = plain(str(entry.get("id") or ""), strict=True)
+            summary = plain(str(entry.get("summary") or ""), strict=True)
+            head = f"  {screen.dim(entry_id)}  {summary}" if entry_id else f"  {summary}"
+            screen.tell(head)
+            details = [
+                plain(str(part), strict=True)
+                for part in (entry.get("reason"), entry.get("agent_id"), when(entry.get("at")))
+                if part
+            ]
+            if files := [plain(str(f), strict=True) for f in (entry.get("files") or ()) if f]:
+                details.append(", ".join(files))
+            if details:
+                screen.tell(f"    {screen.dim(', '.join(details))}")
+
+
+async def _run_review(desk: Desk, session_id: str, path: str) -> dict[str, Any]:
+    async with desk.mac.live(session_id) as live:
+        started = await desk.mac.post(f"{path}/review", {}, limit=60)
+        current = started if isinstance(started, dict) else {}
+        if current.get("state") != "running":
+            return await desk.mac.get(f"{path}/changes", limit=60)
+        agent_label = plain(str(current.get("agent_id") or ""), strict=True)
+        status = hyg_words.review_running(agent_label) if agent_label else hyg_words.REVIEW_RUNNING
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + _REVIEW_WAIT_SECONDS
+        async with _waiting(desk.screen, status):
+            try:
+                while True:
+                    remaining = deadline - loop.time()
+                    if remaining <= 0:
+                        raise HygProblem(hyg_words.REVIEW_TIMED_OUT)
+                    try:
+                        raw = await asyncio.wait_for(live.recv(), timeout=min(_REVIEW_POLL_SECONDS, remaining))
+                    except TimeoutError:
+                        found = await desk.mac.get(f"{path}/changes", limit=60)
+                        latest = found.get("review") if isinstance(found, dict) else None
+                        if isinstance(latest, dict) and latest.get("state") == "running":
+                            current = latest
+                            continue
+                        return found
+                    event = json.loads(raw)
+                    if event.get("type") != "review_updated" or not isinstance(event.get("review"), dict):
+                        continue
+                    candidate = event["review"]
+                    if candidate.get("state") == "running":
+                        current = candidate
+                        label = plain(str(current.get("agent_id") or ""), strict=True)
+                        desk.screen.status(hyg_words.review_running(label) if label else hyg_words.REVIEW_RUNNING)
+                        continue
+                    found = await desk.mac.get(f"{path}/changes", limit=60)
+                    latest = found.get("review") if isinstance(found, dict) else None
+                    if isinstance(latest, dict) and latest.get("state") == "running":
+                        current = latest
+                        continue
+                    return found
+            except ConnectionClosed as exc:
+                raise HygProblem(hyg_words.REVIEW_LOST_CONNECTION) from exc
+            except asyncio.CancelledError:
+                with contextlib.suppress(HygProblem):
+                    await desk.mac.delete(f"{path}/review")
+                raise
+
+
+async def review(desk: Desk) -> int:
+    """Shows test guard findings, read-first places/touches, and review notes."""
+    args = desk.args
+    session = await desk.session()
+    path = f"/api/sessions/{session['id']}"
+    _name_it(desk, session)
+    found = await _run_review(desk, session["id"], path) if args.run else await desk.mac.get(f"{path}/changes", limit=60)
+    if not isinstance(found, dict):
+        found = {}
+    findings = [item for item in (found.get("guard_findings") or ()) if isinstance(item, dict)]
+    read_first = found.get("read_first") if isinstance(found.get("read_first"), dict) else None
+    review_data = found.get("review") if isinstance(found.get("review"), dict) else None
+    blocked = any(item.get("clear") is True for item in findings)
+    incomplete_run = bool(args.run and (review_data is None or review_data.get("state") != "done"))
+    if args.json:
+        _json(
+            desk,
+            {
+                "tree": found.get("tree"),
+                "guard_findings": findings,
+                "read_first": read_first,
+                "review": review_data,
+            },
+        )
+        return FAILED if blocked or incomplete_run else DONE
+    _print_review(desk.screen, findings, read_first, review_data)
+    return FAILED if blocked or incomplete_run else DONE
+
+
+def _print_review(
+    screen: Screen,
+    findings: list[dict[str, Any]],
+    read_first: dict[str, Any] | None,
+    review_data: dict[str, Any] | None,
+) -> None:
+    sections = 0
+    if findings:
+        _print_guard_findings(screen, findings)
+        sections += 1
+    if read_first and any(read_first.get(key) for key in ("places", "touches", "folded")):
+        if sections:
+            screen.tell("")
+        _print_read_first(screen, read_first)
+        sections += 1
+    if review_data and review_data.get("state") not in (None, "", "idle"):
+        if sections:
+            screen.tell("")
+        _print_review_notes(screen, review_data)
+        sections += 1
+    if not sections:
+        screen.tell(hyg_words.REVIEW_NONE)
+
+
+def _print_guard_findings(screen: Screen, findings: list[dict[str, Any]]) -> None:
+    ordered = sorted(findings, key=lambda item: 0 if item.get("clear") is True else 1)
+    screen.tell(screen.bold(hyg_words.REVIEW_TEST_GUARD))
+    for item in ordered:
+        is_clear = item.get("clear") is True
+        mark = screen.bad("×") if is_clear else screen.accent("○")
+        level = screen.bad(hyg_words.REVIEW_BLOCKED) if is_clear else screen.dim(hyg_words.REVIEW_WARNING)
+        where = _format_location(str(item.get("path") or ""), item.get("after_line") or item.get("before_line"))
+        meta = [
+            plain(str(part), strict=True)
+            for part in (item.get("name"), item.get("kind"))
+            if part
+        ]
+        detail = f"  {screen.dim(', '.join(meta))}" if meta else ""
+        screen.tell(f"{mark} {where}  {level}{detail}")
+        if fact := str(item.get("fact") or "").strip():
+            screen.tell(f"    {plain(fact, strict=True)}")
+        for key, prefix, paint in (("before", "-", screen.bad), ("after", "+", screen.good)):
+            text = str(item.get(key) or "")
+            if text:
+                for line in plain(text, strict=True).split("\n"):
+                    screen.tell(f"    {paint(f'{prefix} {line}')}")
+
+
+def _print_read_first(screen: Screen, read_first: dict[str, Any]) -> None:
+    total = _pos_int(read_first.get("total"))
+    heading = screen.bold(hyg_words.REVIEW_READ_FIRST)
+    if total is not None:
+        heading += f"  {screen.dim(count(total, 'line'))}"
+    screen.tell(heading)
+    touches = [item for item in (read_first.get("touches") or ()) if isinstance(item, dict)]
+    for touch in touches:
+        kind = str(touch.get("kind") or "")
+        label = hyg_words.REVIEW_TOUCH_LABELS.get(kind, plain(kind, strict=True).replace("_", " "))
+        where = _format_location(str(touch.get("path") or ""), touch.get("line"))
+        detail = plain(str(touch.get("detail") or ""), strict=True)
+        suffix = f"  {screen.dim(detail)}" if detail else ""
+        screen.tell(f"  {screen.accent(label)}  {where}{suffix}")
+        callers = [plain(str(c), strict=True) for c in (touch.get("callers") or ()) if c]
+        if callers:
+            screen.tell(f"    {screen.dim('callers: ' + ', '.join(callers))}")
+    places = [item for item in (read_first.get("places") or ()) if isinstance(item, dict)]
+    for place in places:
+        path = plain(str(place.get("path") or ""), strict=True)
+        first = _pos_int(place.get("first"))
+        last = _pos_int(place.get("last"))
+        if first is not None and last is not None and last != first:
+            where = f"{path}:{first}-{last}"
+        elif first is not None:
+            where = f"{path}:{first}"
+        else:
+            where = path
+        reason = plain(str(place.get("reason") or ""), strict=True)
+        side = " (before)" if place.get("side") == "base" else ""
+        suffix = f"  {screen.dim(reason + side)}" if (reason or side) else ""
+        screen.tell(f"  {where}{suffix}")
+    folded = [item for item in (read_first.get("folded") or ()) if isinstance(item, dict)]
+    if folded:
+        folded_paths = {str(item["path"]) for item in folded if item.get("path")}
+        folded_count = len(folded_paths) if folded_paths else len(folded)
+        screen.tell(screen.dim(f"  {count(folded_count, 'file')} folded"))
+
+
+def _print_review_notes(screen: Screen, review_data: dict[str, Any]) -> None:
+    state = str(review_data.get("state") or "")
+    is_stale = review_data.get("is_stale") is True
+    meta: list[str] = []
+    if agent_id := plain(str(review_data.get("agent_id") or ""), strict=True):
+        meta.append(agent_id)
+    if state and state != "done":
+        meta.append(plain(state, strict=True))
+    if is_stale:
+        meta.append(hyg_words.REVIEW_STALE)
+    heading = screen.bold(hyg_words.REVIEW_NOTES)
+    if meta:
+        heading += f"  {screen.dim(', '.join(meta))}"
+    screen.tell(heading)
+    summary = str(review_data.get("summary") or "").strip()
+    if summary:
+        shown = plain(summary, strict=True)
+        if state == "failed":
+            shown = screen.bad(shown)
+        elif is_stale:
+            shown = screen.dim(shown)
+        screen.tell(f"  {shown}")
+    notes = [item for item in (review_data.get("notes") or ()) if isinstance(item, dict)]
+    for note in notes:
+        where = _format_location(str(note.get("path") or ""), note.get("line"))
+        kind = plain(str(note.get("kind") or ""), strict=True)
+        text = plain(str(note.get("text") or ""), strict=True)
+        parts = [where]
+        if kind:
+            parts.append(kind)
+        if text:
+            parts.append(text)
+        line = "  ".join(parts)
+        screen.tell(f"  {screen.dim(line) if is_stale else line}")

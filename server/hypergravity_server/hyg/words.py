@@ -876,3 +876,63 @@ def decision_put_aside(title: str) -> str:
 
 def decision_later(title: str, until_text: str) -> str:
     return f"Put aside “{title}” {until_text[0].lower()}{until_text[1:]}."  # words: draft
+
+
+# ----------------------------------------------------------- agreed and review
+
+# Continuation lines in `hyg help` for `hyg agreed` and `hyg review`. 80 characters in a line at most.
+# words: draft
+HELP_EXT = """\
+  hyg agreed           show or edit goal, decisions, and boundaries
+                       --goal TEXT, --clear-failed ID, --revision N
+                       --decision TEXT, --boundary TEXT (replace whole list)
+  hyg review           show test guard findings, read-first places, and notes
+                       --run starts a second-agent review"""
+
+# Labels and messages for `hyg agreed`.
+AGREED_GOAL = "Goal"  # words: draft
+AGREED_NO_GOAL = "No agreed goal yet"  # words: draft
+AGREED_DECISIONS = "Decisions"  # words: draft
+AGREED_BOUNDARIES = "Boundaries"  # words: draft
+AGREED_CHECKS = "Checks"  # words: draft
+AGREED_FAILED_TRIES = "Tried and failed"  # words: draft
+AGREED_REVISION_NEGATIVE = "Revision must be 0 or greater."  # words: draft
+AGREED_REVISION_NEEDS_EDIT = "Use --revision with --goal, --decision, --boundary, or --clear-failed."  # words: draft
+AGREED_CLEAR_FAILED_EMPTY = "Name the failed attempt ID to clear: --clear-failed ID."  # words: draft
+AGREED_OLD_HELPER = "Hypergravity is older than this version of hyg. Update the app."  # words: draft
+AGREED_REPLACE_CONFIRM = "Replace these items?"  # words: draft
+
+
+# Warning before or after replacing existing decisions or boundaries.
+def agreed_replaces(kind: str) -> str:
+    return f"Replaces existing {kind}. Dropped:"  # words: draft
+
+# Labels and messages for `hyg review`.
+REVIEW_TEST_GUARD = "Test guard"  # words: draft
+REVIEW_BLOCKED = "blocked"  # words: draft
+REVIEW_WARNING = "warning"  # words: draft
+REVIEW_READ_FIRST = "Read first"  # words: draft
+REVIEW_NOTES = "Review"  # words: draft
+REVIEW_STALE = "out of date after edits"  # words: draft
+REVIEW_RUNNING = "Reviewing changes against goal"  # words: draft
+REVIEW_LOST_CONNECTION = "Lost connection to Hypergravity while reviewing."  # words: draft
+REVIEW_TIMED_OUT = "Review timed out before finishing."  # words: draft
+REVIEW_NONE = "No test guard findings, read-first places, or review notes."  # words: draft
+REVIEW_TOUCH_LABELS = {  # words: draft
+    "auth": "sign-in",
+    "money": "money",
+    "key": "keys",
+    "database": "database",
+    "command": "command",
+    "address": "network address",
+    "package": "packages",
+    "build": "build",
+    "agent": "agent",
+    "deleted": "deleted",
+    "interface": "interface",
+}
+
+
+# Status line while `hyg review --run` waits for a named reviewer.
+def review_running(agent: str) -> str:
+    return f"Reviewing changes with {agent}"  # words: draft

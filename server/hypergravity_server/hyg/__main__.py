@@ -88,7 +88,11 @@ hyg ls. Press Ctrl-C to stop a run, or twice to exit. If your message starts
 like a command, run: hyg run "stop the timer when the page closes".
 """.replace(
     "{finished}",
-    texts.HELP_WITH_FINISHED_WORK.replace("missing lines\n", f"missing lines\n{hyg_words.HELP_WITH_PROJECT}\n", 1),
+    texts.HELP_WITH_FINISHED_WORK.replace(
+        "missing lines\n", f"missing lines\n{hyg_words.HELP_WITH_PROJECT}\n", 1
+    ).replace(
+        "  Commands exit 1", f"{hyg_words.HELP_EXT}\n  Commands exit 1", 1
+    ),
 ).replace("{load_context}", _LOAD_CONTEXT_HELP).replace("{files}", hyg_words.HELP_WITH_FILES).replace("{tools}", tools.HELP_WITH_TOOLS).replace("{list_extra}", hyg_words.HELP_LIST_EXTRA).replace("{decisions_help}", hyg_words.HELP_DECISIONS)
 
 
@@ -216,7 +220,15 @@ def _parsers() -> dict[str, tuple[argparse.ArgumentParser, Action]]:
     running = add("running", work.running)
     running.add_argument("--stop", type=int, metavar="PORT")
     running.add_argument("--force", action="store_true")
-    for name in ("check", "clash", "fix", "land", "clean-up", "project", "running"):
+    agreed = add("agreed", work.agreed, on_session=True)
+    agreed.add_argument("--goal")
+    agreed.add_argument("--decision", action="append", dest="decisions")
+    agreed.add_argument("--boundary", action="append", dest="boundaries")
+    agreed.add_argument("--clear-failed", dest="clear_failed")
+    agreed.add_argument("--revision", type=int)
+    review = add("review", work.review, on_session=True)
+    review.add_argument("--run", action="store_true")
+    for name in ("check", "clash", "fix", "land", "clean-up", "project", "running", "agreed", "review"):
         made[name][0].add_argument("--json", action="store_true")
     add("status", c.status)
     agents = add("agents", c.agents)
@@ -301,6 +313,8 @@ def read(argv: list[str]) -> tuple[str, argparse.Namespace, Action]:
     args = parser.parse_intermixed_args(rest)
     if name == "project":
         work.check_project_args(args)
+    elif name == "agreed":
+        work.check_agreed_args(args)
     elif name == "tools":
         tools.check_tools_args(args)
     if name in (*_STARTS, "go"):
