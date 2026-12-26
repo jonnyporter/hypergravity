@@ -595,6 +595,37 @@ CREATE INDEX IF NOT EXISTS idx_copy_setup_runs_session
     ON copy_setup_runs(session_id);
 """
 
+
+def _keep_new_fields(table: str, key: str, column: str, old_fields: str) -> str:
+    """The previous helper updates a whole JSON object and omits defaults. We replace the row
+    instead, so only older writes need this trigger. Keep what that version could never edit."""
+    known = ", ".join(f"'{field}'" for field in old_fields.split())
+    missing = f"key NOT IN ({known}) AND (NEW.{column} -> key) IS NULL"
+    return f"""
+    CREATE TRIGGER IF NOT EXISTS keep_{table}_fields AFTER UPDATE OF {column} ON {table}
+    WHEN json_valid(OLD.{column}) AND json_valid(NEW.{column})
+         AND EXISTS (SELECT 1 FROM json_each(OLD.{column}) WHERE {missing})
+    BEGIN
+        UPDATE {table} SET {column} = (
+            SELECT json_group_object(key, json(raw)) FROM (
+                SELECT key, NEW.{column} -> key AS raw FROM json_each(NEW.{column})
+                UNION ALL
+                SELECT key, OLD.{column} -> key AS raw FROM json_each(OLD.{column}) WHERE {missing}
+            )
+        ) WHERE {key} = NEW.{key};
+    END;
+    """
+
+
+# Fields written by Project and WorkRecord in the installed release (fcc08ae).
+SCHEMA_SQL += _keep_new_fields("projects", "path", "project_json", "always_allowed lands_by checks checks_by_itself")
+SCHEMA_SQL += _keep_new_fields(
+    "session_work", "session_id", "record_json",
+    "folder is_copy root project target start touched run_files seen facts limit not_landed landing_pending "
+    "others request can_go_back proven in_trash sorted_out by_hand",
+)
+
+
 _SESSION_MIGRATIONS: list[tuple[str, str]] = [
     ("agent_mode", "TEXT NOT NULL DEFAULT 'agent'"),
     ("sandbox_policy", "TEXT NOT NULL DEFAULT 'workspace'"),
@@ -2067,8 +2098,7 @@ class Database:
                 await conn.execute("BEGIN IMMEDIATE")
                 try:
                     await conn.execute(
-                        "INSERT INTO session_work (session_id, record_json) VALUES (?, ?) "
-                        "ON CONFLICT (session_id) DO UPDATE SET record_json = excluded.record_json",
+                        "INSERT OR REPLACE INTO session_work (session_id, record_json) VALUES (?, ?)",
                         (session_id, cleaned),
                     )
                     await self._sync_session_search_row(conn, session_id, record_json=cleaned)
@@ -2084,8 +2114,7 @@ class Database:
 
     async def save_project(self, path: str, project_json: str) -> None:
         await self._save_pair(
-            "INSERT INTO projects (path, project_json) VALUES (?, ?) "
-            "ON CONFLICT (path) DO UPDATE SET project_json = excluded.project_json",
+            "INSERT OR REPLACE INTO projects (path, project_json) VALUES (?, ?)",
             (path, project_json),
         )
 
