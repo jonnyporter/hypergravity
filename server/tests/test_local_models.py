@@ -362,6 +362,10 @@ def test_a_part_of_a_larger_model_is_no_chat_model(tmp_path: Path) -> None:
     lib._notes.known.clear()
     assert {Path(e.found.path).name for e in lib.look()} == {"chat"}
     assert [p.left_out for p in lib.places() if p.kind == "added"] == [1]
+    # Some makers have a description of their own, with the name of the part in it.
+    (music / "config.json").write_text('{"model": "song", "lm": {"made_by": "somebody"}}')
+    lib._notes.known.clear()
+    assert {Path(e.found.path).name for e in lib.look()} == {"chat"}
 
 
 def test_what_was_read_is_kept_until_the_file_changes(tmp_path: Path) -> None:

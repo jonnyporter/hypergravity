@@ -39,7 +39,7 @@ from .process import Helper
 
 _FILE = "models.json"
 # Raise it when `Found` changes, so that everything is read again.
-_FORM = 8
+_FORM = 9
 # So many drives may hang at once before a look gives up.
 _MOST_SILENT = 5
 DEFAULTS: dict[str, Any] = {

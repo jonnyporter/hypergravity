@@ -484,10 +484,10 @@ def _mlx_shape(config: dict[str, Any], inner: dict[str, Any]) -> dict[str, Any]:
 
 def _is_part(folder: Path) -> bool:
     """Whether it belongs to a larger model, one that makes music or pictures for example. Such a
-    model says so in the folder above."""
+    model says so in the folder above, often with the name of this one."""
     above = read_json(folder.parent / "config.json")
     return (folder.parent / "model_index.json").exists() or any(
-        name in above for name in ("components", "model_type", "architectures", "_class_name")
+        name in above for name in ("components", "model_type", "architectures", "_class_name", folder.name)
     )
 
 
