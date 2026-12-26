@@ -5,6 +5,7 @@ struct ProjectPageView<Sections: View, Extras: View>: View {
     @ObservedObject var work: ProjectWork
     let sessions: [SessionSummary]
     var isHelperUnavailable = false
+    var canRevokeCommands = true
     let onOpenPiece: (String) -> Void
     let onOpenCheckpoint: (ProjectCheckpoint) -> Void
     /// Supplied on Mac to open local server ports and root HTML pages in the browser.
@@ -904,20 +905,28 @@ struct ProjectPageView<Sections: View, Extras: View>: View {
                     .padding(.bottom, 4)
                     .overlay(alignment: .top) { if showsLandingPreference { Rule() } }
                 ForEach(Array(picture.alwaysAllowed.enumerated()), id: \.offset) { index, command in
-                    allowedCommandRow(command, hasRule: index > 0)
+                    allowedCommandRow(command, picture: picture, hasRule: index > 0)
                 }
             }
             Rule()
         }
     }
 
-    private func allowedCommandRow(_ command: String, hasRule: Bool) -> some View {
+    private func allowedCommandRow(_ command: String, picture: ProjectPicture, hasRule: Bool) -> some View {
         let isRemoving = work.removingAllowedCommands.contains(command)
-        let label = HStack(alignment: .firstTextBaseline, spacing: 8) {
+        let label = VStack(alignment: .leading, spacing: 4) {
             Text(verbatim: command)
                 .type(Sized.mono)
                 .foregroundStyle(HG.ink)
                 .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Text(verbatim: picture.name)
+                if let since = picture.allowedSince[command] {
+                    Text(Date(timeIntervalSince1970: since), format: .dateTime.year().month().day().hour().minute())
+                }
+            }
+            .type(Sized.note)
+            .foregroundStyle(HG.muted)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 8)
@@ -927,7 +936,7 @@ struct ProjectPageView<Sections: View, Extras: View>: View {
             Task { await work.removeAllowedCommand(command) }
         }
         .plainButton()
-        .disabled(isRemoving || isReadOnly)
+        .disabled(isRemoving || isReadOnly || !canRevokeCommands)
         .fixedSize()
 
         return Group {

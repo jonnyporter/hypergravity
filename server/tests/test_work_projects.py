@@ -145,11 +145,15 @@ async def test_what_is_chosen(office: Office) -> None:  # noqa: F811
     await office.keeper.always_allow(session.id, "ls")
     before = await looked(office)
     assert before.always_allowed == ["npm test", "ls"] and before.lands_by == "merge" and not before.takes_requests
+    assert office.keeper.is_always_allowed(session, "ls")
+    assert set(before.allowed_since) == {"npm test", "ls"}
     npm = next(check for check in before.checks if check.command == "npm test")
     assert not any(check.is_chosen for check in before.checks)
 
     change = ProjectChange(checks=[npm.id, WrittenCheck(command="true", name="Nothing")], no_longer_allowed=["ls", "rm"])
     after = await projects.change(path, change)
+    assert not office.keeper.is_always_allowed(session, "ls")
+    assert after.allowed_since == {"npm test": before.allowed_since["npm test"]}
     assert {check.name for check in after.checks if check.is_chosen} == {npm.name, "Nothing"} and after.always_allowed == ["npm test"]
     # A session in a copy has the same ones.
     listed = (await office.keeper.checker.listed(session)).checks

@@ -651,7 +651,8 @@ FIRST_START_NO_WORKER = (
 # words: draft
 HELP_WITH_PROJECT = _i.Word("hyg.HELP_WITH_PROJECT", """\
                        --open [FOLDER], init, checkpoints, save [LABEL]
-                       restore ID [--file PATH] [--undo]""")
+                       restore ID [--file PATH] [--undo]
+                       --allowed lists commands, --revoke COMMAND asks again""")  # words: draft
 
 # Usage errors for `hyg project` subcommands and flags.
 # words: draft

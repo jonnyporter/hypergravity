@@ -595,6 +595,17 @@ def test_from_the_checks_to_main(home: Home) -> None:
 
 
 @pytest.mark.skipif(ENGINE is None, reason="The engine is not built: swift build --package-path engine")
+def test_project_permissions(home: Home) -> None:
+    folder = home.folder("allowed")
+    picture = home.api("PATCH", "/api/project", params={"path": str(folder)}, json={"add_always_allowed": ["npm test"]})
+    since = picture["allowed_since"]["npm test"]
+    rows = json.loads(home.hyg(folder, "project", "--allowed", "--json").stdout)
+    assert rows == [{"command": "npm test", "project": picture["path"], "since": since}]
+    assert "npm test" in home.hyg(folder, "project", "--allowed").stdout
+    assert home.hyg(folder, "project", "--revoke", "npm test").returncode == 0
+    assert json.loads(home.hyg(folder, "project", "--allowed", "--json").stdout) == []
+
+
 def test_the_project_and_what_runs(home: Home) -> None:
     folder = home.folder("whole")
     home.hyg(folder, "--copy", "--edits", "[edit days.py]")

@@ -537,6 +537,9 @@ def _valid_checkpoint_id(raw: str) -> bool:
 
 def check_project_args(args: argparse.Namespace) -> None:
     """Rejects incompatible `hyg project` flags before reaching the helper."""
+    if getattr(args, "allowed", False) or getattr(args, "revoke", None) is not None:
+        if args.all or args.open or args.file or args.undo or args.where or args.repos is not None:
+            raise HygProblem(words.NOT_OFFERED)
     if getattr(args, "repos", None) is not None and (args.all or args.open or args.file or args.undo or args.where):
         raise HygProblem(words.NOT_OFFERED)
     where: list[str] = list(args.where)
@@ -867,6 +870,27 @@ async def project(desk: Desk) -> int:
                 return await _restore_checkpoint(desk, args.where[1])
         args.folder = " ".join(args.where)
     params = {"path": str(desk.folder)}
+    if getattr(args, "allowed", False) or getattr(args, "revoke", None) is not None:
+        picture = await desk.mac.get("/api/project", params=params, limit=60)
+        if args.revoke is not None:
+            if args.revoke not in picture.get("always_allowed", []):
+                raise HygProblem(words.NOT_OFFERED)
+            picture = await desk.mac.call(
+                "PATCH", "/api/project", params=params, json={"no_longer_allowed": [args.revoke]},
+            )
+            if args.revoke in picture.get("always_allowed", []):
+                raise HygProblem(words.NOT_OFFERED)
+        dates = picture.get("allowed_since", {})
+        rows = [{"project": picture.get("path", params["path"]), "command": command, "since": dates.get(command)}
+                for command in picture.get("always_allowed", [])]
+        if args.json:
+            _json(desk, rows)
+        for row in ([] if args.json else rows):
+            since = datetime.fromtimestamp(row["since"], UTC).isoformat() if row["since"] else ""
+            screen.tell("  ".join(filter(None, (
+                plain(row["project"], strict=True), since, plain(row["command"], strict=True),
+            ))))
+        return DONE
     if args.repos is not None:
         picture = await desk.mac.get("/api/project", params=params, limit=60)
         configured = {r["rel_path"]: r for r in picture.get("repos", [])}

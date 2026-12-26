@@ -1427,9 +1427,7 @@ class WorkKeeper:
         project = self.project_of(session)
 
         def add_command(current: Project) -> Project:
-            if command in current.always_allowed:
-                return current
-            return current.model_copy(update={"always_allowed": [*current.always_allowed, command]})
+            return current.with_commands([command], set())
 
         await self._chosen.update(project, add_command)
         resolved_by_session: dict[str, list[str]] = {}

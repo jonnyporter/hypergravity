@@ -306,6 +306,7 @@ struct ProjectPicture: Decodable, Equatable, Sendable {
     var mergeQueue: MergeQueue?
     var takesRequests = false
     var alwaysAllowed: [String] = []
+    var allowedSince: [String: Double] = [:]
     /// Shallow root HTML files in the folder, `index.html` first. Empty on older helpers.
     var webPages: [String] = []
 
@@ -322,6 +323,7 @@ struct ProjectPicture: Decodable, Equatable, Sendable {
         case mergeQueue = "merge_queue"
         case takesRequests = "takes_requests"
         case alwaysAllowed = "always_allowed"
+        case allowedSince = "allowed_since"
         case webPages = "web_pages"
     }
 
@@ -389,6 +391,7 @@ struct ProjectPicture: Decodable, Equatable, Sendable {
         mergeQueue = c.kindly(.mergeQueue)
         takesRequests = c.kindly(.takesRequests) ?? false
         alwaysAllowed = c.kindly(all: .alwaysAllowed)
+        allowedSince = c.kindly(.allowedSince) ?? [:]
         webPages = c.kindly(all: .webPages)
     }
 }

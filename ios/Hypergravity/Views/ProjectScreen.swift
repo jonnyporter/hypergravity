@@ -218,6 +218,7 @@ private struct ProjectScreenBody: View {
                 work: work,
                 sessions: appState.sessions,
                 isHelperUnavailable: offlineIssue != nil,
+                canRevokeCommands: RightsPolicy.allows(appState.deviceRights, scope: .all),
                 onOpenPiece: { pieceID in
                     navigator.open(.projectPiece(path: path, pieceID: pieceID))
                 },

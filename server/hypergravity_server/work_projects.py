@@ -324,6 +324,7 @@ class ProjectPicture(HostBinding):
     # Whether pull requests can be made here.
     takes_requests: bool = False
     always_allowed: list[str] = Field(default_factory=list)
+    allowed_since: dict[str, float] = Field(default_factory=dict)
     default_env_mode: Literal["copy", "folder"] | None = None
     merge_queue: MergeQueue = Field(default_factory=MergeQueue)
     auto_trash_hours: int | None = 24
@@ -396,6 +397,7 @@ class WorkProjects:
             path=root, name=Path(root).name, has_git=has_git is not None, headline=words.NO_GIT_HERE, programs=programs,
             web_pages=web_pages, checks=checks, checks_by_itself=chosen.checks_by_itself, rounds=chosen.rounds, lands_by=chosen.lands_by,
             takes_requests=takes_requests, always_allowed=chosen.always_allowed, default_env_mode=default_env_mode,
+            allowed_since={cmd: chosen.allowed_since[cmd] for cmd in chosen.always_allowed if cmd in chosen.allowed_since},
             auto_trash_hours=chosen.auto_trash_hours, strip_agent_names=chosen.strip_agent_names,
             fetch_before_merge=chosen.fetch_before_merge, host=host,
         )  # fmt: skip
@@ -508,11 +510,7 @@ class WorkProjects:
             def mutate(current: Project) -> Project:
                 updates = dict(values)
                 if removed or added:
-                    allowed = [command for command in current.always_allowed if command not in removed]
-                    for command in added:
-                        if command not in allowed:
-                            allowed.append(command)
-                    updates["always_allowed"] = allowed
+                    current = current.with_commands(added, removed)
                 if wanted.revoke_hooks == "all":
                     updates["approved_hooks"] = {}
                 elif wanted.revoke_hooks:

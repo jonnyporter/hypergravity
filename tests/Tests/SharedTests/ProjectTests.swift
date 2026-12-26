@@ -138,6 +138,13 @@ struct ProjectModelTests {
             "target": "main",
             "headline": "Everything is in main",
         ])
+        #expect(picture.allowedSince.isEmpty)
+        let dated = try Made.decode(ProjectPicture.self, [
+            "path": "/work", "name": "work", "headline": "Ready",
+            "always_allowed": ["ls", "pwd"], "allowed_since": ["ls": 1234.5],
+        ])
+        #expect(dated.allowedSince["ls"] == 1234.5)
+        #expect(dated.allowedSince["pwd"] == nil)
         #expect(picture.webPages.isEmpty)
         #expect(picture.pieces.isEmpty)
         #expect(picture.programs.isEmpty)

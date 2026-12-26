@@ -7,6 +7,7 @@ these choices, also the ones that work in a copy of their own.
 from __future__ import annotations
 
 import asyncio
+import time
 import unicodedata
 from collections.abc import Callable
 from typing import Any, Literal
@@ -107,6 +108,7 @@ class HostBinding(BaseModel):
 class Project(HostBinding):
     # Commands that no session here asks about any more, exactly as they were written.
     always_allowed: list[str] = Field(default_factory=list)
+    allowed_since: dict[str, float] = Field(default_factory=dict)
     # MCP tools allowed without asking while their schema hash matches.
     always_allowed_tools: list[AllowedTool] = Field(default_factory=list)
     lands_by: Literal["merge", "pull_request"] = "merge"
@@ -141,6 +143,15 @@ class Project(HostBinding):
     default_env_mode: Literal["copy", "folder"] | None = None
     branch_style: str | None = None
     repos: list[ProjectRepo] = Field(default_factory=list)
+
+    def with_commands(self, added: list[str], removed: set[str]) -> Project:
+        commands = [command for command in self.always_allowed if command not in removed]
+        dates = {command: self.allowed_since[command] for command in commands if command in self.allowed_since}
+        for command in added:
+            if command not in commands:
+                commands.append(command)
+                dates[command] = time.time()
+        return self.model_copy(update={"always_allowed": commands, "allowed_since": dates})
 
     @field_validator("auto_trash_hours", mode="before")
     @classmethod
