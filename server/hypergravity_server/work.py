@@ -43,6 +43,8 @@ class Landed(BaseModel):
     missing: int = 0
     changed: int = 0
     at: str | None = None
+    # The commit where the work ended. The folder can be further on, with the work of others.
+    tip: str | None = None
     is_complete: bool = True
     # The history of the target was replaced by one that does not have the merge.
     is_replaced: bool = False

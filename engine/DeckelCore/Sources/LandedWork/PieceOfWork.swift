@@ -31,7 +31,7 @@ extension LandedWorkService {
                 source: LandedSource(id: id, name: name, kind: kind, worktreePath: kind == .worktree ? folder.worktree.rootPath : nil, tipOID: tip),
                 facts: facts, arrival: facts.arrival
             )
-            for stretch in facts.stretches where stretch.base != stretch.tip {
+            for stretch in facts.stretches where stretch.base != stretch.tip && !stretch.isWithin {
                 detail.commits += try await WorkHistoryService(runner: runner).commits(workspace: workspace, from: stretch.base, to: stretch.tip)
             }
             return detail

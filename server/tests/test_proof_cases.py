@@ -1,5 +1,6 @@
 """Histories that the proof once got wrong. Each script in `histories` makes the project in `repo` and the copy
-of an agent in `copy`, and its header says what became of the work, with the number of lines that are missing."""
+of an agent in `copy`, and its header says what became of the work, with the number of lines that are missing,
+and where it matters also how many were changed later and how many it wrote."""
 
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ from hypergravity_server.engine import Engine
 
 pytestmark = needs_engine
 
-_EXPECTED = re.compile(r"^# expects: (\w+)(?: (\d+))?(?:, (\d+) changed)?$", re.M)
+_EXPECTED = re.compile(r"^# expects: (\w+)(?: (\d+))?(?:, (\d+) changed)?(?:, (\d+) lines)?$", re.M)
 
 
 async def _tell(script: Path, place: Path, engine: Engine) -> str | None:
@@ -31,9 +32,10 @@ async def _tell(script: Path, place: Path, engine: Engine) -> str | None:
     start = git(place / "copy", "log", "-g", "--format=%H").splitlines()[-1]
     facts = await engine.ask("facts", limit=120, path=str(place / "copy"), target="main", **{"from": start})
     landed = facts["landed"]
-    state, missing, changed = landed["state"], landed.get("missing"), landed.get("changed")
-    if state != expected[1] or expected[2] and missing != int(expected[2]) or expected[3] and changed != int(expected[3]):
-        return f"{script.stem}: should be {expected[0].removeprefix('# expects: ')}, is {state}, {missing} missing, {changed} changed"
+    counts = [landed.get(name) for name in ("missing", "changed", "lines")]
+    if landed["state"] != expected[1] or any(wanted and int(wanted) != count for wanted, count in zip(expected.groups()[1:], counts, strict=True)):
+        said = "{} {}, {} changed, {} lines".format(landed["state"], *counts)
+        return f"{script.stem}: should be {expected[0].removeprefix('# expects: ')}, is {said}"
     return None
 
 

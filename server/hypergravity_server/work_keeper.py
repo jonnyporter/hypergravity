@@ -336,7 +336,7 @@ class WorkKeeper:
             has_work = record.facts is not None and record.facts.files > 0 and not record.is_in_main
             if begins_run and not has_work and (record.facts is not None or not record.touched):
                 # The work before this is settled. What comes now is a new piece, and starts here.
-                record.start, record.touched, record.facts = found.get("tip") or "", [], None
+                record.start, record.touched, record.facts, record.proven = found.get("tip") or "", [], None, None
                 record.others, record.sorted_out, record.request = [], [], None
         await self.save(session.id)
 
@@ -552,6 +552,8 @@ class WorkKeeper:
             try:
                 answer = await self._engine.ask("facts", limit=limit, **asked)
                 facts = _facts_in(answer)
+                if facts.is_repo and not facts.files and record.proven and record.proven != facts.tip:
+                    await self._add_proven(record, facts, limit, asked)
                 if facts.is_repo and not facts.is_on_target:
                     facts.takes_requests = await takes_pull_requests(record.folder)
                 if left := await with_marks(record.root or record.folder, record.sorted_out):
@@ -589,6 +591,20 @@ class WorkKeeper:
             self.requests.begin()
         self.tell(session_id)
         return facts
+
+    async def _add_proven(self, record: WorkRecord, facts: Facts, limit: float, asked: dict[str, Any]) -> None:
+        """The folder shows nothing of the work any more, for example because it was put where main is. What was
+        found in main before is asked for with the commit where it ended, since it can still get lost there."""
+        try:
+            kept = _facts_in(await self._engine.ask("facts", limit=limit, **asked, tip=record.proven))
+        except EngineProblem as problem:
+            if problem.why is None or record.facts is None:
+                raise
+            # Git has cleaned that commit away. So nobody can tell what became of it.
+            kept = record.facts.model_copy(deep=True)
+            kept.landed.state, kept.landed.missing, kept.landed.changed = "unclear", 0, 0
+        for name in ("files", "paths", "added", "removed", "commits", "landed"):
+            setattr(facts, name, getattr(kept, name))
 
     @asynccontextmanager
     async def turn(self, project: str) -> AsyncIterator[None]:
@@ -640,6 +656,9 @@ class WorkKeeper:
         for record in self._records.values():
             if _is_open_work(record):
                 folders.update(filter(None, (record.folder, record.project)))
+            elif _has_work(record) and record.project:
+                # Nothing happens in its own folder any more, but a merge can still drop its lines from main.
+                folders.add(record.project)
         if not self._engine.is_there or sorted(folders) == self._watched:
             return
         new, self._watched = folders - set(self._watched), sorted(folders)
@@ -722,9 +741,10 @@ def _is_open_work(record: WorkRecord) -> bool:
 def _remember_proof(record: WorkRecord, facts: Facts) -> None:
     """Once every line was found in main, only a merge, a revert or another history can take them out again.
     The first two are named by the engine."""
+    tip = facts.landed.tip or facts.tip
     if facts.is_in_main and facts.landed.is_complete:
-        record.proven = facts.tip
-    elif facts.tip and facts.tip == record.proven and facts.landed.state == "open" and facts.landed.is_complete and not facts.open_files:
+        record.proven = tip
+    elif tip and tip == record.proven and facts.landed.state == "open" and facts.landed.is_complete and not facts.open_files:
         # Main does not even have the merge any more.
         facts.landed.state, facts.landed.missing, facts.landed.is_replaced = "lost", max(1, facts.landed.lines), True
 

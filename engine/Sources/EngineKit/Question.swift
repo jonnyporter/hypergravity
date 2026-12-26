@@ -42,6 +42,7 @@ struct Question: Decodable, Sendable {
 struct Trouble: LocalizedError {
     enum Why: String, Encodable {
         case noFolder = "no_folder"
+        case noCommit = "no_commit"
         case noCheck = "no_check"
         case notOurs = "not_ours"
         case outside

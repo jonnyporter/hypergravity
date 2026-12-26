@@ -37,6 +37,8 @@ struct FactsAnswer: Encodable, Sendable {
         var changed: Int
         var lostIn: CommitAnswer?
         var at: Date?
+        /// Where the work ended. The folder can be further on, with the work of others.
+        var tip: String?
         var isComplete: Bool
     }
 
@@ -87,6 +89,7 @@ struct FactsAnswer: Encodable, Sendable {
         (openFiles, commits, ahead, behind) = (facts.openFiles, facts.commits, facts.ahead, facts.behind)
         (remote, unpushed, clash, sameFiles) = (facts.remote, facts.unpushed, facts.clash, facts.alsoChanged)
         landed = Landed(facts.arrival)
+        landed?.tip = facts.end
     }
 }
 
@@ -159,8 +162,12 @@ extension Engine {
         } catch DeckelError.notAGitRepository {
             return FactsAnswer(isRepo: false)
         }
-        let range = WorkRange(tip: question.tip, start: question.from, paths: question.files.map(Set.init))
-        let facts = try await core.landed.facts(of: folder, target: question.target, range: range, timeLimitSeconds: question.seconds ?? 30)
+        let range = WorkRange(tip: question.tip, start: question.from, paths: question.files.map(Set.init)), facts: FolderFacts
+        do {
+            facts = try await core.landed.facts(of: folder, target: question.target, range: range, timeLimitSeconds: question.seconds ?? 30)
+        } catch DeckelError.invalidPath where question.tip != nil {
+            throw Trouble("Git does not have this commit any more.", .noCommit)
+        }
         var answer = FactsAnswer(facts, of: folder.worktree)
         answer.results = try await core.gates.results(in: folder.worktree, for: facts.tree).map { ResultAnswer($0, withOutput: false) }
         return answer

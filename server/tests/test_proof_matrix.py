@@ -181,7 +181,6 @@ async def _left_out(repo: Path, kind: Kind) -> None:
 
 async def _overrun(repo: Path, kind: Kind) -> None:
     """Somebody merges a branch from before that, and takes its side for files that it has not even changed."""
-    await _merge(repo)
     await run(["git", "merge", "-q", "--no-ff", "--no-commit", "side"], repo)
     await _files_of(repo, "start", ("work", "other.txt"), ("HEAD", "meanwhile.txt"), ("side", "side.txt"))
     await do(repo, "commit", "-qm", "Merge side")
@@ -216,14 +215,26 @@ async def _nothing(repo: Path, kind: Kind) -> None:
 
 
 async def _rebase(repo: Path, kind: Kind) -> None:
-    await do(repo.parent / "copy", "rebase", "-q", "main")
+    await _put_on_top(repo, kind)
     await do(repo, "merge", "-q", "--ff-only", "work")
 
 
 async def _turned_around(repo: Path, kind: Kind) -> None:
     """The branch takes main in, and main then moves to where the branch is."""
-    await do(repo.parent / "copy", "merge", "-q", "--no-edit", "main")
+    await _take_in(repo, kind)
     await do(repo, "merge", "-q", "--ff-only", "work")
+
+
+async def _take_in(repo: Path, kind: Kind) -> None:
+    await do(repo.parent / "copy", "merge", "-q", "--no-edit", "main")
+
+
+async def _put_on_top(repo: Path, kind: Kind) -> None:
+    await do(repo.parent / "copy", "rebase", "-q", "main")
+
+
+async def _put_there(repo: Path, kind: Kind) -> None:
+    await do(repo.parent / "copy", "reset", "-q", "--hard", "main")
 
 
 async def _merge_and_go_on(repo: Path, kind: Kind) -> None:
@@ -235,6 +246,7 @@ async def _merge_and_go_on(repo: Path, kind: Kind) -> None:
 
 WAYS: dict[str, tuple[str, Way]] = {
     "not merged": ("open", _nothing),
+    "main taken in": ("open", _take_in),
     "merged": ("arrived", _merge_and_go_on),
     "squashed": ("arrived", _squash),
     "picked": ("arrived", _pick),
@@ -246,9 +258,15 @@ WAYS: dict[str, tuple[str, Way]] = {
     "merged without anything": ("lost", lambda repo, _: do(repo, "merge", "-q", "-s", "ours", "-m", "Merge work", "work")),  # type: ignore[dict-item]
     "left out of a merge": ("lost", _left_out),
     "left out, and others went on": ("lost", _then(_left_out, _merge_and_go_on)),
-    "overrun by another merge": ("lost", _overrun),
+    "left out, and main taken in": ("lost", _then(_left_out, _take_in)),
+    "overrun by another merge": ("lost", _then(lambda repo, _: _merge(repo), _overrun)),
     "taken back": ("lost", _then(lambda repo, _: _merge(repo), lambda repo, _: _revert(repo, "-m", "1"))),
     "squashed and taken back": ("lost", _then(_squash, lambda repo, _: _revert(repo))),
+    # Nothing between the two shows the work any more.
+    "squashed, and main taken in": ("arrived", _then(_squash, _take_in)),
+    "squashed, and put on top of main": ("arrived", _then(_squash, _put_on_top)),
+    "squashed, main taken in, and overrun": ("lost", _then(_squash, _take_in, _overrun)),
+    "squashed, put where main is, and overrun": ("lost", _then(_squash, _put_there, _overrun)),
 }
 
 

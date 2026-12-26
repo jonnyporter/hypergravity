@@ -20,6 +20,7 @@ One folder at a time, quick enough to be asked after every change
   GitWorkspace/GitWorkspaceService.swift  compares only the worktrees that have changed, and in the middle of a merge
                                        takes a worktree as it was before it
   GitWorkspace/ClashDetail.swift       both sides of a clash for any two commits
+  GitWorkspace/WorktreeWatcher.swift   can tell what happened up to now before another one takes over
   DeckelModel/DeckelModel.swift        a clash also names the files that both changed and Git can join
   DeckelModel/WorkModel.swift          whether a clash has any place
 
@@ -45,6 +46,8 @@ Finished work is followed through the history line by line, and text is only com
                                        whether whoever changed a line knew it, files taken from a branch without the work
   LandedWork/FolderFacts.swift, LandedWork/PieceOfWork.swift, DeckelCore/WorkPieces.swift
                                        every time that the work went into the target, not only the last one
+  LandedWork/FolderFacts.swift, LandedWork/Segment.swift, LandedWork/LandedPath.swift
+                                       work that went in as one commit is followed too, from where its copy took that in
   LandedWork/LandedMainline.swift      new line breaks alone are no work of the main branch that a merge could drop
   LandedWork/CanonicalText.swift       lines with their places, their neighbours and their heading, and whether only spacing
                                        tells them apart

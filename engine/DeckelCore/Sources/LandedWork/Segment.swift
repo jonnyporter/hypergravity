@@ -42,14 +42,23 @@ struct Segment: Sendable {
     var onlyLines: [String: Set<[UInt8]>]?
     /// Where the work went on to after this. What it changed itself until then is no longer part of it.
     var last: String?
+    /// The commits that it made after this.
+    var later: Set<String> = []
     /// The target has the tip among its ancestors although no merge names it.
     var isContained = false
+    /// A commit of the target that had this work without a merge that names it, because it was merged as one commit or picked.
+    /// What that commit did not have is no part of this.
+    var heldBy: String?
+    /// The commit where the way to the target begins, unless it is the tip.
+    var entry: String?
 
     /// True when every line can be followed from one commit to the next, up to the target.
     var canBeFollowed: Bool {
         if case .merged = relation { return true }
-        return isContained
+        return isContained || heldBy != nil
     }
+
+    var start: String { heldBy ?? entry ?? tip }
 }
 
 /// One file of a comparison between two trees.

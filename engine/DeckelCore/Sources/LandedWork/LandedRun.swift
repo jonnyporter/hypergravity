@@ -50,8 +50,11 @@ actor LandedRun {
     var claims: [String: String] = [:]
     /// All files that are looked at, to read them in one go.
     var followed: Set<String> = []
-    /// Lines that the work replaced itself before it ended, by the tip of the stretch and by file.
-    var replacedLines: [String: [String: Int]] = [:]
+    /// Lines that were counted for a stretch and are no part of it, by its tip and by file: the work replaced them itself
+    /// before it ended, or the target did not have them yet.
+    var uncounted: [String: [String: LineCount]] = [:]
+    /// The files of which the target had something without a merge that names the work.
+    var heldPaths: Set<String> = []
     var branches: [(tip: String, name: String)]?
     var branchBlobs: [String: [String: [Int]]] = [:]
 

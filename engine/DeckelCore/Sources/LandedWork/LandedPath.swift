@@ -2,6 +2,17 @@ import DeckelModel
 import Foundation
 import GitWorkspace
 
+/// Lines of one file that were added and removed.
+struct LineCount: Sendable, Hashable {
+    var added = 0, removed = 0
+
+    static func + (first: LineCount, second: LineCount) -> LineCount {
+        LineCount(added: first.added + second.added, removed: first.removed + second.removed)
+    }
+
+    static func += (first: inout LineCount, second: LineCount) { first = first + second }
+}
+
 /// Follows finished work from the commit that ended it to the target, one commit after the other.
 ///
 /// Every line keeps its place through all that changes around it. So nobody has to guess which text is the same one: a line
@@ -668,20 +679,48 @@ extension LandedRun {
 
     // MARK: - All changes of a stretch of work
 
-    /// What is left of something at the end of the work, which can have changed it again itself.
-    private func current(_ item: Item, of segment: Segment) async throws -> Item? {
-        guard let last = segment.last else { return item }
-        guard case .there(var item) = try await follow(item, from: segment.tip, to: last) else { return nil }
-        (item.written, item.altered) = (item.letters, nil)
-        return item
+    private enum Standing {
+        /// Where it stands when its way to the target begins, and in which commit.
+        case at(Item, String)
+        /// The work changed it again itself, and what it made of it is looked at there.
+        case changedAgain
+        /// The target did not have it when the folder took the target in, so it did not get there at that time.
+        case notHeld
+    }
+
+    private func standing(of item: Item, in segment: Segment) async throws -> Standing {
+        if let last = segment.last {
+            switch try await follow(item, from: segment.tip, to: last) {
+            case .there(var item):
+                (item.written, item.altered) = (item.letters, nil)
+                if segment.start == last { return .at(item, last) }
+            case .gone(let gone):
+                // The folder can also have taken in that somebody else had dropped it.
+                if try await isOwnDoing(gone, of: segment) { return .changedAgain }
+                if try await isThere(item, in: last, seenFrom: segment.tip) { return .changedAgain }
+            }
+        }
+        guard let held = segment.heldBy else { return .at(item, segment.tip) }
+        return try await trace(item, from: segment.tip, backTo: held).map { .at($0, held) } ?? .notHeld
+    }
+
+    /// Whether the work itself took something out later. A merge only carries on what one of its sides had done before.
+    private func isOwnDoing(_ gone: Gone, of segment: Segment) async throws -> Bool {
+        var gone = gone
+        for _ in 0..<20 {
+            guard !gone.edit.step.others.isEmpty, case .gone(let before)? = try await otherSide(of: gone) else { break }
+            gone = before
+        }
+        return segment.later.contains(gone.edit.step.oid)
     }
 
     /// The same for what is not about lines.
     private func whole(_ kind: LandedChangeKind, _ item: Item, _ change: RawChange, of segment: Segment) async throws -> [Pending] {
         var item = item
         item.id = "\(kind.rawValue)\0\(change.path)"
-        guard let now = try await current(item, of: segment) else { return [] }
-        guard case .gone(let gone) = try await follow(now, from: segment.last ?? segment.tip, to: target.oid) else { return [Self.found(change)] }
+        guard case .at(let now, let place) = try await standing(of: item, in: segment) else { return [] }
+        if segment.heldBy != nil { heldPaths.insert(change.path) }
+        guard case .gone(let gone) = try await follow(now, from: place, to: target.oid) else { return [Self.found(change)] }
         var lost = Lost(change: change, targetPath: targetTree[change.path] == nil ? nil : change.path, wholeFile: kind)
         return try await reasons(for: [gone], lost: lost, segment: segment).map { reason in
             lost.verdict = reason.verdict
@@ -691,9 +730,9 @@ extension LandedRun {
 
     /// What became of work that the target contains. Everything is followed from the commit where the work ended.
     func follow(_ changes: [RawChange], of segment: Segment, base: String) async throws -> [Pending] {
-        let start = segment.last ?? segment.tip
+        let start = segment.start
         var pending: [Pending] = [], texts: [RawChange] = []
-        var replaced: [String: Int] = [:]
+        var uncounted: [String: LineCount] = [:]
 
         for change in changes {
             let entry = targetTree[change.path]
@@ -716,7 +755,12 @@ extension LandedRun {
             if change.isRenamed, let old = change.oldPath, targetTree[old] != nil { pending += try await whole(.rename, Item(kind: .absence, path: old), change, of: segment) }
             if entry?.oid == change.newOID, start == segment.tip { pending.append(Self.found(change)); continue }
             if isSame {
-                if entry == nil { pending += try await whole(change.isRenamed ? .rename : .mode, Item(kind: .presence, path: change.path), change, of: segment) }
+                let presence = Item(kind: .presence, path: change.path)
+                if entry == nil {
+                    pending += try await whole(change.isRenamed ? .rename : .mode, presence, change, of: segment)
+                } else if segment.heldBy != nil, case .at = try await standing(of: presence, in: segment) {
+                    heldPaths.insert(change.path)
+                }
                 continue
             }
             // A file that became a link, or the other way round, cannot be compared by lines.
@@ -724,10 +768,16 @@ extension LandedRun {
             texts.append(change)
         }
 
+        struct Placed {
+            var item: Item
+            /// The commit in which it stands there.
+            var place: String
+            var isOpen = true
+        }
         struct Block {
             var change: RawChange
             var hunk: DiffHunk
-            var groups: [(group: ChangeGroup, items: [Item])] = []
+            var groups: [(group: ChangeGroup, items: [Placed])] = []
         }
         var blocks: [Block] = []
         let patches = try await patches(base: base, tip: segment.tip, for: texts)
@@ -742,7 +792,8 @@ extension LandedRun {
             for hunk in patch.hunks {
                 var block = Block(change: change, hunk: hunk)
                 for group in ChangeGroup.split(hunk) {
-                    var items: [Item] = []
+                    var items: [Placed] = []
+                    var missed = LineCount(), changedAgain = 0
                     let added = Set(group.added.map(\.key))
                     for line in group.added where line.isSignificant {
                         let old = Set(group.removed.filter { $0.key == line.key }.map(\.text))
@@ -752,27 +803,50 @@ extension LandedRun {
                             numbers: [line.number], id: "+\(change.path)\0\(line.number)",
                             written: letters, letters: letters
                         )
-                        if let now = try await current(item, of: segment) { items.append(now) } else { replaced[change.path, default: 0] += 1 }
+                        switch try await standing(of: item, in: segment) {
+                        case .at(let item, let place): items.append(Placed(item: item, place: place))
+                        case .changedAgain: changedAgain += 1
+                        case .notHeld: missed.added += 1
+                        }
                     }
                     for line in group.removed where line.isSignificant && !added.contains(line.key) {
                         let edges = [group.position - 1, group.position + group.added.count]
                         let item = Item(kind: .oldLine, path: change.path, line: line, numbers: edges, id: "-\(change.path)\0\(line.number)")
-                        if let now = try await current(item, of: segment) { items.append(now) }
+                        switch try await standing(of: item, in: segment) {
+                        case .at(let item, let place): items.append(Placed(item: item, place: place))
+                        case .changedAgain: break
+                        case .notHeld: missed.removed += 1
+                        }
                     }
+                    if items.isEmpty, changedAgain == 0, missed != LineCount() {
+                        // Blank lines and lone brackets go with their block.
+                        missed = LineCount(added: group.added.count, removed: group.removed.count)
+                    }
+                    uncounted[change.path, default: LineCount()] += missed
+                    uncounted[change.path]! += LineCount(added: changedAgain, removed: changedAgain)
+                    if segment.heldBy != nil, !items.isEmpty { heldPaths.insert(change.path) }
                     block.groups.append((group, items))
                 }
                 blocks.append(block)
             }
         }
-        replacedLines[segment.tip] = replaced
 
         // Most lines are where they were. Only the others have to be followed.
-        let now = try await alignments(from: start, paths: Set(blocks.flatMap { $0.groups.flatMap { $0.items.map(\.path) } + [$0.change.path] }))
+        let now = try await alignments(from: start, paths: Set(blocks.flatMap { $0.groups.flatMap { $0.items.map(\.item.path) } + [$0.change.path] }))
         func isOpen(_ item: Item) -> Bool {
             guard let place = now[item.path] else { return true }
             return item.kind == .line ? item.numbers.contains(where: place.lost.contains) || place.isWhole : place.isWhole || place.adds(item.line.key)
         }
-        followed = Set(blocks.flatMap { $0.groups.flatMap { $0.items.filter(isOpen).map(\.path) } })
+        for index in blocks.indices {
+            for part in blocks[index].groups.indices {
+                for number in blocks[index].groups[part].items.indices {
+                    let placed = blocks[index].groups[part].items[number]
+                    let isOpen = placed.place == start ? isOpen(placed.item) : try await !isThere(placed.item, in: target.oid, seenFrom: placed.place)
+                    blocks[index].groups[part].items[number].isOpen = isOpen
+                }
+            }
+        }
+        followed = Set(blocks.flatMap { $0.groups.flatMap { $0.items.filter(\.isOpen).map(\.item.path) } })
         var orders: [(path: String, order: Reordering)] = []
         for (path, order) in try await reorderings(in: texts, patches) {
             if let blob = targetTree[path], let there = try await text(blob.oid), order.isThere(in: there) { continue }
@@ -808,10 +882,16 @@ extension LandedRun {
                     if !part.lines.isEmpty { lost.append(part) }
                 }
                 var gone: [Gone] = [], altered: [Item] = []
-                for item in items where isOpen(item) {
+                for placed in items where placed.isOpen {
+                    let item = placed.item
                     if back.contains(where: { $0.order.lines.contains { item.kind == .line ? $0.number == item.line.number : $0.key == item.line.key } }) { continue }
-                    switch try await follow(item, from: start, to: target.oid) {
-                    case .gone(let entry): gone.append(entry)
+                    switch try await follow(item, from: placed.place, to: target.oid) {
+                    case .gone(let entry):
+                        if segment.last == nil, !segment.later.isEmpty, try await isOwnDoing(entry, of: segment) {
+                            if item.kind == .line { uncounted[block.change.path, default: LineCount()] += LineCount(added: 1, removed: 1) }
+                        } else {
+                            gone.append(entry)
+                        }
                     case .there(let now): if now.altered != nil { altered.append(now) }
                     }
                 }
@@ -846,6 +926,7 @@ extension LandedRun {
             }
             pending.append(Self.pending(block.change, block.hunk, once.filter { !$0.lines.isEmpty }))
         }
+        self.uncounted[segment.tip] = uncounted
         return pending
     }
 

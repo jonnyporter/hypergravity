@@ -46,6 +46,8 @@ public struct FolderFacts: Sendable {
     public var arrival = Arrival()
     /// The commits of the work, the newest first. What the folder had taken in in between is the work of others and in none of them.
     public var stretches: [Stretch] = []
+    /// The newest commit of the work. The folder can be further on, with the work of others.
+    public var end: String?
 
     public var openFiles: Int { files.count { !$0.isCommitted } }
 
@@ -58,6 +60,12 @@ public struct FolderFacts: Sendable {
         var isContained = true
         /// Whether what was made here after this belongs to the same work, so that it could change its own lines again.
         var goesOn = true
+        /// The commit of the target that already had this when the folder took it in, without a merge that names it.
+        var heldBy: String?
+        /// Whether a newer stretch has the same commits. They are counted there.
+        var isWithin = false
+        /// Whether the folder was put somewhere else after this, so that its history does not have it any more.
+        var isLeftBehind = false
     }
 }
 
@@ -183,6 +191,7 @@ extension LandedWorkService {
         let fork = try await git.line(["merge-base", point, target.commit.oid])
         let isContained = fork == point
         let isInside = isContained && !hasOpenFiles
+        let hasTakenIn = fork != nil && range.start != nil && range.start != fork && (isMerging || worktree.branch != target.name)
         var survey = LandedSurvey(
             git: git, workspace: workspace, options: LandedOptions(target: target.name, timeLimitSeconds: timeLimitSeconds), started: started, scratchObjects: objects
         )
@@ -190,24 +199,34 @@ extension LandedWorkService {
         if !isContained { stretches.append(FolderFacts.Stretch(base: fork, tip: point, isContained: false)) }
         // Most of the time a folder has nothing in the target yet, and then this does not have to be looked for.
         let hasLanded = isInside || (range.start != nil && range.start != fork && (isContained || (fork != nil && range.tip == nil)))
+        let moments = hasLanded || hasTakenIn ? try await moments(of: range, git: git) : []
         if hasLanded {
             try await survey.prepare(target: target.commit, name: target.name, emptyTree: emptyTree)
-            stretches += try await landed(before: isContained ? nil : fork, point: point, range: range, branch: worktree.branch, survey: survey, git: git)
+            stretches += try await landed(
+                before: isContained ? nil : fork, point: point, range: range, branch: worktree.branch, moments: moments, survey: survey, git: git
+            )
         }
+        if hasTakenIn, let start = range.start { stretches = try await withHeld(stretches, since: start, moments: moments, target: target.commit.oid, git: git) }
         (facts.base, facts.stretches) = (stretches.isEmpty ? fork : stretches[0].base, stretches)
+        facts.end = stretches.first.map { $0.tip == point ? head : $0.tip }
         // The newest commit of the target can be a merge of somebody else.
         let isNewest = stretches.first.map { $0.tip == point } ?? true
         facts.files = try await files(
             from: (isNewest ? facts.base : point) ?? emptyTree, to: tree, openPaths: hasOpenFiles || isMerging ? openPaths : [], isMerging: isMerging, git: git
         )
+        // The target can have all that is here. Then only what came before says anything.
+        let isOpen = isContained ? hasOpenFiles : facts.files.contains(where: range.includes)
+        var known = Set(facts.files.map(\.path))
         for stretch in stretches.dropFirst(isNewest ? 1 : 0) {
-            facts.files = Self.joined(facts.files, after: try await files(from: stretch.base ?? emptyTree, to: "\(stretch.tip)^{tree}", openPaths: [], git: git))
+            let older = try await files(from: stretch.base ?? emptyTree, to: "\(stretch.tip)^{tree}", openPaths: [], git: git)
+            if stretch.heldBy == nil { known.formUnion(older.map(\.path)) }
+            facts.files = Self.joined(facts.files, after: older)
         }
         if let first = stretches.last, !first.goesOn { facts.base = first.base }
         facts.files = facts.files.filter(range.includes)
         facts.arrival.lines = facts.files.reduce(0) { $0 + ($1.added ?? 0) }
         (facts.remote, facts.unpushed) = try await server
-        for stretch in stretches where stretch.base != stretch.tip {
+        for stretch in stretches where stretch.base != stretch.tip && !stretch.isWithin {
             let since = stretch.base.map { ["^\($0)"] } ?? []
             facts.commits += Int(try await git.line(["rev-list", "--count", "--no-merges", stretch.tip] + since + ["--"] + range.pathList) ?? "") ?? 0
         }
@@ -231,7 +250,7 @@ extension LandedWorkService {
         }
 
         // Nothing of it can be there while the target has not changed any of these files.
-        if !isInside {
+        if isOpen {
             var isUntouched = facts.behind == 0
             if !isUntouched, let fork {
                 let theirs = Set(GitReader.splitNUL(try await git.data(["diff-tree", "-r", "--name-only", "--no-renames", "-z", fork, target.commit.oid])))
@@ -248,16 +267,24 @@ extension LandedWorkService {
                 facts.arrival.state = .open
                 return facts
             }
-            if !hasLanded { try await survey.prepare(target: target.commit, name: target.name, emptyTree: emptyTree) }
         }
-        var segments: [Segment] = []
+        if !hasLanded { try await survey.prepare(target: target.commit, name: target.name, emptyTree: emptyTree) }
+        var segments: [Segment] = [], later: Set<String> = []
         for (index, stretch) in stretches.enumerated() where stretch.base != stretch.tip {
             var segment = Segment(
                 sourceID: "work", base: stretch.base, tip: stretch.tip, relation: stretch.merge.map { .merged($0) } ?? .branch, fork: stretch.base,
                 commits: stretch.base.map { "\($0)..\(stretch.tip)" } ?? stretch.tip
             )
-            (segment.last, segment.isContained) = (index == 0 || !stretch.goesOn ? nil : point, stretch.isContained)
+            (segment.isContained, segment.heldBy) = (stretch.isContained, stretch.heldBy)
+            if index > 0, stretch.goesOn {
+                segment.later = later
+                if !stretch.isLeftBehind { segment.last = point }
+                if isContained, !stretch.isLeftBehind { segment.entry = point }
+            }
             segments.append(segment)
+            if index + 1 < stretches.count, !stretch.isWithin {
+                later.formUnion(try await git.lines(["rev-list", "--max-count=5000", stretch.tip] + (stretch.base.map { ["^\($0)"] } ?? []) + ["--"]))
+            }
         }
         if hasOpenFiles { segments.append(Segment(sourceID: "work", base: point, tip: tree, relation: .uncommitted, fork: fork)) }
         if range.paths != nil {
@@ -265,15 +292,19 @@ extension LandedWorkService {
             for index in segments.indices { segments[index].paths = paths }
         }
         let source = LandedSource(id: "work", name: worktree.displayBranch, kind: .branch, worktreePath: worktree.rootPath, tipOID: point)
-        let (arrival, replaced) = try await survey.arrival(of: segments, source: source, lines: facts.arrival.lines, isThorough: isThorough)
+        let (arrival, uncounted, held) = try await survey.arrival(of: segments, source: source, lines: facts.arrival.lines, isThorough: isThorough)
         facts.arrival = arrival
         for index in facts.files.indices {
-            guard let count = replaced[facts.files[index].path] else { continue }
-            facts.files[index].added = facts.files[index].added.map { max(0, $0 - count) }
-            facts.files[index].removed = facts.files[index].removed.map { max(0, $0 - count) }
+            guard let count = uncounted[facts.files[index].path] else { continue }
+            facts.files[index].added = facts.files[index].added.map { max(0, $0 - count.added) }
+            facts.files[index].removed = facts.files[index].removed.map { max(0, $0 - count.removed) }
         }
-        if facts.arrival.state != .open {
-            facts.arrival.arrivedWith = if let merge = stretches.first?.merge { merge.summary } else if isInside { try await git.commit(point)?.summary } else { nil }
+        if arrival.isComplete { facts.files.removeAll { !known.contains($0.path) && !held.contains($0.path) } }
+        if facts.files.isEmpty {
+            // The work gave up all of its own for what the target has.
+            facts.arrival = Arrival()
+        } else if facts.arrival.state != .open, let first = stretches.first, first.isContained {
+            facts.arrival.arrivedWith = if let merge = first.merge { merge.summary } else { try await git.commit(first.tip)?.summary }
         }
         return facts
     }
@@ -281,18 +312,24 @@ extension LandedWorkService {
     /// The parts of the work that the target contains, the newest first. What the folder had taken in in between, by a merge
     /// or a rebase, is the work of others. Without a start only the newest part is known, and only when a merge brought it in.
     private func landed(
-        before fork: String?, point: String, range: WorkRange, branch: String?, survey: LandedSurvey, git: GitReader
+        before fork: String?, point: String, range: WorkRange, branch: String?, moments: [Moment], survey: LandedSurvey, git: GitReader
     ) async throws -> [FolderFacts.Stretch] {
         let start = range.start
         var result: [FolderFacts.Stretch] = [], current = point
         /// The newest commit that was made here before this one, but after the start.
         func next(before base: String) async throws -> String? {
-            guard let start, start != base, range.tip == nil else { return nil }
+            guard let start, start != base, !moments.isEmpty else { return nil }
             let own = Set(try await git.lines(["rev-list", base] + (start.isEmpty ? [] : ["^\(start)"]) + ["--"]))
-            return try await commitsMadeHere(since: start, git: git).first(where: own.contains)
+            return moments.first { $0.isMadeHere && own.contains($0.commit) }?.commit
         }
+        // The folder can also have been put where the target is. Then only what was made here before that is its work.
+        let times = moments.filter { $0.commit == point }
+        let hasOnlyCome = branch != survey.targetName && !times.isEmpty && !times.contains(where: \.isMadeHere)
         if let fork {
             guard let before = try await next(before: fork) else { return [] }
+            current = before
+        } else if hasOnlyCome, try await survey.mergeThatBrought(point) == nil {
+            guard let before = try await next(before: point) else { return [] }
             current = before
         }
         for _ in 0..<20 {
@@ -348,12 +385,72 @@ extension LandedWorkService {
         return best
     }
 
-    /// The newest first, by the memory of the folder. What only came here is left out.
-    private func commitsMadeHere(since start: String, git: GitReader) async throws -> [String] {
+    /// One of the commits that the folder was on.
+    private struct Moment {
+        var commit: String
+        /// How it got there.
+        var action: String
+        /// Whether it was made in this folder, and did not just come there.
+        var isMadeHere: Bool
+    }
+
+    /// What the folder remembers since the work started, the newest first.
+    private func moments(of range: WorkRange, git: GitReader) async throws -> [Moment] {
+        guard range.tip == nil, let start = range.start else { return [] }
         let told = try await git.run(["log", "--walk-reflogs", "--max-count=1000", "--format=%H %gs", "HEAD", "--"]).stdoutString.split(separator: "\n")
         let entries = told.map { $0.split(separator: " ", maxSplits: 1) }.filter { $0.count == 2 }
         let end = entries.lastIndex { $0[0] == start } ?? entries.endIndex
-        return entries[..<end].filter { Self.isMadeThere($0[1]) }.map { String($0[0]) }
+        return entries[..<end].map { Moment(commit: String($0[0]), action: String($0[1]), isMadeHere: Self.isMadeThere($0[1])) }
+    }
+
+    /// The same stretches, and what the target already had of the work each time that the folder took it in. Work that was
+    /// merged as one commit or picked has no merge that names it, and from then on nothing between the two shows it.
+    private func withHeld(
+        _ stretches: [FolderFacts.Stretch], since start: String, moments: [Moment], target: String, git: GitReader
+    ) async throws -> [FolderFacts.Stretch] {
+        var seen: Set<String> = []
+        func files(_ old: String, _ new: String) async throws -> Set<String> {
+            Set(GitReader.splitNUL(try await git.data(["diff-tree", "-r", "--name-only", "--no-renames", "-z", old, new])))
+        }
+        func held(_ tip: String, by other: String, isLeftBehind: Bool = false) async throws -> [FolderFacts.Stretch] {
+            guard !seen.contains(tip), var base = try await git.line(["merge-base", tip, other]), base != tip, base != other else { return [] }
+            let theirs = try await files(base, other)
+            // What was there before the start belongs to something else.
+            if base != start, !start.isEmpty, try await Self.isAncestor(base, of: start, git: git),
+               try await Self.isAncestor(start, of: tip, git: git) { base = start }
+            // Most of the time the target has not touched any of these files.
+            guard base != tip, try await !files(base, tip).isDisjoint(with: theirs) else { return [] }
+            seen.insert(tip)
+            var stretch = FolderFacts.Stretch(base: base, tip: tip, isContained: false)
+            (stretch.heldBy, stretch.isWithin, stretch.isLeftBehind) = (other, !isLeftBehind, isLeftBehind)
+            return [stretch]
+        }
+        func takenIn(before tip: String, since base: String) async throws -> [FolderFacts.Stretch] {
+            var result: [FolderFacts.Stretch] = []
+            let limits = Set([base, start]).filter { !$0.isEmpty }.map { "^\($0)" }
+            for line in try await git.lines(["rev-list", "--first-parent", "--merges", "--parents", "--max-count=20", tip] + limits + ["--"]) {
+                let parents = line.split(separator: " ").dropFirst().map(String.init)
+                for side in parents.dropFirst() {
+                    guard side == base ? true : try await Self.isAncestor(side, of: base, git: git) else { continue }
+                    result += try await held(parents[0], by: side)
+                }
+            }
+            return result
+        }
+        var result: [FolderFacts.Stretch] = []
+        for stretch in stretches {
+            result.append(stretch)
+            if stretch.goesOn, let base = stretch.base { result += try await takenIn(before: stretch.tip, since: base) }
+        }
+        // After a rebase, or when the folder was put where the target is, only its memory still has what was there before.
+        let jumps = zip(moments, moments.dropFirst()).filter { !$0.isMadeHere && !$0.action.hasSuffix("Fast-forward") && $0.commit != $1.commit }
+        for (now, before) in jumps.prefix(20) {
+            guard let there = try await git.line(["merge-base", now.commit, target]) else { continue }
+            let found = try await held(before.commit, by: there, isLeftBehind: true)
+            result += found
+            if let base = found.first?.base { result += try await takenIn(before: before.commit, since: base) }
+        }
+        return result
     }
 
     /// Two stretches of the same work as one, by file.
@@ -447,11 +544,13 @@ extension LandedSurvey {
     }
 
     /// Compares one piece of work. What else happened in the repository is only read when something is not there:
-    /// it explains a loss, and collecting it takes long in a large repository. The second answer is how many lines of each
-    /// file the work replaced itself later on.
-    mutating func arrival(of segments: [Segment], source: LandedSource, lines: Int, isThorough: Bool) async throws -> (Arrival, replaced: [String: Int]) {
+    /// it explains a loss, and collecting it takes long in a large repository. The other two answers are the lines of each
+    /// file that are no part of it after all, and the files of which the target had something without a merge.
+    mutating func arrival(
+        of segments: [Segment], source: LandedSource, lines: Int, isThorough: Bool
+    ) async throws -> (Arrival, uncounted: [String: LineCount], held: Set<String>) {
         var result = Arrival(state: .open, lines: lines)
-        var replaced: [String: Int] = [:]
+        var uncounted: [String: LineCount] = [:], held: Set<String> = []
         do {
             let run = LandedRun(git: git, target: target, targetName: targetName, emptyTree: emptyTree, tree: try await readTargetTree())
             func evaluate() async throws -> [(segment: Segment, change: ChangeResult)] {
@@ -498,15 +597,16 @@ extension LandedSurvey {
             result.changed = changes.reduce(0) { $0 + ($1.change.isTakenBack ? 0 : $1.change.changed) }
             let ordered = lost + open + others.filter { $0.status == .unclear || $0.status == .changedLater }
             result.findings = ordered.enumerated().map { finding($1, source: source, place: source.name, number: $0) }
-            for counts in await run.replacedLines.values { replaced.merge(counts, uniquingKeysWith: +) }
-            result.lines = max(0, lines - replaced.values.reduce(0, +))
+            for counts in await run.uncounted.values { uncounted.merge(counts, uniquingKeysWith: +) }
+            held = await run.heldPaths
+            result.lines = max(0, lines - uncounted.values.reduce(0) { $0 + $1.added })
             if isShallow, result.state == .lost || result.state == .unclear, try await isCut(segments) { (result.state, result.isComplete) = (.unclear, false) }
         } catch LandedStop.timeLimit {
             (result.state, result.isComplete) = (.unclear, false)
         } catch LandedStop.tooLarge {
             (result.state, result.isComplete) = (.unclear, false)
         }
-        return (result, replaced)
+        return (result, uncounted, held)
     }
 
     /// Whether the history that matters here ends in a commit whose parents were left out when this was cloned.
