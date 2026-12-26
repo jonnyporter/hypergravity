@@ -825,8 +825,9 @@ final class PreviewViewportRecorder {
 
     func start(size: CGSize) throws {
         cancel()
-        let w = PreviewRecordingLimits.evenDimension(min(size.width, 1280))
-        let h = PreviewRecordingLimits.evenDimension(min(size.height, 1280))
+        let scale = min(1, 1280 / max(size.width, size.height))
+        let w = PreviewRecordingLimits.evenDimension(size.width * scale)
+        let h = PreviewRecordingLimits.evenDimension(size.height * scale)
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("hg-rec-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(
@@ -924,8 +925,12 @@ final class PreviewViewportRecorder {
         ) else {
             return nil
         }
-        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
-        let time = CMTime(value: frameCount, timescale: PreviewRecordingLimits.framesPerSecond)
+        let scale = min(Double(width) / Double(cgImage.width), Double(height) / Double(cgImage.height))
+        let w = Double(cgImage.width) * scale, h = Double(cgImage.height) * scale
+        ctx.setFillColor(CGColor(gray: 0, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        ctx.draw(cgImage, in: CGRect(x: (Double(width) - w) / 2, y: (Double(height) - h) / 2, width: w, height: h))
+        let time = CMTime(seconds: frameCount == 0 ? 0 : elapsed, preferredTimescale: 600)
         if adaptor.append(buffer, withPresentationTime: time) {
             frameCount += 1
         }
@@ -1025,7 +1030,42 @@ final class PreviewController {
     let sessionID: String
     let projectPath: String
 
-    var mode: Mode = .app
+    var mode: Mode = .app {
+        didSet { if mode != oldValue { simulatorImage = nil } }
+    }
+    var simulatorImage: NSImage?
+
+    func pinSimulator(_ point: CGPoint) {
+        guard (externalPinCountProvider?() ?? draftPins.count) < PreviewPin.maxPerMessage else {
+            pinProblem = Copy.Preview.pinLimit
+            return
+        }
+        guard (0...1).contains(point.x), (0...1).contains(point.y), let image = simulatorImage else { return }
+        pinProblem = nil
+        let x = (image.size.width * point.x).rounded()
+        let y = (image.size.height * point.y).rounded()
+        let rect = CGRect(x: x - 60, y: y - 60, width: 120, height: 120)
+            .intersection(CGRect(origin: .zero, size: image.size))
+        var crop: String?
+        if !proofHadSignIn, let pixels = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            let area = rect.applying(.init(scaleX: CGFloat(pixels.width) / image.size.width,
+                                           y: CGFloat(pixels.height) / image.size.height))
+            if let part = pixels.cropping(to: area), let jpeg = Self.jpegData(from: NSImage(cgImage: part, size: .zero), quality: 0.7) {
+                crop = "data:image/jpeg;base64," + jpeg.base64EncodedString()
+            }
+        }
+        let pin = PreviewPin(id: "pin_" + UUID().uuidString.lowercased(), kind: .simulator,
+                             label: "\(Copy.Preview.simulator) (\(Int(x)), \(Int(y)))",
+                             rect: [rect.minX, rect.minY, rect.width, rect.height], imageDataURL: crop)
+        if let onAddPin { onAddPin(pin) } else { draftPins.append(pin) }
+    }
+
+    private func snapshot() async -> NSImage? {
+        if mode == .simulator { return simulatorImage }
+        guard currentURL != nil, !isLoading else { return nil }
+        return await bridge?.takeSnapshot(rect: nil, maxWidth: 1280)
+    }
+
     var size: PreviewSize = .window
     var zoom: PreviewZoom = .p100 {
         didSet { bridge?.applyZoom(zoom) }
@@ -1752,23 +1792,22 @@ final class PreviewController {
 
     func captureProof(kind: ProofCaptureRequest.Kind) async {
         guard kind == .before || kind == .after else { return }
-        guard let bridge, currentURL != nil else {
-            proofProblem = Copy.Preview.openPreviewForProof
-            return
-        }
+        guard !isRecording, !isCapturingProof else { return }
+        let source = mode
+        let tree = currentTree
         isCapturingProof = true
         defer { isCapturingProof = false }
         proofProblem = nil
-        guard let image = await bridge.takeSnapshot(rect: nil, maxWidth: 1280),
+        guard let image = await snapshot(), mode == source, currentTree == tree,
               let jpeg = Self.jpegData(from: image, quality: 0.80),
               let dataURL = ImageEncodingHelper.encodeJPEGDataURL(from: jpeg, maxPixelSize: 1280, quality: 0.80) else {
             proofProblem = Copy.Preview.captureFailed
             return
         }
-        await uploadProof(kind: kind, dataURL: dataURL)
+        await uploadProof(kind: kind, dataURL: dataURL, source: source, tree: tree)
     }
 
-    private func uploadProof(kind: ProofCaptureRequest.Kind, dataURL: String) async {
+    private func uploadProof(kind: ProofCaptureRequest.Kind, dataURL: String, source: Mode, tree: String) async {
         await syncCookieOrigins()
         let hadSignIn = proofHadSignIn
         do {
@@ -1776,9 +1815,9 @@ final class PreviewController {
                 sessionID: sessionID,
                 ProofCaptureRequest(
                     kind: kind,
-                    tree: currentTree,
+                    tree: tree,
                     dataURL: dataURL,
-                    source: "preview",
+                    source: source == .simulator ? "simulator" : "preview",
                     hadSignIn: hadSignIn
                 )
             )
@@ -1814,12 +1853,16 @@ final class PreviewController {
         }
     }
 
+    private var recordingTree = ""
+
     func startRecording() {
-        guard !isRecording, let bridge, currentURL != nil else {
-            if currentURL == nil { problem = Copy.Preview.openPreviewForProof }
+        guard !isRecording, !isCapturingProof else { return }
+        guard mode == .simulator || (currentURL != nil && !isLoading) else {
+            problem = Copy.Preview.openPreviewForProof
             return
         }
-        let targetSize = bridge.boundsSize
+        let targetSize = mode == .simulator ? simulatorImage?.size ?? .zero : bridge?.boundsSize ?? .zero
+        recordingTree = currentTree
         guard targetSize.width > 2, targetSize.height > 2 else {
             problem = Copy.Preview.recordingFailed
             return
@@ -1837,8 +1880,12 @@ final class PreviewController {
         let interval = Duration.milliseconds(Int(1000 / PreviewRecordingLimits.framesPerSecond))
         recordingTask = Task { [weak self] in
             while !Task.isCancelled {
-                guard let self, self.isRecording, let activeBridge = self.bridge else { return }
-                if let image = await activeBridge.takeSnapshot(rect: nil, maxWidth: 1280) {
+                guard let self, self.isRecording else { return }
+                if Date().timeIntervalSince(self.recordingStartedAt ?? .distantPast) >= 60 {
+                    await self.stopRecording(limitNote: Copy.Preview.recordingLimit)
+                    return
+                }
+                if let image = await self.snapshot(), !Task.isCancelled {
                     if let limitNote = self.recorder.append(image: image) {
                         await self.stopRecording(limitNote: limitNote)
                         return
@@ -1851,15 +1898,20 @@ final class PreviewController {
 
     func stopRecording(limitNote: String? = nil) async {
         guard isRecording else { return }
-        recordingTask?.cancel()
+        // The timer can finish its own clip. Cancelling it would also cancel the upload.
+        if limitNote == nil { recordingTask?.cancel() }
         recordingTask = nil
         isRecording = false
+        let source = mode
+        let tree = recordingTree
+        isCapturingProof = true
+        defer { isCapturingProof = false }
         recordingStartedAt = nil
         do {
             let clip = try await recorder.finish(limitNote: limitNote)
             recordingNotice = clip.limitNote
             let dataURL = "data:video/mp4;base64,\(clip.data.base64EncodedString())"
-            await uploadProof(kind: .recording, dataURL: dataURL)
+            await uploadProof(kind: .recording, dataURL: dataURL, source: source, tree: tree)
         } catch {
             problem = error.localizedDescription
         }

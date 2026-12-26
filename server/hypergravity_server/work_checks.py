@@ -175,7 +175,7 @@ class WorkChecker:
             is_looking=bool(live.is_looking),
         )
         current_tree = (
-            None if unseen_changes else await self._current_tree_for_proof(session, record)
+            None if unseen_changes or not has_tracked else await self.current_tree_for_proof(session, record)
         )
         summary = proof_summary(session.id, record.proof, current_tree=current_tree)
         if summary is not None and unseen_changes:
@@ -816,10 +816,8 @@ class WorkChecker:
         with self._keeper.sending(session.id, asked):
             await self._agent.handle_user_message(session.id, message, asked=asked)
 
-    async def _current_tree_for_proof(self, session: SessionSummary, record: WorkRecord) -> str | None:
+    async def current_tree_for_proof(self, session: SessionSummary, record: WorkRecord) -> str | None:
         proof = record.proof
-        if proof is None or not (proof.after_tree or proof.recording_tree):
-            return None
         facts = record.facts
         if facts is not None:
             if not facts.is_repo:
@@ -827,7 +825,7 @@ class WorkChecker:
             if facts.tree:
                 return facts.tree
             return await self._ask_engine_tree(session, record)
-        has_dir = any(
+        has_dir = proof is not None and any(
             tree and tree.startswith("dir:")
             for tree in (proof.after_tree, proof.recording_tree)
         )

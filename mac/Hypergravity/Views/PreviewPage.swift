@@ -342,7 +342,7 @@ private struct PreviewPageContent<Proof: View>: View {
             if !controller.isPreviewUnsupported {
                 HStack(spacing: 12) {
                     ForEach(PreviewController.Mode.allCases) { item in
-                        Button(item.label) { controller.mode = item }
+                        Button(item.label) { controller.mode = item }.disabled(controller.isRecording)
                             .buttonStyle(.macQuiet(controller.mode == item ? HG.ink : HG.muted, .macNote, height: 24))
                             .accessibilityAddTraits(controller.mode == item ? .isSelected : [])
                     }
@@ -462,13 +462,7 @@ private struct PreviewPageContent<Proof: View>: View {
     @ViewBuilder
     private var surface: some View {
         if controller.mode == .simulator {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(Copy.Preview.noSimulator)
-                    .type(.macRow)
-                    .foregroundStyle(HG.muted)
-            }
-            .padding(20)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            if let api = app.client { SimulatorView(api: api, controller: controller) }
         } else if let webStore = (controller.dataStore as? WebKitPreviewDataStore)?.store {
             GeometryReader { proxy in
                 let layout = PreviewViewportLayout.compute(size: controller.size, available: proxy.size)

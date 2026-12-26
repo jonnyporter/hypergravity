@@ -1082,6 +1082,9 @@ def register_preview_routes(
                 detail="Session not found",
                 headers=_NO_STORE_HEADERS,
             )
+        # The changes page has no Git tree for an ordinary folder.
+        if tree is None and source in ("preview", "simulator"):
+            tree = await keeper.checker.current_tree_for_proof(session, record)
         pinned: list[str] = []
         if record.proof is not None:
             if kind != "before" and record.proof.before_id:

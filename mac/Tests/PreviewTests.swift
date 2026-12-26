@@ -537,6 +537,48 @@ final class PreviewTests: XCTestCase {
         XCTAssertTrue(controller.draftPins.isEmpty)
     }
 
+    func testSimulatorMapsOnlyTheVisibleDevice() {
+        let bounds = CGSize(width: 400, height: 400)
+        let phone = CGSize(width: 1170, height: 2532)
+        let landscape = CGSize(width: phone.height, height: phone.width)
+        for size in [phone, landscape] {
+            XCTAssertEqual(SimulatorGeometry.point(CGPoint(x: 200, y: 200), in: bounds, image: size),
+                           CGPoint(x: 0.5, y: 0.5))
+        }
+        let left = CGPoint(x: 100, y: 200)
+        XCTAssertNil(SimulatorGeometry.point(left, in: bounds, image: phone))
+        XCTAssertEqual(SimulatorGeometry.point(left, in: bounds, image: landscape), CGPoint(x: 0.25, y: 0.5))
+        XCTAssertFalse(SimulatorGeometry.matches("Phone Pro", name: "Phone", runtime: "iOS 19"))
+        XCTAssertTrue(SimulatorGeometry.matches("Phone (iOS 19)", name: "Phone", runtime: "iOS 19"))
+        XCTAssertFalse(MacSimulatorFrames.checkedJPEG(Data([255, 216, 255])))
+    }
+
+    func testSimulatorProofKeepsTreesAndPrivatePins() async throws {
+        let mac = FakeMacAppClient()
+        let controller = PreviewController(sessionID: "session", projectPath: "/app", previewHelper: FakePreviewHelper(),
+            macAppClient: mac, dataStore: FakeDataStore(initialOrigins: ["https://example.com"]))
+        controller.mode = .simulator
+        controller.updateCurrentTree("before")
+        await controller.captureProof(kind: .before)
+        XCTAssertTrue(mac.uploads.isEmpty)
+        let context = try XCTUnwrap(CGContext(data: nil, width: 160, height: 320, bitsPerComponent: 8,
+            bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        controller.simulatorImage = NSImage(cgImage: try XCTUnwrap(context.makeImage()), size: .zero)
+        await controller.captureProof(kind: .before)
+        controller.updateCurrentTree("after")
+        await controller.captureProof(kind: .after)
+        XCTAssertEqual(mac.uploads.map(\.tree), ["before", "after"])
+        XCTAssertEqual(mac.uploads.map(\.kind), [.before, .after])
+        XCTAssertTrue(mac.uploads.allSatisfy { $0.hadSignIn && $0.source == "simulator" })
+        let url = try XCTUnwrap(mac.uploads.first?.dataURL)
+        XCTAssertTrue(MacSimulatorFrames.checkedJPEG(try XCTUnwrap(Data(base64Encoded: String(url.dropFirst(23))))))
+        controller.pinSimulator(CGPoint(x: 0.25, y: 0.5))
+        XCTAssertEqual(controller.draftPins.first?.kind, .simulator)
+        XCTAssertNil(controller.draftPins.first?.imageDataURL)
+        controller.mode = .app
+        XCTAssertNil(controller.simulatorImage)
+    }
+
     func testAttachAndDetachWireAndClearSocketHandler() async {
         let helper = FakePreviewHelper()
         helper.previewInfo = PreviewInfo(port: 5173, url: "http://127.0.0.1:5173", projectPorts: [5173])
@@ -614,6 +656,7 @@ private final class FakePreviewHelper: PreviewHelper, @unchecked Sendable {
 }
 
 private final class FakeMacAppClient: PreviewMacAppTransport, @unchecked Sendable {
+    var uploads: [ProofCaptureRequest] = []
     var browserResults: [BrowserResultRequest] = []
     var signInCalls: [PreviewSignInRequest] = []
     var signInOrigins: Set<String> = []
@@ -638,7 +681,8 @@ private final class FakeMacAppClient: PreviewMacAppTransport, @unchecked Sendabl
     }
 
     func captureProof(sessionID: String, _ request: ProofCaptureRequest) async throws -> ProofSummary {
-        ProofSummary(isStale: false, hadSignIn: request.hadSignIn)
+        uploads.append(request)
+        return ProofSummary(isStale: false, hadSignIn: request.hadSignIn)
     }
 
     func fetchProofMedia(path: String) async throws -> Data {

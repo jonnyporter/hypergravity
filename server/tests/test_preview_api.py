@@ -904,6 +904,30 @@ async def test_sign_in_validation_and_persistence(
         assert await app.state.work.sign_ins.origins(str(project)) == []
 
 
+async def test_folder_proof_tracks_edits_without_a_git_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = (tmp_path / "app").resolve()
+    project.mkdir()
+    page = project / "index.html"
+    page.write_text("before")
+    async with _helper(tmp_path, monkeypatch) as (_, mac, _, _):
+        sid = await _create_session(mac, project)
+        path = f"/api/sessions/{sid}/proof"
+        for kind, source in (("before", "preview"), ("after", "simulator")):
+            page.write_text(kind)
+            response = await mac.post(
+                path,
+                json={"kind": kind, "source": source, "tree": "", "data_url": _jpeg_data_url()},
+                headers={MAC_APP_HEADER: MAC_SECRET},
+            )
+            assert response.status_code == 200
+            assert response.json()[f"{kind}_tree"] == proof_mod.folder_tree_digest(project)
+        assert not (await mac.get(path)).json()["is_stale"]
+        page.write_text("new version")
+        assert (await mac.get(path)).json()["is_stale"]
+
+
 async def test_proof_upload_multipart_json_and_signed_in_phone_gate(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
