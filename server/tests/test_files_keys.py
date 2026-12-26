@@ -337,8 +337,42 @@ def test_without_git_it_is_only_a_folder(mac: Mac, tmp_path: Path) -> None:  # n
     assert missing(searched(mac, here)) == {"KEY": ("example", ".env"), "TOKEN_X": ("code", ".env")}
     ask(mac, "make", place=here)
     [file] = ask(mac, "save", place=here, path=".env", set={"TOKEN_X": SECRET})["env"]["files"]
-    assert (file["is_in_git"], file["is_ignored"], len(file["names"])) == (False, False, 2)
+    # No Git, so no commit can take it along: nothing to warn about.
+    assert (file["is_in_git"], file["is_ignored"], len(file["names"])) == (False, True, 2)
     assert not (folder / ".git").exists()
+
+
+def test_a_folder_that_holds_projects_goes_by_their_own_git(mac: Mac, tmp_path: Path) -> None:  # noqa: F811
+    folder = tmp_path / "all"
+    for name in ("shop", "game", "old"):
+        make_repo(folder / name)
+    add(folder / "shop", ".gitignore", ".env\n")
+    add(folder / "shop", ".env", f"KEY={SECRET}\n", commit=False)
+    add(folder / "shop", "web/.env", "PORT=1\n", commit=False)
+    add(folder / "game", ".env", "HOST=localhost\n", commit=False)
+    add(folder / "game", ".env.example", "HOST=\nPASSWORD_X=\n")
+    add(folder / "old", ".env", "MODE=dev\n")
+    add(folder / "game", "main.py", "import os\nos.environ['KEY']\n")
+    made = mac.client.post("/api/sessions", json={"workspace_path": str(folder)}).json()
+    here = {"session": made["id"]}
+    page = searched(mac, here)
+    said = {f["path"]: (f["project"], f["is_ignored"], f["is_in_git"]) for f in page["files"]}
+    assert said == {
+        "shop/.env": ("shop", True, False),
+        "shop/web/.env": ("shop", True, False),
+        "game/.env": ("game", False, False),
+        "old/.env": ("old", False, True),
+    }
+    # What the code of one project needs is not there because another project has it.
+    assert missing(page) == {"PASSWORD_X": ("example", "game/.env"), "KEY": ("code", "game/.env")}
+    assert {one["project"] for one in page["missing"]} == {"game"}
+    # Nothing of theirs is offered for the folder itself, and nothing was changed in their Git.
+    assert (page["example"], page["can_make"]) == (None, False)
+    assert ".env" not in (folder / "game/.git/info/exclude").read_text().split()
+    # The folder's own file stands beside them, without a warning about a commit that can't happen.
+    ask(mac, "save", place=here, path=".env", set={"MINE": "1"})
+    [own] = [f for f in ask(mac, place=here)["files"] if f["project"] is None]
+    assert (own["path"], own["is_ignored"], own["is_in_git"]) == (".env", True, False)
 
 
 def test_what_an_example_is_for() -> None:

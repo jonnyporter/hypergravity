@@ -722,7 +722,8 @@ def agy() -> None:
             )
             if entry:
                 ours = heard_of(entry, {one["name"]: one["value"] for one in entry["headers"]})
-            modes = [{"id": id} for id in ("default", "accept-edits", "auto", "plan")]
+            known = ("default", "accept-edits", *(() if "auto" in gone else ("auto",)), "plan")
+            modes = [{"id": id} for id in known]
             choices = {} if "models" in gone else {"configOptions": options(current_model, current_thought)}
             return {"sessionId": session, "modes": {"availableModes": modes}, **choices}
         if method == "session/set_config_option":
@@ -754,6 +755,8 @@ def agy() -> None:
             return {"configOptions": options(current_model, current_thought)}
         if method == "session/cancel":
             line.stopped.set()
+        if method == "session/set_mode":
+            note(mode=params["modeId"])
         if method != "session/prompt":
             return {}
         line.stopped.clear()

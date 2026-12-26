@@ -8,7 +8,8 @@ import re
 import stat
 import time
 import unicodedata
-from dataclasses import dataclass, replace
+from collections.abc import Iterable
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ..git_run import ask, run
@@ -38,6 +39,8 @@ class Kept:
     open: list[str]
     examples: list[str]
     has_git: bool
+    # Without Git here a folder can hold many projects. For their files: the folder of the project each belongs to.
+    projects: dict[str, str] = field(default_factory=dict)
 
     @property
     def paths(self) -> list[str]:
@@ -67,9 +70,59 @@ async def files_with_keys(root: str) -> Kept:
         all_of = [in_git or [], left_out or [], new or []]
         values = (there([path for path in paths if looks_like_env(path)]) for paths in all_of)
         examples = there([path for paths in all_of for path in paths if made_from(path)])
-        return Kept(*values, examples, has_git)
+        projects = {} if has_git else projects_of(root, [path for path in new or [] if _is_named_so(path)])
+        return Kept(*values, examples, has_git, projects)
 
-    return await asyncio.to_thread(sort)
+    kept = await asyncio.to_thread(sort)
+    return await _as_their_projects_say(root, kept) if kept.projects else kept
+
+
+def _is_named_so(path: str) -> bool:
+    return looks_like_env(path) or made_from(path) is not None
+
+
+def projects_of(root: str, paths: Iterable[str]) -> dict[str, str]:
+    """For each file that belongs to a project further down: the folder of that project. What is theirs isn't
+    the folder's: Git goes by their own rules there, and nobody asked for them."""
+    is_project: dict[str, bool] = {}
+    found: dict[str, str] = {}
+    for path in paths:
+        folder = os.path.dirname(path)
+        while folder and path not in found:
+            if folder not in is_project:
+                is_project[folder] = os.path.lexists(os.path.join(root, folder, ".git"))
+            if is_project[folder]:
+                found[path] = folder
+            folder = os.path.dirname(folder)
+    return found
+
+
+async def _as_their_projects_say(root: str, kept: Kept) -> Kept:
+    """Asks Git in each project about its own files. The folder above knows nothing about them."""
+    theirs: dict[str, list[str]] = {}
+    for path in kept.open:
+        if path in kept.projects:
+            theirs.setdefault(kept.projects[path], []).append(path)
+    few = asyncio.Semaphore(6)
+
+    async def look(project: str, paths: list[str]) -> tuple[set[str], set[str]]:
+        folder, inside = os.path.join(root, project), [os.path.relpath(path, project) for path in paths]
+        async with few:
+            in_git = set(await listed(folder, "--cached", "--", *(f":(literal){path}" for path in inside)) or [])
+            asked = "".join(f"{path}\0" for path in inside)
+            out = set((await run(["git", "check-ignore", "-z", "--stdin"], folder, given=asked))[1].split("\0"))
+        named = dict(zip(inside, paths, strict=True))
+        return {named[path] for path in in_git if path in named}, {named[path] for path in out - in_git if path in named}
+
+    answers = await asyncio.gather(*(look(project, paths) for project, paths in theirs.items()))
+    in_git = {path for answer in answers for path in answer[0]}
+    left_out = {path for answer in answers for path in answer[1]}
+    return replace(
+        kept,
+        in_git=_sorted({*kept.in_git, *in_git}),
+        left_out=_sorted({*kept.left_out, *left_out}),
+        open=[path for path in kept.open if path not in in_git and path not in left_out],
+    )
 
 
 async def keep_out_of_git(root: str, kept: Kept) -> Kept:

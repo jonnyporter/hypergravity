@@ -255,9 +255,13 @@ class AgentTurn:
 
     # What it asks
 
+    async def session_now(self) -> SessionSummary:
+        """With what was changed in it since the turn began."""
+        return await self._runner.db.get_session(self.session.id) or self.session
+
     async def may(self, id: str, *, command: str | None = None, why: str = "") -> bool:
         """Whether the person allows a step, which has to be known already."""
-        session = await self._runner.db.get_session(self.session.id) or self.session
+        session = await self.session_now()
         known = self._steps.get(id)
         if known is None:
             return False

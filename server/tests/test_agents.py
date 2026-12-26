@@ -220,6 +220,32 @@ async def test_works_alone_in_auto(desk: Desk, agent: str) -> None:
     assert desk.event("approval_required") is None
 
 
+async def test_antigravity_works_in_its_own_auto(desk: Desk) -> None:
+    session = await desk.session("antigravity", agent_mode="auto")
+    assert await desk.says(session, "again") == "completed"
+    assert desk.notes("mode") == ["auto"]
+
+
+async def test_an_antigravity_without_auto_still_changes_files_alone(desk: Desk) -> None:
+    (desk.notes_file.parent / "gone").write_text("auto")
+    session = await desk.session("antigravity", agent_mode="auto")
+    assert await desk.says(session, "again") == "completed"
+    assert desk.notes("mode") == ["accept-edits"]
+
+
+async def test_a_change_of_the_mode_counts_while_antigravity_works(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("hypergravity_server.agents.acp.FOLLOW_EVERY", 0.02)
+    session = await desk.session("antigravity", agent_mode="auto")
+    await desk.runner.handle_user_message(session.id, "long")
+    await desk.until(desk.words("Working on it"), "the first words")
+    await desk.runner.db.update_session(session.id, agent_mode="agent")
+    await desk.until(lambda: desk.notes("mode") == ["auto", "default"], "the other mode")
+    await desk.runner.stop(session.id)
+    assert await desk.done(session) == "stopped"
+
+
 @pytest.mark.parametrize("agent", EVERYONE)
 async def test_asks_about_traps_even_in_auto(desk: Desk, agent: str) -> None:
     session = await desk.session(agent, agent_mode="auto")

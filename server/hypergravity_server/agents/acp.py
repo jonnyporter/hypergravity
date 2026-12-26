@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import re
 from collections.abc import Callable
 from typing import Any
@@ -17,6 +18,8 @@ from .process import AgentProblem, AgentProcess, RpcError, RpcPeer, SessionGone
 from .turn import AgentTurn, Ending, short_path
 
 NEEDS_SIGN_IN = -32000
+# How soon a change of the mode counts while it works, in seconds.
+FOLLOW_EVERY = 1.0
 _UNKNOWN_SESSION = -32002
 _PLAN_STATUS = {"pending": "pending", "in_progress": "in_progress", "completed": "done"}
 _ENDINGS = {"max_tokens": "cut_off", "max_turn_requests": "turn_limit", "cancelled": "stopped"}
@@ -142,7 +145,24 @@ class AcpAgent:
             return "plan"
         if session.sandbox_policy == "read_only":
             return "default"
-        return "accept-edits" if session.agent_mode == "auto" else "default"
+        if session.agent_mode != "auto":
+            return "default"
+        # Its own Auto keeps commands in its sandbox, and asks only before what can't be taken back. Without it
+        # the person would be asked before every command, even one that only lists files. Older versions don't have it.
+        return "auto" if "auto" in self._modes else "accept-edits"
+
+    async def _settle_mode(self, session: SessionSummary) -> None:
+        mode = self._mode(session)
+        if mode in self._modes and self._set.get("mode") != mode:
+            await self._ask("session/set_mode", {"sessionId": self._session_id, "modeId": mode})
+            self._set["mode"] = mode
+
+    async def _follow_mode(self) -> None:
+        """The person can change the mode while it works. That has to count at once: in Auto it no longer asks."""
+        while True:
+            await asyncio.sleep(FOLLOW_EVERY)
+            with contextlib.suppress(AgentProblem, RpcError, SessionGone, TimeoutError):
+                await self._settle_mode(await self._turn.session_now())
 
     async def prompt(self, text: str, images: list[str]) -> Ending:
         session = self._turn.session
@@ -178,6 +198,7 @@ class AcpAgent:
                 "session/prompt", {"sessionId": self._session_id, "prompt": content}, limit=None
             )
         )
+        follows = asyncio.create_task(self._follow_mode())
         try:
             answer = await asyncio.shield(work)
         except asyncio.CancelledError:
@@ -192,6 +213,9 @@ class AcpAgent:
                 # It still works on that. The next message gets a new one that knows the session.
                 await asyncio.shield(self.close())
             raise
+        finally:
+            follows.cancel()
+            await asyncio.gather(follows, return_exceptions=True)
         reason = str((answer or {}).get("stopReason") or "end_turn")
         if reason == "refusal":
             return Ending("error", f"{self._name} refused this request.")
@@ -200,10 +224,7 @@ class AcpAgent:
         return Ending("completed" if self._turn.has_spoken else "empty")
 
     async def _settle_choices(self, session: SessionSummary) -> None:
-        mode = self._mode(session)
-        if mode in self._modes and self._set.get("mode") != mode:
-            await self._ask("session/set_mode", {"sessionId": self._session_id, "modeId": mode})
-            self._set["mode"] = mode
+        await self._settle_mode(session)
 
         model_values = option_values(self._options.get("model") or {})
         wanted_model = session.model_id

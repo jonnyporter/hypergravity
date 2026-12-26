@@ -23,7 +23,7 @@ from .pages import Files, Place
 from .reads import Reads, reads_of
 from .saving import in_bytes, version_of
 from .spots import Refused, Spot, find, true_folder
-from .where import LARGEST, clone, files_with_keys, keep_out_of_git, made_from
+from .where import LARGEST, clone, files_with_keys, keep_out_of_git, made_from, projects_of
 
 PROJECT = "project"
 
@@ -82,6 +82,10 @@ class Keys:
         if _is_copy(place):
             others = [(id, other) for id, other in others if id == PROJECT]
         elsewhere = await asyncio.to_thread(_sheets_of_others, others, paths)
+        projects = kept.projects
+        if not kept.has_git:
+            read_in = [read.path for read in reads.needed.values()]
+            projects = {**await asyncio.to_thread(projects_of, root, read_in), **projects}
         files = [
             {
                 "path": path,
@@ -90,17 +94,21 @@ class Keys:
                 "odd_lines": sheets[path].env.odd_lines if path in sheets else [],
                 "can_write": path in sheets and sheets[path].found.can_write,
                 "problem": problems.get(path),
-                "is_ignored": path in kept.left_out,
+                # Where there is no Git at all, no commit can take it along either.
+                "is_ignored": path in kept.left_out or not (kept.has_git or path in projects),
                 "is_in_git": path in kept.in_git,
+                "project": projects.get(path),
             }
             for path in paths
         ]
-        free = [path for path in kept.examples if path in sheets and not _is_made(path, paths)]
+        # The folder's own ones. What the projects in it have is not offered here.
+        own = [path for path in kept.examples if path not in projects]
+        free = [path for path in own if path in sheets and not _is_made(path, paths)]
         return {
             "files": files,
-            "missing": _missing(sheets, paths, kept.examples, reads, elsewhere),
+            "missing": _missing(sheets, paths, kept.examples, reads, elsewhere, projects),
             "is_searching": is_searching,
-            "example": next(iter([*free, *kept.examples]), None),
+            "example": next(iter([*free, *own]), None),
             "can_make": bool(free),
             "is_in_copy": _is_copy(place),
         }
@@ -452,9 +460,12 @@ def _is_made(example: str, paths: list[str]) -> bool:
 
 def _missing(
     sheets: dict[str, _Sheet], paths: list[str], examples: list[str], reads: Reads,
-    elsewhere: dict[str, dict[str, env.Env]],
+    elsewhere: dict[str, dict[str, env.Env]], projects: dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:  # fmt: skip
-    """What an example names, what the code cannot do without, and what only the project or a copy has."""
+    """What an example names, what the code cannot do without, and what only the project or a copy has.
+    A project further down stands for itself: `projects` says which files are its own."""
+    projects = projects or {}
+    tops = set(projects.values())
     set_in: dict[str, set[str]] = {}
     for path in paths:
         if path in sheets:
@@ -466,7 +477,7 @@ def _missing(
             has = [id for id, other in elsewhere.get(into, {}).items() if name in other.last]
             found[into, name] = {
                 "name": name, "into": into, "why": why, "path": path, "line": line, "note": note,
-                "is_risky": env.is_risky(name), "from": has[0] if has else None,
+                "is_risky": env.is_risky(name), "from": has[0] if has else None, "project": projects.get(path),
             }  # fmt: skip
 
     def into(folder: str) -> str:
@@ -476,23 +487,25 @@ def _missing(
             usual = [os.path.join(folder, name) for name in (".env", ".env.local", *made)]
             if there := next((path for path in usual if path in paths), None):
                 return there
-            if made or not folder or folder in set_in:
+            if made or not folder or folder in set_in or folder in tops:
                 return made[0] if made and folder not in set_in else usual[0]
             folder = os.path.dirname(folder)
 
     for path in examples:
         folder = above = os.path.dirname(path)
         has = set(set_in.get(folder, ()))
-        while above:
+        while above and above not in tops:
             above = os.path.dirname(above)
             has |= set_in.get(above, set())
         for name, entry in sheets[path].env.last.items() if path in sheets else ():
             if name not in has:
                 add(name, into(folder), "example", path, entry.line, entry.note)
-    everywhere = {name for names in set_in.values() for name in names}
-    in_examples = {name for path in examples if path in sheets for name in sheets[path].env.last}
+    known: dict[str | None, set[str]] = {}
+    for path in [*paths, *examples]:
+        if path in sheets:
+            known.setdefault(projects.get(path), set()).update(sheets[path].env.last)
     for name, read in reads.needed.items():
-        if name not in everywhere and name not in in_examples:
+        if name not in known.get(projects.get(read.path), ()):
             add(name, into(os.path.dirname(read.path)), "code", read.path, read.line, "")
     for path, others in elsewhere.items():
         for other in others.values():
