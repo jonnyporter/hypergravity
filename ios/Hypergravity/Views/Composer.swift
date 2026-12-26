@@ -178,6 +178,10 @@ struct ComposerBar: View {
                 }
                 VStack(alignment: .leading, spacing: 0) {
                     if !chat.pictures.isEmpty || chat.isAddingPictures { pictures }
+                    if !chat.pins.isEmpty {
+                        PinLines(pins: chat.pins) { pin in chat.pins.removeAll { $0.id == pin.id } }
+                            .padding(.bottom, 8)
+                    }
                     HStack(alignment: .top, spacing: 8) {
                         field
                         // Its touch area reaches out of the line.

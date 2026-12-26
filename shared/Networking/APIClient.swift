@@ -629,6 +629,53 @@ actor APIClient {
         return (http.statusCode, data)
     }
 
+    /// What the preview proxy of the helper answers, untouched: status, headers and bytes. `target` is
+    /// a path under `/api/sessions/{id}/preview/proxy/` with its query, already percent encoded. Only a
+    /// read is tried another way when one way fails.
+    func previewExchange(
+        method: String,
+        target: String,
+        headers: [String: String],
+        body: Data?,
+        timeout: TimeInterval = 30
+    ) async throws -> (status: Int, headers: [String: String], body: Data) {
+        guard target.hasPrefix("/api/sessions/"), config.isConfigured else { throw APIError.notConfigured }
+        let routes = orderedRoutes()
+        let isRead = ["GET", "HEAD", "OPTIONS"].contains(method)
+        var failures: [Error] = []
+        for route in isRead ? routes : Array(routes.prefix(1)) {
+            do {
+                if !(await isVerified(route)) { try await verify(route, timeout: min(timeout, 3.5)) }
+                if let channel = try channel(for: route) {
+                    do {
+                        return try await channel.request(method, target, headers: headers, body: body, timeout: timeout)
+                    } catch {
+                        throw APIError.from(error)
+                    }
+                }
+                guard let url = URL(string: config.normalizedLANURL + target) else { throw APIError.invalidURL(target) }
+                var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout)
+                request.httpMethod = method
+                request.httpBody = body
+                request.allHTTPHeaderFields = headers
+                request.setValue("Bearer \(config.token)", forHTTPHeaderField: "Authorization")
+                let (data, response) = try await performData(request)
+                guard let http = response as? HTTPURLResponse else { throw APIError.networkError("Invalid response from server.") }
+                var answered: [String: String] = [:]
+                for (name, value) in http.allHeaderFields {
+                    if let name = name as? String, let value = value as? String { answered[name.lowercased()] = value }
+                }
+                return (http.statusCode, answered, data)
+            } catch let error as APIError {
+                switch error {
+                case .networkError, .untrustedServer, .relay: failures.append(error)
+                default: throw error
+                }
+            }
+        }
+        throw Self.worst(failures)
+    }
+
     static func buildTarget(path: String, queryItems: [URLQueryItem]) throws -> String {
         var parts = URLComponents()
         parts.path = path

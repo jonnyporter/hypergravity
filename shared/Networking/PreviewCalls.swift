@@ -331,3 +331,14 @@ extension PreviewHelper where Self: PreviewSender {
 }
 
 extension APIClient: PreviewSender, PreviewHelper {}
+
+extension APIClient {
+    /// Fetches the pictures and the recording of a proof for `ProofView`.
+    nonisolated func proofMediaLoader() -> ProofMediaLoader {
+        ProofMediaLoader { path in
+            let file = try await self.downloadFile(path: path, maxBytes: Int64(ProofMedia.maxMediaBytes))
+            defer { try? FileManager.default.removeItem(at: file) }
+            return try Data(contentsOf: file)
+        }
+    }
+}

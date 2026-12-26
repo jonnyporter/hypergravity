@@ -5890,6 +5890,22 @@ enum Copy {
 
     enum Preview {
         // words: draft
+        static let lostMac = "Lost connection to Mac"
+        // words: draft
+        static let blockedPage = "That page is outside this project, so it stays closed."
+        // words: draft
+        static let noBootedSimulator = "No simulator is running. Start one on your Mac."
+        // words: draft
+        static let tryAgain = "Try again"
+        // words: draft
+        static let findOnPage = "Find on page"
+        // words: draft
+        static let size = "Size"
+        // words: draft
+        static let zoom = "Zoom"
+        // words: draft
+        static let next = "Next"
+        // words: draft
         static let title = "Preview"
         // words: draft
         static let app = "App"

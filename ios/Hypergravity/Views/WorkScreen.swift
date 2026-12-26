@@ -191,7 +191,8 @@ struct WorkScreen: View {
             case .changes, .checks:
                 ChecksView(
                     checks: chat.checks, work: chat.work, project: session.workspaceName, path: path,
-                    running: chat.steps.running, onStep: take
+                    running: chat.steps.running, loadProofMedia: chat.client.proofMediaLoader(),
+                    onStep: take
                 )
             case .clash:
                 ClashView(

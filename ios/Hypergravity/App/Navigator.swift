@@ -40,6 +40,7 @@ enum Route: Hashable {
     case chatFiles(ChatModel)
     case chatFile(ChatModel, path: String, line: Int? = nil, word: String? = nil, isAsText: Bool = false)
     case chatEnv(ChatModel, only: String? = nil)
+    case chatPreview(ChatModel)
     case chatModels(ChatModel)
     case chatLoading(ChatModel)
     case chatFolder(ChatModel)
@@ -51,7 +52,7 @@ enum Route: Hashable {
     var chat: ChatModel? {
         switch self {
         case let .chat(chat), let .chatApproval(chat, _), let .chatQuestion(chat, _), let .chatChanges(chat),
-             let .chatWork(chat, _), let .chatFile(chat, _, _, _, _), let .chatFiles(chat), let .chatEnv(chat, _), let .chatModels(chat), let .chatLoading(chat),
+             let .chatWork(chat, _), let .chatFile(chat, _, _, _, _), let .chatFiles(chat), let .chatEnv(chat, _), let .chatPreview(chat), let .chatModels(chat), let .chatLoading(chat),
              let .chatFolder(chat), let .chatCommit(chat, _), let .chatRestore(chat):
             return chat
         default:

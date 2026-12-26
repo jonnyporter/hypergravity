@@ -14,6 +14,8 @@ final class ChatModel: ObservableObject, Hashable {
     @Published var linkSource: String?
     @Published var draft = ""
     @Published var pictures: [String] = []
+    /// What was pointed at in Preview and goes along with the next message.
+    @Published var pins: [PreviewPin] = []
     @Published var isAddingPictures = false
     /// How long steps took that finished while someone was watching.
     @Published private(set) var stepSeconds: [String: Double] = [:]
@@ -1047,7 +1049,7 @@ final class ChatModel: ObservableObject, Hashable {
 
     var canSend: Bool {
         let hasWords = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return (hasWords || !pictures.isEmpty) && !isAddingPictures
+        return (hasWords || !pictures.isEmpty || !pins.isEmpty) && !isAddingPictures
     }
 
     func start(with words: String) {
@@ -1059,23 +1061,25 @@ final class ChatModel: ObservableObject, Hashable {
     /// Sends what was typed, and puts it back if it did not arrive.
     func send(_ steer: SteerMode? = nil) {
         guard canSend else { return }
-        let words = draft, sentPictures = pictures, source = linkSource
+        let words = draft, sentPictures = pictures, source = linkSource, sentPins = pins
         linkSource = nil
         draft = ""
         pictures = []
+        pins = []
         resetTargetRefresh()
         targetMessageID = nil
         sentCount += 1
         Task {
             let arrived: Bool
             if let steer {
-                arrived = await socket.sendSteer(content: words, mode: steer, images: sentPictures)
+                arrived = await socket.sendSteer(content: words, mode: steer, images: sentPictures, pins: sentPins)
             } else {
-                arrived = await socket.sendMessage(content: words, images: sentPictures)
+                arrived = await socket.sendMessage(content: words, images: sentPictures, pins: sentPins)
             }
             if arrived { return }
             if draft.isEmpty { draft = words; linkSource = source }
             if pictures.isEmpty { pictures = sentPictures }
+            if pins.isEmpty { pins = sentPins }
         }
     }
 

@@ -19,6 +19,7 @@ struct ChatScreen: View {
     @State private var isResettingCare = false
     @State private var resetCareError: String?
     @State private var workersSupported = false
+    @State private var offersPreview = false
     @State private var suggestions: [GuestSuggestion] = []
     @State private var suggestionBusyID: String?
     @State private var suggestionProblems: [String: String] = [:]
@@ -98,6 +99,7 @@ struct ChatScreen: View {
 
     private var showsSessionMenu: Bool {
         appState.terminalSupport.showsEntry || showsShareAction || showsMoveAction || showsForkAction
+            || offersPreview || chat.work?.proof?.hasProof == true
     }
 
     private var guestWaitingCountForSession: Int {
@@ -263,6 +265,10 @@ struct ChatScreen: View {
                 workersSupported = (support == .supported)
             }
             await refreshPlacesAndGuestsForSession()
+            // Offered only where something can open: an app of this project is running.
+            if let answer = try? await chat.client.fetchPreviewStatus(sessionID: chat.session.id) {
+                offersPreview = answer.isSupported && answer.value?.projectPorts.isEmpty == false
+            }
         }
         .onChange(of: guestWaitingCountForSession) { _, _ in
             guard scenePhase == .active, appState.guestsSupport == .supported else { return }
@@ -594,6 +600,9 @@ struct ChatScreen: View {
 
     private var sessionMenu: some View {
         Menu {
+            if offersPreview || chat.work?.proof?.hasProof == true {
+                Button(Copy.Preview.title) { navigator.open(.chatPreview(chat)) }
+            }
             if appState.terminalSupport.showsEntry {
                 Button(Copy.Terminal.title) {
                     navigator.openTerminal(for: chat)
