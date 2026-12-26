@@ -78,7 +78,10 @@ This Mac
 Session commands use the last session here, or one named by title or ID from
 hyg ls. Press Ctrl-C to stop a run, or twice to exit. If your message starts
 like a command, run: hyg run "stop the timer when the page closes".
-""".replace("{finished}", texts.HELP_WITH_FINISHED_WORK).replace("{load_context}", _LOAD_CONTEXT_HELP).replace("{files}", hyg_words.HELP_WITH_FILES)
+""".replace(
+    "{finished}",
+    texts.HELP_WITH_FINISHED_WORK.replace("missing lines\n", f"missing lines\n{hyg_words.HELP_WITH_PROJECT}\n", 1),
+).replace("{load_context}", _LOAD_CONTEXT_HELP).replace("{files}", hyg_words.HELP_WITH_FILES)
 
 
 # These take a message.
@@ -189,6 +192,9 @@ def _parsers() -> dict[str, tuple[argparse.ArgumentParser, Action]]:
     project = add("project", work.project)
     project.add_argument("where", nargs="*")
     project.add_argument("--all", action="store_true")
+    project.add_argument("--open", action="store_true")
+    project.add_argument("--file", action="append", metavar="PATH")
+    project.add_argument("--undo", action="store_true")
     running = add("running", work.running)
     running.add_argument("--stop", type=int, metavar="PORT")
     running.add_argument("--force", action="store_true")
@@ -255,6 +261,8 @@ def read(argv: list[str]) -> tuple[str, argparse.Namespace, Action]:
         rest = _join_context(rest)
     parser, command = parsers[name]
     args = parser.parse_intermixed_args(rest)
+    if name == "project":
+        work.check_project_args(args)
     if name in (*_STARTS, "go"):
         args.text = " ".join(args.words).strip()
     return name, args, command
@@ -278,6 +286,9 @@ def _start(args: argparse.Namespace, command: Action, screen: Screen) -> int:
         if command is files.edit:
             asyncio.run(Mac.check_before_edit())
             return files.edit(args)
+        if command is work.project and args.open:
+            asyncio.run(work.check_before_open())
+            return work.open_project(args)
         return asyncio.run(_do(args, cast(c.Command, command), screen))
     except HygProblem as exc:
         screen.say(screen.bad("hyg: ") + str(exc))

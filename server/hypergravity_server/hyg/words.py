@@ -579,3 +579,112 @@ EDIT_EMPTY_PATH = "Name a file to open: hyg edit FILE."
 FIRST_START_NO_WORKER = (
     "No agent or model is ready on this Mac. Run hyg agents to sign in, or hyg get to download a model."
 )
+
+
+# --------------------------------------------------------------------- project
+
+# Continuation lines under `hyg project` in `hyg help`. 80 characters in a line at most.
+# words: draft
+HELP_WITH_PROJECT = """\
+                       --open [FOLDER], init, checkpoints, save [LABEL]
+                       restore ID [--file PATH] [--undo]"""
+
+# Usage errors for `hyg project` subcommands and flags.
+# words: draft
+PROJECT_OPEN_USAGE = "Use hyg project --open [FOLDER] or hyg project --open -C FOLDER."
+
+# words: draft
+PROJECT_INIT_USAGE = "Use hyg project init [FOLDER] or hyg project init -C FOLDER."
+
+# words: draft
+PROJECT_CHECKPOINTS_USAGE = "Use hyg project checkpoints [FOLDER] or hyg project checkpoints -C FOLDER."
+
+# words: draft
+PROJECT_RESTORE_USAGE = "Use hyg project restore ID [--file PATH] [--undo] [-C FOLDER]."
+
+# words: draft
+PROJECT_FILE_ONLY_RESTORE = "--file can only be used with hyg project restore."
+
+# words: draft
+PROJECT_UNDO_ONLY_RESTORE = "--undo can only be used with hyg project restore."
+
+# words: draft
+PROJECT_ALL_USAGE = "--all can only be used with hyg project or hyg project checkpoints."
+
+# words: draft
+PROJECT_OPEN_NO_JSON = "--json can’t be used with hyg project --open."
+
+# words: draft
+PROJECT_LABEL_TOO_LONG = "Checkpoint name is too long (120 characters max)."
+
+# words: draft
+PROJECT_BAD_FILE_PATH = "File paths for restore must be relative to the project."
+
+# words: draft
+PROJECT_BAD_FOLDER_PATH = "This folder path can’t be opened in Hypergravity."
+
+
+# Shown after `hyg project init` creates an empty Git repository.
+# words: draft
+def project_git_started(name: str) -> str:
+    return f"Started Git in {name}. No files were changed or committed."
+
+
+# Shown by `hyg project checkpoints` when none exist yet.
+# words: draft
+PROJECT_NO_CHECKPOINTS = "No checkpoints saved yet. Save one with: hyg project save."
+
+# Shown beside a checkpoint saved automatically or before a restore.
+# words: draft
+PROJECT_CHECKPOINT_KINDS = {
+    "by_itself": "automatic",
+    "before": "before restore",
+}
+
+
+# Shown after `hyg project save` saves a checkpoint.
+# words: draft
+def project_checkpoint_saved(title: str) -> str:
+    return f"Saved checkpoint: {title}"
+
+
+# Shown by `hyg project restore` when restoring changes nothing.
+# words: draft
+PROJECT_CHECKPOINT_NO_CHANGES = "Nothing differs from this checkpoint."
+
+# Shown in `hyg project restore` preview when commits moved since the checkpoint.
+# words: draft
+PROJECT_BRANCH_MOVED = "Commits stay as they are. Only the selected files change."
+
+# Shown beside each file in `hyg project restore` preview.
+# words: draft
+PROJECT_RESTORE_FATES = {
+    "changed": "changed",
+    "created": "restored",
+    "removed": "moved aside",
+}
+
+# Shown when workspace files change while waiting for restore confirmation.
+# words: draft
+PROJECT_PREVIEW_CHANGED = "Files changed while waiting. Review the updated preview."
+
+# Confirmation question before `hyg project restore` touches files.
+# words: draft
+PROJECT_RESTORE_CONFIRM = "Restore these files? Commits stay unchanged."
+
+# Shown after `hyg project restore` completes.
+# words: draft
+PROJECT_RESTORED = "Files restored. A safety checkpoint was saved first."
+
+
+# Shown after `hyg project restore` moved new files into quarantine.
+# words: draft
+def project_moved_aside(number: int, folder: str) -> str:
+    what = count(number, "new file")
+    return f"Moved {what} to {folder}." if folder else f"Moved {what} aside."
+
+
+# Shown after `hyg project restore` with the exact scoped undo command.
+# words: draft
+def project_undo_restore(command: str) -> str:
+    return f"Undo with: {command}"

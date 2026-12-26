@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import argparse
+import fcntl
+import io
 import json
 import os
 import pty
 import re
 import select
+import shlex
 import shutil
 import signal
 import socket
@@ -16,6 +20,7 @@ import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, quote, urlsplit
 
 import httpx
 import pytest
@@ -23,9 +28,10 @@ from test_agents import put_stand_in
 
 from hypergravity_server import words as texts
 from hypergravity_server.engine import find_engine
-from hypergravity_server.hyg import words
+from hypergravity_server.hyg import words, work
 from hypergravity_server.hyg.__main__ import read
 from hypergravity_server.hyg.commands import (
+    Desk as HygDesk,
     _spare_the_work,
     choose_worker,
     find_download,
@@ -33,7 +39,8 @@ from hypergravity_server.hyg.commands import (
     in_folder,
     with_piped,
 )
-from hypergravity_server.hyg.mac import HygProblem, Mac
+from hypergravity_server.hyg.mac import APP_ID, HygProblem, Mac
+from hypergravity_server.hyg.screen import Screen
 
 SUPPORT = Path(__file__).parent / "support"
 ENGINE = find_engine()
@@ -1052,3 +1059,486 @@ async def test_choose_worker_ready_local_model_fallback_order() -> None:
     legacy_ready = [{"id": "legacy-off", "loaded": False}]
     mac_legacy_ready = _FakeMac(agents=agents, models=legacy_ready)
     assert await choose_worker(mac_legacy_ready, None, None, []) == ("local", "legacy-off")  # type: ignore[arg-type]
+
+
+# ------------------------------------------------------------------ project CLI
+
+_CAPTURE_STDOUT = """\
+import pathlib, subprocess, sys
+out = pathlib.Path(sys.argv[1])
+done = subprocess.run([sys.executable, "-m", "hypergravity_server.hyg", *sys.argv[2:]], stdout=subprocess.PIPE, text=True)
+out.write_text(done.stdout, encoding="utf-8")
+sys.exit(done.returncode)
+"""
+
+
+def _make_fake_open(folder: Path) -> tuple[Path, Path]:
+    log = folder / "opened.jsonl"
+    script = folder / "fake_open"
+    script.write_text(
+        f"#!{sys.executable}\n"
+        "import json, sys\n"
+        f"with open({str(log)!r}, 'a', encoding='utf-8') as f:\n"
+        "    f.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+    )
+    script.chmod(0o755)
+    return script, log
+
+
+def _assert_no_secret_in_store_and_refs(store: Path, repo: Path, markers: list[str]) -> None:
+    assert store.exists()
+    for item in store.rglob("*"):
+        if not item.is_file():
+            continue
+        data = item.read_bytes()
+        for marker in markers:
+            assert marker.encode() not in data, f"Found secret marker in {item}"
+
+    raw_refs = git(repo, "for-each-ref", "--format=%(refname)", "refs/deckel/checkpoints", "refs/oovra/cp")
+    refs = [line for line in raw_refs.splitlines() if line]
+    assert any(ref.startswith("refs/deckel/checkpoints/") for ref in refs)
+    assert any(ref.startswith("refs/oovra/cp/") for ref in refs)
+    objects = [line.split(" ", 1)[0] for line in git(repo, "rev-list", "--objects", *refs).splitlines() if line]
+    assert objects
+    batch = subprocess.run(
+        ["git", "cat-file", "--batch"], cwd=repo, input=("\n".join(objects) + "\n").encode(),
+        capture_output=True, check=True,
+    ).stdout
+    for marker in markers:
+        assert marker.encode() not in batch, "Found secret marker in checkpoint ref objects"
+
+
+def test_project_open_opens_encoded_url(home: Home, tmp_path: Path) -> None:
+    site = home.root / "open site + a&b=c#d"
+    site.mkdir()
+    named_init = home.root / "init"
+    named_init.mkdir()
+    fake_open, log = _make_fake_open(tmp_path)
+    env = {**home.env, "HYPERGRAVITY_OPEN": str(fake_open)}
+
+    def run_open(cwd: Path, *args: str, extra: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, "-m", "hypergravity_server.hyg", "project", *args],
+            env=env | (extra or {}), cwd=cwd, capture_output=True, text=True,
+            stdin=subprocess.DEVNULL, timeout=30, start_new_session=True,
+        )
+
+    expected = f"hypergravity://project?path={quote(str(site.resolve()), safe='')}"
+    assert run_open(site, "--open").returncode == 0
+    assert json.loads(log.read_text().splitlines()[-1]) == ["-b", APP_ID, expected]
+
+    # Round-trips spaces, +, &, =, and # unambiguously.
+    assert run_open(home.root, "--open", str(site)).returncode == 0
+    opened_url = json.loads(log.read_text().splitlines()[-1])[-1]
+    parts = urlsplit(opened_url)
+    assert (parts.scheme, parts.netloc) == ("hypergravity", "project")
+    assert parse_qs(parts.query, strict_parsing=True) == {"path": [str(site.resolve())]}
+    assert "+" not in parts.query
+
+    # Works with -C, with a folder literally named "init", and with HYPERGRAVITY_APP.
+    assert run_open(home.root, "--open", "-C", str(site)).returncode == 0
+    assert json.loads(log.read_text().splitlines()[-1]) == ["-b", APP_ID, expected]
+    assert run_open(home.root, "--open", "init").returncode == 0
+    assert json.loads(log.read_text().splitlines()[-1]) == [
+        "-b", APP_ID, f"hypergravity://project?path={quote(str(named_init.resolve()), safe='')}",
+    ]
+    assert run_open(site, "--open", extra={"HYPERGRAVITY_APP": "/Applications/Hypergravity.app"}).returncode == 0
+    assert json.loads(log.read_text().splitlines()[-1]) == ["-a", "/Applications/Hypergravity.app", expected]
+
+    # Works without a running helper.
+    cold = {
+        "HYPERGRAVITY_CONFIG": str(tmp_path / "missing-config.json"),
+        "HYPERGRAVITY_DB": str(tmp_path / "missing.db"),
+    }
+    assert run_open(site, "--open", extra=cold).returncode == 0
+    assert json.loads(log.read_text().splitlines()[-1]) == ["-b", APP_ID, expected]
+
+    # A stale lock file left after a crash does not block --open.
+    stale_db = tmp_path / "stale.db"
+    stale_config = tmp_path / "stale-config.json"
+    stale_config.write_text(json.dumps({"token": "t" * 32, "server_id": "stale", "port": free_port()}))
+    stale_db.with_name(stale_db.name + ".lock").write_text(json.dumps({"pid": 999999, "port": free_port()}))
+    stale_env = {"HYPERGRAVITY_CONFIG": str(stale_config), "HYPERGRAVITY_DB": str(stale_db)}
+    assert run_open(site, "--open", extra=stale_env).returncode == 0
+    assert json.loads(log.read_text().splitlines()[-1]) == ["-b", APP_ID, expected]
+
+    # A live flock still triggers the caller check and refuses to open when unreachable.
+    count_before = len(log.read_text().splitlines())
+    live_db = tmp_path / "live.db"
+    live_lock = live_db.with_name(live_db.name + ".lock")
+    lock_fd = os.open(live_lock, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        os.write(lock_fd, json.dumps({"pid": os.getpid(), "port": free_port()}).encode("utf-8"))
+        live_env = {"HYPERGRAVITY_CONFIG": str(stale_config), "HYPERGRAVITY_DB": str(live_db)}
+        blocked = run_open(site, "--open", extra=live_env)
+        assert blocked.returncode == 1 and "isn’t running" in blocked.stderr
+    finally:
+        os.close(lock_fd)
+
+    # Missing path, regular file, and invalid flags fail without invoking open.
+    note = tmp_path / "note.txt"
+    note.write_text("hi\n")
+    assert run_open(home.root, "--open", str(tmp_path / "missing")).returncode == 1
+    assert run_open(home.root, "--open", str(note)).returncode == 1
+    assert run_open(home.root, "--open", "").returncode == 1
+    for bad in (
+        ("--open", "--json"), ("--open", "--all"), ("--open", "--file", "a.txt"),
+        ("--open", "--undo"), ("--open", "-C", str(site), str(named_init)),
+    ):
+        assert run_open(home.root, *bad).returncode == 2
+    assert len(log.read_text().splitlines()) == count_before
+
+
+@pytest.mark.skipif(ENGINE is None, reason="The engine is not built: swift build --package-path engine")
+def test_project_init_and_checkpoints(home: Home, tmp_path: Path) -> None:
+    # Refuses HOME itself without initializing Git.
+    refused = home.hyg(home.root, "project", "init")
+    assert refused.returncode == 1 and texts.CANNOT_INIT_HERE in refused.stderr
+
+    plain_dir = home.root / "init_plain"
+    plain_dir.mkdir()
+    started = home.hyg(plain_dir, "project", "init")
+    assert started.returncode == 0, started.stderr
+    assert words.project_git_started("init_plain") in started.stdout
+    assert git(plain_dir, "rev-parse", "--git-dir").strip()
+    assert subprocess.run(["git", "rev-list", "--count", "--all"], cwd=plain_dir, capture_output=True, text=True).stdout.strip() == "0"
+
+    already = home.hyg(plain_dir, "project", "init")
+    assert already.returncode == 1 and texts.ALREADY_HAS_GIT in already.stderr
+
+    json_dir = home.root / "init_json"
+    json_dir.mkdir()
+    started_json = home.hyg(home.root, "project", "init", str(json_dir), "--json")
+    assert started_json.returncode == 0, started_json.stderr
+    body = json.loads(started_json.stdout)
+    assert body["has_git"] is True and body["headline"] == texts.NOTHING_COMMITTED_HERE
+
+    # Checkpoints lifecycle, secret isolation, confirmation, and --json.
+    repo = home.folder("cp_repo")
+    empty_list = home.hyg(repo, "project", "checkpoints")
+    assert empty_list.returncode == 0 and words.PROJECT_NO_CHECKPOINTS in empty_list.stdout
+    assert json.loads(home.hyg(repo, "project", "checkpoints", "--json").stdout) == {"checkpoints": []}
+
+    secret_one = "HYG_CP_SECRET_ONE_49102"
+    secret_two = "HYG_CP_SECRET_TWO_88310"
+    (repo / "a.txt").write_text("saved a\n")
+    (repo / "b.txt").write_text("saved b\n")
+    (repo / ".env").write_text(f"TOKEN={secret_one}\n")
+
+    saved = home.hyg(repo, "project", "save", "Before refactor")
+    assert saved.returncode == 0, saved.stderr
+    assert words.project_checkpoint_saved("Before refactor") in saved.stdout
+    cp_id = saved.stdout.splitlines()[1].strip()
+    assert cp_id
+
+    saved_json = home.hyg(repo, "project", "save", "--json")
+    assert saved_json.returncode == 0, saved_json.stderr
+    second = json.loads(saved_json.stdout)
+    assert second["kind"] == "by_hand" and second["id"]
+
+    listed = home.hyg(repo, "project", "checkpoints")
+    assert listed.returncode == 0 and "Before refactor" in listed.stdout and cp_id in listed.stdout
+    listed_json = json.loads(home.hyg(repo, "project", "checkpoints", "--json").stdout)["checkpoints"]
+    assert cp_id in [item["id"] for item in listed_json]
+
+    # Explicit -C "" fails instead of falling back to cwd.
+    empty_save = home.hyg(repo, "project", "save", "nope", "-C", "")
+    assert empty_save.returncode == 1 and 'Folder not found: "".' in empty_save.stderr
+    empty_restore = home.hyg(repo, "project", "restore", cp_id, "-C", "")
+    assert empty_restore.returncode == 1 and 'Folder not found: "".' in empty_restore.stderr
+
+    (repo / "a.txt").write_text("edited a\n")
+    (repo / "b.txt").write_text("edited b\n")
+    (repo / "extra.txt").write_text("new file\n")
+    (repo / ".env").write_text(f"TOKEN={secret_two}\n")
+
+    # Without a terminal, restore refuses before modifying anything.
+    no_tty = home.hyg(repo, "project", "restore", cp_id)
+    assert no_tty.returncode == 1 and "Needs confirmation in a terminal." in no_tty.stderr
+    assert (repo / "a.txt").read_text() == "edited a\n"
+
+    # Declining confirmation leaves every file untouched.
+    declined = home.terminal(repo, "project", "restore", cp_id, "--file", "a.txt")
+    declined.sees("n no")
+    assert "a.txt" in declined.text and words.PROJECT_RESTORE_FATES["changed"] in declined.text
+    declined.press("n")
+    assert declined.ends() == 1
+    assert (repo / "a.txt").read_text() == "edited a\n"
+
+    # Confirming a single-file restore touches only that file and prints a scoped undo command.
+    single = home.terminal(repo, "project", "restore", cp_id, "--file", "a.txt")
+    single.sees("n no")
+    assert "a.txt" in single.text
+    single.press("y")
+    single.sees(words.PROJECT_RESTORED)
+    assert single.ends() == 0
+    assert (repo / "a.txt").read_text() == "saved a\n"
+    assert (repo / "b.txt").read_text() == "edited b\n"
+    assert (repo / "extra.txt").exists()
+    assert (repo / ".env").read_text() == f"TOKEN={secret_two}\n"
+    assert "Undo with: hyg project restore " in single.text
+    assert "--undo" in single.text and "--file=a.txt" in single.text
+
+    # Full restore with --json prints pure JSON to stdout while confirming on /dev/tty.
+    out_file = tmp_path / "restore.json"
+    full = Terminal(
+        [sys.executable, "-c", _CAPTURE_STDOUT, str(out_file), "project", "restore", cp_id, "--json"],
+        home.env, repo,
+    )
+    full.sees("n no")
+    assert "b.txt" in full.text and "extra.txt" in full.text
+    assert words.PROJECT_RESTORE_FATES["removed"] in full.text
+    full.press("y")
+    assert full.ends() == 0
+    restored = json.loads(out_file.read_text(encoding="utf-8"))
+    assert restored["files"] == ["b.txt"]
+    assert restored["moved_aside"] == ["extra.txt"]
+    assert restored["before"]["kind"] == "before"
+    assert (repo / "b.txt").read_text() == "saved b\n"
+    assert not (repo / "extra.txt").exists()
+    assert (repo / ".env").read_text() == f"TOKEN={secret_two}\n"
+
+    # Single-file restore with --json outputs only that file.
+    (repo / "a.txt").write_text("edited a2\n")
+    single_json_file = tmp_path / "single.json"
+    single_json = Terminal(
+        [sys.executable, "-c", _CAPTURE_STDOUT, str(single_json_file), "project", "restore", cp_id, "--file", "a.txt", "--json"],
+        home.env, repo,
+    )
+    single_json.sees("n no")
+    single_json.press("y")
+    assert single_json.ends() == 0
+    assert json.loads(single_json_file.read_text(encoding="utf-8"))["files"] == ["a.txt"]
+    assert (repo / "a.txt").read_text() == "saved a\n"
+
+    # Non-JSON restore after HEAD moved displays branch_moved, moved_aside, and scoped undo.
+    (repo / "extra2.txt").write_text("later file\n")
+    git(repo, "commit", "--allow-empty", "-qm", "Move HEAD")
+    full_plain = home.terminal(repo, "project", "restore", cp_id)
+    full_plain.sees("n no")
+    assert words.PROJECT_BRANCH_MOVED in full_plain.text
+    assert "extra2.txt" in full_plain.text and words.PROJECT_RESTORE_FATES["removed"] in full_plain.text
+    full_plain.press("y")
+    full_plain.sees(words.PROJECT_RESTORED)
+    assert full_plain.ends() == 0
+    assert "Moved 1 new file to " in full_plain.text
+    assert "Undo with: hyg project restore " in full_plain.text
+    assert "--undo" in full_plain.text and "--file=extra2.txt" in full_plain.text
+
+    # Neither secret marker appears in CLI output, JSON payloads, engine store, or checkpoint refs.
+    combined = "".join([
+        saved.stdout, saved.stderr, saved_json.stdout, saved_json.stderr,
+        listed.stdout, listed.stderr, single.text, full.text, json.dumps(restored),
+        single_json.text, full_plain.text,
+    ])
+    for marker in (secret_one, secret_two):
+        assert marker not in combined
+    _assert_no_secret_in_store_and_refs(home.root / "engine", repo, [secret_one, secret_two])
+
+    # Restoring when nothing differs reports no changes cleanly.
+    same_file = tmp_path / "same.json"
+    same = Terminal(
+        [sys.executable, "-c", _CAPTURE_STDOUT, str(same_file), "project", "restore", cp_id, "--json"],
+        home.env, repo,
+    )
+    assert same.ends() == 0
+    assert json.loads(same_file.read_text(encoding="utf-8")) == {
+        "files": [], "moved_aside": [], "moved_to": None, "before": None,
+    }
+
+    missing = home.terminal(repo, "project", "restore", "does-not-exist")
+    missing.sees(texts.NO_SUCH_CHECKPOINT)
+    assert missing.ends() == 1
+
+
+@pytest.mark.skipif(ENGINE is None, reason="The engine is not built: swift build --package-path engine")
+def test_project_restore_subdir_expand_and_drift(home: Home) -> None:
+    # --file resolves relative to the current directory, and the printed undo command works from there.
+    sub_repo = home.folder("cp_sub_repo")
+    sub = sub_repo / "sub"
+    sub.mkdir()
+    (sub_repo / "same.txt").write_text("root v1\n")
+    (sub / "same.txt").write_text("sub v1\n")
+    sub_cp = json.loads(home.hyg(sub_repo, "project", "save", "Sub base", "--json").stdout)["id"]
+    (sub_repo / "same.txt").write_text("root v2\n")
+    (sub / "same.txt").write_text("sub v2\n")
+
+    scoped = home.terminal(sub, "project", "restore", sub_cp, "--file", "same.txt")
+    scoped.sees("n no")
+    assert "sub/same.txt" in scoped.text and "cp_sub_repo" in scoped.text
+    scoped.press("y")
+    scoped.sees(words.PROJECT_RESTORED)
+    assert scoped.ends() == 0
+    assert (sub / "same.txt").read_text() == "sub v1\n"
+    assert (sub_repo / "same.txt").read_text() == "root v2\n"
+
+    undo_line = next(line for line in scoped.text.splitlines() if "Undo with: " in line)
+    undo_cmd = undo_line.split("Undo with: ", 1)[1].strip()
+    undo_tokens = shlex.split(undo_cmd)
+    assert undo_tokens[:3] == ["hyg", "project", "restore"]
+    assert "--undo" in undo_tokens and "-C" in undo_tokens
+    assert str(sub_repo.resolve()) in undo_tokens and "--file=sub/same.txt" in undo_tokens
+
+    (sub_repo / "unrelated.txt").write_text("keep me\n")
+    undone = home.terminal(sub, *undo_tokens[1:])
+    undone.sees("n no")
+    undone.press("y")
+    assert undone.ends() == 0
+    assert (sub / "same.txt").read_text() == "sub v2\n"
+    assert (sub_repo / "same.txt").read_text() == "root v2\n"
+    assert (sub_repo / "unrelated.txt").read_text() == "keep me\n"
+
+    # Previews over 20 files show moved-aside files first and let the person press v for the rest.
+    many_repo = home.folder("cp_many")
+    for idx in range(1, 21):
+        (many_repo / f"a{idx:02d}.txt").write_text("v1\n")
+    many_id = json.loads(home.hyg(many_repo, "project", "save", "Many", "--json").stdout)["id"]
+    for idx in range(1, 21):
+        (many_repo / f"a{idx:02d}.txt").write_text("v2\n")
+    for idx in range(1, 6):
+        (many_repo / f"z{idx:02d}.txt").write_text("new\n")
+
+    many = home.terminal(many_repo, "project", "restore", many_id)
+    many.sees("view 5 more files")
+    for idx in range(1, 6):
+        assert f"z{idx:02d}.txt" in many.text
+    assert words.PROJECT_RESTORE_FATES["removed"] in many.text
+    assert "5 more" in many.text and "n no" in many.text
+    assert "a20.txt" not in many.text
+    many.press("v")
+    many.sees("n no")
+    for idx in range(16, 21):
+        assert f"a{idx:02d}.txt" in many.text
+    many.press("n")
+    assert many.ends() == 1
+    assert (many_repo / "a01.txt").read_text() == "v2\n"
+    assert (many_repo / "z01.txt").exists()
+
+    # Changes made while waiting at the prompt trigger a re-preview before restoring.
+    drift_repo = home.folder("cp_drift")
+    (drift_repo / "a.txt").write_text("v1\n")
+    (drift_repo / "b.txt").write_text("v1\n")
+    drift_id = json.loads(home.hyg(drift_repo, "project", "save", "Drift", "--json").stdout)["id"]
+    (drift_repo / "a.txt").write_text("v2\n")
+
+    drift = home.terminal(drift_repo, "project", "restore", drift_id)
+    drift.sees("n no")
+    (drift_repo / "b.txt").write_text("v2\n")
+    drift.press("y")
+    drift.sees(words.PROJECT_PREVIEW_CHANGED)
+    drift.sees("n no")
+    assert "b.txt" in drift.text
+    assert (drift_repo / "a.txt").read_text() == "v2\n"
+    assert (drift_repo / "b.txt").read_text() == "v2\n"
+    drift.press("n")
+    assert drift.ends() == 1
+    assert (drift_repo / "a.txt").read_text() == "v2\n"
+    assert (drift_repo / "b.txt").read_text() == "v2\n"
+
+
+async def test_project_checkpoints_pagination_and_missing_fields(tmp_path: Path) -> None:
+    folder = tmp_path / "repo"
+    folder.mkdir()
+
+    class _FakeKeyboard:
+        async def key(self, allowed: str) -> str:
+            return "y"
+
+    class _FakeProjectMac:
+        def __init__(self, answers: dict[str, Any]) -> None:
+            self.answers = answers
+
+        async def get(self, path: str, **_: Any) -> Any:
+            return self.answers[path]
+
+        async def post(self, path: str, body: dict[str, Any] | None = None, **_: Any) -> Any:
+            return self.answers[path]
+
+    def make_desk(answers: dict[str, Any], *argv: str, with_key: bool = False) -> tuple[HygDesk, io.StringIO]:
+        out, err = io.StringIO(), io.StringIO()
+        _, args, _ = read(["project", *argv])
+        keyboard = _FakeKeyboard() if with_key else None
+        return HygDesk(_FakeProjectMac(answers), Screen(out=out, err=err), keyboard, args), out  # type: ignore[arg-type]
+
+    sixteen = [{"id": f"cp-{i}", "title": f"Snap {i}"} for i in range(16)]
+    desk_short, out_short = make_desk({"/api/project/checkpoints": {"checkpoints": sixteen}}, "checkpoints", str(folder))
+    assert await work._checkpoints(desk_short) == 0
+    assert "cp-14" in out_short.getvalue() and "cp-15" not in out_short.getvalue()
+    assert "1 more: hyg project checkpoints --all" in out_short.getvalue()
+
+    desk_all, out_all = make_desk({"/api/project/checkpoints": {"checkpoints": sixteen}}, "checkpoints", str(folder), "--all")
+    assert await work._checkpoints(desk_all) == 0
+    assert "cp-15" in out_all.getvalue() and "more:" not in out_all.getvalue()
+
+    # Optional fields omitted by an older or newer helper do not raise KeyError.
+    desk_init, _ = make_desk({"/api/project/init": {}}, "init", str(folder))
+    assert await work._init_project(desk_init) == 0
+    desk_list, _ = make_desk({"/api/project/checkpoints": {"checkpoints": [{"id": "c1"}]}}, "checkpoints", str(folder))
+    assert await work._checkpoints(desk_list) == 0
+    desk_save, _ = make_desk({"/api/project/checkpoints": {"id": "c2"}}, "save", "-C", str(folder))
+    assert await work._save_checkpoint(desk_save) == 0
+    desk_empty, _ = make_desk({"/api/project/checkpoints/c1/preview": {}}, "restore", "c1", "-C", str(folder), with_key=True)
+    assert await work._restore_checkpoint(desk_empty, "c1") == 0
+    desk_min, _ = make_desk(
+        {
+            "/api/project/checkpoints/c1/preview": {"changes": [{"path": "x.py"}]},
+            "/api/project/checkpoints/c1/restore": {"files": ["x.py"]},
+        },
+        "restore", "c1", "-C", str(folder), with_key=True,
+    )
+    assert await work._restore_checkpoint(desk_min, "c1") == 0
+
+
+def test_project_argument_parsing(home: Home) -> None:
+    assert read(["project"])[0] == "project"
+    assert read(["project", "--open"])[1].open is True
+    assert read(["project", "--open", "/tmp/a"])[1].where == ["/tmp/a"]
+    assert read(["project", "--open", "-C", "/tmp/a"])[1].folder == "/tmp/a"
+    assert read(["project", "init", "/tmp/a", "--json"])[1].where == ["init", "/tmp/a"]
+    assert read(["project", "checkpoints", "--all", "--json"])[1].all is True
+    assert read(["project", "save", "Before", "refactor", "--json"])[1].where == ["save", "Before", "refactor"]
+    parsed = read(["project", "restore", "8F2A", "--undo", "--file", "a.py", "--file", "b.py", "-C", "/tmp/a", "--json"])[1]
+    assert (parsed.where, parsed.undo, parsed.file, parsed.folder, parsed.json) == (
+        ["restore", "8F2A"], True, ["a.py", "b.py"], "/tmp/a", True,
+    )
+    assert work.project_url(Path("/tmp/my app/a+b&c=d#e")) == "hypergravity://project?path=%2Ftmp%2Fmy%20app%2Fa%2Bb%26c%3Dd%23e"
+    with pytest.raises(HygProblem):
+        work.project_url(Path("/tmp/bad\nname"))
+
+    for bad in (
+        ["project", "--file", "a.py"],
+        ["project", "--undo"],
+        ["project", "init", "--file", "a.py"],
+        ["project", "init", "--undo"],
+        ["project", "save", "x", "--file", "a.py"],
+        ["project", "save", "x", "--undo"],
+        ["project", "checkpoints", "--file", "a.py"],
+        ["project", "checkpoints", "--undo"],
+        ["project", "--open", "--file", "a.py"],
+        ["project", "--open", "--undo"],
+        ["project", "--open", "--json"],
+        ["project", "--open", "--all"],
+        ["project", "init", "--all"],
+        ["project", "save", "--all"],
+        ["project", "restore", "8F2A", "--all"],
+        ["project", "restore"],
+        ["project", "restore", "8F2A", "extra"],
+        ["project", "restore", "../bad"],
+        ["project", "restore", "a/b"],
+        ["project", "restore", "8F2A", "--file", "../out"],
+        ["project", "restore", "8F2A", "--file", "/abs"],
+        ["project", "restore", "8F2A", "--file", "."],
+        ["project", "restore", "8F2A", "--file", ""],
+        ["project", "init", "-C", "/a", "/b"],
+        ["project", "checkpoints", "-C", "/a", "/b"],
+        ["project", "--open", "-C", "/a", "/b"],
+        ["project", "save", "x" * 121],
+    ):
+        with pytest.raises(HygProblem):
+            read(bad)
+
+    helped = home.hyg(home.root, "help")
+    assert helped.returncode == 0
+    for text in ("--open [FOLDER]", "init", "checkpoints", "save [LABEL]", "restore ID [--file PATH] [--undo]"):
+        assert text in helped.stdout
