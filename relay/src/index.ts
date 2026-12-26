@@ -17,6 +17,28 @@
  */
 
 import {
+  HOOKS_PATH_RE,
+  base64Encode,
+  checkHookQueueSpace,
+  checkHookQuota,
+  consumeHookQuota,
+  enqueueHookEnvelope,
+  extractAllowlistedHeaders,
+  extractDeliveryMeta,
+  flushHookQueue,
+  parseHostPublicKey,
+  parseWormholeHooksControl,
+  readHookBody,
+  readHooksState,
+  refundHookQuota,
+  sealHookEnvelope,
+  updateHooksConfig,
+  updateHostPub,
+  validateHmacTimestamp,
+  validateHostPublicKey,
+} from "./hooks.ts";
+import type { HookFrame } from "./hooks.ts";
+import {
   isApnsConfigured,
   readPushRequest,
   selectApnsSink,
@@ -119,6 +141,21 @@ export default {
       return stub.fetch(request);
     }
 
+    // Route: /v1/hooks/{roomId}/{hookId}
+    const hooksMatch = url.pathname.match(HOOKS_PATH_RE);
+    if (hooksMatch) {
+      if (request.method !== "POST") {
+        return new Response("Method Not Allowed", {
+          status: 405,
+          headers: { Allow: "POST" },
+        });
+      }
+      const roomId = hooksMatch[1];
+      const id = env.WORMHOLE_ROOM.idFromName(roomId);
+      const stub = env.WORMHOLE_ROOM.get(id);
+      return stub.fetch(request);
+    }
+
     // Route: /v1/wormhole/{roomId}
     const match = url.pathname.match(/^\/v1\/wormhole\/([A-Za-z0-9_-]{16,64})$/);
     if (!match) {
@@ -150,6 +187,10 @@ export default {
       }
       if (hostAuth === clientAuth) {
         return new Response("Host and client proofs must be distinct", { status: 401 });
+      }
+      const hostPub = await validateHostPublicKey(request.headers.get("X-Wormhole-Host-Pub"));
+      if (!hostPub.ok) {
+        return new Response("Invalid X-Wormhole-Host-Pub", { status: 400 });
       }
     } else {
       const clientAuth = request.headers.get("X-Wormhole-Auth");
@@ -200,6 +241,17 @@ export class WormholeRoom implements DurableObject {
         });
       }
       return this.handlePush(request);
+    }
+
+    const hooksMatch = url.pathname.match(HOOKS_PATH_RE);
+    if (hooksMatch) {
+      if (request.method !== "POST") {
+        return new Response("Method Not Allowed", {
+          status: 405,
+          headers: { Allow: "POST" },
+        });
+      }
+      return this.handleHook(request, hooksMatch[2]);
     }
 
     const role = (request.headers.get("X-Wormhole-Role") ??
@@ -290,11 +342,212 @@ export class WormholeRoom implements DurableObject {
     return sink;
   }
 
+  private async resolveActiveHook(
+    hookId: string
+  ): Promise<
+    | { ok: true; currentHostId: string; keyB64: string; keyBytes: Uint8Array<ArrayBuffer> }
+    | { ok: false; response: Response }
+  > {
+    const existing = await this.getRoomState();
+    if (!existing) {
+      return { ok: false, response: Response.json({ status: "hook_not_found" }, { status: 404 }) };
+    }
+    const hookState = await readHooksState(this.state.storage);
+    if (!hookState.hookIds.includes(hookId)) {
+      return { ok: false, response: Response.json({ status: "hook_not_found" }, { status: 404 }) };
+    }
+    if (hookState.paused) {
+      return { ok: false, response: Response.json({ status: "rules_paused" }, { status: 503 }) };
+    }
+    const hostPub = parseHostPublicKey(hookState.hostPub);
+    if (!hostPub.ok || !hostPub.keyB64 || !hostPub.bytes) {
+      return {
+        ok: false,
+        response: Response.json({ status: "host_key_missing" }, { status: 503 }),
+      };
+    }
+    return {
+      ok: true,
+      currentHostId: existing.currentHostId,
+      keyB64: hostPub.keyB64,
+      keyBytes: hostPub.bytes,
+    };
+  }
+
+  private async handleHook(request: Request, hookId: string): Promise<Response> {
+    const initial = await this.resolveActiveHook(hookId);
+    if (!initial.ok) {
+      return initial.response;
+    }
+
+    const arrivalNowMs = Date.now();
+    const delivery = extractDeliveryMeta(request.headers);
+    if (!delivery.ok) {
+      return Response.json({ status: delivery.error }, { status: delivery.status });
+    }
+    if (delivery.value.mode === "hmac_v1") {
+      const ts = validateHmacTimestamp(request.headers, arrivalNowMs);
+      if (!ts.ok) {
+        return Response.json({ status: ts.error }, { status: ts.status });
+      }
+    }
+
+    const allowlisted = extractAllowlistedHeaders(request.headers.entries());
+    if (!allowlisted.ok) {
+      return Response.json({ status: allowlisted.error }, { status: allowlisted.status });
+    }
+
+    const body = await readHookBody(request);
+    if (!body.ok) {
+      return Response.json({ status: body.error }, { status: body.status });
+    }
+
+    const acceptNowMs = Date.now();
+    const bodyB64 = base64Encode(body.value);
+    const receivedAt = new Date(acceptNowMs).toISOString();
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      // Re-read after streaming or crypto yields so reconnect, pause, removal, or key rotation wins.
+      const beforeSeal = await this.resolveActiveHook(hookId);
+      if (!beforeSeal.ok) {
+        return beforeSeal.response;
+      }
+
+      const preRate = await checkHookQuota(this.state.storage, hookId, acceptNowMs);
+      if (preRate !== null) {
+        return Response.json(
+          { status: "rate_limited" },
+          { status: 429, headers: { "Retry-After": String(preRate) } }
+        );
+      }
+
+      if (!this.getCurrentOpenHost(beforeSeal.currentHostId)) {
+        const queueRetryAfter = await checkHookQueueSpace(this.state.storage, acceptNowMs);
+        if (queueRetryAfter !== null) {
+          return Response.json(
+            { status: "queue_full" },
+            { status: 429, headers: { "Retry-After": String(queueRetryAfter) } }
+          );
+        }
+      }
+
+      let box: string;
+      try {
+        box = await sealHookEnvelope(
+          {
+            hook_id: hookId,
+            delivery_id: delivery.value.deliveryId,
+            received_at: receivedAt,
+            headers: allowlisted.value,
+            body_b64: bodyB64,
+          },
+          beforeSeal.keyBytes
+        );
+      } catch {
+        return Response.json({ status: "host_key_missing" }, { status: 503 });
+      }
+
+      const afterSeal = await this.resolveActiveHook(hookId);
+      if (!afterSeal.ok) {
+        return afterSeal.response;
+      }
+      if (afterSeal.keyB64 !== beforeSeal.keyB64) {
+        if (attempt === 0) {
+          continue;
+        }
+        return Response.json({ status: "host_key_changed" }, { status: 503 });
+      }
+
+      if (!this.getCurrentOpenHost(afterSeal.currentHostId)) {
+        const queueRetryAfter = await checkHookQueueSpace(this.state.storage, acceptNowMs);
+        if (queueRetryAfter !== null) {
+          return Response.json(
+            { status: "queue_full" },
+            { status: 429, headers: { "Retry-After": String(queueRetryAfter) } }
+          );
+        }
+      }
+
+      const rateRetryAfter = await consumeHookQuota(this.state.storage, hookId, acceptNowMs);
+      if (rateRetryAfter !== null) {
+        return Response.json(
+          { status: "rate_limited" },
+          { status: 429, headers: { "Retry-After": String(rateRetryAfter) } }
+        );
+      }
+
+      const latestRoom = await this.getRoomState();
+      const currentHost = latestRoom ? this.getCurrentOpenHost(latestRoom.currentHostId) : null;
+      if (currentHost) {
+        const frame: HookFrame = {
+          type: "wormhole_hook",
+          delivery_id: delivery.value.deliveryId,
+          box,
+        };
+        if (this.trySend(currentHost, JSON.stringify(frame))) {
+          return Response.json(
+            { status: "forwarded", delivery_id: delivery.value.deliveryId },
+            { status: 200 }
+          );
+        }
+      }
+
+      const enqueued = await enqueueHookEnvelope(
+        this.state.storage,
+        {
+          hookId,
+          deliveryId: delivery.value.deliveryId,
+          box,
+          hostPub: beforeSeal.keyB64,
+        },
+        acceptNowMs
+      );
+      if (enqueued.ok) {
+        return Response.json(
+          { status: "queued", delivery_id: delivery.value.deliveryId },
+          { status: 202 }
+        );
+      }
+      await refundHookQuota(this.state.storage, hookId, acceptNowMs);
+      if (enqueued.error === "host_key_changed" && attempt === 0) {
+        continue;
+      }
+      const headers =
+        enqueued.retryAfter !== undefined
+          ? { "Retry-After": String(enqueued.retryAfter) }
+          : undefined;
+      return Response.json({ status: enqueued.error }, { status: enqueued.status, headers });
+    }
+
+    return Response.json({ status: "host_key_changed" }, { status: 503 });
+  }
+
+  private async flushQueuedHooks(
+    hostWs: WebSocket,
+    hostPub: string,
+    hookIds: string[],
+    paused: boolean
+  ): Promise<void> {
+    if (paused || hookIds.length === 0) {
+      return;
+    }
+    await flushHookQueue(
+      this.state.storage,
+      hostPub,
+      new Set(hookIds),
+      (frame) => this.trySend(hostWs, frame)
+    );
+  }
+
   private async handleHostConnect(request: Request): Promise<Response> {
     const hostAuth = request.headers.get("X-Wormhole-Host-Auth") ?? "";
     const clientAuth = request.headers.get("X-Wormhole-Client-Auth") ?? "";
     if (!AUTH_PROOF_RE.test(hostAuth) || !AUTH_PROOF_RE.test(clientAuth) || hostAuth === clientAuth) {
       return new Response("Missing or invalid host auth headers", { status: 401 });
+    }
+    const hostPub = await validateHostPublicKey(request.headers.get("X-Wormhole-Host-Pub"));
+    if (!hostPub.ok) {
+      return new Response("Invalid X-Wormhole-Host-Pub", { status: 400 });
     }
 
     const [providedHostHash, providedClientHash] = await Promise.all([
@@ -353,6 +606,9 @@ export class WormholeRoom implements DurableObject {
     const attachment: SocketAttachment = { role: "host", peerId, connectedAt: now };
     serverSide.serializeAttachment(attachment);
     this.state.acceptWebSocket(serverSide, [HOST_TAG, peerTag(peerId)]);
+
+    // Wait for wormhole_hooks on this connection before flushing queued envelopes.
+    await updateHostPub(this.state.storage, hostPub.keyB64);
 
     return new Response(null, { status: 101, webSocket: clientSide });
   }
@@ -507,18 +763,36 @@ export class WormholeRoom implements DurableObject {
       return;
     }
 
-    let parsed: { type?: unknown; peer_id?: unknown; envelope?: unknown };
+    let parsed: { type?: unknown; peer_id?: unknown; envelope?: unknown; hook_ids?: unknown; paused?: unknown };
     try {
       parsed = JSON.parse(message);
     } catch {
       return;
     }
-    if (
-      !parsed ||
-      typeof parsed !== "object" ||
-      parsed.type !== "wormhole_frame" ||
-      typeof parsed.envelope !== "string"
-    ) {
+    if (!parsed || typeof parsed !== "object") {
+      return;
+    }
+    if (parsed.type === "wormhole_hooks") {
+      const control = parseWormholeHooksControl(parsed);
+      if (!control) {
+        return;
+      }
+      const hookState = await updateHooksConfig(
+        this.state.storage,
+        control.hookIds,
+        control.paused
+      );
+      if (hookState.hostPub) {
+        await this.flushQueuedHooks(
+          ws,
+          hookState.hostPub,
+          hookState.hookIds,
+          hookState.paused
+        );
+      }
+      return;
+    }
+    if (parsed.type !== "wormhole_frame" || typeof parsed.envelope !== "string") {
       return;
     }
 
@@ -663,14 +937,20 @@ export class WormholeRoom implements DurableObject {
   }
 
   private safeSend(ws: WebSocket, payload: string): void {
+    this.trySend(ws, payload);
+  }
+
+  private trySend(ws: WebSocket, payload: string): boolean {
     try {
       ws.send(payload);
+      return true;
     } catch {
       try {
         ws.close(1011, "Send failed");
       } catch {
         // ignore
       }
+      return false;
     }
   }
 }
