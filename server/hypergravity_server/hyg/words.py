@@ -1109,3 +1109,135 @@ PROOF_CAPTURES = {  # words: draft
 # Warning on stderr when `hyg proof` falls back after /changes fails.
 def proof_changes_warning(reason: str) -> str:
     return f"Could not check current files: {reason}"  # words: draft
+
+
+# ----------------------------------------------------------------------- rules
+
+# Section in `hyg help` for `hyg rules`. 80 characters in a line at most.
+# words: draft
+HELP_WITH_RULES = """\
+Rules
+  hyg rules              list rules, waiting holds, and suggestions
+  hyg rules new TEXT     preview and create a rule from one sentence
+  hyg rules show ID      show rule details, file changes, and held steps
+  hyg rules on|off ID    turn a rule on or off
+  hyg rules run ID       run a rule once now
+  hyg rules approve ID [STEP]  review and decide a held or uncertain step
+  hyg rules pause|resume stop or restart all rules
+  hyg rules history ID   show recent runs, --limit N, --offset N"""
+
+# Shown when an older Hypergravity helper does not expose /api/rules.
+RULES_UPDATE_MAC = "Update Hypergravity on your Mac to manage rules."  # words: draft
+
+# Usage and validation errors for `hyg rules`.
+RULES_USAGE = (  # words: draft
+    "Use hyg rules [list|new|show|on|off|run|approve|pause|resume|history]."
+)
+RULES_NEW_USAGE = "Describe the rule: hyg rules new \"Every weekday at 8, ...\"."  # words: draft
+RULES_SHOW_USAGE = "Name one rule: hyg rules show ID."  # words: draft
+RULES_ON_USAGE = "Name one rule: hyg rules on ID."  # words: draft
+RULES_OFF_USAGE = "Name one rule: hyg rules off ID."  # words: draft
+RULES_RUN_USAGE = "Name one rule: hyg rules run ID."  # words: draft
+RULES_APPROVE_USAGE = "Use hyg rules approve ID [STEP]."  # words: draft
+RULES_PAUSE_USAGE = "Use hyg rules pause without extra arguments."  # words: draft
+RULES_RESUME_USAGE = "Use hyg rules resume without extra arguments."  # words: draft
+RULES_HISTORY_USAGE = "Use hyg rules history ID [--limit N] [--offset N]."  # words: draft
+RULES_BAD_ID = "That rule or step ID isn’t valid."  # words: draft
+RULES_HISTORY_LIMIT = "Limit must be between 1 and 200."  # words: draft
+RULES_HISTORY_OFFSET = "Offset must be 0 or greater."  # words: draft
+RULES_HISTORY_ONLY_FLAGS = "--limit and --offset can only be used with hyg rules history."  # words: draft
+
+# Confirmation and terminal notices for `hyg rules`.
+RULES_NEEDS_TERMINAL = "Needs confirmation in a terminal."  # words: draft
+RULES_NOTHING_CHANGED = "Nothing changed."  # words: draft
+RULES_NEW_PROMPT = "Describe the rule in one sentence: "  # words: draft
+RULES_NEW_CONFIRM = "Turn on this rule?"  # words: draft
+RULES_RESUME_CONFIRM = "Resume all enabled rules?"  # words: draft
+RULES_LIMITS_NOTE = (  # words: draft
+    "Works in its own copy. Asks before merging, pushing, publishing, "
+    "sending, buying, deleting, or changing rules."
+)
+RULES_WEBHOOK_SECRET_ONCE = (  # words: draft
+    "Web message signing secret (shown once; save it now):"
+)
+
+# Headings and empty states for `hyg rules`.
+RULES_TITLE = "Rules"  # words: draft
+RULES_EMPTY = "No rules yet. Create one with hyg rules new \"...\"."  # words: draft
+RULES_WAITING = "Waiting for you"  # words: draft
+RULES_SUGGESTIONS = "Suggestions"  # words: draft
+RULES_ACTIVE = "Active"  # words: draft
+RULES_PAUSED = "Paused"  # words: draft
+RULES_HISTORY_EMPTY = "No runs yet."  # words: draft
+RULES_NO_HELD_STEPS = "No held or uncertain steps waiting for this rule."  # words: draft
+RULES_RESUMED_ALL = "Resumed all rules."  # words: draft
+RULES_WOULD_HAVE_RUN = "Would have run"  # words: draft
+RULES_PART_WHEN = "When"  # words: draft
+RULES_PART_WHERE = "Where"  # words: draft
+RULES_PART_WHO = "Who"  # words: draft
+RULES_PART_MAY_DO = "May do"  # words: draft
+RULES_PART_STOP = "Stop when"  # words: draft
+RULES_PART_STEPS = "Steps"  # words: draft
+RULES_GH_MISSING = "GitHub CLI (gh) isn’t installed."  # words: draft
+RULES_GH_SIGNED_OUT = "GitHub CLI (gh) isn’t signed in."  # words: draft
+RULES_HOOK_SECRET_SET = "Signing secret saved"  # words: draft
+RULES_HOOK_SECRET_MISSING = "No signing secret saved"  # words: draft
+
+
+def rule_turn_on_confirm(name: str) -> str:
+    return f"Turn on “{name}”?"  # words: draft
+
+
+def rule_run_confirm(name: str) -> str:
+    return f"Run “{name}” now?"  # words: draft
+
+
+def rule_turned_on(name: str) -> str:
+    return f"Turned on “{name}”."  # words: draft
+
+
+def rule_turned_off(name: str) -> str:
+    return f"Turned off “{name}”."  # words: draft
+
+
+def rule_step_not_found(step_run_id: str, rule_id: str) -> str:
+    return f"No held step “{step_run_id}” is waiting for “{rule_id}”."  # words: draft
+
+
+def rule_multiple_held_steps(rule_id: str, step_ids: list[str]) -> str:
+    listed = ", ".join(step_ids)
+    return f"Multiple steps are waiting for “{rule_id}”. Specify one: {listed}"  # words: draft
+
+
+def rule_approve_hint(rule_id: str, step_run_id: str) -> str:
+    return f"Review with: hyg rules approve {rule_id} {step_run_id}"  # words: draft
+
+
+def rule_decision_sent(decision: str, rule_id: str) -> str:
+    labels = {
+        "allow": "Approved step for",
+        "deny": "Denied step for",
+        "mark_done": "Marked step done for",
+        "cancel": "Canceled run for",
+    }
+    return f"{labels.get(decision, 'Decided step for')} “{rule_id}”."  # words: draft
+
+
+def rule_question_hint(option_count: int, *, allow_custom: bool) -> str:
+    parts: list[str] = []
+    if option_count == 1:
+        parts.append("1")
+    elif option_count > 1:
+        parts.append(f"1 to {option_count}")
+    if allow_custom:
+        parts.append("your answer")
+    parts.extend(("n deny", "c cancel", "q quit"))
+    lead = "Enter " if (option_count or not allow_custom) else "Type "
+    return f"{lead}{', '.join(parts)}."  # words: draft
+
+
+def rule_timed_out(rule_id: str) -> str:
+    return (  # words: draft
+        f"Timed out waiting for “{rule_id}”. It may still be running on your Mac. "
+        f"Check with hyg rules show {rule_id} before retrying."
+    )
