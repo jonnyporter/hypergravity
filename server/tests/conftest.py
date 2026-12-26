@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import faulthandler
 import secrets
 import signal
 import sys
@@ -11,6 +12,7 @@ from pathlib import Path
 
 import pytest
 import uvloop
+from _pytest.faulthandler import fault_handler_stderr_fd_key
 from starlette.testclient import TestClient
 
 # Every test calls from this Mac, as the app does: the key of the Mac counts from nowhere else. One that plays a stranger gives an address.
@@ -38,6 +40,20 @@ def pytest_runtest_call(item: pytest.Item) -> Iterator[None]:
     finally:
         signal.alarm(0)
         signal.signal(signal.SIGALRM, before)
+
+
+# What a stuck test leaves behind can hang as well while it is put away, and there an exception helps nobody.
+_LONGEST_CLEANING = 90
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_teardown(item: pytest.Item) -> Iterator[None]:
+    """Ends the whole run after 90 seconds, and says where every thread stands."""
+    faulthandler.dump_traceback_later(_LONGEST_CLEANING, exit=True, file=item.config.stash[fault_handler_stderr_fd_key])
+    try:
+        return (yield)
+    finally:
+        faulthandler.cancel_dump_traceback_later()
 
 
 def pytest_asyncio_loop_factories(
