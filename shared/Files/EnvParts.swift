@@ -1,3 +1,6 @@
+#if os(macOS)
+import AppKit
+#endif
 import SwiftUI
 
 /// The names with values of a place, one file below the other. A narrow page sets each value
@@ -424,6 +427,9 @@ private struct NewNameRow: View {
 
     @State private var name = ""
     @State private var value = ""
+    #if os(macOS)
+    @State private var cursorOffset: Int?
+    #endif
     @FocusState private var focus: Field?
 
     private var isWrong: Bool { !name.isEmpty && !EnvLines.isName(name) }
@@ -433,30 +439,68 @@ private struct NewNameRow: View {
             EnvColumns(nameWidth: nameWidth) {
                 field(Copy.Env.newName, $name, .name)
             } value: {
-                if name.isEmpty {
+                if name.isEmpty && value.isEmpty {
                     Text(Copy.Env.orLines).type(Sized.mono).foregroundStyle(HG.dim).padding(.horizontal, 8)
                 } else {
-                    field(Copy.Env.newValue, $value, .value).padding(.horizontal, 8)
+                    field(Copy.Env.newValue, $value, .value)
+                        #if os(macOS)
+                        .onExitCommand {
+                            value = ""
+                            focus = nil
+                        }
+                        .background { CaretAtEnd(offset: cursorOffset) { cursorOffset = nil } }
+                        #endif
+                        .padding(.horizontal, 8)
                 }
             } signs: {}
             if isWrong { Text(Copy.Env.wrongName).type(Sized.note).foregroundStyle(HG.bad).padding(.bottom, 6) }
         }
-        .onChange(of: name) { _, new in
+        .onChange(of: name) { old, new in
             // One line or many: names with their values were copied somewhere else.
             guard let line = EnvLines.split(new) else { return }
-            if EnvLines.count(new) == 1, line.value.isEmpty {
-                // Typed by hand: after the sign comes the value.
-                name = line.name
+            if EnvLines.count(new) == 1, !new.contains(where: \.isNewline) {
+                // Typed by hand: keep characters after `=` verbatim instead of trimming or unquoting.
+                let typed = splitTyped(new)
+                let parsedName = typed?.name ?? line.name
+                let parsedValue = typed?.value ?? line.value
+                name = parsedName
+                if !parsedValue.isEmpty {
+                    value = parsedValue
+                    #if os(macOS)
+                    cursorOffset = (parsedValue as NSString).length
+                    #endif
+                }
                 focus = .value
             } else {
+                if EnvLines.isName(old), !value.isEmpty {
+                    env.add(old, value, to: file)
+                    value = ""
+                }
                 env.paste(new, into: file)
                 name = ""
             }
         }
-        .onChange(of: focus) { _, new in if new == nil { finish() } }
-        .onChange(of: value) { _, new in env.isEdited = !new.isEmpty }
+        .onChange(of: focus) { _, new in
+            #if os(macOS)
+            if new != .value { cursorOffset = nil }
+            #endif
+            if new == nil { finish() }
+        }
+        .onChange(of: value) { _, new in
+            #if os(macOS)
+            if new.isEmpty { cursorOffset = nil }
+            #endif
+            env.isEdited = !new.isEmpty
+        }
         .onLeavingWindow(finish)
         .onDisappear(perform: finish)
+    }
+
+    private func splitTyped(_ text: String) -> (name: String, value: String)? {
+        guard let equals = text.firstIndex(of: "=") else { return nil }
+        let prefix = String(text[..<equals])
+        guard EnvLines.isName(prefix) else { return nil }
+        return (prefix, String(text[text.index(after: equals)...]))
     }
 
     private func field(_ title: String, _ text: Binding<String>, _ field: Field) -> some View {
@@ -484,6 +528,83 @@ private struct NewNameRow: View {
         (name, value) = ("", "")
     }
 }
+
+#if os(macOS)
+/// Moves the cursor to the given offset after text is carried over from the name field, so the
+/// next key adds to it instead of replacing it.
+private struct CaretAtEnd: NSViewRepresentable {
+    let offset: Int?
+    let onDone: () -> Void
+
+    func makeNSView(context: Context) -> Area { Area() }
+
+    func updateNSView(_ area: Area, context: Context) {
+        area.update(offset: offset, onDone: onDone)
+    }
+
+    static func dismantleNSView(_ area: Area, coordinator: ()) { area.stop() }
+
+    final class Area: NSView {
+        private var offset: Int?
+        private var onDone: () -> Void = {}
+        private var isObserving = false
+
+        func update(offset: Int?, onDone: @escaping () -> Void) {
+            (self.offset, self.onDone) = (offset, onDone)
+            guard offset != nil else { return stop() }
+            if let editor = window?.firstResponder as? NSTextView, isOurEditor(editor), !editor.string.isEmpty {
+                if collapseIfSelectedAll(editor) { return }
+                disarm()
+                return
+            }
+            if !isObserving {
+                isObserving = true
+                NotificationCenter.default.addObserver(self, selector: #selector(selectionChanged(_:)), name: NSTextView.didChangeSelectionNotification, object: nil)
+            }
+            DispatchQueue.main.async { [weak self] in self?.finishIfFocused() }
+        }
+
+        func stop() {
+            guard isObserving else { return }
+            isObserving = false
+            NotificationCenter.default.removeObserver(self, name: NSTextView.didChangeSelectionNotification, object: nil)
+        }
+
+        @objc private func selectionChanged(_ note: Notification) {
+            guard offset != nil, let editor = note.object as? NSTextView, isOurEditor(editor) else { return }
+            if collapseIfSelectedAll(editor) { return }
+            DispatchQueue.main.async { [weak self] in self?.finishIfFocused() }
+        }
+
+        private func isOurEditor(_ editor: NSTextView) -> Bool {
+            guard let window, editor.window === window, let field = editor.delegate as? NSTextField else { return false }
+            return field.convert(field.bounds, to: nil).intersects(convert(bounds, to: nil))
+        }
+
+        @discardableResult
+        private func collapseIfSelectedAll(_ editor: NSTextView) -> Bool {
+            guard let target = offset else { return false }
+            let length = (editor.string as NSString).length
+            guard length > 0, editor.selectedRange() == NSRange(location: 0, length: length) else { return false }
+            disarm()
+            editor.setSelectedRange(NSRange(location: min(target, length), length: 0))
+            return true
+        }
+
+        private func finishIfFocused() {
+            guard offset != nil, let editor = window?.firstResponder as? NSTextView, isOurEditor(editor) else { return }
+            if collapseIfSelectedAll(editor) { return }
+            disarm()
+        }
+
+        private func disarm() {
+            offset = nil
+            stop()
+            DispatchQueue.main.async { [onDone] in onDone() }
+        }
+    }
+}
+#endif
 
 /// What agents changed there, with the way back.
 private struct KeptValues: View {

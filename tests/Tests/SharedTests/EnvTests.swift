@@ -548,18 +548,38 @@ import Testing
 
         private func turn() { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.004)) }
 
-        /// The fields from top to bottom.
+        /// Advances a single run-loop pass so tests can observe immediate focus changes.
+        func step() { _ = RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.004)) }
+
+        /// The fields from top to bottom, left to right within a row.
         func fields() -> [NSTextField] {
             func all(_ view: NSView) -> [NSTextField] { (view as? NSTextField).map { $0.isEditable ? [$0] : [] } ?? view.subviews.flatMap(all) }
-            return all(window.contentView!).sorted { $0.convert(.zero, to: nil).y > $1.convert(.zero, to: nil).y }
+            return all(window.contentView!).sorted {
+                let a = $0.convert(NSPoint.zero, to: nil), b = $1.convert(NSPoint.zero, to: nil)
+                return abs(a.y - b.y) > 1 ? a.y > b.y : a.x < b.x
+            }
+        }
+
+        func focusedIndex() -> Int? {
+            guard let field = (window.firstResponder as? NSTextView)?.delegate as? NSTextField else { return nil }
+            return fields().firstIndex { $0 === field }
+        }
+
+        func type(_ text: String) async throws {
+            let letters = try #require(window.firstResponder as? NSTextView)
+            for letter in text { letters.insertText(String(letter), replacementRange: NSRange(location: NSNotFound, length: 0)) }
+            await settle()
         }
 
         func type(_ text: String, into field: Int) async throws {
             let field = try #require(fields().dropFirst(field).first)
             window.makeFirstResponder(field)
             await settle()
-            let letters = try #require(window.firstResponder as? NSTextView)
-            for letter in text { letters.insertText(String(letter), replacementRange: NSRange(location: NSNotFound, length: 0)) }
+            try await type(text)
+        }
+
+        func pressReturn() async {
+            window.firstResponder?.doCommand(by: #selector(NSResponder.insertNewline(_:)))
             await settle()
         }
 
@@ -607,6 +627,242 @@ import Testing
         await page.settle()
         #expect(await page.file() == "KEY=made-up\nPORT=3000\n")
         #expect(!page.env.isEdited)
+    }
+
+    @Test func aNewNameAndValueGoAtTheEnd() async throws {
+        let page = await Page()
+        try await page.type("HOST", into: 2)
+        await page.pressReturn()
+        try await page.type("localhost")
+        #expect(await page.file() == "KEY=made-up\nPORT=3000\n")
+        #expect(page.env.isEdited)
+        page.window.makeFirstResponder(nil)
+        await page.settle()
+        #expect(await page.file() == "KEY=made-up\nPORT=3000\nHOST=localhost\n")
+        #expect(!page.env.isEdited)
+        #expect(page.fields().count == 4)
+        #expect(page.fields().last?.stringValue == "")
+    }
+
+    @Test func typingAnEqualsSignMovesToTheValue() async throws {
+        let page = await Page()
+        // Insert A=1 and type 0 as soon as focus lands on the value, without an extra settle wait.
+        let nameField = try #require(page.fields().dropFirst(2).first)
+        page.window.makeFirstResponder(nameField)
+        await page.settle()
+        let letters = try #require(page.window.firstResponder as? NSTextView)
+        for letter in "A=1" { letters.insertText(String(letter), replacementRange: NSRange(location: NSNotFound, length: 0)) }
+        for _ in 0..<80 where page.focusedIndex() != 3 { page.step() }
+        #expect(page.focusedIndex() == 3)
+        let valueEditor = try #require(page.window.firstResponder as? NSTextView)
+        #expect(valueEditor.selectedRange() == NSRange(location: 1, length: 0))
+        valueEditor.insertText("0", replacementRange: NSRange(location: NSNotFound, length: 0))
+        await page.settle()
+        let afterA = page.fields()
+        #expect(afterA.count == 4)
+        #expect(afterA.dropFirst(2).first?.stringValue == "A")
+        #expect(afterA.dropFirst(3).first?.stringValue == "10")
+        #expect(await page.file() == "KEY=made-up\nPORT=3000\n")
+        page.window.makeFirstResponder(nil)
+        await page.settle()
+        #expect(await page.file() == "KEY=made-up\nPORT=3000\nA=10\n")
+
+        // Typing slowly, one keystroke at a time, moves the cursor on the equals sign too.
+        try await page.type("B", into: 3)
+        try await page.type("=")
+        let afterB = page.fields()
+        #expect(afterB.dropFirst(3).first?.stringValue == "B")
+        #expect(page.focusedIndex() == 4)
+        try await page.type("2")
+        page.window.makeFirstResponder(nil)
+        await page.settle()
+        #expect(await page.file() == "KEY=made-up\nPORT=3000\nA=10\nB=2\n")
+    }
+
+    @Test func handTypedValueAfterEqualsKeepsSpacesAndQuotes() async throws {
+        let page = await Page()
+        try await page.type("MSG=hi ", into: 2)
+        #expect(page.fields().dropFirst(3).first?.stringValue == "hi ")
+        try await page.type("there")
+        page.window.makeFirstResponder(nil)
+        await page.settle()
+        #expect(await page.file() == "KEY=made-up\nPORT=3000\nMSG=\"hi there\"\n")
+
+        try await page.type("QUOTED=\"x\"", into: 3)
+        #expect(page.fields().dropFirst(4).first?.stringValue == "\"x\"")
+        try await page.type(" y")
+        page.window.makeFirstResponder(nil)
+        await page.settle()
+        #expect(await page.file() == "KEY=made-up\nPORT=3000\nMSG=\"hi there\"\nQUOTED=\"\"x\" y\"\n")
+
+        try await page.type("LEAD= 1", into: 4)
+        #expect(page.fields().dropFirst(5).first?.stringValue == " 1")
+        page.window.makeFirstResponder(nil)
+        await page.settle()
+        #expect(await page.file() == "KEY=made-up\nPORT=3000\nMSG=\"hi there\"\nQUOTED=\"\"x\" y\"\nLEAD=\" 1\"\n")
+    }
+
+    @Test func replacingTheNameWithAnEqualsSignDoesNotGlueOldValue() async throws {
+        let page = await Page()
+        try await page.type("HOST", into: 2)
+        await page.pressReturn()
+        try await page.type("localhost")
+        try await page.type("PORT=4000", into: 2)
+        let fields = page.fields()
+        #expect(fields.count == 4)
+        #expect(fields.dropFirst(2).first?.stringValue == "PORT")
+        #expect(fields.dropFirst(3).first?.stringValue == "4000")
+        #expect(page.focusedIndex() == 3)
+        try await page.type("1")
+        page.window.makeFirstResponder(nil)
+        await page.settle()
+        #expect(await page.file() == "KEY=made-up\nPORT=3000\n")
+        #expect(page.env.replacement?.names == ["PORT"])
+        page.env.replace(true)
+        await page.settle()
+        #expect(await page.file() == "KEY=made-up\nPORT=40001\n")
+    }
+
+    @Test func clearingCarriedValueDisarmsCaretPlacement() async throws {
+        let page = await Page()
+        let nameField = try #require(page.fields().dropFirst(2).first)
+        page.window.makeFirstResponder(nameField)
+        await page.settle()
+        let letters = try #require(page.window.firstResponder as? NSTextView)
+        for letter in "A=1" { letters.insertText(String(letter), replacementRange: NSRange(location: NSNotFound, length: 0)) }
+        for _ in 0..<80 where page.focusedIndex() != 3 { page.step() }
+        let editor = try #require(page.window.firstResponder as? NSTextView)
+        editor.deleteBackward(nil)
+        await page.settle()
+        try await page.type("abc")
+        let valueEditor = try #require(page.window.firstResponder as? NSTextView)
+        valueEditor.setSelectedRange(NSRange(location: 1, length: 0))
+        await page.settle()
+        #expect(valueEditor.selectedRange() == NSRange(location: 1, length: 0))
+        try await page.type("X")
+        page.window.makeFirstResponder(nil)
+        await page.settle()
+        #expect(await page.file() == "KEY=made-up\nPORT=3000\nA=aXbc\n")
+    }
+
+    @Test func fivePastedLinesGoIntoTheFileAndClearTheField() async throws {
+        let page = await Page()
+        let nameField = try #require(page.fields().dropFirst(2).first)
+        page.window.makeFirstResponder(nameField)
+        await page.settle()
+        let letters = try #require(page.window.firstResponder as? NSTextView)
+        letters.insertText("A=1\nB=2\nC=3\nD=4\nE=5", replacementRange: NSRange(location: NSNotFound, length: 0))
+        await page.settle()
+        #expect(await page.file() == "KEY=made-up\nPORT=3000\nA=1\nB=2\nC=3\nD=4\nE=5\n")
+        #expect(page.fields().count == 8)
+        #expect(page.fields().last?.stringValue == "")
+        #expect(page.fields().last?.currentEditor()?.string ?? "" == "")
+        #expect(!page.env.isEdited)
+    }
+
+    @Test func pastingLinesWhileAValueIsTypedDoesNotHideOrReuseIt() async throws {
+        let page = await Page()
+        try await page.type("HOST", into: 2)
+        await page.pressReturn()
+        try await page.type("localhost")
+        let nameField = try #require(page.fields().dropFirst(2).first)
+        page.window.makeFirstResponder(nameField)
+        await page.settle()
+        let letters = try #require(page.window.firstResponder as? NSTextView)
+        letters.insertText("A=1\nB=2\nC=3\nD=4\nE=5", replacementRange: NSRange(location: NSNotFound, length: 0))
+        await page.settle()
+        #expect(await page.file() == "KEY=made-up\nPORT=3000\nHOST=localhost\nA=1\nB=2\nC=3\nD=4\nE=5\n")
+        #expect(!page.env.isEdited)
+        #expect(page.fields().count == 9)
+        #expect(page.fields().last?.stringValue == "")
+
+        // Backspacing the name to empty keeps a typed value visible instead of hiding it.
+        try await page.type("DEBUG", into: 8)
+        #expect(page.fields().count == 10)
+        #expect(page.fields().last?.stringValue == "")
+        await page.pressReturn()
+        try await page.type("true")
+        let debugField = try #require(page.fields().dropFirst(8).first)
+        page.window.makeFirstResponder(debugField)
+        await page.settle()
+        (page.window.firstResponder as? NSTextView)?.deleteBackward(nil)
+        await page.settle()
+        #expect(page.fields().count == 10)
+        #expect(page.fields().dropFirst(8).first?.stringValue == "")
+        #expect(page.fields().dropFirst(9).first?.stringValue == "true")
+    }
+
+    @Test func anExistingNameAsksBeforeWriting() async throws {
+        let page = await Page()
+        try await page.type("PORT", into: 2)
+        await page.pressReturn()
+        try await page.type("4000")
+        page.window.makeFirstResponder(nil)
+        await page.settle()
+        #expect(await page.file() == "KEY=made-up\nPORT=3000\n")
+        #expect(page.env.replacement?.names == ["PORT"])
+        page.env.replace(false)
+        await page.settle()
+        #expect(await page.file() == "KEY=made-up\nPORT=3000\n")
+        #expect(page.env.replacement == nil)
+
+        try await page.type("PORT", into: 2)
+        await page.pressReturn()
+        try await page.type("4000")
+        page.window.makeFirstResponder(nil)
+        await page.settle()
+        #expect(await page.file() == "KEY=made-up\nPORT=3000\n")
+        #expect(page.env.replacement?.names == ["PORT"])
+        page.env.replace(true)
+        await page.settle()
+        #expect(await page.file() == "KEY=made-up\nPORT=4000\n")
+        #expect(page.fields().dropFirst().first?.stringValue == "4000")
+    }
+
+    @Test func leavingTheWindowWithOnlyANameKeepsIt() async throws {
+        let page = await Page()
+        try await page.type("HALF", into: 2)
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: page.window)
+        await page.settle()
+        #expect(await page.file() == "KEY=made-up\nPORT=3000\n")
+        #expect(page.fields().dropFirst(2).first?.stringValue == "HALF")
+        page.window.makeFirstResponder(nil)
+        await page.settle()
+        #expect(await page.file() == "KEY=made-up\nPORT=3000\n")
+        #expect(page.fields().dropFirst(2).first?.stringValue == "HALF")
+    }
+
+    @Test func escapeInTheNewValueTakesItBack() async throws {
+        let page = await Page()
+        try await page.type("HOST", into: 2)
+        await page.pressReturn()
+        try await page.type("localhost")
+        #expect(page.env.isEdited)
+        page.window.firstResponder?.tryToPerform(#selector(NSResponder.cancelOperation(_:)), with: nil)
+        await page.settle()
+        #expect(await page.file() == "KEY=made-up\nPORT=3000\n")
+        #expect(!page.env.isEdited)
+        #expect(page.focusedIndex() == nil)
+        let after = page.fields()
+        #expect(after.count == 4)
+        #expect(after.dropFirst(2).first?.stringValue == "HOST")
+        #expect(after.dropFirst(3).first?.stringValue == "")
+        page.window.makeFirstResponder(nil)
+        await page.settle()
+        #expect(await page.file() == "KEY=made-up\nPORT=3000\n")
+
+        // Pressing Escape in the name field does not wipe a value typed in the value field.
+        try await page.type("localhost", into: 3)
+        let nameField = try #require(page.fields().dropFirst(2).first)
+        page.window.makeFirstResponder(nameField)
+        await page.settle()
+        page.window.firstResponder?.tryToPerform(#selector(NSResponder.cancelOperation(_:)), with: nil)
+        await page.settle()
+        let afterNameEscape = page.fields()
+        #expect(afterNameEscape.count == 4)
+        #expect(afterNameEscape.dropFirst(2).first?.stringValue == "HOST")
+        #expect(afterNameEscape.dropFirst(3).first?.stringValue == "localhost")
+        #expect(page.env.isEdited)
     }
 }
 #endif
