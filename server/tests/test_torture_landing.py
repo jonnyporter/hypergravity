@@ -238,10 +238,65 @@ class Story:
             (folder / path).unlink(missing_ok=True)
         self.write(folder, {}, files)
 
-    async def is_exact(self, folder: Path, ref: str, files: Files) -> bool:
+    async def tree_of(self, folder: Path, ref: str) -> dict[str, tuple[str, str]] | None:
         code, out, _ = await run(["git", "ls-tree", "-r", "-z", ref], folder)
-        there = {path: tuple(told.split()[::2]) for told, path in (row.split("\t", 1) for row in out.split("\0") if row)}
-        return code == 0 and there == {path: (f"{file.mode:o}", file.id) for path, file in shown(files).items()}
+        if code != 0:
+            return None
+        there: dict[str, tuple[str, str]] = {}
+        for row in out.split("\0"):
+            if row:
+                told, path = row.split("\t", 1)
+                mode, _, oid = told.split()
+                there[path] = (mode, oid)
+        return there
+
+    async def difference(self, folder: Path, ref: str, files: Files, base: Files | None = None) -> str | None:
+        there = await self.tree_of(folder, ref)
+        wanted = shown(files)
+        expected = {path: (f"{file.mode:o}", file.id) for path, file in wanted.items()}
+        if there == expected:
+            return None
+        if there is None:
+            return f"could not read tree of {ref}"
+        parents = (await ask(folder, "rev-list", "--parents", "-n", "1", ref) or "").split()
+        bases = (await ask(folder, "merge-base", "--all", *parents[1:]) or "").splitlines() if len(parents) > 2 else []
+        head = await ask(folder, "log", "-1", "--format=%h (%p) %s", ref) or ref
+        base_trees = [(commit, await self.tree_of(folder, commit) or {}) for commit in bases]
+        parent_trees = [(commit, await self.tree_of(folder, commit) or {}) for commit in parents[1:]] if len(parents) > 2 else []
+        before = shown(base) if base is not None else {}
+        lines = [f"at {head}, bases={[commit[:8] for commit in bases]}"]
+        if status := await ask(folder, "status", "--porcelain", "--untracked-files=all"):
+            lines.append(f"  status: {status!r}")
+        if history := await ask(folder, "log", "--format=%h (%p) %s", "-n", "12", ref):
+            lines.append("  log:\n    " + "\n    ".join(history.splitlines()))
+
+        async def show_blob(entry: tuple[str, str] | None) -> str:
+            if entry is None:
+                return "<missing>"
+            _, data, _ = await run(["git", "cat-file", "blob", entry[1]], folder)
+            return f"{entry[0]} {data!r}"
+
+        def show_file(file: File | None) -> str:
+            if file is None:
+                return "<missing>"
+            return f"{file.mode:o} {file.data.decode('utf-8', 'replace')!r}"
+
+        changed = [path for path in sorted(there.keys() | expected.keys()) if there.get(path) != expected.get(path)]
+        if there.keys() != expected.keys():
+            # Include merge-base paths so renames show where each file came from.
+            base_paths = {path for _, tree in base_trees for path in tree} | before.keys()
+            changed = sorted(set(changed) | (base_paths - (there.keys() & expected.keys())))
+        for path in changed:
+            lines.append(f"  {path!r}:")
+            lines.append(f"    git:      {await show_blob(there.get(path))}")
+            lines.append(f"    expected: {show_file(wanted.get(path))}")
+            for commit, tree in base_trees:
+                lines.append(f"    base({commit[:8]}): {await show_blob(tree.get(path))}")
+            for index, (commit, tree) in enumerate(parent_trees, start=1):
+                lines.append(f"    parent{index}({commit[:8]}): {await show_blob(tree.get(path))}")
+            if not base_trees and path in before:
+                lines.append(f"    before:   {show_file(before[path])}")
+        return "\n".join(lines)
 
     # What happens to main
 
@@ -266,10 +321,11 @@ class Story:
             self.fate[mark] = "forgotten" if mark in forgot else by
         for mark in now:
             self.fate.pop(mark, None)
+        old_main = self.main
         self.main, self.tip = files, await do(self.repo, "rev-parse", "main")
         self.told.append(f"{what} ({self.tip[:8]})")
-        if not await self.is_exact(self.repo, "main", files):
-            self.wrong("main is not what was written")
+        if diff := await self.difference(self.repo, "main", files, old_main):
+            self.wrong(f"main is not what was written\n{diff}")
         if status := await ask(self.repo, "status", "--porcelain", "--untracked-files=all"):
             self.wrong(f"the folder of main is not clean: {status}")
 
@@ -359,10 +415,11 @@ class Story:
         piece.forgot |= forgot
         piece.dropped |= {unit for unit in disputed if new[unit] != self.main.get(unit)}
         self.told.append(f"{piece.folder.name} takes main in{', forgets ' + str(len(forgot)) if forgot else ''}")
+        prev_base = piece.base
         piece.files, piece.base, piece.at = new, self.main, self.tip
         piece.note(piece.base)
-        if not await self.is_exact(piece.folder, "HEAD", new):
-            self.wrong(f"{piece.folder.name} is not what was written after it took main in")
+        if diff := await self.difference(piece.folder, "HEAD", new, prev_base):
+            self.wrong(f"{piece.folder.name} is not what was written after it took main in\n{diff}")
 
     async def by_helper(self, piece: Piece) -> None:
         """With everything that can get in the way of it."""
@@ -380,9 +437,10 @@ class Story:
                 await do(self.repo, "add", "mine.txt")
         else:
             is_open = False
-        for _ in range(6):
+        for turn in range(6):
             way = asyncio.ensure_future(git_merge.put_into(str(piece.folder), "main", self.tip, checked))
-            if self.rng.random() < 0.3:
+            # The last one is let through, or main would rightly stay as it was.
+            if turn < 5 and self.rng.random() < 0.3:
                 await asyncio.sleep(self.rng.uniform(0, 0.12))
                 way.cancel()
             try:
