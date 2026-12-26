@@ -319,3 +319,96 @@ import Testing
     }
     #endif
 }
+
+#if os(macOS)
+/// The fields in a window that nobody sees, written into as a person does it. One after the other,
+/// since only one window has the cursor.
+@MainActor @Suite(.serialized) struct EnvFieldTests {
+    @MainActor private struct Page {
+        let helper = MadeUpEnv([".env": "KEY=made-up\nPORT=3000\n"])
+        let env: EnvWork
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+
+        init() async {
+            env = EnvWork(.session("s1"), helper)
+            env.load()
+            await env.settled()
+            window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(rootView: EnvSections(env: env, width: 520) { _, _ in }.frame(width: 520, height: 600, alignment: .top))
+            await settle()
+        }
+
+        /// Lets the window and the helper do what they have to do.
+        func settle() async {
+            for _ in 0..<12 {
+                turn()
+                try? await Task.sleep(for: .milliseconds(8))
+            }
+            await env.settled()
+            turn()
+        }
+
+        private func turn() { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.004)) }
+
+        /// The fields from top to bottom.
+        func fields() -> [NSTextField] {
+            func all(_ view: NSView) -> [NSTextField] { (view as? NSTextField).map { $0.isEditable ? [$0] : [] } ?? view.subviews.flatMap(all) }
+            return all(window.contentView!).sorted { $0.convert(.zero, to: nil).y > $1.convert(.zero, to: nil).y }
+        }
+
+        func type(_ text: String, into field: Int) async throws {
+            let field = try #require(fields().dropFirst(field).first)
+            window.makeFirstResponder(field)
+            await settle()
+            let letters = try #require(window.firstResponder as? NSTextView)
+            for letter in text { letters.insertText(String(letter), replacementRange: NSRange(location: NSNotFound, length: 0)) }
+            await settle()
+        }
+
+        func file() async -> String? { await helper.texts[".env"] }
+    }
+
+    @Test func aHiddenValueIsDotsAgainAfterItWasTyped() async throws {
+        let page = await Page()
+        try await page.type("new-one", into: 0)
+        #expect(await page.file() == "KEY=made-up\nPORT=3000\n")
+        #expect(page.env.isEdited)
+        page.window.makeFirstResponder(nil)
+        await page.settle()
+        #expect(await page.file() == "KEY=new-one\nPORT=3000\n")
+        #expect(!page.env.isEdited)
+        #expect(page.fields().first?.stringValue == "")
+        page.env.undo()
+        await page.settle()
+        #expect(await page.file() == "KEY=made-up\nPORT=3000\n")
+    }
+
+    /// Whoever goes to the terminal to start the program finds the new value there.
+    @Test func goingToAnotherWindowSaves() async throws {
+        let page = await Page()
+        // Who comes with the keyboard has the whole value selected.
+        try await page.type("1", into: 1)
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: page.window)
+        await page.settle()
+        #expect(await page.file() == "KEY=made-up\nPORT=1\n")
+        #expect(!page.env.isEdited)
+        // One comes back, goes on, and leaves the field.
+        (page.window.firstResponder as? NSTextView)?.insertText("2", replacementRange: NSRange(location: NSNotFound, length: 0))
+        await page.settle()
+        #expect(page.env.isEdited)
+        page.window.makeFirstResponder(nil)
+        await page.settle()
+        #expect(await page.file() == "KEY=made-up\nPORT=12\n")
+        #expect(page.fields().dropFirst().first?.stringValue == "12")
+    }
+
+    @Test func escapeTakesBackWhatWasTyped() async throws {
+        let page = await Page()
+        try await page.type("1", into: 1)
+        page.window.firstResponder?.tryToPerform(#selector(NSResponder.cancelOperation(_:)), with: nil)
+        await page.settle()
+        #expect(await page.file() == "KEY=made-up\nPORT=3000\n")
+        #expect(!page.env.isEdited)
+    }
+}
+#endif

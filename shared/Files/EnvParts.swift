@@ -116,9 +116,6 @@ private struct EnvSection: View {
             .frame(minHeight: Sized.rowHeight + 10)
             if let problem = file.problem { warning(problem) }
             if file.isInGit { warning(Copy.Env.inGit) } else if !file.isIgnored { warning(Copy.Env.goesToGit) }
-            if case .stopped(let why) = env.saving {
-                FileNotice(text: why, isBad: true) { Button(Copy.Files.tryAgain) { env.retry() } }
-            }
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(file.rows) { EnvRow(env: env, row: $0, nameWidth: nameWidth) }
                 // A name that was filled in comes to the end of the file, which is right above. So
