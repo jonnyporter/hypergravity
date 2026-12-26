@@ -16,7 +16,7 @@ from .. import __version__
 from .. import words as texts
 from . import commands as c
 from . import move, places, share
-from . import actions, setup, space, terminal, decisions, docs, files, mcp, link, imports, keys, preview, proof, rules, tools, widget, work
+from . import actions, setup, space, terminal, decisions, docs, files, mcp, link, imports, keys, night, preview, proof, rules, tools, week, widget, work
 from . import workers
 from . import words as hyg_words
 from .mac import HygProblem, Mac
@@ -92,6 +92,8 @@ Places
 
 {workers_help}
 
+{night}
+
 This Mac
   hyg status           model, memory, relay, and running sessions
   hyg agents           list available agents, sign-in NAME to sign in
@@ -121,7 +123,7 @@ like a command, run: hyg run "stop the timer when the page closes".
     ).replace(
         "  Commands exit 1", f"{hyg_words.HELP_EXT}\n  Commands exit 1", 1
     ),
-).replace("{load_context}", _LOAD_CONTEXT_HELP).replace("{files}", hyg_words.HELP_WITH_FILES).replace("{tools}", tools.HELP_WITH_TOOLS).replace("{widgets}", hyg_words.HELP_WITH_WIDGETS).replace("{preview}", hyg_words.HELP_PREVIEW).replace("{rules}", hyg_words.HELP_WITH_RULES).replace("{list_extra}", hyg_words.HELP_LIST_EXTRA).replace("{decisions_help}", hyg_words.HELP_DECISIONS).replace("{link_help}", hyg_words.HELP_LINK).replace("{moving_in}", hyg_words.HELP_WITH_MOVING_IN).replace("{terminal}", hyg_words.HELP_WITH_TERMINAL).replace("{workers_help}", hyg_words.HELP_WITH_WORKERS).replace("{go_extra}", hyg_words.HELP_WORKERS_GO)
+).replace("{load_context}", _LOAD_CONTEXT_HELP).replace("{files}", hyg_words.HELP_WITH_FILES).replace("{tools}", tools.HELP_WITH_TOOLS).replace("{widgets}", hyg_words.HELP_WITH_WIDGETS).replace("{preview}", hyg_words.HELP_PREVIEW).replace("{rules}", hyg_words.HELP_WITH_RULES).replace("{night}", hyg_words.HELP_WITH_NIGHT).replace("{list_extra}", hyg_words.HELP_LIST_EXTRA).replace("{decisions_help}", hyg_words.HELP_DECISIONS).replace("{link_help}", hyg_words.HELP_LINK).replace("{moving_in}", hyg_words.HELP_WITH_MOVING_IN).replace("{terminal}", hyg_words.HELP_WITH_TERMINAL).replace("{workers_help}", hyg_words.HELP_WITH_WORKERS).replace("{go_extra}", hyg_words.HELP_WORKERS_GO)
 
 
 # These take a message.
@@ -339,6 +341,8 @@ def _parsers() -> dict[str, tuple[argparse.ArgumentParser, Action]]:
     setup.add_parser(add)
     space.add_parser(add)
     workers.add_parsers(add)
+    night.add_parser(made, _Parser)
+    week.add_parser(made, _Parser)
     return made
 
 

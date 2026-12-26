@@ -1124,14 +1124,15 @@ Rules
   hyg rules run ID       run a rule once now
   hyg rules approve ID [STEP]  review and decide a held or uncertain step
   hyg rules pause|resume stop or restart all rules
-  hyg rules history ID   show recent runs, --limit N, --offset N"""
+  hyg rules history ID   show recent runs, --limit N, --offset N
+  hyg rules suggest      list offers, or --accept/--later/--never ID"""
 
 # Shown when an older Hypergravity helper does not expose /api/rules.
 RULES_UPDATE_MAC = "Update Hypergravity on your Mac to manage rules."  # words: draft
 
 # Usage and validation errors for `hyg rules`.
 RULES_USAGE = (  # words: draft
-    "Use hyg rules [list|new|show|on|off|run|approve|pause|resume|history]."
+    "Use hyg rules [list|new|show|on|off|run|approve|pause|resume|history|suggest]."
 )
 RULES_NEW_USAGE = "Describe the rule: hyg rules new \"Every weekday at 8, ...\"."  # words: draft
 RULES_SHOW_USAGE = "Name one rule: hyg rules show ID."  # words: draft
@@ -1520,3 +1521,205 @@ def race_keep_hint(race_id: str) -> str:
 
 def race_remove_hint(race_id: str) -> str:
     return f"Remove the other copy with: hyg race remove-loser {race_id}"  # words: draft
+
+
+# Usage, confirmations, and status lines for `hyg rules suggest`.
+RULES_SUGGEST_USAGE = (  # words: draft
+    "Use hyg rules suggest [--accept ID | --later ID | --never ID] [-C FOLDER]."
+)
+RULES_SUGGEST_CONFLICT = "Use only one of --accept, --later, or --never."  # words: draft
+RULES_SUGGEST_ONLY_FLAGS = (  # words: draft
+    "--accept, --later, and --never can only be used with hyg rules suggest."
+)
+RULES_SUGGESTIONS_EMPTY = "No rule suggestions right now."  # words: draft
+RULES_SUGGEST_FROM = "From"  # words: draft
+RULES_SUGGEST_SNOOZED = "Snoozed suggestion for 14 days."  # words: draft
+RULES_SUGGEST_MUTED = "Won’t suggest this rule again for this project."  # words: draft
+
+
+def rule_suggestion_not_found(suggestion_id: str) -> str:
+    return f"Suggestion “{suggestion_id}” wasn’t found."  # words: draft
+
+
+def rule_suggestion_heading(project_name: str) -> str:
+    return f"Suggested rule for {project_name}" if project_name else "Suggested rule"  # words: draft
+
+
+def rule_suggestion_add_to(target_file: str, sentence_text: str) -> str:
+    return f"Add to {target_file}: “{sentence_text}”"  # words: draft
+
+
+def rule_suggestion_accept_confirm(target_file: str) -> str:
+    if target_file and target_file != "rule":
+        return f"Add this change to {target_file}?"  # words: draft
+    return "Add this suggested rule?"  # words: draft
+
+
+def rule_suggestion_accepted(target_file: str) -> str:
+    return f"Added to {target_file}."  # words: draft
+
+
+def rule_suggestion_rule_saved(name: str, rule_id: str) -> str:
+    return f"Saved rule “{name}” ({rule_id})."  # words: draft
+
+
+def rule_suggestion_hint(suggestion_id: str) -> str:
+    return (  # words: draft
+        f"hyg rules suggest --accept {suggestion_id} | "
+        f"--later {suggestion_id} | --never {suggestion_id}"
+    )
+
+
+# -------------------------------------------------------------- night and week
+
+# Section in `hyg help` for `hyg night` and `hyg week`. 80 characters in a line at most.
+# words: draft
+HELP_WITH_NIGHT = """\
+Night shift
+  hyg night              queue, plan, start, or read tonight’s report
+  hyg night add TEXT     queue task (-C, -a, --mode, --source, --ref, --title)
+  hyg night rm ID        remove a queued task
+  hyg night plan         preview order, agent fits, and do-not-touch list
+  hyg night reorder ID   set queued task order (one or more IDs)
+  hyg night settings     view or edit --morning, --disk-floor, --only-when-idle
+  hyg night start        confirm plan and start the night shift
+  hyg night pause|stop   pause or stop the active shift
+  hyg night report [ID]  read the morning report, --seen marks it read
+  hyg week               last 7 days in main, wait times, checks, spend
+                         --days N, -C FOLDER, --items METRIC, --json"""
+
+# Shown when an older Hypergravity helper does not expose /api/night or /api/week.
+NIGHT_UPDATE_MAC = "Update Hypergravity on your Mac to use Night shift and Week."  # words: draft
+
+# Usage and validation messages for `hyg night`.
+NIGHT_USAGE = (  # words: draft
+    "Use hyg night [status|plan|add|rm|reorder|settings|start|pause|stop|report]."
+)
+NIGHT_ADD_USAGE = "Describe the task: hyg night add \"fix CSV header wrap\"."  # words: draft
+NIGHT_RM_USAGE = "Name one task ID to remove: hyg night rm ID."  # words: draft
+NIGHT_REORDER_USAGE = "Name queued task IDs in order: hyg night reorder ID [ID...]."  # words: draft
+NIGHT_REORDER_DUPLICATE = "Each task ID can appear only once in reorder."  # words: draft
+NIGHT_SETTINGS_USAGE = (  # words: draft
+    "Use hyg night settings [--morning HOUR] [--disk-floor GB] "
+    "[--only-when-idle | --anytime]."
+)
+NIGHT_IDLE_CONFLICT = "Use either --only-when-idle or --anytime, not both."  # words: draft
+NIGHT_MORNING_RANGE = "Morning hour must be between 4 and 11."  # words: draft
+NIGHT_FLOOR_RANGE = "Disk floor must be between 1 and 100 GB."  # words: draft
+NIGHT_REPORT_USAGE = "Use hyg night report [SHIFT_ID] [--seen]."  # words: draft
+NIGHT_BAD_ID = "That task or shift ID isn’t valid."  # words: draft
+NIGHT_ADD_ONLY_FLAGS = (  # words: draft
+    "-a, --mode, --source, --ref, and --title can only be used with hyg night add."
+)
+NIGHT_SETTINGS_ONLY_FLAGS = (  # words: draft
+    "--morning, --disk-floor, --only-when-idle, and --anytime "
+    "can only be used with hyg night settings."
+)
+NIGHT_SEEN_ONLY_FLAG = "--seen can only be used with hyg night report."  # words: draft
+NIGHT_NO_EXTRA_ARGS = "This subcommand takes no extra arguments."  # words: draft
+
+# Confirmations and headings for `hyg night`.
+NIGHT_TITLE = "Night shift"  # words: draft
+NIGHT_PLAN_HEADING = "Plan before starting"  # words: draft
+NIGHT_RESUME_HEADING = "Resuming from last shift"  # words: draft
+NIGHT_NEEDS_TERMINAL = "Needs confirmation in a terminal."  # words: draft
+NIGHT_NOTHING_CHANGED = "Nothing changed."  # words: draft
+NIGHT_LOCAL_AGENT = "This Mac"  # words: draft
+NIGHT_UNREAD = "unread"  # words: draft
+NIGHT_REPORT_TITLE = "Last night"  # words: draft
+NIGHT_REPORT_READY = "Ready"  # words: draft
+NIGHT_REPORT_NEEDS_YOU = "Needs you"  # words: draft
+NIGHT_REPORT_NOT_DONE = "Not done"  # words: draft
+NIGHT_REPORT_COST = "What it cost"  # words: draft
+NIGHT_REPORT_MARKED_SEEN = "Marked report as read."  # words: draft
+NIGHT_REPORT_NOT_MARKED_SEEN = "Couldn’t mark report as read."  # words: draft
+NIGHT_SHIFT_PAUSED = "Paused night shift."  # words: draft
+NIGHT_SHIFT_STOPPED = "Stopped night shift."  # words: draft
+NIGHT_SHIFT_STOPPING = "Stopping night shift."  # words: draft
+NIGHT_SHIFT_FINISHED = "Night shift already finished."  # words: draft
+NIGHT_SETTINGS_SAVED = "Saved night shift settings."  # words: draft
+NIGHT_NO_NOT_TOUCHED = "Will not touch"  # words: draft
+
+
+def night_task_added(task_id: str, title: str) -> str:
+    return f"Added to tonight: {task_id}  {title}"  # words: draft
+
+
+def night_task_removed(task_id: str) -> str:
+    return f"Removed task {task_id}."  # words: draft
+
+
+def night_start_confirm(task_count: int, *, resuming: bool = False) -> str:
+    verb = "Resume" if resuming else "Start"
+    return f"{verb} night shift with {count(task_count, 'task')}? Never merges or pushes."  # words: draft
+
+
+def night_started(task_count: int) -> str:
+    return f"Started night shift with {count(task_count, 'task')}. Never merges or pushes."  # words: draft
+
+
+def night_cost_line(label: str, tasks: int, cost_text: str) -> str:
+    return f"{label}, {count(tasks, 'task')}, {cost_text}"  # words: draft
+
+
+def night_total_time(duration: str) -> str:
+    return f"Total time {duration}"  # words: draft
+
+
+def _floor_gigabytes(value: float) -> str:
+    if value >= 99.95:
+        if abs(value - round(value)) < 1e-9:
+            return f"{value:,.0f}"
+        return f"{value:,.6f}".rstrip("0").rstrip(".")
+    one_decimal = f"{value:.1f}"
+    if abs(value - float(one_decimal)) < 1e-9:
+        return one_decimal
+    # Keep extra precision so non-tenth floors like 4.96 or 4.91 never round onto free_gb.
+    return f"{value:.6f}".rstrip("0").rstrip(".")
+
+
+def night_settings_line(
+    morning_label: str | None,
+    disk_floor_gb: float | None,
+    only_when_idle: bool | None,
+) -> str:
+    parts: list[str] = []
+    if morning_label:
+        parts.append(f"morning target {morning_label}")
+    if disk_floor_gb is not None:
+        parts.append(f"disk floor {_floor_gigabytes(disk_floor_gb)} GB")
+    if only_when_idle is not None:
+        parts.append("only when idle" if only_when_idle else "runs anytime (1 while in use)")
+    if not parts:
+        return ""
+    line = ", ".join(parts)
+    return f"{line[0].upper()}{line[1:]}"  # words: draft
+
+
+def night_plan_summary(fits: int, waits: int, morning_label: str) -> str:
+    return f"{fits:,} fit, {waits:,} wait, morning target {morning_label}"  # words: draft
+
+
+def night_will_not_touch(items: list[str]) -> str:
+    return f"{NIGHT_NO_NOT_TOUCHED}: {', '.join(items)}."  # words: draft
+
+
+# Usage and labels for `hyg week`.
+WEEK_USAGE = "Use hyg week [--days N] [-C FOLDER] [--items METRIC [--limit N] [--offset N]]."  # words: draft
+WEEK_DAYS_RANGE = "Days must be between 1 and 365."  # words: draft
+WEEK_LIMIT_RANGE = "Limit must be between 1 and 200."  # words: draft
+WEEK_OFFSET_RANGE = "Offset must be 0 or greater."  # words: draft
+WEEK_ITEMS_ONLY_FLAGS = "--limit and --offset can only be used with --items."  # words: draft
+WEEK_METRIC_EMPTY = "Name a metric after --items."  # words: draft
+WEEK_NONE = "None"  # words: draft
+WEEK_ITEMS_EMPTY = "No matching sessions."  # words: draft
+WEEK_DELETED = "deleted"  # words: draft
+
+
+def week_title(days: int, project_name: str | None) -> str:
+    scope = f", {project_name}" if project_name else ""
+    return f"Last {count(days, 'day')}{scope}"  # words: draft
+
+
+def week_items_more(shown: int, total: int, next_offset: int) -> str:
+    return f"Showing {shown:,} of {total:,}. Next page: --offset {next_offset:,}"  # words: draft

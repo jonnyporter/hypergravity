@@ -34,7 +34,7 @@ _ATTENTION_REASONS = frozenset(
     {"failed_three_times", "file_changed", "disk_low", "gh_missing", "gh_signed_out"}
 )
 _SUBCOMMANDS = frozenset(
-    {"list", "new", "show", "on", "off", "run", "approve", "pause", "resume", "history"}
+    {"list", "new", "show", "on", "off", "run", "approve", "pause", "resume", "history", "suggest"}
 )
 _EXACT_ONE_ARG = {
     "show": hyg_words.RULES_SHOW_USAGE,
@@ -65,6 +65,9 @@ def add_parser(
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--offset", type=int)
+    parser.add_argument("--accept", metavar="ID")
+    parser.add_argument("--never", metavar="ID")
+    parser.add_argument("--later", metavar="ID")
     made["rules"] = (parser, rules)
 
 
@@ -101,6 +104,21 @@ def check_args(args: argparse.Namespace) -> None:
     offset = getattr(args, "offset", None)
     if action != "history" and (limit is not None or offset is not None):
         raise HygProblem(hyg_words.RULES_HISTORY_ONLY_FLAGS)
+    accept_id = getattr(args, "accept", None)
+    later_id = getattr(args, "later", None)
+    never_id = getattr(args, "never", None)
+    suggest_flags = [val for val in (accept_id, later_id, never_id) if val is not None]
+    if action != "suggest" and suggest_flags:
+        raise HygProblem(hyg_words.RULES_SUGGEST_ONLY_FLAGS)
+
+    if action == "suggest":
+        if rest:
+            raise HygProblem(hyg_words.RULES_SUGGEST_USAGE)
+        if len(suggest_flags) > 1:
+            raise HygProblem(hyg_words.RULES_SUGGEST_CONFLICT)
+        if suggest_flags:
+            _require_id(suggest_flags[0])
+        return
 
     if action in ("list", "pause", "resume"):
         if rest:
@@ -1105,6 +1123,149 @@ async def _history(desk: Desk, rule_id: str) -> int:
     return DONE
 
 
+def _format_source_date(stamp: Any) -> str:
+    if not isinstance(stamp, str) or not stamp.strip():
+        return ""
+    at = moment(stamp)
+    if at is None:
+        return ""
+    return f"{at:%b} {at.day}"
+
+
+def _suggestion_lines(screen: Screen, item: dict[str, Any], *, include_hint: bool = True) -> list[str]:
+    sid = _single_line(item.get("id") or "")
+    target_file = _single_line(item.get("target_file") or item.get("target") or "")
+    sentence_text = _single_line(item.get("sentence") or "")
+    raw_project = str(item.get("project_path") or "").strip()
+    project_name = _single_line(Path(raw_project).name or raw_project) if raw_project else ""
+    heading = screen.bold(hyg_words.rule_suggestion_heading(project_name))
+    lines = [f"{heading}  {screen.dim(sid)}" if sid else heading]
+    lines.append(hyg_words.rule_suggestion_add_to(target_file or "rule", sentence_text))
+
+    evidence = item.get("evidence") if isinstance(item.get("evidence"), dict) else {}
+    sources = _dict_list(evidence.get("sources"))
+    if sources:
+        formatted: list[str] = []
+        for src in sources:
+            title = one_line(_single_line(src.get("title") or src.get("session_id") or ""), 40)
+            if not title:
+                continue
+            date_text = _format_source_date(src.get("at"))
+            formatted.append(f"{title} ({date_text})" if date_text else title)
+        if formatted:
+            lines.append(screen.dim(f"{hyg_words.RULES_SUGGEST_FROM}: {', '.join(formatted)}"))
+    elif isinstance(evidence.get("reason"), str) and evidence["reason"].strip():
+        lines.append(screen.dim(_single_line(evidence["reason"])))
+
+    diff_preview = item.get("diff_preview")
+    if isinstance(diff_preview, str) and diff_preview.strip():
+        lines.extend(f"  {diff_line}" for diff_line in screen.diff(diff_preview))
+    if include_hint and sid:
+        lines.append(screen.dim(hyg_words.rule_suggestion_hint(sid)))
+    return lines
+
+
+async def _fetch_suggestions(desk: Desk) -> list[dict[str, Any]]:
+    params = {"path": str(desk.folder)} if getattr(desk.args, "folder", None) is not None else None
+    raw = await _request(desk.mac.get("/api/rules/suggestions", params=params))
+    payload = raw if isinstance(raw, dict) else {}
+    return _dict_list(payload.get("suggestions"))
+
+
+async def _suggest(desk: Desk) -> int:
+    accept_id = getattr(desk.args, "accept", None)
+    later_id = getattr(desk.args, "later", None)
+    never_id = getattr(desk.args, "never", None)
+
+    if accept_id is not None:
+        suggestions = await _fetch_suggestions(desk)
+        item = next((entry for entry in suggestions if entry.get("id") == accept_id), None)
+        if item is None:
+            raise HygProblem(hyg_words.rule_suggestion_not_found(accept_id))
+        if "current_hash" not in item:
+            raise HygProblem(texts.RULE_TARGET_CHANGED)
+        expected_hash = item["current_hash"]
+        if expected_hash is not None and (not isinstance(expected_hash, str) or not expected_hash.strip()):
+            raise HygProblem(texts.RULE_TARGET_CHANGED)
+        target_file = _single_line(item.get("target_file") or item.get("target") or "")
+        _emit_lines(desk.screen, _suggestion_lines(desk.screen, item, include_hint=False), to_stderr=True)
+        if not await _confirm(desk, hyg_words.rule_suggestion_accept_confirm(target_file)):
+            desk.screen.say(hyg_words.RULES_NOTHING_CHANGED)
+            return FAILED
+        raw_result = await _request(
+            desk.mac.post(
+                f"/api/rules/suggestions/{quote(accept_id, safe='')}/accept",
+                {"confirm": True, "expected_hash": expected_hash},
+            )
+        )
+        result = raw_result if isinstance(raw_result, dict) else {}
+        if desk.args.json:
+            _json(desk, result)
+            return DONE
+        saved_rule = result.get("rule") if isinstance(result.get("rule"), dict) else None
+        if isinstance(result.get("target_file"), str) and result["target_file"].strip():
+            desk.screen.tell(hyg_words.rule_suggestion_accepted(_single_line(result["target_file"])))
+        elif saved_rule is not None:
+            rid = _single_line(saved_rule.get("id") or "")
+            name = one_line(_single_line(saved_rule.get("name") or rid), 70)
+            desk.screen.tell(hyg_words.rule_suggestion_rule_saved(name, rid))
+        else:
+            desk.screen.tell(hyg_words.rule_suggestion_accepted(target_file or "rule"))
+        secret = result.get("webhook_secret")
+        if isinstance(secret, str) and secret:
+            desk.screen.say(f"{desk.screen.bold(hyg_words.RULES_WEBHOOK_SECRET_ONCE)}\n{secret}")
+        return DONE
+
+    if later_id is not None:
+        if getattr(desk.args, "folder", None) is not None:
+            suggestions = await _fetch_suggestions(desk)
+            if not any(entry.get("id") == later_id for entry in suggestions):
+                raise HygProblem(hyg_words.rule_suggestion_not_found(later_id))
+        raw_result = await _request(
+            desk.mac.post(f"/api/rules/suggestions/{quote(later_id, safe='')}/snooze", {})
+        )
+        result = raw_result if isinstance(raw_result, dict) else {}
+        if desk.args.json:
+            _json(desk, result)
+            return DONE
+        desk.screen.tell(hyg_words.RULES_SUGGEST_SNOOZED)
+        return DONE
+
+    if never_id is not None:
+        if getattr(desk.args, "folder", None) is not None:
+            suggestions = await _fetch_suggestions(desk)
+            if not any(entry.get("id") == never_id for entry in suggestions):
+                raise HygProblem(hyg_words.rule_suggestion_not_found(never_id))
+        raw_result = await _request(
+            desk.mac.post(
+                f"/api/rules/suggestions/{quote(never_id, safe='')}/never",
+                {"reason": "never"},
+            )
+        )
+        result = raw_result if isinstance(raw_result, dict) else {}
+        if desk.args.json:
+            _json(desk, result)
+            return DONE
+        desk.screen.tell(hyg_words.RULES_SUGGEST_MUTED)
+        return DONE
+
+    params = {"path": str(desk.folder)} if getattr(desk.args, "folder", None) is not None else None
+    raw = await _request(desk.mac.get("/api/rules/suggestions", params=params))
+    payload = raw if isinstance(raw, dict) else {"suggestions": []}
+    if desk.args.json:
+        _json(desk, payload)
+        return DONE
+    suggestions = _dict_list(payload.get("suggestions"))
+    if not suggestions:
+        desk.screen.tell(desk.screen.dim(hyg_words.RULES_SUGGESTIONS_EMPTY))
+        return DONE
+    for idx, item in enumerate(suggestions):
+        if idx:
+            desk.screen.tell("")
+        _emit_lines(desk.screen, _suggestion_lines(desk.screen, item), to_stderr=False)
+    return DONE
+
+
 async def rules(desk: Desk) -> int:
     check_args(desk.args)
     action, rest = _subcommand(desk.args)
@@ -1128,4 +1289,6 @@ async def rules(desk: Desk) -> int:
         return await _pause_all(desk, paused=False)
     if action == "history":
         return await _history(desk, rest[0])
+    if action == "suggest":
+        return await _suggest(desk)
     raise HygProblem(hyg_words.RULES_USAGE)
