@@ -268,12 +268,12 @@ async def discover_oauth_metadata(
             protected_from_hint = candidate == hinted and url_origin(candidate) != server_origin
             break
     if protected is None:
-        raise McpError("This server doesn’t advertise OAuth sign-in details.")  # words: draft
+        raise McpError("This MCP server doesn’t provide OAuth sign-in details.")  # words: draft
 
     raw_resource = protected.get("resource")
     if isinstance(raw_resource, str) and raw_resource:
         if url_origin(raw_resource) != server_origin:
-            raise McpError("OAuth resource metadata doesn’t match this server.")  # words: draft
+            raise McpError("OAuth resource metadata doesn’t match this MCP server.")  # words: draft
         resource = raw_resource
     elif protected_from_hint:
         raise McpError("OAuth resource metadata is missing its resource address.")  # words: draft
@@ -282,7 +282,7 @@ async def discover_oauth_metadata(
 
     servers = protected.get("authorization_servers")
     if not isinstance(servers, list) or not servers or not isinstance(servers[0], str):
-        raise McpError("This server didn’t list an authorization server.")  # words: draft
+        raise McpError("This MCP server didn’t list an authorization server.")  # words: draft
     checked_issuer = await validate_outbound_url(
         servers[0],
         allow_loopback=allow_loopback,
@@ -319,7 +319,7 @@ async def discover_oauth_metadata(
 
     methods = auth_meta.get("code_challenge_methods_supported")
     if isinstance(methods, list) and methods and "S256" not in methods:
-        raise McpError("This server doesn’t support PKCE S256 sign-in.")  # words: draft
+        raise McpError("The authorization server doesn’t support PKCE S256 sign-in.")  # words: draft
 
     auth_endpoint = auth_meta.get("authorization_endpoint")
     token_endpoint = auth_meta.get("token_endpoint")
@@ -394,7 +394,7 @@ def _build_tokens(
 ) -> OAuthTokens:
     access_token = data.get("access_token")
     if not isinstance(access_token, str) or not access_token:
-        raise McpError("Sign-in server didn’t return an access token.")  # words: draft
+        raise McpError("The authorization server didn’t return sign-in credentials.")  # words: draft
     raw_refresh = data.get("refresh_token")
     refresh_token = (
         raw_refresh
@@ -507,7 +507,7 @@ class OAuthManager:
         try:
             async with self._lock:
                 await self._cancel_locked(server_id)
-                self._states[server_id] = OAuthSignInState(state="starting", line="Requesting sign-in details.")  # words: draft
+                self._states[server_id] = OAuthSignInState(state="starting", line="Requesting sign-in details")  # words: draft
                 try:
                     metadata = await discover_oauth_metadata(
                         self._client,
@@ -601,7 +601,7 @@ class OAuthManager:
                     try:
                         opened = await self._open_url(auth_url)
                         line = (
-                            "Finish signing in in your browser."  # words: draft
+                            "Finish sign-in in your browser."  # words: draft
                             if opened
                             else "Open the sign-in page to continue."  # words: draft
                         )
@@ -707,7 +707,7 @@ class OAuthManager:
         if client_id and client_id.strip():
             return client_id.strip(), client_secret
         if not metadata.registration_endpoint:
-            raise McpError("This server requires a client ID to sign in.")  # words: draft
+            raise McpError("This MCP server requires a client ID to sign in.")  # words: draft
         payload = {
             "client_name": "Hypergravity",
             "redirect_uris": [redirect_uri],
@@ -730,7 +730,7 @@ class OAuthManager:
             scrubber=self._scrub,
         )
         if status >= 400 or not isinstance(data.get("client_id"), str) or not data["client_id"]:
-            raise McpError(_oauth_error_message(data, "Couldn’t register with the sign-in server.", self._scrub))  # words: draft
+            raise McpError(_oauth_error_message(data, "Couldn’t register with the authorization server.", self._scrub))  # words: draft
         secret = data.get("client_secret")
         return data["client_id"], (secret if isinstance(secret, str) and secret else None)
 
@@ -906,7 +906,7 @@ class OAuthManager:
                         metadata=flow.metadata,
                     )
                     await asyncio.to_thread(self._store.save, server_id, tokens)
-                    self._states[server_id] = OAuthSignInState(state="ready", line="Signed in.")  # words: draft
+                    self._states[server_id] = OAuthSignInState(state="ready", line="Signed in")  # words: draft
                 except McpError as exc:
                     self._states[server_id] = OAuthSignInState(state="failed", line=str(exc))
                 finally:

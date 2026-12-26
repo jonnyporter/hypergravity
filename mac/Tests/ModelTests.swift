@@ -2765,7 +2765,7 @@ final class ModelTests: XCTestCase {
                 on: "mac",
                 link: "https://auth.linear.app/authorize",
                 code: nil,
-                line: "Finish signing in in your browser."
+                line: "Finish sign-in in your browser."
             )
         ))
         let store = MacToolsStore(helper: helper, isReachable: true)

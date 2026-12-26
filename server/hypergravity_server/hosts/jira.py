@@ -838,7 +838,7 @@ class JiraHost(Host):
         raw_url = url.strip()
         cleaned = clean_url(raw_url)
         if not cleaned or cleaned != raw_url or not cleaned.startswith("https://") or ".." in urlsplit(cleaned).path.split("/"):
-            raise HostProblem(words.host_missing_field("a pull request URL"))
+            raise HostProblem(words.host_missing_field("an HTTPS pull request address"))
         refuse_host_secrets(cleaned, what="issue", where="link")
         await self._request_json(
             "POST",

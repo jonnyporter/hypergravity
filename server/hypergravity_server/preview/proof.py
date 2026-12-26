@@ -205,7 +205,7 @@ def save_artifact(
     if fmt is None:
         raise ValueError(f"Unsupported proof kind: {kind!r}")
     if not data:
-        raise ValueError("Proof artifact is empty.")
+        raise ValueError("Proof file is empty.")
     if len(data) > max_artifact_bytes:
         raise ValueError(f"Proof artifact exceeds {max_artifact_bytes} bytes.")
     if not _has_valid_magic(kind, data):

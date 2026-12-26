@@ -239,7 +239,7 @@ class TunnelManager:
             raise TunnelError(404, words.PLACE_NOT_FOUND)
         if kind == "this_mac" or place_id == THIS_MAC_ID:
             validate_tunnel_port(port, blocked_port=self._own_port)
-            raise TunnelError(400, "Local ports on this Mac don’t need a tunnel.")  # words: draft
+            raise TunnelError(400, "Ports on this Mac don’t need a tunnel.")  # words: draft
 
         blocked = self._registry.helper_port_of(place_id) if kind == "mac" else None
         remote_port = validate_tunnel_port(port, blocked_port=blocked)
@@ -290,7 +290,7 @@ class TunnelManager:
                         await wait_task
                 stale_tunnel, tunnel = tunnel, None
                 await self._shutdown_tunnel(stale_tunnel)
-                raise TunnelError(409, "Tunnel was closed before it finished opening.")  # words: draft
+                raise TunnelError(409, "Tunnel closed before it finished opening.")  # words: draft
             return tunnel.to_dict()
         except BaseException:
             if tunnel is not None and not committed:

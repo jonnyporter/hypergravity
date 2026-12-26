@@ -200,7 +200,7 @@ def _check_pr_url(url: str) -> str:
         or clean_url(cleaned) != cleaned
         or ".." in cleaned.split("/")
     ):
-        raise HostProblem(words.host_missing_field("a pull request URL"))  # words: draft
+        raise HostProblem(words.host_missing_field("an HTTPS pull request address"))  # words: draft
     refuse_host_secrets(cleaned, what="issue", where="link")
     return cleaned
 

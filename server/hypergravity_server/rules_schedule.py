@@ -48,13 +48,13 @@ DST_GAP_NOTE = "Clocks skip this time in spring, so it runs at the next valid ti
 # words: draft
 DST_FOLD_NOTE = "Clocks repeat this time in fall, so it runs once on the first occurrence."
 # words: draft
-MISSED_SKIPPED_NOTE = "Skipped while Mac slept"
+MISSED_SKIPPED_NOTE = "Skipped while the Mac was asleep"
 # words: draft
 MISSED_ONCE_NOTE = "Missed while Mac slept, ran once"
 # words: draft
 UNRECOGNIZED_SCHEDULE_NOTE = "Couldn’t recognize when to run this rule. Pick a schedule or event below."
 # words: draft
-DEFAULT_TIME_NOTE = "No time was given, so 9:00 AM was chosen."
+DEFAULT_TIME_NOTE = "Set to 9:00 AM because no time was given."
 
 DstKind = Literal["gap", "fold"]
 

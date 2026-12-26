@@ -129,7 +129,7 @@ class PreflightReport:
 
 def validate_version(version: str) -> str:
     if not isinstance(version, str) or not _SAFE_VERSION_RE.fullmatch(version) or ".." in version:
-        raise BundleError("Invalid helper version.")  # words: draft
+        raise BundleError("Invalid Hypergravity version.")  # words: draft
     return version
 
 
@@ -175,7 +175,7 @@ def verify_sha256(target: bytes | Path, expected_sha256: str) -> str:
     actual = sha256_bytes(target) if isinstance(target, bytes) else sha256_file(target)
     if not hmac.compare_digest(actual.lower(), expected):
         raise BundleError(
-            "Bundle checksum didn’t match. The remote helper wasn’t installed."
+            "Hypergravity installer checksum didn’t match. Nothing was installed."
         )  # words: draft
     return actual.lower()
 
@@ -553,7 +553,7 @@ async def install_remote_helper(
     """Upload, verify SHA-256, and atomically install `~/.hypergravity/remote/<version>/`."""
     if not confirmed:
         raise BundleError(
-            "Confirm installation before uploading the remote helper."
+            "Confirm before installing Hypergravity."
         )  # words: draft
     validate_host(host)
     checked_version = validate_version(bundle.version)
@@ -561,13 +561,13 @@ async def install_remote_helper(
     norm_arch = _normalize_arch(bundle.arch)
     if (norm_os, norm_arch) not in SUPPORTED_PLATFORMS:
         raise BundleError(
-            f"Unsupported platform for remote helper: {norm_os} {norm_arch}."
+            f"Unsupported platform for Hypergravity: {norm_os} {norm_arch}."
         )  # words: draft
     if cancel_event is not None and cancel_event.is_set():
-        raise InstallCancelled("Helper install cancelled.")  # words: draft
+        raise InstallCancelled("Hypergravity installation canceled.")  # words: draft
 
     if not bundle.archive_path.is_file():
-        raise BundleError(f"Bundle archive not found: {bundle.archive_path}.")
+        raise BundleError(f"Hypergravity installer not found: {bundle.archive_path}.")
     verified_digest = await asyncio.to_thread(verify_sha256, bundle.archive_path, bundle.sha256)
     await asyncio.to_thread(check_archive_members, bundle.archive_path)
     payload = await asyncio.to_thread(bundle.archive_path.read_bytes)
@@ -592,7 +592,7 @@ async def install_remote_helper(
                 cleanup_cmd = f'rm -rf "$HOME/.hypergravity/remote/{_stage_name(checked_version, nonce)}"'
                 with suppress(Exception):
                     await runner(host, cleanup_cmd, timeout=10.0)
-                raise InstallCancelled("Helper install cancelled.")  # words: draft
+                raise InstallCancelled("Hypergravity installation canceled.")  # words: draft
             result = await upload_task
         finally:
             cancel_task.cancel()
@@ -669,7 +669,7 @@ async def remove_remote_helper(
     """Stop any running remote stdio helper and remove `~/.hypergravity/remote/`."""
     if not confirmed:
         raise BundleError(
-            "Confirm removal before deleting the remote helper."
+            "Confirm before removing Hypergravity."
         )  # words: draft
     validate_host(host)
     command = build_remove_command(version)

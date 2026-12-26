@@ -21722,7 +21722,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Skipped while Mac slept"
+            "value": "Skipped while the Mac was asleep"
           }
         }
       }
@@ -30559,7 +30559,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Update Hypergravity on your Mac, then scan its new code."
+            "value": "Update Hypergravity on your Mac, then scan the new QR code."
           }
         }
       },
@@ -30667,7 +30667,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn’t send answer. Try again."
+            "value": "Couldn’t send your answer. Try again."
           }
         }
       },
@@ -30679,7 +30679,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn’t stop session. Try again."
+            "value": "Couldn’t stop the session. Try again."
           }
         }
       },
@@ -30835,7 +30835,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Not a Hypergravity pairing code or link. Open Hypergravity on your Mac and choose Pair a phone."
+            "value": "Not a Hypergravity QR code or pairing link. Open Hypergravity on your Mac and choose Pair a phone."
           }
         }
       },
@@ -30871,7 +30871,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Invalid relay address. It must start with https."
+            "value": "Invalid relay address. Use an HTTPS address."
           }
         }
       },
@@ -30883,7 +30883,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Invalid relay room. It has 16 to 64 letters and digits."
+            "value": "Invalid relay room. Use 16 to 64 letters and digits."
           }
         }
       },
@@ -30895,7 +30895,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Enter a Wi-Fi address, or the relay and its room."
+            "value": "Enter a Wi-Fi address, or a relay and relay room."
           }
         }
       },
@@ -33784,7 +33784,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The connection to your Mac is encrypted now. Update Hypergravity on your Mac, then scan its code once."
+            "value": "The connection to your Mac is now encrypted. Update Hypergravity on your Mac, then scan the new QR code."
           }
         }
       },
@@ -33796,7 +33796,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The connection to your Mac is encrypted now. Scan the code on your Mac once."
+            "value": "The connection to your Mac is now encrypted. Scan the QR code on your Mac to pair again."
           }
         }
       },
@@ -33856,7 +33856,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Paste the pairing link from your Mac to fill the fields."
+            "value": "Paste the pairing link from your Mac to fill in the fields."
           }
         }
       },
@@ -33928,7 +33928,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No projects yet."
+            "value": "No projects yet"
           }
         }
       },
@@ -34108,7 +34108,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Show more archived sessions"
+            "value": "Load more archived"
           }
         }
       },
@@ -34120,7 +34120,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "More matches available. Type more to narrow results."
+            "value": "Not all matches are shown. Keep typing to narrow results."
           }
         }
       },
@@ -34132,7 +34132,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Archived sessions aren’t loaded offline."
+            "value": "Archived sessions load when your Mac is reachable."
           }
         }
       },

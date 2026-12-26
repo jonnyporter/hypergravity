@@ -199,14 +199,14 @@ def _has_control(text: str) -> bool:
 def _clean_name(raw: str) -> str:
     name = raw.strip()
     if not name or len(name) > _MAX_NAME_LEN or _has_control(name):
-        raise ToolsError("Enter a server name (1 to 120 characters).")  # words: draft
+        raise ToolsError("Enter an MCP server name, up to 120 characters.")  # words: draft
     return name
 
 
 def _clean_command(raw: str | None) -> str:
     command = (raw or "").strip()
     if not command or len(command) > _MAX_ARG_LEN or "\0" in command or "\n" in command or "\r" in command:
-        raise ToolsError("Enter a valid command for this server.")  # words: draft
+        raise ToolsError("Enter a valid command for this MCP server.")  # words: draft
     return command
 
 
@@ -217,7 +217,7 @@ def _clean_args(raw: Sequence[str] | None) -> list[str]:
     cleaned: list[str] = []
     for item in items:
         if not isinstance(item, str) or len(item) > _MAX_ARG_LEN or "\0" in item:
-            raise ToolsError("Command arguments can’t contain null characters or exceed 4,096 characters.")  # words: draft
+            raise ToolsError("Each command argument can be up to 4,096 characters and can’t contain null characters.")  # words: draft
         cleaned.append(item)
     return cleaned
 
@@ -225,16 +225,16 @@ def _clean_args(raw: Sequence[str] | None) -> list[str]:
 def _clean_env_name(raw: str) -> str:
     name = raw.strip()
     if not _ENV_NAME_RE.fullmatch(name):
-        raise ToolsError("Enter a valid environment variable name.")  # words: draft
+        raise ToolsError("Enter a valid environment key.")  # words: draft
     if is_risky(name):
-        raise ToolsError(f"Environment variable {name} isn’t allowed.")  # words: draft
+        raise ToolsError(f"Environment key {name} isn’t allowed.")  # words: draft
     return name
 
 
 def _clean_env_keys(raw: Sequence[str] | None) -> list[str]:
     items = list(raw or ())
     if len(items) > _MAX_ENV_KEYS:
-        raise ToolsError(f"At most {_MAX_ENV_KEYS} environment variables are allowed.")  # words: draft
+        raise ToolsError(f"At most {_MAX_ENV_KEYS} environment keys are allowed.")  # words: draft
     return list(dict.fromkeys(_clean_env_name(item) for item in items))
 
 
@@ -251,7 +251,7 @@ def _clean_header_name(raw: str | None) -> str | None:
 
 def _clean_secret_value(raw: str | None, label: str) -> str:
     if not isinstance(raw, str) or not raw or len(raw) > _MAX_SECRET_LEN:
-        raise ToolsError(f"{label} can’t be empty.")  # words: draft
+        raise ToolsError(f"{label} is empty or too long.")  # words: draft
     if "\r" in raw or "\n" in raw or "\0" in raw:
         raise ToolsError(f"{label} can’t contain line breaks or null characters.")  # words: draft
     return raw
@@ -515,7 +515,7 @@ class ToolsStore:
         for server in self._config.servers:
             if server.id == server_id:
                 return server
-        raise ToolsError("Server not found.", status_code=404)  # words: draft
+        raise ToolsError("MCP server not found.", status_code=404)  # words: draft
 
     def _runtime_of(self, server: ServerRecord) -> _RuntimeState:
         default_state = "off" if not server.enabled else "stopped"
@@ -680,7 +680,7 @@ class ToolsStore:
 
     async def set_web_secret(self, *, key: str | None, clear: bool) -> dict[str, bool]:
         if clear and key is not None:
-            raise ToolsError("Give a key or set clear, not both.", status_code=400)  # words: draft
+            raise ToolsError("Provide an API key or clear it, not both.", status_code=400)  # words: draft
         if not clear and key is None:
             raise ToolsError("API key can’t be empty.", status_code=400)  # words: draft
         try:
@@ -849,7 +849,7 @@ class ToolsStore:
 
         if transport == "http":
             if auth_kind == "env":
-                raise ToolsError("Environment authentication is only for local command servers.", status_code=400)  # words: draft
+                raise ToolsError("Environment key sign-in is only for local command MCP servers.", status_code=400)  # words: draft
             if not url or not url.strip():
                 raise ToolsError("Enter a server address.", status_code=400)  # words: draft
             clean_url = await self._validate_url(url, is_mac=is_mac, for_mcp=True)
@@ -869,7 +869,7 @@ class ToolsStore:
             )
         else:
             if auth_kind in ("oauth", "header"):
-                raise ToolsError("OAuth and header authentication are only for HTTP servers.", status_code=400)  # words: draft
+                raise ToolsError("OAuth and header sign-in are only for HTTP MCP servers.", status_code=400)  # words: draft
             clean_cmd = _clean_command(command)
             clean_arg_list = _clean_args(args)
             clean_env_list = _clean_env_keys(env_keys)
@@ -931,7 +931,7 @@ class ToolsStore:
             auth_kind=auth_kind,
         )
         if transport is not None and transport != peek.transport:
-            raise ToolsError("Remove and re-add the server to change its transport.", status_code=400)  # words: draft
+            raise ToolsError("Remove and re-add the MCP server to change its connection type.", status_code=400)  # words: draft
 
         static_updates: dict[str, Any] = {}
         if name is not None:
@@ -950,7 +950,7 @@ class ToolsStore:
         clean_url: str | None = None
         if "url" in fields_set and url is not None:
             if peek.transport != "http":
-                raise ToolsError("URLs are only for HTTP servers.", status_code=400)  # words: draft
+                raise ToolsError("Addresses are only for HTTP MCP servers.", status_code=400)  # words: draft
             clean_url = await self._validate_url(url, is_mac=is_mac, for_mcp=True)
         clean_cmd = _clean_command(command) if "command" in fields_set and command is not None else None
         clean_arg_list = _clean_args(args) if "args" in fields_set and args is not None else None
@@ -963,44 +963,44 @@ class ToolsStore:
         async with self._lock_for(server_id):
             index = next((i for i, item in enumerate(self._config.servers) if item.id == server_id), None)
             if index is None:
-                raise ToolsError("Server not found.", status_code=404)  # words: draft
+                raise ToolsError("MCP server not found.", status_code=404)  # words: draft
             old_server = self._config.servers[index]
             if transport is not None and transport != old_server.transport:
-                raise ToolsError("Remove and re-add the server to change its transport.", status_code=400)  # words: draft
+                raise ToolsError("Remove and re-add the MCP server to change its connection type.", status_code=400)  # words: draft
             updates = dict(static_updates)
             if "header_name" in fields_set:
                 if old_server.transport != "http" and header_name:
-                    raise ToolsError("Headers are only for HTTP servers.", status_code=400)  # words: draft
+                    raise ToolsError("Headers are only for HTTP MCP servers.", status_code=400)  # words: draft
                 updates["header_name"] = cleaned_header
             if auth_kind is not None:
                 if old_server.transport == "http" and auth_kind == "env":
-                    raise ToolsError("Environment authentication is only for local command servers.", status_code=400)  # words: draft
+                    raise ToolsError("Environment key sign-in is only for local command MCP servers.", status_code=400)  # words: draft
                 if old_server.transport == "stdio" and auth_kind in ("oauth", "header"):
-                    raise ToolsError("OAuth and header authentication are only for HTTP servers.", status_code=400)  # words: draft
+                    raise ToolsError("OAuth and header sign-in are only for HTTP MCP servers.", status_code=400)  # words: draft
                 updates["auth_kind"] = auth_kind
 
             conn_changed = False
             if clean_url is not None:
                 if old_server.transport != "http":
-                    raise ToolsError("URLs are only for HTTP servers.", status_code=400)  # words: draft
+                    raise ToolsError("Addresses are only for HTTP MCP servers.", status_code=400)  # words: draft
                 origin_changed = not web_same_origin(old_server.url or "", clean_url)
                 conn_changed = clean_url != old_server.url
                 updates["url"] = clean_url
             if clean_cmd is not None:
                 if old_server.transport != "stdio":
-                    raise ToolsError("Commands are only for local command servers.", status_code=400)  # words: draft
+                    raise ToolsError("Commands are only for local command MCP servers.", status_code=400)  # words: draft
                 if clean_cmd != old_server.command:
                     origin_changed = conn_changed = True
                 updates["command"] = clean_cmd
             if clean_arg_list is not None:
                 if old_server.transport != "stdio":
-                    raise ToolsError("Arguments are only for local command servers.", status_code=400)  # words: draft
+                    raise ToolsError("Arguments are only for local command MCP servers.", status_code=400)  # words: draft
                 if clean_arg_list != old_server.args:
                     origin_changed = conn_changed = True
                 updates["args"] = clean_arg_list
             if clean_env_list is not None:
                 if old_server.transport != "stdio":
-                    raise ToolsError("Environment variables are only for local command servers.", status_code=400)  # words: draft
+                    raise ToolsError("Environment keys are only for local command MCP servers.", status_code=400)  # words: draft
                 if clean_env_list != old_server.env_keys:
                     origin_changed = conn_changed = True
                 updates["env_keys"] = clean_env_list
@@ -1012,7 +1012,7 @@ class ToolsStore:
                     by_name = {tool.name: idx for idx, tool in enumerate(updated_tools)}
                     for tool_name, policy in tool_policies.items():
                         if tool_name not in by_name:
-                            raise ToolsError(f"Unknown tool: {tool_name}.", status_code=400)  # words: draft
+                            raise ToolsError(f"Tool “{tool_name}” not found.", status_code=400)  # words: draft
                         idx = by_name[tool_name]
                         current_tool = updated_tools[idx]
                         mode = policy.get("mode")
@@ -1020,7 +1020,7 @@ class ToolsStore:
                         patch_fields: dict[str, Any] = {}
                         if mode is not None:
                             if mode == "allow" and not current_tool.schema_hash:
-                                raise ToolsError("Refresh this server’s tools before allowing them.", status_code=400)  # words: draft
+                                raise ToolsError("Refresh this MCP server’s tools before allowing them.", status_code=400)  # words: draft
                             patch_fields["mode"] = mode
                             patch_fields["schema_changed"] = False
                             patch_fields["allowed_schema_hash"] = current_tool.schema_hash if mode == "allow" else None
@@ -1099,7 +1099,7 @@ class ToolsStore:
         async with self._lock_for(server_id):
             index = next((i for i, item in enumerate(self._config.servers) if item.id == server_id), None)
             if index is None:
-                raise ToolsError("Server not found.", status_code=404)  # words: draft
+                raise ToolsError("MCP server not found.", status_code=404)  # words: draft
             removed = self._config.servers.pop(index)
             try:
                 self._save()
@@ -1131,7 +1131,7 @@ class ToolsStore:
         async with self._lock_for(server_id):
             index = next((i for i, item in enumerate(self._config.servers) if item.id == server_id), None)
             if index is None:
-                raise ToolsError("Server not found.", status_code=404)  # words: draft
+                raise ToolsError("MCP server not found.", status_code=404)  # words: draft
             old_server = self._config.servers[index]
             updated = old_server.model_copy(update={"enabled": False})
             self._config.servers[index] = updated
@@ -1164,19 +1164,19 @@ class ToolsStore:
         if env is not None and not is_mac:
             raise ToolsError(MAC_ONLY_DETAIL, status_code=403)
         if (header is None) == (env is None):
-            raise ToolsError("Provide either a header or environment values.", status_code=400)  # words: draft
+            raise ToolsError("Provide either a header or environment key values.", status_code=400)  # words: draft
         server = self._server(server_id)
 
         if env is not None:
             if server.transport != "stdio":
-                raise ToolsError("Environment variables are only for local command servers.", status_code=400)  # words: draft
+                raise ToolsError("Environment keys are only for local command MCP servers.", status_code=400)  # words: draft
             if not env or len(env) > _MAX_ENV_KEYS:
-                raise ToolsError("Provide between 1 and 64 environment variables.", status_code=400)  # words: draft
+                raise ToolsError("Provide 1 to 64 environment keys.", status_code=400)  # words: draft
             cleaned_env: dict[str, str] = {}
             for raw_key, raw_val in env.items():
                 key = _clean_env_name(raw_key)
                 if not isinstance(raw_val, str) or len(raw_val) > _MAX_SECRET_LEN or "\0" in raw_val:
-                    raise ToolsError("Environment values must be plain text.", status_code=400)  # words: draft
+                    raise ToolsError("Environment key values must be plain text and within the length limit.", status_code=400)  # words: draft
                 cleaned_env[key] = raw_val
             self._bump_gen(server_id)
             await self._cancel_tasks(server_id)
@@ -1196,7 +1196,7 @@ class ToolsStore:
 
         assert header is not None
         if server.transport != "http":
-            raise ToolsError("Headers are only for HTTP servers.", status_code=400)  # words: draft
+            raise ToolsError("Headers are only for HTTP MCP servers.", status_code=400)  # words: draft
         clean_header = _clean_header_name(header)
         if not clean_header:
             raise ToolsError("Header name can’t be empty.", status_code=400)  # words: draft
@@ -1222,7 +1222,7 @@ class ToolsStore:
     def _replace_server(self, server_id: str, **updates: Any) -> ServerRecord:
         index = next((i for i, item in enumerate(self._config.servers) if item.id == server_id), None)
         if index is None:
-            raise ToolsError("Server not found.", status_code=404)  # words: draft
+            raise ToolsError("MCP server not found.", status_code=404)  # words: draft
         old = self._config.servers[index]
         updated = old.model_copy(update=updates)
         self._config.servers[index] = updated
@@ -1401,10 +1401,10 @@ class ToolsStore:
         await self._cancel_tasks(server_id)
         async with self._lock_for(server_id):
             if self._generations.get(server_id) != gen:
-                raise ToolsError("Server changed while starting sign-in. Try again.", status_code=409)  # words: draft
+                raise ToolsError("The MCP server changed while starting sign-in. Try again.", status_code=409)  # words: draft
             server = self._server(server_id)
             if server.transport != "http" or server.auth_kind not in ("oauth", "none"):
-                raise ToolsError("OAuth sign-in is only for OAuth HTTP servers.", status_code=400)  # words: draft
+                raise ToolsError("OAuth sign-in is only for HTTP MCP servers using OAuth or no sign-in.", status_code=400)  # words: draft
             server_url = server.url or ""
             client_id = server.client_id
         try:
@@ -1451,10 +1451,10 @@ class ToolsStore:
             current = next((s for s in self._config.servers if s.id == server_id), None)
             if current is None:
                 await self._oauth.cancel(server_id)
-                raise ToolsError("Server not found.", status_code=404)  # words: draft
+                raise ToolsError("MCP server not found.", status_code=404)  # words: draft
             if self._generations.get(server_id) != gen:
                 await self._oauth.cancel(server_id)
-                raise ToolsError("Server changed while starting sign-in. Try again.", status_code=409)  # words: draft
+                raise ToolsError("The MCP server changed while starting sign-in. Try again.", status_code=409)  # words: draft
             if current.auth_kind != "oauth":
                 self._replace_server(server_id, auth_kind="oauth")
             self._runtime[server_id] = _RuntimeState("signing_in")

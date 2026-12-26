@@ -424,18 +424,18 @@ def _recommend(
             why = f"Passed {count(w_pass, 'check')} with no failures."  # words: draft
         return winner.session_id, why
     if has_checks and w_fail > 0 and runner_up is not None and not r_has_checks:
-        return winner.session_id, f"Ran checks ({w_fail} failed) while the other wasn’t checked."  # words: draft
+        return winner.session_id, f"Ran checks ({w_fail} failed) while the other didn’t."  # words: draft
     if (
         runner_up is not None
         and winner.checks_failed is not None
         and runner_up.checks_failed is not None
         and w_fail < runner_up.checks_failed
     ):
-        return winner.session_id, f"Fewer failing checks ({w_fail} failed)."  # words: draft
+        return winner.session_id, f"Fewer failed checks ({w_fail})."  # words: draft
     if runner_up is not None and r_bad:
-        return winner.session_id, "Completed while the other didn’t finish."  # words: draft
+        return winner.session_id, "Finished while the other didn’t."  # words: draft
     if runner_up is not None and w_lines is not None and r_lines is not None and w_lines < r_lines:
-        return winner.session_id, f"Fewer changed lines ({w_lines} vs {r_lines})."  # words: draft
+        return winner.session_id, f"Fewer changed lines ({w_lines} vs. {r_lines})."  # words: draft
     if (
         runner_up is not None
         and winner.seconds is not None
@@ -872,14 +872,14 @@ class Races:
             if Path(copy_path).is_dir():
                 if not git_work.is_our_copy(copy_path):
                     # words: draft
-                    raise RaceConflict(f"The copy couldn’t be removed. It’s still at {copy_path}.")
+                    raise RaceConflict(f"Couldn’t remove the copy. It’s still at {copy_path}.")
                 await self._agent.closed()
                 await self._ensure_removable(sid)
                 try:
                     removed = await git_work.remove_copy(copy_path, has_landed=True)
                 except (GitProblem, OSError) as exc:
                     # words: draft
-                    raise RaceConflict(str(exc) or f"The copy couldn’t be removed. It’s still at {copy_path}.") from exc
+                    raise RaceConflict(str(exc) or f"Couldn’t remove the copy. It’s still at {copy_path}.") from exc
                 if removed is None:
                     reason: str | None = None
                     with suppress(GitProblem, OSError):
@@ -889,9 +889,9 @@ class Races:
                             reason = found_reason
                     if reason:
                         # words: draft
-                        raise RaceConflict(f"The copy couldn’t be removed because {reason}. It’s still at {copy_path}.")
+                        raise RaceConflict(f"Couldn’t remove the copy because {reason}. It’s still at {copy_path}.")
                     # words: draft
-                    raise RaceConflict(f"The copy couldn’t be removed. It’s still at {copy_path}.")
+                    raise RaceConflict(f"Couldn’t remove the copy. It’s still at {copy_path}.")
                 in_trash = removed.only_there is not None
 
             with suppress(GitProblem, OSError):

@@ -481,7 +481,7 @@ def _parse_config_object(data: dict[str, Any], real_root: str, *, exists: bool) 
         if isinstance(raw_sub, str) and raw_sub in _SUBMODULE_MODES:
             submodules = raw_sub  # type: ignore[assignment]
         else:
-            warnings.append("Ignored unrecognized worktreeSubmodules in t3.json; using recursive.")  # words: draft
+            warnings.append("Ignored unrecognized worktreeSubmodules in t3.json, using recursive.")  # words: draft
 
     sparse_path: str | None = None
     raw_sparse = data.get("worktreeSparsePatternsPath")
@@ -594,20 +594,20 @@ def _parse_scripts(
         clean_name, clean_command = name.strip(), command.strip()
         for key in entry:
             if key not in _SCRIPT_KEYS:
-                warnings.append(f"Ignored unknown script field in {clean_name}: {key}.")  # words: draft
+                warnings.append(f"Ignored unknown script field in “{clean_name}”: {key}.")  # words: draft
         icon: str | None = None
         raw_icon = entry.get("icon")
         if raw_icon is not None:
             if isinstance(raw_icon, str):
                 icon = raw_icon
             else:
-                warnings.append(f"Ignored invalid icon for {clean_name} in t3.json.")  # words: draft
+                warnings.append(f"Ignored invalid icon for “{clean_name}” in t3.json.")  # words: draft
         preview_url: str | None = None
         raw_preview = entry.get("previewUrl")
         if raw_preview is not None:
             preview_url = validate_preview_url(raw_preview)
             if preview_url is None:
-                warnings.append(f"Ignored invalid previewUrl for {clean_name} in t3.json.")  # words: draft
+                warnings.append(f"Ignored invalid previewUrl for “{clean_name}” in t3.json.")  # words: draft
         flags: dict[str, bool] = {}
         for t3_key, py_key in _BOOL_MAP:
             val = entry.get(t3_key)
@@ -617,7 +617,7 @@ def _parse_scripts(
                 flags[py_key] = val
             else:
                 flags[py_key] = False
-                warnings.append(f"Ignored non-boolean {t3_key} for {clean_name} in t3.json.")  # words: draft
+                warnings.append(f"Ignored non-boolean {t3_key} for “{clean_name}” in t3.json.")  # words: draft
         actions.append(
             ProjectAction(
                 id=_unique_id(clean_name, used),

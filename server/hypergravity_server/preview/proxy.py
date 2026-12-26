@@ -52,8 +52,8 @@ _PROXY_ROUTE_RE = re.compile(rb"^(?:/api|/ws)/sessions/[^/]+/preview/proxy/(\d+)
 PORT_REFUSED = "Only apps started by this project can open here."  # words: draft
 PATH_REFUSED = "That preview address isn’t allowed."  # words: draft
 REDIRECT_REFUSED = "The app tried to redirect outside its preview address."  # words: draft
-TOO_LARGE = "The reply is larger than 8 MB."  # words: draft
-UNREACHABLE = "Couldn’t reach the running app."  # words: draft
+TOO_LARGE = "The response is larger than 8 MB."  # words: draft
+UNREACHABLE = "Couldn’t reach the app."  # words: draft
 METHOD_REFUSED = "That request method isn’t allowed here."  # words: draft
 
 _SUPPORTS_WS_PROXY_ARG = (

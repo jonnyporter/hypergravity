@@ -224,7 +224,7 @@ async def _read_limited_body(
     request: Request,
     limit: int,
     *,
-    too_large_detail: str = "Proof artifact exceeds 20 MB.",  # words: draft
+    too_large_detail: str = "Proof file exceeds 20 MB.",  # words: draft
 ) -> bytes:
     raw_length = request.headers.get("content-length")
     if raw_length is not None:
@@ -256,7 +256,7 @@ def _decode_base64_strict(encoded: str) -> bytes:
     if not compact:
         raise HTTPException(
             status_code=400,
-            detail="Proof artifact is empty.",  # words: draft
+            detail="Proof file is empty.",  # words: draft
             headers=_NO_STORE_HEADERS,
         )
     try:
@@ -264,7 +264,7 @@ def _decode_base64_strict(encoded: str) -> bytes:
     except (ValueError, binascii.Error) as exc:
         raise HTTPException(
             status_code=400,
-            detail="Proof artifact isn’t valid base64.",  # words: draft
+            detail="Proof file isn’t valid base64.",  # words: draft
             headers=_NO_STORE_HEADERS,
         ) from exc
 
@@ -281,7 +281,7 @@ def _decode_data_url(kind: ProofKind, data_url: str) -> bytes:
     if mime not in _KIND_DATA_URL_MIMES[kind]:
         raise HTTPException(
             status_code=400,
-            detail="Proof data_url doesn’t match the capture kind.",  # words: draft
+            detail="Proof data_url doesn’t match the proof kind.",  # words: draft
             headers=_NO_STORE_HEADERS,
         )
     return _decode_base64_strict(match.group(2))
@@ -323,7 +323,7 @@ def _parse_multipart_form(content_type: str, raw_body: bytes) -> dict[str, bytes
     if len(sections) < 3:
         raise HTTPException(
             status_code=400,
-            detail="Malformed multipart upload.",  # words: draft
+            detail="Invalid multipart upload.",  # words: draft
             headers=_NO_STORE_HEADERS,
         )
     fields: dict[str, bytes] = {}
@@ -337,14 +337,14 @@ def _parse_multipart_form(content_type: str, raw_body: bytes) -> dict[str, bytes
         else:
             raise HTTPException(
                 status_code=400,
-                detail="Malformed multipart part.",  # words: draft
+                detail="Invalid multipart part.",  # words: draft
                 headers=_NO_STORE_HEADERS,
             )
         header_blob, sep, body = section.partition(b"\r\n\r\n")
         if not sep:
             raise HTTPException(
                 status_code=400,
-                detail="Malformed multipart headers.",  # words: draft
+                detail="Invalid multipart headers.",  # words: draft
                 headers=_NO_STORE_HEADERS,
             )
         if body.endswith(b"\r\n"):
@@ -369,7 +369,7 @@ def _parse_multipart_form(content_type: str, raw_body: bytes) -> dict[str, bytes
             except UnicodeDecodeError as exc:
                 raise HTTPException(
                     status_code=400,
-                    detail="Proof artifact isn’t valid base64.",  # words: draft
+                    detail="Proof file isn’t valid base64.",  # words: draft
                     headers=_NO_STORE_HEADERS,
                 ) from exc
             body = _decode_base64_strict(encoded_text)
@@ -377,7 +377,7 @@ def _parse_multipart_form(content_type: str, raw_body: bytes) -> dict[str, bytes
     if not saw_closing:
         raise HTTPException(
             status_code=400,
-            detail="Malformed multipart upload.",  # words: draft
+            detail="Invalid multipart upload.",  # words: draft
             headers=_NO_STORE_HEADERS,
         )
     return fields
@@ -498,13 +498,13 @@ async def _parse_proof_upload(
     if not data:
         raise HTTPException(
             status_code=400,
-            detail="Proof artifact is empty.",  # words: draft
+            detail="Proof file is empty.",  # words: draft
             headers=_NO_STORE_HEADERS,
         )
     if len(data) > MAX_PROOF_ARTIFACT_BYTES:
         raise HTTPException(
             status_code=413,
-            detail="Proof artifact exceeds 20 MB.",  # words: draft
+            detail="Proof file exceeds 20 MB.",  # words: draft
             headers=_NO_STORE_HEADERS,
         )
     return kind, data, tree, source, size, had_sign_in
@@ -1183,7 +1183,7 @@ def register_preview_routes(
         ):
             raise HTTPException(
                 status_code=404,
-                detail="Proof artifact not found.",  # words: draft
+                detail="Proof file not found.",  # words: draft
                 headers=_NO_STORE_HEADERS,
             )
         if _is_remote(request) and proof.had_sign_in:
@@ -1196,7 +1196,7 @@ def register_preview_routes(
         if found is None:
             raise HTTPException(
                 status_code=404,
-                detail="Proof artifact not found.",  # words: draft
+                detail="Proof file not found.",  # words: draft
                 headers=_NO_STORE_HEADERS,
             )
         data, media_type = found

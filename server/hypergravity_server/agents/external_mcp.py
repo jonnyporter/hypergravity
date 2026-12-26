@@ -99,7 +99,7 @@ def _check_mcp_links() -> None:
         except FileNotFoundError:
             continue
         except OSError as exc:
-            raise ExternalMcpError(409, "This Mac can’t check the permissions of its pairing key.") from exc
+            raise ExternalMcpError(409, "This Mac can’t check the permissions of its pairing key, so the command didn’t run.") from exc
         if st.st_nlink > 1:
             raise ExternalMcpError(409, "This Mac can’t protect its pairing key, so the command didn’t run.")
 

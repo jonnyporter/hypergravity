@@ -936,8 +936,8 @@ class StdioMcpClient:
     def _ended_message(self) -> str:
         detail = self._stderr_line()
         if detail:
-            return f"Server stopped: {detail}."  # words: draft
-        return "Server stopped unexpectedly."  # words: draft
+            return f"The MCP server stopped: {detail}."  # words: draft
+        return "The MCP server stopped unexpectedly."  # words: draft
 
     def _fail_all(self, exc: McpError) -> None:
         for future in self._waiting.values():
@@ -962,11 +962,11 @@ class StdioMcpClient:
                 try:
                     line = await proc.stdout.readline()
                 except (ValueError, asyncio.LimitOverrunError) as exc:
-                    raise _LineTooLarge("Server sent a message larger than 4 MB.") from exc  # words: draft
+                    raise _LineTooLarge("The MCP server sent a message larger than 4 MB.") from exc  # words: draft
                 if not line:
                     break
                 if len(line) > MAX_STDIO_LINE_BYTES:
-                    raise _LineTooLarge("Server sent a message larger than 4 MB.")  # words: draft
+                    raise _LineTooLarge("The MCP server sent a message larger than 4 MB.")  # words: draft
                 try:
                     message = json.loads(line)
                 except ValueError:
@@ -1111,15 +1111,15 @@ class HttpMcpClient:
                             self.last_error = "Sign-in needed."  # words: draft
                             raise McpAuthError(self.last_error, status_code=401, www_authenticate=www_auth)
                         if status == 403:
-                            self.last_error = "Server refused access."  # words: draft
+                            self.last_error = "The MCP server refused access."  # words: draft
                             raise McpAuthError(self.last_error, status_code=403)
                         if status == 404 and self.session_id is not None:
                             self.session_id = None
                             self.state = "failed"
-                            self.last_error = "Server session expired. Retry to reconnect."  # words: draft
+                            self.last_error = "Connection to the MCP server expired. Retry to reconnect."  # words: draft
                             raise McpError(self.last_error)
                         if status >= 400:
-                            self.last_error = f"Server returned HTTP {status}."  # words: draft
+                            self.last_error = f"The MCP server returned HTTP {status}."  # words: draft
                             raise McpError(self.last_error)
                         if method == "initialize":
                             sid = response.headers.get("mcp-session-id")
@@ -1133,7 +1133,7 @@ class HttpMcpClient:
                         else:
                             raw = await read_limited_body(response, MAX_HTTP_BODY_BYTES)
                             if not raw:
-                                raise McpError("Server sent an empty reply.")  # words: draft
+                                raise McpError("The MCP server sent an empty reply.")  # words: draft
                             try:
                                 message = json.loads(raw.decode("utf-8"))
                             except (UnicodeDecodeError, ValueError) as exc:
@@ -1144,7 +1144,7 @@ class HttpMcpClient:
                 self.last_error = "The MCP server timed out."  # words: draft
                 raise McpTimeoutError(self.last_error) from exc
             except httpx.HTTPError as exc:
-                self.last_error = f"Couldn’t reach server: {sanitize_error(str(exc), self._scrub)}."  # words: draft
+                self.last_error = f"Couldn’t reach the MCP server: {sanitize_error(str(exc), self._scrub)}."  # words: draft
                 raise McpError(self.last_error) from exc
             if "error" in message:
                 raise _rpc_error(message, self._scrub)

@@ -2488,7 +2488,7 @@ def command_profile(
     except FileNotFoundError:
         settings = None
     except OSError as exc:
-        raise WorkspaceSecurityError("This Mac can’t check the permissions of its pairing key.") from exc
+        raise WorkspaceSecurityError("This Mac can’t check the permissions of its pairing key, so the command didn’t run.") from exc
 
     # Even a command allowed outside the workspace must leave the key alone.
     # Rules for its name cannot cover a second hard link.

@@ -120,7 +120,7 @@ def validate_host(host: str) -> str:
 
 def _validate_stdio_version(version: str) -> str:
     if not isinstance(version, str) or not _SAFE_VERSION_RE.fullmatch(version) or ".." in version:
-        raise SshError("Invalid helper version.", kind="invalid_version")  # words: draft
+        raise SshError("Invalid Hypergravity version.", kind="invalid_version")  # words: draft
     return version
 
 
@@ -332,7 +332,7 @@ async def run_ssh(
         _kill_group(process.pid, signal.SIGKILL)
         await process.wait()
         raise SshError(
-            f"SSH timed out while talking to {host}.",  # words: draft
+            f"SSH to {host} timed out.",  # words: draft
             kind="timeout",
         ) from exc
     except BaseException:
@@ -802,7 +802,7 @@ class SshStdioClient:
         if stderr_text.strip() or (returncode is not None and returncode != 0):
             return classify_ssh_error(self.host, returncode, stderr_text)
         if cause is not None:
-            return SshError(f"Invalid SSH frame: {cause}", kind="protocol")  # words: draft
+            return SshError(f"SSH connection error: {cause}", kind="protocol")  # words: draft
         return SshError(f"SSH connection to {self.host} closed.", kind="closed")  # words: draft
 
     async def _fail_pending(self, cause: Exception | None = None) -> None:

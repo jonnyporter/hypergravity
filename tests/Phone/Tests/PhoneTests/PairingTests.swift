@@ -190,7 +190,7 @@ final class PairingTests: XCTestCase {
         let old = "hypergravity://pair?lan=http%3A%2F%2F192.168.1.24%3A8765&token=\(String(repeating: "k", count: 43))&server_id=mac-1"
         let app = open()
         let problem = try await use(PairingModel()) { $0.use(link: old, appState: app) }
-        XCTAssertEqual(problem, "Update Hypergravity on your Mac, then scan its new code.")
+        XCTAssertEqual(problem, "Update Hypergravity on your Mac, then scan the new QR code.")
         XCTAssertFalse(app.isPaired)
     }
 

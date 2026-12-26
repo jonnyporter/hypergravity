@@ -4635,7 +4635,7 @@ enum Copy {
         // words: draft
         static var quietNone: String { tr("Rules.quietNone", "Nothing to do") }
         // words: draft
-        static var missedSkipped: String { tr("Rules.missedSkipped", "Skipped while Mac slept") }
+        static var missedSkipped: String { tr("Rules.missedSkipped", "Skipped while the Mac was asleep") }
         // words: draft
         static var missedOnce: String { tr("Rules.missedOnce", "Missed while Mac slept, ran once") }
         // words: draft
@@ -9852,7 +9852,7 @@ extension Copy {
         static var labelApproval: String { tr("Screen.labelApproval", "Approval") }
         static var labelApps: String { tr("Screen.labelApps", "Apps") }
         static var labelArchiveOrUnarchiveSession: String { tr("Screen.labelArchiveOrUnarchiveSession", "Archive or unarchive session") }
-        static var labelArchivedSessionsArenTLoadedOffline: String { tr("Screen.labelArchivedSessionsArenTLoadedOffline", "Archived sessions aren’t loaded offline.") }
+        static var labelArchivedSessionsArenTLoadedOffline: String { tr("Screen.labelArchivedSessionsArenTLoadedOffline", "Archived sessions load when your Mac is reachable.") }
         static func labelAsOf(_ value1: String) -> String { tr("Screen.labelAsOf", "As of {1}", value1) }
         static var labelAsk: String { tr("Screen.labelAsk", "Ask") }
         static var labelAskAQuestion: String { tr("Screen.labelAskAQuestion", "Ask a question") }
@@ -9979,10 +9979,10 @@ extension Copy {
         static var labelCouldnTSaveConversationsOnThisIphone: String { tr("Screen.labelCouldnTSaveConversationsOnThisIphone", "Couldn’t save conversations on this iPhone.") }
         static func labelCouldnTSaveTheKeyOnThis(_ value1: String) -> String { tr("Screen.labelCouldnTSaveTheKeyOnThis", "Couldn’t save the key on this device ({1}).", value1) }
         static var labelCouldnTSaveThisAddressBecauseIts: String { tr("Screen.labelCouldnTSaveThisAddressBecauseIts", "Couldn’t save this address because its identifier isn’t valid.") }
-        static var labelCouldnTSendAnswerTryAgain: String { tr("Screen.labelCouldnTSendAnswerTryAgain", "Couldn’t send answer. Try again.") }
+        static var labelCouldnTSendAnswerTryAgain: String { tr("Screen.labelCouldnTSendAnswerTryAgain", "Couldn’t send your answer. Try again.") }
         static var labelCouldnTSendDecisionTryAgain: String { tr("Screen.labelCouldnTSendDecisionTryAgain", "Couldn’t send decision. Try again.") }
         static var labelCouldnTSendYourDecisionTryAgain: String { tr("Screen.labelCouldnTSendYourDecisionTryAgain", "Couldn’t send your decision. Try again.") }
-        static var labelCouldnTStopSessionTryAgain: String { tr("Screen.labelCouldnTStopSessionTryAgain", "Couldn’t stop session. Try again.") }
+        static var labelCouldnTStopSessionTryAgain: String { tr("Screen.labelCouldnTStopSessionTryAgain", "Couldn’t stop the session. Try again.") }
         static var labelCouldnTUpdateNotificationSettings: String { tr("Screen.labelCouldnTUpdateNotificationSettings", "Couldn’t update notification settings.") }
         static var labelCouldnTVerifyYourMacDuringPairing: String { tr("Screen.labelCouldnTVerifyYourMacDuringPairing", "Couldn’t verify your Mac during pairing, so nothing was saved. Scan a new pairing code.") }
         static var labelCouldnTVerifyYourMacSoYour: String { tr("Screen.labelCouldnTVerifyYourMacSoYour", "Couldn’t verify your Mac, so your key wasn’t sent. Scan a new pairing code.") }
@@ -10041,7 +10041,7 @@ extension Copy {
         static var labelEnterTo2: String { tr("Screen.labelEnterTo2", "Enter 3 to 30.") }
         static var labelEnterTo6: String { tr("Screen.labelEnterTo6", "Enter 512 to 1,048,576.") }
         static var labelEnterTo4: String { tr("Screen.labelEnterTo4", "Enter 60 to 1,800.") }
-        static var labelEnterAWiFiAddressOrThe: String { tr("Screen.labelEnterAWiFiAddressOrThe", "Enter a Wi-Fi address, or the relay and its room.") }
+        static var labelEnterAWiFiAddressOrThe: String { tr("Screen.labelEnterAWiFiAddressOrThe", "Enter a Wi-Fi address, or a relay and relay room.") }
         static var labelEnterANameForThisAddressBefore: String { tr("Screen.labelEnterANameForThisAddressBefore", "Enter a name for this address before saving.") }
         static var labelEnterATextTaskWithoutAttachments: String { tr("Screen.labelEnterATextTaskWithoutAttachments", "Enter a text task without attachments.") }
         static var labelEnterAValidIssueKeyWithoutSlashes: String { tr("Screen.labelEnterAValidIssueKeyWithoutSlashes", "Enter a valid issue key without slashes.") }
@@ -10130,8 +10130,8 @@ extension Copy {
         static var labelIntoTheOriginalProjectFolder: String { tr("Screen.labelIntoTheOriginalProjectFolder", "Into the original project folder") }
         static func labelInto(_ value1: String) -> String { tr("Screen.labelInto", "Into {1}", value1) }
         static var labelInvalidAddressUseAFormatLike: String { tr("Screen.labelInvalidAddressUseAFormatLike", "Invalid address. Use a format like 192.168.1.24:8765.") }
-        static var labelInvalidRelayAddressItMustStartWith: String { tr("Screen.labelInvalidRelayAddressItMustStartWith", "Invalid relay address. It must start with https.") }
-        static var labelInvalidRelayRoomItHasToLetters: String { tr("Screen.labelInvalidRelayRoomItHasToLetters", "Invalid relay room. It has 16 to 64 letters and digits.") }
+        static var labelInvalidRelayAddressItMustStartWith: String { tr("Screen.labelInvalidRelayAddressItMustStartWith", "Invalid relay address. Use an HTTPS address.") }
+        static var labelInvalidRelayRoomItHasToLetters: String { tr("Screen.labelInvalidRelayRoomItHasToLetters", "Invalid relay room. Use 16 to 64 letters and digits.") }
         static var labelKb2: String { tr("Screen.labelKb2", "Kb") }
         static var labelKeepMacAwakeWhileWorking: String { tr("Screen.labelKeepMacAwakeWhileWorking", "Keep Mac awake while working") }
         static func labelKeepGbFree(_ value1: String) -> String { tr("Screen.labelKeepGbFree", "Keep {1} GB free", value1) }
@@ -10212,7 +10212,7 @@ extension Copy {
         static var labelModelsAndMemory: String { tr("Screen.labelModelsAndMemory", "Models and memory") }
         static var labelModelsWithImageInput: String { tr("Screen.labelModelsWithImageInput", "Models with image input") }
         static var labelMon: String { tr("Screen.labelMon", "Mon") }
-        static var labelMoreMatchesAvailableTypeMoreToNarrow: String { tr("Screen.labelMoreMatchesAvailableTypeMoreToNarrow", "More matches available. Type more to narrow results.") }
+        static var labelMoreMatchesAvailableTypeMoreToNarrow: String { tr("Screen.labelMoreMatchesAvailableTypeMoreToNarrow", "Not all matches are shown. Keep typing to narrow results.") }
         static var labelMoveDown: String { tr("Screen.labelMoveDown", "Move down") }
         static var labelMoveUp: String { tr("Screen.labelMoveUp", "Move up") }
         static var labelMovesTheLosingCopyOutOfDisk: String { tr("Screen.labelMovesTheLosingCopyOutOfDisk", "Moves the losing copy out of disk and archives its session while keeping race metrics.") }
@@ -10254,13 +10254,13 @@ extension Copy {
         static var labelNoOpenIssues: String { tr("Screen.labelNoOpenIssues", "No open issues.") }
         static var labelNoPhoneConnected: String { tr("Screen.labelNoPhoneConnected", "No phone connected") }
         static var labelNoPlanYet: String { tr("Screen.labelNoPlanYet", "No plan yet") }
-        static var labelNoProjectsYet: String { tr("Screen.labelNoProjectsYet", "No projects yet.") }
+        static var labelNoProjectsYet: String { tr("Screen.labelNoProjectsYet", "No projects yet") }
         static var labelNoSessionsWorking: String { tr("Screen.labelNoSessionsWorking", "No sessions working") }
         static var labelNoSkillsFoundAddAFolderOr: String { tr("Screen.labelNoSkillsFoundAddAFolderOr", "No skills found. Add a folder or place a SKILL.md in a project.") }
         static var labelNoToolsListedYet: String { tr("Screen.labelNoToolsListedYet", "No tools listed yet.") }
         static var labelNone: String { tr("Screen.labelNone", "None") }
         static var labelNoneYet: String { tr("Screen.labelNoneYet", "None yet") }
-        static var labelNotAHypergravityPairingCodeOrLink: String { tr("Screen.labelNotAHypergravityPairingCodeOrLink", "Not a Hypergravity pairing code or link. Open Hypergravity on your Mac and choose Pair a phone.") }
+        static var labelNotAHypergravityPairingCodeOrLink: String { tr("Screen.labelNotAHypergravityPairingCodeOrLink", "Not a Hypergravity QR code or pairing link. Open Hypergravity on your Mac and choose Pair a phone.") }
         static var labelNotConnected: String { tr("Screen.labelNotConnected", "Not connected") }
         static var labelNotDone: String { tr("Screen.labelNotDone", "Not done") }
         static var labelNotInOrder: String { tr("Screen.labelNotInOrder", "Not in order") }
@@ -10337,7 +10337,7 @@ extension Copy {
         static var labelPaste: String { tr("Screen.labelPaste", "Paste") }
         static var labelPasteLink: String { tr("Screen.labelPasteLink", "Paste link") }
         static var labelPastePairingLink: String { tr("Screen.labelPastePairingLink", "Paste pairing link") }
-        static var labelPasteThePairingLinkFromYourMac2: String { tr("Screen.labelPasteThePairingLinkFromYourMac2", "Paste the pairing link from your Mac to fill the fields.") }
+        static var labelPasteThePairingLinkFromYourMac2: String { tr("Screen.labelPasteThePairingLinkFromYourMac2", "Paste the pairing link from your Mac to fill in the fields.") }
         static var labelPasteThePairingLinkFromYourMac: String { tr("Screen.labelPasteThePairingLinkFromYourMac", "Paste the pairing link from your Mac.") }
         static var labelPath: String { tr("Screen.labelPath", "Path") }
         static var labelPhoneConnected: String { tr("Screen.labelPhoneConnected", "Phone connected") }
@@ -10493,7 +10493,7 @@ extension Copy {
         static var labelShowLess: String { tr("Screen.labelShowLess", "Show less") }
         static var labelShowLog: String { tr("Screen.labelShowLog", "Show log") }
         static var labelShowMore: String { tr("Screen.labelShowMore", "Show more") }
-        static var labelShowMoreArchivedSessions: String { tr("Screen.labelShowMoreArchivedSessions", "Show more archived sessions") }
+        static var labelShowMoreArchivedSessions: String { tr("Screen.labelShowMoreArchivedSessions", "Load more archived") }
         static var labelShowOrHideChanges: String { tr("Screen.labelShowOrHideChanges", "Show or hide changes") }
         static var labelShowOrHideFiles: String { tr("Screen.labelShowOrHideFiles", "Show or hide files") }
         static var labelShowOrHidePlan: String { tr("Screen.labelShowOrHidePlan", "Show or hide plan") }
@@ -10556,8 +10556,8 @@ extension Copy {
         static func labelTheAppStoreCouldnTVerifyThe(_ value1: String) -> String { tr("Screen.labelTheAppStoreCouldnTVerifyThe", "The App Store couldn’t verify the tip. {1}", value1) }
         static var labelTheAgentWritesAPlanForLonger: String { tr("Screen.labelTheAgentWritesAPlanForLonger", "The agent writes a plan for longer work, or when you choose Plan.") }
         static func labelTheBackgroundServiceStoppedTimesAndRestarts(_ value1: String) -> String { tr("Screen.labelTheBackgroundServiceStoppedTimesAndRestarts", "The background service stopped {1} times and restarts each time. Check the log for details.", value1) }
-        static var labelTheConnectionToYourMacIsEncrypted2: String { tr("Screen.labelTheConnectionToYourMacIsEncrypted2", "The connection to your Mac is encrypted now. Scan the code on your Mac once.") }
-        static var labelTheConnectionToYourMacIsEncrypted: String { tr("Screen.labelTheConnectionToYourMacIsEncrypted", "The connection to your Mac is encrypted now. Update Hypergravity on your Mac, then scan its code once.") }
+        static var labelTheConnectionToYourMacIsEncrypted2: String { tr("Screen.labelTheConnectionToYourMacIsEncrypted2", "The connection to your Mac is now encrypted. Scan the QR code on your Mac to pair again.") }
+        static var labelTheConnectionToYourMacIsEncrypted: String { tr("Screen.labelTheConnectionToYourMacIsEncrypted", "The connection to your Mac is now encrypted. Update Hypergravity on your Mac, then scan the new QR code.") }
         static var labelTheConnectionToYourIphoneIsEncrypted: String { tr("Screen.labelTheConnectionToYourIphoneIsEncrypted", "The connection to your iPhone is encrypted now. Update Hypergravity on your iPhone, then scan this code once. Anyone with this code can access this Mac’s sessions, so keep it private.") }
         static var labelTheFileWasnTChangedRestoreA: String { tr("Screen.labelTheFileWasnTChangedRestoreA", "The file wasn’t changed. Restore a backup, or move it aside to start fresh. If you start fresh, paired phones will need to pair again.") }
         static var labelTheFolderYouChoose: String { tr("Screen.labelTheFolderYouChoose", "The folder you choose") }
@@ -10618,7 +10618,7 @@ extension Copy {
         static var labelUpArrow: String { tr("Screen.labelUpArrow", "Up arrow") }
         static var labelUpToDate: String { tr("Screen.labelUpToDate", "Up to date") }
         static func labelUpTo(_ value1: String) -> String { tr("Screen.labelUpTo", "Up to {1}", value1) }
-        static var labelUpdateHypergravityOnYourMacThenScan: String { tr("Screen.labelUpdateHypergravityOnYourMacThenScan", "Update Hypergravity on your Mac, then scan its new code.") }
+        static var labelUpdateHypergravityOnYourMacThenScan: String { tr("Screen.labelUpdateHypergravityOnYourMacThenScan", "Update Hypergravity on your Mac, then scan the new QR code.") }
         static var labelUse2: String { tr("Screen.labelUse2", "Use") }
         static var labelUseAnyway: String { tr("Screen.labelUseAnyway", "Use anyway") }
         static func labelUsePort(_ value1: String) -> String { tr("Screen.labelUsePort", "Use port {1}", value1) }

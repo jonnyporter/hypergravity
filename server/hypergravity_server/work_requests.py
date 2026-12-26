@@ -388,7 +388,7 @@ class WorkRequests:
     async def link_pr(self, path: str, number: str, url: str, tracker: str | None) -> dict[str, Any]:
         if (not re.fullmatch(r"https://[A-Za-z0-9.-]+(?::[0-9]+)?/[\w./~-]+/(?:pull|pulls|merge_requests|pull-requests|_pullRequest)/[1-9][0-9]*", url)
                 or clean_url(url) != url or ".." in url.split("/")):
-            raise HostProblem(words.host_missing_field("a pull request URL"))  # words: draft
+            raise HostProblem(words.host_missing_field("an HTTPS pull request address"))  # words: draft
         scrub = await self._project_scrubber(None, path)
         if not scrub or scrub(url) != url:
             raise HostProblem(words.host_secret_in_text("issue", "link"))

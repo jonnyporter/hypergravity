@@ -427,9 +427,9 @@ async def test_unit_states_add_flows_missing_fields_and_errors(tmp_path: Path) -
     assert await tools.tools(retry_ok) == 0
 
     # Server-specific 404 is preserved verbatim rather than replaced by UPDATE_FOR_TOOLS.
-    missing_mac = _FakeMac({("GET", "/api/tools"): {"servers": [{"id": "s1", "name": "Linear"}]}, ("POST", "/api/tools/servers/s1/stop"): HygProblem("Server not found.")})
+    missing_mac = _FakeMac({("GET", "/api/tools"): {"servers": [{"id": "s1", "name": "Linear"}]}, ("POST", "/api/tools/servers/s1/stop"): HygProblem("MCP server not found.")})
     stop_missing, _, _ = _desk(missing_mac, "servers", "stop", "s1")
-    with pytest.raises(HygProblem, match="Server not found."):
+    with pytest.raises(HygProblem, match="MCP server not found."):
         await tools.tools(stop_missing)
     assert missing_mac.calls[0] == ("GET", "/api/tools", None)
 

@@ -106,7 +106,7 @@ def register_places_routes(
             peer = registry.add_peer_from_uri(body.uri)
         except (ConfigError, ValueError, OSError):
             # Never include the invitation in an error.
-            raise HTTPException(400, "Couldn’t add this Mac. Check the pairing link.") from None  # words: draft
+            raise HTTPException(400, "Couldn’t add the Mac. Check the pairing link.") from None  # words: draft
         return registry._peer_dict(peer, include_detail=True)
 
     @app.post("/api/places/ssh", dependencies=mac_guards)
