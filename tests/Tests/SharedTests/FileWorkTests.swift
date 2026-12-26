@@ -325,6 +325,34 @@ final class OpenPage {
         #expect(await page.disk == "xone\n")
     }
 
+    @Test(arguments: [false, true])
+    func aBranchChangeDuringAChoiceAsksOnlyAboutRemainingEdits(hasOtherEdit: Bool) async {
+        let page = await OpenPage("one\ntwo\nthree\nfour\n")
+        page.type(" mine", line: 1, 3)
+        if hasOtherEdit { page.type(" too", line: 4, 4) }
+        await page.agent { $0[0] = "one theirs" }
+        await page.saved()
+        guard case .clash = page.work.question else {
+            Issue.record("Expected a choice between the two first lines.")
+            return
+        }
+        await page.helper.set(branch: "main")
+        // The listener queues the news just before the person takes the first line on disk.
+        page.work.hear(.branch("main"))
+        page.work.decide([0: .theirs])
+        await page.work.settled()
+        let disk = await page.disk
+        #expect(disk == "one theirs\ntwo\nthree\nfour\n")
+        if hasOtherEdit {
+            #expect(page.work.question == .otherBranch("main"))
+            #expect(page.text.hasSuffix("four too\n") && page.work.hasUnsaved)
+        } else {
+            #expect(page.work.question == nil)
+            #expect(page.work.saving == .saved && !page.work.hasUnsaved)
+            #expect(page.text == disk)
+        }
+    }
+
     /// While somebody decides, an agent writes on. Taking the other version leaves nothing to
     /// save, and all the same the page shows what is there.
     @Test func somethingIsWrittenWhileSomebodyDecides() async {

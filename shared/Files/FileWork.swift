@@ -231,17 +231,17 @@ final class FileWork: Identifiable {
         }
     }
 
+    private func markSaved() {
+        savedEdits = edits
+        saving = .saved
+        drafts?.forget(key)
+    }
+
     private func saveNow() async {
         await text?.written()
         guard let text, hasUnsaved, question == nil else { return }
         let sent = text.string, at = edits
-        guard sent != base else {
-            // Typed and taken back again.
-            savedEdits = at
-            saving = .saved
-            drafts?.forget(key)
-            return
-        }
+        guard sent != base else { return markSaved() }
         do {
             var answer = try await service.save(key, sent, basedOn: version, base: baseIsOurs ? base : nil)
             if answer == .baseNeeded { answer = try await service.save(key, sent, basedOn: version, base: base) }
@@ -389,8 +389,14 @@ final class FileWork: Identifiable {
         (base, version, baseIsOurs, question) = (clash.theirs, clash.version, false, nil)
         if let lines = clash.dropped, choices.values.allSatisfy({ $0 == .theirs }) { letGo(lines) }
         edits += 1
-        saving = .underWay
-        save(isAsked: true)
+        // Branch news can be waiting ahead of the next save.
+        if text.string == base {
+            markSaved()
+            onVersion()
+        } else {
+            saving = .underWay
+            save(isAsked: true)
+        }
         catchUp()
     }
 
