@@ -824,3 +824,147 @@ async def test_removal_checks_untracked_files_even_if_status_hides_them(repo: Pa
     assert not git(copy, "status", "--porcelain")
     assert await git_work.remove_copy(str(copy), has_landed=True) is None
     assert (copy / "notes").read_text() == "local\n"
+
+
+@pytest.mark.parametrize("kind", ["ignored", "oversize", "link", "ignored_child", "case"])
+async def test_restore_does_not_overwrite_what_undo_could_not_save(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    file = repo / "a.txt"
+    assert await git_work.take_snapshot(str(repo), "s", "one")
+    git(repo, "rm", "-q", "a.txt")
+    if kind == "case":
+        file = repo / "A.TXT"
+    if kind == "oversize":
+        monkeypatch.setattr(git_work, "_LARGEST_IN_SNAPSHOT", 4)
+    else:
+        (repo / ".gitignore").write_text(f"{file.name}\n")
+        git(repo, "add", ".gitignore")
+    git(repo, "commit", "-qm", "Leave it out")
+    note = file
+    if kind == "link":
+        file.symlink_to("src/b.txt")
+    else:
+        if kind == "ignored_child":
+            file.mkdir()
+            note = file / "local"
+        note.write_text("only here\n")
+    with pytest.raises(GitProblem):
+        await git_work.go_back(str(repo), "s", "one")
+    if kind == "link":
+        assert file.is_symlink() and os.readlink(file) == "src/b.txt"
+    else:
+        assert note.read_text() == "only here\n"
+
+
+@pytest.mark.parametrize(("name", "deleted"), [("a.txt", False), ("new\nnotes", False), ("a.txt", True)])
+async def test_restore_refuses_an_edit_after_undo_was_saved(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, name: str, deleted: bool
+) -> None:
+    assert await git_work.take_snapshot(str(repo), "s", "one")
+    file = repo / name
+    file.write_text("before\n")
+    run = git_work._do
+
+    async def edit_after_save(folder: str, *args: str, **kwargs: object) -> str:
+        result = await run(folder, *args, **kwargs)
+        if args[:2] == ("update-ref", "refs/hypergravity/s/undo"):
+            if deleted:
+                file.unlink()
+            else:
+                file.write_text("edited during restore\n")
+        return result
+
+    monkeypatch.setattr(git_work, "_do", edit_after_save)
+    with pytest.raises(GitProblem):
+        await git_work.go_back(str(repo), "s", "one")
+    if deleted:
+        assert not file.exists()
+    else:
+        assert file.read_text() == "edited during restore\n"
+
+
+@pytest.mark.parametrize("name", ["  draft", "src/b.txt"])
+async def test_restore_protects_ignored_names_and_their_parents(repo: Path, name: str) -> None:
+    file = repo / name
+    if not file.exists():
+        file.write_text("before\n")
+    assert await git_work.take_snapshot(str(repo), "s", "one")
+    if name.startswith("src/"):
+        git(repo, "rm", "-qr", "src")
+    else:
+        file.unlink()
+    note = repo / name.split("/")[0]
+    (repo / ".gitignore").write_text(f"/{note.name}\n")
+    note.write_text("only here\n")
+    with pytest.raises(GitProblem):
+        await git_work.go_back(str(repo), "s", "one")
+    assert note.read_text() == "only here\n"
+
+
+async def test_restore_in_a_subfolder_leaves_the_real_index_and_siblings_alone(repo: Path) -> None:
+    folder = repo / "src"
+    assert await git_work.take_snapshot(str(folder), "s", "one")
+    odd = "Scope [v1]\nnotes"
+    (folder / odd).write_text("here\n")
+    (repo / odd).write_text("sibling\n")
+    (folder / "b.txt").write_text("staged\n")
+    git(repo, "add", "src/b.txt")
+    (folder / "b.txt").write_text("later\n")
+    staged = git(repo, "write-tree")
+    await git_work.go_back(str(folder), "s", "one")
+    assert not (folder / odd).exists() and (repo / odd).read_text() == "sibling\n"
+    assert (folder / "b.txt").read_text() == "b\n"
+    assert git(repo, "write-tree") == staged
+    await git_work.go_back(str(folder), "s", "undo")
+    assert (folder / odd).read_text() == "here\n"
+    assert (folder / "b.txt").read_text() == "later\n"
+    assert git(repo, "write-tree") == staged
+
+
+async def test_failed_undo_can_be_retried_after_moving_an_ignored_file(repo: Path) -> None:
+    assert await git_work.take_snapshot(str(repo), "s", "one")
+    note = repo / "notes"
+    note.write_text("saved only in undo\n")
+    await git_work.go_back(str(repo), "s", "one")
+    assert not note.exists()
+    (repo / ".gitignore").write_text("notes\n")
+    note.write_text("private\n")
+    with pytest.raises(GitProblem):
+        await git_work.go_back(str(repo), "s", "undo")
+    assert note.read_text() == "private\n"
+    note.rename(repo.parent / "notes-saved")
+    await git_work.go_back(str(repo), "s", "undo")
+    assert note.read_text() == "saved only in undo\n"
+
+
+async def test_repeated_restore_does_not_replace_the_previous_undo(repo: Path) -> None:
+    assert await git_work.take_snapshot(str(repo), "s", "one")
+    note = repo / "notes"
+    note.write_text("saved only in undo\n")
+    await git_work.go_back(str(repo), "s", "one")
+    assert not note.exists()
+    assert not (await git_work.go_back(str(repo), "s", "one")).files
+    await git_work.go_back(str(repo), "s", "undo")
+    assert note.read_text() == "saved only in undo\n"
+
+
+@pytest.mark.parametrize("edited", [False, True])
+async def test_undo_removes_only_the_unchanged_file_that_restore_created(repo: Path, edited: bool) -> None:
+    assert await git_work.take_snapshot(str(repo), "s", "one")
+    git(repo, "rm", "-q", "a.txt")
+    (repo / ".gitignore").write_text("a.txt\nsaved\n")
+    git(repo, "add", ".gitignore")
+    git(repo, "commit", "-qm", "Local files")
+    (repo / "saved").write_text("private\n")
+    file = repo / "a.txt"
+    await git_work.go_back(str(repo), "s", "one")
+    assert file.read_text() == "one\n"
+    if edited:
+        file.write_text("edited by hand\n")
+    await git_work.go_back(str(repo), "s", "undo")
+    if edited:
+        assert file.read_text() == "edited by hand\n"
+    else:
+        assert not file.exists()
+    assert (repo / "saved").read_text() == "private\n"

@@ -649,6 +649,9 @@ async def test_multi_snapshot_restore_and_undo_refs(tmp_path: Path, monkeypatch:
     assert not (app / "new.txt").exists()
     assert (plain / "doc.txt").read_text() == "v1\n"
 
+    # A repeated restore with nothing left to change keeps the last real Undo.
+    again = await git_multi.go_back_multi(repos, "s1", "m1")
+    assert not again.files and all(entry.error is None for entry in again.repos)
     await git_multi.go_back_multi(repos, "s1", "undo")
     assert (api / "README.md").read_text() == "api v2\n"
     assert (app / "new.txt").exists()

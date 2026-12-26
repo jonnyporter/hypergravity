@@ -1057,13 +1057,14 @@ async def go_back_multi(
         prepared.append((repo, found, then, now))
 
     # Write every undo ref before restoring any files so partial failures can always be undone.
-    for repo, _, _, now in prepared:
-        folder = _repo_folder(repo)
-        try:
-            async with git_work._going_back(folder):
-                await do(folder, "update-ref", f"{_SNAPSHOTS}/{session_id}/undo", now)
-        except (GitProblem, OSError) as exc:
-            raise GitProblem(f"Couldn’t save undo state for {_repo_name(repo)}: {exc}") from exc
+    if any(found.files for _, found, _, _ in prepared):
+        for repo, found, _, now in prepared:
+            folder = _repo_folder(repo)
+            try:
+                async with git_work._going_back(folder):
+                    await git_work._save_undo(folder, session_id, found, now)
+            except (GitProblem, OSError) as exc:
+                raise GitProblem(f"Couldn’t save undo state for {_repo_name(repo)}: {exc}") from exc
 
     grouped: list[RepoRestore] = []
     combined: list[RestoredFile] = []

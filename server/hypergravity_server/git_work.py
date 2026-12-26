@@ -16,6 +16,7 @@ import shutil
 import stat
 import struct
 import tempfile
+import unicodedata
 from collections.abc import AsyncIterator, Collection, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -185,6 +186,7 @@ class RestoredFile(BaseModel):
 
 
 class Restore(BaseModel):
+    _undo: tuple[str, str, str | None]
     files: list[RestoredFile] = Field(default_factory=list)
 
 
@@ -2176,6 +2178,15 @@ async def _look_back(folder: str, session_id: str, name: str) -> tuple[Restore, 
     changes = [(about, path) for about, path in changes if not looks_secret(path)]
     gone = [path for about, path in changes if about[4] == "D"]
     kept = await _not_ours_to_remove(folder, then, gone)
+    if name == "undo" and kept:
+        # A restore may itself have created a file the old rules ignored.
+        ref = f"{_SNAPSHOTS}/{session_id}/undo"
+        pair = (await _ask(folder, "rev-parse", f"{ref}.base", f"{ref}.written") or "").splitlines()
+        if len(pair) == 2 and pair[0] == then:
+            _, changed, _ = await _run_bytes(
+                folder, ["diff", "--no-renames", "--name-only", "--relative", "-z", pair[1], now, "--", "."]
+            )
+            kept.intersection_update(os.fsdecode(path) for path in changed.split(b"\0"))
     files = [
         RestoredFile(path=path, change="removed" if about[4] == "D" else "back")
         for about, path in changes
@@ -2190,38 +2201,81 @@ async def look_back(folder: str, session_id: str, name: str) -> Restore:
         return (await _look_back(folder, session_id, name))[0]
 
 
+async def _save_undo(folder: str, session_id: str, found: Restore, now: str) -> None:
+    ref = f"{_SNAPSHOTS}/{session_id}/undo"
+    previous = await _ask(folder, "rev-parse", "--verify", "--quiet", ref)
+    await _do(folder, "update-ref", ref, now, previous or "")
+    found._undo = ref, now, previous
+
+
+def _would_overwrite(back: list[str], others: bytes) -> bool:
+    """Protect untracked files even across file to folder changes and case-only renames."""
+    def key(path: str) -> Path:
+        return Path(unicodedata.normalize("NFC", path.casefold()))
+
+    writing = {key(path) for path in back}
+    parents = {parent for path in writing for parent in path.parents}
+    for raw in filter(None, others.split(b"\0")):
+        path = key(os.fsdecode(raw))
+        if path in writing or path in parents or any(parent in writing for parent in path.parents):
+            return True
+    return False
+
+
 async def _apply_restore(folder: str, found: Restore, then: str) -> None:
-    """Removes added files and restores modified/deleted files from `then` without touching branches."""
-    root = Path(folder).resolve()
+    """Check out just the requested changes, preserving edits absent from the undo snapshot."""
+    if not found.files:
+        return
+    ref, before, previous = found._undo
+    with tempfile.TemporaryDirectory(prefix="hypergravity-") as scratch:
+        env = {"GIT_INDEX_FILE": str(Path(scratch) / "index")}
 
-    def remove(files: list[RestoredFile]) -> None:
-        for file in files:
-            path = root / file.path
-            # Only a file, and only one that really lies in this folder.
-            if file.change != "removed" or not path.parent.resolve().is_relative_to(root):
-                continue
-            if path.is_dir() and not path.is_symlink():
-                continue
-            path.unlink(missing_ok=True)
-            for parent in path.parents:
-                if parent == root or any(parent.iterdir()):
-                    break
-                parent.rmdir()
+        async def git(*args: str, given: str | None = None) -> str:
+            return await _do(folder, "-c", "core.hooksPath=/dev/null", *args, given=given, env=env, limit=120)
 
-    # What goes away goes first: a folder can be where a file has to be again.
-    await asyncio.to_thread(remove, found.files)
-    if back := [file.path for file in found.files if file.change == "back"]:
-        await _do(
-            folder, "restore", f"--source={then}", "--worktree", "--pathspec-from-file=-",
-            "--pathspec-file-nul", given="\0".join(f":(literal){path}" for path in back), limit=120,
-        )  # fmt: skip
+        # Build the target in a private index. Keep secrets, excluded files and other folders out.
+        await git("read-tree", "--no-sparse-checkout", before)
+        gone = [file.path for file in found.files if file.change == "removed"]
+        back = [file.path for file in found.files if file.change == "back"]
+        if gone:
+            await git("update-index", "--force-remove", "-z", "--stdin", given="\0".join(gone))
+        if back:
+            await git(
+                "restore", f"--source={then}", "--staged", "--pathspec-from-file=-", "--pathspec-file-nul",
+                given="\0".join(f":(literal){path}" for path in back),
+            )
+        target = await git("write-tree")
+        # Git can replace ignored files on checkout. Check even those missing from the real index.
+        await git("read-tree", "--no-sparse-checkout", before)
+        await git("update-index", "-q", "--ignore-submodules", "--refresh")
+        _, changed, _ = await _run_bytes(
+            folder, ["diff-files", "--name-only", "--relative", "-z", "--ignore-submodules", "--", "."], env=env
+        )
+        blocked = bool(set(changed.split(b"\0")).intersection(os.fsencode(file.path) for file in found.files))
+        if back and not blocked:
+            _, others, _ = await _run_bytes(folder, ["ls-files", "--others", "-z", "--", "."], env=env)
+            blocked = bool(others) and await asyncio.to_thread(_would_overwrite, back, others)
+        if blocked:
+            # Nothing has been written. Keep the previous Undo available for another try.
+            if previous:
+                await _do(folder, "update-ref", ref, previous, before)
+            raise GitProblem("A file changed or was left out of Undo. Move it aside and try again.")  # words: draft
+        # A two-tree checkout also checks the old version when replacing a file.
+        await git("read-tree", "-m", "-u", "--no-sparse-checkout", "--no-recurse-submodules", before, target)
+        # Keep the two trees paired. Without this proof, Undo leaves ignored files alone.
+        await _ask(
+            folder, "-c", "core.hooksPath=/dev/null", "update-ref", "--stdin",
+            given=f"verify {ref} {before}\nupdate {ref}.base {before}\nupdate {ref}.written {target}\n",
+        )
 
 
 async def go_back(folder: str, session_id: str, name: str) -> Restore:
     """Puts the files of the folder back as they were. Commits and branches stay as they are."""
     async with _going_back(folder):
         found, then, now = await _look_back(folder, session_id, name)
+        if not found.files:
+            return found
         # First of all the way back from here, whatever happens next.
-        await _do(folder, "update-ref", f"{_SNAPSHOTS}/{session_id}/undo", now)
+        await _save_undo(folder, session_id, found, now)
         await _apply_restore(folder, found, then)
     return found
