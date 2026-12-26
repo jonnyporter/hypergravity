@@ -66,6 +66,10 @@ Changes
   hyg push
   hyg merge            merge a copy back into its project
   hyg pr               open a pull request, --title, --body, --draft
+  hyg pr --list        list open pull requests, --show for the current one
+  hyg issue [WORDS]    search issues in this project
+  hyg why FILE:LINE    see where a line came from
+  hyg land --all       merge ready tasks in order, --no-resolve to leave clashes
   hyg back             restore files to before a message, --undo
 
 {finished}
@@ -185,6 +189,8 @@ Action = c.Command | Callable[[argparse.Namespace], int] | Callable[[argparse.Na
 
 async def _land(desk: c.Desk) -> int:
     if getattr(desk.args, "group", False):
+        if desk.args.all or desk.args.no_resolve:
+            raise HygProblem(hyg_words.GROUP_LAND_USAGE)
         return await workers.land_group(desk)
     return await work.land(desk)
 
@@ -237,6 +243,17 @@ def _parsers() -> dict[str, tuple[argparse.ArgumentParser, Action]]:
     pr.add_argument("--title")
     pr.add_argument("--body")
     pr.add_argument("--draft", action="store_true")
+    pr.add_argument("--json", action="store_true")
+    pr.add_argument("--list", choices=("mine", "review", "open"), nargs="?", const="open")
+    pr.add_argument("--show", action="store_true")
+    issue = add("issue", work.issue)
+    issue.add_argument("query", nargs="*")
+    issue.add_argument("--state", choices=("open", "closed", "all"), default="open")
+    issue.add_argument("--json", action="store_true")
+    why = add("why", work.why)
+    why.add_argument("location", metavar="FILE:LINE")
+    why.add_argument("-s", "--session", nargs=1)
+    why.add_argument("--json", action="store_true")
     add("back", c.back, on_session=True).add_argument("--undo", action="store_true")
     check = add("check", work.check, on_session=True)
     check.add_argument("--list", action="store_true")
@@ -246,6 +263,8 @@ def _parsers() -> dict[str, tuple[argparse.ArgumentParser, Action]]:
     check.add_argument("--again", action="store_true")
     land = add("land", _land, on_session=True)
     land.add_argument("-m", "--message")
+    land.add_argument("--all", action="store_true")
+    land.add_argument("--no-resolve", action="store_true")
     land.add_argument("--group", action="store_true")
     for name, command in (("fix", work.fix), ("clash", work.clash), ("clean-up", work.clean_up)):
         add(name, command, on_session=True)

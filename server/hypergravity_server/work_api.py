@@ -65,6 +65,7 @@ from .work_agreed import (
 from .work_checks import CheckList, CheckProblem, WrittenCheck
 from .work_clashes import ClashPlaces
 from .work_keeper import WorkKeeper
+from .work_landing import BatchConflict, BatchSessionSpec, MergeQueue
 from .work_projects import (
     PieceInFull,
     Program,
@@ -167,6 +168,13 @@ class FineMarkRequest(BaseModel):
     path: str = Field(min_length=1, max_length=4096)
     content_hash: str = Field(min_length=1, max_length=128)
     fine: bool
+
+
+class MergeAllRequest(BaseModel, extra="forbid"):
+    path: str = Field(min_length=1, max_length=4096)
+    target: str = Field(min_length=1, max_length=1024)
+    sessions: list[BatchSessionSpec]
+    auto_resolve: bool = Field(default=True, strict=True)
 
 
 class ReviewRequest(BaseModel):
@@ -521,6 +529,29 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
         if body.model_fields_set & mac_fields:
             await require_this_mac(request)
         return await tried(request.app.state.work.projects.change(path, body))
+
+    @app.get("/api/project/merge-all", dependencies=look_guards)
+    async def merge_queue(path: ProjectFolder, request: Request, target: str | None = None) -> MergeQueue:
+        return await tried(request.app.state.work.lander.queue_picture(path, target=target))
+
+    @app.post("/api/project/merge-all", dependencies=all_guards)
+    async def merge_all(body: MergeAllRequest, request: Request) -> Any:
+        project = await _checked_project(body.path, request)
+        lander = request.app.state.work.lander
+        try:
+            return await lander.start_batch(project, body.target, body.sessions, auto_resolve=body.auto_resolve)
+        except BatchConflict as exc:
+            return JSONResponse(status_code=409, content={
+                "detail": str(exc), "eligible": [row.model_dump() for row in exc.eligible], "reasons": exc.reasons,
+            })
+        except GitProblem as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @app.delete("/api/project/merge-all", dependencies=all_guards)
+    async def cancel_batch(
+        path: ProjectFolder, batch_id: Annotated[str, Query(min_length=1, max_length=100)], request: Request
+    ) -> dict[str, list[str]]:
+        return await tried(request.app.state.work.lander.cancel_batch(path, batch_id))
 
     @app.get("/api/project/piece", dependencies=look_guards)
     async def get_piece(path: ProjectFolder, id: Annotated[str, Query(max_length=4096)], request: Request) -> PieceInFull:

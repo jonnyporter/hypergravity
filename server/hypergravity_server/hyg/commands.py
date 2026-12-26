@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 import os
@@ -1550,9 +1551,25 @@ async def merge(desk: Desk) -> int:
 
 
 async def pr(desk: Desk) -> int:
+    if desk.args.list or desk.args.show:
+        if desk.args.title or desk.args.body or desk.args.draft or (desk.args.list and (desk.args.show or desk.args.session)):
+            raise HygProblem(texts.NOT_OFFERED)
+        if desk.args.list:
+            result = await desk.mac.get("/api/project/requests", params={"path": str(desk.folder), "view": desk.args.list})
+            rows = result.get("requests", [])
+        else:
+            session = await desk.session()
+            result = await desk.mac.get(f"/api/sessions/{session['id']}/request")
+            rows = [result["request"]]
+        if desk.args.json:
+            desk.screen.tell(json.dumps(result, ensure_ascii=False))
+        else:
+            for row in rows:
+                desk.screen.tell(f"#{row['number']} {plain(row.get('title') or row['url'])}")
+        return DONE
     session, state = await _place(desk)
     if state["pull_request"]:
-        desk.screen.tell(state["pull_request"]["url"])
+        desk.screen.tell(json.dumps(state["pull_request"]) if desk.args.json else state["pull_request"]["url"])
         return DONE
     if not state["can_open_pull_request"]:
         raise HygProblem("A pull request needs its own branch, a commit on it, and GitHub CLI (gh) signed in.")
@@ -1561,7 +1578,7 @@ async def pr(desk: Desk) -> int:
     body = {"title": title, "body": desk.args.body or "", "draft": desk.args.draft}
     made = await desk.mac.post(f"/api/sessions/{session['id']}/git/pull-request", body, limit=400)
     desk.screen.status(None)
-    desk.screen.tell(made["url"])
+    desk.screen.tell(json.dumps(made) if desk.args.json else made["url"])
     return DONE
 
 

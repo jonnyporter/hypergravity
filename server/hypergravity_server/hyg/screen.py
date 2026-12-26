@@ -198,17 +198,23 @@ class Keyboard:
 
     @classmethod
     def find(cls) -> Self | None:
-        try:
-            handle = os.open("/dev/tty", os.O_RDWR | os.O_NOCTTY | os.O_CLOEXEC)
-        except OSError:
-            return None
-        try:
-            # In the background, reading would only stop this program.
-            if os.tcgetpgrp(handle) == os.getpgrp():
-                return cls(handle)
-        except OSError:
-            pass
-        os.close(handle)
+        # Confirm only on a foreground terminal. An inherited terminal can still
+        # report its foreground group when the device file cannot.
+        for inherited in (False, True):
+            if inherited and not os.isatty(0):
+                break
+            try:
+                handle = os.dup(0) if inherited else os.open("/dev/tty", os.O_RDWR | os.O_NOCTTY | os.O_CLOEXEC)
+            except OSError:
+                continue
+            try:
+                if os.tcgetpgrp(handle) == os.getpgrp():
+                    return cls(handle)
+            except OSError:
+                os.close(handle)
+                continue
+            os.close(handle)
+            break
         return None
 
     def close(self) -> None:

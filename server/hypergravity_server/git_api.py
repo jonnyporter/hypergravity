@@ -83,11 +83,15 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
                 else {}
             )
             before_keys = await part_keys_for_excluded(session.workspace_path, excluded_parts, only=only)
+            opts = await tried(keeper.git_options(session.id, session.workspace_path, git_work.COMMIT_HOOKS))
+            if keeper._chosen.of(keeper.project_of(session)).strip_agent_names:
+                opts["strip_agent_names"] = True
             name = await tried(
                 git_work.commit(
-                    session.workspace_path, body.message, only=only, excluded_parts=excluded_parts or None
+                    session.workspace_path, body.message, only=only, excluded_parts=excluded_parts or None, **opts
                 )
             )
+            await keeper.committed(session, name)
             await shift_excluded_after_commit(
                 session.id,
                 workspace_path=session.workspace_path,
@@ -99,7 +103,8 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
             pushed: str | None = None
             if body.push:
                 try:
-                    pushed = await git_work.push(session.workspace_path)
+                    opts = await keeper.git_options(session.id, session.workspace_path, git_work.PUSH_HOOKS)
+                    pushed = await git_work.push(session.workspace_path, **opts)
                 except GitProblem as exc:
                     # The first half is done, and nobody should do it again.
                     raise HTTPException(
@@ -112,7 +117,8 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
         _ensure_writable(session, request)
         async with _session_lock(request, session.id):
             _ensure_writable(session, request)
-            pushed = await tried(git_work.push(session.workspace_path))
+            opts = await tried(request.app.state.work.git_options(session.id, session.workspace_path, git_work.PUSH_HOOKS))
+            pushed = await tried(git_work.push(session.workspace_path, **opts))
             request.app.state.work.look_soon(session.id)
             return {"pushed": pushed}
 
@@ -123,7 +129,8 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
             _ensure_writable(session, request)
             if session.copy_of is None or not session.is_in_copy:
                 raise HTTPException(status_code=409, detail="This session doesn’t have a copy.")
-            into = await tried(git_work.bring_back(session.workspace_path, session.copy_of))
+            opts = await tried(request.app.state.work.git_options(session.id, session.copy_of, git_work.MERGE_HOOKS))
+            into = await tried(git_work.bring_back(session.workspace_path, session.copy_of, **opts))
             request.app.state.work.look_soon(session.id)
             return {"into": into}
 
@@ -139,9 +146,14 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
         _ensure_writable(session, request)
         async with _session_lock(request, session.id):
             _ensure_writable(session, request)
+            keeper = request.app.state.work
+            cfg = keeper._chosen.of(keeper.project_of(session))
+            opts = await tried(keeper.git_options(session.id, session.workspace_path, git_work.PUSH_HOOKS))
+            if cfg.host_kind:
+                opts["host_kind"] = cfg.host_kind
             made = await tried(
                 git_work.open_pull_request(
-                    session.workspace_path, body.title, body.body, draft=body.draft
+                    session.workspace_path, body.title, body.body, draft=body.draft, **opts
                 )
             )
             await request.app.state.work.requests.opened(session.id, made)

@@ -843,6 +843,7 @@ class LoadModelRequest(BaseModel):
 
 class ApprovalDecisionRequest(BaseModel):
     decision: ApprovalDecision
+    hook_sha256: str | None = Field(default=None, max_length=64)
 
 
 class QuestionAnswerRequest(BaseModel):

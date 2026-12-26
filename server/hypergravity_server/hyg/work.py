@@ -232,7 +232,85 @@ async def _choose(desk: Desk, checks: list[dict[str, Any]]) -> list[Any]:
 # --------------------------------------------------------------- into main and out
 
 
+async def why(desk: Desk) -> int:
+    file, _, line = desk.args.location.rpartition(":")
+    if not file or not line.isdecimal() or int(line) < 1:
+        raise HygProblem("Give a file and line number, like src/app.py:42.")  # words: draft
+    params = {"path": str(desk.folder), "file": file, "line": line}
+    if desk.args.session:
+        params["session_id"] = (await desk.session())["id"]
+    result = await desk.mac.get("/api/project/why-line", params=params)
+    if desk.args.json:
+        _json(desk, result)
+    else:
+        desk.screen.tell(plain(result["note"]))
+        if message := result.get("message"):
+            desk.screen.tell(plain(message))
+    return DONE if result.get("origins") else FAILED
+
+
+async def issue(desk: Desk) -> int:
+    result = await desk.mac.get("/api/project/issues", params={
+        "path": str(desk.folder), "state": desk.args.state, "q": " ".join(desk.args.query),
+    })
+    if desk.args.json:
+        _json(desk, result)
+    else:
+        for row in result["issues"]:
+            desk.screen.tell(f"#{row['number']} {plain(row['title'])}")
+    return DONE
+
+
+async def _land_all(desk: Desk) -> int:
+    if desk.args.session or desk.args.message:
+        raise HygProblem(words.NOT_OFFERED)
+    params = {"path": str(desk.folder)}
+    project = await desk.mac.get("/api/project", params=params, limit=60)
+    rows = (project.get("merge_queue") or {}).get("eligible") or []
+    if not rows or not project.get("target"):
+        raise HygProblem(words.BATCH_EMPTY)
+    for row in rows:
+        desk.screen.say(one_line(row["title"], 60))
+    target = project["target"]
+    if not await desk.confirm(f"Merge {len(rows)} into {plain(target)}?"):  # words: draft
+        return FAILED
+    sessions = [{"id": row["session_id"], "tip": row["tip"], "tree": row["tree"]} for row in rows]
+    made = await desk.mac.post("/api/project/merge-all", {
+        **params, "target": target, "sessions": sessions, "auto_resolve": not desk.args.no_resolve,
+    }, limit=120)
+    try:
+        while True:
+            queue = await desk.mac.get("/api/project/merge-all", params=params)
+            if queue.get("batch_id") != made["batch_id"] or queue.get("state") != "running":
+                break
+            if not desk.args.json and queue.get("items"):
+                desk.screen.status(plain(queue["items"][0]["line"]))
+            await asyncio.sleep(0.5)
+    except asyncio.CancelledError:
+        with contextlib.suppress(HygProblem):
+            await desk.mac.call("DELETE", "/api/project/merge-all", params={**params, "batch_id": made["batch_id"]})
+        raise
+    finally:
+        desk.screen.status(None)
+    current = {s["id"]: s.get("work") or {} for s in await desk.sessions()}
+    results = [current.get(sid, {}) for sid in made["queued"]]
+    if desk.args.json:
+        _json(desk, {**made, "results": results, "reason": queue.get("reason")})
+    else:
+        for row in results:
+            desk.screen.tell(plain(row.get("line") or words.COULD_NOT_LOOK))
+    if queue.get("state") in ("halted", "cancelled"):
+        if queue.get("reason") and not desk.args.json:
+            desk.screen.tell(plain(queue["reason"]))
+        return FAILED
+    return DONE if results and all((r.get("main") or {}).get("state") == "in_main" for r in results) else FAILED
+
+
 async def land(desk: Desk) -> int:
+    if desk.args.all:
+        return await _land_all(desk)
+    if desk.args.no_resolve:
+        raise HygProblem(words.NOT_OFFERED)
     session = await desk.session()
     _name_it(desk, session)
 

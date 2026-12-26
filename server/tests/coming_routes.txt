@@ -1,5 +1,3 @@
-DELETE /api/project/merge-all s4-7
-POST /api/project/merge-all s4-7
 POST /api/sessions/{}/pull-requests m6-6a
 POST /api/sessions/{}/push-all m6-6a
 POST /api/sessions/{}/undo-merge m6-6a

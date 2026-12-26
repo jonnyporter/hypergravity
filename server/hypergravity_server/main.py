@@ -162,7 +162,6 @@ from .work_api import register_work_routes
 from .host_api import register_host_routes
 from .host_keys import keys as host_keys
 from .project_api import register_project_routes
-from .work_why import WorkWhy
 from .workers_api import register_worker_routes
 from .work_keeper import WorkKeeper
 from .work_review import changes_for
@@ -708,7 +707,7 @@ async def dispatch_ws_client_event(
             return
         approval_id = str(payload.get("approval_id") or "")
         decision = str(payload.get("decision") or "")
-        if decision not in ("approve", "reject", "approve_session", "approve_always", "allow_site"):
+        if decision not in ("approve", "reject", "approve_session", "approve_always", "approve_hook", "allow_site"):
             await send_json(
                 {
                     "type": "error",
@@ -723,6 +722,7 @@ async def dispatch_ws_client_event(
             approval_id,
             decision,
             expected_session_id=session_id,
+            **({"hook_sha256": payload["hook_sha256"]} if "hook_sha256" in payload else {}),
         )
         if not outcome.ok:
             await send_json(
@@ -1040,7 +1040,7 @@ def create_app(
         app.state.agent = agent
         app.state.projects = projects
         app.state.work = work
-        app.state.why = WorkWhy(database, nets=agent.nets)
+        app.state.why = work.origins
         app.state.steps = steps
         sim_service = simulators or getattr(app.state, "simulators", None) or SimulatorService()
         if sim_service._in_use_by is None:
@@ -1341,7 +1341,6 @@ def create_app(
             await races.close()
             events.close_all()
             await asked.close()
-            await app.state.why.close()
             await work.close()
             await lm_client.close()
             await app.state.model_memory.close()
@@ -2075,7 +2074,9 @@ def create_app(
         if body.decision not in SINGLE_SHOT_APPROVAL_DECISIONS:
             require_rights(request, "all")
         agent: AgentRunner = request.app.state.agent
-        outcome = await agent.resolve_approval(approval_id, body.decision)
+        outcome = await agent.resolve_approval(
+            approval_id, body.decision, **({"hook_sha256": body.hook_sha256} if body.hook_sha256 else {})
+        )
         if outcome.status == "not_found":
             raise HTTPException(status_code=404, detail=outcome.detail or "Approval not found")
         if outcome.status == "conflict":
