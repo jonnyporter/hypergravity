@@ -112,6 +112,7 @@ final class WindowModel {
     let isSingle: Bool
     /// Where the names of files lead.
     let door = FileDoor()
+    @ObservationIgnored var openInWindow: ((FileKey, FileTarget?) -> Void)?
 
     init(session: String? = nil) {
         isSingle = session != nil
@@ -200,7 +201,9 @@ final class WindowModel {
     /// - Parameter isAsText: a file with keys as it is, and not only its names.
     func openFile(_ path: String, _ target: FileTarget? = nil, isAlone: Bool = false, isAsText: Bool = false) {
         finding = nil
-        if isAlone, let sessionID { return Desk.shared.openFile(FileKey(place: .session(sessionID), path: path), target) }
+        if isAlone, let sessionID, let openInWindow {
+            return openInWindow(FileKey(place: .session(sessionID), path: path), target)
+        }
         file = path
         self.isAsText = isAsText
         self.target = target ?? FileTarget()

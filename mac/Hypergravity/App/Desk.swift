@@ -155,6 +155,7 @@ final class Desk: NSObject {
     }
 
     private func open(_ shown: Shown) {
+        shown.model?.openInWindow = { [weak self] in self?.openFile($0, $1) }
         shown.window.delegate = self
         windows.append(shown)
         followDock()

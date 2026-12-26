@@ -222,6 +222,22 @@ final class ModelTests: XCTestCase {
 
     // MARK: - The window
 
+    func testAFileInItsOwnWindowKeepsItsSessionAndLine() {
+        let window = WindowModel(session: "s")
+        let target = FileTarget(line: 12)
+        var opened: [FileKey] = []
+        window.openInWindow = { key, whereTo in
+            opened.append(key)
+            XCTAssertEqual(whereTo, target)
+        }
+        window.openFile("notes.txt", target, isAlone: true)
+        XCTAssertEqual(opened, [FileKey(place: .session("s"), path: "notes.txt")])
+        XCTAssertFalse(window.hasSide)
+        window.openFile("here.txt")
+        XCTAssertEqual(window.file, "here.txt")
+        XCTAssertEqual(opened.count, 1)
+    }
+
     func testAFileChangeOpensOnceAndACommandDoesNot() {
         let window = WindowModel()
         window.show("s")
