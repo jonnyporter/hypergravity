@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import secrets
+import signal
 import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -19,6 +20,24 @@ TestClient.__init__.__defaults__ = (*_USUAL[:-1], ("127.0.0.1", 50000))
 
 # These work with sockets themselves, so they run on the loop that the real helper has.
 _ON_THE_REAL_LOOP = {"test_attacks", "test_before", "test_channel", "test_relay"}
+
+
+# One that waits for something that never comes would hold up all the others.
+_LONGEST_SECONDS = 180
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_call(item: pytest.Item) -> Iterator[None]:
+    def too_long(*_: object) -> None:
+        raise TimeoutError(f"{item.name} was not done after {_LONGEST_SECONDS} seconds")
+
+    before = signal.signal(signal.SIGALRM, too_long)
+    signal.alarm(_LONGEST_SECONDS)
+    try:
+        return (yield)
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, before)
 
 
 def pytest_asyncio_loop_factories(
