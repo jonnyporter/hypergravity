@@ -15,9 +15,7 @@ from typing import cast
 from .. import __version__
 from .. import words as texts
 from . import commands as c
-from . import move, places, share
-from . import actions, setup, space, terminal, decisions, docs, files, mcp, link, imports, keys, night, preview, proof, rules, tools, week, widget, work
-from . import workers
+from . import tools
 from . import words as hyg_words
 from .mac import HygProblem, Mac
 from .screen import Keyboard, Screen
@@ -192,6 +190,8 @@ Action = c.Command | Callable[[argparse.Namespace], int] | Callable[[argparse.Na
 
 
 async def _land(desk: c.Desk) -> int:
+    from . import work, workers
+
     if getattr(desk.args, "group", False):
         if desk.args.all or desk.args.no_resolve or desk.args.undo:
             raise HygProblem(hyg_words.GROUP_LAND_USAGE)
@@ -199,7 +199,7 @@ async def _land(desk: c.Desk) -> int:
     return await work.land(desk)
 
 
-def _parsers() -> dict[str, tuple[argparse.ArgumentParser, Action]]:
+def _parsers(*, basic: bool = False) -> dict[str, tuple[argparse.ArgumentParser, Action]]:
     made: dict[str, tuple[argparse.ArgumentParser, Action]] = {}
 
     def add(name: str, command: Action, *, on_session: bool = False) -> argparse.ArgumentParser:
@@ -211,14 +211,6 @@ def _parsers() -> dict[str, tuple[argparse.ArgumentParser, Action]]:
         return parser
 
     _session_choices(add("run", c.run))
-    for mode in _STARTS[1:]:
-        parser = add(mode, c.run)
-        _session_choices(parser)
-        parser.set_defaults(mode=mode)
-    go = add("go", c.go)
-    _session_choices(go)
-    go.add_argument("-s", "--session", nargs=1)
-    go.add_argument("--clean", action="store_true")
     ls = add("ls", c.ls)
     ls.add_argument("--project", action="store_true")
     ls.add_argument("--search", nargs="+", metavar="WORDS")
@@ -227,6 +219,20 @@ def _parsers() -> dict[str, tuple[argparse.ArgumentParser, Action]]:
     ls.add_argument("--all", action="store_true")
     ls.add_argument("--here", action="store_true")
     ls.add_argument("--json", action="store_true")
+    if basic:
+        return made
+
+    from . import actions, decisions, docs, files, imports, keys, link, mcp, move, night, places
+    from . import preview, proof, rules, setup, share, space, terminal, week, widget, work, workers
+
+    for mode in _STARTS[1:]:
+        parser = add(mode, c.run)
+        _session_choices(parser)
+        parser.set_defaults(mode=mode)
+    go = add("go", c.go)
+    _session_choices(go)
+    go.add_argument("-s", "--session", nargs=1)
+    go.add_argument("--clean", action="store_true")
     add("decisions", decisions.decisions).add_argument("--json", action="store_true")
     add("pin", c.pin, on_session=True).add_argument("--off", action="store_true")
     later = add("later", c.later, on_session=True)
@@ -375,7 +381,6 @@ def _parsers() -> dict[str, tuple[argparse.ArgumentParser, Action]]:
 
 def read(argv: list[str]) -> tuple[str, argparse.Namespace, Action]:
     """The command, what was chosen, and what does it."""
-    parsers = _parsers()
     if argv and argv[0] in ("-P", "--place"):
         if len(argv) < 2:
             raise HygProblem("Name a computer after --place.")  # words: draft
@@ -385,6 +390,10 @@ def read(argv: list[str]) -> tuple[str, argparse.Namespace, Action]:
         argv = [target, *argv[:2], *argv[3:]]
     if argv:
         argv = [_OTHER_NAMES.get(argv[0], argv[0]), *argv[1:]]
+    basic = not argv or argv[0] in ("run", "ls") or argv[0].startswith("-")
+    parsers = _parsers(basic=basic)
+    if not basic:
+        from . import widget, work, workers
     if len(argv) == 1 and argv[0].isalpha() and argv[0] not in parsers:
         # One word alone is more likely a slip than a task.
         if near := difflib.get_close_matches(argv[0], parsers, n=1, cutoff=0.7):
@@ -434,6 +443,10 @@ async def _do(args: argparse.Namespace, command: c.Command, screen: Screen) -> i
 
 def _start(args: argparse.Namespace, command: Action, screen: Screen) -> int:
     try:
+        if command is c.ls or command is c.run:
+            return asyncio.run(_do(args, cast(c.Command, command), screen))
+        from . import files, keys, link, mcp, widget, work
+
         if command is files.edit:
             asyncio.run(Mac.check_before_edit())
             return files.edit(args)
@@ -486,7 +499,7 @@ def talk(first: argparse.Namespace, screen: Screen) -> int:
 
     screen.say(screen.dim("Type a message. /help for commands, /new for a new session, Ctrl-D to exit."))
     session: str | None = None
-    parsers = _parsers()
+    parsers = None
 
     async def turn(desk: c.Desk) -> int:
         nonlocal session
@@ -507,6 +520,8 @@ def talk(first: argparse.Namespace, screen: Screen) -> int:
         name, *rest = words[1:].split(maxsplit=1) if words.startswith("/") and len(words) > 1 else [""]
         if not words:
             continue
+        if name and parsers is None:
+            parsers = _parsers()
         if name in ("quit", "exit"):
             return c.DONE
         if name == "help":
@@ -514,7 +529,9 @@ def talk(first: argparse.Namespace, screen: Screen) -> int:
         elif name == "new":
             session = None
             screen.say(screen.dim("The next message starts a new session."))
-        elif name in parsers and name not in (*_STARTS, "go"):
+        elif parsers and name in parsers and name not in (*_STARTS, "go"):
+            from . import mcp
+
             try:
                 _, args, command = read([name, *shlex.split(rest[0] if rest else "")])
             except (HygProblem, ValueError) as exc:
