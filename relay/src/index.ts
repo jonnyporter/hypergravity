@@ -39,6 +39,32 @@ import {
 } from "./hooks.ts";
 import type { HookFrame } from "./hooks.ts";
 import {
+  GUEST_AUTH_TIMEOUT_MS,
+  GUEST_PATH_REGISTER_RE,
+  GUEST_PATH_REVOKE_RE,
+  GUEST_PROOF_HASH_RE,
+  GUEST_PROOF_HASH_STORAGE_KEY,
+  GUEST_RATE_STORAGE_KEY,
+  GUEST_TAG,
+  GUEST_VIEWER_PATH,
+  MAX_GUEST_AUTH_FRAME_BYTES,
+  MAX_GUEST_FRAME_BYTES,
+  MAX_GUEST_PROOFS_PER_ROOM,
+  MAX_GUESTS_PER_ROOM,
+  consumeGuestRateEntry,
+  findMatchingGuestProof,
+  hasGuestAuthHeaders,
+  isGuestAuthEnvelope,
+  isGuestQueryAllowed,
+  parseGuestAuthFrame,
+  pruneExpiredProofs,
+  pruneGuestRateMap,
+  readGuestRegisterRequest,
+  removeGuestProof,
+  serveGuestViewer,
+} from "./guest.ts";
+import type { GuestProofMap, GuestRateMap, GuestSocketAttachment } from "./guest.ts";
+import {
   isApnsConfigured,
   readPushRequest,
   selectApnsSink,
@@ -54,7 +80,7 @@ const PUSH_PATH_RE = /^\/v1\/push\/([A-Za-z0-9_-]{16,64})$/;
 const AUTH_PROOF_RE = /^[A-Za-z0-9_-]{32,128}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const MAX_CLIENTS_PER_ROOM = 4;
+const MAX_CLIENTS_PER_ROOM = 16;
 const MAX_FRAME_BYTES = 16 * 1024 * 1024; // 16 MiB
 const ROOM_EXPIRY_MS = 30 * 86400_000; // 30 days
 const PUSH_RATE_LIMIT_PER_MIN = 60;
@@ -81,13 +107,16 @@ interface RoomAuthState {
   hostHash: string;
   clientHash: string;
   currentHostId: string;
+  roomExpiresAtMs?: number;
 }
 
-interface SocketAttachment {
-  role: "host" | "client";
-  peerId: string;
-  connectedAt: number;
-}
+type SocketAttachment =
+  | {
+      role: "host" | "client";
+      peerId: string;
+      connectedAt: number;
+    }
+  | GuestSocketAttachment;
 
 async function sha256Hex(input: string): Promise<string> {
   const bytes = textEncoder.encode(input);
@@ -117,6 +146,10 @@ export default {
         version: "2.0.0",
         apns_configured: isApnsConfigured(env),
       });
+    }
+
+    if (url.pathname === GUEST_VIEWER_PATH) {
+      return serveGuestViewer(request, url);
     }
 
     // Route: /v1/push/{roomId}
@@ -156,6 +189,49 @@ export default {
       return stub.fetch(request);
     }
 
+    // Route: /v1/guests/{roomId} (register proof hash) and /v1/guests/{roomId}/{proofHash} (revoke)
+    const guestRegisterMatch = url.pathname.match(GUEST_PATH_REGISTER_RE);
+    if (guestRegisterMatch) {
+      if (request.method !== "POST") {
+        return new Response("Method Not Allowed", {
+          status: 405,
+          headers: { Allow: "POST" },
+        });
+      }
+      const roomId = guestRegisterMatch[1];
+      if (!ROOM_ID_RE.test(roomId)) {
+        return new Response("Invalid room ID", { status: 400 });
+      }
+      const hostAuth = request.headers.get("X-Wormhole-Host-Auth");
+      if (!hostAuth || !AUTH_PROOF_RE.test(hostAuth)) {
+        return Response.json({ status: "unauthorized" }, { status: 401 });
+      }
+      const id = env.WORMHOLE_ROOM.idFromName(roomId);
+      const stub = env.WORMHOLE_ROOM.get(id);
+      return stub.fetch(request);
+    }
+
+    const guestRevokeMatch = url.pathname.match(GUEST_PATH_REVOKE_RE);
+    if (guestRevokeMatch) {
+      if (request.method !== "DELETE") {
+        return new Response("Method Not Allowed", {
+          status: 405,
+          headers: { Allow: "DELETE" },
+        });
+      }
+      const roomId = guestRevokeMatch[1];
+      if (!ROOM_ID_RE.test(roomId)) {
+        return new Response("Invalid room ID", { status: 400 });
+      }
+      const hostAuth = request.headers.get("X-Wormhole-Host-Auth");
+      if (!hostAuth || !AUTH_PROOF_RE.test(hostAuth)) {
+        return Response.json({ status: "unauthorized" }, { status: 401 });
+      }
+      const id = env.WORMHOLE_ROOM.idFromName(roomId);
+      const stub = env.WORMHOLE_ROOM.get(id);
+      return stub.fetch(request);
+    }
+
     // Route: /v1/wormhole/{roomId}
     const match = url.pathname.match(/^\/v1\/wormhole\/([A-Za-z0-9_-]{16,64})$/);
     if (!match) {
@@ -172,7 +248,7 @@ export default {
     }
 
     const role = request.headers.get("X-Wormhole-Role") ?? url.searchParams.get("role");
-    if (role !== "host" && role !== "client") {
+    if (role !== "host" && role !== "client" && role !== "guest") {
       return new Response("Invalid role", { status: 400 });
     }
 
@@ -192,6 +268,15 @@ export default {
       if (!hostPub.ok) {
         return new Response("Invalid X-Wormhole-Host-Pub", { status: 400 });
       }
+
+    } else if (role === "guest") {
+      const queryCheck = isGuestQueryAllowed(url);
+      if (!queryCheck.ok) {
+        return new Response(queryCheck.reason, { status: 400 });
+      }
+      if (hasGuestAuthHeaders(request.headers)) {
+        return new Response("Guest auth must be sent in the first frame", { status: 400 });
+      }
     } else {
       const clientAuth = request.headers.get("X-Wormhole-Auth");
       if (!clientAuth || !AUTH_PROOF_RE.test(clientAuth)) {
@@ -209,6 +294,8 @@ export class WormholeRoom implements DurableObject {
   private readonly state: DurableObjectState;
   private readonly env: Env;
   private roomStateCache: RoomAuthState | null = null;
+  private guestProofsCache: GuestProofMap | null = null;
+  private guestRateCache: GuestRateMap | null = null;
   private readonly lastActivity = new Map<string, number>();
   private sinkSnapshot: {
     keyP8: string | undefined;
@@ -254,11 +341,35 @@ export class WormholeRoom implements DurableObject {
       return this.handleHook(request, hooksMatch[2]);
     }
 
+    if (GUEST_PATH_REGISTER_RE.test(url.pathname)) {
+      if (request.method !== "POST") {
+        return new Response("Method Not Allowed", {
+          status: 405,
+          headers: { Allow: "POST" },
+        });
+      }
+      return this.handleGuestRegister(request);
+    }
+
+    const guestRevokeMatch = url.pathname.match(GUEST_PATH_REVOKE_RE);
+    if (guestRevokeMatch) {
+      if (request.method !== "DELETE") {
+        return new Response("Method Not Allowed", {
+          status: 405,
+          headers: { Allow: "DELETE" },
+        });
+      }
+      return this.handleGuestRevoke(request, guestRevokeMatch[2]);
+    }
+
     const role = (request.headers.get("X-Wormhole-Role") ??
-      url.searchParams.get("role")) as "host" | "client";
+      url.searchParams.get("role")) as "host" | "client" | "guest";
 
     if (role === "host") {
       return this.handleHostConnect(request);
+    }
+    if (role === "guest") {
+      return this.handleGuestConnect(request);
     }
     return this.handleClientConnect(request);
   }
@@ -573,12 +684,14 @@ export class WormholeRoom implements DurableObject {
     const now = Date.now();
 
     // Persist host/client hashes and active host ID atomically before accepting socket.
+    const roomExpiresAtMs = now + ROOM_EXPIRY_MS;
     await this.putRoomState({
       hostHash: providedHostHash,
       clientHash: providedClientHash,
       currentHostId: peerId,
+      roomExpiresAtMs,
     });
-    await this.state.storage.setAlarm(now + ROOM_EXPIRY_MS);
+    await this.scheduleNextAlarm(now, roomExpiresAtMs);
 
     // Supersede any previous host connection with dedicated code 4009.
     for (const oldHost of this.state.getWebSockets(HOST_TAG)) {
@@ -589,10 +702,17 @@ export class WormholeRoom implements DurableObject {
       }
     }
 
-    // Close all existing client sockets with 1012 so phones reconnect and run a fresh v2 handshake.
+    // Close all existing client and guest sockets with 1012 so they run a fresh handshake.
     for (const existingClient of this.state.getWebSockets(CLIENT_TAG)) {
       try {
         existingClient.close(1012, "Host reconnected");
+      } catch {
+        // ignore
+      }
+    }
+    for (const existingGuest of this.state.getWebSockets(GUEST_TAG)) {
+      try {
+        existingGuest.close(1012, "Host reconnected");
       } catch {
         // ignore
       }
@@ -702,10 +822,324 @@ export class WormholeRoom implements DurableObject {
     return new Response(null, { status: 101, webSocket: clientSide });
   }
 
+  private async authorizeHostHttp(
+    request: Request
+  ): Promise<{ ok: true; roomState: RoomAuthState } | { ok: false; response: Response }> {
+    const hostAuth = request.headers.get("X-Wormhole-Host-Auth") ?? "";
+    if (!AUTH_PROOF_RE.test(hostAuth)) {
+      return {
+        ok: false,
+        response: Response.json({ status: "unauthorized" }, { status: 401 }),
+      };
+    }
+
+    const existing = await this.getRoomState();
+    if (!existing) {
+      return {
+        ok: false,
+        response: Response.json({ status: "room_not_ready" }, { status: 404 }),
+      };
+    }
+
+    const providedHostHash = await sha256Hex(hostAuth);
+    if (!timingSafeEqualHex(existing.hostHash, providedHostHash)) {
+      return {
+        ok: false,
+        response: Response.json({ status: "forbidden" }, { status: 403 }),
+      };
+    }
+
+    return { ok: true, roomState: existing };
+  }
+
+  private async handleGuestRegister(request: Request): Promise<Response> {
+    const auth = await this.authorizeHostHttp(request);
+    if (!auth.ok) {
+      return auth.response;
+    }
+
+    const nowMs = Date.now();
+    const parsed = await readGuestRegisterRequest(request, nowMs);
+    if (!parsed.ok) {
+      return Response.json({ status: parsed.error }, { status: parsed.status });
+    }
+
+    const active = await this.getGuestProofs(nowMs);
+    const currentHost = this.getCurrentOpenHost(auth.roomState.currentHostId);
+    this.sweepGuestSockets(nowMs, active, currentHost);
+
+    const { proofHash, expiresAt, expiresAtMs } = parsed.value;
+    const isExisting = Object.prototype.hasOwnProperty.call(active, proofHash);
+    if (!isExisting && Object.keys(active).length >= MAX_GUEST_PROOFS_PER_ROOM) {
+      return Response.json({ status: "too_many_guests" }, { status: 429 });
+    }
+
+    const next: GuestProofMap = { ...active, [proofHash]: expiresAtMs };
+    await this.putGuestProofs(next);
+    return Response.json({
+      status: "registered",
+      proof_hash: proofHash,
+      expires_at: expiresAt,
+    });
+  }
+
+  private async handleGuestRevoke(request: Request, rawProofHash: string): Promise<Response> {
+    const auth = await this.authorizeHostHttp(request);
+    if (!auth.ok) {
+      return auth.response;
+    }
+
+    if (!GUEST_PROOF_HASH_RE.test(rawProofHash)) {
+      return Response.json({ status: "invalid_proof_hash" }, { status: 400 });
+    }
+
+    const nowMs = Date.now();
+    const normalizedHash = rawProofHash.toLowerCase();
+    const active = await this.getGuestProofs(nowMs);
+    const { next, removed } = removeGuestProof(active, normalizedHash, timingSafeEqualHex);
+    if (removed) {
+      await this.putGuestProofs(next);
+    }
+
+    const currentRates = await this.loadGuestRates();
+    const prunedRates = pruneGuestRateMap(currentRates, next, nowMs);
+    this.guestRateCache = prunedRates.active;
+    if (prunedRates.changed) {
+      await this.state.storage.put(GUEST_RATE_STORAGE_KEY, prunedRates.active);
+    }
+
+    const currentHost = this.getCurrentOpenHost(auth.roomState.currentHostId);
+    const disconnected = this.closeGuestSocketsByHash(normalizedHash, currentHost);
+    this.sweepGuestSockets(nowMs, next, currentHost);
+
+    return Response.json({
+      status: "revoked",
+      proof_hash: normalizedHash,
+      revoked: removed,
+      disconnected,
+    });
+  }
+
+  private async handleGuestConnect(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const queryCheck = isGuestQueryAllowed(url);
+    if (!queryCheck.ok) {
+      return new Response(queryCheck.reason, { status: 400 });
+    }
+    if (hasGuestAuthHeaders(request.headers)) {
+      return new Response("Guest auth must be sent in the first frame", { status: 400 });
+    }
+
+    const existing = await this.getRoomState();
+    if (!existing) {
+      return new Response("Host offline", { status: 503 });
+    }
+
+    const now = Date.now();
+    let roomExpiresAtMs = existing.roomExpiresAtMs;
+    if (roomExpiresAtMs === undefined) {
+      // Legacy rooms created before roomExpiresAtMs must not expire on the short auth sweep alarm.
+      roomExpiresAtMs = now + ROOM_EXPIRY_MS;
+      await this.putRoomState({ ...existing, roomExpiresAtMs });
+    }
+    const activeProofs = await this.getGuestProofs(now);
+    const currentHost = this.getCurrentOpenHost(existing.currentHostId);
+    const openGuests = this.sweepGuestSockets(now, activeProofs, currentHost);
+    // Guests live in their own capped pool and never evict clients or authenticated guests.
+    if (openGuests.length >= MAX_GUESTS_PER_ROOM) {
+      return new Response("Guest pool full", { status: 429 });
+    }
+
+    const peerId = crypto.randomUUID();
+    const pair = new WebSocketPair();
+    const clientSide = pair[0];
+    const serverSide = pair[1];
+
+    const attachment: GuestSocketAttachment = {
+      role: "guest",
+      peerId,
+      connectedAt: now,
+      authenticated: false,
+      proofHash: null,
+    };
+    serverSide.serializeAttachment(attachment);
+    this.state.acceptWebSocket(serverSide, [GUEST_TAG, peerTag(peerId)]);
+    await this.scheduleNextAlarm(now, roomExpiresAtMs);
+
+    return new Response(null, { status: 101, webSocket: clientSide });
+  }
+
+  private async handleGuestMessage(
+    ws: WebSocket,
+    meta: GuestSocketAttachment,
+    message: string | ArrayBuffer,
+    roomState: RoomAuthState | null
+  ): Promise<void> {
+    const incomingBytes =
+      typeof message === "string" ? utf8ByteLength(message) : message.byteLength;
+    const maxBytes = meta.authenticated ? MAX_GUEST_FRAME_BYTES : MAX_GUEST_AUTH_FRAME_BYTES;
+    if (incomingBytes > maxBytes) {
+      ws.close(1009, "Frame too large");
+      return;
+    }
+    if (typeof message !== "string") {
+      ws.close(1003, "Expected JSON envelope");
+      return;
+    }
+
+    const now = Date.now();
+    if (!meta.authenticated) {
+      if (now - meta.connectedAt >= GUEST_AUTH_TIMEOUT_MS) {
+        ws.close(4401, "Guest auth timeout");
+        return;
+      }
+      const parsedAuth = parseGuestAuthFrame(message);
+      if (!parsedAuth.ok) {
+        if (parsedAuth.error === "too_large") {
+          ws.close(1009, "Frame too large");
+          return;
+        }
+        this.safeSend(ws, JSON.stringify({ type: "wormhole_error", error: "unauthorized" }));
+        ws.close(4401, "Unauthorized");
+        return;
+      }
+      const candidateHash = await sha256Hex(parsedAuth.guestProof);
+      const proofs = await this.getGuestProofs(now);
+      const latestRoomState = await this.getRoomState();
+      if (ws.readyState !== WebSocket.OPEN) {
+        return;
+      }
+      // Re-read attachment after awaits so concurrent guest_auth frames cannot double-auth or close as pool_full.
+      const latestMeta = ws.deserializeAttachment() as SocketAttachment | null;
+      if (!latestMeta || latestMeta.role !== "guest") {
+        return;
+      }
+      if (latestMeta.authenticated) {
+        ws.close(1008, "Unexpected auth frame");
+        return;
+      }
+      const matched = findMatchingGuestProof(
+        proofs,
+        candidateHash,
+        Date.now(),
+        timingSafeEqualHex
+      );
+      if (!matched) {
+        this.safeSend(ws, JSON.stringify({ type: "wormhole_error", error: "unauthorized" }));
+        ws.close(4401, "Unauthorized");
+        return;
+      }
+      if (this.getOpenAuthenticatedGuests().length >= MAX_GUESTS_PER_ROOM) {
+        this.safeSend(ws, JSON.stringify({ type: "wormhole_error", error: "pool_full" }));
+        ws.close(1013, "Guest pool full");
+        return;
+      }
+      const nextMeta: GuestSocketAttachment = {
+        role: "guest",
+        peerId: meta.peerId,
+        connectedAt: meta.connectedAt,
+        authenticated: true,
+        proofHash: matched.proofHash,
+      };
+      ws.serializeAttachment(nextMeta);
+      const currentHost = latestRoomState
+        ? this.getCurrentOpenHost(latestRoomState.currentHostId)
+        : null;
+      this.safeSend(
+        ws,
+        JSON.stringify({
+          type: "wormhole_auth",
+          status: "ok",
+          peer_id: meta.peerId,
+          host_online: currentHost !== null,
+        })
+      );
+      this.safeSend(
+        ws,
+        JSON.stringify({
+          type: "wormhole_peer",
+          role: "host",
+          online: currentHost !== null,
+        })
+      );
+      if (currentHost) {
+        this.safeSend(
+          currentHost,
+          JSON.stringify({
+            type: "wormhole_peer",
+            role: "guest",
+            online: true,
+            peer_id: meta.peerId,
+          })
+        );
+      }
+      return;
+    }
+
+    if (message === '{"type":"wormhole_ping"}') {
+      this.safeSend(ws, '{"type":"wormhole_pong"}');
+      return;
+    }
+
+    // Never forward an auth frame to the host, so guest_proof stays off the host wire.
+    if (isGuestAuthEnvelope(message)) {
+      ws.close(1008, "Unexpected auth frame");
+      return;
+    }
+
+    // Check wrapped size before charging rate limit so framing or escaping never spends quota.
+    const routed = JSON.stringify({
+      type: "wormhole_frame",
+      role: "guest",
+      peer_id: meta.peerId,
+      envelope: message,
+    });
+    if (utf8ByteLength(routed) > MAX_GUEST_FRAME_BYTES) {
+      ws.close(1009, "Frame too large");
+      return;
+    }
+
+    const proofs = await this.getGuestProofs(now);
+    if (ws.readyState !== WebSocket.OPEN) {
+      return;
+    }
+    const stillValid =
+      meta.proofHash !== null &&
+      findMatchingGuestProof(proofs, meta.proofHash, Date.now(), timingSafeEqualHex) !== null;
+    if (!stillValid || meta.proofHash === null) {
+      const currentHost = roomState ? this.getCurrentOpenHost(roomState.currentHostId) : null;
+      this.closeGuestSocket(ws, meta, 4401, "Guest revoked", currentHost);
+      return;
+    }
+
+    if (!(await this.consumeGuestQuota(meta.proofHash, proofs, Date.now()))) {
+      this.safeSend(ws, JSON.stringify({ type: "wormhole_error", error: "rate_limited" }));
+      ws.close(1008, "Rate limited");
+      return;
+    }
+
+    const host = roomState ? this.getCurrentOpenHost(roomState.currentHostId) : null;
+    if (!host) {
+      this.safeSend(
+        ws,
+        JSON.stringify({ type: "wormhole_peer", role: "host", online: false })
+      );
+      return;
+    }
+
+    this.safeSend(host, routed);
+  }
+
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
     const meta = ws.deserializeAttachment() as SocketAttachment | null;
     if (!meta) {
       ws.close(1008, "Missing session metadata");
+      return;
+    }
+
+    if (meta.role === "guest") {
+      const roomState = await this.getRoomState();
+      await this.handleGuestMessage(ws, meta, message, roomState);
       return;
     }
 
@@ -809,14 +1243,36 @@ export class WormholeRoom implements DurableObject {
     const targetPeerId = parsed.peer_id;
     const targets = this.getOpenSockets(peerTag(targetPeerId)).filter((candidate) => {
       const candidateMeta = candidate.deserializeAttachment() as SocketAttachment | null;
-      return (
-        candidateMeta !== null &&
-        candidateMeta.role === "client" &&
-        candidateMeta.peerId === targetPeerId
-      );
+      if (!candidateMeta || candidateMeta.peerId !== targetPeerId) {
+        return false;
+      }
+      if (candidateMeta.role === "client") {
+        return true;
+      }
+      return candidateMeta.role === "guest" && candidateMeta.authenticated;
     });
     if (targets.length === 1) {
-      this.safeSend(targets[0], parsed.envelope);
+      const target = targets[0];
+      const targetMeta = target.deserializeAttachment() as SocketAttachment | null;
+      if (targetMeta?.role === "guest") {
+        if (utf8ByteLength(parsed.envelope) > MAX_GUEST_FRAME_BYTES) {
+          this.closeGuestSocket(target, targetMeta, 1009, "Frame too large", ws);
+          return;
+        }
+        const proofs = await this.getGuestProofs(Date.now());
+        if (target.readyState !== WebSocket.OPEN) {
+          return;
+        }
+        const stillValid =
+          targetMeta.proofHash !== null &&
+          findMatchingGuestProof(proofs, targetMeta.proofHash, Date.now(), timingSafeEqualHex) !==
+            null;
+        if (!stillValid) {
+          this.closeGuestSocket(target, targetMeta, 4401, "Guest revoked", ws);
+          return;
+        }
+      }
+      this.safeSend(target, parsed.envelope);
     }
   }
 
@@ -829,10 +1285,31 @@ export class WormholeRoom implements DurableObject {
   }
 
   async alarm(): Promise<void> {
+    const now = Date.now();
+    const roomState = await this.getRoomState();
+    const activeProofs = await this.getGuestProofs(now);
+    const currentHost = roomState ? this.getCurrentOpenHost(roomState.currentHostId) : null;
+    this.sweepGuestSockets(now, activeProofs, currentHost);
+
     const openHosts = this.getOpenSockets(HOST_TAG);
     if (openHosts.length > 0) {
-      // Room is still actively hosted; extend expiration by another 30 days.
-      await this.state.storage.setAlarm(Date.now() + ROOM_EXPIRY_MS);
+      // Room is still actively hosted; slide expiry only when halfway elapsed to avoid churn on guest sweeps.
+      let roomExpiresAtMs = roomState?.roomExpiresAtMs;
+      if (
+        roomState &&
+        (roomExpiresAtMs === undefined || now >= roomExpiresAtMs - ROOM_EXPIRY_MS / 2)
+      ) {
+        roomExpiresAtMs = now + ROOM_EXPIRY_MS;
+        await this.putRoomState({ ...roomState, roomExpiresAtMs });
+      }
+      await this.scheduleNextAlarm(now, roomExpiresAtMs ?? now + ROOM_EXPIRY_MS);
+      return;
+    }
+
+    const roomExpiresAtMs = roomState?.roomExpiresAtMs ?? 0;
+    if (roomState && now < roomExpiresAtMs) {
+      // Early wakeup for a guest auth timeout sweep; keep the existing room expiry deadline.
+      await this.scheduleNextAlarm(now, roomExpiresAtMs);
       return;
     }
 
@@ -843,7 +1320,16 @@ export class WormholeRoom implements DurableObject {
         // ignore
       }
     }
+    for (const guest of this.state.getWebSockets(GUEST_TAG)) {
+      try {
+        guest.close(1001, "Room expired");
+      } catch {
+        // ignore
+      }
+    }
     this.roomStateCache = null;
+    this.guestProofsCache = null;
+    this.guestRateCache = null;
     this.lastActivity.clear();
     await this.state.storage.deleteAll();
   }
@@ -867,6 +1353,26 @@ export class WormholeRoom implements DurableObject {
             role: "host",
             online: false,
           });
+          this.broadcastAuthenticatedGuests({
+            type: "wormhole_peer",
+            role: "host",
+            online: false,
+          });
+        }
+      }
+    } else if (meta.role === "guest") {
+      if (meta.authenticated) {
+        const currentHost = roomState ? this.getCurrentOpenHost(roomState.currentHostId) : null;
+        if (currentHost) {
+          this.safeSend(
+            currentHost,
+            JSON.stringify({
+              type: "wormhole_peer",
+              role: "guest",
+              online: false,
+              peer_id: meta.peerId,
+            })
+          );
         }
       }
     } else {
@@ -901,6 +1407,161 @@ export class WormholeRoom implements DurableObject {
   private async putRoomState(next: RoomAuthState): Promise<void> {
     await this.state.storage.put(ROOM_STATE_STORAGE_KEY, next);
     this.roomStateCache = next;
+  }
+
+  private async getGuestProofs(nowMs: number): Promise<GuestProofMap> {
+    const stored =
+      this.guestProofsCache ??
+      (await this.state.storage.get<GuestProofMap>(GUEST_PROOF_HASH_STORAGE_KEY)) ??
+      {};
+    const { active, changed } = pruneExpiredProofs(stored, nowMs);
+    this.guestProofsCache = active;
+    if (changed) {
+      await this.state.storage.put(GUEST_PROOF_HASH_STORAGE_KEY, active);
+      const currentRates = await this.loadGuestRates();
+      const prunedRates = pruneGuestRateMap(currentRates, active, nowMs);
+      this.guestRateCache = prunedRates.active;
+      if (prunedRates.changed) {
+        await this.state.storage.put(GUEST_RATE_STORAGE_KEY, prunedRates.active);
+      }
+    }
+    return active;
+  }
+
+  private async putGuestProofs(next: GuestProofMap): Promise<void> {
+    await this.state.storage.put(GUEST_PROOF_HASH_STORAGE_KEY, next);
+    this.guestProofsCache = next;
+  }
+
+  private async loadGuestRates(): Promise<GuestRateMap> {
+    if (this.guestRateCache !== null) {
+      return this.guestRateCache;
+    }
+    const loaded = (await this.state.storage.get<GuestRateMap>(GUEST_RATE_STORAGE_KEY)) ?? {};
+    if (this.guestRateCache === null) {
+      this.guestRateCache = loaded;
+    }
+    return this.guestRateCache;
+  }
+
+  private async consumeGuestQuota(
+    proofHash: string,
+    activeProofs: GuestProofMap,
+    nowMs: number
+  ): Promise<boolean> {
+    const current = await this.loadGuestRates();
+    const { allowed, next, changed } = consumeGuestRateEntry(
+      current,
+      proofHash,
+      activeProofs,
+      nowMs
+    );
+    this.guestRateCache = next;
+    if (changed) {
+      await this.state.storage.put(GUEST_RATE_STORAGE_KEY, next);
+    }
+    return allowed;
+  }
+
+  private async scheduleNextAlarm(nowMs: number, roomExpiresAtMs: number): Promise<void> {
+    let nextAlarmMs = roomExpiresAtMs;
+    for (const sock of this.getOpenSockets(GUEST_TAG)) {
+      const meta = sock.deserializeAttachment() as SocketAttachment | null;
+      if (meta && meta.role === "guest" && !meta.authenticated) {
+        const authDeadline = Math.max(nowMs, meta.connectedAt + GUEST_AUTH_TIMEOUT_MS);
+        if (authDeadline < nextAlarmMs) {
+          nextAlarmMs = authDeadline;
+        }
+      }
+    }
+    await this.state.storage.setAlarm(nextAlarmMs);
+  }
+
+  private getOpenAuthenticatedGuests(): WebSocket[] {
+    return this.getOpenSockets(GUEST_TAG).filter((sock) => {
+      const meta = sock.deserializeAttachment() as SocketAttachment | null;
+      return meta !== null && meta.role === "guest" && meta.authenticated;
+    });
+  }
+
+  private broadcastAuthenticatedGuests(payload: Record<string, unknown>): void {
+    const raw = JSON.stringify(payload);
+    for (const sock of this.getOpenAuthenticatedGuests()) {
+      this.safeSend(sock, raw);
+    }
+  }
+
+  private sweepGuestSockets(
+    nowMs: number,
+    activeProofs: GuestProofMap,
+    currentHost: WebSocket | null
+  ): WebSocket[] {
+    const remaining: WebSocket[] = [];
+    for (const sock of this.getOpenSockets(GUEST_TAG)) {
+      const meta = sock.deserializeAttachment() as SocketAttachment | null;
+      if (!meta || meta.role !== "guest") {
+        continue;
+      }
+      if (!meta.authenticated) {
+        if (nowMs - meta.connectedAt >= GUEST_AUTH_TIMEOUT_MS) {
+          this.closeGuestSocket(sock, meta, 4401, "Guest auth timeout", currentHost);
+          continue;
+        }
+        remaining.push(sock);
+        continue;
+      }
+      const valid =
+        meta.proofHash !== null &&
+        findMatchingGuestProof(activeProofs, meta.proofHash, nowMs, timingSafeEqualHex) !== null;
+      if (!valid) {
+        this.closeGuestSocket(sock, meta, 4401, "Guest revoked", currentHost);
+        continue;
+      }
+      remaining.push(sock);
+    }
+    return remaining;
+  }
+
+  private closeGuestSocketsByHash(proofHash: string, currentHost: WebSocket | null): number {
+    let closed = 0;
+    for (const sock of this.getOpenSockets(GUEST_TAG)) {
+      const meta = sock.deserializeAttachment() as SocketAttachment | null;
+      if (
+        meta &&
+        meta.role === "guest" &&
+        meta.proofHash !== null &&
+        timingSafeEqualHex(meta.proofHash, proofHash)
+      ) {
+        this.closeGuestSocket(sock, meta, 4401, "Guest revoked", currentHost);
+        closed += 1;
+      }
+    }
+    return closed;
+  }
+
+  private closeGuestSocket(
+    ws: WebSocket,
+    meta: GuestSocketAttachment,
+    code: number,
+    reason: string,
+    currentHost: WebSocket | null
+  ): void {
+    try {
+      ws.close(code, reason);
+    } catch {
+      // ignore
+    }
+    if (meta.authenticated && currentHost) {
+      this.safeSend(
+        currentHost,
+        JSON.stringify({
+          type: "wormhole_peer",
+          role: "guest",
+          online: false,
+          peer_id: meta.peerId,
+        })
+      );
+    }
   }
 
   private getOpenSockets(tag: string): WebSocket[] {
