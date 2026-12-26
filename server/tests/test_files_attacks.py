@@ -314,6 +314,7 @@ def test_two_writers_never_lose_what_was_typed(tmp_path: Path) -> None:
     end = time.monotonic() + seconds
     others: list[str] = []
     failed: list[BaseException] = []
+    stop = threading.Event()
 
     def program() -> None:
         """It knows about the person only what it reads. So it takes its line out and puts it back in, by
@@ -321,7 +322,7 @@ def test_two_writers_never_lose_what_was_typed(tmp_path: Path) -> None:
         chance = random.Random(seed + 1)
         number = 0
         try:
-            while time.monotonic() < end:
+            while not stop.is_set():
                 time.sleep(chance.random() * 0.06)
                 with writing:
                     now = file.read_text().split("\n")
@@ -357,7 +358,8 @@ def test_two_writers_never_lose_what_was_typed(tmp_path: Path) -> None:
     disk._swap_in = swap  # type: ignore[assignment]
     try:
         other.start()
-        while time.monotonic() < end:
+        # Give each writer its full share even if the Mac was busy.
+        while not failed and (time.monotonic() < end or saves <= 20 or len(others) <= 20):
             lines = text.split("\n")
             line = f"mine {len(typed)}"
             lines.insert(chance.randrange(len(lines)), line)
@@ -383,8 +385,9 @@ def test_two_writers_never_lose_what_was_typed(tmp_path: Path) -> None:
             here = set(text.split("\n"))
             assert here.issuperset(typed), "Something that was typed is gone"
     finally:
-        disk._swap_in = real
+        stop.set()
         other.join()
+        disk._swap_in = real
     assert not failed, failed
     final = set(file.read_text().split("\n")) | set(text.split("\n"))
     assert final.issuperset(typed) and set(file.read_text().split("\n")).issuperset(others)
@@ -455,7 +458,7 @@ def test_thousands_of_edits_at_the_worst_moment(tmp_path: Path, monkeypatch: pyt
     monkeypatch.setattr(disk, "_rename", rename)
     runs = asked = 0
     end = time.monotonic() + seconds
-    while time.monotonic() < end:
+    while time.monotonic() < end or runs <= 100:
         runs += 1
         base = "\n".join(chance.choice(["", "}", "a", "b", f"l{chance.randrange(9)}"]) for _ in range(chance.randrange(1, 25)))
         file.write_text(base)
@@ -471,6 +474,8 @@ def test_thousands_of_edits_at_the_worst_moment(tmp_path: Path, monkeypatch: pyt
                 break
             except disk.Changed:
                 continue
+        else:
+            pytest.fail("All 20 save attempts raced with another edit")
         now = file.read_text()
         assert set(theirs) <= set(now.split("\n")), "Something of the other one is gone"
         if saved.state == "clash":
