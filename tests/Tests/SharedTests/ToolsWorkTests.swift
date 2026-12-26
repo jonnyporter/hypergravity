@@ -412,9 +412,9 @@ struct ToolsWorkTests {
         let longName = "very-long-skill-name-" + String(repeating: "x", count: 40)
         let projectSkill = ToolSkill(id: "p1", name: "swift-checks", description: "Runs tests", source: .project, scope: .project)
         let duplicateGlobal = ToolSkill(id: "g1", name: "SWIFT-CHECKS", description: "Global copy", source: .claude, scope: .global)
-        let disabled = ToolSkill(id: "g2", name: "swift-off", enabled: false, source: .claude)
-        let hidden = ToolSkill(id: "g3", name: "swift-hidden", isHidden: true, source: .codex)
-        let shadowed = ToolSkill(id: "g4", name: "swift-shadow", shadowedBy: "p1", source: .claude)
+        let disabled = ToolSkill(id: "g2", name: "swift-off", source: .claude, enabled: false)
+        let hidden = ToolSkill(id: "g3", name: "swift-hidden", source: .codex, isHidden: true)
+        let shadowed = ToolSkill(id: "g4", name: "swift-shadow", source: .claude, shadowedBy: "p1")
         let longSkill = ToolSkill(id: "g5", name: longName, source: .codex)
         let skills = [shadowed, disabled, duplicateGlobal, hidden, projectSkill, longSkill]
 

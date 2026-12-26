@@ -854,6 +854,7 @@ struct QueuedSteer: Codable, Identifiable, Equatable, Sendable {
     let mode: SteerMode
     var imageDataURLs: [String]
     let createdAt: String
+    var attachments: [MessageAttachment] = []
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -861,6 +862,7 @@ struct QueuedSteer: Codable, Identifiable, Equatable, Sendable {
         case mode
         case imageDataURLs = "image_data_urls"
         case createdAt = "created_at"
+        case attachments
     }
 
     init(
@@ -868,13 +870,15 @@ struct QueuedSteer: Codable, Identifiable, Equatable, Sendable {
         content: String,
         mode: SteerMode = .queue,
         imageDataURLs: [String] = [],
-        createdAt: String = ""
+        createdAt: String = "",
+        attachments: [MessageAttachment] = []
     ) {
         self.id = id
         self.content = content
         self.mode = mode
         self.imageDataURLs = imageDataURLs
         self.createdAt = createdAt
+        self.attachments = attachments
     }
 
     init(from decoder: Decoder) throws {
@@ -885,6 +889,7 @@ struct QueuedSteer: Codable, Identifiable, Equatable, Sendable {
         mode = SteerMode(rawValue: rawMode) ?? .queue
         imageDataURLs = try c.decodeIfPresent([String].self, forKey: .imageDataURLs) ?? []
         createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt) ?? ""
+        attachments = MessageAttachment.capped(c.kindly(all: .attachments))
     }
 }
 
@@ -1244,12 +1249,18 @@ struct ChangedFileItem: Codable, Identifiable, Equatable, Sendable {
     var isFine: Bool?
     /// Canonical server hunks; empty from an older helper.
     var parts: [FilePart]
+    /// Structural word diff sentences for binary documents; empty from an older helper.
+    var docDiff: [String]
+    /// Additional document diff lines beyond `docDiff`.
+    var docDiffMore: Int
 
     enum CodingKeys: String, CodingKey {
         case path, status, diff, parts
         case isOwn = "is_own"
         case contentHash = "content_hash"
         case isFine = "is_fine"
+        case docDiff = "doc_diff"
+        case docDiffMore = "doc_diff_more"
     }
 
     init(
@@ -1259,7 +1270,9 @@ struct ChangedFileItem: Codable, Identifiable, Equatable, Sendable {
         isOwn: Bool? = nil,
         contentHash: String? = nil,
         isFine: Bool? = nil,
-        parts: [FilePart] = []
+        parts: [FilePart] = [],
+        docDiff: [String] = [],
+        docDiffMore: Int = 0
     ) {
         self.path = path
         self.status = status
@@ -1268,6 +1281,8 @@ struct ChangedFileItem: Codable, Identifiable, Equatable, Sendable {
         self.contentHash = contentHash
         self.isFine = isFine
         self.parts = parts
+        self.docDiff = docDiff
+        self.docDiffMore = docDiffMore
     }
 
     init(from decoder: Decoder) throws {
@@ -1279,6 +1294,8 @@ struct ChangedFileItem: Codable, Identifiable, Equatable, Sendable {
         contentHash = c.kindly(.contentHash)
         isFine = c.kindly(.isFine)
         parts = c.kindly(all: .parts)
+        docDiff = (c.kindly(all: .docDiff) as [String]).filter { !$0.isEmpty }
+        docDiffMore = max(0, c.kindly(.docDiffMore) ?? 0)
     }
 
     var fileName: String {
@@ -1744,6 +1761,8 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
     var byHand: [String] = []
     /// Line comments attached when this message was sent.
     var comments: [LineComment] = []
+    /// Structured attachments (such as captured windows) sent with this message.
+    var attachments: [MessageAttachment] = []
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -1752,6 +1771,7 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
         case asked
         case byHand = "by_hand"
         case comments
+        case attachments
         case content
         case reasoningContent = "reasoning_content"
         case imageDataURLs = "image_data_urls"
@@ -1771,7 +1791,8 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
         createdAt: String = ISO8601DateFormatter().string(from: Date()),
         thinkingSeconds: Double? = nil,
         byHand: [String] = [],
-        comments: [LineComment] = []
+        comments: [LineComment] = [],
+        attachments: [MessageAttachment] = []
     ) {
         self.id = id
         self.sessionID = sessionID
@@ -1784,6 +1805,7 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
         self.thinkingSeconds = thinkingSeconds
         self.byHand = byHand
         self.comments = comments
+        self.attachments = attachments
     }
 
     init(from decoder: Decoder) throws {
@@ -1801,6 +1823,7 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
         asked = try? c.decodeIfPresent(Asked.self, forKey: .asked)
         byHand = (c.kindly(all: .byHand) as [String]).filter { !$0.isEmpty }
         comments = c.kindly(all: .comments)
+        attachments = MessageAttachment.capped(c.kindly(all: .attachments))
     }
 }
 
@@ -2034,8 +2057,8 @@ struct QuestionAnswerResponse: Codable, Sendable {
 // MARK: - WebSocket Events
 
 enum ClientEvent: Encodable, Sendable {
-    case sendMessage(content: String, images: [String])
-    case steer(content: String, mode: SteerMode, images: [String])
+    case sendMessage(content: String, images: [String], attachments: [MessageAttachment])
+    case steer(content: String, mode: SteerMode, images: [String], attachments: [MessageAttachment])
     case cancelSteer(steerID: String)
     case approvalDecision(approvalID: String, decision: ApprovalDecision)
     case questionAnswer(questionID: String, answer: String)
@@ -2043,10 +2066,20 @@ enum ClientEvent: Encodable, Sendable {
     case stopGeneration
     case ping
 
+    /// Keeps existing two- and three-argument call sites working without Swift enum defaults.
+    static func sendMessage(content: String, images: [String]) -> ClientEvent {
+        .sendMessage(content: content, images: images, attachments: [])
+    }
+
+    static func steer(content: String, mode: SteerMode, images: [String]) -> ClientEvent {
+        .steer(content: content, mode: mode, images: images, attachments: [])
+    }
+
     private enum CodingKeys: String, CodingKey {
         case type
         case content
         case images
+        case attachments
         case mode
         case steerID = "steer_id"
         case approvalID = "approval_id"
@@ -2060,15 +2093,21 @@ enum ClientEvent: Encodable, Sendable {
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         switch self {
-        case let .sendMessage(content, images):
+        case let .sendMessage(content, images, attachments):
             try c.encode("send_message", forKey: .type)
             try c.encode(content, forKey: .content)
             try c.encode(images, forKey: .images)
-        case let .steer(content, mode, images):
+            if !attachments.isEmpty {
+                try c.encode(MessageAttachment.capped(attachments), forKey: .attachments)
+            }
+        case let .steer(content, mode, images, attachments):
             try c.encode("steer", forKey: .type)
             try c.encode(content, forKey: .content)
             try c.encode(mode, forKey: .mode)
             try c.encode(images, forKey: .images)
+            if !attachments.isEmpty {
+                try c.encode(MessageAttachment.capped(attachments), forKey: .attachments)
+            }
         case let .cancelSteer(steerID):
             try c.encode("cancel_steer", forKey: .type)
             try c.encode(steerID, forKey: .steerID)

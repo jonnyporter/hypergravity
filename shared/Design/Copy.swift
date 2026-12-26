@@ -3573,6 +3573,128 @@ enum Copy {
             return parts.joined(separator: ", ")
         }
     }
+
+    // MARK: - Documents, media, formulas, and sandboxed previews
+
+    enum Docs {
+        // words: draft
+        static func rowsRange(start: Int, end: Int, total: Int) -> String {
+            "Rows \(CountWords.number(start)) to \(CountWords.number(end)) of \(CountWords.number(total))"
+        }
+        // words: draft
+        static let emptySheet = "This sheet is empty."
+        // words: draft
+        static let editAsText = "Edit as text"
+        // words: draft
+        static let tooLargeToEditAsText = "Too large to edit as text."
+        // words: draft
+        static func archiveItems(shown: Int, total: Int) -> String {
+            let unit = total == 1 ? "item" : "items"
+            return "\(CountWords.number(shown)) of \(CountWords.number(total)) \(unit)"
+        }
+        // words: draft
+        static let emptyArchive = "This archive is empty."
+        // words: draft
+        static let unsafeEntry = "Skipped, unsafe path"
+        // words: draft
+        static let entryTooLarge = "Entry is too large to preview safely."
+        // words: draft
+        static let unsupportedArchive = "Can’t list this archive format. Open it on your Mac."
+        // words: draft
+        static let openingDocument = "Opening document"
+        // words: draft
+        static let readingRows = "Reading rows"
+        // words: draft
+        static let loadingPreview = "Loading preview"
+        // words: draft
+        static let openingEntry = "Opening entry"
+        // words: draft
+        static func download(_ size: String) -> String { "Download \(size)" }
+        // words: draft
+        static let showMore = "Show more"
+        // words: draft
+        static let showFewer = "Show fewer"
+        // words: draft
+        static func pageOf(current: Int, total: Int) -> String {
+            "Page \(CountWords.number(current)) of \(CountWords.number(total))"
+        }
+        // words: draft
+        static let blankPDFPage = "No readable text on this page."
+        // words: draft
+        static let passwordProtectedPDF = "This PDF is password-protected."
+        // words: draft
+        static let couldNotOpenFile = "Couldn’t open this file. It stayed unchanged on disk."
+        // words: draft
+        static let lostConnection = "Lost connection to Mac"
+        // words: draft
+        static let tryAgain = "Try again"
+        // words: draft
+        static let cancel = "Cancel"
+        // words: draft
+        static let pressPlay = "Press play to start"
+        // words: draft
+        static let openInDefaultApp = "Open in default app"
+        // words: draft
+        static let showInFinder = "Show in Finder"
+        // words: draft
+        static let changedUncompared = "Changed, couldn’t compare contents"
+        // words: draft
+        static func moreDiffLines(_ count: Int) -> String { CountWords.more(count) }
+        // words: draft
+        static let remoteImageNotLoaded = "Remote image not loaded."
+        // words: draft
+        static let openImageInBrowser = "Open image in browser"
+        // words: draft
+        static let copyLaTeX = "Copy LaTeX"
+        // words: draft
+        static let mathRenderFallback = "Couldn’t draw formula, showing source."
+        // words: draft
+        static let interactivePreview = "Interactive preview"
+        // words: draft
+        static let sandboxCaption = "No network, no file access"
+        // words: draft
+        static let expand = "Expand"
+        // words: draft
+        static let collapse = "Collapse"
+        // words: draft
+        static func openLinkTitle(_ host: String) -> String { "Open \(host) in your browser?" }
+        // words: draft
+        static let openLink = "Open link"
+        // words: draft
+        static let replaceDraft = "Replace draft"
+        // words: draft
+        static let appendDraft = "Append"
+        // words: draft
+        static func toolConfirm(app: String, tool: String) -> String { "\(app) app wants to run \(tool)" }
+        // words: draft
+        static let waitingForApproval = "Waiting for approval"
+        // words: draft
+        static let allow = "Allow"
+        // words: draft
+        static let deny = "Deny"
+        // words: draft
+        static let captureWindow = "Capture window"
+        // words: draft
+        static let captureHint = "Click a window, or press Esc."
+        // words: draft
+        static let capturePermissionTitle = "Allow window capture?"
+        // words: draft
+        static let capturePermissionNote = "Hypergravity needs Screen Recording to capture the window you click, and Accessibility to read its text. Nothing leaves your Mac until you send."
+        // words: draft
+        static let captureBlockedApp = "This app can’t be captured for your privacy."
+        // words: draft
+        static func windowChip(app: String, size: String) -> String { "Window: \(app), text \(size)" }
+        // words: draft
+        static let updateMacForPreviews = "Update Hypergravity on your Mac for previews."
+        // words: draft
+        static func readingDoc(_ name: String) -> String { "Reading \(name)" }
+        // words: draft
+        static func writingDoc(_ name: String) -> String { "Writing \(name)" }
+        // words: draft
+        static func ocrPage(_ page: Int, of name: String) -> String {
+            "Running OCR on page \(CountWords.number(page)) of \(name)"
+        }
+    }
 }
 
 // MARK: - Agent management and external MCP
