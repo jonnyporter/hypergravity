@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import sys
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -14,6 +15,7 @@ from . import muse
 from .drafts import Costs
 from .helper import Helper
 from .networks import open_networks
+from .neural import NoNeural
 from .pictures import Eyes
 from .prompt import whole
 from .state import State
@@ -85,6 +87,12 @@ class Machine:
             self.watch.begin(lambda share: told(int(share * len(tokens))))
             logits = self._pass(state, ids, last_only=True, **given)
             mx.eval(*([logits] if is_last else []), state.arrays())
+        except NoNeural as why:
+            # The graphics chip does it alone from now on.
+            print(f"without the Neural Engine: {why}", file=sys.stderr, flush=True)
+            state.return_to(place)
+            self._quick.pair = None
+            return self._read_piece(state, tokens, told, is_last)
         except BaseException:
             state.return_to(place)
             raise
@@ -128,6 +136,12 @@ class Machine:
     @property
     def helper_most(self) -> int:
         return self.helper.most if self.helper else 0
+
+    def rest(self) -> None:
+        """Gives back the memory that only makes things quicker, until somebody wants something."""
+        if self._quick and self._quick.pair:
+            self._quick.pair.rest()
+        mx.clear_cache()
 
     def write(self, state: State, first: mx.array, how: How) -> Writer:
         return Writer(self, state, first, how)

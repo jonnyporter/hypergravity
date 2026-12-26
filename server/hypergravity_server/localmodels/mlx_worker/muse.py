@@ -10,7 +10,9 @@ from __future__ import annotations
 from typing import Any
 
 import mlx.core as mx
-import mlx.nn as nn
+
+from . import pair
+from .window import causal
 
 # Threads that share one token.
 _THREADS = 512
@@ -121,15 +123,6 @@ def _gated(found: mx.array, gate: mx.array) -> mx.array:
     return found * mx.sigmoid(gate)
 
 
-@mx.compile
-def _opened(gate: mx.array, up: mx.array) -> mx.array:
-    return nn.silu(gate) * up
-
-
-def _feed_forward(mlp: Any, x: mx.array) -> mx.array:
-    return mlp.down_proj(_opened(mlp.gate_proj(x), mlp.up_proj(x)))
-
-
 class QuickMuse:
     """Stands in for the library's text model, with its weights."""
 
@@ -138,45 +131,55 @@ class QuickMuse:
         self.layers = model.layers
         # While it reads, only what comes after the last token is wanted.
         self.last_only = False
+        # Reads long texts with the Neural Engine beside the graphics chip.
+        self.pair = pair.Pair(self.layers) if pair.fits(self.layers) else None
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._model, name)
 
     def __call__(self, inputs: mx.array | None, cache: list[Any], inputs_embeds: mx.array | None = None, **_: Any) -> mx.array:
-        from mlx_vlm.models.base import create_attention_mask
-
-        model = self._model
+        model, watch, end = self._model, self.layers[0].watch, len(self.layers) - 1
         hidden = inputs_embeds if inputs_embeds is not None else model.embed_norm(model.embed_tokens(inputs))
-        everything = create_attention_mask(hidden, cache[model.full_attention_idx])
-        window = create_attention_mask(hidden, cache[model.sliding_attention_idx], window_size=model.sliding_window)
+        only = self.last_only and end not in watch.wanted
+        if only and self.pair and pair.LEAST <= hidden.shape[1] <= pair.MOST:
+            return model.norm(self._read_with_both(hidden, cache, watch))
         x = self.layers[0].input_layernorm(hidden)
         for number, (layer, kept) in enumerate(zip(self.layers, cache, strict=True)):
-            last = self.last_only and number == len(self.layers) - 1 and number not in layer.watch.wanted
-            found = self._attend(layer, x, window if layer.is_sliding else everything, kept, last)
-            if last:
-                hidden = hidden[:, -1:]
-            hidden, x = add_and_norm(hidden, found, layer.post_attention_layernorm, layer.pre_feedforward_layernorm)
-            following = self.layers[min(number + 1, len(self.layers) - 1)].input_layernorm
-            hidden, x = add_and_norm(hidden, _feed_forward(layer.mlp, x), layer.post_feedforward_layernorm, following)
-            layer.watch.passed(number, hidden)
+            hidden, x = self._layer(number, hidden, x, kept, only and number == end)
+            watch.passed(number, hidden)
         return model.norm(hidden)
 
-    def _attend(self, layer: Any, x: mx.array, mask: Any, kept: Any, last: bool) -> mx.array:
+    def _layer(self, number: int, hidden: mx.array, x: mx.array, kept: Any, last: bool) -> tuple[mx.array, mx.array]:
+        """`x` is what was added up before, brought to its size. Gives back both for the next layer."""
+        layer = self.layers[number]
+        found = self._attend(layer, x, kept, last)
+        if last:
+            hidden = hidden[:, -1:]
+        hidden, x = add_and_norm(hidden, found, layer.post_attention_layernorm, layer.pre_feedforward_layernorm)
+        following = self.layers[min(number + 1, len(self.layers) - 1)].input_layernorm
+        return add_and_norm(hidden, layer.mlp(x), layer.post_feedforward_layernorm, following)
+
+    def _read_with_both(self, hidden: mx.array, cache: list[Any], watch: Any) -> mx.array:
+        pieces = self.pair.read(hidden, cache, lambda *given: self._attend(*given, last=False), add_and_norm, watch)
+        # Of the first piece the last layer only keeps what others may look for.
+        self._attend(self.layers[-1], pieces[0][1], cache[-1], last=True)
+        return self._layer(len(self.layers) - 1, *pieces[1], cache[-1], last=True)[0]
+
+    def _attend(self, layer: Any, x: mx.array, kept: Any, last: bool) -> mx.array:
         """What each token finds in those before it. With `last` only the last one looks, and the
         others are there to be found."""
         how, tokens = layer.self_attn, x.shape[1]
         turns = how.rope._frequencies if how.use_rope else None
         eps, position = how.qk_norm.eps, kept.offset
-        keys, values = how.k_proj(x), how.v_proj(x)
-        keys = heads(keys, how.n_kv_heads, eps=eps, turns=turns, position=position)
-        values = values.reshape(1, tokens, how.n_kv_heads, -1).transpose(0, 2, 1, 3)
+        window = self._model.sliding_window if layer.is_sliding else 0
+        keys = heads(how.k_proj(x), how.n_kv_heads, eps=eps, turns=turns, position=position)
+        values = how.v_proj(x).reshape(1, tokens, how.n_kv_heads, -1).transpose(0, 2, 1, 3)
         keys, values = kept.update_and_fetch(keys, values)
         if last:
-            x, mask, position, tokens = x[:, -1:], None, position + tokens - 1, 1
-            if layer.is_sliding:
-                keys, values = (a[..., -self._model.sliding_window :, :] for a in (keys, values))
+            x, position, tokens = x[:, -1:], position + tokens - 1, 1
+            keys, values = (a[..., -window:, :] for a in (keys, values))
         queries = heads(how.q_proj(x), how.n_heads, eps=eps, turns=turns, position=position, scale=how.qk_scale_factor)
-        found = mx.fast.scaled_dot_product_attention(queries, keys, values, scale=how.scale, mask=mask)
+        found = causal(queries, keys, values, scale=how.scale, window=window)
         gate = how.gate_proj(x).reshape(1, tokens, how.n_heads, -1)
         return how.o_proj(_gated(found.transpose(0, 2, 1, 3), gate).reshape(1, tokens, -1))
 
