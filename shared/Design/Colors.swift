@@ -513,4 +513,6 @@ enum HG {
     static var removedBack: Color { palette.removed.back.color }
 
     static var holeKelvin: Double { palette.kelvin }
+    /// All colours at once, for what mixes its own from them.
+    static var shown: Palette { palette }
 }

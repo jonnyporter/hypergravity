@@ -435,7 +435,8 @@ struct ChatScreen: View {
     }
 
     private func offerTip() {
-        guard tipJar.shouldPresentTipPrompt, !tipJar.hasDonated, isOnTop, !showsReach, !chat.isWorking else { return }
+        // Nobody is asked for something that the App Store does not have.
+        guard tipJar.shouldPresentTipPrompt, !tipJar.hasDonated, !tipJar.products.isEmpty, isOnTop, !showsReach, !chat.isWorking else { return }
         showsTip = true
     }
 
@@ -1349,6 +1350,12 @@ private struct Conversation: View {
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .pullForNews { await chat.socket.refreshNow() }
+                .background {
+                    HoleBehind(
+                        begins: chat.socket.firstWords != nil,
+                        isRead: chat.need != nil || HoleBehind.isRead(items, said: chat.socket.saidFirst)
+                    )
+                }
                 .overlay(alignment: .bottomTrailing) {
                     if !end.isAtEnd {
                         RoundButton(.toEnd, Copy.Screen.labelGoToEnd, isFilled: false) { end.go(animated: !reduceMotion) }
@@ -1606,6 +1613,7 @@ private struct BlankConversation: View {
                         state: .idle, size: size, framing: .open, touch: .turnAndRipple, hasSky: true,
                         isCovered: navigator.path.last != .chat(chat)
                     )
+                    .leavesFromHere()
                     Text(Copy.FirstStart.prompt)
                         .type(.title)
                         .foregroundStyle(HG.ink)

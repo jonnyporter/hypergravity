@@ -411,6 +411,7 @@
 		F1A91C7A79527A74E3339D60 /* IntentPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08C76F3486145C5534E389C4 /* IntentPolicy.swift */; };
 		F3E99B329049BCFCF64EE958 /* NotificationCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 442F9EB5A1A264F1288C06E3 /* NotificationCopy.swift */; };
 		F3FFE5D73A4E99E8480B29E7 /* CodeView+Mac.swift in Sources */ = {isa = PBXBuildFile; fileRef = F30096D7E0655F03E3AA87D7 /* CodeView+Mac.swift */; };
+		F45D0ACD79F28BD6F0F000CE /* HolePhotograph.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3100FD38DF19C7E83B2A1532 /* HolePhotograph.swift */; };
 		F4D35ADCB5D58DA486D8476C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B0E1D88DD1C558B42249D804 /* Assets.xcassets */; };
 		F5D72C5ED1D442A064625FA6 /* MathView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F093CF0B76C2D913D6B62E /* MathView.swift */; };
 		F71E6C0A331470FDBA8042FA /* BlackHolePace.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD5FAF8F0DD6C5C0A87FDF44 /* BlackHolePace.swift */; };
@@ -531,6 +532,7 @@
 		2E56EE58C977FD92D04CFDDC /* Turning.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Turning.swift; sourceTree = "<group>"; };
 		2F8BAC37E63A38098ADBEF0E /* AgentSetup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSetup.swift; sourceTree = "<group>"; };
 		3051B9FBEDC89DC94A8BFFD3 /* Screen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Screen.swift; sourceTree = "<group>"; };
+		3100FD38DF19C7E83B2A1532 /* HolePhotograph.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HolePhotograph.swift; sourceTree = "<group>"; };
 		3148DE845C8EF5C21F34C53D /* RuleDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuleDetailView.swift; sourceTree = "<group>"; };
 		3175DE6DBA2B20DC92CC86EA /* GlanceWidgetsScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlanceWidgetsScreen.swift; sourceTree = "<group>"; };
 		3273384D0B79FB942E9B04B5 /* WorkRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkRow.swift; sourceTree = "<group>"; };
@@ -1163,6 +1165,7 @@
 				9692CA11723C9059DB1027FA /* EditorTheme.swift */,
 				E68224CCDF6090D5C17E0298 /* ExternalRequests.swift */,
 				3BDD6ECB9900C853BDB49361 /* GlanceCopy.swift */,
+				3100FD38DF19C7E83B2A1532 /* HolePhotograph.swift */,
 				CA7C726B58266CA1C2C4BD3B /* HoleSwarm.swift */,
 				391029F0D103FAE9B632FC81 /* IconBody.swift */,
 				E510AFE7F3C618A871BD1928 /* IconButton.swift */,
@@ -1835,6 +1838,7 @@
 				36957F3A226467D05CAFD67C /* GlanceWidgetsScreen.swift in Sources */,
 				12BEDC960E0DE00388D0DA91 /* HeadphoneAction.swift in Sources */,
 				C0D099138958AA583E772FE9 /* HeadphoneRemote.swift in Sources */,
+				F45D0ACD79F28BD6F0F000CE /* HolePhotograph.swift in Sources */,
 				29146E23A098389765A73C68 /* HoleSwarm.swift in Sources */,
 				6A22882C81CE8C932AD13295 /* HomeScreen.swift in Sources */,
 				1CC89A7F383E0E5ACD57CBEE /* HypergravityApp.swift in Sources */,

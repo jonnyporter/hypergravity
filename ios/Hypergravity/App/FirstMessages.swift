@@ -87,7 +87,12 @@ final class FirstMessages: ObservableObject {
                     }
                 }
                 let isHere = navigator.path.last == .newSession(draft) || isHomePage && navigator.path.isEmpty
-                if isHere { navigator.replaceTop(with: .chat(chat)) }
+                if isHere {
+                    // The first words and the hole behind them stand in the same places there, so nothing slides.
+                    var cut = Transaction()
+                    cut.disablesAnimations = true
+                    withTransaction(cut) { navigator.replaceTop(with: .chat(chat)) }
+                }
                 draft.letGo(of: message)
                 if draft === open { open = NewSessionDraft() }
                 chat.open()

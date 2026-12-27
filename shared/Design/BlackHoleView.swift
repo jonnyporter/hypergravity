@@ -212,7 +212,7 @@ private final class BlackHoleDynamics {
     private var speed: Double?
     private var brightness = 1.0
     private var kelvin = Palette.warmest
-    private var phase = Double.random(in: 0..<BlackHoleWorld.phasePeriod)
+    private(set) var phase = Double.random(in: 0..<BlackHoleWorld.phasePeriod)
     private var clock = 0.0
     /// What a finger or a refresh adds to the speed. It comes quickly and dies away slowly.
     private var push = 0.0
@@ -229,7 +229,7 @@ private final class BlackHoleDynamics {
     func still(
         state: BlackHoleState, kelvin: Double, orbit: SIMD2<Double>, framing: BlackHoleFraming,
         companion: HoleCompanion? = nil, light: Double = 1, speed: Double? = nil, after seconds: Double = 0,
-        staysInPlace: Bool = false
+        from begin: Double? = nil, staysInPlace: Bool = false
     ) -> Frame {
         let speed = speed ?? state.speed
         self.speed = speed
@@ -238,7 +238,7 @@ private final class BlackHoleDynamics {
         self.companion = companion
         if !staysInPlace {
             turn = (HoleCompanion.stillTurn + seconds / HoleCompanion.period).truncatingRemainder(dividingBy: 1)
-            phase = (BlackHoleWorld.stillPhase + seconds * speed).truncatingRemainder(dividingBy: BlackHoleWorld.phasePeriod)
+            phase = ((begin ?? BlackHoleWorld.stillPhase) + seconds * speed).truncatingRemainder(dividingBy: BlackHoleWorld.phasePeriod)
         }
         self.orbit = orbit
         orbitVelocity = .zero
@@ -361,6 +361,10 @@ struct BlackHoleView: View {
     var hasSky = false
     /// Stops the ray tracing while a sheet lies over it.
     var isCovered = false
+    /// How much higher than usual the camera stands above the disk, in radians. Only for a picture of one moment.
+    var above = 0.0
+    /// How far the gas has turned where such a picture begins.
+    var phase: Double?
     /// For a hole that also leads somewhere.
     var onTap: (() -> Void)?
 
@@ -438,7 +442,7 @@ struct BlackHoleView: View {
         Group {
             if let depthTime {
                 let seconds = depthTime.timeIntervalSinceReferenceDate
-                picture(dynamics.still(state: state, kelvin: kelvin, orbit: .zero, framing: framing, companion: companion, light: light, speed: diskSpeed, after: seconds), quality)
+                picture(dynamics.still(state: state, kelvin: kelvin, orbit: SIMD2(0, above), framing: framing, companion: companion, light: light, speed: diskSpeed, after: seconds, from: phase), quality)
             } else if !isSeen {
                 #if HG_TESTING
                 if let render = Self.bookPicture {
@@ -528,6 +532,8 @@ struct BlackHoleView: View {
 
     private func frame(at date: Date, kelvin: Double) -> BlackHoleDynamics.Frame {
         let drag = drag ?? pull?.drag
+        // Where the page goes on without this view, the gas goes on from here.
+        defer { if hasSky { HoleLeaving.phase = dynamics.phase } }
         return dynamics.advance(
             to: date,
             state: state,

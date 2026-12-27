@@ -20,6 +20,34 @@ import XCTest
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background { HG.background }
             }
+        case "behind-phone", "behind-mac":
+            // A conversation that has just begun: the first words, and an answer after five seconds.
+            let isPhone = name == "behind-phone"
+            return Clip(width: isPhone ? 393 : 900, height: isPhone ? 640 : 700, duration: 8, stills: [0, 0.9, 1.8, 3, 8]) { seconds in
+                VStack(alignment: .leading, spacing: 18) {
+                    Text("Why does the importer skip rows with two dates?")
+                        .type(isPhone ? .body : .macBody).foregroundStyle(HG.ink)
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                        .background(HG.raised, in: .rect(cornerRadius: 16))
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                    if seconds > 5 {
+                        Text("Read 6 files, searched 2 times").type(.small).foregroundStyle(HG.muted)
+                        ForEach(0..<5, id: \.self) { _ in
+                            Text("The parser takes the first column that looks like a date and gives up when a second one follows. I kept the first one and added a test for both orders, so rows like these come in now.")
+                                .type(isPhone ? .body : .macBody).foregroundStyle(HG.ink)
+                        }
+                        Text("Took 42 seconds").type(.small).foregroundStyle(HG.dim)
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, isPhone ? 20 : 110).padding(.top, 24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background {
+                    HoleBehind(leaves: true, isRead: seconds > 5)
+                        .environment(\.depthTime, Date(timeIntervalSinceReferenceDate: seconds))
+                }
+                .background { HG.background }
+            }
         case "depth-1":
             return Clip(width: 280, height: 280, duration: 2) { _ in
                 BlackHoleView(state: .running, size: 280)
