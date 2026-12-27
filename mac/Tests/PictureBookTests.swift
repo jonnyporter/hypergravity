@@ -273,6 +273,21 @@ import XCTest
         }
     }
 
+    func testBlockOrder() {
+        let kinds: [MarkdownBlock.Kind] = [.paragraph("text"), .listItem(indent: 0, marker: "-", text: "one"),
+            .table("|a|"), .code(language: "", code: "let a = 1"), .quote("quoted"),
+            .paragraph("![square](square.png)"), .displayMath("x"), .heading(level: 1, text: "Title"), .rule]
+        for (i, current) in kinds.enumerated() {
+            let block = MarkdownBlock(id: i, kind: current)
+            XCTAssertEqual(block.gap(after: nil), 0)
+            for (j, prior) in kinds.enumerated() {
+                let inside = i == j && (i == 1 || i == 4)
+                XCTAssertEqual(block.gap(after: prior), inside ? Sized.itemGap : Sized.blockGap)
+            }
+        }
+        XCTAssertGreaterThan(Sized.blockGap, Sized.itemGap)
+    }
+
     func testPages() async throws {
         guard let destination = ProcessInfo.processInfo.environment["HG_PICTURE_BOOK"] else { return }
         try registerFonts()

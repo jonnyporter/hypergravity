@@ -299,7 +299,7 @@ struct DocumentPreviewView: View {
     @ViewBuilder
     private var bodyContent: some View {
         if let errorMessage = model.errorMessage {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: Sized.blockGap) {
                 Text(errorMessage)
                     .type(Sized.row)
                     .foregroundStyle(HG.bad)
@@ -318,7 +318,7 @@ struct DocumentPreviewView: View {
             .padding(Sized.side)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } else if let buttonTitle = model.confirmationButtonTitle {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: Sized.blockGap) {
                 Text(Copy.Docs.loadingPreview)
                     .type(Sized.row)
                     .foregroundStyle(HG.muted)
@@ -334,7 +334,7 @@ struct DocumentPreviewView: View {
             .padding(Sized.side)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } else if model.isDownloading {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: Sized.blockGap) {
                 if showsSpinner {
                     HStack(spacing: 10) {
                         OrbitRing(size: 16, dotSize: 4.5, lineWidth: 1.3)
@@ -366,7 +366,7 @@ struct DocumentPreviewView: View {
                 QuickLookPreviewView(url: url)
             }
         } else if model.isCancelled {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: Sized.blockGap) {
                 Button(model.restartButtonTitle) { model.startDownload() }
                     .mainButton(isFilled: false, size: .small)
                 if let onOpenOutside {

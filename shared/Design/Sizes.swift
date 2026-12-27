@@ -79,6 +79,10 @@ enum ScreenWidth {
 
 /// Sizes for what both apps show: for a finger on the phone, for a pointer on the Mac.
 enum Sized {
+    /// Separate blocks of content more than the lines or items within one block.
+    static let blockGap: CGFloat = 18
+    static let itemGap: CGFloat = 8
+
     #if os(macOS)
     static let title = TypeStyle.macTitle
     static let text = TypeStyle.macBody

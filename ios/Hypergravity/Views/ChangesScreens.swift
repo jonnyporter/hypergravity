@@ -358,7 +358,7 @@ struct ChangesScreen: View {
         let actionLayout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
             : AnyLayout(Flow(spacing: 16, lineSpacing: 4))
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: Sized.blockGap) {
             if let readFirst = answer.readFirst {
                 let firstCount = readFirstLineCount(readFirst)
                 if firstCount > 0, readFirst.total > 0 {

@@ -793,7 +793,7 @@ struct ChangesPage: View {
             || !review.summary.isEmpty
             || !review.notes.isEmpty
         if shouldShow {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: Sized.blockGap) {
                 if let problem = conversation.reviewProblem {
                     ProblemLine(text: problem) { conversation.dismissReviewProblem() }
                 }
@@ -836,7 +836,7 @@ struct ChangesPage: View {
                         }
                     }
                     if !buckets.visibleNotes.isEmpty {
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: Sized.itemGap) {
                             ForEach(buckets.visibleNotes) { note in
                                 Button {
                                     jump(to: ChangesTarget(path: note.path, line: note.line), proxy: proxy)

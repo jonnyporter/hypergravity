@@ -28,6 +28,14 @@ struct MarkdownBlock: Identifiable, Equatable, Sendable {
         self.renderKey = renderKey ?? "block:\(id)"
     }
 
+    func gap(after previous: Kind?) -> CGFloat {
+        guard let previous else { return 0 }
+        switch (previous, kind) {
+        case (.listItem, .listItem), (.quote, .quote): return Sized.itemGap
+        default: return Sized.blockGap
+        }
+    }
+
     var isSandboxBlock: Bool {
         switch kind {
         case .sandbox, .mcpApp: return true
@@ -537,7 +545,7 @@ private struct MarkdownTableView: View {
     }
 
     private var grid: some View {
-        Grid(alignment: .topLeading, horizontalSpacing: 18, verticalSpacing: 7) {
+        Grid(alignment: .topLeading, horizontalSpacing: 18, verticalSpacing: Sized.itemGap) {
             GridRow {
                 ForEach(Array(table.header.enumerated()), id: \.offset) { cell($1, color: HG.muted) }
             }
@@ -574,20 +582,23 @@ struct MessageText: View, Equatable {
         let blocks = MarkdownBlockParser.parse(text)
         let plan = MessageSandboxPlan.make(blocks: blocks, mcpApps: mcpApps)
 
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(blocks, id: \.renderKey) { block in
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(blocks.enumerated()), id: \.element.renderKey) { index, block in
                 MarkdownBlockView(
                     kind: block.kind,
                     allowsSandbox: plan.allowedBlockIDs.contains(block.id),
                     allowedInlineSVGIndices: plan.allowedInlineSVGByBlock[block.id] ?? []
                 )
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, block.gap(after: index == 0 ? nil : blocks[index - 1].kind))
             }
             ForEach(Array(zip(plan.shownAppKeys, plan.shownApps)), id: \.0) { key, app in
                 MCPAppCard(descriptor: app)
                     .id(key)
+                    .padding(.top, Sized.blockGap)
             }
             if plan.omittedCount > 0 {
-                Text(Copy.Docs.morePreviews(plan.omittedCount))
+                Text(Copy.Docs.morePreviews(plan.omittedCount)).padding(.top, Sized.itemGap)
                     .type(.label)
                     .foregroundStyle(HG.dim)
             }
@@ -613,7 +624,6 @@ private struct MarkdownBlockView: View {
                 style: level == 1 ? .heading : (level == 2 ? .bar : .rowStrong),
                 allowedInlineSVGIndices: allowedInlineSVGIndices
             )
-            .padding(.top, level <= 2 ? 8 : 4)
             .accessibilityAddTraits(.isHeader)
         case let .listItem(indent, marker, text):
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -638,7 +648,7 @@ private struct MarkdownBlockView: View {
                     .textSelection(.enabled)
             }
         case .rule:
-            Rule().padding(.vertical, 4)
+            Rule()
         case let .code(language, code):
             CodeBlock(language: language, code: code)
         case let .displayMath(latex):
@@ -695,7 +705,7 @@ private struct RichInlineText: View {
             if groups.count == 1, case let .inline(_, inlineSegments) = groups[0] {
                 InlineFlowRun(segments: inlineSegments, style: style, color: color)
             } else {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: Sized.blockGap) {
                     ForEach(groups, id: \.key) { group in
                         switch group {
                         case let .inline(_, inlineSegments):
