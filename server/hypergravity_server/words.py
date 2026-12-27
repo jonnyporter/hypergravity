@@ -4602,4 +4602,8 @@ def sure_push(commits: int) -> str:
 SOLVE_WAITING = _i.Word("SOLVE_WAITING", "Undo paused. Review the changes in the copy.")  # words: draft
 
 
+CLONE_ADDRESS = _i.Word("CLONE_ADDRESS", "Enter owner/name or a Git address using HTTPS or SSH.")  # words: draft
+CLONE_FAILED = _i.Word("CLONE_FAILED", "Git could not fetch this project. Check the address and your Git sign-in on the Mac.")  # words: draft
+CLONE_TAKEN = _i.Word("CLONE_TAKEN", "That folder already exists. Choose another location.")  # words: draft
+CLONE_STOPPED = _i.Word("CLONE_STOPPED", "Stopped fetching the project.")  # words: draft
 __getattr__ = _i.constants(globals())

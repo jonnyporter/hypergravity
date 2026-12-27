@@ -104,6 +104,12 @@ struct FolderChoice: View {
                 }
                 .buttonStyle(.macQuiet())
                 Rule()
+                if let client = app.client, let parent = app.status?.defaultWorkspace ?? app.folders.first {
+                    CloneChoice(client: client, parent: parent) { path in
+                        onChoose(path)
+                        close()
+                    }
+                }
                 SessionRepositoryMenu(client: app.client, path: folder, selection: $repositories)
                 Toggle(isOn: $ownCopy) {
                     MacRowText(title: ChoiceWords.ownCopy, note: ChoiceWords.ownCopyNote, noteLines: nil)

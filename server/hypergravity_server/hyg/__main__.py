@@ -86,6 +86,7 @@ Sessions
   hyg stop               stop the current run
 
 Changes
+  hyg new ADDRESS      fetch a project here, -C FOLDER to choose where
   hyg diff             uncommitted, --turn, --main or --commit ID, --names
   hyg project --repos  list repositories or choose them by relative path
   hyg land --undo      undo a local merge, --only-safe after a partial merge
@@ -271,6 +272,9 @@ def _parsers(*, basic: bool = False) -> dict[str, tuple[argparse.ArgumentParser,
     watch.add_argument("--thoughts", action="store_true")
     watch.add_argument("--json", action="store_true")
     add("stop", c.stop, on_session=True)
+    new = add("new", c.new_project)
+    new.add_argument("address")
+    new.add_argument("--yes", action="store_true")
     diff = add("diff", c.diff, on_session=True)
     diff.add_argument("--names", action="store_true")
     which = diff.add_mutually_exclusive_group()

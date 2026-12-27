@@ -177,6 +177,7 @@ _ROUTES = {
     "POST /api/project/issues": 422,
     "PATCH /api/project/issues/{number}": 422,
     "POST /api/project/publish": _HERE,
+    "POST /api/project/clone": 422,
     "POST /api/project/init": _HERE,
     "GET /api/project/actions": 422,
     "POST /api/project/actions": _HERE,

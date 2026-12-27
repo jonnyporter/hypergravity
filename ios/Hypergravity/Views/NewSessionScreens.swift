@@ -345,6 +345,10 @@ struct FolderScreen: View {
                             .foregroundStyle(HG.ink)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.vertical, 12)
+                        if let client = appState.apiClient {
+                            CloneChoice(client: client, parent: place.currentPath, choose: onChoose)
+                                .padding(.vertical, 8)
+                        }
                         if let parent = place.parentPath, !parent.isEmpty, parent != place.currentPath {
                             row(Copy.Screen.labelUpTo("\(name(parent))"), color: HG.muted) { go(to: parent) }
                         }

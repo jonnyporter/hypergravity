@@ -1770,6 +1770,13 @@ MORE_SECRET = _i.Word("hyg.MORE_SECRET", "Pipe the key or pairing link, or enter
 MORE_HOOK = _i.Word("hyg.MORE_HOOK", "Use --key-file NEW_FILE to save the new hook key with owner-only access.")  # words: draft
 MORE_HOOK_FAILED = _i.Word("hyg.MORE_HOOK_FAILED", "Check the hook in Rules. To replace the key again, choose a new writable file.")  # words: draft
 MORE_REPLACE = _i.Word("hyg.MORE_REPLACE", "Some lines weren’t saved. Check the names and use --replaces NAME for each replacement.")  # words: draft
+CLONE_CONFIRM = _i.Word("hyg.CLONE_CONFIRM", "Fetch this project?")  # words: draft
+
+
+def clone_size(size: int) -> str:
+    return _i.t("hyg.clone_size", "About {size} bytes", size=size)  # words: draft
+
+
 __getattr__ = _i.constants(globals())
 
 

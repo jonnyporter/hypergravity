@@ -1513,6 +1513,28 @@ def through_pager(desk: Desk, lines: list[str]) -> None:
         desk.screen.tell(text)
 
 
+async def new_project(desk: Desk) -> int:
+    from uuid import uuid4
+
+    route = "/api/project/clone"
+    body = {"id": str(uuid4()), "address": desk.args.address, "parent": str(desk.folder)}
+    item = await desk.mac.post(route, {**body, "operation": "preview"})
+    desk.screen.say(plain(item["address"], strict=True))
+    desk.screen.say(plain(item["path"], strict=True))
+    if item.get("size") is not None:
+        desk.screen.say(hyg_words.clone_size(item["size"]))
+    if not await desk.confirm(hyg_words.CLONE_CONFIRM):
+        return DONE
+    try:
+        result = await desk.mac.post(route, {**body, "operation": "fetch"}, limit=1810)
+    except (asyncio.CancelledError, HygProblem):
+        with contextlib.suppress(HygProblem):
+            await desk.mac.post(route, {"operation": "stop", "id": body["id"]})
+        raise
+    desk.screen.tell(plain(result["path"], strict=True))
+    return DONE
+
+
 async def diff(desk: Desk) -> int:
     session = await desk.session()
     scope = "turn" if desk.args.turn else "main" if desk.args.main else desk.args.commit

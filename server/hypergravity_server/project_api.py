@@ -11,6 +11,7 @@ from fastapi import Path as PathParam
 from pydantic import BaseModel, Field
 
 from . import words
+from .clone_project import ClonePlan, CloneRequest, Clones
 from .files.pages import Place
 from .git_api import Session
 from .git_run import GitProblem
@@ -92,6 +93,12 @@ def register_project_routes(app: FastAPI, require_auth: Callable[..., Any]) -> N
     look = [Depends(require_auth), allow("look")]
     change = [Depends(require_auth), allow("all")]
     here = [Depends(require_auth), Depends(require_this_mac), allow("mac_only")]
+
+    clones = Clones()
+
+    @app.post("/api/project/clone", dependencies=change)
+    async def clone(body: CloneRequest) -> ClonePlan | None:
+        return await clones.handle(body)
 
     @app.post("/api/sessions/{session_id}/git/draft", dependencies=look)
     async def draft(session: Session, body: DraftRequest, request: Request) -> Draft:

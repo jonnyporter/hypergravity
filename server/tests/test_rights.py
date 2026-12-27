@@ -160,6 +160,7 @@ _EXPECTED_SCOPES: dict[str, str] = {
     "GET /api/project": "look",
     "PATCH /api/project": "all",
     "GET /api/project/piece": "look",
+    "POST /api/project/clone": "all",
     "POST /api/project/init": "mac_only",
     "GET /api/project/checkpoints": "look",
     "POST /api/project/checkpoints": "all",

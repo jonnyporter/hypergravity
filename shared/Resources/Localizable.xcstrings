@@ -11814,6 +11814,61 @@
         }
       }
     },
+    "Project.fromAddress": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "From a Git address"
+          }
+        }
+      }
+    },
+    "Project.repoAddress": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Git address or owner/name"
+          }
+        }
+      }
+    },
+    "Project.fetchProject": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fetch project"
+          }
+        }
+      }
+    },
+    "Project.fetchQuestion": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fetch this project?"
+          }
+        }
+      }
+    },
+    "Project.fetchUndo": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can remove the new folder in Finder."
+          }
+        }
+      }
+    },
     "Project.changes": {
       "extractionState": "manual",
       "localizations": {

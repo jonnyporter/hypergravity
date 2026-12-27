@@ -20,6 +20,9 @@ PATCH groups/{} models/settings night/settings sessions/{} settings workers/sett
 POST night/plan/reorder night/report/seen night/tasks presence sessions/{}/seen sessions/{}/undo-delete
 PUT devices/me/push keys
 
+# Clone only into a new folder. The picker and hyg show the destination before fetching.
+POST project/clone
+
 # Start work in front of the person. A branch here is a fresh branch. Keeping a winner keeps both copies.
 POST groups groups/propose groups/{}/start imports/scan imports/{}/continue project/checkpoints project/init
 POST races races/{}/keep sessions sessions/import-phone sessions/{}/fix sessions/{}/git/branch

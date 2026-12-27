@@ -1027,3 +1027,13 @@ private actor FakeProjectHelper: ProjectHelper {
         return nil
     }
 }
+
+struct ClonePlanTests {
+    @Test func previewShowsAddressFolderAndSizeWhenKnown() {
+        let clone = CloneProject(address: "git@example.org:owner/repo", path: "/work/repo", size: 2048)
+        #expect(clone.question.facts.first == clone.address)
+        #expect(clone.question.facts.count == 3)
+        #expect(clone.question.facts[1].contains("repo"))
+        #expect(CloneProject(address: clone.address, path: clone.path, size: nil).question.facts.count == 2)
+    }
+}

@@ -2422,6 +2422,11 @@ enum Copy {
     // MARK: - The project page
 
     enum Project {
+        static var fetchUndo: String { tr("Project.fetchUndo", "You can remove the new folder in Finder.") }  // words: draft
+        static var fetchQuestion: String { tr("Project.fetchQuestion", "Fetch this project?") }  // words: draft
+        static var fetchProject: String { tr("Project.fetchProject", "Fetch project") }  // words: draft
+        static var repoAddress: String { tr("Project.repoAddress", "Git address or owner/name") }  // words: draft
+        static var fromAddress: String { tr("Project.fromAddress", "From a Git address") }  // words: draft
         // words: draft
         /// Where: sidebar section heading on Mac and entry row on iPhone. Longest: 20.
         static var name: String { tr("Project.name", "Projects") }
