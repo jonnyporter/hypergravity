@@ -74,9 +74,11 @@ struct WatchAgents: ViewModifier {
     @Environment(\.scenePhase) private var phase
     @Environment(\.isInFront) private var inFront
     var enabled = true
+    /// Also while the browser is in front, where somebody signs in.
+    var evenBehind = false
 
     func body(content: Content) -> some View {
-        let watching = enabled && phase == .active && inFront && app.isConnected
+        let watching = enabled && (evenBehind || phase == .active && inFront) && app.isConnected
         content.task(id: watching) {
             if watching { await app.watchAgents() }
         }

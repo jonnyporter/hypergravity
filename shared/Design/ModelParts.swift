@@ -1568,6 +1568,8 @@ struct ModelListRow: View {
     var subtitleOverride: String?
     var problem: String?
     var hasRule = true
+    /// Among rows whose names are all strong.
+    var nameType: TypeStyle?
     let onOpen: () -> Void
     let onOffer: (ModelsWork.Offer) -> Void
     var onDismissProblem: (() -> Void)?
@@ -1688,7 +1690,7 @@ struct ModelListRow: View {
             HStack(spacing: 14) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(model.displayName)
-                        .type(model.state == .loaded ? Sized.strong : Sized.row)
+                        .type(nameType ?? (model.state == .loaded ? Sized.strong : Sized.row))
                         .foregroundStyle(HG.ink)
                     if !subtitle.isEmpty {
                         Text(subtitle)

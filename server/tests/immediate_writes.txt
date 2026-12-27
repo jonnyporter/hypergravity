@@ -36,7 +36,7 @@ POST races races/{}/keep sessions/import-phone sessions/{}/fix sessions/{}/git/b
 POST sessions/{}/side sessions/{}/git/draft sessions/{}/review simulators/boot simulators/{}/tap terminals terminals/{}/excerpt
 
 # Configure, test or sign in. System and provider permission prompts belong to their owners.
-POST agents/accounts agents/acp agents/endpoints agents/endpoints/{}/test agents/{}/sign-in
+POST agents/accounts agents/acp agents/endpoints agents/endpoints/{}/test agents/{}/sign-in agents/{}/sign-in/terminal
 POST computer/permissions hosts/{}/sign-in places/ssh tools/servers/{}/retry tools/servers/{}/secret
 POST tools/servers/{}/sign-in tools/skill-folders tools/skills/{}/reveal
 

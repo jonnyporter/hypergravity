@@ -202,6 +202,7 @@ _EXPECTED_SCOPES: dict[str, str] = {
     "GET /api/agents/{id}/update": "all",
     "POST /api/agents/{id}/sign-in": "all",
     "DELETE /api/agents/{id}/sign-in": "all",
+    "POST /api/agents/{id}/sign-in/terminal": "mac_only",
     "POST /api/sure": "look",
     # computer/api.py
     "GET /api/computer/active": "mac_only",

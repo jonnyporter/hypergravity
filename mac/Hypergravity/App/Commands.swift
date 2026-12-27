@@ -448,6 +448,9 @@ extension WindowModel {
             if let download = selectedDownload(in: app) {
                 guard startVoice.state.attachedClip == nil else { return }
                 start(app, download: download)
+            } else if canWait(app) {
+                // It looks for keys itself, and one that was left in the message is asked about only once.
+                waitForAnybody(app)
             } else if keys.maySend(new.text) {
                 start(app)
             }
@@ -489,13 +492,6 @@ extension WindowModel {
                       acceptsAudio: worker.acceptsAudio(agents: app.agents, models: app.models)) == nil else { return }
         }
         if let download {
-            if new.folder == nil, app.suggestedFolder == nil {
-                FolderPanel.choose { [weak self] folder in
-                    self?.new.folder = folder
-                    self?.start(app, download: download)
-                }
-                return
-            }
             _ = armQueuedStart(download: download, app: app)
             return
         }
@@ -509,19 +505,13 @@ extension WindowModel {
             app.problem = Copy.FirstStart.noWorkerToStart
             return
         }
-        if new.folder == nil, app.suggestedFolder == nil {
-            // The very first one: it needs to know where to work.
-            FolderPanel.choose { [weak self] folder in
-                self?.new.folder = folder
-                self?.start(app)
-            }
-            return
-        }
         let request = new
         isStarting = true
+        let began = ContinuousClock.now
         Task {
             defer { isStarting = false }
             guard let id = await app.startSession(request, audio: audio) else { return }
+            await boxHasMoved(since: began)
             if new == request && startVoice.state.attachedClip == audio { resetNew(app) }
             show(id)
         }

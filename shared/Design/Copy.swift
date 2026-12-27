@@ -1310,9 +1310,9 @@ enum Copy {
                    URL(string: link)?.scheme == "https" {
                     return true
                 }
-                return signIn.hasFailed && agent.help(on: device) == .signIn
+                return signIn.hasFailed && agent.canSignIn(on: device)
             }
-            return agent.help(on: device) == .signIn
+            return agent.canSignIn(on: device)
         }
 
         /// Allows a filled accent button only when one expanded agent on screen shows `AgentSetup`.
@@ -2854,7 +2854,7 @@ enum Copy {
         static var startersHeading: String { tr("FirstStart.startersHeading", "Try starting with") }
         // words: draft
         /// Where: StartView and HomeScreen empty message box prompt. Longest: 28.
-        static var prompt: String { tr("FirstStart.prompt", "What should the agent do?") }
+        static var prompt: String { tr("FirstStart.prompt", "What do you want to work on?") }
         // words: draft
         /// Where: StartView and HomeScreen folder picker row when choosing manually. Longest: 20.
         static var chooseFolder: String { tr("FirstStart.chooseFolder", "Choose folder") }
@@ -3023,7 +3023,7 @@ enum Copy {
 
         // words: draft
         /// Where: Sidebar This Mac subtitle when no model is loaded and nothing is ready. Longest: 30.
-        static var noAgentOrModel: String { tr("FirstStart.noAgentOrModel", "No agent or model") }
+        static var noAgentOrModel: String { tr("FirstStart.noAgentOrModel", "Not set up yet") }
         // words: draft
         /// Where: Sidebar This Mac subtitle when one agent is ready. Longest: 30.
         static func agentReady(_ name: String) -> String { tr("FirstStart.agentReady", "{1} ready", "\(name)") }
@@ -10275,7 +10275,7 @@ extension Copy {
         /// Where: below “No folder”. Longest: 70.
         static var ownFolder: String { tr("Screen.ownFolder", "Files go to a new folder in ~/Hypergravity") } // words: draft
         static var emptyFolder: String { tr("Screen.emptyFolder", "Ask in a new empty folder on the Mac.") } // words: draft
-        static var withoutProject: String { tr("Screen.withoutProject", "Without a project") } // words: draft
+        static var withoutProject: String { tr("Screen.withoutProject", "No folder") } // words: draft
         static var retitle: String { tr("Screen.retitle", "Generate title again") } // words: draft
         static var quietSteps: String { tr("Screen.quietSteps", "Quiet view") } // words: draft
         static var sideHint: String { tr("Screen.sideHint", "Uses recent messages. The answer stays out of the conversation.") } // words: draft
@@ -11690,7 +11690,7 @@ extension Copy {
         static func progress(_ first: String) -> String { tr("Summary.progress", "Loading, {1}%", "\(first)") }
         static var stopped: String { tr("Summary.stopped", "Not running") }
         static var starting: String { tr("Summary.starting", "Starting") }
-        static var checking: String { tr("Summary.checking", "Checking for models") }
+        static var checking: String { tr("Summary.checking", "This Mac") }
         static var loadOnSend: String { tr("Summary.loadOnSend", "A model loads when you send a message.") }
         static var readyModel: String { tr("Summary.readyModel", "Ready") }
         static var onDisk: String { tr("Summary.onDisk", "Loaded, mostly moved to disk.") }
@@ -12068,5 +12068,68 @@ extension Copy {
         static func latest(_ date: String) -> String { tr("Updates.latest", "Up to date · Checked {1}", date) }  // words: draft
         static func last(_ date: String) -> String { tr("Updates.last", "Last checked {1}", date) }  // words: draft
         static func news(_ version: String) -> String { tr("Updates.news", "Hypergravity {1}", version) }  // words: draft
+    }
+}
+
+extension Copy {
+    /// Before the first word: the start page of the Mac, and a new session on the iPhone.
+    enum StartPage {
+        /// Where: above the plans and the free model, while nobody can work yet. Longest: 130.
+        /// One whose program asks for a key right here is told what is true for it: it goes through, and nothing is kept.
+        static func choice(isAskedHere: Bool) -> String {  // words: draft
+            if isAskedHere { return tr("StartPage.choice.asked", "Use a plan you have or a free model on this Mac. Hypergravity never keeps your password.") }  // words: draft
+            return AgentInfo.Device.this == .mac
+                ? tr("StartPage.choice.mac", "Use a plan you have or a free model on this Mac. Hypergravity never sees your password.")  // words: draft
+                : tr("StartPage.choice.phone", "Use a plan you have or a free model on your Mac. Hypergravity never sees your password.")  // words: draft
+        }
+        /// Where: below "Claude", "ChatGPT" or "Google": the program it works through. The button beside it says what is missing.
+        /// Longest: 50.
+        static func with(_ program: String) -> String { tr("StartPage.with", "With {1}", program) }  // words: draft
+        /// When: no button can install it. Without a program where that has the same name.
+        static func notInstalled(_ program: String?) -> String {  // words: draft
+            guard let program else { return tr("StartPage.notInstalled.same", "Not installed yet") }  // words: draft
+            return tr("StartPage.notInstalled", "With {1}, not installed yet", program)  // words: draft
+        }
+        static var notSignedIn: String { tr("StartPage.notSignedIn", "Not signed in yet") }  // words: draft
+        /// Where: the same line on the phone, for a program that can only be signed in to on the Mac. Longest: 60.
+        static func signInOnMac(_ program: String?) -> String {  // words: draft
+            guard let program else { return tr("StartPage.signInOnMac.same", "Sign in on your Mac") }  // words: draft
+            return tr("StartPage.signInOnMac", "With {1}, sign in on your Mac", program)  // words: draft
+        }
+        /// Where: the same line while its installer runs. Longest: 40.
+        static func installing(_ program: String) -> String { tr("StartPage.installing", "Installing {1}", program) }  // words: draft
+        /// Where: below it when the installer ended without it, with the last thing it said.
+        static func notInstalled(_ program: String, because line: String?) -> String {  // words: draft
+            guard let line, !line.isEmpty else { return tr("StartPage.installFailed", "{1} wasn’t installed.", program) }  // words: draft
+            return tr("StartPage.installFailed.because", "{1} wasn’t installed. Its installer ended with “{2}”.", program, line)  // words: draft
+        }
+        /// Where: below the free model. When: models are here, and none of them fits. Longest: 70.
+        static func tooLarge(_ models: [String]) -> String {  // words: draft
+            if let only = models.first, models.count == 1 { return tr("StartPage.tooLarge.one", "{1} is too large for your Mac’s memory", only) }  // words: draft
+            return tr("StartPage.tooLarge", "{1} models here are too large for your Mac’s memory", CountWords.number(models.count))  // words: draft
+        }
+        /// Where: buttons beside it. Longest: 14.
+        static var showDetails: String { tr("StartPage.showDetails", "Show details") }  // words: draft
+        static var hideDetails: String { tr("StartPage.hideDetails", "Hide details") }  // words: draft
+        /// Where: button beside a message that waits. It stays in the box and does not start by itself. Longest: 14.
+        static var dontStart: String { tr("StartPage.dontStart", "Don’t start") }  // words: draft
+        /// Where: below the box, when a message was sent before anybody could work. Longest: 56.
+        static var startsWithAnybody: String { tr("StartPage.startsWithAnybody", "Starting when a plan or a model is ready") }  // words: draft
+
+        /// Where: starting points of a project. The title of a session that waits there. Longest: 60.
+        static func goBack(to title: String) -> String { tr("StartPage.goBack", "Continue with “{1}”", title) }  // words: draft
+        /// Where: starting points without a project, and what they write into the box. Some texts end where the person goes on.
+        static var document: String { tr("StartPage.document", "Write a document") }  // words: draft
+        static var documentText: String { tr("StartPage.documentText", "Write a document about") + " " }  // words: draft
+        static var table: String { tr("StartPage.table", "Make a table") }  // words: draft
+        static var tableText: String { tr("StartPage.tableText", "Make a table of") + " " }  // words: draft
+        static var tidy: String { tr("StartPage.tidy", "Tidy up a folder") }  // words: draft
+        static var tidyText: String {  // words: draft
+            tr("StartPage.tidyText", "Tidy up this folder. Show me the new order first, and move files only after I agree.")  // words: draft
+        }
+        static var plan: String { tr("StartPage.plan", "Turn an idea into a plan") }  // words: draft
+        static var planText: String { tr("StartPage.planText", "Turn this idea into a plan:") + " " }  // words: draft
+        /// Where: said by VoiceOver for the name of a project below the box.
+        static func work(in folder: String) -> String { tr("StartPage.workIn", "Work in {1}", folder) }  // words: draft
     }
 }

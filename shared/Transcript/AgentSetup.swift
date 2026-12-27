@@ -18,6 +18,7 @@ struct AgentSetup: View {
     @State private var isBusy = false
     /// What was copied just now.
     @State private var copied: String?
+    @State private var isAnswering = false
 
     var body: some View {
         let signingIn = agent.signIn
@@ -63,6 +64,20 @@ struct AgentSetup: View {
         switch agent.help() {
         case .signIn:
             main(Copy.Agents.signIn, signIn)
+        case .answer:
+            if let client {
+                if isAnswering {
+                    SignInQuestions(agent: agent, client: client, lookAgain: lookAgain) { why in
+                        isAnswering = false
+                        refusal = why
+                    }
+                } else {
+                    main(Copy.Agents.signIn) {
+                        isAnswering = true
+                        return nil
+                    }
+                }
+            }
         case let .copy(command):
             if !words.contains(command) {
                 Text(verbatim: command)
@@ -148,7 +163,9 @@ struct AgentProgramButton: View {
     var isFilled = true
     let lookAgain: () async -> Void
     @State private var busy = false
-    @State private var output = ""
+    @State private var install = AgentInstall()
+    @State private var said = ""
+    private var output: String { said.isEmpty ? install.output : said }
     @State private var latest: String?
     @State private var manager: String?
     private struct Release: Decodable {
@@ -194,10 +211,10 @@ struct AgentProgramButton: View {
                     let release: Release = try await client.send(method: "GET", path: "/api/agents/\(id)/update")
                     manager = release.manager
                     if let command = release.copy {
-                        output = Copy.Agents.versions(agent.version ?? "", release.latest ?? "") + "\n" + command
+                        said = Copy.Agents.versions(agent.version ?? "", release.latest ?? "") + "\n" + command
                     } else {
                         latest = release.latest
-                        output = latest == nil ? Copy.Agents.noUpdate : ""
+                        said = latest == nil ? Copy.Agents.noUpdate : ""
                     }
                     return
                 }
@@ -210,20 +227,11 @@ struct AgentProgramButton: View {
                     method: "POST", path: "/api/agents/\(id)/install", body: [String: String]()
                 )
             }
-            guard let group = tab.sessionID else { return }
-            while !Task.isCancelled {
-                let current = try await client.fetchTerminals(sessionID: group).first { $0.id == tab.id }
-                let log: TerminalLogResponse = try await client.send(
-                    method: "GET", path: try TerminalPath.terminalLog(tab.id),
-                    queryItems: [URLQueryItem(name: "as_text", value: "true")]
-                )
-                output = log.decodedText
-                if current?.status != .running { break }
-                try await Task.sleep(for: .milliseconds(500))
-            }
+            said = ""
+            _ = try await install.follow(tab, client)
             await lookAgain()
         } catch {
-            output = error.localizedDescription
+            said = error.localizedDescription
         }
     }
 }

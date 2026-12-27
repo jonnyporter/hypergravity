@@ -534,7 +534,7 @@ struct FirstStartTests {
         ]
         let empty = MacReadySummary(agents: [signedOutClaude], models: ineligible)
         #expect(!empty.isReady)
-        #expect(empty.sidebarSubtitle == "No agent or model")
+        #expect(empty.sidebarSubtitle == "Not set up yet")
         #expect(empty.pairRow == .init(
             title: "No agent or model ready",
             note: "Sign in to an agent or download a model on your Mac.",

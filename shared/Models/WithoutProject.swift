@@ -12,13 +12,13 @@ enum WithoutProject {
         return path == folder || ConversationDisplay.isQuestionFolder(path)
     }
 
-    /// An older Mac only answers questions there.
+    /// An older Mac only answers questions there. While none has answered yet, nothing is held against it.
     static func onlyAsks(_ path: String?, on status: ServerStatus?) -> Bool {
-        covers(path) && status?.workWithoutProject != true
+        covers(path) && status?.workWithoutProject == false
     }
 
     static func start(_ path: String, mode: AgentMode, on status: ServerStatus?) -> (path: String, mode: AgentMode) {
-        path == folder && onlyAsks(path, on: status) ? (ConversationDisplay.questionFolder, .ask) : (path, mode)
+        path == folder && status?.workWithoutProject != true ? (ConversationDisplay.questionFolder, .ask) : (path, mode)
     }
 
     static func note(on status: ServerStatus?) -> String {

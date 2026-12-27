@@ -297,6 +297,8 @@ final class AppModel {
         isConnected = true
     }
 
+    func setStatusForTesting(_ status: ServerStatus?) { self.status = status }
+
     func setClientForTesting(_ client: APIClient?) {
         self.client = client
         projectWorks = [:]
@@ -2174,6 +2176,12 @@ final class AppModel {
 
     var suggestedFolder: String? { folders.first }
 
+    /// Where a new session works until somebody chooses.
+    var startFolder: String { StartPage.folder(sessions) }
+
+    /// Somebody who has never worked with Git is not asked about it.
+    var knowsGit: Bool { suggestedFolders.contains(where: \.hasGit) || sessions.contains { $0.branch != nil } }
+
     /// Loads suggested folders for first start and `FolderChoice`, retrying briefly while the
     /// helper reports `looking: true` and clearing the flag when retries end or cancel.
     func loadSuggestedFolders(maxAttempts: Int = 5, retryDelay: Duration = .milliseconds(400)) async {
@@ -2477,10 +2485,7 @@ final class AppModel {
             problem = Copy.Screen.labelHypergravityIsStillStartingTryAgainIn
             return nil
         }
-        guard let folder = new.folder ?? suggestedFolder else {
-            problem = Copy.Screen.labelChooseAFolderFirst
-            return nil
-        }
+        let folder = new.folder ?? startFolder
         guard let worker = new.worker ?? suggestedWorker,
               Self.isWorkerStartable(
                   worker,

@@ -70,6 +70,8 @@ struct FolderChoice: View {
     @Environment(AppModel.self) private var app
 
     let folder: String?
+    /// Copies and repositories are only for a folder with Git.
+    var hasGit = true
     @Binding var ownCopy: Bool
     @Binding var repositories: SessionRepositories
     let onChoose: (String) -> Void
@@ -117,13 +119,13 @@ struct FolderChoice: View {
                 }
                 .buttonStyle(.macQuiet())
                 Rule()
-                if let client = app.client, let parent = app.status?.defaultWorkspace ?? app.folders.first {
+                if app.knowsGit, let client = app.client, let parent = app.status?.defaultWorkspace ?? app.folders.first {
                     CloneChoice(client: client, parent: parent) { path in
                         onChoose(path)
                         close()
                     }
                 }
-                if !WithoutProject.covers(folder) {
+                if hasGit, !WithoutProject.covers(folder) {
                     SessionRepositoryMenu(client: app.client, path: folder, selection: $repositories)
                     Toggle(isOn: $ownCopy) {
                         MacRowText(title: ChoiceWords.ownCopy, note: ChoiceWords.ownCopyNote, noteLines: nil)

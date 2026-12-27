@@ -394,12 +394,15 @@ struct QueuedStart: Equatable, Sendable {
         case cancelled(reason: String)
     }
 
+    /// Empty where nobody could work yet. Then it starts with the first who can.
     let downloadID: String
     let repo: String
     let variant: String
     let modelName: String
     let draft: Draft
     private(set) var status: Status = .waiting
+
+    var waitsForAnybody: Bool { downloadID.isEmpty }
 
     var isArmed: Bool {
         status == .waiting
@@ -416,7 +419,7 @@ struct QueuedStart: Equatable, Sendable {
     var statusLine: String {
         switch status {
         case .waiting, .readyToStart:
-            return Copy.FirstStart.startsWhenReady(modelName)
+            return waitsForAnybody ? Copy.StartPage.startsWithAnybody : Copy.FirstStart.startsWhenReady(modelName)
         case .paused:
             return Copy.FirstStart.waitingForDownload(modelName)
         case let .cancelled(reason):
@@ -469,10 +472,18 @@ struct QueuedStart: Equatable, Sendable {
         ))
     }
 
+    /// The same while nobody can work yet.
+    @MainActor
+    static func arm(draft: Draft, keys: KeyWatch) -> ArmResult {
+        guard draft.hasContent, !draft.folder.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return .emptyDraft }
+        guard keys.maySend(draft.text) else { return .needsKeyReview }
+        return .armed(QueuedStart(downloadID: "", repo: "", modelName: "", draft: draft))
+    }
+
     /// Disarms when the draft or chosen worker changes while keeping the user's edits intact.
     func shouldDisarm(draft currentDraft: Draft, selectedWorker: Worker?) -> Bool {
         if currentDraft != draft { return true }
-        guard let selectedWorker else { return false }
+        guard let selectedWorker, !waitsForAnybody else { return false }
         return !selectedWorker.isLocal || selectedWorker.modelID != "download:\(downloadID)"
     }
 
@@ -490,6 +501,7 @@ struct QueuedStart: Equatable, Sendable {
         if case .cancelled = status {
             return status
         }
+        if waitsForAnybody { return status }
         if cancelledDownloadIDs.contains(downloadID) {
             status = .cancelled(reason: Copy.FirstStart.notStartedDownloadFailed(modelName))
             return status

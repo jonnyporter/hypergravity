@@ -173,6 +173,8 @@ class AgentInfo(BaseModel):
     sign_in_on: list[Where] = Field(default_factory=list)
     # Somebody is signing in right now, or it did not work out.
     sign_in: SignIn | None = None
+    # Its sign-in asks questions of its own, so the app on the Mac shows them and passes the answers on.
+    sign_in_asks: bool = False
     version: str | None = None
     can_check_update: bool = False
     # The app of the maker that it is a part of, such as "ChatGPT".
@@ -468,6 +470,7 @@ def _signed_out(
     if way is None:
         if info.command:
             info.detail = words.sign_in_yourself(info.name, info.command)
+            info.sign_in_asks = True
         else:
             info.detail = words.sign_in_with_program(info.name)
         return

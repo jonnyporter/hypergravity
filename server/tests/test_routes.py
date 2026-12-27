@@ -332,6 +332,7 @@ _ROUTES = {
     "POST /api/agents/{id}/install": 403,
     "POST /api/agents/{id}/update": 403,
     "GET /api/agents/{id}/update": 403,
+    "POST /api/agents/{id}/sign-in/terminal": _HERE,
     "POST /api/terminals": 403,
     "GET /api/terminals/{terminal_id}/log": 403,
     "POST /api/terminals/{terminal_id}/excerpt": 403,

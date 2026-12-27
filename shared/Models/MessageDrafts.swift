@@ -10,9 +10,15 @@ final class MessageDrafts {
         let pictures: [String]
     }
 
+    #if HG_TESTING
+    /// A test reads nothing that a run before it has left, and leaves nothing with the person.
+    static let shared = MessageDrafts(folder: URL.temporaryDirectory
+        .appendingPathComponent("MessageDrafts-\(ProcessInfo.processInfo.processIdentifier)"))
+    #else
     static let shared = MessageDrafts(folder: URL.applicationSupportDirectory
         .appendingPathComponent(Bundle.main.bundleIdentifier ?? "Hypergravity")
         .appendingPathComponent("MessageDrafts"))
+    #endif
     private let folder: URL
     private let writer = DispatchQueue(label: "MessageDrafts", qos: .utility)
     @ObservationIgnored private var entries: [String: Entry]

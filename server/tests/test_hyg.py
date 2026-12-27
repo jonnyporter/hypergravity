@@ -818,7 +818,7 @@ def test_who_can_work_here_and_signing_in(home: Home) -> None:
     for name in ("claude", "codex"):
         (programs / f"signed-out-{name}").touch()
     listed = home.hyg(here, "agents").stdout
-    assert f"Claude Code  isn’t signed in. Run `{programs}/claude auth login` in Terminal" in listed
+    assert "Claude Code  isn’t signed in. Run hyg agents sign-in claude.\n" in listed
     assert "Codex  isn’t signed in. Run hyg agents sign-in codex.\n" in listed
     assert "Antigravity  hyg agents install antigravity" in listed.splitlines()
     assert "curl " not in listed
@@ -848,8 +848,13 @@ def test_who_can_work_here_and_signing_in(home: Home) -> None:
         assert terminal.ends() == 0
     assert "Codex  ready, Plus plan, Week: 84% used" in home.hyg(here, "agents").stdout
     assert (programs / "notes.jsonl").read_text().count('"page"') == 2, "with a code no page opens here"
-    # Claude Code has no button, here neither.
-    assert "in Terminal" in home.hyg(here, "agents", "sign-in", "claude").stderr
+    # Claude Code signs in by its own program, and that opens the page on this Mac.
+    assert "Sign in to Claude Code on your Mac" in home.hyg(here, "agents", "sign-in", "claude", "--code").stderr
+    terminal = home.terminal(here, "agents", "sign-in", "claude")
+    terminal.sees("Sign in on the Anthropic page")
+    (programs / "person").write_text("signs in")
+    terminal.sees("Claude Code  ready")
+    assert terminal.ends() == 0
     assert "Unknown agent “somebody”. Choose" in home.hyg(here, "agents", "sign-in", "somebody").stderr
     assert "To sign in, run: hyg agents sign-in codex" in home.hyg(here, "agents", "codex").stderr
 

@@ -32,6 +32,12 @@ struct MessageBox<Choices: View, Actions: View>: View {
     var acceptsAudio = false
     var isImportedPhoneSession = false
     var showAudioModePicker = true
+    /// What was let go beside it, somewhere on the page.
+    var dropped: DroppedThings? = nil
+    /// Something is held over the page.
+    var isHeld = false
+    /// Where a folder says where to work. In a conversation it is a name in the text, like a file.
+    var onFolder: ((URL) -> Void)? = nil
     let onSend: () -> Void
     @ViewBuilder let choices: Choices
     @ViewBuilder let actions: Actions
@@ -156,11 +162,16 @@ struct MessageBox<Choices: View, Actions: View>: View {
         .padding(.horizontal, 16)
         .padding(.top, 14)
         .padding(.bottom, 10)
-        .raisedCard(held: isTarget)
+        .raisedCard(held: isTarget || isHeld)
         .overlay {
-            if isTarget { RoundedRectangle(cornerRadius: Space.cardRadius).strokeBorder(HG.accent, lineWidth: 1.5) }
+            if isTarget || isHeld { RoundedRectangle(cornerRadius: Space.cardRadius).strokeBorder(HG.accent, lineWidth: 1.5) }
         }
         .onDrop(of: [.fileURL, .image], isTargeted: $isTarget) { drop($0) }
+        .onChange(of: dropped) { _, things in
+            guard let things else { return }
+            add(files: things.files)
+            add(things.pictures)
+        }
         .onChange(of: pictures) { old, new in
             if !old.isEmpty, new.isEmpty {
                 draftGeneration &+= 1
@@ -259,7 +270,7 @@ struct MessageBox<Choices: View, Actions: View>: View {
         panel.prompt = Copy.Screen.labelChoose
         if let folder { panel.directoryURL = URL(fileURLWithPath: folder) }
         guard panel.runModal() == .OK else { return }
-        add(files: panel.urls)
+        take(panel.urls)
     }
 
     private var note: String? {
@@ -397,6 +408,11 @@ struct MessageBox<Choices: View, Actions: View>: View {
         }
     }
 
+    /// Dropped here or chosen. Where a session begins, one folder is where to work.
+    private func take(_ files: [URL]) {
+        if let onFolder, files.count == 1, DroppedFiles.isFolder(files[0]) { onFolder(files[0]) } else { add(files: files) }
+    }
+
     /// Pictures are attached. Of anything else the path goes into the text.
     private func add(files: [URL]) {
         var names: [String] = []
@@ -419,11 +435,20 @@ struct MessageBox<Choices: View, Actions: View>: View {
 
     private func drop(_ providers: [NSItemProvider]) -> Bool {
         DroppedFiles.read(providers) { files, pictures in
-            add(files: files)
+            take(files)
             add(pictures)
         }
         return !providers.isEmpty
     }
+}
+
+/// Let go once. The same files a second time are something new.
+struct DroppedThings: Equatable {
+    private let id = UUID()
+    let files: [URL]
+    let pictures: [Data]
+
+    init(files: [URL], pictures: [Data]) { (self.files, self.pictures) = (files, pictures) }
 }
 
 enum DroppedFiles {

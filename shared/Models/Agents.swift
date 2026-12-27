@@ -173,6 +173,8 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
     var install: Install?
     /// Where a button can sign in. `nil` from an older helper, which does not know either.
     var signInOn: [String]?
+    /// Its program asks questions while it signs in. The app on this Mac shows them and passes the answers on.
+    var signInAsks = false
     var signIn: SignIn?
     /// The app of its maker that it is a part of, such as "ChatGPT".
     var foundIn: String?
@@ -199,6 +201,7 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
         case id, name, state, detail, version, models, usage, command, install, plan, notes
         case defaultModel = "default_model"
         case signInOn = "sign_in_on"
+        case signInAsks = "sign_in_asks"
         case signIn = "sign_in"
         case foundIn = "found_in"
         case kind
@@ -226,6 +229,7 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
         command: String? = nil,
         install: Install? = nil,
         signInOn: [String]? = nil,
+        signInAsks: Bool = false,
         signIn: SignIn? = nil,
         foundIn: String? = nil,
         plan: String? = nil,
@@ -252,6 +256,7 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
         self.command = command
         self.install = install
         self.signInOn = signInOn
+        self.signInAsks = signInAsks
         self.signIn = signIn
         self.foundIn = foundIn
         self.plan = plan
@@ -281,6 +286,7 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
         command = try? c.decodeIfPresent(String.self, forKey: .command)
         install = try? c.decodeIfPresent(Install.self, forKey: .install)
         signInOn = try? c.decodeIfPresent([String].self, forKey: .signInOn)
+        signInAsks = c.kindly(.signInAsks) ?? false
         signIn = try? c.decodeIfPresent(SignIn.self, forKey: .signIn)
         foundIn = try? c.decodeIfPresent(String.self, forKey: .foundIn)
         plan = try? c.decodeIfPresent(String.self, forKey: .plan)
@@ -377,8 +383,12 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
 
     /// Why it cannot be chosen, or `nil` if it can.
     var setupProblem: String? {
-        if state == .signedOut, detail?.isEmpty != false, case let .copy(command) = help() {
-            return Copy.PullRequest.notSignedIn(host: displayName, command: command)
+        if state == .signedOut {
+            // The sentence of the helper is for Terminal, and there is a button for it here.
+            if help() == .answer { return Copy.Screen.labelIsnTSignedInOnYourMac(displayName) }
+            if detail?.isEmpty != false, case let .copy(command) = help() {
+                return Copy.PullRequest.notSignedIn(host: displayName, command: command)
+            }
         }
         return problem
     }
@@ -413,6 +423,8 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
     /// The one thing that helps.
     enum Help: Equatable, Sendable {
         case signIn
+        /// The same, with the questions of its own program answered in place.
+        case answer
         /// A command for Terminal.
         case copy(String)
         /// The page of its maker.
@@ -425,11 +437,16 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
         let page = device == .mac ? install?.page.flatMap(URL.init(string:)).flatMap { $0.scheme == "https" ? Help.get($0) : nil } : nil
         switch state {
         case .checking, .ready, .problem: return nil
-        case .signedOut: return signInOn?.contains(device.rawValue) == true ? .signIn : forTerminal
+        case .signedOut:
+            if signInOn?.contains(device.rawValue) == true { return .signIn }
+            return signInAsks && device == .mac && placeID == nil ? .answer : forTerminal
         case .missing: return page
         case .tooOld: return forTerminal ?? page
         }
     }
+
+    /// A button here signs in, whichever way its program goes about it.
+    func canSignIn(on device: Device = .this) -> Bool { [.signIn, .answer].contains(help(on: device)) }
 
     /// The helper notices by itself when someone has signed in or installed it.
     var looksByItself: Bool { signInOn != nil }

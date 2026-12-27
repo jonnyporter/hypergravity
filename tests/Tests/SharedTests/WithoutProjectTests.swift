@@ -29,6 +29,8 @@ import Testing
         }
         #expect(!WithoutProject.onlyAsks(WithoutProject.folder, on: new) && WithoutProject.onlyAsks(WithoutProject.folder, on: old))
         #expect(!WithoutProject.onlyAsks("/Users/sam/Harbor", on: old) && !WithoutProject.onlyAsks(nil, on: old))
+        // Nothing on the page is held back and let go again while the Mac is being asked.
+        #expect(!WithoutProject.onlyAsks(WithoutProject.folder, on: nil))
         #expect(WithoutProject.note(on: new) != WithoutProject.note(on: old))
     }
 

@@ -26,6 +26,14 @@ if [[ ${1:-} == --chooser ]]; then
     test -s "$HG_CHOOSER_PICTURES/codex-mac.png"
     exit 0
 fi
+if [[ ${1:-} == --start ]]; then  # the page before the first word, in every state; HG_START_ONLY=ready,projects draws only these
+    export HG_START_PAGES="$PWD/../pictures/start"
+    mkdir -p "$HG_START_PAGES"
+    bash mac/run-tests.sh --build-pictures
+    export HG_BOOK_LIBRARY="${TMPDIR:?}/hypergravity-mac-tests/HypergravityTests.xctest/Contents/Resources/default.metallib"
+    xcrun xctest -XCTest HypergravityTests.StartPageTests/testPictures "${TMPDIR:?}/hypergravity-mac-tests/HypergravityTests.xctest"
+    exit 0
+fi
 if [[ ${1:-} == --duo ]]; then
     bash mac/run-tests.sh PictureBookTests/testResizeKeepsDetail PictureBookTests/testDuoPages
     test -s "$HG_PICTURE_BOOK/sheet-reading-bent.png"

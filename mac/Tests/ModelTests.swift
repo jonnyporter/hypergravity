@@ -1027,7 +1027,7 @@ final class ModelTests: XCTestCase {
             memory: memory,
             readySummary: MacReadySummary(agents: [signedOut], models: ineligible)
         )
-        XCTAssertEqual(empty.title, "No agent or model")
+        XCTAssertEqual(empty.title, Copy.FirstStart.noAgentOrModel)
         XCTAssertEqual(empty.note, "19.4 of 36 GB memory free.")
         XCTAssertEqual(empty.short, "19.4 of 36 GB memory free.")
 
@@ -1075,7 +1075,7 @@ final class ModelTests: XCTestCase {
             memory: memory,
             readySummary: MacReadySummary(agents: [signedOut], models: ineligible)
         )
-        XCTAssertEqual(ineligibleOnly.title, "No agent or model")
+        XCTAssertEqual(ineligibleOnly.title, Copy.FirstStart.noAgentOrModel)
 
         let noneLoadedWithMissingDrive = MacSentence(
             supervisorState: running,
@@ -1103,7 +1103,7 @@ final class ModelTests: XCTestCase {
             isConnected: true,
             readySummary: MacReadySummary(agents: [], models: [])
         )
-        XCTAssertEqual(checking.title, "Checking for models")
+        XCTAssertEqual(checking.title, "This Mac")
         XCTAssertEqual(checking.note, "")
 
         let starting = MacSentence(
@@ -1257,7 +1257,7 @@ final class ModelTests: XCTestCase {
             memory: memory,
             readySummary: MacReadySummary(agents: [], models: [])
         )
-        XCTAssertEqual(oneRestart.title, "No agent or model")
+        XCTAssertEqual(oneRestart.title, Copy.FirstStart.noAgentOrModel)
 
         let repeatedRestart = MacSentence(
             supervisorState: .restarting(count: 3),

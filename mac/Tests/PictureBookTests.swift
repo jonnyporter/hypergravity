@@ -392,6 +392,18 @@ import XCTest
         guard let destination = ProcessInfo.processInfo.environment["HG_PICTURE_BOOK"] else { return }
         try Self.registerFonts()
         let library = try XCTUnwrap(ProcessInfo.processInfo.environment["HG_BOOK_LIBRARY"])
+        Self.drawHoles(with: library)
+        defer {
+            BlackHoleView.bookPicture = nil
+            BlackHoleView.bookLibrary = nil
+        }
+
+        let folder = URL(fileURLWithPath: destination)
+        try checkShader(in: folder)
+        try await pages(output: folder)
+    }
+
+    static func drawHoles(with library: String) {
         BlackHoleView.bookLibrary = ShaderLibrary(url: URL(fileURLWithPath: library))
         BlackHoleView.bookPicture = { shader, size in
             let renderer = ImageRenderer(content: Rectangle().fill(.black)
@@ -402,14 +414,6 @@ import XCTest
             }
             return Image(decorative: image, scale: 1)
         }
-        defer {
-            BlackHoleView.bookPicture = nil
-            BlackHoleView.bookLibrary = nil
-        }
-
-        let folder = URL(fileURLWithPath: destination)
-        try checkShader(in: folder)
-        try await pages(output: folder)
     }
 
     static func registerFonts() throws {

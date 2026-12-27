@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import subprocess
@@ -438,16 +439,44 @@ def test_what_the_person_types(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) 
 # Signing in
 
 
-def test_claude_code_has_no_button_and_notices_it_by_itself(mac: Mac) -> None:
+def test_claude_code_signs_in_with_its_own_program(mac: Mac) -> None:
     mac.install("claude", signed_out=True)
     claude = mac.becomes("claude", "signed_out")
-    assert claude["sign_in_on"] == [] and claude["command"] == f"{mac.folder}/claude auth login"
-    assert claude["detail"] == words.sign_in_yourself("Claude Code", claude["command"])
-    refused = mac.sign_in("claude")
-    assert (refused.status_code, refused.json()["detail"]) == (409, claude["detail"])
-    assert "login" not in mac.notes("claude")
+    assert claude["sign_in_on"] == ["mac"] and claude["command"] == f"{mac.folder}/claude auth login"
+    assert claude["detail"] == words.not_signed_in_mac_only("Claude Code", claude["command"])
+    assert mac.sign_in("claude").json()["sign_in"]["state"] == "waiting"
+    now = mac.until("claude", lambda agent: agent["sign_in"]["link"])["sign_in"]
+    # The whole address, although it is longer than a window is wide, for somebody whose browser didn't open.
+    assert now["link"].startswith("https://claude.ai/oauth/authorize?") and now["link"].endswith("s" * 300)
+    assert (now["line"], now["code"]) == (words.page_is_open("Anthropic"), None)
+    # As if it had been typed in Terminal, and the program opens its page itself.
+    assert '"login_in_a_terminal": true' in mac.notes("claude") and now["link"] in mac.notes()
+    mac.on_page("claude", "signs in")
+    ready = mac.becomes("claude", "ready")
+    assert (ready["plan"], ready["sign_in"]) == ("Max", None)
+    refused = mac.sign_in("claude", "phone")
+    assert (refused.status_code, refused.json()["detail"]) == (409, words.already_signed_in("Claude Code"))
+
+
+def test_claude_code_notices_a_sign_in_from_elsewhere(mac: Mac) -> None:
+    mac.install("claude", signed_out=True)
+    mac.becomes("claude", "signed_out")
+    refused = mac.sign_in("claude", "phone")
+    assert (refused.status_code, refused.json()["detail"]) == (409, words.only_on_the_mac("Claude Code"))
+    assert "login_in_a_terminal" not in mac.notes("claude")
     mac.signs_in_elsewhere("claude")
     assert mac.becomes("claude", "ready", in_view=True)["plan"] == "Max"
+
+
+def test_claude_code_shows_only_a_page_of_its_maker(mac: Mac) -> None:
+    mac.install("claude", signed_out=True)
+    mac.put("claude", "page", "https://claude.ai.example.net/oauth")
+    mac.becomes("claude", "signed_out")
+    mac.sign_in("claude")
+    time.sleep(0.3)
+    assert mac.agent("claude")["sign_in"]["link"] is None
+    mac.ask("DELETE", "/claude/sign-in")
+    assert not running(mac.folder)
 
 
 def test_nothing_is_started_when_nobody_looks(mac: Mac) -> None:
@@ -472,7 +501,7 @@ def test_signed_in_elsewhere_while_the_page_is_open(mac: Mac) -> None:
     assert (refused.status_code, refused.json()["detail"]) == (409, words.already_signed_in("Codex"))
 
 
-@pytest.mark.parametrize("id", ["codex", "antigravity"])
+@pytest.mark.parametrize("id", ["claude", "codex", "antigravity"])
 def test_the_person_says_no(mac: Mac, id: str) -> None:
     mac.install(id, signed_out=True)
     mac.becomes(id, "signed_out")
@@ -485,7 +514,7 @@ def test_the_person_says_no(mac: Mac, id: str) -> None:
     assert mac.ask("DELETE", f"/{id}/sign-in").json()["sign_in"] is None
 
 
-@pytest.mark.parametrize("id", ["codex", "antigravity"])
+@pytest.mark.parametrize("id", ["claude", "codex", "antigravity"])
 def test_the_program_breaks_while_somebody_signs_in(mac: Mac, id: str) -> None:
     mac.install(id, signed_out=True)
     mac.becomes(id, "signed_out")
@@ -526,7 +555,7 @@ def test_stops_waiting(mac: Mac) -> None:
 
 
 def test_the_helper_ends_while_somebody_signs_in(mac: Mac) -> None:
-    for id in ("codex", "antigravity"):
+    for id in ("claude", "codex", "antigravity"):
         mac.install(id, signed_out=True)
         mac.becomes(id, "signed_out")
         mac.sign_in(id)
@@ -597,6 +626,71 @@ def test_optional_builtin_is_discovered_for_sign_in(mac: Mac) -> None:
     (mac.folder / "signed-out-kiro-cli").write_text("")
     stopped = mac.ask("DELETE", "/kiro/sign-in")
     assert stopped.status_code == 200 and stopped.json()["id"] == "kiro"
+
+
+def answered(mac: Mac, tab: dict[str, Any], answer: str) -> int | None:
+    """Types it once the program has asked, and gives the number it ends with."""
+    said = ""
+    code = None
+    with mac.helper.websocket_connect(f"/ws/terminal/{tab['id']}", headers={"Authorization": "Bearer key"}) as line:
+        while code is None:
+            frame = line.receive_json()
+            if frame["type"] == "output":
+                said += base64.b64decode(frame["data"]).decode()
+                if "1 or 2: " in said and answer:
+                    line.send_json({"type": "input", "data": base64.b64encode(f"{answer}\r".encode()).decode()})
+                    answer = ""
+            elif frame["type"] == "exit":
+                code = frame["code"]
+    mac.said += said
+    return code
+
+
+def test_one_that_asks_questions_is_answered_in_the_app(mac: Mac) -> None:
+    put_stand_in(mac.folder / "opencode")
+    mac.places["opencode"] = mac.folder
+    (mac.folder / "signed-out-opencode").write_text("")
+    mac.look_again()
+    agent = mac.becomes("opencode", "signed_out")
+    assert agent["sign_in_asks"] and not agent["sign_in_on"]
+    # The others have a page of their maker, or nobody has to sign in.
+    assert mac.ask("POST", "/codex/sign-in/terminal").status_code == 409
+    assert mac.ask("POST", "/unknown/sign-in/terminal").status_code == 409
+
+    tab = mac.ask("POST", "/opencode/sign-in/terminal").json()
+    assert tab["title"] == "OpenCode" and tab["status"] == "running"
+    # A second click shows the one that is open.
+    assert mac.ask("POST", "/opencode/sign-in/terminal").json()["id"] == tab["id"]
+    assert answered(mac, tab, "2") == 1
+    mac.look_again()
+    mac.becomes("opencode", "signed_out")
+
+    second = mac.ask("POST", "/opencode/sign-in/terminal").json()
+    assert second["id"] != tab["id"]
+    assert answered(mac, second, "1") == 0
+    mac.look_again()
+    ready = mac.becomes("opencode", "ready")
+    assert not ready["sign_in_asks"]
+    assert mac.notes("opencode").count('"login_in_a_terminal": true') == 2
+    assert mac.ask("POST", "/opencode/sign-in/terminal").status_code == 409
+
+
+def test_nothing_said_while_signing_in_is_kept(mac: Mac) -> None:
+    put_stand_in(mac.folder / "opencode")
+    mac.places["opencode"] = mac.folder
+    (mac.folder / "signed-out-opencode").write_text("")
+    mac.look_again()
+    mac.becomes("opencode", "signed_out")
+    logs = mac.helper.app.state.terminals.logs_dir
+    tab = mac.ask("POST", "/opencode/sign-in/terminal").json()
+    assert list(logs.rglob(f"{tab['id']}*"))
+    answered(mac, tab, "1")
+    for _ in range(300):
+        if not list(logs.rglob(f"{tab['id']}*")):
+            break
+        time.sleep(0.02)
+    assert not list(logs.rglob(f"{tab['id']}*"))
+    assert mac.helper.get("/api/terminals", headers={"Authorization": "Bearer key"}, params={"session": tab["session_id"]}).json()["terminals"] == []
 
 
 @pytest.mark.parametrize("id", EVERYONE)

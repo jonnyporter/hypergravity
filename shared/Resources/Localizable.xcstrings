@@ -13132,7 +13132,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "What should the agent do?"
+            "value": "What do you want to work on?"
           }
         }
       },
@@ -13689,7 +13689,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No agent or model"
+            "value": "Not set up yet"
           }
         }
       },
@@ -18164,7 +18164,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Without a project"
+            "value": "No folder"
           }
         }
       }
@@ -48664,7 +48664,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Checking for models"
+            "value": "This Mac"
           }
         }
       }
@@ -54639,6 +54639,314 @@
           "stringUnit": {
             "state": "translated",
             "value": "{1} of {2} done, not finished: {3}"
+          }
+        }
+      }
+    },
+    "StartPage.choice.mac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use a plan you have or a free model on this Mac. Hypergravity never sees your password."
+          }
+        }
+      }
+    },
+    "StartPage.choice.phone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use a plan you have or a free model on your Mac. Hypergravity never sees your password."
+          }
+        }
+      }
+    },
+    "StartPage.with": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "With {1}"
+          }
+        }
+      }
+    },
+    "StartPage.notInstalled": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "With {1}, not installed yet"
+          }
+        }
+      }
+    },
+    "StartPage.notSignedIn": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not signed in yet"
+          }
+        }
+      }
+    },
+    "StartPage.installing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installing {1}"
+          }
+        }
+      }
+    },
+    "StartPage.installFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} wasn’t installed."
+          }
+        }
+      }
+    },
+    "StartPage.installFailed.because": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} wasn’t installed. Its installer ended with “{2}”."
+          }
+        }
+      }
+    },
+    "StartPage.tooLarge.one": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} is too large for your Mac’s memory"
+          }
+        }
+      }
+    },
+    "StartPage.tooLarge": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} models here are too large for your Mac’s memory"
+          }
+        }
+      }
+    },
+    "StartPage.showDetails": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show details"
+          }
+        }
+      }
+    },
+    "StartPage.hideDetails": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide details"
+          }
+        }
+      }
+    },
+    "StartPage.dontStart": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Don’t start"
+          }
+        }
+      }
+    },
+    "StartPage.startsWithAnybody": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Starting when a plan or a model is ready"
+          }
+        }
+      }
+    },
+    "StartPage.goBack": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continue with “{1}”"
+          }
+        }
+      }
+    },
+    "StartPage.document": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Write a document"
+          }
+        }
+      }
+    },
+    "StartPage.documentText": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Write a document about"
+          }
+        }
+      }
+    },
+    "StartPage.table": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Make a table"
+          }
+        }
+      }
+    },
+    "StartPage.tableText": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Make a table of"
+          }
+        }
+      }
+    },
+    "StartPage.tidy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tidy up a folder"
+          }
+        }
+      }
+    },
+    "StartPage.tidyText": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tidy up this folder. Show me the new order first, and move files only after I agree."
+          }
+        }
+      }
+    },
+    "StartPage.plan": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn an idea into a plan"
+          }
+        }
+      }
+    },
+    "StartPage.planText": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn this idea into a plan:"
+          }
+        }
+      }
+    },
+    "StartPage.workIn": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Work in {1}"
+          }
+        }
+      }
+    },
+    "StartPage.notInstalled.same": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not installed yet"
+          }
+        }
+      }
+    },
+    "StartPage.signInOnMac.same": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in on your Mac"
+          }
+        }
+      }
+    },
+    "StartPage.signInOnMac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "With {1}, sign in on your Mac"
+          }
+        }
+      }
+    },
+    "StartPage.choice.asked": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use a plan you have or a free model on this Mac. Hypergravity never keeps your password."
           }
         }
       }
