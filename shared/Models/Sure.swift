@@ -157,6 +157,9 @@ struct Sure: Decodable, Equatable, Sendable {
         "POST /api/project/issues/{}/link-pr": { _, _ in Choice(action: Copy.Sure.linkPr) },
         "POST /api/project/merge-all": { _, _ in Choice(action: Copy.Sure.mergeAll) },
         "POST /api/project/publish": { _, _ in Choice(action: Copy.Sure.publish) },
+        "POST /api/doctor": { body, _ in
+            body["action"] as? String == "processes" ? Choice(action: Copy.List.endLeft, destructive: true) : nil
+        },
         "POST /api/storage": { body, _ in
             switch body["kind"] as? String {
             case "kept": return Choice(action: Copy.List.clearStates, destructive: true)

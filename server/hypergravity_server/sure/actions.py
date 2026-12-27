@@ -87,6 +87,7 @@ REQUESTS = {
     "ready": "ready", "auto_merge": "auto_merge", "reviewers": "reviewers", "update_base": "base",
 }
 CONDITIONAL = {
+    "POST /api/doctor",
     "POST /api/storage",
     "PATCH /api/agents/endpoints/{id}",
     "POST /api/models/trash", "POST /api/hosts/{kind}/token",
@@ -112,6 +113,8 @@ def action(route: str, path: dict[str, str], body: dict[str, Any]) -> str | None
         return ROUTES[route]
     if route not in CONDITIONAL:
         return None
+    if route == "POST /api/doctor":
+        return "stop_left" if body.get("action") == "processes" else None
     if route == "POST /api/storage":
         return {"kept": "states", "checkpoints": "pack_git"}.get(str(body.get("kind")))
     if route == "PATCH /api/agents/endpoints/{id}":

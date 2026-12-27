@@ -1935,3 +1935,13 @@ def test_project_icon(home: Home) -> None:
     mark.write_bytes(png)
     assert home.api("GET", route, params=query) == {"image": ""}
     assert home.api("POST", route, params=query, json={"image": encoded}) == expected
+
+
+def test_doctor(home: Home) -> None:
+    folder = home.folder("doctor")
+    for flags in ([], ["--fix"]):
+        result = home.hyg(folder, "doctor", *flags)
+        assert "The helper is responding." in result.stdout, result.stderr
+        assert "Conversations passed the storage check." in result.stdout
+        assert "The relay is off." in result.stdout
+        assert home.token not in result.stdout

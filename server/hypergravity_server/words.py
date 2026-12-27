@@ -4462,6 +4462,7 @@ SURE_ACTIONS = {
     "restore": _i.Word("sure.actions.restore", "Restore files"),  # words: draft
     "rewind": _i.Word("sure.actions.rewind", "Go back in the conversation"),  # words: draft
     "discard": _i.Word("sure.actions.discard", "Discard changes"),  # words: draft
+    "stop_left": _i.Word("sure.actions.left", "Stop leftover commands"),  # words: draft
     "states": _i.Word("sure.actions.states", "Clear saved states"),  # words: draft
     "pack_git": _i.Word("sure.actions.pack_git", "Pack Git objects"),  # words: draft
     "space": _i.Word("sure.actions.space", "Delete folders"),  # words: draft
@@ -4659,3 +4660,71 @@ READ_AGAIN = _i.Word("READ_AGAIN", "Models will read the conversations again. Yo
 LOOSE_OBJECTS = _i.Word("LOOSE_OBJECTS", "Git will pack loose objects for the whole project, including checkpoints.")  # words: draft
 
 KEEP_CHECKPOINTS = _i.Word("KEEP_CHECKPOINTS", "All checkpoints stay available.")  # words: draft
+
+LEFT_COMMANDS = _i.Word("LEFT_COMMANDS", "Only commands left running by an earlier helper will stop. Unsaved work may be lost.")  # words: draft
+
+DOCTOR_HELPER = _i.Word("doctor.helper", "The helper is responding.")  # words: draft
+
+DOCTOR_DATABASE = _i.Word("doctor.database", "Conversations passed the storage check.")  # words: draft
+
+DOCTOR_WAIT = _i.Word("doctor.wait", "The storage check needs more time. Try again when the Mac is quiet.")  # words: draft
+
+DOCTOR_DATABASE_BAD = _i.Word("doctor.databaseBad", "Conversations couldn’t be checked. Keep a backup and restart Hypergravity.")  # words: draft
+
+DOCTOR_GIT = _i.Word("doctor.git", "The Git engine is ready.")  # words: draft
+
+DOCTOR_GIT_BAD = _i.Word("doctor.gitBad", "The Git engine isn’t responding. Reopen Hypergravity.")  # words: draft
+
+
+def doctor_ready(name: str) -> str:
+    return _i.t("doctor.ready", "{name} is ready.", name=name)  # words: draft
+
+
+def doctor_sign(name: str) -> str:
+    return _i.t("doctor.sign", "{name} is signed out. Sign in under Settings, Agents.", name=name)  # words: draft
+
+
+def doctor_agent_bad(name: str) -> str:
+    return _i.t("doctor.agentBad", "{name} isn’t ready. Review it under Settings, Agents.", name=name)  # words: draft
+
+DOCTOR_NONE = _i.Word("doctor.none", "No external agents are set up.")  # words: draft
+
+DOCTOR_AGENTS_WAIT = _i.Word("doctor.agentsWait", "Agent checks haven’t finished. Check again in Settings, Agents.")  # words: draft
+
+DOCTOR_PHONE_UNUSED = _i.Word("doctor.phoneUnused", "No phone is paired.")  # words: draft
+
+DOCTOR_PHONE = _i.Word("doctor.phone", "This Mac has an address for paired devices.")  # words: draft
+
+DOCTOR_PHONE_BAD = _i.Word("doctor.phoneBad", "The phone has no way to reach this Mac. Connect both to the same Wi-Fi.")  # words: draft
+
+DOCTOR_OFF = _i.Word("doctor.off", "The relay is off.")  # words: draft
+
+DOCTOR_RELAY = _i.Word("doctor.relay", "The relay is connected.")  # words: draft
+
+DOCTOR_RELAY_BAD = _i.Word("doctor.relayBad", "The relay is disconnected. Check the internet connection.")  # words: draft
+
+DOCTOR_DRIVE = _i.Word("doctor.drive", "A model folder isn’t available. Reconnect its drive in Settings, Models.")  # words: draft
+
+DOCTOR_MODELS_BAD = _i.Word("doctor.modelsBad", "A model can’t run here. Review it under Settings, Models.")  # words: draft
+
+DOCTOR_MODELS = _i.Word("doctor.models", "Local model folders are available.")  # words: draft
+
+DOCTOR_EXTERNAL = _i.Word("doctor.external", "Local models use LM Studio.")  # words: draft
+
+DOCTOR_NO_DISK = _i.Word("doctor.noDisk", "Free space couldn’t be measured. Check storage in System Settings.")  # words: draft
+
+DOCTOR_DISK_BAD = _i.Word("doctor.diskBad", "There’s too little space for new messages. Free space under Settings, This Mac.")  # words: draft
+
+DOCTOR_DISK = _i.Word("doctor.disk", "There’s room to save messages.")  # words: draft
+
+DOCTOR_COPIES_BAD = _i.Word("doctor.copiesBad", "A copy has no session. Review it in the worktrees folder before moving it.")  # words: draft
+
+DOCTOR_COPIES = _i.Word("doctor.copies", "No abandoned session copies were found.")  # words: draft
+
+DOCTOR_COPIES_WAIT = _i.Word("doctor.copiesWait", "Copies couldn’t be checked. Try again when the drive is available.")  # words: draft
+
+DOCTOR_LEFT = _i.Word("doctor.left", "Commands are still running after a restart. Review them before stopping them.")  # words: draft
+
+DOCTOR_PROCESSES = _i.Word("doctor.processes", "No commands were left running by an earlier helper.")  # words: draft
+
+DOCTOR_NO_MODELS = _i.Word("doctor.empty", "No local models are set up.")  # words: draft

@@ -15,13 +15,14 @@ from .. import branches, git_run, git_work, words
 from ..computer import words as computer_words
 from ..files.api import place_for
 from ..files.spots import Refused, find
+from ..lifecycle import CommandRegistry
 from ..words import clean_said
 
 GIT = {"incoming", "commit", "merge", "merge_all", "push", "commit_push", "copy", "restore", "discard", "pull", "pulls",
        "undo_merge", "publish", "move", "merge_pr", "squash", "close_pr", "ready", "base", "auto_merge"}
 OUTSIDE = {"push", "commit_push", "pull", "pulls", "publish", "move", "merge_pr", "squash", "close_pr",
            "reopen_pr", "ready", "auto_merge", "reviewers", "base", "link_pr", "issue"}
-LOSS = {"states", "lines", "discard", "space", "comment", "rule", "night_task", "delete_session", "keys", "index", "widget"}
+LOSS = {"stop_left", "states", "lines", "discard", "space", "comment", "rule", "night_task", "delete_session", "keys", "index", "widget"}
 
 
 @dataclass
@@ -43,6 +44,7 @@ class View:
     # Only a digest of these values survives the request.
     seen: list[Any] = field(default_factory=list)
     targets: list[Any] = field(default_factory=list)
+    leftovers: dict[int, str] = field(default_factory=dict)
     checkpoint_tree: str | None = None
     rewind: branches.Plan | None = None
     approved: dict[str, tuple[str | None, ...]] = field(default_factory=dict)
@@ -258,6 +260,10 @@ async def look(
     state = request.app.state
     view = View(kind, undo=words.SURE_UNDO.get(kind, words.SURE_NO_UNDO),
                 reversible=kind in {"file", "model", "apps", "allow_app", "rights"})
+    if kind == "stop_left":
+        view.leftovers = await asyncio.to_thread(CommandRegistry.shared().leftovers)
+        view.seen.append(view.leftovers)
+        view.facts.append(words.LEFT_COMMANDS)
     if kind == "states":
         view.facts.append(words.READ_AGAIN)
     if kind == "pack_git":

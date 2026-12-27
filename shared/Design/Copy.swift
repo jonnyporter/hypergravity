@@ -202,6 +202,10 @@ enum Copy {
         static var packGit: String { tr("List.packGit", "Pack Git objects") } // words: draft
         static var packChats: String { tr("List.packChats", "Pack older results") } // words: draft
         static var clearBuilds: String { tr("List.clearBuilds", "Clear build caches") } // words: draft
+        static var doctor: String { tr("List.doctor", "Health check") } // words: draft
+        static var runChecks: String { tr("List.runChecks", "Check this Mac") } // words: draft
+        static var fix: String { tr("List.fix", "Try safe repairs") } // words: draft
+        static var endLeft: String { tr("List.endLeft", "Stop leftover commands") } // words: draft
         static var pin: String { tr("List.pin", "Pin") }
         // words: draft
         static var unpin: String { tr("List.unpin", "Unpin") }

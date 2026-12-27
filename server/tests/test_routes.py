@@ -34,6 +34,8 @@ _ROUTES = {
     "GET /api/snippets": 200,
     "POST /api/snippets": 422,
     "GET /health": 200,
+    "GET /api/doctor": _HERE,
+    "POST /api/doctor": _HERE,
     "GET /api/storage": _HERE,
     "POST /api/storage": _HERE,
     "GET /api/diagnostics": 200,

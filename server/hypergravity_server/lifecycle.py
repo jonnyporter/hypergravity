@@ -204,6 +204,7 @@ class CommandRegistry:
 
     def __init__(self, path: Path | None = None) -> None:
         self.path = path
+        self._survivors: dict[int, str] = {}
         self._running: dict[int, str | None] = {}
         self._lock = threading.Lock()
 
@@ -236,6 +237,19 @@ class CommandRegistry:
         for pid in pids:
             _kill_group(pid)
 
+    def leftovers(self) -> dict[int, str]:
+        """Only commands identified at startup that survived the initial stop."""
+        with self._lock:
+            possible = self._survivors.copy()
+            for pid in self._running:
+                possible.pop(pid, None)
+        return {pid: start for pid, start in possible.items() if _process_start(pid) == start}
+
+    def stop_leftovers(self, approved: dict[int, str]) -> None:
+        for pid, start in self.leftovers().items():
+            if approved.get(pid) == start and _process_start(pid) == start:
+                _kill_group(pid)
+
     def end_leftovers(self) -> int:
         """End commands of a helper that crashed. Returns how many were still running."""
         if self.path is None:
@@ -253,6 +267,8 @@ class CommandRegistry:
                     continue
                 if pid > 1 and start and _process_start(pid) == start:
                     _kill_group(pid)
+                    if _process_start(pid) == start:
+                        self._survivors[pid] = start
                     ended += 1
         with self._lock:
             self._save()

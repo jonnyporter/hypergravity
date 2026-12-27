@@ -11,6 +11,16 @@ final class ThisMacTests: XCTestCase {
         XCTAssertEqual(review("checkpoints")?.action, Copy.List.packGit)
     }
 
+    @MainActor func testOnlyProblemsNeedAttention() {
+        for result in ["fine", "unused", "off"] {
+            XCTAssertFalse(DoctorLine(text: "", result: result, action: nil).needsAttention)
+        }
+        XCTAssertTrue(DoctorLine(text: "", result: "low", action: nil).needsAttention)
+        XCTAssertNil(Sure.draft(method: "POST", path: "/api/doctor", body: Data(#"{"action":"safe"}"#.utf8)))
+        let stop = Sure.draft(method: "POST", path: "/api/doctor", body: Data(#"{"action":"processes"}"#.utf8))
+        XCTAssertEqual(stop?.destructive, true)
+    }
+
     @MainActor func testSizesAndOlderRecords() throws {
         XCTAssertTrue(SettingsPage.allCases.contains(.thisMac))
         let data = Data(#"""

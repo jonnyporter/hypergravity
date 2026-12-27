@@ -52605,6 +52605,50 @@
           }
         }
       }
+    },
+    "List.doctor": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Health check"
+          }
+        }
+      }
+    },
+    "List.runChecks": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check this Mac"
+          }
+        }
+      }
+    },
+    "List.fix": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try safe repairs"
+          }
+        }
+      }
+    },
+    "List.endLeft": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop leftover commands"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

@@ -146,6 +146,7 @@ class Confirmations:
         facts, targets = self._digest((view.seen, shown)), self._digest(view.targets)
         if previous and previous.until > now:
             if (previous.request, previous.facts, previous.targets) == (identity, facts, targets):
+                request.state.leftovers = view.leftovers
                 request.state.receipt = previous
                 request.state.checkpoint_tree = view.checkpoint_tree
                 request.state.rewind = view.rewind

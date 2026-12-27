@@ -1,4 +1,5 @@
 {
+  "POST /api/doctor": {"action": "processes", "confirm": true},
   "POST /api/storage": {"kind": "kept", "confirm": true},
   "POST /api/agents/one/install": {},
   "DELETE /api/agents/accounts/one": {},

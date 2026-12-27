@@ -177,7 +177,7 @@ from .host_keys import keys as host_keys
 from .project_api import register_project_routes
 from .workers_api import register_worker_routes
 from .work_keeper import WorkKeeper
-from . import change_ranges, git_multi, git_run, git_work, storage, work_multi_api
+from . import change_ranges, doctor, git_multi, git_run, git_work, storage, work_multi_api
 from .work import RepoRecord
 from .work_review import changes_for
 from .work_steps import WorkSteps
@@ -1577,6 +1577,20 @@ def create_app(
         devices.forget_invitations()
         return {"status": "forgotten"}
 
+    @app.get("/api/doctor", dependencies=mac_guards)
+    async def check_mac(request: Request, response: Response) -> list[doctor.Line]:
+        response.headers["Cache-Control"] = "no-store"
+        return await doctor.inspect(request.app.state)
+
+    @app.post("/api/doctor", dependencies=mac_guards)
+    async def repair_mac(request: Request, response: Response, body: doctor.Repair) -> list[doctor.Line]:
+        response.headers["Cache-Control"] = "no-store"
+        if body.action == "processes":
+            if not body.confirm or not hasattr(request.state, "receipt"):
+                raise HTTPException(409, words.SURE_CHANGED)
+            await doctor.stop(request.state.leftovers)
+        return await doctor.inspect(request.app.state, refresh=body.action == "safe")
+
     @app.get("/api/storage", dependencies=mac_guards)
     async def measure_storage(request: Request, response: Response) -> storage.Storage:
         response.headers["Cache-Control"] = "no-store"
@@ -1597,7 +1611,10 @@ def create_app(
     @app.get("/api/diagnostics", dependencies=all_guards)
     async def support_report(request: Request, response: Response) -> SupportReport:
         response.headers["Cache-Control"] = "no-store"
-        return await request.app.state.diagnostics.report(request.app.state.work.projects)
+        state = request.app.state
+        report = await state.diagnostics.report(state.work.projects)
+        report.checks = [doctor.Finding(part=row.part, result=row.result) for row in await doctor.inspect(state)]
+        return report
 
     @app.get("/api/status", dependencies=look_guards)
     async def get_status(request: Request) -> dict[str, Any]:

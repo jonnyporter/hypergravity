@@ -29,35 +29,37 @@ struct ThisMacPage: View {
 
     var body: some View {
         PageScroll {
-            HStack {
-                MacLabel(Copy.List.diskUse)
-                Spacer()
-                if busy { ProgressView().controlSize(.small) }
-                Button(Copy.List.measure) { refresh() }
-            }
-            if let storage {
-                row(Copy.List.storedChats, storage.conversations) {
-                    Button(Copy.List.packChats) { change(Change(kind: .conversations)) }
+            DoctorSection { refresh() }
+            Group {
+                HStack {
+                    MacLabel(Copy.List.diskUse)
+                    Spacer()
+                    if busy { ProgressView().controlSize(.small) }
+                    Button(Copy.List.measure) { refresh() }
                 }
-                row(Copy.List.storedCopies, storage.copies) {}
-                ForEach(storage.projects.filter { $0.copies.clearableBytes > 0 }) { project in
-                    projectRow(project) {
-                        Button(Copy.List.clearBuilds) { clear(project) }
+                if let storage {
+                    row(Copy.List.storedChats, storage.conversations) {
+                        Button(Copy.List.packChats) { change(Change(kind: .conversations)) }
+                    }
+                    row(Copy.List.storedCopies, storage.copies) {}
+                    ForEach(storage.projects.filter { $0.copies.clearableBytes > 0 }) { project in
+                        projectRow(project) {
+                            Button(Copy.List.clearBuilds) { clear(project) }
+                        }
+                    }
+                    row(Copy.List.storedGit, storage.checkpoints) {}
+                    ForEach(storage.projects.filter { ($0.checkpoints ?? 0) > 0 }) { project in
+                        projectRow(project) {
+                            Button(Copy.List.packGit) { change(Change(kind: .checkpoints, path: project.path)) }
+                        }
+                    }
+                    row(Copy.List.storedStates, storage.kept) {
+                        Button(Copy.List.clearStates) { change(Change(kind: .kept)) }.disabled(storage.kept == 0)
                     }
                 }
-                row(Copy.List.storedGit, storage.checkpoints) {}
-                ForEach(storage.projects.filter { ($0.checkpoints ?? 0) > 0 }) { project in
-                    projectRow(project) {
-                        Button(Copy.List.packGit) { change(Change(kind: .checkpoints, path: project.path)) }
-                    }
-                }
-                row(Copy.List.storedStates, storage.kept) {
-                    Button(Copy.List.clearStates) { change(Change(kind: .kept)) }.disabled(storage.kept == 0)
-                }
-            }
-            if let notice { Text(notice).type(.macBody).padding(.top, 12) }
+                if let notice { Text(notice).type(.macBody).padding(.top, 12) }
+            }.disabled(busy || app.client == nil)
         }
-        .disabled(busy || app.client == nil)
         .task(id: app.isConnected) {
             storage = nil
             if app.isConnected { await run() }

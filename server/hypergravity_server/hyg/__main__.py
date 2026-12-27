@@ -142,6 +142,7 @@ Places
 {night}
 
 This Mac
+  hyg doctor           check this Mac, --fix to repair what can be repaired
   hyg report           preview diagnostics, --save FILE to save after review
   hyg status           model, memory, relay, and running sessions
   hyg agents           list available agents, sign-in NAME to sign in
@@ -271,7 +272,7 @@ def _parsers(*, basic: bool = False) -> dict[str, tuple[argparse.ArgumentParser,
         return made
 
     from . import actions, decisions, docs, files, imports, keys, link, mcp, move, night, places
-    from . import preview, proof, rules, setup, share, space, terminal, week, widget, work, workers
+    from . import doctor, preview, proof, rules, setup, share, space, terminal, week, widget, work, workers
     from . import limits
 
     for mode in _STARTS[1:]:
@@ -474,6 +475,7 @@ def _parsers(*, basic: bool = False) -> dict[str, tuple[argparse.ArgumentParser,
     terminal.add_parser(add)
     actions.add_parser(add)
     setup.add_parser(add)
+    add("doctor", doctor.doctor).add_argument("--fix", action="store_true")
     space.add_parser(add)
     report = add("report", work.report)
     report.add_argument("--save")
@@ -553,7 +555,7 @@ def _read(argv: list[str]) -> tuple[str, argparse.Namespace, Action]:
 async def _do(args: argparse.Namespace, command: c.Command, screen: Screen) -> int:
     keyboard = Keyboard.find() if screen.err.isatty() else None
     try:
-        from . import widget
+        from . import doctor, widget
 
         key = os.environ.get("HYPERGRAVITY_WIDGET_TOKEN")
         if key and command is widget.widget:
@@ -561,6 +563,8 @@ async def _do(args: argparse.Namespace, command: c.Command, screen: Screen) -> i
             if args.what[:1] != ["set"] or not re.fullmatch(r"[0-9]{1,5}", port) or not 0 < int(port) <= 65535:
                 raise HygProblem(texts.WIDGET_BAD_FORM)
             client = Mac(f"http://127.0.0.1:{port}", key)
+        elif command is doctor.doctor:
+            client = await Mac.reach(start=args.fix, say=screen.status)
         else:
             client = await Mac.reach(say=screen.status)
         async with client as mac:
