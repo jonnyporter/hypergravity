@@ -114,7 +114,15 @@ import XCTest
         let replies = ["Shipping/Delivery.swift calculates dates in deliveryDay.", "The cutoff uses the Mac's time zone.",
                        "Boise is a day late. London and Sydney pass.", "The cutoff is 5 PM in the destination city.",
                        "A parcel shipped on Friday can slip to Saturday.", answer]
-        for (index, question) in questions.enumerated() {
+        let readme = ProcessInfo.processInfo.environment["HG_README"] != nil
+        if readme {
+            c.socket.messages = [
+                ChatMessage(id: "q", sessionID: "0", role: .user,
+                            content: "Use the destination’s time zone for delivery dates. Test all three cities."),
+                ChatMessage(id: "a", sessionID: "0", role: .assistant, content: answer)
+            ]
+        }
+        for (index, question) in questions.enumerated() where !readme {
             c.socket.messages.append(ChatMessage(id: "q\(index)", sessionID: "0", role: .user, content: question))
             c.socket.messages.append(ChatMessage(id: "a\(index)", sessionID: "0", role: .assistant, content: replies[index]))
         }
@@ -312,6 +320,50 @@ import XCTest
                 main.open(.changes)
             }
             states.append((why, AnyView(MainWindow(window: main).environment(demo))))
+        }
+        if readme {
+            let fonts = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("shared/Fonts")
+            for file in try FileManager.default.contentsOfDirectory(at: fonts, includingPropertiesForKeys: nil)
+            where file.pathExtension == "ttf" {
+                CTFontManagerRegisterFontsForURL(file as CFURL, .process, nil)
+            }
+            let pair = HStack(spacing: 32) {
+                shared[2].1.frame(width: 390, height: 760)
+                    .background(HG.background).clipShape(RoundedRectangle(cornerRadius: 36))
+                    .overlay(RoundedRectangle(cornerRadius: 36).stroke(.gray, lineWidth: 2))
+                VStack(alignment: .leading, spacing: 24) {
+                    Text("Harbor  %  hyg \"Where is the cutoff?\"").foregroundStyle(HG.accentText)
+                    Text("Shipping/Delivery.swift uses the Mac’s calendar.\nNear midnight that can be a day off in Boise.")
+                    Text("Harbor  %  hyg go \"Use the destination time zone.\"").foregroundStyle(HG.accentText)
+                    Text("I changed deliveryDay and ran the checks.\nOne weekend case still fails in DeliveryTests.")
+                    Text("Harbor  %  git diff -- Shipping/Delivery.swift").foregroundStyle(HG.accentText)
+                    VStack(alignment: .leading) {
+                        Text("  func deliveryDay(_ date: Date) -> Date {")
+                        Text("-    let local = Calendar.current").foregroundStyle(.red)
+                        Text("+    var local = Calendar.current\n+    local.timeZone = destination").foregroundStyle(.green)
+                        Text("     return local.startOfDay(for: date)")
+                    }
+                }
+                .font(.system(size: 17, design: .monospaced)).padding(26)
+                .frame(maxWidth: .infinity, alignment: .leading).background(HG.background, in: RoundedRectangle(cornerRadius: 16))
+            }.padding(28)
+            for (name, view, width, height) in [("mac", desktop[0].1, 1200, 800), ("phone", AnyView(pair), 1140, 820)] {
+                let content = view.environment(app).environment(window).environment(keymap)
+                    .defaultAppStorage(defaults).environment(\.colorScheme, .dark)
+                    .frame(width: CGFloat(width), height: CGFloat(height)).background(Color(white: 0.1))
+                let host = NSHostingView(rootView: content)
+                host.appearance = NSAppearance(named: .darkAqua)
+                host.frame = NSRect(x: 0, y: 0, width: width, height: height)
+                host.layoutSubtreeIfNeeded()
+                let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width * 2,
+                    pixelsHigh: height * 2, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                    isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+                rep.size = host.bounds.size
+                host.cacheDisplay(in: host.bounds, to: rep)
+                let data = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+                try data.write(to: output.appendingPathComponent(name + ".png"))
+            }
+            return
         }
         for width in [390, 1000, 1440] {
             let height = width == 390 ? 844 : (width == 1000 ? 640 : 900)
