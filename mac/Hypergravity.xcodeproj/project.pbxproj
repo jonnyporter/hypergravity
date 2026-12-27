@@ -1053,6 +1053,7 @@
 		CB784739535BA21C1E7E603A /* SearchPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchPanel.swift; sourceTree = "<group>"; };
 		CBD639134743C5B8F77397A5 /* KeyNotice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyNotice.swift; sourceTree = "<group>"; };
 		CBE87D285077AB9D55E35CD2 /* Hypergravity.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Hypergravity.entitlements; sourceTree = "<group>"; };
+		CBF59D0F9663F3F7A3A8F8E8 /* Version.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Version.xcconfig; sourceTree = "<group>"; };
 		CC81C8F2A3D26932CBAB9143 /* ProjectCheckpointsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectCheckpointsView.swift; sourceTree = "<group>"; };
 		CC833558E9FA718B5045E534 /* SlideArea.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SlideArea.swift; sourceTree = "<group>"; };
 		CD2229285D7560B2082523F8 /* MacSpotlightIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSpotlightIndex.swift; sourceTree = "<group>"; };
@@ -1497,6 +1498,7 @@
 		B14BBA9862E107AF3DA38A16 /* code */ = {
 			isa = PBXGroup;
 			children = (
+				CBF59D0F9663F3F7A3A8F8E8 /* Version.xcconfig */,
 				C46EDE9F4CEF86B929747061 /* ios */,
 				200FF02F8F5968B92FEEDFF5 /* shared */,
 				2D4601134D8C3B6E417F3E28 /* vendor */,
@@ -2780,6 +2782,7 @@
 		};
 		0F7ABBDD517DB3E898080B99 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = CBF59D0F9663F3F7A3A8F8E8 /* Version.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -2814,7 +2817,6 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -2830,7 +2832,6 @@
 				HYPERGRAVITY_VENDOR = "$(SRCROOT)/../vendor";
 				LIBRARY_SEARCH_PATHS = "$(inherited) \"$(VT_ROOT)/$(VT_SLICE)\"";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 2.0.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -2912,6 +2913,7 @@
 		};
 		6B1ECFE353308953B13496B8 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = CBF59D0F9663F3F7A3A8F8E8 /* Version.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -2946,7 +2948,6 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -2968,7 +2969,6 @@
 				HYPERGRAVITY_VENDOR = "$(SRCROOT)/../vendor";
 				LIBRARY_SEARCH_PATHS = "$(inherited) \"$(VT_ROOT)/$(VT_SLICE)\"";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 2.0.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

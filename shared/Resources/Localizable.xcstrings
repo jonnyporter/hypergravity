@@ -51704,6 +51704,193 @@
         }
       }
     },
+    "Install.present": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hypergravity is already installed in Applications."
+          }
+        }
+      }
+    },
+    "Install.open": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open installed copy"
+          }
+        }
+      }
+    },
+    "Install.unchanged": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Both copies will stay where they are."
+          }
+        }
+      }
+    },
+    "Install.opening": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opening Hypergravity"
+          }
+        }
+      }
+    },
+    "Install.installing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installing in Applications"
+          }
+        }
+      }
+    },
+    "Install.older": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An older version is in Applications."
+          }
+        }
+      }
+    },
+    "Install.drag": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To replace it, drag the new version into Applications in the Finder."
+          }
+        }
+      }
+    },
+    "Install.question": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install Hypergravity in Applications?"
+          }
+        }
+      }
+    },
+    "Install.install": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install"
+          }
+        }
+      }
+    },
+    "Install.then": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hypergravity will close and open from there so it can update itself."
+          }
+        }
+      }
+    },
+    "Install.original": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The original stays where it is. You can remove the copy later."
+          }
+        }
+      }
+    },
+    "Install.failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hypergravity couldn’t open a new copy in Applications."
+          }
+        }
+      }
+    },
+    "Install.manual": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep using this copy or move the app to Applications yourself. No existing app was replaced."
+          }
+        }
+      }
+    },
+    "Install.updates": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App updates"
+          }
+        }
+      }
+    },
+    "Install.need": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install in Applications to receive updates."
+          }
+        }
+      }
+    },
+    "Install.next": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hypergravity will ask the next time you open it."
+          }
+        }
+      }
+    },
+    "Install.again": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask next time"
+          }
+        }
+      }
+    },
     "Sure.pairTitle": {
       "extractionState": "manual",
       "localizations": {

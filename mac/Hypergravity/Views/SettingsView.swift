@@ -114,6 +114,7 @@ private struct GeneralPage: View {
     var body: some View {
         @Bindable var preferences = app.preferences
         PageScroll {
+            InstallSettings()
             OpenAtStartRow(hasRule: false)
             SwitchRow(title: MacWords.staysInMenuBar, note: MacWords.staysInMenuBarNote, isOn: $preferences.showsMenuBarItem)
             SwitchRow(

@@ -20,6 +20,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ note: Notification) {
+        if !isLoginLaunch, !UserDefaults.standard.bool(forKey: FirstInstall.asked),
+           let plan = FirstInstall.plan {
+            desk.openMain()
+            Task {
+                let installed = await FirstInstall.offer(plan)
+                guard !isQuitting else { return }
+                if installed { NSApp.terminate(nil) } else { start() }
+            }
+            return
+        }
+        start()
+    }
+
+    private func start() {
         NotificationCenter.default.addObserver(
             self, selector: #selector(languageChanged(_:)), name: AppLanguage.changed, object: nil
         )

@@ -11644,6 +11644,26 @@ extension Copy {
 }
 
 extension Copy {
+    enum Install {
+        static var present: String { tr("Install.present", "Hypergravity is already installed in Applications.") }  // words: draft
+        static var open: String { tr("Install.open", "Open installed copy") }  // words: draft
+        static var unchanged: String { tr("Install.unchanged", "Both copies will stay where they are.") }  // words: draft
+        static var opening: String { tr("Install.opening", "Opening Hypergravity") }  // words: draft
+        static var installing: String { tr("Install.installing", "Installing in Applications") }  // words: draft
+        static var older: String { tr("Install.older", "An older version is in Applications.") }  // words: draft
+        static var drag: String { tr("Install.drag", "To replace it, drag the new version into Applications in the Finder.") }  // words: draft
+        static var question: String { tr("Install.question", "Install Hypergravity in Applications?") }  // words: draft
+        static var install: String { tr("Install.install", "Install") }  // words: draft
+        static var then: String { tr("Install.then", "Hypergravity will close and open from there so it can update itself.") }  // words: draft
+        static var original: String { tr("Install.original", "The original stays where it is. You can remove the copy later.") }  // words: draft
+        static var failed: String { tr("Install.failed", "Hypergravity couldn’t open a new copy in Applications.") }  // words: draft
+        static var manual: String { tr("Install.manual", "Keep using this copy or move the app to Applications yourself. No existing app was replaced.") }  // words: draft
+        static var updates: String { tr("Install.updates", "App updates") }  // words: draft
+        static var need: String { tr("Install.need", "Install in Applications to receive updates.") }  // words: draft
+        static var next: String { tr("Install.next", "Hypergravity will ask the next time you open it.") }  // words: draft
+        static var again: String { tr("Install.again", "Ask next time") }  // words: draft
+    }
+
     enum Sure {
         static var pairTitle: String { tr("Sure.pairTitle", "Pair this iPhone?") }  // words: draft
         static var pairUndo: String { tr("Sure.pairUndo", "You can unpair it in Settings.") }  // words: draft

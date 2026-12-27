@@ -1511,6 +1511,7 @@
   "hyg.env_removed.2": "Removed {name} from {path}.",
   "hyg.env_saved": "Saved {name} in {path}, and in {count}.",
   "hyg.env_saved.2": "Saved {name} in {path}.",
+  "hyg.fix_round": "Asked agent to fix failed checks, round {number} of {total}",
   "hyg.follow._answer": "Type a number or your own answer, then press Return.",
   "hyg.follow._answer.1": "Type your answer, then press Return.",
   "hyg.follow._answer.2": "Waiting for you. Answer in Hypergravity or on your phone.",
@@ -1524,7 +1525,6 @@
     "other": " Uncommitted changes in {files}{summary}. View them with hyg diff."
   },
   "hyg.follow._end_thought": "· Thought for {value1}",
-  "hyg.fix_round": "Asked agent to fix failed checks, round {number} of {total}",
   "hyg.follow._listen": "Lost connection to Hypergravity while working.",
   "hyg.follow._say_instead": "Waiting for you. Answer in Hypergravity or on your phone.",
   "hyg.follow._show_plan": "{index} of {value2}",

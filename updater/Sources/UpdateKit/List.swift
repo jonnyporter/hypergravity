@@ -43,7 +43,7 @@ public enum UpdateRequirement {
     }
 }
 
-public struct UpdateRelease: Codable, Sendable {
+public struct UpdateRelease: Codable, Equatable, Sendable {
     public let version, build, macos: String
     public let arch: [String]
     public let url: String
@@ -161,8 +161,8 @@ public struct UpdateList: Codable, Sendable {
                   sig.base64EncodedString() == item.signature else { throw ListError.invalid }
             if let raw = keys[item.key] {
                 let key = try Curve25519.Signing.PublicKey(rawRepresentation: raw)
-                guard key.isValidSignature(sig, for: message) else { throw ListError.signature }
-                valid = true
+                // An older installation may know a different key under the active name.
+                if key.isValidSignature(sig, for: message) { valid = true }
             }
         }
         guard valid else { throw ListError.signature }

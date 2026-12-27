@@ -9,9 +9,12 @@ developer="$(xcrun --sdk macosx --show-sdk-platform-path)/Developer"
 sources=(); while IFS= read -r file; do sources+=("$file"); done < <(find shared vendor/SwiftMath mac/Hypergravity mac/Tests -name "*.swift" ! -path "*/App/Main.swift" | sort)
 tests/parts.sh "$made/parts" "${sources[@]}"
 vt="${HYPERGRAVITY_VENDOR:-$PWD/vendor}/ghostty-vt.xcframework/macos-arm64_x86_64"
-flags=()
+xcrun swiftc -disable-sandbox -parse-as-library -swift-version 6 -module-name UpdateKit -package-name updater -emit-module \
+  -emit-module-path "$made/UpdateKit.swiftmodule" -emit-library -static -target arm64-apple-macos14.0 \
+  -module-cache-path "$made/cache" updater/Sources/UpdateKit/*.swift -o "$made/libUpdateKit.a" || exit 1
+flags=(-I "$made" -L "$made" -lUpdateKit)
 if [[ -f "$vt/libghostty-vt.a" ]]; then
-  flags=(-I "$vt/Headers" -L "$vt" -lghostty-vt)
+  flags+=(-I "$vt/Headers" -L "$vt" -lghostty-vt)
 fi
 if ! xcrun --sdk macosx swiftc -disable-sandbox -emit-library -parse-as-library -Onone -swift-version 5 \
   -incremental -enable-batch-mode -j 8 -output-file-map "$made/parts/map.json" -emit-module-path "$made/parts/HypergravityTests.swiftmodule" \

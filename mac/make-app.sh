@@ -115,6 +115,11 @@ conditions=()
   "SWIFT_ACTIVE_COMPILATION_CONDITIONS=\$(inherited) $CONDITIONS"
   PRODUCT_BUNDLE_IDENTIFIER=net.oovra.hypergravity.mac.testing
 )
+if [[ -n "${RELEASE_CONFIG:-}" ]]; then
+  [[ -z "$CONDITIONS" && "$ENGINES" != none && "$SIGN_ID" == "Developer ID Application: "* ]] \
+    || stop "A release needs the model engines, Developer ID and no test conditions."
+  conditions=("MARKETING_VERSION=$RELEASE_VERSION" "CURRENT_PROJECT_VERSION=$RELEASE_BUILD")
+fi
 xcodebuild build -project Hypergravity.xcodeproj -scheme Hypergravity -configuration Release \
   -destination 'platform=macOS,arch=arm64' ONLY_ACTIVE_ARCH=YES -derivedDataPath "$BUILD_DIR/dd" -jobs 6 \
   HYPERGRAVITY_VENDOR="$VENDOR" CODE_SIGNING_ALLOWED=NO $conditions > "$BUILD_DIR/xcodebuild.log" 2>&1 \
@@ -130,9 +135,26 @@ mkdir -p "$NEW/Contents/Resources/bin"
 install -m 755 tools/hyg "$NEW/Contents/Resources/bin/hyg"
 say "The hands"
 ../hands/pack.sh "$NEW" "$BUILD_DIR/hands" || stop "Without them no agent can work in other apps."
+# The distribution script adds the signed update URL and public keys before the final seal.
+if [[ "$SIGN_ID" != - && -z "$CONDITIONS" ]]; then
+  say "The updater"
+  /bin/bash ../updater/pack.sh "$NEW" "$BUILD_DIR/updater" > "$BUILD_DIR/updater.log" 2>&1 \
+    || stop "The updater did not build. See $BUILD_DIR/updater.log"
+fi
 xattr -cr "$NEW"
 found="$(grep -rlF -e "$HOME" -e "${${MAC:h}#/private}" "$NEW" || true)"
 [[ -z "$found" ]] || stop "Your home folder, or the one this was built in, is named in: $found"
+
+if [[ -n "${RELEASE_CONFIG:-}" ]]; then
+  if [[ ! -x "$NEW/Contents/Helpers/hypergravity-update" ]]; then
+    updater=(swift build --package-path ../updater --scratch-path "$BUILD_DIR/updater" -c release --arch arm64 --product hypergravity-update)
+    "${updater[@]}"
+    strip -S -x -o "$NEW/Contents/Helpers/hypergravity-update" "$("${updater[@]}" --show-bin-path)/hypergravity-update"
+  fi
+  "$PYTHON" -E -s -B ../tools/release/seal.py "$NEW" "$RELEASE_CONFIG"
+  mv "$NEW" "$BUILD_DIR/Hypergravity.app"
+  exit 0
+fi
 
 say "Signing with ${SIGN_ID/#-/an ad hoc signature}"
 sign=(codesign --force --options runtime --sign "$SIGN_ID")
@@ -158,6 +180,11 @@ done < <(find "$IN" -type f ! -path "$IN/bin/*" \( -name '*.so' -o -name '*.dyli
 "${sign[@]}" --identifier net.oovra.hypergravity.docs "$IN/bin/hypergravity-docs" 2>/dev/null
 "${sign[@]}" $entitled --identifier net.oovra.hypergravity.helper "$IN/bin/hypergravity-helper" 2>/dev/null
 "${sign[@]}" "$NEW/Contents/Helpers/Hypergravity Hands.app" 2>/dev/null
+signedParts=$(( $#libraries + 4 ))
+if [[ -x "$NEW/Contents/Helpers/hypergravity-update" ]]; then
+  (( signedParts += 1 ))
+  "${sign[@]}" --identifier net.oovra.hypergravity.update "$NEW/Contents/Helpers/hypergravity-update"
+fi
 "${sign[@]}" --entitlements "$MAC/Hypergravity/Hypergravity.entitlements" "$NEW" 2>/dev/null
 codesign --verify --deep --strict "$NEW"
 if find "$NEW" -type l -exec readlink {} + | grep -q '^/'; then stop "A link points outside the app."; fi
@@ -166,4 +193,4 @@ APP="$BUILD_DIR/Hypergravity.app"
 if [[ -e "$APP" ]]; then mv "$APP" "$STAGE/before.app"; fi
 mv "$NEW" "$APP"
 say "$APP"
-say "$(du -sm "$APP" | cut -f1) MB, of which the helper $(du -sm "$APP/Contents/Resources/helper" | cut -f1) MB, $(( $#libraries + 4 )) signed parts inside"
+say "$(du -sm "$APP" | cut -f1) MB, of which the helper $(du -sm "$APP/Contents/Resources/helper" | cut -f1) MB, $signedParts signed parts inside"
