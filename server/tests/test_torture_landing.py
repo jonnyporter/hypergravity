@@ -443,6 +443,9 @@ class Story:
         self.told.append(f"{piece.folder.name} takes main in{', forgets ' + str(len(forgot)) if forgot else ''}")
         prev_base = piece.base
         piece.files, piece.base, piece.at = new, self.main, self.tip
+        # What it had changed and gave up here, such as a second new name for one file. Its own commits did it all the same.
+        now = shown(new)
+        piece.shared |= {path for path in old.keys() | mine.keys() if old.get(path) != mine.get(path) and now.get(path) == theirs.get(path)}
         piece.note(piece.base)
         if diff := await self.difference(piece.folder, "HEAD", new, prev_base):
             self.wrong(f"{piece.folder.name} is not what was written after it took main in\n{diff}")
@@ -504,6 +507,8 @@ class Story:
         if path not in there and (place.exists() or any(up in there for up in map(str, Path(path).parents))):
             return
         place.parent.mkdir(parents=True, exist_ok=True)
+        if place.is_symlink():
+            place.unlink()  # Through the link, the text would land in the file that it points to.
         place.write_text("Nobody may touch this.\n")
         try:
             await git_merge.put_into(str(piece.folder), "main", self.tip, checked)
