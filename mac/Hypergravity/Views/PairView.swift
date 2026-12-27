@@ -4,14 +4,22 @@ import SwiftUI
 struct PairView: View {
     @Environment(AppModel.self) private var app
 
-    @State private var kind = DeviceKind.phone
-    @State private var rights = DeviceRights.look
-    @State private var problem: String?
-    @State private var creating = false
-    @State private var link: String?
+    @State private var work: PairingWork
     @State private var didCopy = false
-    /// A link was taken along and may be opened on the phone after this window has closed.
-    @State private var isElsewhere = false
+    /// The switch stays where it is after it was used.
+    @State private var offersLogin = false
+
+    private let close: () -> Void
+
+    init(kind: DeviceKind = .phone, close: @escaping () -> Void = {}) {
+        _work = State(initialValue: PairingWork(kind: kind))
+        self.close = close
+    }
+
+    private struct Turn: Hashable {
+        let round: PairingWork.Round
+        let isConnected: Bool
+    }
 
     var body: some View {
         HStack(spacing: 56) {
@@ -21,11 +29,13 @@ struct PairView: View {
         .padding(.horizontal, 60)
         .padding(.top, 58)
         .padding(.bottom, 44)
+        // As high as with the code, so the window stays as it is when a phone comes in.
         .frame(width: 880)
+        .frame(minHeight: 460)
         .background(alignment: .leading) {
-            // Behind everything, half as bright, so the code stands out.
-            BlackHoleView(state: app.phones.contains(where: \.connected) ? .running : .opening, size: 520, framing: .open)
-                .opacity(0.5)
+            // Behind the code only half as bright, so the code stands out.
+            BlackHoleView(state: work.arrived == nil ? .opening : .running, size: 520, framing: .open)
+                .opacity(showsCode ? 0.5 : 1)
                 .offset(x: -30)
                 .accessibilityHidden(true)
         }
@@ -33,59 +43,44 @@ struct PairView: View {
         .ignoresSafeArea()
         .windowLife()
         .macLook()
-        // A phone that was just paired has used up the code.
-        .onChange(of: app.phones.map(\.id).sorted()) { _, _ in link = nil }
-        .onChange(of: app.isConnected) { _, _ in link = nil }
-        // Nobody can use a picture of the code then.
-        .onDisappear { if !isElsewhere { Task { await app.forgetPairingCodes() } } }
+        .task(id: Turn(round: work.round, isConnected: app.isConnected)) { await work.keepFresh(app) }
+        .onChange(of: app.isConnected) { _, isConnected in if !isConnected { work.lost() } }
+        .onChange(of: app.phones) { _, devices in work.look(at: devices) }
+        // The code on the screen has done its work, or nobody sees it any longer.
+        .onChange(of: work.arrived?.id) { _, id in
+            guard id != nil else { return }
+            offersLogin = !app.login.isOn
+            Task { await app.forgetPairingCodes() }
+        }
+        .onDisappear { if !work.isElsewhere { Task { await app.forgetPairingCodes() } } }
         .task {
             while !Task.isCancelled {
                 await app.lookForPhones()
                 try? await Task.sleep(for: .seconds(2))
             }
         }
-        .task(id: app.isConnected) {
-            guard app.isConnected else { return }
-            await app.watchAgents()
-        }
     }
 
-    private func makeCode() async {
-        guard let client = app.client, !creating else { return }
-        creating = true
-        problem = nil
-        defer { creating = false }
-        do {
-            let code = try await client.makePairingCode(kind: kind, rights: rights)
-            guard code.kind == kind, code.rights == rights else {
-                await app.forgetPairingCodes()
-                problem = Copy.Places.olderHelper
-                return
-            }
-            guard !Task.isCancelled else { return }
-            isElsewhere = false
-            link = code.link
-            Task {
-                try? await Task.sleep(for: .seconds(max(1, code.seconds)))
-                if link == code.link { link = nil }
-            }
-        } catch { problem = error.localizedDescription }
-    }
+    private var showsCode: Bool { work.arrived == nil && work.kind == .phone }
 
     private var code: some View {
         ZStack {
             OrbitRing(size: 340, dotSize: 14, lineWidth: 2, color: HG.ink, period: 14)
                 .accessibilityHidden(true)
-            if let link, let code = QRCode(link) {
-                QRView(code: code)
-                    .frame(width: 204, height: 204)
-                    .padding(14)
-                    .background { RoundedRectangle(cornerRadius: 10).fill(Color(red: 0.91, green: 0.902, blue: 0.875)) }
-                    .accessibilityElement()
-                    .accessibilityLabel(Copy.Screen.labelPairingCode)
-                    .accessibilityAddTraits(.isImage)
-            } else {
-                Text(Copy.Places.pairDevice).type(.macRow).foregroundStyle(HG.muted)
+            if showsCode {
+                if let link = work.link, let code = QRCode(link) {
+                    QRView(code: code)
+                        .frame(width: 204, height: 204)
+                        .padding(14)
+                        .background { RoundedRectangle(cornerRadius: 10).fill(Color(red: 0.91, green: 0.902, blue: 0.875)) }
+                        .accessibilityElement()
+                        .accessibilityLabel(Copy.Screen.labelPairingCode)
+                        .accessibilityAddTraits(.isImage)
+                } else if work.problem == nil {
+                    Text(app.isConnected ? Copy.Pairing.creatingCode : Copy.Screen.labelStarting)
+                        .type(.macRow)
+                        .foregroundStyle(HG.muted)
+                }
             }
         }
         .frame(width: 340, height: 340)
@@ -93,96 +88,155 @@ struct PairView: View {
 
     private var words: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(Copy.Places.pairDevice)
-                .type(TypeStyle(face: .serif, size: 42, lineHeight: 1.08, tracking: -0.84))
+            Text(title)
+                .type(TypeStyle(face: .serif, size: 37, lineHeight: 1.08, tracking: -0.74))
                 .foregroundStyle(HG.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
-            Picker(Copy.Places.pairDevice, selection: $kind) {
-                ForEach(DeviceKind.pairable, id: \.self) { Text($0.label).tag($0) }
-            }.pickerStyle(.segmented).labelsHidden().disabled(creating || link != nil).padding(.top, 12)
-            Picker(Copy.Screen.labelRights, selection: $rights) { // words: draft
-                ForEach(DeviceRights.assignable, id: \.self) { Text($0.label).tag($0) }
-            }.pickerStyle(.segmented).labelsHidden().disabled(creating || link != nil)
-            Text(rights.note).type(.macNote).padding(.vertical, 10)
-            if let problem { ProblemLine(text: problem) { self.problem = nil } }
-            if link == nil {
-                Button(Copy.Screen.labelCreateCode) { Task { await makeCode() } } // words: draft
-                    .buttonStyle(.macPill()).disabled(creating || !app.isConnected)
-            } else {
-                Button(Copy.Screen.labelCancelCode) { // words: draft
-                    link = nil
-                    Task { await app.forgetPairingCodes() }
+            if let arrived = work.arrived {
+                here(app.phones.first { $0.id == arrived.id } ?? arrived).padding(.top, 18)
+                if offersLogin { OpenAtStartRow() }
+                HStack(spacing: 10) {
+                    Button(Copy.Screen.labelDone, action: close)
+                        .buttonStyle(.macPill(height: 36))
+                        .keyboardShortcut(.defaultAction)
+                    Button(work.kind == .phone ? Copy.Screen.labelPairAnotherPhone : Copy.Screen.labelPairAnother) { work.pairAnother() }
+                        .buttonStyle(.macQuiet(HG.muted, .macRow, height: 36))
+                        .padding(.leading, 8)
                 }
-            }
-            let readiness = app.readySummary.pairRow
-            row(readiness.title, readiness.note, isDone: readiness.isReady)
-            if kind == .phone {
-                row(phone.title, phone.note, isDone: phone.isReady, detail: PermissionHint.macLocalNetwork.text)
+                .padding(.top, 16)
             } else {
-                Text(Copy.Screen.labelCopyThisLinkIntoPlacesOnThe).type(.macNote) // words: draft
-            }
-            OpenAtStartRow()
-            HStack(spacing: 10) {
-                Button(didCopy ? Copy.Screen.labelCopied : Copy.Screen.labelCopyPairingLink) { copy() }
-                    .buttonStyle(.macPill(isFilled: false, height: 36))
-                    .disabled(link == nil)
-                Button(Copy.Screen.labelDisconnectAllDevices) {
-                    Task { if await app.endAllPairings() { link = nil } }
+                Text(note)
+                    .type(.macBody)
+                    .foregroundStyle(HG.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 12)
+                    .padding(.bottom, 18)
+                allowed
+                waiting
+                if let problem = work.problem {
+                    Text(problem)
+                        .type(.macNote)
+                        .foregroundStyle(HG.bad)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.bottom, 6)
                 }
+                HStack(spacing: 10) {
+                    Button(didCopy ? Copy.Screen.labelCopied : Copy.Screen.labelCopyPairingLink) { copy() }
+                        .buttonStyle(.macPill(isFilled: work.kind == .mac, height: 36))
+                        .disabled(work.link == nil)
+                    Button(work.kind == .phone ? Copy.Pairing.anotherMac : Copy.Pairing.phone) {
+                        work.pair(work.kind == .phone ? .mac : .phone)
+                    }
                     .buttonStyle(.macQuiet(HG.muted, .macRow, height: 36))
                     .padding(.leading, 8)
-                    .disabled(creating || !app.isConnected || app.isOldHelper)
-                    .help(app.isOldHelper ? Copy.Screen.labelHypergravityOnYourMacIsAnOlder2 : "")
+                }
+                .padding(.top, 16)
             }
-            .padding(.top, 16)
         }
     }
 
-    /// Why a phone that was paired before version 3 needs the code once more.
-    // words: draft
-    private static var again: String { Copy.Screen.labelTheConnectionToYourIphoneIsEncrypted }
+    private var title: String {
+        switch (work.arrived, work.kind) {
+        case (nil, .phone): return Copy.Pairing.scan
+        case (nil, _): return Copy.Pairing.anotherMac
+        case (_, .phone): return Copy.Screen.labelPhoneConnected
+        default: return Copy.Pairing.macConnected
+        }
+    }
 
-    private func row(_ title: String, _ note: String, isDone: Bool, detail: String? = nil) -> some View {
-        HStack(alignment: .top, spacing: 14) {
-            ChoiceMark(isOn: isDone, size: 14).padding(.top, 3)
+    private var note: String {
+        guard work.kind == .phone else { return Copy.Screen.labelCopyThisLinkIntoPlacesOnThe }
+        // Why a phone that was paired before version 3 needs the code once more.
+        return app.hadPhonesBefore ? Copy.Screen.labelTheConnectionToYourIphoneIsEncrypted : Copy.Pairing.scanNote
+    }
+
+    /// Who came in, and with what.
+    private func here(_ device: PairedPhone) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                MacRowText(title: device.name, note: device.place, isStrong: true)
+                StatusMark(kind: .arrived).accessibilityHidden(true)
+            }
+            .padding(.vertical, 10)
+            .overlay(alignment: .top) { Rule() }
+            .accessibilityElement(children: .combine)
+            HStack(spacing: 12) {
+                MacRowText(title: accessTitle, note: work.rights.note, noteLines: nil)
+                Text(work.rights.label).type(.macRow).foregroundStyle(HG.muted)
+            }
+            .padding(.vertical, 10)
+            .overlay(alignment: .top) { Rule() }
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private var accessTitle: String { work.kind == .phone ? Copy.Pairing.phoneAccess : Copy.Pairing.macAccess }
+
+    /// What the device may do.
+    private var allowed: some View {
+        HStack(spacing: 14) {
+            MacRowText(title: accessTitle, note: work.rights.note, noteLines: nil)
+            Menu {
+                Picker(Copy.Screen.labelRights, selection: Binding(get: { work.rights }, set: { work.allow($0) })) {
+                    ForEach(DeviceRights.assignable, id: \.self) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            } label: {
+                HStack(spacing: 7) {
+                    Text(work.rights.label)
+                    Chevron(direction: .down, width: 7, lineWidth: 1.4)
+                }
+            }
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
+            .buttonStyle(.macPill(isFilled: false, height: 28))
+            .fixedSize()
+            .accessibilityLabel(accessTitle)
+            .accessibilityValue(work.rights.label)
+        }
+        .padding(.vertical, 10)
+        .overlay(alignment: .top) { Rule() }
+    }
+
+    private var waiting: some View {
+        let isFar = app.settings?.relayConnected == true || app.status?.wormholeConnected == true
+        return HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                MacRowText(title: title, note: note)
-                if let detail {
-                    Text(detail)
+                MacRowText(
+                    title: work.kind == .phone ? Copy.Screen.labelWaitingForAPhone : Copy.Places.waitingForDevice,
+                    note: isFar ? Copy.Screen.labelOnTheSameWiFiOrVia : Copy.Screen.labelOnTheSameWiFi
+                )
+                // macOS asks once, with the first device.
+                if app.phones.isEmpty {
+                    Text(PermissionHint.macLocalNetwork.text)
                         .type(.macNote)
                         .foregroundStyle(HG.dim)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            StatusMark(kind: .working).padding(.top, 3).accessibilityHidden(true)
         }
         .padding(.vertical, 10)
         .overlay(alignment: .top) { Rule() }
         .accessibilityElement(children: .combine)
-        .accessibilityValue(isDone ? Copy.Screen.labelReady : Copy.Screen.labelNotReady)
-    }
-
-    private var phone: (title: String, note: String, isReady: Bool) {
-        if let phone = app.phones.first(where: \.connected) { return (Copy.Screen.labelPhoneConnected, phone.place, true) }
-        let isFar = app.settings?.relayConnected == true || app.status?.wormholeConnected == true
-        return (Copy.Screen.labelWaitingForAPhone, isFar ? Copy.Screen.labelOnTheSameWiFiOrVia : Copy.Screen.labelOnTheSameWiFi, false)
     }
 
     /// Clipboard managers are asked not to keep it, since it is as good as a key.
     private func copy() {
-        guard let link else { return }
+        guard let link = work.link else { return }
         let board = NSPasteboard.general
         board.clearContents()
         board.setString(link, forType: .string)
         board.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
         didCopy = true
-        isElsewhere = true
+        work.tookLink()
         Task {
             try? await Task.sleep(for: .seconds(2))
             didCopy = false
         }
     }
-
 }
 
 /// The code's squares, drawn sharp at any size.

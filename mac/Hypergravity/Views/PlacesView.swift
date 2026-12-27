@@ -117,7 +117,7 @@ struct PlacesView: View {
     }
 
     private var pairButton: some View {
-        Button(Copy.Places.pairDevice) { Desk.shared.openPairing() }.plainButton(HG.accentText)
+        Button(Copy.Screen.labelPairAPhone) { Desk.shared.openPairing() }.plainButton(HG.accentText)
     }
 
     private func computer(_ place: PlaceInfo) -> some View {

@@ -118,7 +118,9 @@ final class Desk: NSObject {
 
     func showProject(_ path: String) { openMain().showProject(path) }
 
-    func openPairing() { openFixed(.pair, Copy.Screen.labelPairAPhone, PairView()) }
+    func openPairing() {
+        openFixed(.pair, Copy.Screen.labelPairAPhone, PairView { [weak self] in self?.find(.pair)?.window.close() })
+    }
 
     /// By itself, so it comes in front and leaves the keyboard where it is.
     func offerPairing() {

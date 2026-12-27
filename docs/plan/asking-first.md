@@ -57,6 +57,7 @@ The table records the starting points on the common branch. “Some” means tha
 | Stop program or tool server, end terminal | Project, tools, terminal on both, hyg | Some | Ask with name or process |
 | Start or stop a night, remove a queued task | Night plan, hyg | Some | Ask with the plan or task |
 | Enable, resume, edit, run or delete a rule, accept suggestion, rotate hook | Rules, hyg | Some | Ask with rule or project |
+| Pair with all rights | Pairing window on the Mac | Some | The window is the question: it names the rights, nothing happens before a device uses the code, and the code ends with the window |
 | Pair with all rights or replace pairing key | Mac settings, places, hyg | Some | Ask before making the invitation |
 | Change device access or terminal rights, remove device, disconnect | Device settings on Mac, connection on phone | Some | Ask with device |
 | Start or end guest link | Guest share, places, hyg | Some | Ask with session or link |

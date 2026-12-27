@@ -1446,6 +1446,13 @@ private struct PhonesRow: View {
             if !app.phones.isEmpty {
                 Rule()
             }
+            if app.phones.count > 1 {
+                Button(Copy.Screen.labelDisconnectAllDevices) { Task { await app.endAllPairings() } }
+                    .buttonStyle(.macQuiet(HG.muted, .macRow, height: 36))
+                    .disabled(!app.isConnected || app.isOldHelper)
+                    .help(app.isOldHelper ? Copy.Screen.labelHypergravityOnYourMacIsAnOlder2 : "")
+                    .padding(.top, 6)
+            }
         }
     }
 }
@@ -1458,7 +1465,13 @@ private struct PairedPhoneRow: View {
     var body: some View {
         let isBusy = app.updatingPhoneTerminalIDs.contains(phone.id)
         VStack(alignment: .leading, spacing: 8) {
-            MacRowText(title: phone.name, note: phone.statusNote, isStrong: true, noteLines: nil)
+            HStack(spacing: 12) {
+                MacRowText(title: phone.name, note: phone.statusNote, isStrong: true, noteLines: nil)
+                Button(Copy.Sure.device) { Task { await app.remove(phone) } }
+                    .buttonStyle(.macQuiet(HG.muted, .macNote, height: 28))
+                    .disabled(!app.isConnected || app.isOldHelper)
+                    .accessibilityLabel(Copy.Phrase.allowPhone(Copy.Sure.device, phone.name))
+            }
             Toggle(
                 isOn: Binding(
                     get: { phone.allowTerminal },
