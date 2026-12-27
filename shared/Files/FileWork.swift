@@ -28,6 +28,7 @@ final class FileWork: Identifiable {
         case clash(FileClash)
         /// The folder is on another branch than when the file was opened.
         case otherBranch(String)
+        case replaced(OpenedFile.Kind)
         case gone
     }
 
@@ -126,9 +127,10 @@ final class FileWork: Identifiable {
         do {
             let opened = try await service.open(key, asText: isAsText)
             guard let new = opened.text else {
-                (file, phase, text) = (opened, .open, nil)
+                showReplacement(opened)
                 return
             }
+            if case .replaced = question { question = nil }
             refreshFailures = 0
             if text == nil {
                 start(opened, new)
@@ -158,6 +160,16 @@ final class FileWork: Identifiable {
                 }
             }
         }
+    }
+
+    private func showReplacement(_ opened: OpenedFile) {
+        if hasUnsaved {
+            question = .replaced(opened.kind)
+            keep()
+            return
+        }
+        (file, phase, text, version, question) = (opened, .open, nil, opened.version, nil)
+        onVersion()
     }
 
     /// An answer or a test names a file by a part of its path, or from the top of the disk. Where
@@ -409,12 +421,12 @@ final class FileWork: Identifiable {
     /// The branch is another one: write what is here into it, or see what it has.
     func answerBranch(keepsMine: Bool) {
         guard case .otherBranch = question else { return }
-        question = nil
-        isBehind = false
         if keepsMine {
+            question = nil
+            isBehind = false
             then { [weak self] in await self?.saveOnOtherBranch() }
         } else {
-            forgetWhatWasTyped()
+            discardEdits()
         }
     }
 
@@ -423,7 +435,7 @@ final class FileWork: Identifiable {
     private func saveOnOtherBranch() async {
         do {
             let opened = try await service.open(key, asText: isAsText)
-            guard let theirs = opened.text else { return }
+            guard let theirs = opened.text else { return showReplacement(opened) }
             file = Self.withoutText(opened)
             await bring(theirs, opened.version, opened.marks, asksNow: true)
             if question == nil { await saveNow() }
@@ -432,16 +444,28 @@ final class FileWork: Identifiable {
         }
     }
 
-    private func forgetWhatWasTyped() {
-        savedEdits = edits
-        drafts?.forget(key)
+    func discardEdits() {
+        switch question {
+        case .otherBranch, .replaced: break
+        default: return
+        }
+        let pending = question
         then { [weak self] in
-            guard let self else { return }
-            guard let opened = try? await service.open(key, asText: isAsText), let theirs = opened.text else { return }
-            file = Self.withoutText(opened)
-            text?.replaceAll(with: Lines.split(theirs))
-            (base, version, baseIsOurs, savedEdits, saving) = (theirs, opened.version, false, edits, .saved)
-            finish(opened.marks)
+            guard let self, question == pending else { return }
+            do {
+                let opened = try await service.open(key, asText: isAsText)
+                question = nil
+                isBehind = false
+                markSaved()
+                guard let theirs = opened.text else { return showReplacement(opened) }
+                file = Self.withoutText(opened)
+                text?.replaceAll(with: Lines.split(theirs))
+                (base, version, savedEdits) = (theirs, opened.version, edits)
+                finish(opened.marks)
+            } catch {
+                saving = .stopped(error.localizedDescription)
+                keep()
+            }
         }
     }
 

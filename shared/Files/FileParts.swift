@@ -69,6 +69,7 @@ struct FileNotices: View {
     let work: FileWork
     /// Leads away from a file that is gone.
     var onClose: (() -> Void)?
+    @State private var discarding = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -76,7 +77,12 @@ struct FileNotices: View {
             case .otherBranch(let branch):
                 FileNotice(text: Copy.Files.otherBranch(branch)) {
                     Button(Copy.Files.intoBranch(branch)) { work.answerBranch(keepsMine: true) }
-                    Button(Copy.Files.discard) { work.answerBranch(keepsMine: false) }
+                    Button(Copy.Files.discard) { discarding = true }
+                }
+            case .replaced(let kind):
+                FileNotice(text: kind == .large ? Copy.Files.tooLarge : Copy.Files.noText) {
+                    Button(Copy.Files.tryAgain) { work.open() }
+                    Button(Copy.Files.discard) { discarding = true }
                 }
             // A file that was never read has no text to keep: the page says that it wasn’t found.
             case .gone where work.text != nil:
@@ -86,8 +92,12 @@ struct FileNotices: View {
                 }
             case .gone, .clash, nil: EmptyView()
             }
-            if case .stopped(let why) = work.saving, work.question == nil {
-                FileNotice(text: why, isBad: true) { Button(Copy.Files.tryAgain) { work.retry() } }
+            if case .stopped(let why) = work.saving {
+                if work.question == nil {
+                    FileNotice(text: why, isBad: true) { Button(Copy.Files.tryAgain) { work.retry() } }
+                } else {
+                    FileNotice(text: why, isBad: true) {}
+                }
             }
             if let why = Self.reason(work.file) { FileNotice(text: why) {} }
             ForEach(work.dropped) { lines in
@@ -98,6 +108,11 @@ struct FileNotices: View {
                 }
             }
         }
+        .confirmationDialog(Copy.Sure.question(Copy.Files.discard), isPresented: $discarding, titleVisibility: .visible) {
+            Button(Copy.Files.discard, role: .destructive) { work.discardEdits() }
+            Button(Copy.Files.cancel, role: .cancel) {}
+        } message: { Text(verbatim: work.key.path) }
+        .onChange(of: work.question) { _, _ in discarding = false }
     }
 
     /// Why nobody can type in a text that is shown.
@@ -219,6 +234,38 @@ extension FileClash {
 }
 
 // MARK: - The list of files
+
+/// A new search owns its results, even if the previous one answers last.
+@MainActor @Observable
+final class FileLookup {
+    let query: String
+    private(set) var names: [FoundFile] = []
+    private(set) var lines: [FoundLine] = []
+    private(set) var problem: String?
+    private(set) var loading = true
+
+    init(_ query: String) { self.query = query }
+
+    func selection(for words: String, chosen: String?) -> String? {
+        guard query == words else { return nil }
+        return names.first(where: { $0.path == chosen })?.path ?? names.first?.path
+    }
+
+    func load(_ service: any FilesService, in place: FilePlace, contents: Bool) async {
+        defer { loading = false }
+        do {
+            names = try await service.names(query, in: place, limit: contents ? 20 : 60).items
+        } catch {
+            problem = error.localizedDescription
+        }
+        guard contents, query.count > 1, !Task.isCancelled else { return }
+        do {
+            lines = try await service.words(WordSearch(words: query), in: place, limit: 60).items
+        } catch {
+            problem = error.localizedDescription
+        }
+    }
+}
 
 /// The files of a place, folder by folder. A folder is read when it is opened.
 @MainActor @Observable

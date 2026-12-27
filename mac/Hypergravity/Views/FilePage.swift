@@ -275,6 +275,7 @@ extension FileText {
                     Words(text: Copy.Env.secretFile) { Button(Copy.Env.showText) { onText(nil) } }
                 } else if work.file?.kind == .picture {
                     Picture(path: (folder as NSString).appendingPathComponent(work.key.path))
+                        .id(work.file?.version)
                 } else if let file = work.file, let preview = FilePreview(file.kind) {
                     let path = (folder as NSString).appendingPathComponent(work.key.path)
                     FilePreviewView(

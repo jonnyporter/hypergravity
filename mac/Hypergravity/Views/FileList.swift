@@ -14,7 +14,9 @@ struct FileList: View {
 
     @State private var tree: FolderTree
     @State private var search = ""
-    @State private var found: Found<FoundFile>?
+    @State private var lookup: FileLookup?
+    @State private var retry = false
+    private var words: String { search.trimmingCharacters(in: .whitespaces) }
     @State private var chosen: String?
     @State private var naming: Naming?
     @State private var trashed: (name: String, id: String)?
@@ -35,7 +37,7 @@ struct FileList: View {
                     .foregroundStyle(HG.ink)
                     .autocorrectionDisabled()
                     .focused($focus, equals: .search)
-                    .onSubmit { if let first = found?.items.first { open(chosen ?? first.path) } }
+                    .onSubmit { if let path = lookup?.selection(for: words, chosen: chosen) { open(path) } }
                     .onKeyPress(.downArrow) { move(1) }
                     .onKeyPress(.upArrow) { move(-1) }
                     .onExitCommand { search = "" }
@@ -58,9 +60,15 @@ struct FileList: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        if let found {
-                            ForEach(found.items) { file in FoundRow(file: file, isChosen: file.id == chosen) { open(file.path) } }
-                            if found.items.isEmpty { quiet(Copy.Files.nothing) }
+                        if !words.isEmpty {
+                            if let lookup, lookup.query == words {
+                                ForEach(lookup.names) { file in FoundRow(file: file, isChosen: file.id == chosen) { open(file.path) } }
+                                if let issue = lookup.problem {
+                                    quiet(issue)
+                                    Button(Copy.Files.tryAgain) { retry.toggle() }.buttonStyle(.macQuiet()).padding(.horizontal, 20)
+                                } else if lookup.loading { quiet(Copy.Models.loading) }
+                                else if lookup.names.isEmpty { quiet(Copy.Files.nothing) }
+                            }
                         } else if let problem = tree.problem {
                             Text(problem).type(.macRow).foregroundStyle(HG.bad).padding(.horizontal, 20).padding(.vertical, 8)
                             Button(Copy.Files.tryAgain) { Task { await tree.load() } }
@@ -94,7 +102,13 @@ struct FileList: View {
             files.lookForDropped(in: place)
             await tree.load()
         }
-        .task(id: search) { await find() }
+        .task(id: [words, String(retry)]) {
+            chosen = nil
+            guard !words.isEmpty else { return lookup = nil }
+            let next = FileLookup(words)
+            lookup = next
+            await next.load(files.service, in: place, contents: false)
+        }
     }
 
     private func quiet(_ text: String) -> some View {
@@ -109,21 +123,13 @@ struct FileList: View {
 
     private func open(_ path: String) { window.openFile(path, isAlone: FileDoor.isAlone) }
 
-    private func find() async {
-        let words = search.trimmingCharacters(in: .whitespaces)
-        chosen = nil
-        guard !words.isEmpty else { return found = nil }
-        guard let new = try? await files.service.names(words, in: place, limit: 60), !Task.isCancelled else { return }
-        found = new
-    }
-
     // MARK: With the keys
 
     @discardableResult
     private func move(_ step: Int) -> KeyPress.Result {
-        let ids = found?.items.map(\.id) ?? tree.rows.map(\.id)
+        let ids = words.isEmpty ? tree.rows.map(\.id) : (lookup?.names.map(\.id) ?? [])
         guard !ids.isEmpty else { return .handled }
-        if found == nil { focus = .list }
+        if words.isEmpty { focus = .list }
         guard let chosen, let index = ids.firstIndex(of: chosen) else {
             chosen = step > 0 ? ids.first : ids.last
             return .handled
@@ -137,6 +143,10 @@ struct FileList: View {
         case .downArrow: return move(1)
         case .upArrow: return move(-1)
         default: break
+        }
+        if !words.isEmpty {
+            if press.key == .return, let path = lookup?.selection(for: words, chosen: chosen) { open(path) }
+            return .handled
         }
         guard let row = tree.rows.first(where: { $0.id == chosen }) else { return .ignored }
         let isOpen = tree.open.contains(row.id)

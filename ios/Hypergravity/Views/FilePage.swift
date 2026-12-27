@@ -198,8 +198,9 @@ struct FilesScreen: View {
     var besideFile = false
 
     @EnvironmentObject private var navigator: Navigator
-    @State private var names: [FoundFile]?
-    @State private var lines: [FoundLine] = []
+    @State private var lookup: FileLookup?
+    @State private var retry = false
+    private var words: String { search.trimmingCharacters(in: .whitespaces) }
     @FocusState private var isSearching: Bool
 
     var body: some View {
@@ -224,12 +225,18 @@ struct FilesScreen: View {
                 .padding(.vertical, 8)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    if let names, !search.isEmpty {
-                        ForEach(names) { file in line(PathWords.name(file.path), (file.path as NSString).deletingLastPathComponent) { open(file.path) } }
-                        ForEach(lines) { found in
-                            line(found.text.trimmingCharacters(in: .whitespaces), "\(PathWords.name(found.path)):\(found.line)", isCode: true) { open(found.path, found.line) }
+                    if !words.isEmpty {
+                        if let lookup, lookup.query == words {
+                            ForEach(lookup.names) { file in line(PathWords.name(file.path), (file.path as NSString).deletingLastPathComponent) { open(file.path) } }
+                            ForEach(lookup.lines) { found in
+                                line(found.text.trimmingCharacters(in: .whitespaces), "\(PathWords.name(found.path)):\(found.line)", isCode: true) { open(found.path, found.line) }
+                            }
+                            if let issue = lookup.problem {
+                                quiet(issue)
+                                Button(Copy.Files.tryAgain) { retry.toggle() }.buttonStyle(.quiet(HG.muted)).pageMargins()
+                            } else if lookup.loading { quiet(Copy.Models.loading) }
+                            else if lookup.names.isEmpty, lookup.lines.isEmpty { quiet(Copy.Files.nothing) }
                         }
-                        if names.isEmpty, lines.isEmpty { quiet(Copy.Files.nothing) }
                     } else {
                         line(Copy.Env.title, Copy.Env.whatItIs) { navigator.open(.chatEnv(chat)) }
                         Rule().padding(.horizontal, Space.side)
@@ -253,17 +260,13 @@ struct FilesScreen: View {
         }
         .screen()
         .task { await tree.load() }
-        .task(id: search) {
-            let words = search.trimmingCharacters(in: .whitespaces)
-            guard !words.isEmpty else { return names = nil }
+        .task(id: [words, String(retry)]) {
+            guard !words.isEmpty else { return lookup = nil }
+            let next = FileLookup(words)
+            lookup = next
             try? await Task.sleep(for: .milliseconds(180))
             guard !Task.isCancelled else { return }
-            let found = try? await files.service.names(words, in: place, limit: 20)
-            // Names stand above the words, and don't move any more when those come.
-            guard !Task.isCancelled else { return }
-            (names, lines) = (found?.items ?? [], [])
-            guard words.count > 1, let more = try? await files.service.words(WordSearch(words: words), in: place, limit: 60), !Task.isCancelled else { return }
-            lines = more.items
+            await next.load(files.service, in: place, contents: true)
         }
     }
 

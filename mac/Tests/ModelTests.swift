@@ -134,6 +134,53 @@ final class ModelTests: XCTestCase {
         XCTAssertNil(SessionGroups([session("c")]).nextWaiting(after: "c"))
     }
 
+    func testNonTextReplacementKeepsEditsUntilDiscardSucceeds() async throws {
+        let key = FileKey(place: .session("s"), path: "notes.txt")
+        let service = MadeUpFiles([key: MadeUpFiles.file("notes")])
+        let work = FileWork(key, service: service, pause: .seconds(30)) {
+            CodeLook.of(key.path, ColorStore.shared.palette)
+        }
+        work.open()
+        await work.settled()
+        let text = try XCTUnwrap(work.text)
+        text.storage.replaceCharacters(in: NSRange(location: 0, length: 0), with: "My ")
+        text.didEdit(in: nil)
+        XCTAssertTrue(work.hasUnsaved)
+        await service.put(key, MadeUpFiles.file("image") { $0.kind = .picture })
+        work.open()
+        await work.settled()
+        XCTAssertEqual(work.question, .replaced(.picture))
+        XCTAssertEqual(work.text?.string, "My notes")
+        work.save(isAsked: true)
+        await service.set(failures: [.serverError(statusCode: 503, message: "Offline")])
+        work.discardEdits()
+        await work.settled()
+        XCTAssertTrue(work.hasUnsaved)
+        XCTAssertEqual(work.text?.string, "My notes")
+        work.discardEdits()
+        await work.settled()
+        XCTAssertEqual(work.file?.kind, .picture)
+        XCTAssertFalse(work.hasUnsaved)
+        let saves = await service.saves
+        XCTAssertEqual(saves, 0)
+    }
+
+    func testFileLookupRejectsStaleReturnAndKeepsPartialResults() async {
+        let place = FilePlace.session("s")
+        let key = FileKey(place: place, path: "notes.txt")
+        let service = MadeUpFiles([key: .init(raw: "notes", first: "notes")])
+        let lookup = FileLookup("notes")
+        await lookup.load(service, in: place, contents: false)
+        XCTAssertEqual(lookup.selection(for: "notes", chosen: "old"), key.path)
+        XCTAssertNil(lookup.selection(for: "other", chosen: key.path))
+        await service.set(failures: [.serverError(statusCode: 503, message: "Offline")])
+        let partial = FileLookup("notes")
+        await partial.load(service, in: place, contents: true)
+        XCTAssertEqual(partial.problem, "Offline")
+        XCTAssertFalse(partial.loading)
+        XCTAssertEqual(partial.lines.first?.path, key.path)
+    }
+
     func testSearchLooksInTitleAndFolder() {
         let one = session("1", title: "Café menu importer")
         XCTAssertTrue(SessionWords.matches(one, "cafe import"))
