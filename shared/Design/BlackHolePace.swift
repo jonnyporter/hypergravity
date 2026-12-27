@@ -11,7 +11,6 @@ struct BlackHolePace: Equatable, Sendable {
     static let still = BlackHolePace(perSecond: 0)
     /// It is seen, and nothing happens.
     static let resting = BlackHolePace(perSecond: 12)
-    static let working = BlackHolePace(perSecond: 30)
     static let touched = BlackHolePace(perSecond: 60)
 
     /// Below this many points it is a small copy in a list or beside a title, and never moves.
@@ -22,6 +21,9 @@ struct BlackHolePace: Equatable, Sendable {
     static let settlesIn = 2.5
 
     var interval: Double { perSecond > 0 ? 1 / perSecond : 1 }
+
+    /// During a gesture let the display set the rate, including on ProMotion.
+    var minimumInterval: Double? { self == .touched ? nil : interval }
 
     /// Everything that counts for the pace.
     struct Situation {
@@ -41,10 +43,9 @@ struct BlackHolePace: Equatable, Sendable {
     }
 
     static func fitting(_ now: Situation) -> BlackHolePace {
-        guard now.isSeen, !now.reducesMotion, now.size >= smallest else { return .still }
-        if now.isTouched { return now.isHot || now.savesPower ? .working : .touched }
-        if now.savesPower { return .still }
-        if now.isWorking { return now.isInFront && !now.isHot ? .working : .resting }
-        return now.isAsleep ? .still : .resting
+        guard now.isSeen, now.isInFront, now.size >= smallest,
+              !now.reducesMotion, !now.savesPower, !now.isHot else { return .still }
+        if now.isTouched { return .touched }
+        return now.isAsleep && !now.isWorking ? .still : .resting
     }
 }

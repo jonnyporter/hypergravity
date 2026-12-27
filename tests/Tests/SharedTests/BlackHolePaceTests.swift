@@ -19,16 +19,32 @@ struct BlackHolePaceTests {
 
     @Test func itMovesSlowlyWhileNothingHappensAndStandsStillAfterAWhile() {
         #expect(pace() == 12)
-        #expect(pace { $0.isInFront = false } == 12)
+        #expect(pace { $0.isInFront = false } == 0)
         #expect(pace { $0.isAsleep = true } == 0)
         #expect(pace { $0.isAsleep = true; $0.isTouched = true } == 60)
     }
 
-    @Test func workAndAFingerMakeItFaster() {
-        #expect(pace { $0.isWorking = true } == 30)
-        #expect(pace { $0.isWorking = true; $0.isInFront = false } == 12)
+    @Test func onlyTouchRunsAtTheDisplayRate() {
+        #expect(pace { $0.isWorking = true } == 12)
+        #expect(pace { $0.isWorking = true; $0.isInFront = false } == 0)
         #expect(pace { $0.isTouched = true } == 60)
-        #expect(pace { $0.isTouched = true; $0.isHot = true } == 30)
+        #expect(pace { $0.isTouched = true; $0.isHot = true } == 0)
+    }
+
+    @Test func tenSecondsOfWorkAtSixtyAndAtOneHundredTwentyHertz() {
+        func frames(_ situation: BlackHolePace.Situation, hz: Int) -> Int {
+            let pace = BlackHolePace.fitting(situation)
+            guard pace != .still else { return 0 }
+            let stride = max(1, Int(((pace.minimumInterval ?? 0) * Double(hz)).rounded()))
+            return (0..<(10 * hz)).count { $0.isMultiple(of: stride) }
+        }
+        for hz in [60, 120] {
+            #expect(frames(.init(isWorking: true), hz: hz) == 120)
+            #expect(frames(.init(isInFront: false, isTouched: true), hz: hz) == 0)
+            #expect(frames(.init(isSeen: false, isWorking: true), hz: hz) == 0)
+            #expect(frames(.init(isWorking: true, isTouched: true), hz: hz) == 10 * hz)
+            #expect(frames(.init(isHot: true), hz: hz) == 0)
+        }
     }
 
     @Test func aSmallCopyNeverMoves() {
@@ -40,7 +56,7 @@ struct BlackHolePaceTests {
 
     @Test func savingPowerAndLessMotionMakeItStandStill() {
         #expect(pace { $0.savesPower = true; $0.isWorking = true } == 0)
-        #expect(pace { $0.savesPower = true; $0.isTouched = true } == 30)
+        #expect(pace { $0.savesPower = true; $0.isTouched = true } == 0)
         #expect(pace { $0.reducesMotion = true; $0.isWorking = true; $0.isTouched = true } == 0)
     }
 

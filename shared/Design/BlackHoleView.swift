@@ -372,11 +372,15 @@ struct BlackHoleView: View {
         let kelvin = HG.holeKelvin
         let tempo = pace
         Group {
-            if size < BlackHolePace.smallest {
+            if !isSeen {
+                Color.clear
+            } else if size < BlackHolePace.smallest {
                 // One picture, always the same.
                 picture(dynamics.still(state: .idle, kelvin: kelvin, orbit: .zero, framing: framing), quality)
+            } else if tempo == .still {
+                picture(dynamics.still(state: state, kelvin: kelvin, orbit: .zero, framing: framing), quality)
             } else {
-                TimelineView(.animation(minimumInterval: tempo.interval, paused: tempo == .still)) { timeline in
+                TimelineView(.animation(minimumInterval: tempo.minimumInterval)) { timeline in
                     picture(frame(at: timeline.date, kelvin: kelvin), quality)
                 }
             }
@@ -420,7 +424,7 @@ struct BlackHoleView: View {
         }
         .task(id: Stir(state: state, isTouched: isTouched, isPointed: isPointed, isSeen: isSeen, isInFront: isInFront)) {
             if rest != .awake { rest = .awake }
-            guard isSeen, !isTouched, !state.isWorking, size >= BlackHolePace.smallest else { return }
+            guard isSeen, isInFront, !isTouched, !state.isWorking, size >= BlackHolePace.smallest else { return }
             do {
                 try await Task.sleep(for: .seconds(BlackHolePace.restsAfter))
                 rest = .stopping
@@ -446,9 +450,6 @@ struct BlackHoleView: View {
     }
 
     private func frame(at date: Date, kelvin: Double) -> BlackHoleDynamics.Frame {
-        if reduceMotion {
-            return dynamics.still(state: state, kelvin: kelvin, orbit: orbitTarget(drag), framing: framing)
-        }
         let drag = drag ?? pull?.drag
         return dynamics.advance(
             to: date,
