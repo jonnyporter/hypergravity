@@ -282,6 +282,13 @@ final class AppModel {
     }
 
     #if HG_TESTING
+    func setOverviewForTesting(models: [ModelInfo], agents: [AgentInfo]) {
+        self.models = models
+        self.agents = agents
+        hasOverview = true
+        isConnected = true
+    }
+
     func setClientForTesting(_ client: APIClient?) {
         self.client = client
         projectWorks = [:]
