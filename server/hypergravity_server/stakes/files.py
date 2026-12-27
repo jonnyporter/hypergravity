@@ -232,6 +232,8 @@ class Files:
 
     def make_folder(self, arg: Arg, folder: Path | None, where: str = "") -> None:
         path = self._target(arg, folder, where)
+        if path is not None and path in self.changed and self._is_made(path) and path.is_dir():
+            self.made.add(path)
         while path is not None and not os.path.lexists(path):
             self.made.add(path)
             path = path.parent
@@ -246,7 +248,9 @@ class Files:
             path = self._entry_of(one, folder)
             away, temp = not self.is_inside(path), self.is_temp(path)
             is_above = path == self.project or path in self.project.parents
-            is_kept = path in self.made or not is_above and not away and not self.is_lost(path)
+            is_kept = path in self.made or (temp and self._is_own(path)) or (
+                not is_above and not away and not is_secret(one) and not self.is_lost(path)
+            )
             if (rule := self._rule(one, path)) and not temp and os.path.lexists(path):
                 self.effects.add("changes_setting", one, where, rule)
             self.effects.add("moves" if moves else "deletes", one, where, "temp" if temp else "", is_outside=away, is_kept=is_kept)

@@ -38,6 +38,7 @@ class State:
     args: list[Arg] = field(default_factory=list)
     functions: dict[str, Node] = field(default_factory=dict)
     paths: list[str] = field(default_factory=list)
+    jobs: int = 0
     is_over: bool = False  # after exit, return, break and continue
     inside: tuple[str, ...] = ()  # the functions and scripts that are running
 
@@ -136,19 +137,24 @@ class Walk:
 
     def _list(self, node: List, state: State, given: Arg) -> Arg:
         printed: list[Arg] = []
+        success = state
         for index, (before, item) in enumerate(node.items):
             beside = index + 1 < len(node.items) and node.items[index + 1][0] == "&"
             if state.is_over and before in ("", ";", "&"):
                 break
             if before in ("&&", "||"):
-                other = state.copy()
+                other = (success if before == "&&" else state).copy()
                 other.is_over = False
                 printed.append(self.run(item, other, given))
+                success = other if before == "&&" else state
                 state.take([state, other] if not (before == "||" and state.is_over) else [other])
-            elif beside:
-                printed.append(self.run(item, state.copy(), given))
             else:
-                printed.append(self.run(item, state, given))
+                success = state
+                if beside:
+                    printed.append(self.run(item, state.copy(), given))
+                    state.jobs += 1
+                else:
+                    printed.append(self.run(item, state, given))
         kinds = [p for p in printed if not p.known or p]
         if len(kinds) == 1:
             return kinds[0]

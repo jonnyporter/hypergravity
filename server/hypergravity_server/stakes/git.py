@@ -279,6 +279,8 @@ def _restore(call: Call) -> None:
 def _reset(call: Call) -> None:
     given = call.split("-qNp --quiet --soft --mixed --hard --merge --keep --patch --no-refresh --refresh --intent-to-add --recurse-submodules")
     if given.has("--hard", "--merge", "--keep"):
+        if given.has("--hard") and any(one != "HEAD" for one in given.rest):
+            call.fact("deletes", "HEAD")
         call.walk.files.is_other = call.walk.files.is_other or any(one != "HEAD" for one in given.rest)
         _put_back(call, Arg("."))
 
