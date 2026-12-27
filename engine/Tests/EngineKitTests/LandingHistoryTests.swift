@@ -81,3 +81,40 @@ extension LandingHistoryTests {
         #expect(facts.files.items.first?.added.whole == 3)
     }
 }
+
+extension LandingHistoryTests {
+    @Test("Keeping a dedent over a change of quotes does not lose the line")
+    func keepIndentation() async throws {
+        let talk = try Talk("""
+        print -l 'count = total' 'before' 'if ready:' '    record("the message")' 'finish()' > hello.txt; commit Start
+        copy first
+        print -l 'count=total' 'before' 'if ready:' "    record('the message')" 'finish()' > hello.txt; commit Quotes
+        (cd ../first; print -l 'count = total' 'before' 'prepare()' 'record("the message")' 'finish()' > hello.txt; commit Dedent
+         git merge -q --no-edit main || { git checkout --ours hello.txt; sed -i '' 's/ = /=/' hello.txt; commit Keep; })
+        git merge -q --ff-only first
+        """)
+        let start = try talk.run("git rev-parse HEAD^1^")
+        let facts = await talk.ask("facts", ["path": talk.path("first"), "target": "main", "from": start]).ok
+        #expect(facts.landed.state.words == "arrived")
+        #expect(facts.landed.missing.whole == 0)
+        #expect(facts.added.whole == 2)
+    }
+}
+
+extension LandingHistoryTests {
+    @Test("Reverting the name chosen from main does not lose a rejected name")
+    func rejectedName() async throws {
+        let talk = try Talk("""
+        copy first
+        git mv numbers.txt theirs; commit Rename
+        (cd ../first; git mv numbers.txt mine; print eight >> mine; commit Mine
+         git merge -q --no-edit main || { mv mine theirs; commit Keep; })
+        git merge -q --ff-only first
+        git revert --no-edit HEAD^2
+        """)
+        let start = try talk.run("git rev-parse HEAD~2^")
+        let facts = await talk.ask("facts", ["path": talk.path("first"), "target": "main", "from": start]).ok
+        #expect(facts.files.items.map(\.path.words) == ["theirs"])
+        #expect(facts.landed.missing.whole == 0)
+    }
+}

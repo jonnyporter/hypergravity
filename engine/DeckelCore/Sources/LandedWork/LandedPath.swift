@@ -514,7 +514,8 @@ extension LandedRun {
                 let lines = Array(old.lines[match.other])
                 guard lines.contains(where: { $0.isSignificant && taken[$0.number] != nil }) else { continue }
                 if match.own.count == 1, lines.count == 1 {
-                    if let text = taken[lines[0].number], text != item.line.text, item.oldTexts.contains(text) { continue }
+                    // A spacing edit belongs to both sides only if both wrote that spelling.
+                    if !item.oldTexts.isEmpty, taken[lines[0].number] != item.line.text { continue }
                     guard Self.isSamePlace(new, range.lowerBound, old, match.other.lowerBound) else { continue }
                 }
                 result.numbers = lines.map(\.number)
@@ -752,7 +753,16 @@ extension LandedRun {
             if change.oldMode != change.newMode, isSame || entry != nil && entry?.mode != change.newMode {
                 pending += try await whole(.mode, Item(kind: .mode, path: change.path, value: change.newMode), change, of: segment)
             }
-            if change.isRenamed, let old = change.oldPath, targetTree[old] != nil { pending += try await whole(.rename, Item(kind: .absence, path: old), change, of: segment) }
+            // When both sides renamed the file, absence of the old name
+            // alone does not mean the target took this copy's name.
+            if let old = change.oldPath, let held = segment.heldBy,
+               try await !rawChanges(base, held).contains(where: { $0.oldPath == old && $0.path == change.path }) {
+                if !isSame { texts.append(change) }
+                continue
+            }
+            if let old = change.oldPath, targetTree[old] != nil {
+                pending += try await whole(.rename, Item(kind: .absence, path: old), change, of: segment)
+            }
             if entry?.oid == change.newOID, start == segment.tip { pending.append(Self.found(change)); continue }
             if isSame {
                 let presence = Item(kind: .presence, path: change.path)
