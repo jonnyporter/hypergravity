@@ -2605,6 +2605,7 @@ private struct EmptyHome: View {
                         .foregroundStyle(HG.ink)
                     AgentSetup(
                         agent: agent,
+                        client: appState.apiClient,
                         isFilled: false,
                         signIn: { await appState.signIn(to: agent.id) },
                         stop: { await appState.stopSigningIn(to: agent.id) },

@@ -1949,14 +1949,44 @@ async def status(desk: Desk) -> int:
 async def agents(desk: Desk) -> int:
     screen, what = desk.screen, desk.args.what
     if what:
+        if len(what) == 2 and what[0] == "install":
+            id = what[1]
+            if not re.fullmatch("[a-z]+", id):
+                raise HygProblem(_OLD_HELPER)
+            tab = await desk.mac.post(f"/api/agents/{id}/install", {})
+            old = ""
+            while True:
+                tabs = await desk.mac.get("/api/terminals", params={"session": tab["session_id"]})
+                current = next((t for t in tabs["terminals"] if t["id"] == tab["id"]), None)
+                if not current:
+                    raise HygProblem(_OLD_HELPER)
+                tid = tab["id"]
+                output = await desk.mac.get(f"/api/terminals/{tid}/log", params={"as_text": True})
+                content = plain(output["text"], strict=True)
+                if content != old:
+                    screen.tell(content.removeprefix(old))
+                    old = content
+                if current["status"] != "running":
+                    break
+                await asyncio.sleep(0.5)
+            await desk.mac.get("/api/agents?again=true")
+            found = next((a for a in await all_agents(desk.mac) if a["id"] == id), None)
+            if found and found["state"] != "ready":
+                screen.tell(why_not(found))
+            return DONE if current.get("exit_code") == 0 and found and found["state"] == "ready" else 1
         if len(what) != 2 or what[0] != "sign-in":
             raise HygProblem(i18n.t("hyg.commands.agents.1", "Invalid arguments. To sign in, run: hyg agents sign-in codex"))
         return await _sign_in(desk, what[1])
     screen.status(i18n.t("hyg.commands.agents", "Checking agents"))
     found = await all_agents(desk.mac)
+    offered = (await desk.mac.get("/api/agents", params={"installable": True}))["agents"]
+    found.extend(item for item in offered if item["id"] not in {a["id"] for a in found})
     screen.status(None)
     for agent in found:
         title = _agent_title(agent)
+        if agent["state"] == "missing" and agent.get("install"):
+            screen.tell(f"{screen.bold(title)}  hyg agents install {agent['id']}")
+            continue
         if agent["state"] != "ready":
             screen.tell(f"{screen.bold(title)}  {why_not(agent).removeprefix(agent['name']).strip()}")
             continue

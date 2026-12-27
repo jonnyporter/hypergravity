@@ -4,6 +4,7 @@ import SwiftUI
 /// in to it is.
 struct AgentSetup: View {
     let agent: AgentInfo
+    var client: APIClient?
     /// Off where several of them stand on one page.
     var isFilled = true
     /// Both say what went wrong, if something did.
@@ -45,7 +46,11 @@ struct AgentSetup: View {
                     plain(signingIn.hasFailed ? Copy.Agents.dismiss : Copy.Agents.cancel, stop)
                 }
             } else {
-                help(words)
+                if let client, agent.kind == .builtin, agent.state == .missing, agent.install != nil {
+                    AgentProgramButton(agent: agent, client: client, lookAgain: lookAgain)
+                } else {
+                    help(words)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -132,5 +137,61 @@ struct AgentSetup: View {
 
     private static func page(_ link: String?) -> URL? {
         link.flatMap(URL.init(string:)).flatMap { $0.scheme == "https" ? $0 : nil }
+    }
+}
+
+/// Setup has its own terminal because a first installation needs no project.
+struct AgentProgramButton: View {
+    let agent: AgentInfo
+    let client: APIClient
+    let lookAgain: () async -> Void
+    @State private var busy = false
+    @State private var output = ""
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            Button(Copy.Install.install) {
+                busy = true
+                Task { await run() }
+            }
+            .mainButton(isFilled: true, size: .small)
+            .disabled(busy)
+            if busy { ProgressView() }
+            if !output.isEmpty {
+                ScrollView {
+                    Text(verbatim: output)
+                        .type(Sized.mono)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 220)
+                .codeSurface()
+                .accessibilityLabel(Copy.Terminal.title)
+            }
+        }
+    }
+
+    @MainActor private func run() async {
+        defer { busy = false }
+        do {
+            let id = try ProjectPath.segment(agent.id)
+            let tab: TerminalTab = try await client.send(
+                method: "POST", path: "/api/agents/\(id)/install", body: [String: String]()
+            )
+            guard let group = tab.sessionID else { return }
+            while !Task.isCancelled {
+                let current = try await client.fetchTerminals(sessionID: group).first { $0.id == tab.id }
+                let log: TerminalLogResponse = try await client.send(
+                    method: "GET", path: try TerminalPath.terminalLog(tab.id),
+                    queryItems: [URLQueryItem(name: "as_text", value: "true")]
+                )
+                output = log.decodedText
+                if current?.status != .running { break }
+                try await Task.sleep(for: .milliseconds(500))
+            }
+            await lookAgain()
+        } catch {
+            output = error.localizedDescription
+        }
     }
 }

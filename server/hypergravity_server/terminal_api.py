@@ -497,6 +497,33 @@ def register_terminal_routes(
         items.sort(key=lambda item: (item["created_at"], item["id"]))
         return {"terminals": items}
 
+    setup_lock = asyncio.Lock()
+
+    @app.post("/api/agents/{id}/install", dependencies=terminal_guards)
+    async def install_agent(id: str, request: Request) -> dict[str, Any]:
+        from .agents.adapters import ADAPTERS
+        from .agents.programs import find_places, search_path
+
+        spec = ADAPTERS.get(id)
+        if not getattr(request.state, "receipt", None) or not spec or not spec.install_command:
+            raise HTTPException(409, words.SURE_UNAVAILABLE)
+        state = request.app.state
+        async with setup_lock:
+            path = await search_path()
+            group = "install-" + id
+            if find_places(spec.program, path) or any(
+                t.status == "running" for t in state.terminals.list_terminals(group)
+            ):
+                raise HTTPException(409, words.SURE_CHANGED)
+            if getattr(state, "terminals_closing", False):
+                raise HTTPException(503, words.SURE_UNAVAILABLE)
+            state.terminals.logs_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            term = await state.terminals.create(
+                group, state.terminals.logs_dir, title=spec.name, shell="/bin/bash",
+                setup_command=spec.install_command, setup_path=path,
+            )
+            return term.info().to_dict()
+
     @app.post("/api/terminals", dependencies=terminal_guards)
     async def create_terminal(
         body: CreateTerminalRequest, request: Request
@@ -571,6 +598,7 @@ def register_terminal_routes(
         terminal_id: str,
         request: Request,
         tail_bytes: int = Query(default=DEFAULT_LOG_TAIL_BYTES, ge=0),
+        as_text: bool = False,
     ) -> Response:
         database: Database = request.app.state.db
         terminals: TerminalManager = request.app.state.terminals
@@ -587,6 +615,10 @@ def register_terminal_routes(
             raise HTTPException(status_code=404, detail="Terminal not found") from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if as_text:
+            from fastapi.responses import JSONResponse
+
+            return JSONResponse({"text": raw.decode(errors="replace")}, headers={"Cache-Control": "no-store"})
         return Response(
             content=raw,
             media_type="application/octet-stream",

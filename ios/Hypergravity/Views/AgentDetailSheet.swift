@@ -52,6 +52,7 @@ struct AgentDetailSheet: View {
             } else if Copy.Agents.showsSetup(for: agent) {
                 AgentSetup(
                     agent: agent,
+                    client: appState.apiClient,
                     isFilled: Copy.Agents.showsFilledSignIn(for: agent, on: .phone),
                     signIn: {
                         let error = await appState.signIn(to: agent.id)

@@ -622,6 +622,7 @@ private struct MacOverview: View {
             if summary.showsSetup {
                 AgentSetup(
                     agent: agent,
+                    client: app.client,
                     isFilled: false,
                     signIn: { await app.signIn(to: agent.id) },
                     stop: { await app.stopSigningIn(to: agent.id) },

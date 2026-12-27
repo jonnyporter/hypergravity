@@ -310,6 +310,16 @@ async def look(
         for entry in comparison.entries:
             if entry.session_id != comparison.kept_session_id and body.get("session_id") in (None, entry.session_id):
                 await _session(request, view, entry.session_id)
+    if kind == "install_agent":
+        from ..agents.adapters import ADAPTERS
+
+        spec = ADAPTERS.get(path["id"])
+        if not spec or not spec.install_command or not spec.install_page:
+            raise HTTPException(404, words.SURE_UNAVAILABLE)
+        view.subject = spec.name
+        view.facts.extend([spec.install_command, spec.install_page])
+        if spec.install_command.startswith("npm "):
+            view.facts.append("https://registry.npmjs.org/")
     if terminal := path.get("terminal_id"):
         if term := await state.db.get_terminal(terminal):
             view.seen.append((term.id, term.status, term.created_at, term.title))

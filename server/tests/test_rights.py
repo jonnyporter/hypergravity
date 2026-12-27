@@ -194,6 +194,7 @@ _EXPECTED_SCOPES: dict[str, str] = {
     "PATCH /api/agents/mcp": "mac_only",
     "POST /api/agents/mcp/rotate": "mac_only",
     "POST /api/agents/mcp/requests/{id}": "answer",
+    "POST /api/agents/{id}/install": "all",
     "POST /api/agents/{id}/sign-in": "all",
     "DELETE /api/agents/{id}/sign-in": "all",
     "POST /api/sure": "look",

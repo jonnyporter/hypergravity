@@ -928,7 +928,7 @@ extension APIClient {
     }
 
     func fetchAgentsResponse(again: Bool = false, inView: Bool = false) async throws -> AgentsResponse {
-        let query = [("again", again), ("in_view", inView)].filter(\.1).map { URLQueryItem(name: $0.0, value: "true") }
+        let query = [("again", again), ("in_view", inView), ("installable", true)].filter(\.1).map { URLQueryItem(name: $0.0, value: "true") }
         do {
             return try await send(method: "GET", path: "/api/agents", queryItems: query, timeout: 15)
         } catch let error as APIError where error.statusCode == 404 {

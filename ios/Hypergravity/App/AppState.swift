@@ -4004,7 +4004,7 @@ enum AgentsFetchResult: Equatable, Sendable {
 extension APIClient {
     /// Distinguishes an older helper (404) from an empty agent list or a transport error.
     func fetchAgentsExact(again: Bool = false, inView: Bool = false) async throws -> AgentsFetchResult {
-        let query = [("again", again), ("in_view", inView)]
+        let query = [("again", again), ("in_view", inView), ("installable", true)]
             .filter(\.1)
             .map { URLQueryItem(name: $0.0, value: "true") }
         do {

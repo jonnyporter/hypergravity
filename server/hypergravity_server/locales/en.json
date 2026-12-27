@@ -2269,6 +2269,7 @@
   "sure.actions.stop": "Stop program",
   "sure.actions.stop_night": "Stop Night shift",
   "sure.actions.stop_server": "Stop MCP server",
+  "sure.actions.install_agent": "Install",
   "sure.actions.terminal": "Close terminal",
   "sure.actions.trust": "Allow commands",
   "sure.actions.undo_merge": "Undo merge",

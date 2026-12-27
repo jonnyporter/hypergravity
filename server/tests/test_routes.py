@@ -320,6 +320,7 @@ _ROUTES = {
     "DELETE /api/places/{place_id}/ports/{tunnel_id}": 404,
     "WS /ws/places/tunnel/{port}": 4400,
     "GET /api/terminals": 403,
+    "POST /api/agents/{id}/install": 403,
     "POST /api/terminals": 403,
     "GET /api/terminals/{terminal_id}/log": 403,
     "POST /api/terminals/{terminal_id}/excerpt": 403,
@@ -347,6 +348,7 @@ _ROUTES = {
     "DELETE /api/devices/me": None,
 }
 _TERMINAL_OFF = frozenset({
+    "POST /api/agents/{id}/install",
     "GET /api/terminals",
     "POST /api/terminals",
     "GET /api/terminals/{terminal_id}/log",

@@ -551,6 +551,7 @@ private struct AgentModels: View {
             } else if agent.state != .ready {
                 AgentSetup(
                     agent: agent,
+                    client: app.client,
                     signIn: { await app.signIn(to: agent.id) },
                     stop: { await app.stopSigningIn(to: agent.id) },
                     lookAgain: { await app.lookForAgents() }

@@ -272,7 +272,7 @@ def register_agent_routes(
 
     @app.get("/api/agents", dependencies=look_guards)
     async def list_agents(
-        request: Request, again: bool = False, in_view: bool = False
+        request: Request, again: bool = False, in_view: bool = False, installable: bool = False
     ) -> dict[str, Any]:
         """The other agents on this Mac. Answers at once, and says which it still looks at.
 
@@ -280,6 +280,11 @@ def register_agent_routes(
         itself when somebody has signed in somewhere else. `again` is for a button."""
         catalog: AgentCatalog = request.app.state.agent.agents
         infos = await catalog.look(again=again, in_view=in_view)
+        if installable:
+            from .agents.checks import missing
+
+            known = {item.id for item in infos}
+            infos = [*infos, *(missing(key, None) for key in ADAPTERS if key not in known)]
         return {
             "agents": [info.model_dump() for info in infos],
             "supports_management": caller_rights(request) == MAC_ONLY,

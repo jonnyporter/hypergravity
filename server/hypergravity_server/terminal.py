@@ -436,6 +436,8 @@ class TerminalSession:
         rows: int,
         log_path: Path,
         shell_path: str,
+        setup_command: str | None = None,
+        setup_path: str | None = None,
         tracker: _SecretTracker,
         loop: asyncio.AbstractEventLoop,
         max_log_bytes: int = MAX_LOG_BYTES,
@@ -474,6 +476,9 @@ class TerminalSession:
         self._io_closed = False
         self._exit_sent = False
 
+        self._setup_folder = tempfile.TemporaryDirectory(prefix="setup-") if setup_command else None
+        if self._setup_folder:
+            self.cwd = cwd = self._setup_folder.name
         wake_r, wake_w = os.pipe()
         os.set_blocking(wake_r, False)
         os.set_blocking(wake_w, False)
@@ -484,9 +489,14 @@ class TerminalSession:
             master_fd, slave_fd = pty.openpty()
             _set_winsize(slave_fd, rows, cols)
             env = terminal_env(cwd, project_root)
+            args = ["-l"]
+            if setup_command:
+                args = ["-o", "pipefail", "-c", setup_command]
+                env = {k: env[k] for k in ("HOME", "USER", "LANG", "TERM", "TMPDIR") if k in env}
+                env["PATH"] = setup_path or os.defpath
             # Spawn a minimal trampoline without `preexec_fn` so the parent stays on `posix_spawn`.
             proc = subprocess.Popen(
-                [sys.executable, "-S", "-c", _PTY_TRAMPOLINE, shell_path, "-l"],
+                [sys.executable, "-S", "-c", _PTY_TRAMPOLINE, shell_path, *args],
                 cwd=cwd,
                 env=env,
                 stdin=slave_fd,
@@ -817,6 +827,9 @@ class TerminalSession:
     def _finish_status(self) -> None:
         self.status = "exited"
         self.exit_code = self._proc.returncode
+        if self._setup_folder:
+            with suppress(OSError):
+                self._setup_folder.cleanup()
         self.updated_at = utc_now()
         if not self._exit_sent:
             self._exit_sent = True
@@ -973,6 +986,8 @@ class TerminalManager:
         rows: int = DEFAULT_ROWS,
         terminal_id: str | None = None,
         shell: str | None = None,
+        setup_command: str | None = None,
+        setup_path: str | None = None,
     ) -> TerminalSession:
         safe_session = validate_id(session_id, "session_id")
         safe_tid = validate_id(terminal_id, "terminal_id") if terminal_id is not None else uuid.uuid4().hex
@@ -1019,6 +1034,8 @@ class TerminalManager:
             rows=clamped_rows,
             log_path=log_path,
             shell_path=shell_path,
+            setup_command=setup_command,
+            setup_path=setup_path,
             tracker=tracker,
             loop=asyncio.get_running_loop(),
             max_log_bytes=self._max_log_bytes,

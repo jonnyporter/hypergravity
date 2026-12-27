@@ -276,6 +276,7 @@ struct StartView: View {
                         Text(agent.name).type(.macRow).foregroundStyle(HG.ink)
                         AgentSetup(
                             agent: agent,
+                            client: app.client,
                             isFilled: false,
                             signIn: { await app.signIn(to: agent.id) },
                             stop: { await app.stopSigningIn(to: agent.id) },

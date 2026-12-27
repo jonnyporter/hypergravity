@@ -127,6 +127,7 @@ struct Sure: Decodable, Equatable, Sendable {
         "DELETE /api/sessions/{}": { _, _ in Choice(action: Copy.Sure.deleteSession, destructive: true) },
         "DELETE /api/sessions/{}/comments/{}": { _, _ in Choice(action: Copy.Sure.comment, destructive: true) },
         "DELETE /api/sessions/{}/computer/allowed/**": { _, _ in Choice(action: Copy.Sure.revokeApp) },
+        "POST /api/agents/{}/install": { _, _ in Choice(action: Copy.Install.install) },
         "DELETE /api/terminals/{}": { _, _ in Choice(action: Copy.Sure.terminal) },
         "DELETE /api/tools/servers/{}": { _, _ in Choice(action: Copy.Sure.server) },
         "DELETE /api/tools/servers/{}/sign-in": { _, _ in Choice(action: Copy.Sure.disconnect) },
