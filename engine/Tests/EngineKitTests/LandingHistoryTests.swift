@@ -63,3 +63,21 @@ extension LandingHistoryTests {
         #expect(detail.lost.items.filter { $0.path.words == "numbers.txt" }.flatMap { $0.lines.items }.count == 1)
     }
 }
+
+extension LandingHistoryTests {
+    @Test("Keeping a file deleted on main counts the lines written before the merge")
+    func keepAfterDeletion() async throws {
+        let talk = try Talk("""
+        copy first
+        git rm -q hello.txt; commit Delete
+        (cd ../first; print -l first second third > hello.txt; commit Mine; git merge -q --no-edit main || commit Keep)
+        git merge -q --no-ff --no-edit first
+        git revert -m 1 --no-edit HEAD
+        """)
+        let start = try talk.run("git rev-list --max-parents=0 HEAD")
+        let facts = await talk.ask("facts", ["path": talk.path("first"), "target": "main", "from": start]).ok
+        #expect(facts.landed.lines.whole == 3)
+        #expect(facts.landed.missing.whole == 3)
+        #expect(facts.files.items.first?.added.whole == 3)
+    }
+}

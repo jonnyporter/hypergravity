@@ -244,7 +244,7 @@ extension LandedWorkService {
         for stretch in stretches.dropFirst(isNewest ? 1 : 0) {
             let older = try await files(from: stretch.base ?? emptyTree, to: "\(stretch.tip)^{tree}", openPaths: [], git: git)
             if stretch.heldBy == nil { known.formUnion(older.map(\.path)) }
-            facts.files = Self.joined(facts.files, after: older, known: &known, chainPaths: &chainPaths)
+            facts.files = Self.joined(facts.files, after: older, held: stretch.heldBy != nil, known: &known, chainPaths: &chainPaths)
         }
         if let first = stretches.last, !first.goesOn { facts.base = first.base }
         facts.files = facts.files.filter(range.includes)
@@ -509,7 +509,7 @@ extension LandedWorkService {
 
     /// Two stretches of the same work as one, by file.
     private static func joined(
-        _ newer: [FolderFacts.File], after older: [FolderFacts.File],
+        _ newer: [FolderFacts.File], after older: [FolderFacts.File], held: Bool,
         known: inout Set<String>, chainPaths: inout [String: Set<String>]
     ) -> [FolderFacts.File] {
         // Keep older entries separate from joined output so chained renames in newer cannot overwrite or consume each other.
@@ -543,9 +543,9 @@ extension LandedWorkService {
             } else if existing.kind == .renamed, entry.kind == .deleted {
                 (combined.added, combined.removed) = (sum(existing.added, entry.added), sum(existing.removed, entry.removed))
                 combined.isCommitted = existing.isCommitted && entry.isCommitted
-            } else if existing.kind == entry.kind, existing.oldPath == entry.oldPath {
-                // A file added or renamed before taking in the target can occur in
-                // both ranges. The lines the target did not hold come off below.
+            } else if held && !preferEntry {
+                // Count the earlier range before subtracting what the target lacked.
+                // A file edited before take-in can be an addition after a deletion.
                 (combined.added, combined.removed) = (sum(existing.added, entry.added), sum(existing.removed, entry.removed))
             } else if preferEntry {
                 combined = entry
