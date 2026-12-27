@@ -661,7 +661,7 @@ async def test_local_emptied_file_is_said_and_kept_and_the_work_goes_on(tmp_path
         calls = [c for m in await runner.db.list_messages(session.id) for c in m.tool_calls]
         assert [c.status for c in calls] == ["completed", "completed"]
         for call, name in zip(calls, ("router.ts", "notes.log")):
-            assert f"{name} is now empty. Undo changes brings it back." in (call.output or "")
+            assert f"{name} is now empty. Use “Undo changes” to bring it back." in (call.output or "")
         kept = list((runner.db.db_path.parent / "kept_before" / session.id).iterdir())
         assert len(kept) == 2 and all(copy.read_text(encoding="utf-8") == LARGE_LINES for copy in kept)
         # No snapshot holds an ignored file, so its line has an Undo of its own. It never overwrites later text.
@@ -690,7 +690,7 @@ async def test_local_emptied_file_is_said_and_kept_and_the_work_goes_on(tmp_path
         ended2 = await _wait_done(runner2, session2.id)
         assert ended2.last_run is not None and ended2.last_run.outcome == "completed"
         [call] = [c for m in await runner2.db.list_messages(session2.id) for c in m.tool_calls]
-        assert "router.ts is now empty. Undo changes brings it back." in (call.output or "")
+        assert "router.ts is now empty. Use “Undo changes” to bring it back." in (call.output or "")
         first_user = next(m for m in await runner2.db.list_messages(session2.id) if m.role == "user")
         await git_work.go_back(str(folder), session2.id, first_user.id)
         assert router.read_text(encoding="utf-8") == LARGE_LINES
@@ -796,7 +796,7 @@ async def test_external_auto_and_redirection_detect_post_step_with_restore(
             assert not router.exists()
         else:
             assert router.read_text(encoding="utf-8") == ""
-            assert any("router.ts is now empty. Undo changes brings it back." in text for text in outputs)
+            assert any("router.ts is now empty. Use “Undo changes” to bring it back." in text for text in outputs)
         first_user = next(m for m in await runner.db.list_messages(session.id) if m.role == "user")
         await git_work.go_back(str(folder), session.id, first_user.id)
         assert router.read_text(encoding="utf-8") == LARGE_LINES

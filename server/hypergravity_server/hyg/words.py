@@ -19,7 +19,7 @@ MODES = {
     "ask": _i.Word("hyg.MODES", "answers without changing files"),
     "plan": _i.Word("hyg.MODES.2", "plans without changing files"),
     "agent": _i.Word("hyg.MODES.3", "asks before editing files or running commands"),
-    "auto": _i.Word("hyg.MODES.4", "uses automatic review"),  # words: draft
+    "auto": _i.Word("hyg.MODES.4", "works on its own with automatic review"),  # words: draft
 }
 # What a person says and types. The protocol has another word for one of them, and an older script too.
 MODE_NAMES = {"ask": "ask", "plan": "plan", "agent": "confirm", "auto": "auto", "bypass": "bypass"}
@@ -36,12 +36,12 @@ class ModeChoice(argparse.Action):
         setattr(args, self.dest, next(mode for mode, name in MODE_NAMES.items() if name == value))
 
 
-BYPASS_TERMINAL = _i.Word("hyg.bypass.terminal", "Bypass requires a person in a foreground terminal.")  # words: draft
+BYPASS_TERMINAL = _i.Word("hyg.bypass.terminal", "Bypass requires confirmation in an interactive terminal.")  # words: draft
 BYPASS_CONFIRM = _i.Word("hyg.bypass.confirm", "Type yes to turn on Bypass.")  # words: draft
 BYPASS_OLD = _i.Word("hyg.bypass.old", "Update Hypergravity on this Mac to use Bypass.")  # words: draft
-NO_PROJECT_OLD = _i.Word("hyg.noProject.old", "Update Hypergravity on this Mac to work without a project. Questions work with hyg ask --no-project.")  # words: draft
+NO_PROJECT_OLD = _i.Word("hyg.noProject.old", "Update Hypergravity on this Mac to work without a project. You can still ask questions with hyg ask --no-project.")  # words: draft
 HAS_PROJECT = _i.Word("hyg.noProject.has", "This session already belongs to a project.")  # words: draft
-BYPASS_ON = _i.Word("hyg.bypass.on", "Bypass: works without asking and can write outside the project.")  # words: draft
+BYPASS_ON = _i.Word("hyg.bypass.on", "Bypass: works without asking and can change files outside this folder.")  # words: draft
 
 
 # They let text be read in another order than it is written.
@@ -1146,8 +1146,8 @@ RULES_NEW_PROMPT = _i.Word("hyg.RULES_NEW_PROMPT", "Describe the rule in one sen
 RULES_NEW_CONFIRM = _i.Word("hyg.RULES_NEW_CONFIRM", "Turn on this rule?")  # words: draft
 RULES_RESUME_CONFIRM = _i.Word("hyg.RULES_RESUME_CONFIRM", "Resume all enabled rules?")  # words: draft
 RULES_LIMITS_NOTE = (  # words: draft
-    _i.Word("hyg.RULES_LIMITS_NOTE", "Works in its own copy. Asks before merging, publishing or deleting outside it. "
-    "After outside text, before every change.")
+    _i.Word("hyg.RULES_LIMITS_NOTE", "Works in its own copy. Asks before merging, publishing, or deleting outside it. "
+    "After outside text, asks before every change. On Auto, also uses connected tools without asking. Some can send or post.")
 )
 RULES_WEBHOOK_SECRET_ONCE = (  # words: draft
     _i.Word("hyg.RULES_WEBHOOK_SECRET_ONCE", "Web message signing secret (shown once, save it now):")
@@ -1720,7 +1720,7 @@ MORE_HELP = _i.Word("hyg.MORE_HELP", "More commands, see hyg help COMMAND\n  gla
 MORE_FLAGS = _i.Word("hyg.MORE_FLAGS", "Use -C DIR for the project. Repeat list options. Use --json for scripts.")  # words: draft
 MORE_DONE = _i.Word("hyg.MORE_DONE", "Done.")  # words: draft
 RAW_OUTPUT = _i.Word("hyg.RAW_OUTPUT", "Redirect the bytes to a file without --json. For details, use hyg doc info.")  # words: draft
-RAW_FAILED = _i.Word("hyg.RAW_FAILED", "Couldn\u2019t copy all the bytes. Check the file with hyg doc info and retry.")  # words: draft
+RAW_FAILED = _i.Word("hyg.RAW_FAILED", "Couldn’t copy the full file. Check it with hyg doc info and try again.")  # words: draft
 SURE_TERMINAL = _i.Word("hyg.SURE_TERMINAL", "Needs confirmation in a terminal. Review the action or rerun with --yes.")  # words: draft
 SURE_OLDER = _i.Word("hyg.SURE_OLDER", "Update Hypergravity on your Mac to check the details. Continue with this older version?")  # words: draft
 SURE_HELP = _i.Word("hyg.SURE_HELP", "Use --yes in scripts. Without it, a required confirmation exits with code 3.")  # words: draft
@@ -1728,7 +1728,7 @@ SURE_MESSAGE = _i.Word("hyg.SURE_MESSAGE", "Choose a message with --before ID, o
 SURE_YES = _i.Word("hyg.SURE_YES", "yes")  # words: draft
 SURE_NO = _i.Word("hyg.SURE_NO", "no")  # words: draft
 MORE_ENV = _i.Word("hyg.MORE_ENV", "Use hyg env to edit keys privately.")  # words: draft
-MORE_INPUT = _i.Word("hyg.MORE_INPUT", "Pipe UTF-8 text for files save or environment paste. Keep keys out of arguments.")  # words: draft
+MORE_INPUT = _i.Word("hyg.MORE_INPUT", "Pipe UTF-8 text for files save or environment paste. Keep secrets out of arguments.")  # words: draft
 MORE_PRIVATE = _i.Word("hyg.MORE_PRIVATE", "Couldn’t save that value. Check the request in Hypergravity and try again.")  # words: draft
 MORE_IMAGE = _i.Word("hyg.MORE_IMAGE", "Attach a PNG or JPEG with --image FILE. Use up to 4 MB in total.")  # words: draft
 MORE_GROUPS = _i.Word("hyg.MORE_GROUPS", "Pass --parts as a JSON array of tasks. Each task needs a title.")  # words: draft
@@ -1757,10 +1757,10 @@ __getattr__ = _i.constants(globals())
 def more_usage(group: str) -> str:
     return _i.t("hyg.more_usage", "Check the arguments with hyg help {group}.", group=group)  # words: draft
 
-HELP_UPDATES = _i.Word("hyg.HELP_UPDATES", "  hyg version          the app and the update that is ready\n  hyg update           review an update in the Mac app")  # words: draft
+HELP_UPDATES = _i.Word("hyg.HELP_UPDATES", "  hyg version          show current version and any available update\n  hyg update           review an update in Hypergravity on this Mac")  # words: draft
 UPDATE_OPEN = _i.Word("hyg.UPDATE_OPEN", "Open Hypergravity on this Mac and check for updates in Settings.")  # words: draft
-UPDATE_REVIEW = _i.Word("hyg.UPDATE_REVIEW", "Review in the Mac app")  # words: draft
-UPDATE_UNDO = _i.Word("hyg.UPDATE_UNDO", "You choose in the app. You can go back in Settings for 14 days.")  # words: draft
+UPDATE_REVIEW = _i.Word("hyg.UPDATE_REVIEW", "Review in Hypergravity")  # words: draft
+UPDATE_UNDO = _i.Word("hyg.UPDATE_UNDO", "You choose in Hypergravity. You can go back to the previous version in Settings for 14 days.")  # words: draft
 UPDATE_CONTINUE = _i.Word("hyg.UPDATE_CONTINUE", "Continue in Hypergravity on this Mac.")  # words: draft
 
 
@@ -1781,46 +1781,46 @@ def update_title(current: str, target: str) -> str:
 
 
 def update_size(size: str) -> str:
-    return _i.t("hyg.update_size", "Download {size} MB. The app closes and reopens. Sessions stay here.", size=size)  # words: draft
+    return _i.t("hyg.update_size", "Downloads {size} MB. Hypergravity closes and reopens. Your sessions won’t be deleted.", size=size)  # words: draft
 
 
 def update_check(current: str) -> str:
     return _i.t("hyg.update_check", "Check for updates to Hypergravity {current}?", current=current)  # words: draft
 
 # `hyg asked`: the finished work held against what the person asked for.
-ASKED_ALL_THERE = _i.Word("hyg.ASKED_ALL_THERE", "Everything you asked for is there")  # words: draft
+ASKED_ALL_THERE = _i.Word("hyg.ASKED_ALL_THERE", "Everything you asked for is done")  # words: draft
 ASKED_SETTLED = _i.Word("hyg.ASKED_SETTLED", "Nothing left to finish")  # words: draft
-ASKED_UNCLEAR = _i.Word("hyg.ASKED_UNCLEAR", "Not everything could be checked")  # words: draft
+ASKED_UNCLEAR = _i.Word("hyg.ASKED_UNCLEAR", "Couldn’t check everything")  # words: draft
 ASKED_NO_POINTS = _i.Word("hyg.ASKED_NO_POINTS", "No clear points to check")  # words: draft
-ASKED_STALE = _i.Word("hyg.ASKED_STALE", "This is from before the latest changes. Run hyg asked --run to look again.")  # words: draft
-ASKED_EXTRA = _i.Word("hyg.ASKED_EXTRA", "Changed although you did not ask")  # words: draft
-ASKED_IN_THE_ANSWER = _i.Word("hyg.ASKED_IN_THE_ANSWER", "in the answer")  # words: draft
+ASKED_STALE = _i.Word("hyg.ASKED_STALE", "This is from before the latest changes. Run hyg asked --run to check again.")  # words: draft
+ASKED_EXTRA = _i.Word("hyg.ASKED_EXTRA", "Changed without being asked")  # words: draft
+ASKED_IN_THE_ANSWER = _i.Word("hyg.ASKED_IN_THE_ANSWER", "in the reply")  # words: draft
 ASKED_NOT_YET = _i.Word("hyg.ASKED_NOT_YET", "Not checked yet. No agent or model is ready to check it.")  # words: draft
-ASKED_SLOW = _i.Word("hyg.ASKED_SLOW", "Checking is taking long. Run hyg asked again in a while.")  # words: draft
-ASKED_NO_SUCH_POINT = _i.Word("hyg.ASKED_NO_SUCH_POINT", "There is no point with that number.")  # words: draft
-ASKED_FINISH_INTRO = _i.Word("hyg.ASKED_FINISH_INTRO", "These things I asked for are not done yet. Please finish them.")  # words: draft
+ASKED_SLOW = _i.Word("hyg.ASKED_SLOW", "Checking is taking a while. Run hyg asked again in a moment.")  # words: draft
+ASKED_NO_SUCH_POINT = _i.Word("hyg.ASKED_NO_SUCH_POINT", "No point with that number.")  # words: draft
+ASKED_FINISH_INTRO = _i.Word("hyg.ASKED_FINISH_INTRO", "These parts of my request aren’t done yet. Finish them.")  # words: draft
 ASKED_FINISH_SEND = _i.Word("hyg.ASKED_FINISH_SEND", "Send this message?")  # words: draft
 
 
 def asked_missing(missing: int, total: int) -> str:
-    return _i.tn("hyg.asked_missing", total, {"one": "{missing} of {n} point is missing", "other": "{missing} of {n} points are missing"}, missing=missing)  # words: draft
+    return _i.tn("hyg.asked_missing", total, {"one": "{missing} of {n} point missing", "other": "{missing} of {n} points missing"}, missing=missing)  # words: draft
 
 
 def asked_not_yet(name: str) -> str:
-    return _i.t("hyg.asked_not_yet", "Not checked yet. hyg asked --run reads it with {name}.", name=name)  # words: draft
+    return _i.t("hyg.asked_not_yet", "Not checked yet. Run hyg asked --run to check it with {name}.", name=name)  # words: draft
 
 
 def asked_reading(name: str) -> str:
-    return _i.t("hyg.asked_reading", "Reading with {name}", name=name)  # words: draft
+    return _i.t("hyg.asked_reading", "Checking with {name}", name=name)  # words: draft
 
 
 def asked_mark(answer: str) -> str:
     if answer == "done":
         return _i.t("hyg.asked_done", "done")  # words: draft
     if answer == "partly":
-        return _i.t("hyg.asked_partly", "partly")  # words: draft
+        return _i.t("hyg.asked_partly", "partly done")  # words: draft
     if answer == "missing":
         return _i.t("hyg.asked_missing_mark", "missing")  # words: draft
     if answer == "aside":
-        return _i.t("hyg.asked_aside", "fine like this")  # words: draft
-    return _i.t("hyg.asked_unsure", "can't tell")  # words: draft
+        return _i.t("hyg.asked_aside", "skipped")  # words: draft
+    return _i.t("hyg.asked_unsure", "can’t tell")  # words: draft

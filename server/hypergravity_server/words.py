@@ -445,7 +445,7 @@ def tests_bent(checks: int, paths: list[str], kinds: set[str] | None = None) -> 
 # words: draft
 def rounds_exhausted(failed: int, checks: int, rounds: int) -> Line:
     # words: draft
-    return _i.t("rounds_exhausted", "{failed} of {count} still failing, no closer after {count2}", failed=failed, count=count(checks, 'check'), count2=count(rounds, 'round'))
+    return _i.t("rounds_exhausted", "{failed} of {count} still failing, no progress after {count2}", failed=failed, count=count(checks, 'check'), count2=count(rounds, 'round'))
 
 
 LANDING_INTERRUPTED: Line = _i.Word("LANDING_INTERRUPTED", "Merge interrupted, check files before retrying")
@@ -520,9 +520,9 @@ def file_now_empty(file: str, undo: bool, kept: str) -> Sentence:
     name = Path(file).name or file
     said = _i.t("file_now_empty", "{name} is now empty.", name=name)  # words: draft
     if undo:
-        said = _i.t("file_now_empty.2", "{said} Undo changes brings it back.", said=said)  # words: draft
+        said = _i.t("file_now_empty.2", "{said} Use “Undo changes” to bring it back.", said=said)  # words: draft
     if kept:
-        said = _i.t("file_now_empty.3", "{said} The text from before is kept in {kept}.", said=said, kept=kept)  # words: draft
+        said = _i.t("file_now_empty.3", "{said} The previous text is saved in {kept}.", said=said, kept=kept)  # words: draft
     return said
 
 
@@ -531,11 +531,11 @@ def file_put_back(file: str) -> Sentence:
 
 
 def nothing_kept() -> Sentence:
-    return _i.t("nothing_kept", "The text from before is no longer kept.")  # words: draft
+    return _i.t("nothing_kept", "The previous text is no longer saved.")  # words: draft
 
 
 def changed_since(kept: str) -> Sentence:
-    return _i.t("changed_since", "The file has changed since. The text from before is still in {kept}.", kept=kept)  # words: draft
+    return _i.t("changed_since", "The file has changed since then. The previous text is still in {kept}.", kept=kept)  # words: draft
 
 
 # Stopped because disk space fell below the guard floor or dropped too fast.
@@ -554,7 +554,7 @@ def guard_disk_dropped(at: str, drop_gb: float) -> Line:
 def guard_blocked_write_lines(file: str, old_lines: int, new_lines: int) -> Sentence:
     name = Path(file).name or file or _i.t("guard_blocked_write_lines", "a file")
     return (  # words: draft
-        _i.t("guard_blocked_write_lines.2", "Did not empty {name} ({count} to {new_lines}), because keys are never copied for Undo. File is unchanged.", name=name, count=count(old_lines, 'line'), new_lines=_i.number(new_lines, ","))
+        _i.t("guard_blocked_write_lines.2", "Didn’t empty {name} ({count} to {new_lines}) because secrets aren’t backed up for “Undo”. The file is unchanged.", name=name, count=count(old_lines, 'line'), new_lines=_i.number(new_lines, ","))
     )
 
 
@@ -562,7 +562,7 @@ def guard_blocked_write_lines(file: str, old_lines: int, new_lines: int) -> Sent
 def guard_blocked_write_bytes(file: str, old_bytes: int, new_bytes: int) -> Sentence:
     name = Path(file).name or file or _i.t("guard_blocked_write_bytes", "a file")
     return (  # words: draft
-        _i.t("guard_blocked_write_bytes.2", "Did not empty {name} ({count} to {new_bytes}), because keys are never copied for Undo. File is unchanged.", name=name, count=count(old_bytes, 'byte'), new_bytes=_i.number(new_bytes, ","))
+        _i.t("guard_blocked_write_bytes.2", "Didn’t empty {name} ({count} to {new_bytes}) because secrets aren’t backed up for “Undo”. The file is unchanged.", name=name, count=count(old_bytes, 'byte'), new_bytes=_i.number(new_bytes, ","))
     )
 
 
@@ -1208,7 +1208,7 @@ def not_a_page_of(maker: str) -> Sentence:
 # Only on the iPhone. The ChatGPT account does not allow to sign in with a code. A person can turn
 # that on, or sign in on the Mac, where no code is needed.
 NO_CODES_ALLOWED: Sentence = (
-    _i.Word("NO_CODES_ALLOWED", "Your ChatGPT account doesn’t allow device code login yet. "
+    _i.Word("NO_CODES_ALLOWED", "Your ChatGPT account doesn’t allow device code sign-in yet. "
     "Turn it on in ChatGPT security settings, or sign in on your Mac.")
 )
 
@@ -1370,7 +1370,7 @@ def copy_in_trash(file: str) -> Sentence:
 
 
 # Work without a project gets a folder of its own. {folder} is such as "~/Hypergravity/2026-12-27 Letter to my landlord".
-NO_OWN_FOLDER: Sentence = _i.Word("NO_OWN_FOLDER", "Couldn’t make a folder for this work. Check that your home folder has space and can be written to.")  # words: draft
+NO_OWN_FOLDER: Sentence = _i.Word("NO_OWN_FOLDER", "Couldn’t create a folder for this work. Check free disk space and permissions for your home folder.")  # words: draft
 
 
 def files_stay(folder: str) -> Sentence:
@@ -1378,7 +1378,7 @@ def files_stay(folder: str) -> Sentence:
 
 
 # On the question whether a person wants to go on without being asked. Its folder doesn't exist yet.
-SURE_NEW_FOLDER = _i.Word("SURE_NEW_FOLDER", "A new folder in ~/Hypergravity")  # words: draft
+SURE_NEW_FOLDER = _i.Word("SURE_NEW_FOLDER", "A new folder inside Hypergravity in your home folder")  # words: draft
 
 
 # A check was to be run or chosen that is not in the project any more, or never was.
@@ -1534,7 +1534,7 @@ NO_ENGINE: Sentence = _i.Word("NO_ENGINE", "Hypergravity can’t read Git. A req
 ENGINE_KEEPS_ENDING: Sentence = _i.Word("ENGINE_KEEPS_ENDING", "Hypergravity’s Git component stopped repeatedly. Retrying in a minute.")
 
 # Somebody asked about a project whose folder is not there.
-NO_SUCH_FOLDER: Sentence = _i.Word("NO_SUCH_FOLDER", "This folder wasn’t found. If it is on a drive, connect the drive and try again.")  # words: draft
+NO_SUCH_FOLDER: Sentence = _i.Word("NO_SUCH_FOLDER", "This folder wasn’t found. If it’s on another drive, connect the drive and try again.")  # words: draft
 
 # It ended before it could answer.
 ENGINE_ENDED: Sentence = _i.Word("ENGINE_ENDED", "Hypergravity’s Git component stopped unexpectedly.")
@@ -1597,7 +1597,7 @@ def given_gone(name: str) -> Sentence:
 # The only limit there is. {size} and {room} are such as "3.4 GB".
 def given_no_room(name: str, size: int, room: int) -> Sentence:
     return _i.t(
-        "given_no_room", "{name} is {size}, and your Mac has room for {room}. Free some space there, then try again.",  # words: draft
+        "given_no_room", "{name} is {size}, and your Mac has {room} of free disk space. Free up disk space and try again.",  # words: draft
         name=name, size=file_size(size), room=file_size(room),
     )
 
@@ -1789,11 +1789,11 @@ REVIEW_EMPTY_REPLY: Sentence = _i.Word("REVIEW_EMPTY_REPLY", "The reviewer retur
 # A newer review request or cancel arrived before this review started.
 # words: draft
 REVIEW_SUPERSEDED: Sentence = _i.Word("REVIEW_SUPERSEDED", "This review was replaced or stopped before it started.")
-ASKED_NOTHING_ASKED: Sentence = _i.Word("ASKED_NOTHING_ASKED", "There is no request to check against yet.")  # words: draft
+ASKED_NOTHING_ASKED: Sentence = _i.Word("ASKED_NOTHING_ASKED", "No request to check against yet.")  # words: draft
 ASKED_NO_MODEL: Sentence = _i.Word("ASKED_NO_MODEL", "No agent or model is ready to check this.")  # words: draft
-ASKED_FAILED: Sentence = _i.Word("ASKED_FAILED", "The work could not be checked.")  # words: draft
-ASKED_TIMED_OUT: Sentence = _i.Word("ASKED_TIMED_OUT", "Checking took too long. Try again.")  # words: draft
-ASKED_UNREADABLE: Sentence = _i.Word("ASKED_UNREADABLE", "The answer could not be read. Try again.")  # words: draft
+ASKED_FAILED: Sentence = _i.Word("ASKED_FAILED", "Couldn’t check the work.")  # words: draft
+ASKED_TIMED_OUT: Sentence = _i.Word("ASKED_TIMED_OUT", "Checking timed out. Try again.")  # words: draft
+ASKED_UNREADABLE: Sentence = _i.Word("ASKED_UNREADABLE", "Couldn’t read the check result. Try again.")  # words: draft
 
 
 # ------------------------------------------------------ custom endpoints
@@ -2481,7 +2481,7 @@ def server_did_not_start(name: str) -> Sentence:
 
 # Boundary note shown on external agents describing what taint protection covers.
 # words: draft
-ACP_SETTINGS: Sentence = _i.Word("ACP_SETTINGS", "This program’s own permission rules can allow actions before Hypergravity sees them.")  # words: draft
+ACP_SETTINGS: Sentence = _i.Word("ACP_SETTINGS", "This agent’s own permission rules can allow actions before Hypergravity sees them.")  # words: draft
 EXTERNAL_TAINT_BOUNDARY: Sentence = (
     _i.Word("EXTERNAL_TAINT_BOUNDARY", "Hypergravity checks every tool call it handles. Built-in actions or commands already started by this agent can’t be stopped mid-turn.")
 )
@@ -3077,7 +3077,7 @@ DOC_DIFF_UNCOMPARABLE: Line = _i.Word("DOC_DIFF_UNCOMPARABLE", "Changed, couldn�
 # Active step line when running local OCR on a PDF page.
 # words: draft
 def running_ocr(page: int, file: str | None) -> Line:
-    return _i.t("running_ocr", "Running OCR on page {page} of {file}", page=page, file=file) if file else _i.t("running_ocr.2", "Running OCR on page {page}", page=page)
+    return _i.t("running_ocr", "Reading text from page {page} of {file}", page=page, file=file) if file else _i.t("running_ocr.2", "Reading text from page {page}", page=page)
 
 
 # Structural document diff lines shown in Changes.
@@ -4028,7 +4028,7 @@ def rule_protected_change(path: str) -> Line:
 UPDATE_STARTING: Sentence = _i.Word("UPDATE_STARTING", "Hypergravity is checking the update. Try again in a moment.")
 
 # words: draft
-UPDATE_PRIVATE: Sentence = _i.Word("UPDATE_PRIVATE", "This folder holds the app or its updates.")
+UPDATE_PRIVATE: Sentence = _i.Word("UPDATE_PRIVATE", "This folder contains Hypergravity or its updates.")
 
 # Shown when a child agent tries to create, change, enable, delete, or start a rule.
 # words: draft
@@ -4615,7 +4615,7 @@ SURE_UNDO = {
     "guest": _i.Word("sure.undo.guest", "You can revoke the link. Guests may keep what they read."),  # words: draft
     "allow_app": _i.Word("sure.undo.allow_app", "You can remove this permission in the session."),  # words: draft
     "enable": _i.Word("sure.undo.enable", "You can pause the rule. Steps already taken will remain."),  # words: draft
-    "bypass": _i.Word("sure.undo.bypass", "You can turn Bypass off again at any time."),  # words: draft
+    "bypass": _i.Word("sure.undo.bypass", "You can turn Bypass off at any time."),  # words: draft
     "rights": _i.Word("sure.undo.rights", "You can change access again in Settings."),  # words: draft
     "pair": _i.Word("sure.undo.pair", "You can unpair the device in Settings."),  # words: draft
     "always": _i.Word("sure.undo.always", "You can remove this permission in the project."),  # words: draft
@@ -4707,22 +4707,22 @@ CHECKPOINT_LIMIT: Sentence = _i.Word("CHECKPOINT_LIMIT", "Private files and igno
 CHECKPOINT_SKIPPED: Sentence = _i.Word("CHECKPOINT_SKIPPED", "Can’t restore these ignored files.")  # words: draft
 
 # Conversation forks. Each line is a draft.
-MESSAGE_GONE = _i.Word("MESSAGE_GONE", "That message is no longer here. Refresh the conversation.")  # words: draft
+MESSAGE_GONE = _i.Word("MESSAGE_GONE", "That message is no longer available. Refresh the conversation.")  # words: draft
 THREAD_CHANGED = _i.Word("THREAD_CHANGED", "The conversation changed. Refresh it and choose again.")  # words: draft
-NO_MESSAGE_FILES = _i.Word("NO_MESSAGE_FILES", "There is no file checkpoint here. Go back without the files.")  # words: draft
+NO_MESSAGE_FILES = _i.Word("NO_MESSAGE_FILES", "No file checkpoint for this message. Go back without restoring files.")  # words: draft
 BRANCH_BUSY = _i.Word("BRANCH_BUSY", "Finish or stop the work and clear any questions and queued messages first.")  # words: draft
-PARTIAL_REWIND = _i.Word("PARTIAL_REWIND", "Some files changed. The conversation stayed here. Use Undo restore to bring the files back.")  # words: draft
-FILES_NOT_REWOUND = _i.Word("FILES_NOT_REWOUND", "Couldn’t finish restoring files. Check Changes and Undo. The conversation stayed here.")  # words: draft
+PARTIAL_REWIND = _i.Word("PARTIAL_REWIND", "Some files changed. The conversation is unchanged. Use “Undo restore” to bring the files back.")  # words: draft
+FILES_NOT_REWOUND = _i.Word("FILES_NOT_REWOUND", "Couldn’t finish restoring files. The conversation is unchanged. Check Changes and “Undo”.")  # words: draft
 REWIND_FILES = _i.Word("REWIND_FILES", "Files from before this request. Keep later edits and all commits.")  # words: draft
 REWIND_CHAT = _i.Word("REWIND_CHAT", "Leave the files and commits alone.")  # words: draft
-SAVED_THREAD = _i.Word("SAVED_THREAD", "The full conversation stays in a linked fork.")  # words: draft
-FORK_MEMORY = _i.Word("FORK_MEMORY", "Other workers start fresh with a recap. Their private memory stays behind.")  # words: draft
-OUTBOX_PRIVATE = _i.Word("OUTBOX_PRIVATE", "Check the waiting message for keys before sending.")  # words: draft
+SAVED_THREAD = _i.Word("SAVED_THREAD", "The full conversation is saved in a linked session.")  # words: draft
+FORK_MEMORY = _i.Word("FORK_MEMORY", "Other agents start fresh with a summary. Their private memory doesn’t carry over.")  # words: draft
+OUTBOX_PRIVATE = _i.Word("OUTBOX_PRIVATE", "Check the waiting message for secrets before sending.")  # words: draft
 
 
 def fork_title(title: str, saved: bool) -> str:
     if saved:
-        return _i.t("fork.saved", "Before going back · {title}", title=title)  # words: draft
+        return _i.t("fork.saved", "Before going back, {title}", title=title)  # words: draft
     return _i.t("fork.title", "Fork · {title}", title=title)  # words: draft
 
 
@@ -4735,7 +4735,7 @@ def rewind_path(path: str, kept: bool, removed: bool = False) -> str:
     if removed:
         return _i.t("fork.remove", "Remove · {name}", name=name)  # words: draft
     if kept:
-        return _i.t("fork.keep", "Keep as it is · {name}", name=name)  # words: draft
+        return _i.t("fork.keep", "Keep as it is, {name}", name=name)  # words: draft
     return _i.t("fork.restore", "Restore · {name}", name=name)  # words: draft
 
 
@@ -4748,32 +4748,32 @@ def load_first(name: str) -> str:
 
 
 def cloned_folders(names: list[str]) -> str:
-    return _i.t("copy.cloned", "Brought over {folders}.", folders=", ".join(names))  # words: draft
+    return _i.t("copy.cloned", "Copied {folders}.", folders=", ".join(names))  # words: draft
 
 
 __getattr__ = _i.constants(globals())
 
-SNIPPET_REFUSED = _i.Word("snippet.refused", "Use a new name and plain text without keys or commands.")  # words: draft
+SNIPPET_REFUSED = _i.Word("snippet.refused", "Use a new name and plain text without secrets or commands.")  # words: draft
 
-READ_AGAIN = _i.Word("READ_AGAIN", "Models will read the conversations again. Your messages stay here.")  # words: draft
+READ_AGAIN = _i.Word("READ_AGAIN", "Models will read conversations again. Your messages won’t be deleted.")  # words: draft
 
 LOOSE_OBJECTS = _i.Word("LOOSE_OBJECTS", "Git will pack loose objects for the whole project, including checkpoints.")  # words: draft
 
 KEEP_CHECKPOINTS = _i.Word("KEEP_CHECKPOINTS", "All checkpoints stay available.")  # words: draft
 
-LEFT_COMMANDS = _i.Word("LEFT_COMMANDS", "Only commands left running by an earlier helper will stop. Unsaved work may be lost.")  # words: draft
+LEFT_COMMANDS = _i.Word("LEFT_COMMANDS", "Only commands left running from an earlier run of Hypergravity will stop. Unsaved work may be lost.")  # words: draft
 
-DOCTOR_HELPER = _i.Word("doctor.helper", "The helper is responding.")  # words: draft
+DOCTOR_HELPER = _i.Word("doctor.helper", "Hypergravity on this Mac is responding.")  # words: draft
 
 DOCTOR_DATABASE = _i.Word("doctor.database", "Conversations passed the storage check.")  # words: draft
 
-DOCTOR_WAIT = _i.Word("doctor.wait", "The storage check needs more time. Try again when the Mac is quiet.")  # words: draft
+DOCTOR_WAIT = _i.Word("doctor.wait", "The storage check needs more time. Try again when this Mac is less busy.")  # words: draft
 
-DOCTOR_DATABASE_BAD = _i.Word("doctor.databaseBad", "Conversations couldn’t be checked. Keep a backup and restart Hypergravity.")  # words: draft
+DOCTOR_DATABASE_BAD = _i.Word("doctor.databaseBad", "Couldn’t check conversations. Keep a backup and restart Hypergravity.")  # words: draft
 
-DOCTOR_GIT = _i.Word("doctor.git", "The Git engine is ready.")  # words: draft
+DOCTOR_GIT = _i.Word("doctor.git", "Git support is ready.")  # words: draft
 
-DOCTOR_GIT_BAD = _i.Word("doctor.gitBad", "The Git engine isn’t responding. Reopen Hypergravity.")  # words: draft
+DOCTOR_GIT_BAD = _i.Word("doctor.gitBad", "Git support isn’t responding. Reopen Hypergravity.")  # words: draft
 
 
 def doctor_ready(name: str) -> str:
@@ -4781,53 +4781,53 @@ def doctor_ready(name: str) -> str:
 
 
 def doctor_sign(name: str) -> str:
-    return _i.t("doctor.sign", "{name} is signed out. Sign in under Settings, Agents.", name=name)  # words: draft
+    return _i.t("doctor.sign", "{name} is signed out. Sign in from Settings, Agents.", name=name)  # words: draft
 
 
 def doctor_agent_bad(name: str) -> str:
-    return _i.t("doctor.agentBad", "{name} isn’t ready. Review it under Settings, Agents.", name=name)  # words: draft
+    return _i.t("doctor.agentBad", "{name} isn’t ready. Review it in Settings, Agents.", name=name)  # words: draft
 
 DOCTOR_NONE = _i.Word("doctor.none", "No external agents are set up.")  # words: draft
 
 DOCTOR_AGENTS_WAIT = _i.Word("doctor.agentsWait", "Agent checks haven’t finished. Check again in Settings, Agents.")  # words: draft
 
-DOCTOR_PHONE_UNUSED = _i.Word("doctor.phoneUnused", "No phone is paired.")  # words: draft
+DOCTOR_PHONE_UNUSED = _i.Word("doctor.phoneUnused", "No devices are paired.")  # words: draft
 
 DOCTOR_PHONE = _i.Word("doctor.phone", "This Mac has an address for paired devices.")  # words: draft
 
-DOCTOR_PHONE_BAD = _i.Word("doctor.phoneBad", "The phone has no way to reach this Mac. Connect both to the same Wi-Fi.")  # words: draft
+DOCTOR_PHONE_BAD = _i.Word("doctor.phoneBad", "Paired devices can’t reach this Mac. Connect to the same Wi-Fi.")  # words: draft
 
 DOCTOR_OFF = _i.Word("doctor.off", "The relay is off.")  # words: draft
 
 DOCTOR_RELAY = _i.Word("doctor.relay", "The relay is connected.")  # words: draft
 
-DOCTOR_RELAY_BAD = _i.Word("doctor.relayBad", "The relay is disconnected. Check the internet connection.")  # words: draft
+DOCTOR_RELAY_BAD = _i.Word("doctor.relayBad", "The relay is disconnected. Check your internet connection.")  # words: draft
 
-DOCTOR_DRIVE = _i.Word("doctor.drive", "A model folder isn’t available. Reconnect its drive in Settings, Models.")  # words: draft
+DOCTOR_DRIVE = _i.Word("doctor.drive", "A model folder isn’t available. Reconnect its drive, or check Settings, Models.")  # words: draft
 
-DOCTOR_MODELS_BAD = _i.Word("doctor.modelsBad", "A model can’t run here. Review it under Settings, Models.")  # words: draft
+DOCTOR_MODELS_BAD = _i.Word("doctor.modelsBad", "A model can’t run on this Mac. Review it in Settings, Models.")  # words: draft
 
-DOCTOR_MODELS = _i.Word("doctor.models", "Local model folders are available.")  # words: draft
+DOCTOR_MODELS = _i.Word("doctor.models", "Model folders are available.")  # words: draft
 
-DOCTOR_EXTERNAL = _i.Word("doctor.external", "Local models use LM Studio.")  # words: draft
+DOCTOR_EXTERNAL = _i.Word("doctor.external", "Models on this Mac use LM Studio.")  # words: draft
 
-DOCTOR_NO_DISK = _i.Word("doctor.noDisk", "Free space couldn’t be measured. Check storage in System Settings.")  # words: draft
+DOCTOR_NO_DISK = _i.Word("doctor.noDisk", "Couldn’t measure free disk space. Check Storage in System Settings.")  # words: draft
 
-DOCTOR_DISK_BAD = _i.Word("doctor.diskBad", "There’s too little space for new messages. Free space under Settings, This Mac.")  # words: draft
+DOCTOR_DISK_BAD = _i.Word("doctor.diskBad", "Not enough free disk space for new messages. Free up disk space in Settings, This Mac.")  # words: draft
 
-DOCTOR_DISK = _i.Word("doctor.disk", "There’s room to save messages.")  # words: draft
+DOCTOR_DISK = _i.Word("doctor.disk", "Enough free disk space to save messages.")  # words: draft
 
-DOCTOR_COPIES_BAD = _i.Word("doctor.copiesBad", "A copy has no session. Review it in the worktrees folder before moving it.")  # words: draft
+DOCTOR_COPIES_BAD = _i.Word("doctor.copiesBad", "A copy has no session. Review its folder before removing it.")  # words: draft
 
 DOCTOR_COPIES = _i.Word("doctor.copies", "No abandoned session copies were found.")  # words: draft
 
-DOCTOR_COPIES_WAIT = _i.Word("doctor.copiesWait", "Copies couldn’t be checked. Try again when the drive is available.")  # words: draft
+DOCTOR_COPIES_WAIT = _i.Word("doctor.copiesWait", "Couldn’t check copies. Try again when the drive is available.")  # words: draft
 
 DOCTOR_LEFT = _i.Word("doctor.left", "Commands are still running after a restart. Review them before stopping them.")  # words: draft
 
-DOCTOR_PROCESSES = _i.Word("doctor.processes", "No commands were left running by an earlier helper.")  # words: draft
+DOCTOR_PROCESSES = _i.Word("doctor.processes", "No commands were left running from an earlier run of Hypergravity.")  # words: draft
 
-DOCTOR_NO_MODELS = _i.Word("doctor.empty", "No local models are set up.")  # words: draft
+DOCTOR_NO_MODELS = _i.Word("doctor.empty", "No models are set up on this Mac.")  # words: draft
 
 
 def other_processes(ids: str) -> str:

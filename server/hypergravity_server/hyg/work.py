@@ -573,7 +573,7 @@ async def land(desk: Desk) -> int:
             body["repo_messages"] = {r["id"]: desk.args.message for r in repos}
         for r in repos:
             desk.screen.say(f"{one_line(r['rel_path'])}  {plain(r['tip'][:9])}  {plain(r['target_tip'][:9])}")
-        if not await desk.review(i18n.t("hyg.review.land", "Merge these repositories together?")):  # words: draft
+        if not await desk.review(i18n.t("hyg.review.land", "Merge changes in these repositories?")):  # words: draft
             return FAILED
 
     async def start() -> None:

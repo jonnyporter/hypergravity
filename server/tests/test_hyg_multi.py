@@ -57,12 +57,12 @@ def test_commit_check_merge_undo_then_refuse_a_changed_target(home: Home) -> Non
     committed = confirm(home, root, "Commit these changes", "commit", "-m", "Keep both markers")
     assert all(name in committed for name in names)
     assert all(git(copy / n, "log", "-1", "--format=%s").strip() == "Keep both markers" for n in names)
-    merged = confirm(home, root, "Merge these repositories", "land")
+    merged = confirm(home, root, "Merge changes in these repositories", "land")
     assert all(f"{n}  {words.all_in_main(1, 'main')}" in merged for n in names), merged
     assert all((root / n / "marker").read_text() == n for n in names)
     undone = confirm(home, root, "Undo this merge", "land", "--undo")
     assert all(name in undone and git(root / name, "rev-parse", "HEAD") == before[name] for name in names)
-    confirm(home, root, "Merge these repositories", "land")
+    confirm(home, root, "Merge changes in these repositories", "land")
     git(root / "app", "commit", "-qm", "New manual work", "--allow-empty")
     later = {name: git(root / name, "rev-parse", "HEAD") for name in names}
     refused = confirm(home, root, "Undo this merge", "land", "--undo", code=1)

@@ -17126,7 +17126,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Read outside text from {1}. Every command asks first again."
+            "value": "Read outside text from {1}. Every command now asks for approval."
           }
         }
       }
@@ -18570,7 +18570,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "A model going in circles is told after {1} times. Work ends under {2} GB free"
+            "value": "Warns an agent if the same error happens {1} times. Stops work below {2} GB of free disk space."
           }
         }
       }
@@ -18911,7 +18911,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "What should all of them do?"
+            "value": "What should the agents do?"
           }
         }
       }
@@ -18922,7 +18922,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose 2 or 3 models to compare."
+            "value": "Choose 2 or 3 agents to compare."
           }
         }
       }
@@ -27356,7 +27356,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Running OCR on page {1} of {2}"
+            "value": "Reading text from page {1} of {2}"
           }
         }
       }
@@ -45060,7 +45060,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Running OCR on {1} of"
+            "value": "Reading text from {1} of"
           }
         }
       },
@@ -45072,7 +45072,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ran OCR on {1} of"
+            "value": "Read text from {1} of"
           }
         }
       },
@@ -45084,7 +45084,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "run OCR on {1} of"
+            "value": "read text from {1} of"
           }
         }
       },
@@ -45108,7 +45108,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Running OCR on"
+            "value": "Reading text from"
           }
         }
       },
@@ -45120,7 +45120,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ran OCR on"
+            "value": "Read text from"
           }
         }
       },
@@ -45132,7 +45132,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "run OCR on"
+            "value": "read text from"
           }
         }
       },
@@ -47512,7 +47512,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Read outside text from {1} and {2} more. Every command asks first again."
+            "value": "Read outside text from {1} and {2} more. Every command now asks for approval."
           }
         }
       }
@@ -47732,7 +47732,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Read outside text from {1} and {2} more. Every command asks first again."
+            "value": "Read outside text from {1} and {2} more. Every command now asks for approval."
           }
         }
       }
@@ -47798,7 +47798,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Read outside text from {1} and {2} more. Every command asks first again."
+            "value": "Read outside text from {1} and {2} more. Every command now asks for approval."
           }
         }
       }
@@ -48381,7 +48381,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Read outside text from {1} and {2} more. Every command asks first again."
+            "value": "Read outside text from {1} and {2} more. Every command now asks for approval."
           }
         }
       }
@@ -52848,7 +52848,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Check for Updates…"
+            "value": "Check for updates…"
           }
         }
       }
@@ -52870,7 +52870,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Once a day the app asks for one public file. It sends no details about you or this Mac."
+            "value": "Checks one public file once a day without sending details about you or this Mac."
           }
         }
       }
@@ -52947,7 +52947,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This build doesn’t update itself."
+            "value": "This version doesn’t update itself."
           }
         }
       }
@@ -53002,7 +53002,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The helper isn’t ready. Open this copy on its own and try again."
+            "value": "Hypergravity isn’t ready. Open this copy on its own and try again."
           }
         }
       }
@@ -53013,7 +53013,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The last version is still in use. Nothing was installed."
+            "value": "Nothing was installed. Your current version is still in use."
           }
         }
       }
@@ -53024,7 +53024,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Close other copies of the app and hyg in Terminal, then try again."
+            "value": "Close other copies of Hypergravity and `hyg` in Terminal, then try again."
           }
         }
       }
@@ -53035,7 +53035,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The previous version is back. The backup couldn’t be restored, so the current database and settings are still in use."
+            "value": "Restored the previous version, but couldn’t restore the backup. Your current data and settings are still in use."
           }
         }
       }
@@ -53046,7 +53046,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The update didn’t start. The previous version is back."
+            "value": "The update didn’t start. Restored the previous version."
           }
         }
       }
@@ -53068,7 +53068,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The update couldn’t be verified. This copy is unchanged."
+            "value": "Couldn’t verify the update. Your current version is unchanged."
           }
         }
       }
@@ -53101,7 +53101,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "There wasn’t enough space or permission to save the update."
+            "value": "Couldn’t save the update. Check free disk space and permissions."
           }
         }
       }
@@ -53156,7 +53156,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Checking for updates…"
+            "value": "Checking for updates"
           }
         }
       }
@@ -53167,7 +53167,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Checking the downloaded app…"
+            "value": "Verifying the update"
           }
         }
       }
@@ -53178,7 +53178,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Saving your work and reopening…"
+            "value": "Saving your work and reopening"
           }
         }
       }
@@ -53189,7 +53189,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No check yet"
+            "value": "Not checked yet"
           }
         }
       }
@@ -53244,7 +53244,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Updating now stops running work."
+            "value": "Updating now will stop work in progress."
           }
         }
       }
@@ -53255,7 +53255,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The app closes and reopens. Your sessions stay here."
+            "value": "Hypergravity closes and reopens. Your sessions won’t be deleted."
           }
         }
       }
@@ -53277,7 +53277,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The app will open from there and can then update itself."
+            "value": "Hypergravity will open from Applications and can update itself."
           }
         }
       }
@@ -53288,7 +53288,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The original stays where it is."
+            "value": "The original copy won’t be moved or deleted."
           }
         }
       }
@@ -53321,7 +53321,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "It may cost money or use data you chose to save."
+            "value": "This connection may cost extra or is set to limit data use."
           }
         }
       }
@@ -53332,7 +53332,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This applies to this transfer only."
+            "value": "Only this update will use this connection."
           }
         }
       }
@@ -53376,7 +53376,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "You can return to {1} in Settings for 14 days."
+            "value": "You can go back to {1} in Settings for 14 days."
           }
         }
       }
@@ -53398,7 +53398,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "{1} · {2} · Kept until {3}"
+            "value": "{1}, {2}, kept until {3}"
           }
         }
       }
@@ -53431,7 +53431,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Up to date · Checked {1}"
+            "value": "Up to date, checked {1}"
           }
         }
       }
@@ -53486,7 +53486,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The same version or a newer one is already there."
+            "value": "The same or a newer version is already in Applications."
           }
         }
       }
@@ -53508,7 +53508,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "An older copy is there. In Finder, drag this app to Applications and choose Replace."
+            "value": "An older version is already in Applications. In Finder, drag this app to Applications and choose Replace."
           }
         }
       }
@@ -54795,7 +54795,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Who does it, 2 or 3"
+            "value": "Agents, 2 or 3"
           }
         }
       }

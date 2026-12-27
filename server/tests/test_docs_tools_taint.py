@@ -464,7 +464,7 @@ def test_excel_formula_at_stake_stake_of_and_step_words(tmp_path: Path) -> None:
             ToolCallItem(id="3", name="read_document", arguments_json='{"path":"scan.pdf","page_start":3,"ocr":true}'),
             None,
         )
-        == "Running OCR on page 3 of scan.pdf"
+        == "Reading text from page 3 of scan.pdf"
     )
 
 
