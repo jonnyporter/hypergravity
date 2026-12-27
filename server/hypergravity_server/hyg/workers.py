@@ -243,8 +243,16 @@ def _usage_parts(agent: dict[str, Any]) -> list[str]:
         reading = dict(entry, name=entry.get("name") or "Limit")
         parts.append(plain(plan_limits.reading(reading), strict=True))
     outlook = agent.get("outlook") or {}
-    if not parts and _is_num(outlook.get("left")):
-        parts.append(plan_limits.reading(dict(name="Week", used=1 - outlook["left"], resets_at=outlook.get("resets_at"))))
+    if not parts:
+        until = outlook.get("used_up_until")
+        seen = outlook.get("seen_at")
+        if _is_num(until) and until > datetime.now().timestamp():
+            parts.append(plan_limits.reading(dict(name="Week", used=1, resets_at=until)))
+        elif _is_num(seen) and seen > 0:
+            expired = dict(name="Week", state="started_over", resets_at=None)
+            parts.append(plan_limits.line(expired, datetime.now().timestamp(), False))
+        elif _is_num(outlook.get("left")):
+            parts.append(plan_limits.reading(dict(name="Week", used=1 - outlook["left"], resets_at=outlook.get("resets_at"))))
     return parts
 
 

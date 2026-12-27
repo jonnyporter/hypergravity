@@ -206,6 +206,8 @@ struct LimitsTests {
         #expect(claude.outlook?.paceLine(now: now) == Copy.Workers.aheadOfPace)
         #expect(claude.record?.line(projectName: "harbor-api") == "In harbor-api, 12 of 14 reached main, 14 min median, 2 rounds")
         #expect(claude.cost?.line(isLocal: false) == "1.2M read, 84% cached, about $14.20 if billed by API")
+        let expired = WorkerEntry(id: "c", name: "Claude", outlook: WorkerOutlook(seenAt: 1))
+        #expect(expired.usageLines(now: now) == ["Week: limit reset, not checked yet"])
         let lines = claude.usageLines(now: now)
         #expect(lines.count == 2)
         #expect(lines.last?.hasPrefix("5 hours: 92% used, resets ") == true)

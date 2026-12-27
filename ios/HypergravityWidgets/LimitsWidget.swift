@@ -278,7 +278,7 @@ private struct LimitsWidgetView: View {
                                 .monospacedDigit()
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
-                            if let pace = limit.knownPace, !dynamicTypeSize.isAccessibilitySize {
+                            if let pace = limit.paceBesideUsage(now: entry.date), !dynamicTypeSize.isAccessibilitySize {
                                 Text(verbatim: pace.label)
                                     .type(.monoSmall)
                                     .foregroundStyle(palette.dim.color)

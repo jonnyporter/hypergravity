@@ -640,11 +640,15 @@ def collect_limits(
         outlook = pacer.outlook(info.id, now)
         if outlook is None:
             continue
-        main = max(pacer.readings(info.id, now), key=lambda row: plan_limits.rank(row["name"]), default=None)
-        left = 1 - main["used"] if main else outlook.left
-        resets = main["resets_at"] if main else outlook.used_up_until or outlook.resets_at
-        if not main and outlook.used_up_until:
-            left = 0
+        readings = [entry.model_dump() for entry in info.usage] or pacer.readings(info.id, now)
+        if not readings and outlook.used_up_until:
+            left, resets = 0.0, outlook.used_up_until
+        else:
+            # A projected next window is not a reading. Keep the actual reset for stale snapshots.
+            main = max(readings or pacer.readings(info.id), key=lambda row: plan_limits.rank(row["name"]), default=None)
+            if main is None:
+                continue
+            left, resets = 1 - main["used"], main["resets_at"]
         known = pacer._plans.get(info.id)
         if outlook.used_up_until is not None or outlook.left <= 0.0:
             pace = "used_up"

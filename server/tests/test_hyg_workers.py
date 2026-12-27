@@ -507,6 +507,13 @@ def test_workers_output_json_and_handover_switch() -> None:
     assert json.loads(pjout)["hand_over_auto"] is False
 
 
+def test_outlook_does_not_invent_a_fresh_week_after_reset() -> None:
+    outlook = {"seen_at": 1, "left": 1, "resets_at": _future_ts(4)}
+    assert workers._usage_parts({"outlook": outlook}) == ["Week: limit reset, not checked yet"]
+    outlook["used_up_until"] = _future_ts(2)
+    assert workers._usage_parts({"outlook": outlook})[0].startswith("Week: Used up, resets ")
+
+
 def test_workers_missing_fields_escaping_and_errors() -> None:
     def sparse_handler(request: httpx.Request) -> httpx.Response:
         del request

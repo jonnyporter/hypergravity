@@ -268,6 +268,10 @@ async def test_glance_filters_later_archived_and_scrubs_top(
         assert limits[1]["left"] == pytest.approx(0.80, abs=0.001)
         assert limits[1]["pace"] == "plenty"
         assert isinstance(limits[0]["resets_at"], int)
+        expired = glance_mod.collect_limits(agent.agents, now=now + 8 * 86400)
+        assert {row["agent_id"]: row["resets_at"] for row in expired} == {
+            "claude": int(now + 6 * 86400), "codex": int(now + 3 * 86400),
+        }
         assert isinstance(limits[0]["seen_at"], int)
 
         f_top.cancel()

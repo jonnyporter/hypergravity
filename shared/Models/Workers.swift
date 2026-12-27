@@ -657,6 +657,9 @@ struct WorkerEntry: Codable, Equatable, Identifiable, Sendable {
         }
         guard let outlook else { return [] }
         let stopped = outlook.isUsedUp(now: now)
+        if !stopped, outlook.seenAt > 0 {
+            return [PlanLimits.line(.init(name: "Week", amount: .startedOver), now: now, calendar: calendar)]
+        }
         let reading = AgentInfo.Usage(name: "Week", used: stopped ? 1 : 1 - outlook.left,
                                       resetsAt: stopped ? outlook.usedUpUntil : outlook.resetsAt)
         return [reading.words(now: now, calendar: calendar)]
