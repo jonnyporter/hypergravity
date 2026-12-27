@@ -397,6 +397,11 @@ private struct AgentsPage: View {
     @State private var rowProblem: String?
     @State private var copiedText: String?
 
+    /// Said once at the top. Until the first answer nobody knows, and nothing is said.
+    private var isOlderThanAccounts: Bool {
+        app.hasOverview && (app.isOldHelper || app.agentManagementUnsupported)
+    }
+
     private var managementDisabled: Bool {
         app.isOldHelper || app.agentManagementUnsupported || app.isMutatingAgent
     }
@@ -409,9 +414,11 @@ private struct AgentsPage: View {
             }
 
             installedSection
-            customACPSection
-            customEndpointsSection
-            externalAgentsSection
+            if !isOlderThanAccounts {
+                customACPSection
+                customEndpointsSection
+                externalAgentsSection
+            }
         }
         .onAppear {
             app.refresh(all: true)
@@ -465,7 +472,7 @@ private struct AgentsPage: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(.bottom, 10)
 
-        if app.agentManagementUnsupported && !app.isOldHelper {
+        if isOlderThanAccounts && !app.isOldHelper {
             olderHelperRow
         }
 
@@ -548,11 +555,6 @@ private struct AgentsPage: View {
                     .disabled(managementDisabled)
                     .fixedSize()
                 }
-            } else {
-                Text(Copy.Agents.accountUnsupported)
-                    .type(.macNote)
-                    .foregroundStyle(HG.dim)
-                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.vertical, 14)
@@ -576,9 +578,6 @@ private struct AgentsPage: View {
         .padding(.top, 28)
         .padding(.bottom, 6)
 
-        if app.isOldHelper || app.agentManagementUnsupported {
-            olderHelperRow
-        }
         if acps.isEmpty {
             if !app.isOldHelper && !app.agentManagementUnsupported {
                 emptySectionRow(Copy.Agents.noCustomACPYet)
@@ -629,9 +628,6 @@ private struct AgentsPage: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(.bottom, 10)
 
-        if app.isOldHelper || app.agentManagementUnsupported {
-            olderHelperRow
-        }
         if endpoints.isEmpty {
             if !app.isOldHelper && !app.agentManagementUnsupported {
                 emptySectionRow(Copy.Agents.noCustomEndpointsYet)
@@ -796,6 +792,7 @@ private struct AgentsPage: View {
             Rule()
         } else {
             HStack(spacing: 12) {
+                Text(Copy.Agents.externalAgentsUnloaded).type(.macRow).foregroundStyle(HG.muted)
                 Spacer(minLength: 0)
                 Button(Copy.Agents.tryAgain) {
                     Task { await app.loadExternalMCP() }
@@ -1466,7 +1463,7 @@ private struct PhonesRow: View {
         let phone = app.phones.first(where: \.connected)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
-                MacRowText(title: phone == nil ? Copy.Screen.labelNoPhoneConnected : Copy.Screen.labelPhoneConnected, note: phone?.place)
+                MacRowText(title: phone == nil ? Copy.Screen.labelNoPhoneConnected : Copy.Screen.labelPhoneConnected, note: app.phones.isEmpty ? phone?.place : nil)
                 Button(Copy.Screen.labelPairAPhone) { Desk.shared.openPairing() }.buttonStyle(.macPill(isFilled: false, height: 28))
             }
             .frame(minHeight: 50)
@@ -1550,14 +1547,6 @@ private struct KeyboardPage: View {
         PageScroll {
             controls
                 .padding(.bottom, 12)
-            Text(verbatim: Copy.MovingIn.portableFile(PathWords.short(keymap.fileURL.path)))
-                .type(.macMonoSmall)
-                .foregroundStyle(HG.dim)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .help(keymap.fileURL.path)
-                .padding(.bottom, 14)
-
             if let error = pageProblem ?? keymap.lastError {
                 ProblemLine(text: error) {
                     if pageProblem != nil {
@@ -1588,6 +1577,14 @@ private struct KeyboardPage: View {
                 }
                 Rule()
             }
+
+            Text(verbatim: Copy.MovingIn.portableFile(PathWords.short(keymap.fileURL.path)))
+                .type(.macMonoSmall)
+                .foregroundStyle(HG.dim)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(keymap.fileURL.path)
+                .padding(.top, 14)
         }
         .onDisappear { stopListening() }
         .sheet(isPresented: $showsResetConfirm) {
@@ -1726,7 +1723,7 @@ private struct KeyboardPage: View {
 
     /// Nothing where the explanation only says the name again.
     private func note(for command: AppCommand) -> String? {
-        command.title.hasPrefix(command.explanation) ? nil : command.explanation
+        AppCommand.restates(command.explanation, command.title) ? nil : command.explanation
     }
 
     private func rowBindingDetails(keyLabel: String, context: KeyContext, isCustom: Bool, isUnbound: Bool) -> some View {

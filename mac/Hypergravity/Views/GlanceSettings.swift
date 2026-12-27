@@ -23,9 +23,9 @@ struct GlanceSettings: View {
             ForEach(slots) { slot in
                 HStack {
                     VStack(alignment: .leading) {
-                        Text(slot.slot + " · " + slot.form.rawValue).type(.macRow)
-                        Text(slot.previewLine).lineLimit(2)
+                        Text(slot.previewLine).type(.macRow).lineLimit(2)
                         HStack {
+                            Text(verbatim: slot.slot)
                             if let by = slot.by { Text(by) }
                             if let date = slot.updatedDate { Text(date, style: .relative) }
                         }.foregroundStyle(HG.muted)

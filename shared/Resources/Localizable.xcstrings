@@ -28804,7 +28804,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Deletes the key stored in Keychain for this tracker."
+            "value": "Deletes the key stored in Keychain for this tool."
           }
         }
       }
@@ -28848,7 +28848,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Project trackers"
+            "value": "Task tool for each project"
           }
         }
       }
@@ -28859,7 +28859,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No projects yet. Open a folder in Hypergravity to choose a tracker."
+            "value": "No projects yet. Open a folder in Hypergravity to choose its task tool."
           }
         }
       }
@@ -55182,6 +55182,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Port {1} is in use."
+          }
+        }
+      }
+    },
+    "Agents.externalAgentsUnloaded": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t load external agents."
+          }
+        }
+      }
+    },
+    "Computer.loading": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading"
           }
         }
       }

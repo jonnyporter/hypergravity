@@ -373,6 +373,14 @@ struct ComputerSettingsPage: View {
         PageScroll {
             if isOlder {
                 Text(Copy.Computer.olderHelper).type(.macRow).foregroundStyle(HG.muted)
+            } else if about == nil, problem == nil {
+                Text(Copy.Computer.loading).type(.macRow).foregroundStyle(HG.muted)
+            } else if about == nil {
+                Button(Copy.Agents.tryAgain) {
+                    problem = nil
+                    Task { await load() }
+                }
+                .buttonStyle(.macPill(isFilled: false, height: 28))
             } else if let about {
                 if !about.isThere {
                     Text(verbatim: about.text).type(.macRow).foregroundStyle(HG.muted)

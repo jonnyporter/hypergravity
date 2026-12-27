@@ -1478,6 +1478,7 @@ enum Copy {
         // words: draft
         static var externalAgentsResetDone: String { tr("Agents.externalAgentsResetDone", "Access key updated. Copy the setup again if needed.") }
         // words: draft
+        static var externalAgentsUnloaded: String { tr("Agents.externalAgentsUnloaded", "Couldn’t load external agents.") } // words: draft
         static var externalAgentsNoSetup: String { tr("Agents.externalAgentsNoSetup", "Turn on external agents to copy the setup.") }
         // words: draft
         static var noCustomACPYet: String { tr("Agents.noCustomACPYet", "No custom ACP agents yet.") }
@@ -5363,6 +5364,7 @@ enum Copy {
         // words: draft
         static var open: String { tr("Computer.open", "Open") }
         // words: draft
+        static var loading: String { tr("Computer.loading", "Loading") } // words: draft
         static var pageName: String { tr("Computer.pageName", "Other apps") }
         // words: draft
         static var given: String { tr("Computer.given", "Allowed") }
@@ -6241,7 +6243,7 @@ enum Copy {
         // words: draft
         static func trackersRemoveKeyTitle(_ name: String) -> String { tr("MovingIn.trackersRemoveKeyTitle", "Remove saved key for {1}?", "\(name)") }
         // words: draft
-        static var trackersRemoveKeyNote: String { tr("MovingIn.trackersRemoveKeyNote", "Deletes the key stored in Keychain for this tracker.") }
+        static var trackersRemoveKeyNote: String { tr("MovingIn.trackersRemoveKeyNote", "Deletes the key stored in Keychain for this tool.") }
         // words: draft
         static func trackersSignOutTitle(_ name: String) -> String { tr("MovingIn.trackersSignOutTitle", "Sign out of {1}?", "\(name)") }
         // words: draft
@@ -6249,9 +6251,9 @@ enum Copy {
         // words: draft
         static var trackersOpenSignInPage: String { tr("MovingIn.trackersOpenSignInPage", "Open sign-in page") }
         // words: draft
-        static var trackersProjectBindingHeading: String { tr("MovingIn.trackersProjectBindingHeading", "Project trackers") }
+        static var trackersProjectBindingHeading: String { tr("MovingIn.trackersProjectBindingHeading", "Task tool for each project") }
         // words: draft
-        static var trackersNoProjects: String { tr("MovingIn.trackersNoProjects", "No projects yet. Open a folder in Hypergravity to choose a tracker.") }
+        static var trackersNoProjects: String { tr("MovingIn.trackersNoProjects", "No projects yet. Open a folder in Hypergravity to choose its task tool.") }
         // words: draft
         static var trackersGitHostLabel: String { tr("MovingIn.trackersGitHostLabel", "Git host") }
         // words: draft

@@ -1522,7 +1522,7 @@ NO_ENGINE: Sentence = _i.Word("NO_ENGINE", "Hypergravity can’t read Git. A req
 ENGINE_KEEPS_ENDING: Sentence = _i.Word("ENGINE_KEEPS_ENDING", "Hypergravity’s Git component stopped repeatedly. Retrying in a minute.")
 
 # Somebody asked about a project whose folder is not there.
-NO_SUCH_FOLDER: Sentence = _i.Word("NO_SUCH_FOLDER", "This folder wasn’t found.")
+NO_SUCH_FOLDER: Sentence = _i.Word("NO_SUCH_FOLDER", "This folder wasn’t found. If it is on a drive, connect the drive and try again.")  # words: draft
 
 # It ended before it could answer.
 ENGINE_ENDED: Sentence = _i.Word("ENGINE_ENDED", "Hypergravity’s Git component stopped unexpectedly.")
