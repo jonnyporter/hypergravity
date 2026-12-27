@@ -9,7 +9,7 @@ struct ReferenceQuery: Hashable {
         let pasted = PastedDraft(message)
         let draft = pasted.prompt
         let token = draft[(draft.lastIndex(where: \.isWhitespace).map { draft.index(after: $0) } ?? draft.startIndex)...]
-        guard let marker = token.first, "@#$/".contains(marker), token.count <= 201,
+        guard let marker = token.first, "@#$/".contains(marker), token.count <= (marker == "@" ? 640 : 201),
               marker != "/" || (token.count == draft.count && pasted.files.isEmpty) else { return nil }
         self.marker = marker
         search = String(token.dropFirst())
@@ -41,9 +41,21 @@ struct ComposerReference: Identifiable, Hashable {
     var id: String { worker?.id ?? kind + "\n" + (isSnippet ? title : text) }
 
     static func agents(_ workers: [TurnWorker], query: ReferenceQuery) -> [Self] {
-        query.matching(workers.map {
-            Self(kind: Copy.Screen.labelAgent, title: $0.title, text: "", worker: $0)
-        })
+        let parts = query.search.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
+        func row(_ worker: TurnWorker) -> Self {
+            Self(kind: Copy.Screen.labelAgent, title: worker.title, text: "", worker: worker)
+        }
+        guard parts.count >= 2 else { return query.matching(workers.map(row)) }
+        return workers.flatMap { worker -> [Self] in
+            guard worker.agentID.caseInsensitiveCompare(parts[0]) == .orderedSame,
+                  parts[1].isEmpty || worker.modelID.localizedCaseInsensitiveContains(parts[1]) else { return [] }
+            guard parts.count == 3 else { return [row(worker)] }
+            return (worker.efforts ?? []).filter { $0.hasPrefix(parts[2].lowercased()) }.map { effort in
+                var selected = worker
+                selected.effort = effort
+                return row(selected)
+            }
+        }
     }
 
     static func session(_ session: SessionSummary) -> Self {
@@ -55,6 +67,11 @@ struct ComposerReference: Identifiable, Hashable {
 }
 
 extension TurnWorker {
+    var token: String {
+        let suffix = effort.map { ":" + $0 } ?? ((efforts ?? []).isEmpty ? "" : ":")
+        return "@" + agentID + ":" + modelID + suffix
+    }
+
     var chip: String { [title, Copy.Screen.oneMessage, blocked].compactMap { $0 }.joined(separator: " · ") }
 }
 
@@ -84,6 +101,17 @@ struct ComposerReferences: View {
                             Button(Copy.Setup.retry) { Task { _ = await socket.checkWorker(worker) } }
                         }
                     }
+                    if let efforts = worker.efforts, !efforts.isEmpty {
+                        Menu(Copy.Models.thinkingEffort) {
+                            ForEach(efforts, id: \.self) { level in
+                                Button(level) {
+                                    guard socket.turnWorker == worker else { return }
+                                    socket.turnWorker?.effort = level
+                                }
+                            }
+                        }
+                        .type(Sized.note)
+                    }
                     Button { socket.turnWorker = nil } label: {
                         Image(systemName: "xmark.circle.fill").frame(width: 32, height: 36)
                     }
@@ -97,7 +125,7 @@ struct ComposerReferences: View {
             if let query, loaded == query, !rows.isEmpty {
                 ScrollView {
                     LazyVStack(alignment: .leading) {
-                        ForEach(rows) { row in
+                        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                             Button {
                                 guard ReferenceQuery(draft) == query else { return }
                                 if let worker = row.worker { socket.turnWorker = worker }
@@ -107,19 +135,25 @@ struct ComposerReferences: View {
                                     Text(row.kind).foregroundStyle(HG.muted)
                                     if let worker = row.worker {
                                         VStack(alignment: .leading) {
-                                            Text(verbatim: worker.name).lineLimit(1)
-                                            Text(verbatim: worker.blocked ?? worker.modelName)
+                                            Text(verbatim: worker.title).lineLimit(1)
+                                            Text(verbatim: worker.blocked ?? worker.token)
                                                 .type(Sized.note).foregroundStyle(HG.muted).lineLimit(1)
                                         }
                                     } else {
                                         Text(verbatim: row.title).lineLimit(1)
                                     }
                                     Spacer()
+                                    if row.worker != nil && index < 9 {
+                                        Text(verbatim: "⌥⌘" + String(index + 1)).type(Sized.note)
+                                    }
                                 }
                                 .frame(minHeight: 44)
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .keyboardShortcut(row.worker != nil && index < 9
+                                ? KeyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: [.option, .command])
+                                : nil)
                             .contextMenu {
                                 if row.isSnippet {
                                     Button(Copy.Screen.labelDelete3, role: .destructive) { removing = row }
@@ -189,6 +223,10 @@ struct ComposerReferences: View {
             })
         default:
             async let available = try? client.turnWorkers(session.id)
+            if query.search.contains(":") {
+                let choices = Item.agents(await available ?? [], query: query)
+                if !choices.isEmpty { return choices }
+            }
             let matches = try? await FilesCalls(client).names(query.search, in: .session(session.id), limit: 40)
             let files = (matches?.items ?? []).compactMap { file -> Item? in
                 guard file.kind != .env, file.kind != .secret else { return nil }

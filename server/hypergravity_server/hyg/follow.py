@@ -125,7 +125,8 @@ class Follower:
                 if worker:
                     items = await self._mac.get("/api/agents", params={"for_message": self._id})
                     choice = next((row for row in items.get("turn_workers", [])
-                                   if all(row.get(k) == v for k, v in worker.items())), None)
+                                   if all(row.get(k) == worker[k] for k in ("agent_id", "model_id"))
+                                   and (not worker.get("effort") or worker["effort"] in row.get("efforts", []))), None)
                     if not choice or choice.get("blocked"):
                         raise HygProblem(one_line(choice["blocked"]) if choice else texts.NOT_OFFERED)
                     frame["worker"] = worker

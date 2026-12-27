@@ -171,11 +171,13 @@ class AudioClip(BaseModel):
 
 
 class WorkerChoice(BaseModel):
+    effort: ReasoningEffort | None = None
     agent_id: AgentID
     model_id: str = Field(min_length=1, max_length=512)
 
 
 class TurnWorker(WorkerChoice):
+    efforts: list[ReasoningEffort] = Field(default_factory=list)
     name: str
     model_name: str
     blocked: str | None = None
@@ -738,6 +740,7 @@ class SessionSummary(BaseModel):
         if worker is None:
             return self
         return self.model_copy(update={
+            "reasoning_effort": worker.effort or self.reasoning_effort,
             "agent_id": worker.agent_id, "model_id": worker.model_id, "worker": worker, "fast": False,
         })
 

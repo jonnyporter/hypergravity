@@ -39,18 +39,35 @@ async def choices(
     path = (here.get("copy_of") or here["workspace_path"]) if here else ""
     if marker == "@":
         options = await items("/api/agents", "turn_workers", for_message=session)
+        agent, colon, rest = query.partition(":")
+        model, sep, level = rest.partition(":")
         for item in options:
             title = item["name"]
             if item["model_name"] != title:
                 title += " · " + item["model_name"]
-            if not any(query in name.casefold() for name in (title, item["model_id"], item["agent_id"])):
+            if colon:
+                if agent != item["agent_id"].casefold() or model not in item["model_id"].casefold():
+                    continue
+            elif not any(query in name.casefold() for name in (title, item["model_id"], item["agent_id"])):
                 continue
             why = item.get("blocked")
-            if workers is not None:
-                workers[len(rows)] = {"agent_id": item["agent_id"], "model_id": item["model_id"], "blocked": why or ""}
             label = i18n.t("hyg.ref.once", "Only this message")  # words: draft
-            rows.append((label, one_line("@" + title + (" · " + why if why else ""), 500, strict=True)))
-        if not here:
+            levels = item.get("efforts", [])
+            for effort in (levels if sep else [""]):
+                if not effort.startswith(level):
+                    continue
+                key = f"@{item['agent_id']}:{item['model_id']}"
+                if effort:
+                    key += ":" + effort
+                elif levels:
+                    key += ": " + ", ".join(levels)
+                if workers is not None:
+                    choice = {"agent_id": item["agent_id"], "model_id": item["model_id"], "blocked": why or ""}
+                    if effort:
+                        choice["effort"] = effort
+                    workers[len(rows)] = choice
+                rows.append((label, one_line(key + " · " + (why or title), 500, strict=True)))
+        if not here or colon and rows:
             return rows
         for item in await items("/api/files/names", "files", session=session, query=query):
             if item.get("kind") in ("env", "secret"):

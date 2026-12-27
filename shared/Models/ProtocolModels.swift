@@ -856,12 +856,22 @@ struct TurnWorker: Codable, Identifiable, Hashable, Sendable {
     let modelName: String
     var blocked: String?
 
-    var id: String { agentID + "\n" + modelID }
-    var title: String { name == modelName ? name : name + " · " + modelName }
+    var effort: String?
+    var efforts: [String]?
+
+    var id: String { [agentID, modelID, effort].compactMap { $0 }.joined(separator: "\n") }
+    var title: String { [name, name == modelName ? nil : modelName, effort].compactMap { $0 }.joined(separator: " · ") }
+
+    func refreshed(from workers: [TurnWorker]) -> TurnWorker? {
+        guard var current = workers.first(where: { $0.agentID == agentID && $0.modelID == modelID }),
+              effort.map({ current.efforts?.contains($0) == true }) ?? true else { return nil }
+        current.effort = effort
+        return current
+    }
 
     enum CodingKeys: String, CodingKey {
         case agentID = "agent_id", modelID = "model_id", modelName = "model_name"
-        case name, blocked
+        case name, blocked, effort, efforts
     }
 }
 

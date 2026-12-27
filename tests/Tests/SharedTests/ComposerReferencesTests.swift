@@ -60,3 +60,19 @@ import Testing
     #expect(NextPrompt.make(message: answer, work: nil, plan: plan, busy: false) == "Run tests")
     #expect(NextPrompt.make(message: answer, work: nil, plan: plan, busy: true) == nil)
 }
+
+@Test func effortFollowsTheSelectedModelForOneMessage() throws {
+    let luna = TurnWorker(agentID: "codex", modelID: "luna", name: "Codex", modelName: "Luna", efforts: ["low", "high"])
+    let one = TurnWorker(agentID: "codex", modelID: "one", name: "Codex", modelName: "One")
+    let draft = "Review @codex:lu:h"
+    let query = try #require(ReferenceQuery(draft))
+    let rows = ComposerReference.agents([luna, one], query: query)
+    #expect(rows.count == 1)
+    let row = try #require(rows.first)
+    let selected = try #require(row.worker)
+    #expect(selected.token == "@codex:luna:high")
+    #expect(selected.refreshed(from: [luna]) == selected)
+    #expect(selected.refreshed(from: [one]) == nil)
+    #expect(query.inserting(row, into: draft) == "Review ")
+    #expect(one.effort == nil)
+}

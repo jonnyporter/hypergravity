@@ -1766,12 +1766,13 @@ class AgentRunner:
                   or any(w.used >= 1 and (not w.resets_at or w.resets_at > now) for w in info.usage)
                   or (outlook and (outlook.used_up_until or 0) > now)):
                 why = app_words.limit_used_up(info.name)
+            efforts = {model.id: model.efforts for model in info.models}
             models = {model.id: model.name for model in info.models}
             models.setdefault(info.default_model, info.name)
             for key in dict.fromkeys((info.default_model, *models)):
                 if key and len(key) <= 512:
                     choices.append(TurnWorker(agent_id=info.id, name=info.name, model_id=key,
-                                              model_name=models[key], blocked=why))
+                                              model_name=models[key], efforts=efforts.get(key, []), blocked=why))
         if only in (None, LOCAL_AGENT):
             try:
                 async with asyncio.timeout(4):
@@ -1792,7 +1793,10 @@ class AgentRunner:
 
     async def turn_worker(self, sid: str, choice: WorkerChoice) -> TurnWorker | None:
         available = await self.turn_workers(sid, choice.agent_id)
-        return next((item for item in available if item.model_id == choice.model_id), None)
+        item = next((row for row in available if row.model_id == choice.model_id), None)
+        if not item or choice.effort and choice.effort not in item.efforts:
+            return None
+        return item.model_copy(update={"effort": choice.effort})
 
     async def _selected(
         self, sid: str, choice: WorkerChoice, queued: QueuedSteer | None = None

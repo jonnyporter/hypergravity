@@ -219,3 +219,19 @@ async def test_refuse_private_text_before_routing(desk: Desk, monkeypatch: pytes
     await runner.handle_user_message(session.id, "review", worker=CODEX)
     assert not runner.get_queued_steers(session.id)
     assert not await desk.messages(session)
+
+
+async def test_effort_belongs_to_this_model_for_one_message(desk: Desk) -> None:
+    runner = desk.runner
+    await runner.agents.settled()
+    session = await desk.session("claude", reasoning_effort="medium")
+    choice = WorkerChoice(agent_id=CODEX.agent_id, model_id=CODEX.model_id, effort="high")
+    picked = await runner.turn_worker(session.id, choice)
+    assert picked and picked.effort == "high" and "high" in picked.efforts
+    assert await runner.turn_worker(session.id, choice.model_copy(update={"effort": "ultra"})) is None
+    await runner.handle_user_message(session.id, "hello", worker=choice)
+    assert await desk.done(session) == "completed"
+    assert next(p for p in desk.notes("params") if p and "input" in p)["effort"] == "high"
+    original = await runner.db.get_session(session.id)
+    assert original and original.agent_id == "claude" and original.reasoning_effort == "medium"
+    assert (await desk.messages(session))[-1].worker.effort == "high"

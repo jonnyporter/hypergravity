@@ -1530,7 +1530,7 @@ final class SessionSocket: ObservableObject {
     /// Check again before clearing any draft, including after a reconnect to an older helper.
     func checkWorker(_ worker: TurnWorker?) async -> Bool {
         guard let worker else { return turnWorker == nil }
-        let current = try? await apiClient.turnWorkers(sessionID).first { $0.id == worker.id }
+        let current = try? worker.refreshed(from: await apiClient.turnWorkers(sessionID))
         guard turnWorker == worker else { return false }
         if let current {
             turnWorker = current

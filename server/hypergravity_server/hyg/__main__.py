@@ -771,7 +771,7 @@ def talk(first: argparse.Namespace, screen: Screen) -> int:
                 label, value = refs[index]
                 if chosen := workers.get(index):
                     screen.say(f"{label} · {value}")
-                    worker = {key: chosen[key] for key in ("agent_id", "model_id")}
+                    worker = {key: chosen[key] for key in ("agent_id", "model_id", "effort") if key in chosen}
                 else:
                     screen.say(value)
                     selected.append(value)
