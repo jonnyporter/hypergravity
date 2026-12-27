@@ -227,7 +227,7 @@ struct PullRequestPanelView: View {
                 WorkProblem(text: problem)
                 Flow(spacing: 12, lineSpacing: 6) {
                     Button(Copy.Changes.tryAgain) { Task { await prWork.load() } }
-                        .buttonStyle(.macPill(isFilled: false, height: 28))
+                        .buttonStyle(.macPill(isFilled: false, height: 44))
                     if let fallbackURL {
                         Button(Copy.PullRequest.openOn(PullRequestPanelPolicy.hostName(for: prWork.detail))) {
                             onOpenURL(fallbackURL)
@@ -480,7 +480,7 @@ struct PullRequestPanelView: View {
                         }
                     }
                 }
-                .buttonStyle(.macPill(isFilled: isPrimary, height: 30))
+                .buttonStyle(.macPill(isFilled: isPrimary, height: 44))
                 .disabled(!isConnected || prWork.isSending || !hasHead)
             }
         }

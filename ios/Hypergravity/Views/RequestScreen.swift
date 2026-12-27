@@ -322,8 +322,7 @@ struct RequestScreenContent: View {
                 let label = Text(verbatim: place)
                     .type(.monoSmall)
                     .foregroundStyle(HG.muted)
-                    .lineLimit(1)
-                    .truncationMode(.head)
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityLabel(place)
                 Group {
                     if let onOpenFile {

@@ -747,7 +747,7 @@ struct WorkersUsageSection: View {
                         UsageDay(day: day, local: entry.isLocal).type(.macMonoSmall)
                     }
                     Button(Copy.Screen.labelShowSessions) { onOpenRuns(entry.id, title) } // words: draft
-                        .buttonStyle(.macQuiet(HG.accentText, .macNote, height: 24))
+                        .buttonStyle(.macQuiet(HG.accentText, .macNote, height: 44))
                         .padding(.top, 2)
                 }
                 .padding(.leading, 12)
@@ -859,13 +859,13 @@ struct GuardSettingsSheet: View {
                                         .foregroundStyle(HG.ink)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                     Button(Copy.Screen.labelUp) { draft.moveFallback(from: index, by: -1) } // words: draft
-                                        .buttonStyle(.macQuiet(HG.muted, .macNote, height: 24))
+                                        .buttonStyle(.macQuiet(HG.muted, .macNote, height: 44))
                                         .disabled(index == 0)
                                     Button(Copy.Screen.labelDown) { draft.moveFallback(from: index, by: 1) } // words: draft
-                                        .buttonStyle(.macQuiet(HG.muted, .macNote, height: 24))
+                                        .buttonStyle(.macQuiet(HG.muted, .macNote, height: 44))
                                         .disabled(index == draft.fallbackOrder.count - 1)
                                     Button(Copy.Screen.labelRemove) { draft.removeFallback(at: index) } // words: draft
-                                        .buttonStyle(.macQuiet(HG.muted, .macNote, height: 24))
+                                        .buttonStyle(.macQuiet(HG.muted, .macNote, height: 44))
                                 }
                                 .padding(.vertical, 6)
                                 .overlay(alignment: .top) { if index > 0 { Rule() } }
@@ -881,7 +881,7 @@ struct GuardSettingsSheet: View {
                                             .foregroundStyle(HG.muted)
                                             .frame(maxWidth: .infinity, alignment: .leading)
                                         Button(Copy.Screen.labelAdd) { draft.addFallback(id) } // words: draft
-                                            .buttonStyle(.macQuiet(HG.accentText, .macNote, height: 24))
+                                            .buttonStyle(.macQuiet(HG.accentText, .macNote, height: 44))
                                     }
                                     .padding(.vertical, 6)
                                     .overlay(alignment: .top) { if index > 0 { Rule() } }
@@ -978,7 +978,7 @@ struct WorkerRunsSheet: View {
                 VStack(alignment: .leading, spacing: 8) {
                     ProblemLine(text: errorMessage) { self.errorMessage = nil }
                     Button(Copy.Screen.labelTryAgain) { Task { await load(reset: runs.isEmpty) } } // words: draft
-                        .buttonStyle(.macPill(isFilled: false, height: 28))
+                        .buttonStyle(.macPill(isFilled: false, height: 44))
                 }
                 .padding(.bottom, 10)
             }
@@ -1268,7 +1268,7 @@ struct RacePanelView: View {
                         .foregroundStyle(HG.muted)
                 } else {
                     Button(Copy.Screen.labelTryAgain) { Task { await load() } } // words: draft
-                        .buttonStyle(.macPill(isFilled: false, height: 28))
+                        .buttonStyle(.macPill(isFilled: false, height: 44))
                 }
             }
             .padding(20)
@@ -1379,7 +1379,7 @@ struct RacePanelView: View {
                 Text(Copy.Workers.copyRemoved).type(.macNote).foregroundStyle(HG.dim)
             } else if entry.sessionID != session.id {
                 Button(Copy.Screen.labelOpen) { window.show(entry.sessionID) } // words: draft
-                    .buttonStyle(.macQuiet(HG.accentText, .macNote, height: 24))
+                    .buttonStyle(.macQuiet(HG.accentText, .macNote, height: 44))
                     .padding(.top, 2)
             }
         }
@@ -1576,7 +1576,7 @@ struct PlanGroupSection: View {
                     Spacer(minLength: 0)
                     if let partSessionID = part.sessionID, partSessionID != session.id {
                         Button(Copy.Screen.labelOpen) { window.show(partSessionID) } // words: draft
-                            .buttonStyle(.macQuiet(HG.accentText, .macNote, height: 24))
+                            .buttonStyle(.macQuiet(HG.accentText, .macNote, height: 44))
                     }
                 }
                 .padding(.vertical, 6)

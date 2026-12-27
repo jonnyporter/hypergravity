@@ -303,7 +303,7 @@ struct TerminalScreen: View {
                 Task { await closeTab(id: tab.id) }
             } label: {
                 TerminalCrossMark(size: 8)
-                    .frame(width: 36, height: 44)
+                    .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.row)

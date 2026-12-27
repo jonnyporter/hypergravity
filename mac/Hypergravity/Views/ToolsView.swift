@@ -1721,7 +1721,7 @@ struct ToolsView: View {
                     store.query = ""
                     isSearchFocused = true
                 }
-                .buttonStyle(.macQuiet(HG.muted, .macNote, height: 28))
+                .buttonStyle(.macQuiet(HG.muted, .macNote, height: 44))
                 .fixedSize()
             }
         }
@@ -2050,7 +2050,7 @@ struct ToolsView: View {
                         Button(Copy.Tools.forgetFolder) {
                             Task { _ = await store.removeSkillFolder(path: folder.path) }
                         }
-                        .buttonStyle(.macQuiet(HG.muted, .macNote, height: 28))
+                        .buttonStyle(.macQuiet(HG.muted, .macNote, height: 44))
                         .disabled(store.removingFolders.contains(folder.path))
                         .fixedSize()
                     }
@@ -2413,7 +2413,7 @@ private struct AddToolServerSheet: View {
                         HStack(spacing: 10) {
                             field(Copy.Tools.serverProject, text: $form.projectPath, placeholder: Copy.Tools.serverProjectPlaceholder, mono: true)
                             Button(Copy.Tools.chooseFolder) { chooseProjectFolder() }
-                                .buttonStyle(.macPill(isFilled: false, height: 28))
+                                .buttonStyle(.macPill(isFilled: false, height: 44))
                                 .padding(.top, 18)
                         }
                     }
