@@ -3,6 +3,7 @@
 These design notes describe intended behavior. Check current code and tests before relying on a feature. See the [screen checklist](../CONTRIBUTING.md) and [voice guide](voice.md).
 
 - [The agents on this Mac](plan/agents.md)
+- [Did I get what I asked for?](plan/asked.md)
 - [Asking first](plan/asking-first.md)
 - [Step 3 contract: Checked, not claimed](plan/checked.md)
 - [Tasks on the computer](plan/computer.md)
