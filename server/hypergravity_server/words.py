@@ -450,10 +450,9 @@ def limit_starts_again(name: str, at: str) -> Line:
     return _i.t("limit_starts_again", "{name} limit resets {at}", name=name, at=at)
 
 
-# The same, and another agent could take over. `left` is how much of its limit it has left, in
-# percent. Shown only if it fits, otherwise the line above.
-def limit_and_who_is_left(name: str, at: str, other: str, left: int) -> Line:
-    return _i.t("limit_and_who_is_left", "{name} limit resets {at}, {other} has {left}% left", name=name, at=at, other=other, left=left)
+# Show the other plan’s usage if both fit on one line.
+def limit_and_usage(name: str, at: str, other: str, usage: str) -> Line:
+    return _i.t("limit_and_usage", "{name} limit resets {at}, {other}: {usage}", name=name, at=at, other=other, usage=usage)  # words: draft
 
 
 # The same, and nobody knows when it starts again.
@@ -1006,9 +1005,9 @@ REMOVE_COPY: Button = _i.Word("REMOVE_COPY", "Remove copy")
 # ----------------------------------------------------------------------- notes
 
 
-# Next to "Use Codex": how much of its limit is left, in percent.
-def has_left(name: str, left: int) -> Note:
-    return _i.t("has_left", "{name} has {left}% left", name=name, left=left)
+# Next to "Use Codex", how much of its plan it has used.
+def usage_note(name: str, usage: str) -> Note:
+    return _i.t("usage_note", "{name}: {usage}", name=name, usage=usage)  # words: draft
 
 
 # Next to "Merge into main": main has new commits that this work does not have yet. They are taken in
@@ -2609,8 +2608,8 @@ NIGHT_WAIT_NO_AGENT: Part = _i.Word("NIGHT_WAIT_NO_AGENT", "No agent available b
 
 
 # words: draft
-def night_fit_left(percent: int) -> Part:
-    return _i.t("night_fit_left", "Fits, {max}% left", max=max(0, min(100, percent)))
+def night_fit_used(usage: str) -> Part:
+    return _i.t("night_fit_used", "Fits, {usage}", usage=usage)  # words: draft
 
 
 # words: draft

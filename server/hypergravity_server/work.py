@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-from . import i18n, words
+from . import i18n, plan_limits, words
 from .hyg.words import plain
 from .models import (
     ClashWith,
@@ -1122,17 +1122,17 @@ def _limit(limit: Limit, now: Now, facts: dict[str, Any]) -> Work:
     if (until := moment(limit.until)) and until <= datetime.now().astimezone():
         line = words.limit_is_over(limit.name)
         return Work(state="needs_you", why="limit", line=line, next=_go_on_step(), limit=state, **facts)
-    at = clock(limit.until)
+    at = plan_limits.reset(until.timestamp(), datetime.now().astimezone()) if until else None
     line = words.limit_starts_again(limit.name, at) if at else words.limit_used_up(limit.name)
     wait = OtherStep(do="wait", title=words.go_on_at(at)) if at else None
     if not now.helpers:
         step = WorkStep(do="wait", title=wait.title) if wait else _retry_step()
         return Work(state="needs_you", why="limit", line=line, next=step, limit=state, **facts)
     helper, name, left = now.helpers[0]
-    percent = None if left is None else round(left * 100)
-    if at and percent is not None and len(both := words.limit_and_who_is_left(limit.name, at, name, percent)) <= LONGEST:
+    percent = None if left is None else plan_limits.used(1 - left)
+    if at and percent is not None and len(both := words.limit_and_usage(limit.name, at, name, percent)) <= LONGEST:
         line = both
-    note = None if percent is None else words.has_left(name, percent)
+    note = None if percent is None else words.usage_note(name, percent)
     return Work(
         state="needs_you", why="limit", line=line, limit=state, also=[wait] if wait else [],
         next=WorkStep(do="switch", title=words.use_agent(name), note=note, agent=helper), **facts,
@@ -1140,9 +1140,10 @@ def _limit(limit: Limit, now: Now, facts: dict[str, Any]) -> Work:
 
 
 def _waiting_for_limit(limit: Limit, facts: dict[str, Any]) -> Work:
+    until = moment(limit.until)
     line = words.still_used_up if limit.is_again else words.goes_on_at
     return Work(
-        state="working", why="waiting", line=line(clock(limit.until) or ""), next=_stop_step(),
+        state="working", why="waiting", line=line(plan_limits.reset(until.timestamp(), datetime.now().astimezone()) if until else ""), next=_stop_step(),
         limit=WorkLimit(agent=limit.agent, name=limit.name, until=limit.until, goes_on=True), **facts,
     )  # fmt: skip
 

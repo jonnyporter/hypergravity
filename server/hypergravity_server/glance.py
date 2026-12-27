@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from . import plan_limits
 from . import words
 from .files import text as texts
 from .files.hiding import Values, without_secrets
@@ -639,6 +640,11 @@ def collect_limits(
         outlook = pacer.outlook(info.id, now)
         if outlook is None:
             continue
+        main = max(pacer.readings(info.id, now), key=lambda row: plan_limits.rank(row["name"]), default=None)
+        left = 1 - main["used"] if main else outlook.left
+        resets = main["resets_at"] if main else outlook.used_up_until or outlook.resets_at
+        if not main and outlook.used_up_until:
+            left = 0
         known = pacer._plans.get(info.id)
         if outlook.used_up_until is not None or outlook.left <= 0.0:
             pace = "used_up"
@@ -650,8 +656,8 @@ def collect_limits(
             {
                 "agent_id": info.id,
                 "name": info.name,
-                "left": round(max(0.0, min(1.0, float(outlook.left))), 4),
-                "resets_at": int(outlook.resets_at) if outlook.resets_at is not None else None,
+                "left": max(0.0, min(1.0, left)),
+                "resets_at": int(resets) if resets is not None else None,
                 "seen_at": int(outlook.seen_at),
                 "pace": pace,
             }

@@ -144,26 +144,8 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
             case resetsAt = "resets_at"
         }
 
-        /// "84 percent of the week used, resets on Monday"
         func words(now: Date = .now, calendar: Calendar = .current) -> String {
-            // "5 hours" stands alone, "Week" and "Limit" do not.
-            let span = name.first?.isNumber == true ? name.lowercased() : "the " + name.lowercased()
-            var words = "\(Int((used * 100).rounded())) percent of \(span) used"
-            guard let resetsAt else { return words }
-            let date = Date(timeIntervalSince1970: resetsAt)
-            guard date > now else { return words }
-            let time = calendar.isDate(date, inSameDayAs: now)
-                ? Copy.Screen.labelAt(date.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(AppLanguage.locale)))
-                : Copy.Screen.labelOn3(date.formatted(.dateTime.weekday(.wide).locale(AppLanguage.locale)))
-            words += ", resets \(time)"
-            return words
-        }
-
-        /// "8% of 5 hours left, resets at 4:00 PM"
-        func remainingWords(now: Date = .now, calendar: Calendar = .current) -> String {
-            let left = max(0, min(100, Int(((1.0 - used) * 100.0).rounded())))
-            let reset = resetsAt.flatMap { WorkerFormatting.resetTime($0, now: now, calendar: calendar) }
-            return Copy.Workers.remainingUsage(percent: left, span: name.lowercased(), reset: reset)
+            PlanLimits.line(PlanLimits.span(self, now: now.timeIntervalSince1970), now: now, calendar: calendar)
         }
     }
 

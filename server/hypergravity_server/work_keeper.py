@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
-from . import copy_setup, git_run, git_solve, git_work, i18n, words
+from . import copy_setup, git_run, git_solve, git_work, i18n, plan_limits, words
 from .work_cleaner import WorkCleaner
 from .work_why import WorkWhy
 from .agents import LOCAL_AGENT
@@ -1742,20 +1742,22 @@ class WorkKeeper:
                 continue
             active_usage = [u for u in info.usage if u.resets_at is None or u.resets_at > now]
             seen_names = {u.name for u in active_usage}
-            left_values = [1 - u.used for u in active_usage]
+            windows = [(u.name, 1 - u.used) for u in active_usage]
             if pacer is not None:
                 for reading in pacer.readings(info.id, now):
                     if reading["name"] not in seen_names:
-                        left_values.append(1 - float(reading["used"]))
-            if left_values:
-                left: float | None = min(left_values)
+                        windows.append((reading["name"], 1 - float(reading["used"])))
+            if windows:
+                left: float | None = min(value for _, value in windows)
             elif outlook is not None:
                 left = outlook.left
             else:
                 left = None
             if left is not None and left <= 0.02:
                 continue
-            candidates[info.id] = (info.name, left)
+            # Choose by the tightest window, but show the one in the plan table.
+            main = max(windows, key=lambda pair: plan_limits.rank(pair[0]), default=("", left))
+            candidates[info.id] = (info.name, main[1])
             sort_key = (rank.get(info.id, len(fallback_order)), -(left if left is not None else 0.5), info.id)
             plans_with_key.append((sort_key, info.id))
 

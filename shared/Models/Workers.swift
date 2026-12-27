@@ -24,19 +24,6 @@ enum WorkerFormatting {
         return String(format: "$%.2f", locale: AppLanguage.locale, clamped)
     }
 
-    /// "at 4:00 PM" today, "on Monday" within a week, or "on Jan 4" later. `nil` if in the past.
-    static func resetTime(_ timestamp: Double, now: Date = .now, calendar: Calendar = .current) -> String? {
-        let date = Date(timeIntervalSince1970: timestamp)
-        guard date > now else { return nil }
-        if calendar.isDate(date, inSameDayAs: now) {
-            return Copy.Screen.labelAt(date.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(AppLanguage.locale)))
-        }
-        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day ?? 8
-        if days < 7 {
-            return Copy.Screen.labelOn3(date.formatted(.dateTime.weekday(.wide).locale(AppLanguage.locale)))
-        }
-        return Copy.Screen.labelOn3(date.formatted(.dateTime.month(.abbreviated).day().locale(AppLanguage.locale)))
-    }
 }
 
 // MARK: - One small table with the limits of every plan
@@ -48,13 +35,7 @@ struct PlanLimits: Equatable, Sendable {
     /// Agents that always come with a plan, even before they have named a number.
     static let planAgents: Set<String> = ["claude", "codex", "antigravity"]
 
-    enum Amount: Equatable, Sendable {
-        case used(Int)
-        case usedUp
-        /// Its time to start over has passed and there is no newer number.
-        case startedOver
-        case noNumbers
-    }
+    typealias Amount = PlanReading.Amount
 
     struct Span: Equatable, Sendable {
         /// "Week", "5 hours", or whatever the agent calls it.
@@ -130,9 +111,7 @@ struct PlanLimits: Equatable, Sendable {
                     spans = [Span(name: "Week", amount: .noNumbers)]
                 }
             }
-            var best = 0
-            for index in spans.indices where spans[index].rank > spans[best].rank { best = index }
-            let main = spans.remove(at: best)
+            let main = Self.takeMain(&spans)
             var row = Row(id: agent.id, name: agent.displayName, main: main, others: spans)
             let counts = ([main] + spans).contains {
                 switch $0.amount {
@@ -155,42 +134,23 @@ struct PlanLimits: Equatable, Sendable {
         usage = planned + workers.compactMap { byID.removeValue(forKey: $0.id) }
     }
 
-    private static func span(_ usage: AgentInfo.Usage, now: Double) -> Span {
-        if let ends = usage.resetsAt, ends <= now { return Span(name: usage.name, amount: .startedOver) }
-        // Only a full one says "Used up", so 99.6 percent stays 99.
-        let amount: Amount = usage.used >= 1 ? .usedUp : .used(min(99, max(0, Int((usage.used * 100).rounded()))))
-        return Span(name: usage.name, amount: amount, resetsAt: usage.resetsAt)
+    fileprivate static func takeMain(_ spans: inout [Span]) -> Span {
+        var best = 0
+        for index in spans.indices where spans[index].rank > spans[best].rank { best = index }
+        return spans.remove(at: best)
+    }
+
+    static func span(_ usage: AgentInfo.Usage, now: Double) -> Span {
+        let amount = PlanReading.amount(usage.used, resetsAt: usage.resetsAt, now: now)
+        return Span(name: usage.name, amount: amount, resetsAt: amount == .startedOver ? nil : usage.resetsAt)
     }
 
     // MARK: Words
 
-    enum MomentForm {
-        /// Alone in its column: "Today, 4:00 PM".
-        case column
-        /// After "resets" or "until": "today at 4:00 PM".
-        case sentence
-        /// After "Numbers from": "today, 4:00 PM".
-        case since
-    }
+    typealias MomentForm = PlanReading.MomentForm
 
-    /// "Today, 4:00 PM", "Tomorrow, 4:00 AM", or "Tue, Dec 29, 4:00 AM", with the clock the person chose.
     static func moment(_ timestamp: Double, now: Date = .now, calendar: Calendar = .current, locale: Locale? = nil, form: MomentForm = .column) -> String {
-        let date = Date(timeIntervalSince1970: timestamp)
-        var parts = Locale.Components(locale: locale ?? AppLanguage.locale)
-        if locale == nil { parts.hourCycle = Locale.current.hourCycle }
-        let style = Date.FormatStyle(locale: Locale(components: parts), calendar: calendar, timeZone: calendar.timeZone)
-        let clock = date.formatted(style.hour().minute())
-        if calendar.isDate(date, inSameDayAs: now) {
-            switch form {
-            case .column: return Copy.Limits.today(clock)
-            case .sentence: return Copy.Limits.todayAt(clock)
-            case .since: return Copy.Limits.todaySince(clock)
-            }
-        }
-        if let next = calendar.date(byAdding: .day, value: 1, to: now), calendar.isDate(date, inSameDayAs: next) {
-            return form == .column ? Copy.Limits.tomorrow(clock) : Copy.Limits.tomorrowAt(clock)
-        }
-        return date.formatted(style.weekday(.abbreviated).month(.abbreviated).day()) + ", " + clock
+        PlanReading.moment(timestamp, now: now, calendar: calendar, locale: locale, form: form)
     }
 
     /// What stands in the column. A span that is not the week says its name.
@@ -198,22 +158,16 @@ struct PlanLimits: Equatable, Sendable {
         let value: String
         switch span.amount {
         case let .used(percent): value = Copy.Limits.percent(percent)
-        case .usedUp: value = Copy.Limits.usedUp
-        case .startedOver: value = Copy.Limits.startedOver
-        case .noNumbers: value = Copy.Limits.noNumbers
+        case .usedUp: value = PlanReading.usedUp
+        case .startedOver: value = PlanReading.startedOver
+        case .noNumbers: value = PlanReading.noNumbers
         }
         return span.isWeek || span.amount == .noNumbers ? value : Copy.Limits.named(span.title, value)
     }
 
     /// "5 hours: 12% used, resets Today, 4:00 PM"
     static func line(_ span: Span, now: Date = .now, calendar: Calendar = .current, locale: Locale? = nil) -> String {
-        let value: String
-        switch span.amount {
-        case let .used(percent): value = Copy.Limits.used(percent)
-        case .usedUp: value = Copy.Limits.usedUpInLine
-        case .startedOver: value = Copy.Limits.startedOverUnchecked
-        case .noNumbers: value = Copy.Limits.noNumbers
-        }
+        let value = span.amount == .startedOver ? Copy.Limits.startedOverUnchecked : PlanReading.words(span.amount)
         let line = Copy.Limits.named(span.title, value)
         guard let resets = span.resetsAt else { return line }
         return Copy.Limits.resetsAfter(line, moment(resets, now: now, calendar: calendar, locale: locale, form: .sentence))
@@ -278,8 +232,6 @@ struct WorkerOutlook: Codable, Equatable, Sendable {
         runsOutAt = c.kindly(.runsOutAt)
         seenAt = c.kindly(.seenAt) ?? 0
     }
-
-    var percentLeft: Int { Int((left * 100.0).rounded()) }
 
     func isUsedUp(now: Date = .now) -> Bool {
         guard let usedUpUntil else { return false }
@@ -697,13 +649,17 @@ struct WorkerEntry: Codable, Equatable, Identifiable, Sendable {
 
     var isLocal: Bool { id == Worker.local }
 
-    func usageLine(now: Date = .now, calendar: Calendar = .current) -> String? {
-        if let first = usage.first {
-            return first.remainingWords(now: now, calendar: calendar)
+    func usageLines(now: Date = .now, calendar: Calendar = .current) -> [String] {
+        var spans = usage.map { PlanLimits.span($0, now: now.timeIntervalSince1970) }
+        if !spans.isEmpty {
+            let main = PlanLimits.takeMain(&spans)
+            return ([main] + spans).map { PlanLimits.line($0, now: now, calendar: calendar) }
         }
-        guard let outlook else { return nil }
-        let reset = outlook.resetsAt.flatMap { WorkerFormatting.resetTime($0, now: now, calendar: calendar) }
-        return Copy.Workers.remainingUsage(percent: outlook.percentLeft, span: "week", reset: reset)
+        guard let outlook else { return [] }
+        let stopped = outlook.isUsedUp(now: now)
+        let reading = AgentInfo.Usage(name: "Week", used: stopped ? 1 : 1 - outlook.left,
+                                      resetsAt: stopped ? outlook.usedUpUntil : outlook.resetsAt)
+        return [reading.words(now: now, calendar: calendar)]
     }
 }
 

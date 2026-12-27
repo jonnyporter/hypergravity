@@ -79,12 +79,12 @@ struct AgentInfoTests {
         let now = Date(timeIntervalSince1970: 1_798_200_000)
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .current
-        #expect(AgentInfo.Usage(name: "Week", used: 0.836, resetsAt: nil).words(now: now) == "84 percent of the week used")
-        #expect(AgentInfo.Usage(name: "Week", used: 0.5, resetsAt: 1).words(now: now) == "50 percent of the week used")
-        #expect(AgentInfo.Usage(name: "Limit", used: 0.5, resetsAt: nil).words(now: now) == "50 percent of the limit used")
-        #expect(AgentInfo.Usage(name: "seven day opus", used: 0.5, resetsAt: nil).words(now: now) == "50 percent of the seven day opus used")
+        #expect(AgentInfo.Usage(name: "Week", used: 0.836, resetsAt: nil).words(now: now) == "Week: 84% used")
+        #expect(AgentInfo.Usage(name: "Week", used: 0.5, resetsAt: 1).words(now: now) == "Week: limit reset, not checked yet")
+        #expect(AgentInfo.Usage(name: "Limit", used: 0.5, resetsAt: nil).words(now: now) == "Limit: 50% used")
+        #expect(AgentInfo.Usage(name: "seven day opus", used: 0.5, resetsAt: nil).words(now: now) == "Week, Opus: 50% used")
         let later = AgentInfo.Usage(name: "5 hours", used: 0.1, resetsAt: now.timeIntervalSince1970 + 3 * 86_400).words(now: now, calendar: calendar)
-        #expect(later.hasPrefix("10 percent of 5 hours used, resets on "))
+        #expect(later.hasPrefix("5 hours: 10% used, resets "))
     }
 
     @Test func itsDefaultIsTheSameAsTheModelBehindIt() {

@@ -44,7 +44,7 @@ struct GetStatusIntent: AppIntent {
         }
         let counts = snapshot.counts
         let summary = GlanceCopy.countsSummary(needsYou: counts.needsYou, working: counts.working, ready: counts.ready)
-        let limits = snapshot.limits.prefix(2).map { $0.name + " " + GlanceCopy.leftPercent($0.percentLeft) }
+        let limits = snapshot.limits.prefix(2).map { $0.name + " " + $0.usageWords() }
         let line = prefix + ([summary] + limits).joined(separator: ". ")
         return .result(dialog: IntentDialog(stringLiteral: line)) {
             VStack(alignment: .leading, spacing: 6) {

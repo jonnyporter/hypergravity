@@ -7,7 +7,6 @@ import os
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -22,7 +21,7 @@ from .config import ConfigError, ServerConfig, normalize_worker_settings, update
 from .models import ModelInfo, is_valid_agent_id
 from .pacing import USED_UP, Advice, Piece
 from .rights import allow
-from .work_details import clock
+from .plan_limits import reset
 
 Guard = Callable[..., Awaitable[None]]
 
@@ -84,8 +83,7 @@ async def _usable_local_models(request: Request) -> list[ModelInfo]:
 def _clock_at(timestamp: float | None) -> str | None:
     if timestamp is None:
         return None
-    iso = datetime.fromtimestamp(timestamp, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    return clock(iso)
+    return reset(timestamp)
 
 
 def _advice_line(

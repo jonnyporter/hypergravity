@@ -478,7 +478,7 @@ def test_workers_output_json_and_handover_switch() -> None:
     assert code == 0 and err == ""
     assert calls[0] == ("GET", "/api/workers", {"days": "7", "path": "/work/harbor-api"}, None)
     assert "Claude Code" in out and "Max" in out
-    assert "8% of 5 hours left" in out
+    assert "5 hours: 92% used" in out
     assert "Running ahead of pace" in out
     assert "In harbor-api, 12 of 14 reached main, 14 min median, 2 rounds, 1 undone" in out
     assert "Room for long work" in out

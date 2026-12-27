@@ -679,7 +679,7 @@ def test_who_can_work_here_and_signing_in(home: Home) -> None:
         (programs / "person").write_text("signs in")
         terminal.sees("Codex  ready")
         assert terminal.ends() == 0
-    assert "Codex  ready, Plus plan, 84% of week used" in home.hyg(here, "agents").stdout
+    assert "Codex  ready, Plus plan, Week: 84% used" in home.hyg(here, "agents").stdout
     assert (programs / "notes.jsonl").read_text().count('"page"') == 2, "with a code no page opens here"
     # Claude Code has no button, here neither.
     assert "in Terminal" in home.hyg(here, "agents", "sign-in", "claude").stderr

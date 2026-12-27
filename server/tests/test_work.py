@@ -50,6 +50,7 @@ def fixed_clock(monkeypatch: pytest.MonkeyPatch) -> None:
         def now(cls, tz: Any = None) -> datetime:
             return NOW.astimezone(tz) if tz else NOW.replace(tzinfo=None)
 
+    monkeypatch.setattr(work.plan_limits, "uses_24_hour_clock", lambda: False)
     monkeypatch.setattr(work, "datetime", Clock)
     monkeypatch.setattr(work, "clock", partial(clock, now=NOW))
 
@@ -109,7 +110,7 @@ PLAN = [
 WRITES = Now(step=ToolCallItem(id="t", name="write_file", arguments_json='{"path": "src/importer.py"}'))
 LIMIT = Limit(agent="claude", name="Claude Code", until=SOON)
 OTHERS = Now(helpers=[("codex", "Codex", 0.71)])
-AT = words.at_a_time("2:00 PM", None)
+AT = "today at 2:00 PM"
 TESTS = ChosenCheck(id="t", name="pytest", command="pytest -q")
 BUILD = ChosenCheck(id="b", name="npm run build", command="npm run build")
 WEB = ChosenCheck(id="w", name="types (web)", command="npx tsc", folder="web")
@@ -155,7 +156,7 @@ CASES: list[tuple[str, SessionSummary, WorkRecord | None, Now, tuple[str, str, s
      Now(checks=[TESTS, BUILD], lands_by_request=True),
      ("ready", "checked", words.and_no_clash(words.checks_passed(35)), "land", [])),
     ("limit", session("error"), record(limit=LIMIT), OTHERS,
-     ("needs_you", "limit", words.limit_and_who_is_left("Claude Code", AT, "Codex", 71), "switch", ["wait"])),
+     ("needs_you", "limit", words.limit_and_usage("Claude Code", AT, "Codex", "29% used"), "switch", ["wait"])),
     ("limit, nobody else", session("error"), record(limit=LIMIT), Now(),
      ("needs_you", "limit", words.limit_starts_again("Claude Code", AT), "wait", [])),
     ("limit without a time", session("error"), record(limit=Limit(agent="codex", name="Codex")), Now(),
@@ -332,7 +333,7 @@ GIVEN: dict[str, list[Any]] = {
     "at": [words.at_a_time("12:45 PM", None), words.at_a_time("12:45 PM", words.TOMORROW)], "branch": ["main", "develop", None],
     "command": ["npm test", None], "commits": [1, 12], "day": [None, words.TOMORROW], "doing": ["Thinking"],
     "file": ["importer.py", None], "files": [1, 1234], "folder": ["website", None], "is_more": [False],
-    "left": [71], "lines": [0, 1, 12_345], "name": ["Claude Code", "Antigravity"], "number": [3], "of": [12], "one": ["dist"],
+    "usage": ["29% used"], "left": [71], "lines": [0, 1, 12_345], "name": ["Claude Code", "Antigravity"], "number": [3], "of": [12], "one": ["dist"],
     "other": ["Codex"], "page": ["example.com/plums", None], "paths": [["router.ts"], ["router.ts", "b", "c"]],
     "reason": ["The server said no."], "second": [words.PUSHES], "stake": [words.deletes_file("notes.txt")],
     "step": [words.step_of_plan(3, 12)], "task": ["the tests", None], "time": ["12:45 PM"], "title": ["Rate limits"],
@@ -458,7 +459,7 @@ def test_every_text_fits(name: str, kind: str, text: str) -> None:
     assert "\n" not in text or kind == "Message"
     if kind == "Button":
         assert len(text.split()) <= (3 if name != "go_on_at" else 6) and not text.endswith(".")
-    elif name == "limit_and_who_is_left" and words.TOMORROW in text:
+    elif name == "limit_and_usage" and words.TOMORROW in text:
         pass  # Is only shown when it fits.
     elif kind in ("Line", "Note"):
         assert len(text) <= 60 and (not text.endswith(".") or name == "failed")

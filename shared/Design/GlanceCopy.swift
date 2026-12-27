@@ -33,10 +33,6 @@ enum GlanceCopy {
         tr("GlanceCopy.readAt", "Read {1}", "\(time)") // words: draft
     }
 
-    static func leftPercent(_ pct: Int) -> String {
-        tr("GlanceCopy.leftPercent", "{1}% left", "\(max(0, min(100, pct)))") // words: draft
-    }
-
     static func resets(_ when: String) -> String {
         tr("GlanceCopy.resets", "Resets {1}", "\(when)") // words: draft
     }
@@ -214,4 +210,70 @@ extension GlanceCopy {
     static var routeMigration: String { tr("GlanceCopy.routeMigration", "Route migration") }
     static var sampleProgress: String { tr("GlanceCopy.sampleProgress", "12 of 18") }
     static var remainingInApi: String { tr("GlanceCopy.remainingInApi", "6 remaining in api/") }
+}
+
+/// The plan table and the extensions share these rules without linking the app into widgets.
+enum PlanReading {
+    enum Amount: Equatable, Sendable {
+        case used(Int)
+        case usedUp
+        /// Its time to start over has passed and there is no newer number.
+        case startedOver
+        case noNumbers
+    }
+
+    static func amount(_ used: Double, resetsAt: Double?, now: Double) -> Amount {
+        if let resetsAt, resetsAt <= now { return .startedOver }
+        guard used.isFinite else { return .noNumbers }
+        if used >= 1 { return .usedUp }
+        return .used(min(99, Int((max(0, used) * 100).rounded())))
+    }
+
+    static func words(_ amount: Amount) -> String {
+        switch amount {
+        case .used(let percent): used(percent)
+        case .usedUp: usedUp
+        case .startedOver: startedOver
+        case .noNumbers: noNumbers
+        }
+    }
+
+    static func today(_ time: String) -> String { tr("Limits.today", "Today, {1}", "\(time)") } // words: draft
+    static func todayAt(_ time: String) -> String { tr("Limits.todayAt", "today at {1}", "\(time)") } // words: draft
+    static func todaySince(_ time: String) -> String { tr("Limits.todaySince", "today, {1}", "\(time)") } // words: draft
+    static func tomorrow(_ time: String) -> String { tr("Limits.tomorrow", "Tomorrow, {1}", "\(time)") } // words: draft
+    static func tomorrowAt(_ time: String) -> String { tr("Limits.tomorrowAt", "tomorrow at {1}", "\(time)") } // words: draft
+    static func used(_ percent: Int) -> String { tr("Limits.used", "{1}% used", "\(percent.formatted(.number.locale(AppLanguage.locale)))") } // words: draft
+    static var usedUp: String { tr("Limits.usedUp", "Used up") } // words: draft
+    static var startedOver: String { tr("Limits.startedOver", "Limit reset") } // words: draft
+    static var noNumbers: String { tr("Limits.noNumbers", "No data") } // words: draft
+
+    enum MomentForm {
+        /// Alone in its column: "Today, 4:00 PM".
+        case column
+        /// After "resets" or "until": "today at 4:00 PM".
+        case sentence
+        /// After "Numbers from": "today, 4:00 PM".
+        case since
+    }
+
+    /// "Today, 4:00 PM", "Tomorrow, 4:00 AM", or "Tue, Dec 29, 4:00 AM", with the clock the person chose.
+    static func moment(_ timestamp: Double, now: Date = .now, calendar: Calendar = .current, locale: Locale? = nil, form: MomentForm = .column) -> String {
+        let date = Date(timeIntervalSince1970: timestamp)
+        var parts = Locale.Components(locale: locale ?? AppLanguage.locale)
+        if locale == nil { parts.hourCycle = Locale.current.hourCycle }
+        let style = Date.FormatStyle(locale: Locale(components: parts), calendar: calendar, timeZone: calendar.timeZone)
+        let clock = date.formatted(style.hour().minute())
+        if calendar.isDate(date, inSameDayAs: now) {
+            switch form {
+            case .column: return today(clock)
+            case .sentence: return todayAt(clock)
+            case .since: return todaySince(clock)
+            }
+        }
+        if let next = calendar.date(byAdding: .day, value: 1, to: now), calendar.isDate(date, inSameDayAs: next) {
+            return form == .column ? tomorrow(clock) : tomorrowAt(clock)
+        }
+        return date.formatted(style.weekday(.abbreviated).month(.abbreviated).day()) + ", " + clock
+    }
 }

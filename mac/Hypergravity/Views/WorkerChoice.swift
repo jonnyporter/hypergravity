@@ -669,11 +669,11 @@ private struct AgentModels: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(AgentInfo.note(agent.displayName)).padding(.bottom, agent.usage.isEmpty ? 0 : 6)
             if app.workersSupported {
-                if let usageLine = workerEntry?.usageLine() {
+                if let usageLine = workerEntry?.usageLines().first {
                     Text(usageLine).foregroundStyle(HG.ink)
                 } else {
                     ForEach(Array(agent.usage.enumerated()), id: \.offset) { _, usage in
-                        Text(usage.remainingWords()).foregroundStyle(HG.ink)
+                        Text(usage.words()).foregroundStyle(HG.ink)
                     }
                 }
                 if let outlook = workerEntry?.outlook {

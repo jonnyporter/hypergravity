@@ -21,6 +21,7 @@ from typing import Any, NoReturn
 import httpx
 
 from .. import words as texts
+from ..plan_limits import reading
 from .. import i18n
 from . import words as hyg_words
 from .confirm import NotConfirmed, Review
@@ -1940,7 +1941,7 @@ async def agents(desk: Desk) -> int:
             continue
         words = ["ready", i18n.t("hyg.commands.agents.3", "{value1} plan", value1=agent['plan']) if agent["plan"] else ""]
         words.append(i18n.t("hyg.commands.agents.4", "from the {value1} app", value1=agent['found_in']) if agent["found_in"] else "")
-        words += [i18n.t("hyg.commands.agents.2", "{value1}% of {value2} used", value1=round(u['used'] * 100), value2=u['name'].lower()) for u in agent["usage"]]
+        words.extend(plain(reading(u), strict=True) for u in agent["usage"])
         screen.tell(f"{screen.bold(title)}  {', '.join(w for w in words if w)}")
         if agent["models"]:
             names = ", ".join(m["name"] for m in agent["models"])

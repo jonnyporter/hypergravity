@@ -682,7 +682,7 @@ struct MacScreen: View {
     private func workerEntryDetails(_ entry: WorkerEntry, agent: AgentInfo, suggestLocal: Bool, isAgentChecking: Bool = false) -> some View {
         let isChecking = isAgentChecking || entry.state == .checking
         let isInTable = planLimits.rows.contains { $0.id == agent.id }
-        let extraUsages = isInTable ? [] : Array(entry.usage.dropFirst())
+        let lines = isInTable ? [] : entry.usageLines()
         let advice = WorkersScreenState.adviceLine(
             for: entry,
             advice: workersResponse?.advice,
@@ -694,12 +694,8 @@ struct MacScreen: View {
                 Text(Copy.Workers.checkingStatus)
                     .foregroundStyle(HG.muted)
             }
-            if !isInTable, let usageLine = entry.usageLine() {
-                Text(usageLine)
-                    .opacity(isChecking ? 0.6 : 1)
-            }
-            ForEach(Array(extraUsages.enumerated()), id: \.offset) { _, usage in
-                Text(usage.remainingWords())
+            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                Text(line)
                     .opacity(isChecking ? 0.6 : 1)
             }
             if let outlook = entry.outlook {

@@ -518,7 +518,7 @@ private struct MacOverview: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(Copy.Workers.checkingStatus)
                     ForEach(Array(agent.usage.enumerated()), id: \.offset) { _, usage in
-                        Text(usage.remainingWords())
+                        Text(usage.words())
                             .opacity(0.6)
                     }
                 }
@@ -529,11 +529,11 @@ private struct MacOverview: View {
                 VStack(alignment: .leading, spacing: 4) {
                     if isInTable {
                         EmptyView()
-                    } else if let usageLine = workerEntry?.usageLine() {
+                    } else if let usageLine = workerEntry?.usageLines().first {
                         Text(usageLine)
                     } else {
                         ForEach(Array(agent.usage.enumerated()), id: \.offset) { _, usage in
-                            Text(usage.remainingWords())
+                            Text(usage.words())
                         }
                     }
                     if let outlook = workerEntry?.outlook {
@@ -573,9 +573,9 @@ private struct MacOverview: View {
                             }
                         }
                         .buttonStyle(.macQuiet(HG.dim, .macNote, height: 20))
-                        if isExpanded, !isInTable, let extras = workerEntry?.usage.dropFirst(), !extras.isEmpty {
-                            ForEach(Array(extras.enumerated()), id: \.offset) { _, usage in
-                                Text(usage.remainingWords())
+                        if isExpanded, !isInTable, let extras = workerEntry?.usageLines().dropFirst(), !extras.isEmpty {
+                            ForEach(Array(extras.enumerated()), id: \.offset) { _, line in
+                                Text(line)
                             }
                         }
                     }

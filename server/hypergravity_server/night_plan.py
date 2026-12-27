@@ -12,7 +12,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-from . import i18n, words
+from . import i18n, plan_limits, words
 from .agents.checks import AGENT_NAMES
 from .models import AgentMode
 from .pacing import Pacer, Piece
@@ -235,21 +235,7 @@ def _clock_label(dt: datetime) -> str:
 def _format_reset(until_ts: float | None, local_now: datetime, tz: tzinfo | None) -> str | None:
     if until_ts is None:
         return None
-    if tz is None:
-        at = datetime.fromtimestamp(until_ts).astimezone()
-    else:
-        at = datetime.fromtimestamp(until_ts, tz=tz)
-    days = (at.date() - local_now.date()).days
-    time_part = _clock_label(at)
-    if days <= 0:
-        day = None
-    elif days == 1:
-        day = words.TOMORROW
-    elif days < 7:
-        day = i18n.date(at, True)
-    else:
-        day = i18n.date(at, False)
-    return words.at_a_time(time_part, day)
+    return plan_limits.reset(until_ts, local_now, tz)
 
 
 def _agent_label(
@@ -701,8 +687,7 @@ def plan_shift(
         else:
             limit_cost, left_share = None, None
         if left_share is not None:
-            pct = math.floor(left_share * 100 + _EPS)
-            reason = words.night_fit_left(pct)
+            reason = words.night_fit_used(plan_limits.used(1 - left_share))
         else:
             reason = words.NIGHT_FIT_UNKNOWN
         items.append(

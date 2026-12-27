@@ -206,7 +206,10 @@ struct LimitsTests {
         #expect(claude.outlook?.paceLine(now: now) == Copy.Workers.aheadOfPace)
         #expect(claude.record?.line(projectName: "harbor-api") == "In harbor-api, 12 of 14 reached main, 14 min median, 2 rounds")
         #expect(claude.cost?.line(isLocal: false) == "1.2M read, 84% cached, about $14.20 if billed by API")
-        #expect(claude.usageLine(now: now)?.hasPrefix("8% of 5 hours left, resets ") == true)
+        let lines = claude.usageLines(now: now)
+        #expect(lines.count == 2)
+        #expect(lines.last?.hasPrefix("5 hours: 92% used, resets ") == true)
+        #expect(lines.first?.hasPrefix("Week: 60% used, resets ") == true)
 
         #expect(response.advice?.worker == "local")
         #expect(response.advice?.others == ["codex", "claude"])

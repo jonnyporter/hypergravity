@@ -238,7 +238,8 @@ async def test_glance_filters_later_archived_and_scrubs_top(
         # Seed pacing readings on catalog agents.
         now = time.time()
         pacer = agent.agents.pacer
-        pacer.saw("claude", [{"name": "Week", "used": 0.92, "resets_at": now + 6 * 86400}], now - 10)
+        pacer.saw("claude", [{"name": "5 hours", "used": 0.999, "resets_at": now + 120},
+                             {"name": "Week", "used": 0.92, "resets_at": now + 6 * 86400}], now - 10)
         pacer.saw("codex", [{"name": "Week", "used": 0.20, "resets_at": now + 3 * 86400}], now - 5)
 
         resp = await mac.get("/api/glance")

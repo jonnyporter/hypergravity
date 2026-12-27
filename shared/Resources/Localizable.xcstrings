@@ -221,17 +221,6 @@
         }
       }
     },
-    "Limits.usedUpInLine": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "used up"
-          }
-        }
-      }
-    },
     "Limits.week": {
       "extractionState": "manual",
       "localizations": {
@@ -17928,28 +17917,6 @@
         }
       }
     },
-    "Workers.remainingUsage": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "{1}% of {2} left"
-          }
-        }
-      }
-    },
-    "Workers.remainingUsage.2": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "{1}, resets {2}"
-          }
-        }
-      }
-    },
     "Workers.guardsSummary": {
       "extractionState": "manual",
       "localizations": {
@@ -29897,7 +29864,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fits, {1}% left"
+            "value": "Fits, {1}"
           }
         }
       }
@@ -43533,13 +43500,13 @@
       },
       "comment": "System language"
     },
-    "Check remaining plan limits and reset times.": {
+    "Check plan usage and reset times.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Check remaining plan limits and reset times."
+            "value": "Check plan usage and reset times."
           }
         }
       },

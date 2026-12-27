@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from .. import i18n
+from .. import i18n, plan_limits
 from . import limits, words as hyg_words
 from .commands import (
     DONE,
@@ -221,24 +221,6 @@ def _format_usd(value: float) -> str:
     return "$" + i18n.number(value, ".2f")
 
 
-def _format_reset_time(raw: Any) -> str:
-    if raw is None:
-        return ""
-    from ..work_details import clock
-
-    if _is_num(raw):
-        from datetime import UTC, datetime
-
-        try:
-            iso = datetime.fromtimestamp(float(raw), UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-        except (OSError, OverflowError, ValueError):
-            return ""
-        return clock(iso) or ""
-    if isinstance(raw, str) and raw:
-        return clock(raw) or ""
-    return ""
-
-
 def _resolve_project_arg(raw: str | None) -> str | None:
     if not raw:
         return None
@@ -258,27 +240,20 @@ def _usage_parts(agent: dict[str, Any]) -> list[str]:
         used = entry.get("used")
         if not _is_num(used):
             continue
-        left_pct = max(0, min(100, round((1.0 - float(used)) * 100)))
-        name = plain(str(entry.get("name") or "limit"), strict=True).lower()
-        piece = i18n.t("hyg.workers._usage_parts", "{left_pct}% of {name} left", left_pct=left_pct, name=name)
-        if reset := _format_reset_time(entry.get("resets_at")):
-            piece += i18n.t("hyg.workers._usage_parts.2", ", resets {reset}", reset=reset)
-        parts.append(piece)
-    outlook = agent.get("outlook") if isinstance(agent.get("outlook"), dict) else None
-    if outlook is not None and not parts and _is_num(outlook.get("left")):
-        left_pct = max(0, min(100, round(float(outlook["left"]) * 100)))
-        piece = i18n.t("hyg.workers._usage_parts.1", "{left_pct}% left", left_pct=left_pct)
-        if reset := _format_reset_time(outlook.get("resets_at")):
-            piece += i18n.t("hyg.workers._usage_parts.3", ", resets {reset}", reset=reset)
-        parts.append(piece)
+        reading = dict(entry, name=entry.get("name") or "Limit")
+        parts.append(plain(plan_limits.reading(reading), strict=True))
+    outlook = agent.get("outlook") or {}
+    if not parts and _is_num(outlook.get("left")):
+        parts.append(plan_limits.reading(dict(name="Week", used=1 - outlook["left"], resets_at=outlook.get("resets_at"))))
     return parts
 
 
 def _pacing_line(outlook: dict[str, Any] | None) -> str:
     if outlook is None:
         return ""
-    used_up = _format_reset_time(outlook.get("used_up_until"))
-    if used_up:
+    until = outlook.get("used_up_until")
+    if _is_num(until) and until > datetime.now().timestamp():
+        used_up = plan_limits.reset(until)
         return i18n.t("hyg.workers._pacing_line", "Limit resets {used_up}", used_up=used_up)
     if outlook.get("runs_out_at") is not None:
         return hyg_words.WORKERS_PACING_AHEAD
