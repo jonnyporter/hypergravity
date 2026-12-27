@@ -3,6 +3,16 @@ import Testing
 @testable import Shared
 
 struct PullRequestWorkTests {
+    @Test(arguments: [
+        ("completed", "success", "Passed"), ("passed", "neutral", "Passed"), ("passed", "skipped", "Skipped"),
+        ("failed", "timed_out", "Failed"), ("failed", "cancelled", "Stopped"), ("pending", "", "Running"), ("pending", "queued", "Waiting"),
+    ])
+    func everyServiceEndsInOurWords(state: String, conclusion: String, shown: String) {
+        let check = PullRequestCheck(name: "unit", state: state, conclusion: conclusion.isEmpty ? nil : conclusion, workflowName: "CI")
+        #expect(check.result == shown)
+        #expect(check.summary == "CI, \(shown)")
+    }
+
     @Test func decodesDetailListDraftAndIssuesKindly() throws {
         let detail = try Made.decode(PullRequestDetail.self, [
             "request": [

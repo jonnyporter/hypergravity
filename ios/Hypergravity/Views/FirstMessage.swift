@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Everything until the first message is sent: the box to write in, above it what could be begun with, and in it as chips
-/// how freely, who and where. The home screen of a phone without sessions and a new session are this one view.
+/// Everything until the first message is sent: the box to write in, directly above it what could be begun with, in it as
+/// chips how freely and who, and at the top where. The home screen of a phone without sessions and a new session are this one view.
 struct FirstMessage<More: View>: View {
     @ObservedObject var draft: NewSessionDraft
     let isOnTop: Bool
@@ -82,6 +82,11 @@ struct FirstMessage<More: View>: View {
     /// The keyboard leaves none for what is not needed to write.
     private var hasRoom: Bool { room > 560 && !isTyping && (hasTyped || !typesAtOnce) }
 
+    private var showsHole: Bool { hasHole && hasRoom && waiting == nil && !typeSize.isAccessibilitySize }
+
+    /// As large as the page leaves it. Plans and models to choose from need more of the room than one or two rows.
+    private var holeSize: CGFloat { somebody == .nobody ? 132 : min(230, max(148, (room - 330) * 0.6)) }
+
     private var acceptsAudio: Bool {
         VoiceComposerPolicy.canRecordAudio(worker: worker, agents: appState.agents, models: models, isImportedPhoneSession: false)
     }
@@ -99,32 +104,31 @@ struct FirstMessage<More: View>: View {
     }
 
     var body: some View {
-        ScreenPage {
+        ScreenPage(fills: said == nil) {
             VStack(alignment: .leading, spacing: 0) {
                 if let said {
                     // About where it stands in the conversation.
                     SentMessage(message: said.message).padding(.top, 6)
+                } else {
+                    place
                 }
-                if isBoxFirst { box.padding(.top, said == nil ? 0 : 24).padding(.bottom, 24) }
+                if isBoxFirst { box.padding(.top, 24).padding(.bottom, 24) }
                 if said == nil {
-                    if !typesAtOnce, hasHole, hasRoom, waiting == nil, !typeSize.isAccessibilitySize {
-                        BlackHoleView(state: .opening, size: 148, framing: .open, touch: .turnAndRipple, hasSky: true)
+                    if let source = draft.source { sourceNote(source).padding(.top, 12) }
+                    if !isBoxFirst { Spacer(minLength: 16) }
+                    if showsHole {
+                        BlackHoleView(state: .opening, size: holeSize, framing: .open, touch: .turnAndRipple, hasSky: true)
                             .frame(maxWidth: .infinity)
-                            .padding(.bottom, 12)
                             .accessibilityHidden(true)
                             .transition(.opacity)
+                        Spacer(minLength: 16)
                     }
-                    if let source = draft.source { sourceNote(source).padding(.bottom, 16) }
-                    if somebody == .nobody {
-                        ways
-                    } else {
-                        points
-                        if hasRoom { others.padding(.top, 6) }
-                    }
+                    // What helps to begin stands where the box is, and nothing else does.
+                    if somebody == .nobody { ways } else { points }
                     more.padding(.top, 18)
                 }
             }
-            .padding(.top, 12)
+            .padding(.top, 2)
             .padding(.horizontal, Space.side)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: isTyping)
         } bottom: {
@@ -236,22 +240,6 @@ struct FirstMessage<More: View>: View {
         }
     }
 
-    /// The other last projects.
-    @ViewBuilder
-    private var others: some View {
-        let others = StartPage.others(than: folder, in: folders.map(\.path))
-        if !others.isEmpty {
-            Flow(spacing: 20, lineSpacing: 0) {
-                ForEach(others, id: \.self) { path in
-                    let name = WithoutProject.covers(path) ? Copy.Screen.labelNoFolder : PathWords.name(path)
-                    Button { draft.work(in: path) } label: { Text(verbatim: name).lineLimit(1).truncationMode(.middle).frame(maxWidth: 220, alignment: .leading) }
-                        .buttonStyle(.quiet(HG.dim, .small, alignment: .leading))
-                        .accessibilityLabel(Copy.StartPage.work(in: name))
-                }
-            }
-        }
-    }
-
     // MARK: - The box
 
     /// With large type, and on a phone that lies on its side, the page scrolls as a whole. The box comes first then, so all of
@@ -271,12 +259,8 @@ struct FirstMessage<More: View>: View {
                 VoiceStatusStrip(voice: draft.voice, draft: $draft.prompt, acceptsAudio: acceptsAudio, source: source)
                 if !said.inBox($draft.pictures).wrappedValue.isEmpty || isAddingPictures { pictures }
                 PasteFiles(draft: said.inBox($draft.prompt))
-                HStack(alignment: .top, spacing: 8) {
-                    field
-                    AttachButton(documents: appState.takesDocuments, seesPictures: worker?.seesPictures(models: models) != false,
-                                 draft: $draft.prompt, pictures: $draft.pictures, isAddingPictures: $isAddingPictures) { picturesProblem = $0 }
-                }
-                chips.padding(.top, 8)
+                field
+                chips.padding(.top, 10)
             }
             .padding(.horizontal, 16)
             .padding(.top, 14)
@@ -339,46 +323,46 @@ struct FirstMessage<More: View>: View {
         .padding(.bottom, 12)
     }
 
+    /// What goes along at the left, who works in the middle, and at the right what sends.
+    @ViewBuilder
     private var chips: some View {
-        ViewThatFits(in: .horizontal) {
-            inOneLine(level: true)
-            // The level gives way first. The sheet behind the name says it too.
-            inOneLine(level: false)
-            // Longer names have a line of their own.
-            aboveTheButtons(threeInARow(level: true))
-            // There, too, the level gives way before a name does, and then the longest name in its middle.
-            aboveTheButtons(threeInARow(level: false)
-                .frame(idealWidth: typeSize.isAccessibilitySize ? nil : 240, maxWidth: .infinity, alignment: .leading))
-            // Large type takes as many lines as it needs.
-            aboveTheButtons(Flow(spacing: 14) {
-                freely
-                who(level: true)
-                place
-            })
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 4) {
+                // Large type takes as many lines as it needs.
+                Flow(spacing: 14) {
+                    freely
+                    who(level: true)
+                }
+                HStack(spacing: 0) {
+                    attach
+                    Spacer(minLength: 0)
+                    buttons
+                }
+            }
+        } else {
+            HStack(spacing: 0) {
+                attach.padding(.trailing, 3)
+                ViewThatFits(in: .horizontal) {
+                    names(level: true)
+                    // The level gives way first. The sheet behind the name says it too.
+                    names(level: false)
+                    names(level: false).frame(idealWidth: 100, maxWidth: .infinity, alignment: .leading)
+                }
+                Spacer(minLength: 0)
+                buttons.padding(.leading, -3)
+            }
         }
     }
 
-    private func aboveTheButtons(_ names: some View) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            names
-            buttons.frame(maxWidth: .infinity, alignment: .trailing)
-        }
+    private var attach: some View {
+        AttachButton(documents: appState.takesDocuments, seesPictures: worker?.seesPictures(models: models) != false,
+                     draft: $draft.prompt, pictures: $draft.pictures, isAddingPictures: $isAddingPictures) { picturesProblem = $0 }
     }
 
-    private func inOneLine(level: Bool) -> some View {
-        HStack(spacing: 0) {
-            threeInARow(level: level)
-            Spacer(minLength: 0)
-            // The microphone has room of its own around it, so short names fit beside it.
-            buttons.padding(.leading, -3)
-        }
-    }
-
-    private func threeInARow(level: Bool) -> some View {
+    private func names(level: Bool) -> some View {
         HStack(spacing: 14) {
             freely
             who(level: level)
-            place
         }
     }
 
@@ -407,15 +391,17 @@ struct FirstMessage<More: View>: View {
         )
     }
 
+    /// Where it works, at the top of the page: it says what this session is about.
     private var place: some View {
-        let name = WithoutProject.covers(folder) ? Copy.Screen.labelNoFolder : PathWords.name(folder)
+        let isNone = WithoutProject.covers(folder), name = isNone ? Copy.Screen.labelNoFolder : PathWords.name(folder)
         return Button { open(.folder) } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: 10) {
+                IconView(.folder, size: Sized.iconSmall, color: HG.muted)
                 Text(verbatim: name).lineLimit(1).truncationMode(.middle)
-                Chevron(direction: .down, width: 7, lineWidth: 1.5)
+                Chevron(direction: .down, width: 8, lineWidth: 1.5).foregroundStyle(HG.dim)
             }
         }
-        .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
+        .buttonStyle(.quiet(isNone ? HG.muted : HG.ink, .body, alignment: .leading))
         .accessibilityLabel(Copy.StartPage.work(in: name))
     }
 
@@ -480,36 +466,48 @@ struct FirstMessage<More: View>: View {
     }
 }
 
-/// What could be begun with, one below the other. A tap fills the box and starts nothing, and they step back once somebody writes.
+/// What could be begun with, one or two rows under a heading that says what they are. A tap fills the box and starts nothing,
+/// and they step back once somebody writes.
 struct StartPoints: View {
     let points: [StartPage.Point]
     let text: String
     let begin: (StartPage.Point) -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(points.enumerated()), id: \.element.id) { index, point in
-                Button { begin(point) } label: {
-                    HStack(spacing: 12) {
-                        IconView(point.icon, size: Sized.iconSmall, color: HG.dim)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(verbatim: point.label).type(.body).foregroundStyle(HG.muted)
-                            if let note = point.note, !note.isEmpty { Text(verbatim: note).type(.small).foregroundStyle(HG.dim) }
+        if let offer = StartPage.Offer(points) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(offer.title)
+                    .type(.small)
+                    .foregroundStyle(HG.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.bottom, 4)
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(Array(offer.points.enumerated()), id: \.element.id) { index, point in
+                    Button { begin(point) } label: {
+                        HStack(spacing: 12) {
+                            IconView(point.icon, size: Sized.iconSmall, color: HG.muted)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(verbatim: point.label).type(.body).foregroundStyle(HG.ink).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                                if let note = point.note, !note.isEmpty {
+                                    Text(verbatim: note).type(.small).foregroundStyle(HG.muted).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                                }
+                            }
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            // The others only write into the box.
+                            if case .open = point.does { Chevron().foregroundStyle(HG.dim) }
                         }
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        if case .open = point.does { Chevron().foregroundStyle(HG.dim) }
+                        .padding(.vertical, 8)
+                        .frame(minHeight: 50)
+                        .overlay(alignment: .top) { if index > 0 { Rule() } }
                     }
-                    .padding(.vertical, 8)
-                    .frame(minHeight: 48)
-                    .overlay(alignment: .top) { if index > 0 { Rule() } }
+                    .buttonStyle(.row)
+                    .accessibilityElement(children: .combine)
                 }
-                .buttonStyle(.row)
-                .accessibilityElement(children: .combine)
             }
+            .modifier(StepsBack(isBack: !StartPage.mayFill(text, with: points)))
         }
-        .modifier(StepsBack(isBack: !StartPage.mayFill(text, with: points)))
     }
 }
 

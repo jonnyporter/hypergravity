@@ -10,6 +10,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import unicodedata
@@ -21,8 +22,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import git_run, git_work
-from .asked.judge import in_order
-from .asked.pack import files_mark, words_mark
+from .asked.judge import Changed, in_order
+from .asked.pack import files_mark, said_in, words_mark
 from .files import pages as files_pages
 from .files.hiding import Values, looks_secret
 from .files.net import get_global_values
@@ -54,6 +55,8 @@ logger = logging.getLogger(__name__)
 MAX_LINES = 20_000
 MAX_LOOK_BYTES = 6 * 1024 * 1024
 _READ_FIRST_LINE_CAP = 6_000
+# A file that is only in the cloud (SF_DATALESS); reading it would trigger a download.
+_IS_ELSEWHERE = 0x40000000
 _EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 _PLAIN_PATH_RE = re.compile(r"^[A-Za-z0-9._/@+=-]+$")
 _HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?: ?(.*))?$")
@@ -172,7 +175,8 @@ def _file_kind(status: str) -> str:
 def _head_lines(workspace_path: str, rel_path: str, limit: int = 6) -> tuple[str, ...]:
     full = os.path.join(workspace_path, rel_path)
     try:
-        if not os.path.isfile(full) or os.path.islink(full):
+        st = os.lstat(full)
+        if not stat.S_ISREG(st.st_mode) or (getattr(st, "st_flags", 0) & _IS_ELSEWHERE):
             return ()
         with open(full, "rb") as handle:
             chunk = handle.read(4096)
@@ -181,6 +185,38 @@ def _head_lines(workspace_path: str, rel_path: str, limit: int = 6) -> tuple[str
         return tuple(chunk.decode("utf-8", "replace").split("\n")[:limit])
     except OSError:
         return ()
+
+
+def _read_head_lines_batch(workspace_path: str, paths: list[str]) -> dict[str, tuple[str, ...]]:
+    return {path: _head_lines(workspace_path, path) for path in paths}
+
+
+def _what_from_path(path: str) -> str | None:
+    """Return `what` from path rules alone when file contents cannot change the answer."""
+    norm = unicodedata.normalize("NFC", path)
+    if looks_secret(norm):
+        return "settings"
+    if files_pages.kind_of(norm) == "picture":
+        return "picture"
+    lower = norm.lower()
+    name = lower.rsplit("/", 1)[-1]
+    if mechanical(norm, ()) or name.endswith(_MADE_SUFFIXES):
+        return "made"
+    if _TEST_DIR_RE.search(norm) or _is_candidate_test_path(norm):
+        return None
+    _, ext = os.path.splitext(name)
+    stem = name.split(".", 1)[0]
+    if ext in _DOC_EXTS or stem in _DOC_NAMES or lower.startswith(("docs/", "doc/")) or "/docs/" in lower:
+        return "docs"
+    if (
+        ext in _SETTINGS_EXTS
+        or name in _SETTINGS_NAMES
+        or name.startswith(("dockerfile.", "tsconfig.", ".env"))
+        or lower.startswith(".github/")
+        or "/.github/" in lower
+    ):
+        return "settings"
+    return None
 
 
 def _classify_what(path: str, sample_lines: tuple[str, ...]) -> str:
@@ -523,22 +559,32 @@ async def _collect_git_files(
 
         # Include secret files touched by this session even if moved to `.git/info/exclude`.
         if record is not None and record.touched:
+            seen_nfc = {unicodedata.normalize("NFC", p) for p in seen_paths}
+            ws_prefix_nfc = unicodedata.normalize("NFC", ws_prefix)
             for touched in record.touched:
-                rel = touched.removeprefix(ws_prefix) if ws_prefix and touched.startswith(ws_prefix) else (
-                    "" if ws_prefix else touched
-                )
-                if rel and rel not in seen_paths and looks_secret(unicodedata.normalize("NFC", rel)):
+                touched_nfc = unicodedata.normalize("NFC", touched)
+                if ws_prefix_nfc:
+                    if not touched_nfc.startswith(ws_prefix_nfc):
+                        continue
+                    rel = touched_nfc[len(ws_prefix_nfc) :]
+                else:
+                    rel = touched_nfc
+                if rel and rel not in seen_nfc and looks_secret(rel):
                     if os.path.isfile(os.path.join(ws, rel)):
                         entries.append(_Entry("A", None, rel, 0, 0, False))
                         seen_paths.add(rel)
+                        seen_nfc.add(rel)
 
-        # Scope to session-owned files only when working directly in a shared folder with tracked edits.
-        if record is not None and not record.is_copy and record.root is not None and record.touched:
-            owned = set(record.touched)
+        # Scope to session-owned files in a shared folder once the keeper tracks ownership.
+        if record is not None and not record.is_copy and record.root is not None:
+            owned = {unicodedata.normalize("NFC", p) for p in record.touched}
             entries = [
                 entry for entry in entries
-                if (ws_prefix + entry.path) in owned
-                or (entry.old_path is not None and (ws_prefix + entry.old_path) in owned)
+                if unicodedata.normalize("NFC", ws_prefix + entry.path) in owned
+                or (
+                    entry.old_path is not None
+                    and unicodedata.normalize("NFC", ws_prefix + entry.old_path) in owned
+                )
             ]
 
         if not entries:
@@ -576,6 +622,14 @@ async def _collect_git_files(
             need_patch.append(entry)
 
         # Fetch patches in batches for plain paths, individually for unusual names.
+        diff_patch = [
+            "-c", "core.quotePath=false",
+            "-c", "diff.noprefix=false",
+            "-c", "diff.mnemonicPrefix=false",
+            "diff", *diff_common,
+            "--src-prefix=a/", "--dst-prefix=b/",
+            "-U3", "-p", base, "--",
+        ]
         hunks_by_path: dict[str, list[dict[str, Any]]] = {}
         plain_entries = [
             entry for entry in need_patch
@@ -590,26 +644,40 @@ async def _collect_git_files(
                 if entry.old_path is not None:
                     pathspecs.append(entry.old_path)
                 pathspecs.append(entry.path)
-            patch_raw = await _git_bytes(
-                ws,
-                ["-c", "core.quotePath=false", "diff", *diff_common, "-U3", "-p", base, "--", *pathspecs],
-                env=env,
-            )
+            patch_raw = await _git_bytes(ws, [*diff_patch, *pathspecs], env=env)
             parsed = _parse_patches(patch_raw.decode("utf-8", "replace"), single=False)
             for entry in batch:
                 old_name = entry.old_path or entry.path
                 header = f"diff --git a/{old_name} b/{entry.path}"
-                hunks_by_path[entry.path] = parsed.get(header, [])
+                if header in parsed:
+                    hunks_by_path[entry.path] = parsed[header]
+                elif entry.added + entry.removed > 0:
+                    special_entries.append(entry)
+                else:
+                    hunks_by_path[entry.path] = []
 
         for entry in special_entries:
             pathspecs = [entry.old_path, entry.path] if entry.old_path is not None else [entry.path]
-            patch_raw = await _git_bytes(
-                ws,
-                ["-c", "core.quotePath=false", "diff", *diff_common, "-U3", "-p", base, "--", *pathspecs],
-                env=env,
-            )
+            patch_raw = await _git_bytes(ws, [*diff_patch, *pathspecs], env=env)
             parsed = _parse_patches(patch_raw.decode("utf-8", "replace"), single=True)
             hunks_by_path[entry.path] = parsed.get("", [])
+
+    # Read file headers off the event loop only when path rules cannot classify the file alone.
+    what_by_path: dict[str, str] = {}
+    paths_needing_head: list[str] = []
+    for entry in entries:
+        if entry.path in secret_paths or entry.path in picture_paths or entry.path in binary_paths:
+            continue
+        quick = _what_from_path(entry.path)
+        if quick is not None:
+            what_by_path[entry.path] = quick
+        elif _file_kind(entry.status) != "removed":
+            paths_needing_head.append(entry.path)
+    heads_by_path = (
+        await asyncio.to_thread(_read_head_lines_batch, ws, paths_needing_head)
+        if paths_needing_head
+        else {}
+    )
 
     # Enforce the exact 20,000 hunk-line budget and assemble file records.
     used_lines = 0
@@ -656,8 +724,7 @@ async def _collect_git_files(
             })
             continue
 
-        sample_lines = _head_lines(ws, entry.path) if kind != "removed" else ()
-        what = _classify_what(entry.path, sample_lines)
+        what = what_by_path.get(entry.path) or _classify_what(entry.path, heads_by_path.get(entry.path, ()))
         if entry.path in pre_folded:
             files.append({
                 "path": entry.path,
@@ -705,9 +772,23 @@ async def _collect_git_files(
 
 
 def _strip_prefix(ws_prefix: str, path: str) -> str:
-    if ws_prefix and path.startswith(ws_prefix):
-        return path[len(ws_prefix) :]
+    if not ws_prefix:
+        return path
+    norm_prefix = unicodedata.normalize("NFC", ws_prefix)
+    norm_path = unicodedata.normalize("NFC", path)
+    if norm_path.startswith(norm_prefix):
+        return norm_path[len(norm_prefix) :]
     return path
+
+
+def _in_workspace(ws_prefix: str, path: str) -> str | None:
+    if not ws_prefix:
+        return path
+    norm_prefix = unicodedata.normalize("NFC", ws_prefix)
+    norm_path = unicodedata.normalize("NFC", path)
+    if not norm_path.startswith(norm_prefix):
+        return None
+    return norm_path[len(norm_prefix) :]
 
 
 def _request_info(
@@ -778,7 +859,6 @@ def _looks_info(
 async def _read_first_info(
     session: SessionSummary,
     record: WorkRecord | None,
-    keeper: WorkKeeper,
     *,
     top: str | None,
     ws_prefix: str,
@@ -787,23 +867,28 @@ async def _read_first_info(
     files: list[dict[str, Any]],
     scrub: Callable[[str], str],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    if not current_tree:
+        return [], []
+    renamed_old_to_new: dict[str, str] = {}
+    for item in files:
+        if item["old_path"]:
+            renamed_old_to_new[unicodedata.normalize("NFC", item["old_path"])] = item["path"]
+
     rf: ReadFirst | Reading | None = None
-    if record is not None:
-        rf = await keeper.ensure_read_first(session)
-        if rf is not None and current_tree and rf.tree and rf.tree != current_tree:
-            rf = None
-    if rf is None and record is not None and record.read_first is not None:
+    if record is not None and record.read_first is not None:
         cached = record.read_first
-        if (not current_tree or cached.tree == current_tree) and (not base or not cached.base or cached.base == base):
+        if cached.tree == current_tree and (not base or not cached.base or cached.base == base):
             rf = cached
-    if rf is None and top is not None and base and current_tree:
+    if rf is None and top is not None and base:
         total_lines = sum(f["added"] + f["removed"] for f in files)
         if 0 < total_lines <= _READ_FIRST_LINE_CAP:
-            only = [
-                ws_prefix + f["path"]
-                for f in files
-                if not f["folded"] and f["what"] != "picture"
-            ]
+            only: list[str] = []
+            for item in files:
+                if item["folded"] or item["what"] == "picture":
+                    continue
+                only.append(ws_prefix + item["path"])
+                if item["old_path"] and not looks_secret(unicodedata.normalize("NFC", item["old_path"])):
+                    only.append(ws_prefix + item["old_path"])
             if only:
                 try:
                     rf = await run_read_first(Path(top), base, current_tree, only=only, ignore=looks_secret)
@@ -812,34 +897,47 @@ async def _read_first_info(
 
     if rf is None:
         return [], []
-    first_items = [
-        {
-            "path": scrub(_strip_prefix(ws_prefix, place.path)),
+    first_items: list[dict[str, Any]] = []
+    for place in rf.places:
+        if looks_secret(unicodedata.normalize("NFC", place.path)):
+            continue
+        rel = _in_workspace(ws_prefix, place.path)
+        if rel is None:
+            continue
+        mapped = renamed_old_to_new.get(unicodedata.normalize("NFC", rel), rel)
+        first_items.append({
+            "path": scrub(mapped),
             "first": place.first,
             "last": place.last,
             "side": place.side,
             "reason": scrub(place.reason),
-        }
-        for place in rf.places
-        if not looks_secret(unicodedata.normalize("NFC", place.path))
-    ]
-    touch_items = [
-        {
+        })
+
+    touch_items: list[dict[str, Any]] = []
+    for touch in rf.touches:
+        if looks_secret(unicodedata.normalize("NFC", touch.path)):
+            continue
+        rel = _in_workspace(ws_prefix, touch.path)
+        if rel is None:
+            continue
+        rel_nfc = unicodedata.normalize("NFC", rel)
+        if touch.kind == "deleted" and rel_nfc in renamed_old_to_new:
+            continue
+        mapped = renamed_old_to_new.get(rel_nfc, rel)
+        touch_items.append({
             "kind": touch.kind,
-            "path": scrub(_strip_prefix(ws_prefix, touch.path)),
+            "path": scrub(mapped),
             "line": touch.line,
             "detail": scrub(touch.detail),
             "callers": [scrub(_strip_prefix(ws_prefix, caller)) for caller in touch.callers],
-        }
-        for touch in rf.touches
-        if not looks_secret(unicodedata.normalize("NFC", touch.path))
-    ]
+        })
     return first_items, touch_items
 
 
 async def _asked_info(
     session: SessionSummary,
     record: WorkRecord | None,
+    db: Database,
     asked_service: WorkAsked | None,
     scrub: Callable[[str], str],
 ) -> list[dict[str, Any]]:
@@ -849,11 +947,23 @@ async def _asked_info(
     if asked_service is None:
         return []
     try:
-        material, _, _, _ = await asked_service.gather(session)
+        messages = await db.list_messages(session.id)
+        said = said_in(messages, record.agreed, scrub)
+        last_user = max((i for i, m in enumerate(messages) if m.role == "user"), default=-1)
+        reply = next(
+            (m.content for m in reversed(messages[last_user + 1 :]) if m.role == "assistant" and m.content.strip()),
+            "",
+        )
+        raw_changes = await asked_service._changes(session, record, messages)
+        changes = [
+            Changed(c.path, c.status, scrub(c.text), c.binary, c.lines)
+            for c in raw_changes
+            if not looks_secret(c.path)
+        ]
     except Exception as exc:
         logger.info("Could not verify asked state for %s: %s", session.id, type(exc).__name__)
         return []
-    if (files_mark(material.changes, material.reply), words_mark(material.said)) != (
+    if (files_mark(changes, scrub(reply.strip())), words_mark(said)) != (
         check.files_mark,
         check.words_mark,
     ):
@@ -876,13 +986,13 @@ def _checks_info(
     current_tree: str | None,
     scrub: Callable[[str], str],
 ) -> list[dict[str, Any]]:
-    if record is None or record.facts is None or not record.facts.results:
+    if not current_tree or record is None or record.facts is None or not record.facts.results:
         return []
-    if current_tree and record.facts.tree and record.facts.tree != current_tree:
+    if record.facts.tree != current_tree:
         return []
     items = []
     for result in record.facts.results:
-        if current_tree and result.tree and result.tree != current_tree:
+        if result.tree and result.tree != current_tree:
             continue
         items.append({
             "name": scrub(result.name),
@@ -899,29 +1009,34 @@ def _checks_info(
 def _tests_info(
     record: WorkRecord | None,
     current_tree: str | None,
+    ws_prefix: str,
     scrub: Callable[[str], str],
 ) -> list[dict[str, Any]]:
-    if record is None:
+    if not current_tree or record is None:
         return []
     findings: list[GuardFinding]
-    if record.facts is not None and record.facts.tree and (not current_tree or record.facts.tree == current_tree):
+    if record.facts is not None and record.facts.tree == current_tree:
         findings = active_guard_findings(record)
-    elif current_tree and record.guard_tree == current_tree:
+    elif record.guard_tree == current_tree:
         findings = list(record.guard_findings)
     else:
         findings = []
-    return [
-        {
-            "path": scrub(finding.path),
+    items: list[dict[str, Any]] = []
+    for finding in findings:
+        if looks_secret(unicodedata.normalize("NFC", finding.path)):
+            continue
+        rel = _in_workspace(ws_prefix, finding.path)
+        if rel is None:
+            continue
+        items.append({
+            "path": scrub(rel),
             "name": scrub(finding.name),
             "kind": _test_finding_kind(finding.kind),
             "before": scrub(finding.before),
             "after": scrub(finding.after),
             "line": finding.after_line or finding.before_line,
-        }
-        for finding in findings
-        if not looks_secret(unicodedata.normalize("NFC", finding.path))
-    ]
+        })
+    return items
 
 
 async def _notes_info(
@@ -936,7 +1051,9 @@ async def _notes_info(
     if record is not None and record.review is not None and record.review.state == "done":
         stale = bool(
             record.review.is_stale
-            or (record.review.tree and current_tree and record.review.tree != current_tree)
+            or not current_tree
+            or not record.review.tree
+            or record.review.tree != current_tree
         )
         if not stale:
             summary = scrub(record.review.summary.strip())
@@ -973,23 +1090,20 @@ async def facts_of(
     """Gather all review page facts from the app's existing sources and scrub every text."""
     record = keeper.record_of(session.id)
 
-    # Collect Git changes first before any secret-net call can update `.git/info/exclude`.
     top, ws_prefix, branch, into, base, raw_files = await _collect_git_files(session, record)
     scrub = await _build_scrubber(session, record, agent)
 
     current_tree: str | None = None
     if top is not None:
-        if record is not None and record.facts is not None and record.facts.tree and not keeper.live(session.id).is_stale:
-            # Verify against the working tree only when needed for review/checks/guard/read_first.
-            current_tree = await _ephemeral_tree(session.workspace_path) or record.facts.tree
-        elif raw_files:
-            # Skip ephemeral tree hashing when all files overflowed and no review/guard data needs it.
-            needs_tree = (
-                sum(f["added"] + f["removed"] for f in raw_files) <= _READ_FIRST_LINE_CAP
-                or (record is not None and (record.review is not None or bool(record.guard_findings) or record.facts is not None))
-            )
-            if needs_tree:
-                current_tree = await _ephemeral_tree(session.workspace_path)
+        has_tree_state = record is not None and (
+            record.review is not None
+            or bool(record.guard_findings)
+            or (record.facts is not None and bool(record.facts.results))
+            or record.read_first is not None
+        )
+        needs_read_first = bool(raw_files) and sum(f["added"] + f["removed"] for f in raw_files) <= _READ_FIRST_LINE_CAP
+        if has_tree_state or needs_read_first:
+            current_tree = await _ephemeral_tree(session.workspace_path)
 
     files = [
         {
@@ -1017,7 +1131,6 @@ async def facts_of(
     first_items, touch_items = await _read_first_info(
         session,
         record,
-        keeper,
         top=top,
         ws_prefix=ws_prefix,
         base=base,
@@ -1025,9 +1138,9 @@ async def facts_of(
         files=raw_files,
         scrub=scrub,
     )
-    asked_items = await _asked_info(session, record, asked, scrub)
+    asked_items = await _asked_info(session, record, db, asked, scrub)
     checks_items = _checks_info(record, current_tree, scrub)
-    tests_items = _tests_info(record, current_tree, scrub)
+    tests_items = _tests_info(record, current_tree, ws_prefix, scrub)
     review_summary, notes_items = await _notes_info(session, record, db, current_tree, scrub)
     looks_items = await asyncio.to_thread(_looks_info, session.id, record.proof if record else None, scrub)
     request_item = _request_info(record, keeper, session, scrub)

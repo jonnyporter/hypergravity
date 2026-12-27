@@ -79,6 +79,7 @@
 		2793DC56A2552428FC3D9482 /* AppIconRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EAFA15BC47E8814789B9CFD /* AppIconRow.swift */; };
 		2877202CA44292F1E8D1B203 /* AppIconLens-Dark.png in Resources */ = {isa = PBXBuildFile; fileRef = 7EBCBEF7AC96D88D82BDAB24 /* AppIconLens-Dark.png */; };
 		28B3F653DD7469D2B64F8A1B /* PushBox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2613DA15659955604307F908 /* PushBox.swift */; };
+		29146E23A098389765A73C68 /* HoleSwarm.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA7C726B58266CA1C2C4BD3B /* HoleSwarm.swift */; };
 		2944CEF8609F33E0F4876515 /* ToolsWork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96D2920B75FE44D64E5B9312 /* ToolsWork.swift */; };
 		2A4E6B1A57CC07264E781823 /* AgentWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 778625A9302B312209AE9583 /* AgentWidget.swift */; };
 		2A53151BFDDD712C40DAC25E /* RWLock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F17F5F3E866ADF8D52BA0DE /* RWLock.swift */; };
@@ -753,6 +754,7 @@
 		C959DE07D13DE13A8C648376 /* Icons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Icons.swift; sourceTree = "<group>"; };
 		C9D0C42C0FCDD0EB4505BB39 /* DeepLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeepLink.swift; sourceTree = "<group>"; };
 		CA021149ECF5EAE72E17117F /* ModelCalls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelCalls.swift; sourceTree = "<group>"; };
+		CA7C726B58266CA1C2C4BD3B /* HoleSwarm.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HoleSwarm.swift; sourceTree = "<group>"; };
 		CB76833972FDBE30A3EC89AE /* ImportScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportScreen.swift; sourceTree = "<group>"; };
 		CBD639134743C5B8F77397A5 /* KeyNotice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyNotice.swift; sourceTree = "<group>"; };
 		CBE87D285077AB9D55E35CD2 /* Hypergravity.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Hypergravity.entitlements; sourceTree = "<group>"; };
@@ -1161,6 +1163,7 @@
 				9692CA11723C9059DB1027FA /* EditorTheme.swift */,
 				E68224CCDF6090D5C17E0298 /* ExternalRequests.swift */,
 				3BDD6ECB9900C853BDB49361 /* GlanceCopy.swift */,
+				CA7C726B58266CA1C2C4BD3B /* HoleSwarm.swift */,
 				391029F0D103FAE9B632FC81 /* IconBody.swift */,
 				E510AFE7F3C618A871BD1928 /* IconButton.swift */,
 				C959DE07D13DE13A8C648376 /* Icons.swift */,
@@ -1832,6 +1835,7 @@
 				36957F3A226467D05CAFD67C /* GlanceWidgetsScreen.swift in Sources */,
 				12BEDC960E0DE00388D0DA91 /* HeadphoneAction.swift in Sources */,
 				C0D099138958AA583E772FE9 /* HeadphoneRemote.swift in Sources */,
+				29146E23A098389765A73C68 /* HoleSwarm.swift in Sources */,
 				6A22882C81CE8C932AD13295 /* HomeScreen.swift in Sources */,
 				1CC89A7F383E0E5ACD57CBEE /* HypergravityApp.swift in Sources */,
 				FD582611662C91E4A8FABA02 /* HypergravityIntents.swift in Sources */,

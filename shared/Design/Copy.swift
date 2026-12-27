@@ -3454,14 +3454,6 @@ enum Copy {
         // words: draft
         static func tab(_ number: Int) -> String { tr("PullRequest.tab", "PR {1}", "\(number)") }
         // words: draft
-        static func checksFailed(_ count: Int, number: Int) -> String {
-            trPlural("PullRequest.checksFailed", count, "{1} check failed on pull request {2}", "{1} checks failed on pull request {2}", "\(CountWords.number(count))", "\(number)")
-        }
-        // words: draft
-        static func unresolvedComments(_ count: Int, number: Int) -> String {
-            trPlural("PullRequest.unresolvedComments", count, "{1} unresolved comment on pull request {2}", "{1} unresolved comments on pull request {2}", "\(CountWords.number(count))", "\(number)")
-        }
-        // words: draft
         static var wakeToggle: String { tr("PullRequest.wakeToggle", "Wake agent on failures") }
         // words: draft
         static var wakeNote: String { tr("PullRequest.wakeNote", "Edits and checks locally. Never pushes or replies on its own.") }
@@ -11929,8 +11921,10 @@ extension Copy {
         /// Where: below the box, when a message was sent before anybody could work. Longest: 56.
         static var startsWithAnybody: String { tr("StartPage.startsWithAnybody", "Starting when a plan or a model is ready") }  // words: draft
 
-        /// Where: starting points of a project. The title of a session that waits there. Longest: 60.
-        static func goBack(to title: String) -> String { tr("StartPage.goBack", "Continue with “{1}”", title) }  // words: draft
+        /// Where: above one or two rows over the message box: a session that waits, or changes without a commit. Longest: 40.
+        static var goingOn: String { tr("StartPage.goingOn", "Pick up where you left off") }  // words: draft
+        /// Where: the same place when nothing goes on there yet, above up to three ideas. Longest: 40.
+        static var ideas: String { tr("StartPage.ideas", "Ideas to start with") }  // words: draft
         /// Where: starting points without a project, and what they write into the box. Some texts end where the person goes on.
         static var document: String { tr("StartPage.document", "Write a document") }  // words: draft
         static var documentText: String { tr("StartPage.documentText", "Write a document about") + " " }  // words: draft

@@ -219,11 +219,12 @@ struct ComposerBar: View {
                         SuggestionLine(text: offered) { chat.draft = offered; isTyping.wrappedValue = true }
                             .padding(.bottom, 4)
                     }
-                    HStack(alignment: .top, spacing: 8) {
-                        field
+                    field
+                    HStack(alignment: .bottom, spacing: 3) {
                         attach
+                        buttons(isFilled)
                     }
-                    buttons(isFilled).padding(.top, 8)
+                    .padding(.top, 10)
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 14)

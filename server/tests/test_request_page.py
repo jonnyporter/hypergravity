@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 import base64
+import builtins
 import hashlib
 import json
+import os
 import re
+import stat
+import threading
 import time
+import unicodedata
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -17,8 +23,10 @@ from office import client, git, make_repo, own_surroundings  # noqa: F401
 from test_rights import _with_scope
 
 from hypergravity_server import i18n, request_page, words
-from hypergravity_server.asked.pack import files_mark, words_mark
+from hypergravity_server.asked.judge import Changed
+from hypergravity_server.asked.pack import files_mark, said_in, words_mark
 from hypergravity_server.asked.types import AskedCheck, AskedPoint
+from hypergravity_server.files.hiding import looks_secret
 from hypergravity_server.models import ChatMessage, WorkRequest
 from hypergravity_server.preview.proof import save_artifact
 from hypergravity_server.work import (
@@ -27,6 +35,9 @@ from hypergravity_server.work import (
     Facts,
     GuardFinding,
     ProofRecord,
+    ReadFirst,
+    ReadPlace,
+    ReadTouch,
     ReviewNote,
 )
 from hypergravity_server.work_api import _asked_of_app
@@ -448,7 +459,11 @@ def test_page_caps_25000_changed_lines_under_three_seconds(client: TestClient, t
     assert "folded_limit_one" in facts["words"]
     assert "folded_limit_other" in facts["words"]
     assert "folded_limit" in facts["words"]
-    assert facts["words"]["folded_limit"] in resp.text
+    template_only = _FACTS_RE.sub("", resp.text)
+    assert 'limit: "folded_limit"' in template_only
+    assert 'foldedReasonCode === "limit"' in template_only
+    assert '"folded_limit_one"' in template_only
+    assert '"folded_limit_other"' in template_only
 
 
 def test_page_csp_hashes_and_no_external_or_inline_handlers(client: TestClient, tmp_path: Path) -> None:
@@ -499,13 +514,13 @@ def test_page_has_no_default_words_and_every_word_exists(monkeypatch: pytest.Mon
 
     used: set[str] = set()
     used.update(re.findall(r'\bt\(\s*"([a-z0-9_]+)"', html))
+    used.update(re.findall(r'\bt\([^,)]*\|\|\s*"([a-z0-9_]+)"', html))
     for one, other in re.findall(r'\bplural\(\s*[^,]+,\s*"([a-z0-9_]+)"\s*,\s*"([a-z0-9_]+)"', html):
         used.add(one)
         used.add(other)
-    used.update(re.findall(r':\s*"((?:kind|what|check|answer|note|touch|folded)_[a-z0-9_]+)"', html))
-    used.update(re.findall(r'\breturn\s+"(folded_[a-z0-9_]+)"', html))
+    used.update(re.findall(r':\s*"((?:kind|what|check|answer|test|note|touch|folded)_[a-z0-9_]+)"', html))
     used.update({"state_open", "state_merged", "state_closed"})
-    assert used
+    assert {"test_weaker", "test_removed", "test_skipped"} <= used
 
     page_words = words.page_words()
     missing = sorted(key for key in used if not page_words.get(key))
@@ -549,3 +564,332 @@ def test_page_rights_404_and_409_when_unchanged(client: TestClient, tmp_path: Pa
 
     assert client.portal.call(call_as, {"guest": "g1"}, dict(client.headers)) == 403
     assert client.portal.call(call_as, {"phone": "unpaired", "rights": "look"}) == 403
+
+
+def test_page_shared_folder_ownership_and_nfd_paths(client: TestClient, tmp_path: Path) -> None:
+    repo = make_repo(tmp_path / "shared")
+    (repo / "other.py").write_text("OTHER = 1\n")
+
+    sid = _create_session(client, repo, title="Shared folder")
+    app = client.app  # type: ignore[attr-defined]
+    record = app.state.work.record_of(sid)
+    assert record is not None
+    record.root = str(repo)
+    record.touched = []
+
+    # An empty touched list in a tracked shared folder must never leak another session's edits.
+    empty = client.get(f"/api/sessions/{sid}/page")
+    assert empty.status_code == 409
+    assert empty.json() == {"detail": str(words.PAGE_NO_CHANGES)}
+
+    # NFC ownership records must still match NFD filenames returned by Git on macOS.
+    git(repo, "config", "core.precomposeUnicode", "false")
+    nfd_name = unicodedata.normalize("NFD", "caf\u00e9.py")
+    nfc_name = unicodedata.normalize("NFC", "caf\u00e9.py")
+    (repo / nfd_name).write_text("COFFEE = True\n")
+    record.touched = [nfc_name]
+
+    resp = client.get(f"/api/sessions/{sid}/page")
+    assert resp.status_code == 200
+    facts = _extract_facts(resp.text)
+    assert [unicodedata.normalize("NFC", item["path"]) for item in facts["files"]] == [nfc_name]
+    assert facts["files"][0]["hunks"]
+
+
+def test_page_ignores_git_diff_prefix_config(client: TestClient, tmp_path: Path) -> None:
+    repo = make_repo(tmp_path / "prefix")
+    (repo / "src").mkdir()
+    (repo / "src" / "calc.py").write_text("def total(items):\n    return sum(items)\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "Add calc")
+    (repo / "src" / "calc.py").write_text(
+        "def total(items):\n    clean = [x for x in items if x > 0]\n    return sum(clean)\n"
+    )
+    sid = _create_session(client, repo, title="Prefix config")
+
+    for key in ("diff.mnemonicPrefix", "diff.noprefix"):
+        git(repo, "config", key, "true")
+        resp = client.get(f"/api/sessions/{sid}/page")
+        assert resp.status_code == 200
+        facts = _extract_facts(resp.text)
+        by_path = {item["path"]: item for item in facts["files"]}
+        calc = by_path["src/calc.py"]
+        assert calc["added"] == 2 and calc["removed"] == 1
+        assert calc["hunks"] and calc["hunks"][0]["lines"]
+        git(repo, "config", "--unset", key)
+
+
+def test_page_is_strictly_read_only_for_git_exclude_and_db(client: TestClient, tmp_path: Path) -> None:
+    repo = make_repo(tmp_path / "readonly")
+    (repo / "app.py").write_text("def run():\n    return 1\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "Add app")
+    (repo / "app.py").write_text("def run():\n    return 2\n")
+    secret_val = "sk_" + "live_" + "readonly9876543210abcdef"
+    (repo / ".env").write_text(f"API_KEY={secret_val}\n")
+
+    sid = _create_session(client, repo, title="Read only")
+    app = client.app  # type: ignore[attr-defined]
+    assert client.portal is not None
+    record = app.state.work.record_of(sid)
+    assert record is not None
+
+    for msg in (
+        ChatMessage(id=f"{sid}-u", session_id=sid, role="user", content="Return 2.", created_at="2026-12-27T10:00:00+00:00"),
+        ChatMessage(id=f"{sid}-a", session_id=sid, role="assistant", content="Done.", created_at="2026-12-27T10:00:01+00:00"),
+    ):
+        client.portal.call(app.state.db.add_message, msg)
+
+    session_obj = client.portal.call(app.state.db.get_session, sid)
+    assert session_obj is not None
+    record.root = str(repo)
+    record.touched = ["app.py"]
+    record.is_copy = True
+    record.start = git(repo, "rev-parse", "HEAD")
+    tree = client.portal.call(_ephemeral_tree, str(repo))
+    assert tree is not None
+    record.facts = Facts(branch="main", target="main", tree=tree, base=record.start)
+
+    # Seed `asked` without calling `WorkAsked.gather` so `nets.knows(sid)` starts False.
+    messages = client.portal.call(app.state.db.list_messages, sid)
+    scrub = client.portal.call(request_page._build_scrubber, session_obj, record, app.state.agent)
+    raw_changes = client.portal.call(_asked_of_app(app)._changes, session_obj, record, messages)
+    clean_changes = [
+        Changed(c.path, c.status, scrub(c.text), c.binary, c.lines)
+        for c in raw_changes
+        if not looks_secret(c.path)
+    ]
+    said = said_in(messages, record.agreed, scrub)
+    record.asked = AskedCheck(
+        state="done",
+        files_mark=files_mark(clean_changes, "Done."),
+        words_mark=words_mark(said),
+        points=[AskedPoint(id="p1", quote="Return 2.", answer="done", note="Done.", path="app.py", line=2)],
+    )
+
+    exclude_file = repo / ".git" / "info" / "exclude"
+    before_exclude = exclude_file.read_text(encoding="utf-8") if exclude_file.exists() else None
+    before_work = client.portal.call(app.state.db.load_work)
+    assert not app.state.agent.nets.knows(sid)
+
+    for _ in range(2):
+        resp = client.get(f"/api/sessions/{sid}/page")
+        assert resp.status_code == 200
+        assert secret_val not in resp.text
+        facts = _extract_facts(resp.text)
+        by_path = {item["path"]: item for item in facts["files"]}
+        assert ".env" in by_path
+        assert by_path[".env"]["folded_reason"] == "secret"
+        assert by_path[".env"]["hunks"] == []
+        assert len(facts["asked"]) == 1
+
+    after_exclude = exclude_file.read_text(encoding="utf-8") if exclude_file.exists() else None
+    assert after_exclude == before_exclude
+    assert not app.state.agent.nets.knows(sid)
+    assert record.read_first is None
+    assert client.portal.call(app.state.db.load_work) == before_work
+
+
+def test_page_omits_stale_signals_when_tree_unverified_or_empty(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = make_repo(tmp_path / "stale")
+    (repo / "app.py").write_text("def run():\n    return 1\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "Add app")
+    (repo / "app.py").write_text("def run():\n    return 2\n")
+
+    sid = _create_session(client, repo, title="Stale check")
+    app = client.app  # type: ignore[attr-defined]
+    assert client.portal is not None
+    record = app.state.work.record_of(sid)
+    assert record is not None
+
+    tree_old = "a" * 40
+    record.facts = Facts(
+        branch="main",
+        target="main",
+        tree=tree_old,
+        results=[CheckResult(check="pytest", name="pytest", state="passed", passed=3, tree=tree_old)],
+    )
+    record.guard_tree = tree_old
+    record.guard_findings = [
+        GuardFinding(id="g1", path="test_app.py", name="test_run", kind="always_true", clear=True, after_line=2)
+    ]
+    record.review = ChangeReview(
+        state="done",
+        tree=tree_old,
+        summary="Old summary.",
+        notes=[ReviewNote(path="app.py", line=2, kind="risk", text="Old note.")],
+    )
+    record.read_first = ReadFirst(
+        tree=tree_old,
+        places=[ReadPlace(path="app.py", first=2, last=2, reason="Stale cached reason", weight=10)],
+    )
+    app.state.work.live(sid).is_stale = False
+
+    async def no_tree(_: str) -> None:
+        return None
+
+    with monkeypatch.context() as patch:
+        patch.setattr(request_page, "_ephemeral_tree", no_tree)
+        resp = client.get(f"/api/sessions/{sid}/page")
+        assert resp.status_code == 200
+        facts = _extract_facts(resp.text)
+        assert facts["checks"] == []
+        assert facts["tests"] == []
+        assert facts["about"] == ""
+        assert facts["notes"] == []
+        assert facts["first"] == []
+        assert facts["touches"] == []
+
+    # Empty stored trees also fail closed when `current_tree` is known.
+    record.facts.tree = None
+    record.guard_tree = ""
+    record.review.tree = ""
+    record.read_first.tree = ""
+    resp = client.get(f"/api/sessions/{sid}/page")
+    assert resp.status_code == 200
+    facts = _extract_facts(resp.text)
+    assert facts["checks"] == []
+    assert facts["tests"] == []
+    assert facts["about"] == ""
+    assert facts["notes"] == []
+    assert all(place["reason"] != "Stale cached reason" for place in facts["first"])
+
+
+def test_page_renamed_file_folds_moved_lines_in_read_first(client: TestClient, tmp_path: Path) -> None:
+    repo = make_repo(tmp_path / "rename_rf")
+    (repo / "src").mkdir()
+    original_lines = [
+        "def authenticate(token):",
+        "    if not token:",
+        "        return False",
+        *[f"    step_{i:02d} = {i}" for i in range(4, 50)],
+        "    return step_49 + 1",
+    ]
+    (repo / "src" / "old_name.py").write_text("\n".join(original_lines) + "\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "Add module")
+
+    (repo / "src" / "old_name.py").unlink()
+    updated_lines = [*original_lines[:-1], "    return step_49 + 2"]
+    (repo / "src" / "new_name.py").write_text("\n".join(updated_lines) + "\n")
+
+    sid = _create_session(client, repo, title="Renamed read_first")
+    resp = client.get(f"/api/sessions/{sid}/page")
+    assert resp.status_code == 200
+    facts = _extract_facts(resp.text)
+
+    by_path = {item["path"]: item for item in facts["files"]}
+    renamed = by_path["src/new_name.py"]
+    assert renamed["kind"] == "renamed"
+    assert renamed["old_path"] == "src/old_name.py"
+    assert renamed["added"] == 1 and renamed["removed"] == 1
+
+    assert facts["first"]
+    assert all(place["path"] == "src/new_name.py" for place in facts["first"])
+    assert all(place["first"] >= 47 for place in facts["first"])
+    assert not any(
+        touch["kind"] == "deleted" and touch["path"] == "src/old_name.py"
+        for touch in facts["touches"]
+    )
+    assert not any(touch["line"] <= 3 for touch in facts["touches"])
+
+
+def test_page_subdirectory_session_strips_prefix_and_drops_siblings(
+    client: TestClient, tmp_path: Path
+) -> None:
+    repo = make_repo(tmp_path / "monorepo")
+    for rel in ("apps/web/src/app.py", "apps/web/tests/test_app.py", "apps/api/tests/test_api.py"):
+        target = repo / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("VALUE = 1\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "Monorepo")
+
+    web_dir = repo / "apps" / "web"
+    (web_dir / "src" / "app.py").write_text("VALUE = 2\n")
+
+    sid = _create_session(client, web_dir, title="Web subproject")
+    app = client.app  # type: ignore[attr-defined]
+    assert client.portal is not None
+    record = app.state.work.record_of(sid)
+    assert record is not None
+
+    tree = client.portal.call(_ephemeral_tree, str(web_dir))
+    assert tree is not None
+    record.facts = Facts(branch="main", target="main", tree=tree)
+    record.guard_tree = tree
+    record.guard_findings = [
+        GuardFinding(id="g1", path="apps/web/tests/test_app.py", name="test_web", kind="always_true", clear=True, after_line=1),
+        GuardFinding(id="g2", path="apps/api/tests/test_api.py", name="test_api", kind="always_true", clear=True, after_line=1),
+    ]
+    record.read_first = ReadFirst(
+        tree=tree,
+        places=[
+            ReadPlace(path="apps/web/src/app.py", first=1, last=1, reason="Changed value", weight=15),
+            ReadPlace(path="apps/api/tests/test_api.py", first=1, last=1, reason="Sibling", weight=15),
+        ],
+        touches=[
+            ReadTouch(
+                kind="auth",
+                path="apps/web/src/app.py",
+                line=1,
+                detail="Auth config",
+                callers=["apps/web/src/app.py:1", "apps/api/handler.py:9"],
+            ),
+            ReadTouch(kind="auth", path="apps/api/tests/test_api.py", line=1, detail="Sibling"),
+        ],
+    )
+
+    resp = client.get(f"/api/sessions/{sid}/page")
+    assert resp.status_code == 200
+    facts = _extract_facts(resp.text)
+
+    assert [item["path"] for item in facts["files"]] == ["src/app.py"]
+    assert [item["path"] for item in facts["tests"]] == ["tests/test_app.py"]
+    assert [item["path"] for item in facts["first"]] == ["src/app.py"]
+    assert [item["path"] for item in facts["touches"]] == ["src/app.py"]
+    assert facts["touches"][0]["callers"] == ["src/app.py:1", "apps/api/handler.py:9"]
+
+
+def test_head_lines_skips_dataless_files_and_batches_off_event_loop(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    evicted = tmp_path / "cloud.py"
+    evicted.write_text("# @generated\nX = 1\n")
+
+    def fake_lstat(_: Any) -> Any:
+        return SimpleNamespace(st_mode=stat.S_IFREG | 0o644, st_flags=request_page._IS_ELSEWHERE)
+
+    def fail_open(*_: Any, **__: Any) -> Any:
+        raise AssertionError("must not open dataless file")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "lstat", fake_lstat)
+        patch.setattr(builtins, "open", fail_open)
+        assert request_page._head_lines(str(tmp_path), "cloud.py") == ()
+
+    repo = make_repo(tmp_path / "batched")
+    (repo / "README.md").write_text("# Docs\n")
+    (repo / "src").mkdir()
+    (repo / "src" / "mod.py").write_text("X = 1\n")
+    sid = _create_session(client, repo, title="Batched heads")
+    assert client.portal is not None
+    loop_tid = client.portal.call(threading.get_ident)
+
+    calls: list[tuple[int, list[str]]] = []
+    real_batch = request_page._read_head_lines_batch
+
+    def spy_batch(ws: str, paths: list[str]) -> dict[str, tuple[str, ...]]:
+        calls.append((threading.get_ident(), list(paths)))
+        return real_batch(ws, paths)
+
+    monkeypatch.setattr(request_page, "_read_head_lines_batch", spy_batch)
+    resp = client.get(f"/api/sessions/{sid}/page")
+    assert resp.status_code == 200
+    assert len(calls) == 1
+    worker_tid, inspected = calls[0]
+    assert worker_tid != loop_tid
+    assert inspected == ["src/mod.py"]

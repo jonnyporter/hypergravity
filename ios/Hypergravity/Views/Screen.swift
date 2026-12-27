@@ -66,6 +66,8 @@ struct BackButton: View {
 /// A screen that scrolls between its head and the buttons at the bottom. With very large text
 /// the buttons move into the page, so that they never cover it.
 struct ScreenPage<Content: View, Bottom: View>: View {
+    /// The content is at least as high as the page, so that a part of it can stand at its foot.
+    var fills = false
     @ViewBuilder var content: Content
     @ViewBuilder var bottom: Bottom
 
@@ -73,6 +75,7 @@ struct ScreenPage<Content: View, Bottom: View>: View {
     @Environment(\.verticalSizeClass) private var heightClass
     @Environment(\.bottomSpace) private var bottomSpace
     @State private var goesOn = false
+    @State private var height: CGFloat = 0
 
     private var isBottomInPage: Bool { typeSize.isAccessibilitySize || heightClass == .compact }
 
@@ -80,7 +83,7 @@ struct ScreenPage<Content: View, Bottom: View>: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(spacing: 0) {
-                    content
+                    content.frame(minHeight: fills && !isBottomInPage ? max(0, height - 24) : nil, alignment: .top)
                     if isBottomInPage {
                         bottom
                             .padding(.horizontal, Space.side)
@@ -94,6 +97,7 @@ struct ScreenPage<Content: View, Bottom: View>: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.interactively)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
             if !isBottomInPage {
                 bottom
                     .padding(.horizontal, Space.side)

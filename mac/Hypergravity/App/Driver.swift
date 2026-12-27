@@ -349,9 +349,7 @@ final class Driver {
                 // is all black holes, which are clear at their edge on screen.
                 NSColor(HG.background).setFill()
                 frame.fill(using: .lighten)
-                // The stars are drawn with their hole.
-                if HoleSky.isShape(of: frame.size) { continue }
-                let hasSky = shaded.contains { HoleSky.isShape(of: $0.0.size) && hypot($0.0.midX - frame.midX, $0.0.midY - frame.midY) < 2 }
+                let hasSky = HoleSky.isShape(of: frame.size)
                 NSGraphicsContext.saveGraphicsState()
                 if name == "pair" {
                     // The code lies over the hole.
@@ -366,9 +364,8 @@ final class Driver {
                     renderer.scale = 2
                     renderer.nsImage?.draw(in: NSRect(x: 0, y: frame.minY, width: frame.width, height: frame.height), from: .zero, operation: .lighten, fraction: opacity)
                 } else {
-                    let isOpen = hasSky || ["pair", "about"].contains(name) || frame.width > 300
-                    let around = hasSky ? HoleSky.size(around: frame.width) : frame.size
-                    let hole = BlackHoleView(size: frame.width, framing: isOpen ? .open : .ring, hasSky: hasSky)
+                    let isOpen = hasSky || ["pair", "about"].contains(name) || frame.width > 300, around = frame.size
+                    let hole = BlackHoleView(size: hasSky ? around.width / HoleSky.width : around.width, framing: isOpen ? .open : .ring, hasSky: hasSky)
                         .frame(width: around.width, height: around.height)
                     let renderer = ImageRenderer(content: hole.environment(\.scenePhase, .active))
                     renderer.scale = 2

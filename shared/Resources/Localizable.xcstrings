@@ -55503,6 +55503,28 @@
           }
         }
       }
+    },
+    "StartPage.goingOn": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pick up where you left off"
+          }
+        }
+      }
+    },
+    "StartPage.ideas": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ideas to start with"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

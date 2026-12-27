@@ -208,6 +208,18 @@ struct PullRequestCheck: Codable, Equatable, Hashable, Identifiable, Sendable {
         ["success", "passed", "neutral", "skipped"].contains(statusToken)
     }
 
+    /// How it ended, in one of our words. Every service has its own for it, such as "success" or "startup_failure".
+    var result: String {
+        if isFailed { return statusToken == "cancelled" ? Copy.Mark.stopped : Copy.Mark.failed }
+        if isPassed { return statusToken == "skipped" ? Copy.Screen.labelSkipped : Copy.Sure.passed }
+        return ["queued", "waiting", "requested"].contains(statusToken) ? Copy.Screen.labelWaiting : Copy.Screen.labelRunning
+    }
+
+    /// Below its name: which workflow it belongs to and how it ended.
+    var summary: String {
+        [workflowName, result].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+
     enum CodingKeys: String, CodingKey {
         case name, state, conclusion, url, at
         case completedAt = "completed_at"

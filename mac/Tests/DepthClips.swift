@@ -8,11 +8,13 @@ import XCTest
         switch name {
         case "stars-mac", "stars-phone":
             // As on the page of a new session, with the words that stand below it.
-            let isPhone = name == "stars-phone", hole: CGFloat = isPhone ? 148 : 340
+            let isPhone = name == "stars-phone", hole: CGFloat = isPhone ? 210 : 340
+            // The stars take minutes for one turn. HG_CLIP_QUICK shows more of it at once.
+            let quick = ProcessInfo.processInfo.environment["HG_CLIP_QUICK"].flatMap(Double.init) ?? 1
             return Clip(width: isPhone ? 393 : 1100, height: isPhone ? 430 : 720, duration: 12, stills: [0, 1, 6]) { seconds in
                 VStack(spacing: 14) {
                     BlackHoleView(state: .opening, size: hole, framing: .open, hasSky: true)
-                        .environment(\.depthTime, Date(timeIntervalSinceReferenceDate: seconds))
+                        .environment(\.depthTime, Date(timeIntervalSinceReferenceDate: seconds * quick))
                     Text(Copy.FirstStart.prompt).type(.title).foregroundStyle(HG.ink)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

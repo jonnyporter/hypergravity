@@ -360,8 +360,6 @@ struct MergeQueueTests {
             Copy.Hook.missingHash,
             Copy.Hook.show,
             Copy.PullRequest.tab(214),
-            Copy.PullRequest.checksFailed(1, number: 214),
-            Copy.PullRequest.unresolvedComments(2, number: 214),
             Copy.PullRequest.wakeToggle,
             Copy.PullRequest.wakeNote,
             Copy.PullRequest.merge,
