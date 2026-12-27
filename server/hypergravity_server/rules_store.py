@@ -842,6 +842,7 @@ class RulesStore:
             values=webhook_values,
         )
         self._secrets_lock = asyncio.Lock()
+        self.rule_added = asyncio.Event()
         self.on_rule_run: Callable[[str, str, str], None] | None = None
 
     def _announce_run(self, run: dict[str, Any]) -> None:
@@ -967,7 +968,11 @@ class RulesStore:
                     row = await cur.fetchone()
                 return dict(row)
 
-        return await self.db._run_write(_op)
+        try:
+            return await self.db._run_write(_op)
+        finally:
+            # A cancelled request can still have committed the first rule.
+            self.rule_added.set()
 
     async def get_rule_state(self, rule_id: str) -> dict[str, Any] | None:
         async with self.db._connect() as conn:

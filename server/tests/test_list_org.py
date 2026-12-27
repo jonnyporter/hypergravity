@@ -1360,6 +1360,34 @@ async def test_look_now_stops_when_paused_during_turn_or_engine_ask(
         assert rec.seen is True
 
 
+async def test_empty_later_queue_waits_for_a_write(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(work_steps, "_LOOK_EVERY", 0.05)
+    app = _make_app(tmp_path)
+    async with app.router.lifespan_context(app):
+        db = app.state.db
+        steps = app.state.steps
+        await steps.close()
+        made = await db.create_session(title="Clock", workspace_path=str(tmp_path), agent_id="claude", model_id="default")
+        reads = 0
+        waiting = db.sessions_waiting_later
+
+        async def counted() -> list[tuple[str, str]]:
+            nonlocal reads
+            reads += 1
+            return await waiting()
+
+        monkeypatch.setattr(db, "sessions_waiting_later", counted)
+        await steps.start()
+        await asyncio.sleep(0.2)
+        assert reads == 1
+        past = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
+        await db.update_session(made.id, later_until=past)
+        async with asyncio.timeout(3):
+            while (await db.get_session(made.id)).later_until is not None:
+                await asyncio.sleep(0.02)
+        assert reads >= 2
+
+
 async def test_watch_the_clock_survives_transient_sessions_waiting_later_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

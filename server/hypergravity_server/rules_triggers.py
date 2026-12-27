@@ -697,6 +697,7 @@ class RulesTriggers:
         self._run_project_checks_fn = run_project_checks_fn
         self._alert_fn = alert_fn
         self._now_fn = now_fn or (lambda: datetime.now(UTC))
+        self._has_rules = True
         self._poll_seconds = max(0.05, float(poll_seconds))
 
         self._task: asyncio.Task[None] | None = None
@@ -754,6 +755,7 @@ class RulesTriggers:
             for row in states
             if row.get("enabled") and not row.get("paused_reason") and isinstance(row.get("hook_id"), str) and row.get("hook_id")
         ]
+        self._has_rules = bool(states)
         self._cached_hook_ids = hook_ids
         self._cached_paused = paused
         if self._relay is not None and self._relay.connected:
@@ -830,8 +832,13 @@ class RulesTriggers:
 
     async def _watch_the_clock(self) -> None:
         while True:
+            # Clear before reading so an insert during the tick is never missed.
+            self.store.rule_added.clear()
             try:
                 await self.tick()
+                if not self._has_rules and not self._cached_paused:
+                    await self.store.rule_added.wait()
+                    continue
             except asyncio.CancelledError:
                 raise
             except Exception as exc:

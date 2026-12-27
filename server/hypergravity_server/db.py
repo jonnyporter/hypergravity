@@ -1392,6 +1392,7 @@ class _PendingMessage:
 class Database:
     def __init__(self, db_path: Path | str | None = None) -> None:
         self.db_path = Path(db_path) if db_path is not None else get_db_path()
+        self.write_revision = 0
         self._write_lock = asyncio.Lock()
         self._flush_lock = asyncio.Lock()
         self.disk_paused: set[str] = set()
@@ -1440,6 +1441,9 @@ class Database:
                         await asyncio.sleep(0.02 * (attempt + 1))
                         continue
                     raise
+                finally:
+                    # A cancelled caller may already have committed.
+                    self.write_revision += 1
             raise RuntimeError("Exceeded SQLite write retry budget")
 
     async def init(self) -> None:
