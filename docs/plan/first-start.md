@@ -127,6 +127,7 @@ Another program may already listen on Hypergravity's port. While nothing is pair
 ```
 
 - The box stands above the keyboard, and the keyboard is up. There is no page of settings before the first word.
+- With the largest type, and on a phone that lies on its side, the page scrolls as a whole. The box comes first there, as on the Mac.
 - Three chips: how freely, who, where. Each opens a sheet, and closing it leads back to the text.
 - While nobody can work, the same short choice as on the Mac stands above the box. A program that can only be signed in to on the Mac says so in its row: "With Claude Code, sign in on your Mac".
 - Without any session the home screen is this page. With sessions the same box stands closed at the foot of the list, and one tap opens it. It is one draft: what was begun on one of them stands in the other.

@@ -18,6 +18,7 @@ struct FirstMessage<More: View>: View {
     @EnvironmentObject private var first: FirstMessages
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var heightClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
 
@@ -103,7 +104,9 @@ struct FirstMessage<More: View>: View {
                 if let said {
                     // About where it stands in the conversation.
                     SentMessage(message: said.message).padding(.top, 6)
-                } else {
+                }
+                if isBoxFirst { box.padding(.top, said == nil ? 0 : 24).padding(.bottom, 24) }
+                if said == nil {
                     if !typesAtOnce, hasHole, hasRoom, waiting == nil, !typeSize.isAccessibilitySize {
                         BlackHoleView(state: .opening, size: 148, framing: .open, touch: .turnAndRipple)
                             .frame(maxWidth: .infinity)
@@ -125,7 +128,7 @@ struct FirstMessage<More: View>: View {
             .padding(.horizontal, Space.side)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: isTyping)
         } bottom: {
-            box
+            if !isBoxFirst { box }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room = $0 }
         .disabled(first.isStarting)
@@ -251,6 +254,10 @@ struct FirstMessage<More: View>: View {
 
     // MARK: - The box
 
+    /// With large type, and on a phone that lies on its side, the page scrolls as a whole. The box comes first then, so all of
+    /// it stands above the keyboard.
+    private var isBoxFirst: Bool { typeSize.isAccessibilitySize || heightClass == .compact }
+
     private var box: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let problem = first.problem ?? picturesProblem {
@@ -294,7 +301,10 @@ struct FirstMessage<More: View>: View {
     }
 
     private func waitingLine(_ queued: QueuedStart) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        // Large type leaves no room for both beside each other.
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+        return layout {
             Text(queued.statusLine)
                 .type(.small)
                 .foregroundStyle(HG.muted)
@@ -334,20 +344,24 @@ struct FirstMessage<More: View>: View {
             inOneLine(level: true)
             // The level gives way first. The sheet behind the name says it too.
             inOneLine(level: false)
-            // Longer names have a line of their own, and the longest one gives way in the middle.
-            VStack(alignment: .leading, spacing: 4) {
-                threeInARow(level: true).frame(idealWidth: typeSize.isAccessibilitySize ? nil : 240, maxWidth: .infinity, alignment: .leading)
-                buttons.frame(maxWidth: .infinity, alignment: .trailing)
-            }
+            // Longer names have a line of their own.
+            aboveTheButtons(threeInARow(level: true))
+            // There, too, the level gives way before a name does, and then the longest name in its middle.
+            aboveTheButtons(threeInARow(level: false)
+                .frame(idealWidth: typeSize.isAccessibilitySize ? nil : 240, maxWidth: .infinity, alignment: .leading))
             // Large type takes as many lines as it needs.
-            VStack(alignment: .leading, spacing: 4) {
-                Flow(spacing: 14) {
-                    freely
-                    who(level: true)
-                    place
-                }
-                buttons.frame(maxWidth: .infinity, alignment: .trailing)
-            }
+            aboveTheButtons(Flow(spacing: 14) {
+                freely
+                who(level: true)
+                place
+            })
+        }
+    }
+
+    private func aboveTheButtons(_ names: some View) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            names
+            buttons.frame(maxWidth: .infinity, alignment: .trailing)
         }
     }
 
@@ -496,14 +510,6 @@ struct StartPoints: View {
             }
         }
         .modifier(StepsBack(isBack: !StartPage.mayFill(text, with: points)))
-    }
-}
-
-private struct FirstPicture: Transferable {
-    let data: Data
-
-    static var transferRepresentation: some TransferRepresentation {
-        DataRepresentation(importedContentType: .image) { FirstPicture(data: $0) }
     }
 }
 
