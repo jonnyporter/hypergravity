@@ -130,7 +130,7 @@ enum Copy {
         /// "LM Studio is not open". Longest: 40.
         static var opensLMStudio: String { tr("List.opensLMStudio", "Open it on your Mac to use its models.") }
 
-        /// Where: the same line, below "No model loaded". When: the Mac does not tell how much
+        /// Where: the same line, below "2 models ready". When: the Mac does not tell how much
         /// memory is free. Longest: 40.
         static var loadsOne: String { tr("List.loadsOne", "Loads a model when you start a session.") }
 
@@ -2792,7 +2792,6 @@ enum Copy {
     }
 
     enum FirstStart {
-        static var noRecentFolders: String { tr("FirstStart.noRecentFolders", "No recent folders found. Choose one or ask without a project.") } // words: draft
         static var loadingWork: String { tr("FirstStart.loadingWork", "Looking for agents and models on this Mac.") } // words: draft
         // words: draft
         /// Where: StartView and HomeScreen section 1 heading. Longest: 30.
@@ -10084,7 +10083,6 @@ extension Copy {
         static var labelAfterReading: String { tr("Screen.labelAfterReading", "After reading ") }
         static func labelAfter(_ value1: String) -> String { tr("Screen.labelAfter", "After {1}", value1) }
         static var labelAgent: String { tr("Screen.labelAgent", "Agent") }
-        static var labelAgentAndModel: String { tr("Screen.labelAgentAndModel", "Agent and model") }
         static var labelAgentMode2: String { tr("Screen.labelAgentMode2", "Agent mode") }
         static func labelAgentMode(_ value1: String) -> String { tr("Screen.labelAgentMode", "Agent mode, {1}", value1) }
         static var labelAgents: String { tr("Screen.labelAgents", "Agents") }
@@ -10298,7 +10296,6 @@ extension Copy {
         static var labelDone2: String { tr("Screen.labelDone2", "Done.") }
         static var labelDown: String { tr("Screen.labelDown", "Down") }
         static var labelDownArrow: String { tr("Screen.labelDownArrow", "Down arrow") }
-        static var labelDownloadOrAddOneOnYourMac: String { tr("Screen.labelDownloadOrAddOneOnYourMac", "Download or add one on your Mac") }
         static var labelDraft: String { tr("Screen.labelDraft", "Draft") }
         static var labelDraftingParts: String { tr("Screen.labelDraftingParts", "Drafting parts") }
         static var labelEarlier: String { tr("Screen.labelEarlier", "Earlier") }
@@ -10339,7 +10336,6 @@ extension Copy {
         static var labelFinishOnYourMac: String { tr("Screen.labelFinishOnYourMac", "Use Hypergravity on your Mac for this.") }
         static var labelFolder: String { tr("Screen.labelFolder", "Folder") }
         static var labelFolderOnThisMac: String { tr("Screen.labelFolderOnThisMac", "Folder on this Mac") }
-        static var labelFolderOnYourMac: String { tr("Screen.labelFolderOnYourMac", "Folder on your Mac") }
         static var labelFollowUp: String { tr("Screen.labelFollowUp", "Follow up") }
         static var labelFree: String { tr("Screen.labelFree", "Free") }
         static var labelFri: String { tr("Screen.labelFri", "Fri") }
@@ -10436,7 +10432,6 @@ extension Copy {
         static var labelLoadedModels: String { tr("Screen.labelLoadedModels", "Loaded models") }
         static var labelLoadedFirstReplyTakesLonger: String { tr("Screen.labelLoadedFirstReplyTakesLonger", "Loaded, first reply takes longer") }
         static var labelLoadedMostlyMovedToDisk: String { tr("Screen.labelLoadedMostlyMovedToDisk", "Loaded, mostly moved to disk") }
-        static var labelLoadedReadyNow: String { tr("Screen.labelLoadedReadyNow", "Loaded, ready now") }
         static var labelLoading2: String { tr("Screen.labelLoading2", "Loading") }
         static var labelLoadingApproval: String { tr("Screen.labelLoadingApproval", "Loading approval") }
         static var labelLoadingArchivedSessions: String { tr("Screen.labelLoadingArchivedSessions", "Loading archived sessions") }
@@ -10446,7 +10441,6 @@ extension Copy {
         static var labelLoadingQuestion: String { tr("Screen.labelLoadingQuestion", "Loading question") }
         static var labelLoadingSessions: String { tr("Screen.labelLoadingSessions", "Loading sessions") }
         static func labelLoading(_ value1: String) -> String { tr("Screen.labelLoading", "Loading {1}", value1) }
-        static var labelLoadsOnYourFirstMessage: String { tr("Screen.labelLoadsOnYourFirstMessage", "Loads on your first message") }
         static var labelLookAgain: String { tr("Screen.labelLookAgain", "Refresh") }
         static func labelLookedInAnd(_ value1: String, _ value2: String) -> String { tr("Screen.labelLookedInAnd", "Checked {1} and {2}.", value1, value2) }
         static func labelLookedInAndMore(_ value1: String, _ value2: String, _ value3: String) -> String { tr("Screen.labelLookedInAndMore", "Checked {1}, {2}, and {3} more.", value1, value2, value3) }
@@ -10516,9 +10510,7 @@ extension Copy {
         static var labelNoLineChangesToShowForThis: String { tr("Screen.labelNoLineChangesToShowForThis", "No line changes to show for this file") }
         static var labelNoMessagesYetSoThereIsNothing: String { tr("Screen.labelNoMessagesYetSoThereIsNothing", "No messages yet. Nothing to restore.") }
         static var labelNoModel: String { tr("Screen.labelNoModel", "No model") }
-        static var labelNoModelLoaded: String { tr("Screen.labelNoModelLoaded", "No model loaded") }
         static func labelNoModelOnThisMacIsReady(_ value1: String) -> String { tr("Screen.labelNoModelOnThisMacIsReady", "No model on this Mac is ready for “{1}”.", value1) }
-        static var labelNoModels: String { tr("Screen.labelNoModels", "No models") }
         static var labelNoModelsOnThisMacYetDownload: String { tr("Screen.labelNoModelsOnThisMacYetDownload", "No models on this Mac yet. Download one in LM Studio.") }
         static var labelNoOpenIssues: String { tr("Screen.labelNoOpenIssues", "No open issues.") }
         static var labelNoPhoneConnected: String { tr("Screen.labelNoPhoneConnected", "No phone connected") }
@@ -10545,7 +10537,6 @@ extension Copy {
         static var labelOff: String { tr("Screen.labelOff", "Off") }
         static var labelOnTheSameWiFi: String { tr("Screen.labelOnTheSameWiFi", "On the same Wi-Fi") }
         static var labelOnTheSameWiFiOrVia: String { tr("Screen.labelOnTheSameWiFiOrVia", "On the same Wi-Fi, or via relay") }
-        static var labelOnYourMacWithYourAccount: String { tr("Screen.labelOnYourMacWithYourAccount", "On your Mac with your account") }
         static var labelOneMoment: String { tr("Screen.labelOneMoment", "One moment") }
         static var labelOneTimeTip: String { tr("Screen.labelOneTimeTip", "One-time tip") }
         static var labelOnlyRemoteHttpsAddressesCanBeAdded: String { tr("Screen.labelOnlyRemoteHttpsAddressesCanBeAdded", "Only remote HTTPS addresses can be added from your iPhone.") }
@@ -10834,7 +10825,6 @@ extension Copy {
         static var labelThisMacRunsTheSessionsFromYour: String { tr("Screen.labelThisMacRunsTheSessionsFromYour", "This Mac runs the sessions. From your phone, start work, follow progress, and approve changes. Your phone can connect only while Hypergravity is open on this Mac.") }
         static var labelThisCanTakeAMinute: String { tr("Screen.labelThisCanTakeAMinute", "This can take a minute.") }
         static var labelThisDeviceForgetsYourMacAndIts: String { tr("Screen.labelThisDeviceForgetsYourMacAndIts", "This iPhone forgets the pairing keys and clears drafts and waiting messages for this Mac. Sessions on the Mac stay in place.") }
-        static var labelThisDraftMayContainAKeyCheck: String { tr("Screen.labelThisDraftMayContainAKeyCheck", "Your message may contain a secret. Check before sending.") }
         static var labelThisFolderIsnTTrackedByGit: String { tr("Screen.labelThisFolderIsnTTrackedByGit", "This folder isn’t tracked by Git, so changes can’t be compared here. Every change is in the conversation.") }
         static var labelThisIsnTAPairingLinkCopy: String { tr("Screen.labelThisIsnTAPairingLinkCopy", "This isn’t a pairing link. Copy it again from Hypergravity on your Mac.") }
         static var labelThisModelDoesnTSupportImagesChoose: String { tr("Screen.labelThisModelDoesnTSupportImagesChoose", "This model doesn’t support images. Choose another model.") }
@@ -10856,7 +10846,6 @@ extension Copy {
         static var labelToConnectAwayFromHomePairAgain: String { tr("Screen.labelToConnectAwayFromHomePairAgain", "To connect away from home, pair again while Hypergravity on your Mac is connected to the relay.") }
         static var labelToDo: String { tr("Screen.labelToDo", "To do") }
         static func labelToday(_ value1: String) -> String { tr("Screen.labelToday", "Today {1}", value1) }
-        static var labelTooLargeForYourMac: String { tr("Screen.labelTooLargeForYourMac", "Too large for your Mac") }
         static var labelTooManyTools: String { tr("Screen.labelTooManyTools", "Too many tools") }
         static var labelTools: String { tr("Screen.labelTools", "Tools") }
         static var labelTryAgain: String { tr("Screen.labelTryAgain", "Try again") }

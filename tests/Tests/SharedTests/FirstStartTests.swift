@@ -533,6 +533,8 @@ struct FirstStartTests {
             try Made.model("m-loading", state: "loading"),
         ]
         let empty = MacReadySummary(agents: [signedOutClaude], models: ineligible)
+        // Nothing is said to be missing before that is certain.
+        #expect(empty.line(isCertain: false) == nil && empty.line(isCertain: true) == Copy.FirstStart.noAgentOrModel)
         #expect(!empty.isReady)
         #expect(empty.sidebarSubtitle == "Not set up yet")
         #expect(empty.pairRow == .init(
@@ -542,6 +544,7 @@ struct FirstStartTests {
         ))
 
         let oneAgent = MacReadySummary(agents: [signedOutClaude, codex], models: ineligible)
+        #expect(oneAgent.line(isCertain: false) == Copy.FirstStart.agentReady(codex.name))
         #expect(oneAgent.sidebarSubtitle == "Codex ready")
         #expect(oneAgent.pairRow == .init(title: "Ready to work", note: "1 agent ready", isReady: true))
 

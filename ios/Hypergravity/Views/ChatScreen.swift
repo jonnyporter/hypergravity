@@ -528,7 +528,7 @@ struct ChatScreen: View {
                     workersContextStrip
                 }
             }
-            Conversation(chat: chat, onResetCare: { Task { await resetCare() } })
+            Conversation(chat: chat, write: { isTyping = true }, onResetCare: { Task { await resetCare() } })
         }
     }
 
@@ -1262,6 +1262,8 @@ private struct OutsideReadBanner: View {
 
 private struct Conversation: View {
     @ObservedObject var chat: ChatModel
+    /// Puts the cursor into the box.
+    let write: () -> Void
     let onResetCare: () -> Void
 
     @EnvironmentObject private var appState: AppState
@@ -1310,7 +1312,7 @@ private struct Conversation: View {
     var body: some View {
         if isEmpty {
             if chat.isBlank {
-                BlankConversation(chat: chat)
+                BlankConversation(chat: chat, write: write)
             } else if chat.socket.hasHistory {
                 // The first words are on their way to the screen.
                 Color.clear
@@ -1590,10 +1592,15 @@ private struct Opening: View {
     }
 }
 
-/// A session in which nothing has been said yet.
+/// A session in which nothing has been said yet, such as one that was begun in the terminal.
 private struct BlankConversation: View {
     @ObservedObject var chat: ChatModel
+    /// Puts the cursor into the box.
+    let write: () -> Void
+    @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var navigator: Navigator
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var starters: [FolderStarter] = []
 
     var body: some View {
         GeometryReader { proxy in
@@ -1605,7 +1612,7 @@ private struct BlankConversation: View {
                         state: .idle, size: size, framing: .open, touch: .turnAndRipple,
                         isCovered: navigator.path.last != .chat(chat)
                     )
-                    Text(Copy.Screen.labelWhatSTheTask)
+                    Text(Copy.FirstStart.prompt)
                         .type(.title)
                         .foregroundStyle(HG.ink)
                         .padding(.top, 14)
@@ -1617,15 +1624,13 @@ private struct BlankConversation: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 8)
                         .padding(.bottom, 20)
-                    VStack(spacing: 0) {
-                        ForEach([(Copy.Transcript.labelExploreThisProject, "Explore this project"), (Copy.Transcript.labelReviewTheLatestChanges, "Review the latest changes"), (Copy.Transcript.labelFindBugsAndIssues, "Find bugs and issues")], id: \.1) { words, prompt in
-                            Button { chat.start(with: prompt) } label: {
-                                LinkRowLabel(title: words, minHeight: 48)
-                            }
-                            .buttonStyle(.row)
-                            .disabled(chat.session.isImportedPhone || !chat.draft.isEmpty || chat.voice.isBusy
-                                || chat.voice.state.attachedClip != nil || !chat.pictures.isEmpty || !chat.pins.isEmpty)
+                    if !chat.session.isImportedPhone {
+                        StartPoints(points: StartPage.points(for: chat.session, starters: starters), text: chat.draft) { point in
+                            guard case let .write(words) = point.does else { return }
+                            chat.draft = words
+                            write()
                         }
+                        .disabled(chat.voice.isBusy)
                     }
                     Spacer(minLength: 12)
                 }
@@ -1636,6 +1641,14 @@ private struct BlankConversation: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.interactively)
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: starters)
+        .task {
+            guard !chat.session.hasNoProject, !chat.session.isImportedPhone, let client = appState.apiClient else { return }
+            let folder = chat.session.workspacePath
+            starters = StartPage.starters(
+                (try? await client.loadFolderStarters(for: folder))?.response ?? FirstStartState.fallbackStarters(for: folder)
+            )
         }
     }
 }

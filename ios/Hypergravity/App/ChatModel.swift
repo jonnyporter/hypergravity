@@ -1097,13 +1097,6 @@ final class ChatModel: ObservableObject, Hashable {
         )
     }
 
-    func start(with words: String) {
-        guard !isWorking, !session.isImportedPhone, !voice.isBusy, !sendingDraft,
-              draft.isEmpty, pictures.isEmpty, pins.isEmpty, voice.state.attachedClip == nil else { return }
-        draft = words
-        send()
-    }
-
     /// Clear only the parts that arrived and have not changed.
     func send(_ steer: SteerMode? = nil) {
         guard canSend else { return }

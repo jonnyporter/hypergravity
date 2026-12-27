@@ -31,6 +31,7 @@ private struct ProjectScreenBody: View {
 
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var navigator: Navigator
+    @EnvironmentObject private var first: FirstMessages
     @Environment(\.scenePhase) private var scenePhase
 
     @StateObject private var reposModel = MultiRepoProjectModel()
@@ -62,9 +63,7 @@ private struct ProjectScreenBody: View {
             ProjectBar(title: work.picture?.name ?? PathWords.name(path), path: path) {
                 if work.capabilities.projects, !work.isFolderMissing, offlineIssue == nil {
                     IconButton(.new, Copy.Project.newSession, color: HG.ink) {
-                        let draft = NewSessionDraft(mode: appState.startMode)
-                        draft.folder = work.picture?.path ?? path
-                        navigator.open(.newSession(draft))
+                        navigator.open(.newSession(first.draft(in: work.picture?.path ?? path)))
                     }
                     .atEdge(.trailing)
                 }

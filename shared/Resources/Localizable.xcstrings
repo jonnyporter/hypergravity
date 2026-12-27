@@ -177,17 +177,6 @@
         }
       }
     },
-    "FirstStart.noRecentFolders": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No recent folders found. Choose one or ask without a project."
-          }
-        }
-      }
-    },
     "Opening.settings": {
       "extractionState": "manual",
       "localizations": {
@@ -32617,18 +32606,6 @@
       },
       "comment": "ChangesScreens.swift"
     },
-    "Screen.labelAgentAndModel": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Agent and model"
-          }
-        }
-      },
-      "comment": "ChatChoices.swift"
-    },
     "Screen.labelFailedToLoad": {
       "extractionState": "manual",
       "localizations": {
@@ -34249,18 +34226,6 @@
       },
       "comment": "HomeScreen.swift"
     },
-    "Screen.labelNoModelLoaded": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No model loaded"
-          }
-        }
-      },
-      "comment": "HomeScreen.swift"
-    },
     "Screen.labelConnectingToYourMac": {
       "extractionState": "manual",
       "localizations": {
@@ -34813,18 +34778,6 @@
       },
       "comment": "MacScreen.swift"
     },
-    "Screen.labelFolderOnYourMac": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Folder on your Mac"
-          }
-        }
-      },
-      "comment": "NewSessionScreens.swift"
-    },
     "Screen.labelChooseFolder": {
       "extractionState": "manual",
       "localizations": {
@@ -34837,54 +34790,6 @@
       },
       "comment": "NewSessionScreens.swift"
     },
-    "Screen.labelThisDraftMayContainAKeyCheck": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Your message may contain a secret. Check before sending."
-          }
-        }
-      },
-      "comment": "NewSessionScreens.swift"
-    },
-    "Screen.labelNoModels": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No models"
-          }
-        }
-      },
-      "comment": "NewSessionScreens.swift"
-    },
-    "Screen.labelOnYourMacWithYourAccount": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "On your Mac with your account"
-          }
-        }
-      },
-      "comment": "NewSessionScreens.swift"
-    },
-    "Screen.labelDownloadOrAddOneOnYourMac": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Download or add one on your Mac"
-          }
-        }
-      },
-      "comment": "NewSessionScreens.swift"
-    },
     "Screen.labelLoadedFirstReplyTakesLonger": {
       "extractionState": "manual",
       "localizations": {
@@ -34892,42 +34797,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Loaded, first reply takes longer"
-          }
-        }
-      },
-      "comment": "NewSessionScreens.swift"
-    },
-    "Screen.labelLoadedReadyNow": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Loaded, ready now"
-          }
-        }
-      },
-      "comment": "NewSessionScreens.swift"
-    },
-    "Screen.labelTooLargeForYourMac": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Too large for your Mac"
-          }
-        }
-      },
-      "comment": "NewSessionScreens.swift"
-    },
-    "Screen.labelLoadsOnYourFirstMessage": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Loads on your first message"
           }
         }
       },

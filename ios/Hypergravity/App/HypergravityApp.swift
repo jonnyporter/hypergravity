@@ -8,6 +8,7 @@ struct HypergravityApp: App {
     @StateObject private var tipJar = TipJarManager()
     @StateObject private var navigator = Navigator()
     @StateObject private var pairing = PairingModel()
+    @StateObject private var first = FirstMessages()
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
@@ -20,6 +21,7 @@ struct HypergravityApp: App {
     var body: some Scene {
         WindowGroup {
             RootView(pushDelegate: pushDelegate, openNotification: openNotification)
+                .modifier(StartsWhatWaits(first: first))
                 .modifier(WindowReader())
                 .safeAreaInset(edge: .top, spacing: 0) { DiskSpaceBanner(client: appState.apiClient) }
                 .environment(AppLanguage.shared)
@@ -31,6 +33,7 @@ struct HypergravityApp: App {
                 .environmentObject(tipJar)
                 .environmentObject(navigator)
                 .environmentObject(pairing)
+                .environmentObject(first)
                 .onContinueUserActivity(CSSearchableItemActionType) { activity in
                     guard let id = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String,
                           let url = SpotlightIndex.sessionURL(for: id),
@@ -134,8 +137,9 @@ struct HypergravityApp: App {
             navigator.open(.project(path))
         case let .newPrompt(project, prompt, from):
             let prepared = PreparedPrompt(project: project, prompt: prompt, from: from, paths: knownPaths)
-            if let existing = openDraft, !existing.prompt.isEmpty || existing.folder != nil || existing.worker != nil
-                || existing.voice.isBusy || existing.voice.state.attachedClip != nil {
+            // What was begun is never lost to a link without a question.
+            let existing = first.next
+            if !existing.prompt.isEmpty || !existing.pictures.isEmpty || existing.voice.isBusy || existing.voice.state.attachedClip != nil {
                 existing.voice.cancelAll()
                 replacement = prepared
             } else {
@@ -172,6 +176,7 @@ struct HypergravityApp: App {
         draft.prompt = prompt.text
         draft.source = prompt.source
         draft.projectWarning = prompt.warning
+        first.take(draft)
         if let existing = openDraft {
             navigator.back(to: { $0 == .newSession(existing) })
             navigator.replaceTop(with: .newSession(draft))
@@ -390,8 +395,8 @@ struct RouteScreen: View {
             NewRuleScreen(editingID: editingID, prefilledSentence: prefilledSentence, projectPath: projectPath)
         case let .newSession(draft): NewSessionScreen(draft: draft)
         case let .folder(draft):
-            FolderScreen(start: draft.folder) { folder in
-                draft.folder = folder
+            FolderScreen(start: WithoutProject.covers(draft.folder) ? nil : draft.folder) { folder in
+                draft.work(in: folder)
                 navigator.back()
             }
         case let .approval(sessionID, approval): HomeApprovalScreen(sessionID: sessionID, approval: approval)
