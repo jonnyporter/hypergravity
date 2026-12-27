@@ -15,9 +15,9 @@
 - `title`, `project`, `branch`, `into`, `made_at`: session summary, `work_details.project_name`, Git refs (or `WorkRecord.facts`), UTC timestamp.
 - `about`: fresh `ChangeReview.summary`, or `Agreed.goal` when present.
 - `request`: `WorkRecord.request` (`number`, `url`, `host`, `state`) when a pull request exists, else `null`.
-- `asked`: `WorkRecord.asked` points (ordered by `asked.judge.in_order`, skipping `set_aside`) when `files_mark` and `words_mark` still match `WorkAsked.gather`. Otherwise `[]`.
+- `asked`: `WorkRecord.asked` points (ordered by `asked.judge.in_order`, skipping `set_aside`) when `files_mark` and `words_mark` still match a read-only check against `WorkAsked._changes` and `asked.pack.said_in`. Otherwise `[]`.
 - `story`: `[]` in this version. The page walks `first` instead.
-- `first`, `touches`: `WorkKeeper.ensure_read_first`, cached `WorkRecord.read_first`, or `work_review.run_read_first` when fresh for the current tree.
+- `first`, `touches`: cached `WorkRecord.read_first` or read-only `work_review.run_read_first` when fresh for the current tree.
 - `checks`: `WorkRecord.facts.results` matching the current tree.
 - `tests`: `active_guard_findings(record)` (or `guard_findings` matching the current tree).
 - `notes`: open `ChangeReview.notes` when fresh, plus pending `db.list_line_comments`.
