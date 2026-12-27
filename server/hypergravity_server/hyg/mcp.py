@@ -91,6 +91,14 @@ Never put access keys in your setup file or prompts.
   Hypergravity and wait for the answer.
 - `bring_in(path, message=None)`: Ask the person to approve merging an existing
   session copy into its target branch.
+- `wait_events(since, timeout, project, kind)` waits at most 60 seconds.
+  Omit since to start now. Pass back cursor even after an empty reply. If
+  missed is true, some history is missing. Use an absolute project root.
+  Each event gives its number, kind, session_id, title and state. A title
+  that could expose private words is empty.
+  Kinds are needs_you, finished, check_failed, ready and in_main.
+  Subscribe to `hypergravity://sessions/events` for updates.
+  Only a person can answer questions or approve steps.
 - `update_widget(slot, form, title, ...)`: Show a metric, progress, list or
   status in one of six widgets. Leave secrets out of all fields.
 
@@ -423,11 +431,66 @@ async def serve_stdio(
                 exit_code = 141 if isinstance(exc, BrokenPipeError) else FAILED
             wake_stop()
 
+    # Only stdio has a persistent peer. Use the same authenticated wait as tools/call.
+    subscribed: asyncio.Task[None] | None = None
+    resources = False
+    changes = asyncio.Lock()
+
+    async def event_page(since: int | None) -> int | None:
+        result = await _forward(client, {
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "wait_events", "arguments": {"since": since, "timeout": 60 if since is not None else 0}},
+        })
+        try:
+            page = json.loads((result or {})["result"]["content"][0]["text"])
+            cursor = page["cursor"]
+            return cursor if type(cursor) is int else None
+        except (ValueError, KeyError, TypeError, IndexError):
+            return None
+
+    async def notify(uri: str, cursor: int) -> None:
+        while not stop.is_set():
+            updated = await event_page(cursor)
+            if updated is None:
+                return
+            if updated != cursor:
+                cursor = updated
+                await write_message({"jsonrpc": "2.0", "method": "notifications/resources/updated", "params": {"uri": uri}})
+
+    async def subscription(message: dict[str, Any]) -> dict[str, Any]:
+        nonlocal subscribed
+        from ..work_events import RESOURCE
+
+        params = message.get("params")
+        if not isinstance(params, dict) or params.get("uri") != RESOURCE or params.keys() - {"uri", "_meta"}:
+            return _rpc_error(message["id"], -32002, "Resource not found")
+        async with changes:
+            if message["method"] == "resources/subscribe":
+                if subscribed is None or subscribed.done():
+                    cursor = await event_page(None)
+                    if cursor is None:
+                        return _rpc_error(message["id"], -32000, _CONNECTION_FAILED)
+                    subscribed = asyncio.create_task(notify(RESOURCE, cursor))
+            elif subscribed:
+                subscribed.cancel()
+                await asyncio.gather(subscribed, return_exceptions=True)
+                subscribed = None
+        return {"jsonrpc": "2.0", "id": message["id"], "result": {}}
+
     async def run_one(message: dict[str, Any], key: tuple[str, str | int] | None) -> None:
+        nonlocal resources
         task = asyncio.current_task()
         try:
-            reply = await _forward(client, message)
+            if resources and message.get("method") in ("resources/subscribe", "resources/unsubscribe") and key:
+                reply = await subscription(message)
+            else:
+                reply = await _forward(client, message)
             if reply is not None:
+                if message.get("method") == "initialize":
+                    caps = (reply.get("result") or {}).get("capabilities", {})
+                    resources = isinstance(caps.get("resources"), dict)
+                    if resources:
+                        caps["resources"]["subscribe"] = True
                 await write_message(reply)
         finally:
             if task is not None:
@@ -498,6 +561,9 @@ async def serve_stdio(
                         await asyncio.gather(*list(still_open), return_exceptions=True)
     finally:
         stop.set()
+        if subscribed:
+            subscribed.cancel()
+            await asyncio.gather(subscribed, return_exceptions=True)
         if not stop_future.done():
             stop_future.set_result(None)
         out_queue.put(None)

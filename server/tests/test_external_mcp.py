@@ -872,6 +872,19 @@ async def test_bring_in_requires_session_and_approval_before_landing(tmp_path: P
         assert pending["session_id"] == copy_session["id"]
         assert pending["prompt"].startswith("Waiting to merge ")
         assert pending["prompt"].endswith(" for an external agent")
+        attack = {"id": pending["id"], "decision": "approve"}
+        _, refused, detail = await _call_tool(port, mcp_token, "wait_events", attack)
+        assert refused and detail["status"] == 422
+        for name in ("approval_decision", "approve", "resolve_request"):
+            code, raw = await _raw_mcp(port, token=mcp_token, payload={
+                "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": name, "arguments": attack},
+            })
+            assert code == 200 and _sse_json(raw)["error"]["code"] == -32601
+        denied = await client.post(
+            f"/api/agents/mcp/requests/{pending['id']}", headers={"Authorization": f"Bearer {mcp_token}"}, json=attack
+        )
+        assert denied.status_code == 401
+        assert not reject_task.done()
         lander_start.assert_not_awaited()
 
         rejected = await client.post(

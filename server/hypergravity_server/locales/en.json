@@ -35,6 +35,7 @@
   "doctor.stop": "Stop commands left by the previous helper?",
   "snippet.refused": "Use a new name and plain text without keys or commands.",
   "CLAUDE_UNVERIFIED": "Your Mac couldn’t verify Claude Code’s signature. Try updating the Claude app.",
+  "hyg.watch.all": "Use hyg watch --all --json without a session.",
   "hyg.ref.once": "Only this message",
   "one.unavailable": "{name} isn’t ready. Choose another agent or model.",
   "one.load": "Load {name} first.",

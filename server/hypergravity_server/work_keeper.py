@@ -76,6 +76,7 @@ from .project_config import read_t3_config
 from .projects import AllowedTool, ChosenCheck, Project, Projects
 from .terminal import TerminalManager
 from .week_report import WeekStore
+from .work_events import WorkEvents, transitions
 from .work import (
     GOES_TO_ITS_END,
     MAX_TAINT_SOURCES,
@@ -229,6 +230,7 @@ class Live:
     saving: asyncio.Lock = field(default_factory=asyncio.Lock)
     told: Work | None = None
     is_telling: bool = False
+    finished: int = 0
     last_work_state: str | None = None
     last_work_event: str | None = None
     # Active run duration tracking (excluding approval/question waits) for `run_spans`.
@@ -246,6 +248,7 @@ class WorkKeeper:
     def __init__(self, agent: AgentRunner, engine: Engine, projects: Projects) -> None:
         self._agent = agent
         self._db = agent.db
+        self.feed = WorkEvents(agent.db)
         self._engine = engine
         self._chosen = projects
         self._records: dict[str, WorkRecord] = {}
@@ -2606,6 +2609,9 @@ class WorkKeeper:
             self._clear_run_timing(live)
             return
         run = LastRun(**told)
+        if run.outcome == "completed" and self.feed.listening():
+            live.finished += 1
+            self.tell(session_id)
         if start and record.can_go_back:
             task = self.in_background(self._after_turn(session_id, live.run_number, *start))
             live.commands.add(task)
@@ -3530,13 +3536,14 @@ class WorkKeeper:
             self.in_background(self._look_if_main_moved(folder, others))
 
     def _should_track(self) -> bool:
-        return self.notifications is not None and self.notifications.should_track()
+        return self.feed.listening() or (self.notifications is not None and self.notifications.should_track())
 
     def _is_night_tracked(self, session_id: str) -> bool:
         return self.night is not None and bool(self.night.tracks(session_id))
 
     def _is_stale(self, session_id: str) -> None:
         self.live(session_id).is_stale = True
+        self.feed.idle_change()
         if (
             self._agent.broadcaster.has_listeners(session_id)
             or self._should_track()
@@ -3604,6 +3611,7 @@ class WorkKeeper:
         if session_id in self._paused:
             return
         live = self.live(session_id)
+        self.feed.idle_change()
         if live.is_telling or (
             session_id not in self._later_sessions
             and not self._agent.broadcaster.has_listeners(session_id)
@@ -3645,6 +3653,15 @@ class WorkKeeper:
                 self._later_sessions.discard(session_id)
             live.last_work_state = work.state
             live.last_work_event = work.event_id
+            finished, live.finished = live.finished, 0
+            if self.feed.listening():
+                kinds = transitions(live.told, work)
+                if finished or kinds:
+                    self.in_background(self.feed.publish(
+                        session, self.project_of(session), work.state, ["finished"] * finished + kinds
+                    ))
+            else:
+                self.feed.idle_change()
             if live.told is None or work.model_copy(update={"order": 0}) != live.told.model_copy(update={"order": 0}):
                 live.told = work
                 if self._agent.broadcaster.has_listeners(session_id):

@@ -383,6 +383,11 @@ CREATE TABLE IF NOT EXISTS import_search_map (
     fts_rowid INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS event_clock (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    next_number INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS mcp_settings (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     enabled INTEGER NOT NULL DEFAULT 0
@@ -4753,6 +4758,18 @@ class Database:
             "created_at": str(row["created_at"]),
             "resolved_at": str(row["resolved_at"]) if row["resolved_at"] is not None else None,
         }
+
+    async def reserve_event_numbers(self, size: int) -> int:
+        """Reserve once per helper lifetime in normal use. A crash can only leave a gap."""
+        async with self._connect() as conn:
+            await conn.execute(
+                "INSERT INTO event_clock VALUES (1, ?) "
+                "ON CONFLICT(id) DO UPDATE SET next_number=next_number+excluded.next_number",
+                (size,),
+            )
+            rows = await conn.execute_fetchall("SELECT next_number FROM event_clock WHERE id=1")
+            await conn.commit()
+        return int(rows[0][0]) - size
 
     async def get_mcp_enabled(self) -> bool:
         async with self._connect() as conn:

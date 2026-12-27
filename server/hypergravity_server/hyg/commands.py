@@ -774,7 +774,22 @@ async def go(desk: Desk) -> int:
 
 
 async def watch(desk: Desk) -> int:
-    named = desk.args.session
+    args = desk.args
+    named = args.session
+    filters = ("since", "project", "kind")
+    if getattr(args, "all", False) or any(getattr(args, key, None) is not None for key in filters):
+        if not args.all or named or args.thoughts or not args.json:
+            raise HygProblem(i18n.t("hyg.watch.all", "Use hyg watch --all --json without a session."))  # words: draft
+        query = {key: value for key in filters if (value := getattr(args, key)) is not None}
+        if args.project:
+            query["project"] = str((desk.folder / args.project).resolve())
+        while True:
+            page = await desk.mac.get("/api/agents/events", params={**query, "timeout": 60}, limit=70)
+            if page["missed"]:
+                desk.screen.tell(json.dumps({"missed": True, "cursor": page["cursor"]}))
+            for event in page["events"]:
+                desk.screen.tell(json.dumps(event, ensure_ascii=False))
+            query["since"] = page["cursor"]
     if not named:
         working = [s for s in in_folder(await desk.sessions(), desk.folder) if s["is_active"]]
         if working:

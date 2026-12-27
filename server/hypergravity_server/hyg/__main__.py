@@ -91,6 +91,8 @@ Sessions
 {link_help}
 {computer_help}
   hyg watch              follow a running session
+  hyg watch --all --json  stream session events without conversation text
+                         --since NUMBER, --project FOLDER, --kind KIND
   hyg stop               stop the current run
 
 Changes
@@ -297,6 +299,10 @@ def _parsers(*, basic: bool = False) -> dict[str, tuple[argparse.ArgumentParser,
     add("archive", c.archive, on_session=True).add_argument("--undo", action="store_true")
     computer.add_parser(add("computer", computer.computer, on_session=True))
     watch = add("watch", c.watch, on_session=True)
+    watch.add_argument("--all", action="store_true")
+    watch.add_argument("--since", type=int)
+    watch.add_argument("--kind")
+    watch.add_argument("--project")
     watch.add_argument("--thoughts", action="store_true")
     watch.add_argument("--json", action="store_true")
     add("quiet", c.quiet).add_argument("setting", choices=["on", "off"])

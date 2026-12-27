@@ -119,6 +119,7 @@ _ROUTES = {
     "PATCH /api/agents/endpoints/{id}": _HERE,
     "DELETE /api/agents/endpoints/{id}": _HERE,
     "POST /api/agents/endpoints/{id}/test": _HERE,
+    "GET /api/agents/events": _HERE,
     "GET /api/agents/mcp": 200,
     "PATCH /api/agents/mcp": _HERE,
     "POST /api/agents/mcp/rotate": _HERE,

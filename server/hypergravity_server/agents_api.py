@@ -17,7 +17,7 @@ from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Path, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
@@ -31,6 +31,7 @@ from .agents.programs import Place, create_account_dir, path_marks, search_path,
 from .agents.external_mcp import ExternalMcpError, ExternalMcpServer
 from .agents.setup import Where
 from .db import Database
+from .work_events import EventWait
 from .git_run import GitProblem
 from .lifecycle import STARTED_BY_APP
 from .local_api import require_this_mac
@@ -783,6 +784,26 @@ def register_agent_routes(
             content={"ok": True, "models": models, "detail": None},
             headers=_NO_STORE,
         )
+
+    @app.get("/api/agents/events", dependencies=only_here_no_store)
+    async def wait_events(request: Request, query: Annotated[EventWait, Query()]) -> dict[str, Any]:
+        # A terminal that closes its pipe should leave no long wait behind.
+        task = asyncio.create_task(request.app.state.work.feed.wait(query))
+
+        async def disconnected() -> None:
+            while (await request.receive())["type"] != "http.disconnect":
+                pass
+
+        gone = asyncio.create_task(disconnected())
+        try:
+            await asyncio.wait((task, gone), return_when=asyncio.FIRST_COMPLETED)
+            if task.done():
+                return task.result()
+            raise HTTPException(status_code=499)
+        finally:
+            gone.cancel()
+            task.cancel()
+            await asyncio.gather(gone, task, return_exceptions=True)
 
     @app.get("/api/agents/mcp", dependencies=look_guards)
     async def get_mcp(request: Request) -> dict[str, Any]:

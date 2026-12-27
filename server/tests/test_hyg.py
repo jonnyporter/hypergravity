@@ -537,6 +537,36 @@ def test_events_for_scripts(home: Home) -> None:
     assert events[-1] == {"type": "ended", "session_id": home.last()["id"], "outcome": "completed", "exit_code": 0}
 
 
+def test_watch_all_json_leaves_the_conversation_private(home: Home) -> None:
+    folder = home.folder("event-stream")
+    watcher = subprocess.Popen(
+        [sys.executable, "-m", "hypergravity_server.hyg", "watch", "--all", "--json", "--since", "999999999",
+         "--kind", "finished", "--project", str(folder)],
+        env=home.env, cwd=folder, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        start_new_session=True,
+    )
+
+    def event() -> dict[str, Any]:
+        assert watcher.stdout and select.select([watcher.stdout], [], [], 15)[0]
+        line = watcher.stdout.readline()
+        assert line, watcher.communicate(timeout=3)[1]
+        return json.loads(line)
+
+    try:
+        start = event()
+        assert start["missed"]
+        sent = home.hyg(folder, "private conversation text")
+        assert sent.returncode == 0, sent.stderr
+        item = event()
+        assert item["number"] > start["cursor"] and item["kind"] == "finished"
+        assert item["session_id"] == home.last()["id"] and item["title"] == ""
+        assert set(item) == {"number", "kind", "title", "session_id", "state"}
+        assert "private conversation" not in json.dumps(item)
+    finally:
+        watcher.terminate()
+        watcher.wait(timeout=10)
+
+
 def test_only_the_selected_reference_sends_to_a_worker(home: Home) -> None:
     folder = home.folder("directed")
     (folder / "luna.md").write_text("notes")
