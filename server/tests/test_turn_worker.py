@@ -17,6 +17,22 @@ CODEX = WorkerChoice(agent_id="codex", model_id="gpt-6-luna")
 CLAUDE = WorkerChoice(agent_id="claude", model_id="haiku")
 
 
+async def test_temporary_worker_is_busy_and_never_inherits_fast(desk: Desk) -> None:
+    runner = desk.runner
+    await runner.agents.settled()
+    session = await desk.session("codex", model_id="gpt-6.3-astra", fast=True)
+    await runner.handle_user_message(session.id, "long", worker=CLAUDE)
+    await desk.until(desk.words("Working on it"), "the first words")
+    assert runner.using_agent(session, {"claude"})
+    assert not runner.using_agent(session, {"pi"})
+    await runner.stop(session.id)
+    await desk.done(session)
+    assert not runner.using_agent(session, {"claude"})
+    worker = await runner.turn_worker(session.id, CODEX)
+    assert worker and not session.for_turn(worker).fast
+    assert (await runner.db.get_session(session.id)).fast
+
+
 async def test_one_turn_survives_restart_with_history_and_cost(desk: Desk) -> None:
     runner = desk.runner
     await runner.agents.settled()

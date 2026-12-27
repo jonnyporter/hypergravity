@@ -737,7 +737,9 @@ class SessionSummary(BaseModel):
     def for_turn(self, worker: TurnWorker | None) -> SessionSummary:
         if worker is None:
             return self
-        return self.model_copy(update={"agent_id": worker.agent_id, "model_id": worker.model_id, "worker": worker})
+        return self.model_copy(update={
+            "agent_id": worker.agent_id, "model_id": worker.model_id, "worker": worker, "fast": False,
+        })
 
     id: str
     title: str

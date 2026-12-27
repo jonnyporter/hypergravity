@@ -536,7 +536,7 @@ def register_terminal_routes(
             try:
                 ids = {id, *(info.id for info in catalog.infos() if info.parent_id == id)}
                 sessions = await state.db.list_sessions(include_deleted=True)
-                if any(s.agent_id in ids and state.agent.is_running(s.id) for s in sessions):
+                if any(state.agent.using_agent(s, ids) for s in sessions):
                     raise HTTPException(409, words.AGENT_RUNNING_UNDO)
                 state.terminals.logs_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
                 term = await state.terminals.create(

@@ -1695,6 +1695,12 @@ class AgentRunner:
         checker = getattr(self.keeper, "move_lock_reason", None)
         return checker(session_id) if callable(checker) else None
 
+    def using_agent(self, session: SessionSummary, ids: set[str]) -> bool:
+        if not self.is_running(session.id):
+            return False
+        rt = self._runtimes.get(session.id)
+        return session.agent_id in ids or bool(rt and rt.worker and rt.worker.agent_id in ids)
+
     def is_running(self, session_id: str) -> bool:
         rt = self._runtimes.get(session_id)
         if rt is None:
