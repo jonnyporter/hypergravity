@@ -1575,6 +1575,29 @@ FILE_IN_GIT: Sentence = _i.Word("FILE_IN_GIT", "This belongs to Git. Hypergravit
 # words: draft
 FILE_NOT_ALLOWED: Sentence = _i.Word("FILE_NOT_ALLOWED", "macOS denied access to this file. Nothing was changed.")
 
+# A file that goes along with a message isn't there when the message arrives. The app still has it.
+def given_gone(name: str) -> Sentence:
+    if not name:
+        return _i.t("given_gone", "A file didn’t arrive. Send the message again.")  # words: draft
+    return _i.t("given_gone.2", "{name} didn’t arrive. Send the message again.", name=name)  # words: draft
+
+
+# The only limit there is. {size} and {room} are such as "3.4 GB".
+def given_no_room(name: str, size: int, room: int) -> Sentence:
+    return _i.t(
+        "given_no_room", "{name} is {size}, and your Mac has room for {room}. Free some space there, then try again.",  # words: draft
+        name=name, size=file_size(size), room=file_size(room),
+    )
+
+
+def file_size(size: int) -> str:
+    """As the Finder writes it, with a thousand of each."""
+    for step, unit in ((10**9, "GB"), (10**6, "MB"), (10**3, "KB")):
+        if size >= step:
+            return f"{_i.number(size / step, '.1f', trim=True)} {unit}"
+    return f"{size} B"
+
+
 # words: draft
 DISK_IS_FULL: Sentence = _i.Word("DISK_IS_FULL", "Not saved, the disk is full. The file is unchanged.")
 

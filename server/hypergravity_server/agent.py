@@ -46,9 +46,11 @@ from .db import Database, utc_now
 from .delivery import Delivery
 from .drafts import DraftFollower
 from .files import env
+from .files.given import GIVEN_READS, Given, is_coming
 from .files.hiding import Values, has_secret, without_secrets
 from .files.net import Nets, scrub_image_data_url
 from .files.rules import WITHOUT_PROJECT
+from .files.spots import Refused
 from .work_agreed import _merge_net_values
 from .git_multi import take_multi_snapshot
 from .git_work import GitProblem, name_copy, take_snapshot
@@ -64,12 +66,15 @@ from .models import (
     MAX_ATTACHMENT_SOURCE_CHARS,
     MAX_ATTACHMENT_TEXT_BYTES,
     MAX_ATTACHMENT_TITLE_CHARS,
+    MAX_GIVEN_FILES,
+    MAX_GIVEN_SOURCE_CHARS,
     MAX_MESSAGE_ATTACHMENTS,
     Asked,
     title_for,
     ApprovalRequest,
     AudioClip,
     ChatMessage,
+    GivenFile,
     Instructions,
     LastRun,
     LoadModelRequest,
@@ -85,6 +90,7 @@ from .models import (
     ToolCallItem,
     UserQuestion,
     clamp_utf8_bytes,
+    within_limits,
 )
 from .projects import AllowedTool, Project
 from .preview.store import normalize_pins, scrub_pins
@@ -1189,16 +1195,20 @@ def _invalid_attachment_message(exc: ValidationError) -> str:
 
 def _validate_raw_attachments(
     attachments: Sequence[MessageAttachment | dict[str, Any]] | None,
-    *,
-    limit: int = MAX_MESSAGE_ATTACHMENTS,
-) -> list[dict[str, str]]:
+) -> list[dict[str, Any]]:
     """Validate fields without cutting `text` so secrets crossing 16 KB stay scrubbable."""
-    if not attachments or limit <= 0:
-        return []
-    out: list[dict[str, str]] = []
-    for raw in attachments:
+    out: list[dict[str, Any]] = []
+    left = {"window": MAX_MESSAGE_ATTACHMENTS, "file": MAX_GIVEN_FILES}
+    for raw in attachments or []:
+        kind = raw.kind if isinstance(raw, MessageAttachment) else raw.get("kind", "window") if isinstance(raw, dict) else None
+        if left.get(str(kind), 1) <= 0:
+            continue
         if isinstance(raw, MessageAttachment):
             data = raw.model_dump()
+        elif isinstance(raw, dict) and kind == "file":
+            # An app names a file that it has sent. Where it lies then is for the helper to say.
+            named = GivenFile.model_validate(raw)
+            data = {"kind": "file", "id": named.id, "title": named.title, "source": "", "text": "", "size": 0}
         elif isinstance(raw, dict):
             MessageAttachment.model_validate({**raw, "text": ""})
             raw_text = raw.get("text", "")
@@ -1213,9 +1223,8 @@ def _validate_raw_attachments(
         else:
             MessageAttachment.model_validate(raw)
             continue
+        left[data["kind"]] -= 1
         out.append(data)
-        if len(out) >= limit:
-            break
     return out
 
 
@@ -1265,6 +1274,7 @@ class AgentRunner:
         db.without_values = self.nets.out_of
         self.outcomes = Outcomes(db)
         self.own_folders = OwnFolders(db)
+        self.given = Given(db)
         # Optional provider for user-configured guard thresholds (defaults until l5-1 is connected).
         self.guard_settings_provider: Callable[[], Any] | None = None
 
@@ -2923,10 +2933,11 @@ class AgentRunner:
             return self.nets.out_of(session_id, text)
 
         out: list[MessageAttachment] = []
-        for item in raw_attachments[:MAX_MESSAGE_ATTACHMENTS]:
+        for item in raw_attachments:
             data = item.model_dump() if isinstance(item, MessageAttachment) else dict(item)
+            is_file = data.get("kind") == "file"
             title = _scrub_text(str(data.get("title", "")))[:MAX_ATTACHMENT_TITLE_CHARS]
-            source = _scrub_text(str(data.get("source", "")))[:MAX_ATTACHMENT_SOURCE_CHARS]
+            source = _scrub_text(str(data.get("source", "")))[:MAX_GIVEN_SOURCE_CHARS if is_file else MAX_ATTACHMENT_SOURCE_CHARS]
             text = clamp_utf8_bytes(
                 _scrub_text(str(data.get("text", ""))), MAX_ATTACHMENT_TEXT_BYTES
             )
@@ -2935,9 +2946,25 @@ class AgentRunner:
                 "title": title,
                 "source": source,
                 "text": text,
+                "size": data.get("size", 0) if is_file else 0,
+                "id": data.get("id", "") if is_file else "",
             }
             out.append(MessageAttachment.model_validate(cleaned))
-        return out
+        return within_limits(out)
+
+    async def _take_given(self, session: SessionSummary, attachments: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
+        """Puts the files of a message where the agent works. When one is missing the message stays with the person."""
+        if not any(map(is_coming, attachments)):
+            return attachments
+        try:
+            if session.without_project:
+                await self.own_folders.ready(session.workspace_path)
+            return await self.given.take(session, attachments)
+        except (Refused, GitProblem, OSError) as exc:
+            said = exc.detail if isinstance(exc, Refused) else str(exc) if isinstance(exc, GitProblem) else app_words.given_gone("")
+            logger.warning("Files of a message stayed behind: %s", type(exc).__name__)
+            await self.broadcaster.broadcast(session.id, {"type": "error", "message": str(said)})
+            return None
 
     async def handle_steer(
         self,
@@ -3040,6 +3067,9 @@ class AgentRunner:
                 {"type": "error", "message": "Message can’t be empty."},
             )
             return
+        if (taken := await self._take_given(session, raw_attachments)) is None:
+            return
+        raw_attachments = taken
 
         scrubbed_pins: list[PreviewPin] = []
         scrubbed_attachments: list[MessageAttachment] = []
@@ -3911,6 +3941,10 @@ class AgentRunner:
                 {"type": "error", "message": _invalid_attachment_message(exc)},
             )
             return
+        if any(map(is_coming, raw_attachments)) and (there := await self.db.get_session(session_id)):
+            if (taken := await self._take_given(there, raw_attachments)) is None:
+                return
+            raw_attachments = taken
 
         rt = self._rt(session_id)
         run_id = str(uuid.uuid4())
@@ -4149,7 +4183,9 @@ class AgentRunner:
                     else:
                         rt.active_turn_audio = []
 
-            if asked is None and session.is_unnamed() and content.strip():
+            # A file without a word names the session too.
+            asked_for = content.strip() or next((one.title for one in user_msg.attachments if one.kind == "file"), "")
+            if asked is None and session.is_unnamed() and asked_for:
                 if not keys_learned or not self.nets.knows(session_id):
                     if self.db.prepare_search is not None:
                         folders = tuple(self._session_folders(session))
@@ -4160,9 +4196,9 @@ class AgentRunner:
                                 "Could not refresh keys before title: %s",
                                 type(exc).__name__,
                             )
-                    new_title = title_for(self.db.scrub_search(session_id, content))
+                    new_title = title_for(self.db.scrub_search(session_id, asked_for))
                 else:
-                    new_title = title_for(without_secrets(self.nets.out_of(session_id, content)))
+                    new_title = title_for(without_secrets(self.nets.out_of(session_id, asked_for)))
                 await self.db.update_session(session_id, title=new_title)
                 if session.copy_of:
                     try:
@@ -6843,10 +6879,12 @@ class AgentRunner:
                     await self.keeper.wrote(session, tc.id, mutation_plan.rel_path,
                                             mutation_plan.before, mutation_plan.proposed_bytes)
             else:
+                # What the person gave along with a message lies beside the project, where only looking is possible.
+                given = self.given.place_of(session_id, str(arguments.get("path") or "")) if tc.name in GIVEN_READS else None
                 execution = execute_tool_detailed(
-                    pinned_workspace,
+                    given[0] if given else pinned_workspace,
                     tc.name,
-                    arguments,
+                    {**arguments, "path": given[1]} if given else arguments,
                     widget_env=await self.widget_environment(session_id, run_id)
                     if tc.name == "run_command" and not is_rule else None,
                     on_output_delta=_on_output_delta if tc.name == "run_command" else None,

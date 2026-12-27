@@ -30,10 +30,8 @@ from .files import text as texts
 from .files.hiding import Values, looks_secret, without_secrets
 from .files.where import LARGEST, files_with_keys
 from .models import (
-    MAX_ATTACHMENT_SOURCE_CHARS,
     MAX_ATTACHMENT_TEXT_BYTES,
     MAX_ATTACHMENT_TITLE_CHARS,
-    MAX_MESSAGE_ATTACHMENTS,
     Asked,
     AgentMode,
     ApprovalRequest,
@@ -54,6 +52,7 @@ from .models import (
     ToolCallItem,
     UserQuestion,
     clamp_utf8_bytes,
+    within_limits,
 )
 from .preview.store import decode_pins, encode_pins, merge_pins_json
 
@@ -1049,7 +1048,7 @@ def _catalog(stored: str | None) -> CatalogSnapshot | None:
     return CatalogSnapshot.model_validate_json(stored) if stored else None
 
 
-_ATTACHMENT_SCHEMA_KEYS = frozenset({"kind", "title", "source", "text"})
+_ATTACHMENT_SCHEMA_KEYS = frozenset({"kind", "title", "source", "text", "size", "id"})
 
 
 def _scrub_attachment_node(value: Any, scrub: Callable[[str], str]) -> Any:
@@ -1074,8 +1073,9 @@ def _scrub_attachment_entry(item: MessageAttachment, scrub: Callable[[str], str]
     return {
         "kind": item.kind,
         "title": scrub(item.title)[:MAX_ATTACHMENT_TITLE_CHARS] if item.title else "",
-        "source": scrub(item.source)[:MAX_ATTACHMENT_SOURCE_CHARS] if item.source else "",
+        "source": scrub(item.source)[:item.longest_source] if item.source else "",
         "text": clamp_utf8_bytes(scrub(item.text), MAX_ATTACHMENT_TEXT_BYTES) if item.text else "",
+        **({"size": item.size, "id": item.id} if item.kind == "file" else {}),
     }
 
 
@@ -1088,7 +1088,7 @@ def _encode_attachments(
         return None
     cleaned = [
         _scrub_attachment_entry(item, scrub)
-        for item in attachments[:MAX_MESSAGE_ATTACHMENTS]
+        for item in within_limits(attachments)
     ]
     return json.dumps(cleaned)
 
@@ -1116,14 +1116,12 @@ def _decode_attachments(raw: str | None) -> list[MessageAttachment]:
             item.model_copy(
                 update={
                     "title": item.title[:MAX_ATTACHMENT_TITLE_CHARS],
-                    "source": item.source[:MAX_ATTACHMENT_SOURCE_CHARS],
+                    "source": item.source[:item.longest_source],
                     "text": clamp_utf8_bytes(item.text, MAX_ATTACHMENT_TEXT_BYTES),
                 }
             )
         )
-        if len(out) >= MAX_MESSAGE_ATTACHMENTS:
-            break
-    return out
+    return within_limits(out)
 
 
 def _merge_attachments_json(
@@ -1134,7 +1132,7 @@ def _merge_attachments_json(
 ) -> str | None:
     new_dicts = [
         _scrub_attachment_entry(item, scrub)
-        for item in attachments[:MAX_MESSAGE_ATTACHMENTS]
+        for item in within_limits(attachments)
     ]
     if not existing_raw:
         return json.dumps(new_dicts) if new_dicts else None
@@ -2311,6 +2309,26 @@ class Database:
             await self._configure_conn(conn)
             async with conn.execute("SELECT 1 FROM sessions WHERE workspace_path = ? LIMIT 1", (folder,)) as cur:
                 return await cur.fetchone() is not None
+
+    async def needs_given(self, session_id: str) -> bool:
+        """Whether the files that came along with messages of this session are needed still: by itself, or by one that went
+        on from it and names them."""
+        async with self._connect() as conn:
+            await self._configure_conn(conn)
+            async with conn.execute(
+                "SELECT EXISTS(SELECT 1 FROM sessions WHERE id = ?) OR EXISTS("
+                "SELECT 1 FROM messages WHERE attachments_json IS NOT NULL AND instr(attachments_json, ?) > 0)",
+                (session_id, f"/given/{session_id}/"),
+            ) as cur:
+                row = await cur.fetchone()
+        return bool(row and row[0])
+
+    async def given_moved(self, session_id: str, other: str) -> None:
+        """The messages of the other session name its own copies."""
+        await self._save_pair(
+            "UPDATE messages SET attachments_json = replace(attachments_json, ?, ?) WHERE session_id = ? AND attachments_json IS NOT NULL",
+            (f"/given/{session_id}/", f"/given/{other}/", other),
+        )
 
     async def load_typed(self) -> dict[str, bytes]:
         async with self._connect() as conn:

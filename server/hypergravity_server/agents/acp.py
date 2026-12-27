@@ -752,6 +752,8 @@ class AcpAgent:
                 or has_diff
             )
             session = await self._turn.session_now()
+            if not is_change and self._turn.is_given(name, _paths_of(step_data)):
+                return choose(True)
             if session.agent_mode in ("ask", "plan") or (
                 is_change and session.sandbox_policy == "read_only" and not session.bypass
             ):
@@ -765,10 +767,7 @@ class AcpAgent:
             raw = step_data.get("rawInput")
             if not isinstance(raw, dict):
                 raw = {}
-            paths = [str(item["path"]) for group in ("locations", "content") for item in step_data.get(group) or []
-                     if isinstance(item, dict) and item.get("path")]
-            paths += [v for k, v in raw.items() if isinstance(v, str)
-                      and (k.casefold().endswith("path") or k.casefold() in ("source", "destination", "from", "to"))]
+            paths = _paths_of(step_data)
             given = self._in_our_words(step_data)[1]
             command = str(given.get("command") or "") if name == "run_command" else None
             place = self._place_of(raw, command)
@@ -792,6 +791,15 @@ class AcpAgent:
                     raise
                 return {"outcome": {"outcome": "cancelled"}}
         return choose(allowed)
+
+
+def _paths_of(step: dict[str, Any]) -> list[str]:
+    """Every place that a step names, in whichever part of it."""
+    paths = [str(item["path"]) for group in ("locations", "content") for item in step.get(group) or []
+             if isinstance(item, dict) and item.get("path")]
+    raw = step.get("rawInput")
+    return paths + [v for k, v in (raw.items() if isinstance(raw, dict) else ()) if isinstance(v, str)
+                    and (k.casefold().endswith("path") or k.casefold() in ("source", "destination", "from", "to"))]
 
 
 def _auto_review(meta: Any) -> dict[str, Any]:

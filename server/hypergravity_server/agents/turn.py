@@ -30,7 +30,9 @@ from ..computer.local import do_in_apps
 from ..computer.tools import COMPUTER_TOOLS
 from ..db import utc_now
 from ..docs.extract import with_ocr_status
+from ..docs.extract import document_format
 from ..docs.tools import document_taint_source, read_document, validate_doc_tool_arguments
+from ..files.given import GIVEN_READS
 from ..files import env
 from ..git_run import GitProblem
 from ..guards import GuardSettings, check_file_emptied, emptied_message
@@ -47,7 +49,10 @@ from ..models import (
     UserQuestion,
 )
 from ..skills import SkillSecurityError, SkillSummary, discover_skills, use_skill
-from ..tools import origin_bytes, MAX_OUTPUT_CHARS, is_rule_protected_path, SKIP_DIRS, find_git_binary, starts_programs, truncate_output
+from ..tools import (
+    origin_bytes, MAX_OUTPUT_CHARS, is_rule_protected_path, SKIP_DIRS, find_git_binary, read_file, starts_programs, truncate_output,
+)
+from ..tools_web import wrap_external_content
 from ..work_agreed import AgreedMissing, WorkAgreed
 from ..work import clean_taint_source
 from ..work_details import Guard
@@ -1194,6 +1199,12 @@ class AgentTurn:
         saved = await keep_ignored(session.workspace_path, session.id, name, path, self.scrub_text)
         return saved and runtime.saved_before == name
 
+    def is_given(self, name: str, paths: Sequence[Any]) -> bool:
+        """Looking at a file that the person sent along with a message. Giving it was the yes."""
+        return name in GIVEN_READS and bool(paths) and all(
+            isinstance(path, str) and self._runner.given.place_of(self.session.id, path) for path in paths
+        )
+
     async def may(
         self,
         id: str,
@@ -1212,11 +1223,13 @@ class AgentTurn:
         if known is None:
             return False
         message, tool = known
+        given = json.loads(tool.arguments_json)
+        paths = [given.get("path"), *(given.get("others") or [])]
+        if self.is_given(tool.name, paths):
+            return True
         if session.agent_mode in ("ask", "plan"):
             await self.refuse_step(id, "Blocked: this session may only look.")
             return False
-        given = json.loads(tool.arguments_json)
-        paths = [given.get("path"), *(given.get("others") or [])]
         if ((command and update_paths.mentions(command, folder or self.folder))
                 or any(path and update_paths.protected(str(path), self.folder, parents=tool.name in _CHANGES)
                        for path in paths)):
@@ -1871,19 +1884,21 @@ class AgentTurn:
     async def _proxy_read_document(self, arguments: dict[str, Any]) -> tuple[str, bool]:
         session = await self.session_now()
         args = validate_doc_tool_arguments("read_document", arguments)
+        given = self._runner.given.place_of(session.id, args["path"])
+        folder, asked = given or (session.workspace_path, args["path"])
         proxy_id = f"proxy_{uuid.uuid4().hex[:8]}"
         await self.step(proxy_id, "read_document", args)
         try:
             try:
                 output = await with_ocr_status(
-                    asyncio.to_thread(read_document, session.workspace_path, **args),
+                    asyncio.to_thread(self._read_document, folder, {**args, "path": asked}, given is not None),
                     lambda line: self.status("running_tool", line),
                 )
             except (ValueError, OSError) as exc:
                 message = self.scrub_text(str(exc) if isinstance(exc, ValueError) else words.DOC_UNREADABLE)
                 await self.end_step(proxy_id, output=message, worked=False)
                 return message, True
-            source = document_taint_source(args["path"], session.workspace_path)
+            source = document_taint_source(asked, folder)
             await self._record_taint_now(session.id, self.scrub_text(source))
             cleaned = self.scrub_text(output)
             await self.end_step(proxy_id, output=cleaned)
@@ -1891,6 +1906,15 @@ class AgentTurn:
         except asyncio.CancelledError:
             await self.refuse_step(proxy_id, words.YOU_STOPPED_IT)
             raise
+
+    @staticmethod
+    def _read_document(folder: str, args: dict[str, Any], is_given: bool) -> str:
+        """An agent that stays in its folder can only open a file from outside with this, so there it reads plain text too."""
+        if is_given and document_format(args["path"]) is None:
+            first = args["row_start"]
+            text = read_file(folder, args["path"], first, max(args["row_end"], first + 249))
+            return wrap_external_content(text, f"file:{args['path']}", limit=MAX_OUTPUT_CHARS)
+        return read_document(folder, **args)
 
     async def _proxy_describe_tool(self, arguments: dict[str, Any]) -> tuple[str, bool]:
         await self._ensure_nets()

@@ -23,6 +23,7 @@ from ..rights import allow, caller_rights, require_rights
 from ..sure import recheck
 from .asked import Asked
 from .finding import Finder
+from .given import MOST_AT_ONCE, Given
 from .keys import Keys
 from .losses import Losses
 from .pages import MOST_WATCHED, Files, Place
@@ -55,6 +56,11 @@ class RenameRequest(BaseModel):
 
 class PathRequest(BaseModel):
     path: _Path
+
+
+class GivenRequest(BaseModel):
+    name: Annotated[str, Field(min_length=1, max_length=1000)]
+    size: Annotated[int, Field(ge=0)]
 
 
 class UndoRequest(BaseModel):
@@ -332,6 +338,10 @@ def register_file_routes(
         found: Keys = request.app.state.keys
         return found
 
+    def given(request: Request) -> Given:
+        found: Given = request.app.state.agent.given
+        return found
+
     def losses(request: Request) -> Losses:
         found: Losses = request.app.state.losses
         return found
@@ -459,7 +469,35 @@ def register_file_routes(
 
     @app.get("/api/files/folder", dependencies=look_guards)
     async def list_folder(place: OwnPlace, request: Request, path: str = "") -> dict[str, Any]:
-        return await finder(request).folder(place, path)
+        found = await finder(request).folder(place, path)
+        if place.session and place.session.without_project and not path:
+            came_along = await given(request).untouched(place.session)
+            for entry in found["entries"]:
+                entry["is_given"] = entry["name"] in came_along
+        return found
+
+    @app.post("/api/given", dependencies=all_guards)
+    async def begin_file(body: GivenRequest, request: Request) -> dict[str, Any]:
+        """A file that will go along with a message. Its parts follow, and then the message names it."""
+        return await given(request).begin(body.name, body.size)
+
+    @app.get("/api/given/{id}", dependencies=all_guards)
+    async def how_much_came(id: str, request: Request) -> dict[str, Any]:
+        return await given(request).add(id, 0, b"")
+
+    @app.put("/api/given/{id}", dependencies=all_guards)
+    async def add_part(id: str, request: Request, at: Annotated[int, Query(ge=0)] = 0) -> dict[str, Any]:
+        part = bytearray()
+        async for piece in request.stream():
+            part += piece
+            if len(part) > MOST_AT_ONCE:
+                raise Refused(413, words.MESSAGE_TOO_LARGE)
+        return await given(request).add(id, at, bytes(part))
+
+    @app.delete("/api/given/{id}", dependencies=all_guards)
+    async def drop_file(id: str, request: Request) -> dict[str, Any]:
+        await given(request).drop(id)
+        return {"deleted": True}
 
     @app.get("/api/env", dependencies=look_guards)
     async def names_and_values(place: OwnPlace, request: Request) -> dict[str, Any]:

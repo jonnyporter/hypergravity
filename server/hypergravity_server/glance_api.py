@@ -204,6 +204,15 @@ def register_glance_routes(app: FastAPI, require_auth: Guard) -> None:
                 return _ok({"state": "busy"})
             content = body.content
             images: list[str] = []
+            worker = body.worker_message.worker if body.worker_message else None
+            files: list[dict[str, Any]] = []
+            if with_files := body.file_message:
+                if content is not None or not all(
+                    image.startswith(("data:image/jpeg;base64,", "data:image/png;base64,")) for image in with_files.images
+                ):
+                    return _ok({"state": "blocked"})
+                content, images, worker = with_files.content, with_files.images, with_files.worker
+                files = [{"kind": "file", **one.model_dump()} for one in with_files.files]
             if picture := body.picture_message:
                 if content is not None or not all(
                     image.startswith(("data:image/jpeg;base64,", "data:image/png;base64,")) for image in picture.images
@@ -218,17 +227,15 @@ def register_glance_routes(app: FastAPI, require_auth: Guard) -> None:
                 content, images = directed.content, directed.images
             if content is None:
                 return _ok(result)
-            if not content.strip() and not images:
+            if not content.strip() and not images and not files:
                 return _ok({"state": "blocked"})
-            await agent.handle_user_message(
-                session_id, content, images, delivery=body, worker=directed.worker if directed else None
-            )
+            await agent.handle_user_message(session_id, content, images, delivery=body, worker=worker, attachments=files)
             async with state.db._connect() as conn:
                 result = await body.status(conn, session_id)
             if result["state"] != "ready":
                 return _ok(result)
-            if directed:
-                current = await agent.turn_worker(session_id, directed.worker)
+            if worker:
+                current = await agent.turn_worker(session_id, worker)
                 if not current or current.blocked:
                     return _ok({"state": "blocked", "blocked": current.blocked if current else words.NOT_OFFERED})
             return _ok({"state": "blocked"})

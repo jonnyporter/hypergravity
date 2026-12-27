@@ -171,6 +171,7 @@ async def split(request: Request, sid: str, body: Point) -> dict[str, Any]:
             )
         except branch_store.Changed:
             raise HTTPException(409, words.PARTIAL_REWIND if plan.files else words.THREAD_CHANGED) from None
+        await state.agent.given.follow(sid, child)
         keeper.forked(child, title, fork)
         keeper.tell(sid)
         await state.agent.broadcaster.broadcast(sid, {"type": "conversation_changed"})

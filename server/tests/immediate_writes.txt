@@ -21,6 +21,11 @@ POST rules/{}/steps/{}/decide secrets/{} sessions/{}/comments sessions/{}/messag
 POST sessions/{}/outbox
 PUT files/save sessions/{}/fine widgets/{}
 
+# A copy of a file that goes along with a message. The message names it, and until then it can be taken off again.
+DELETE given/{}
+POST given
+PUT given/{}
+
 # Local settings, organization, notifications and presence. Auto has its own local mode question.
 DELETE devices/me/push
 PATCH groups/{} models/settings night/settings settings workers/settings
