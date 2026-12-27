@@ -17845,7 +17845,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Add your Bitbucket Cloud key in Trackers on your Mac."
+            "value": "Add your Bitbucket Cloud key in Task tools on your Mac."
           }
         }
       }
@@ -28438,7 +28438,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Trackers"
+            "value": "Task tools"
           }
         }
       },
@@ -28450,7 +28450,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No trackers connected"
+            "value": "No task tools connected"
           }
         }
       }
@@ -28583,7 +28583,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Signs in with the tracker’s CLI, OAuth, or a scoped key saved in Keychain. Hypergravity never sees your password."
+            "value": "Signs in with the tool’s own sign-in, or a scoped key saved in Keychain. Hypergravity never sees your password."
           }
         }
       },
@@ -28672,7 +28672,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Update Hypergravity on your Mac to manage trackers."
+            "value": "Update Hypergravity on your Mac to manage task tools."
           }
         }
       }
@@ -38663,7 +38663,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Only while a session is working. A sleeping Mac can’t be reached from your phone. The screen may go dark."
+            "value": "Your phone can reach the Mac while work runs. The screen may go dark. With nothing running, the Mac sleeps as usual and can’t be reached."
           }
         }
       },
@@ -52666,7 +52666,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Session copies"
+            "value": "Copies of projects"
           }
         }
       }
@@ -52677,7 +52677,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Checkpoint objects"
+            "value": "Saved checkpoints"
           }
         }
       }
@@ -52688,7 +52688,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Saved model states"
+            "value": "Model memory kept for speed"
           }
         }
       }
@@ -52699,7 +52699,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Clear saved states"
+            "value": "Clear"
           }
         }
       }
@@ -52710,7 +52710,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pack Git objects"
+            "value": "Make smaller"
           }
         }
       }
@@ -52721,7 +52721,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pack older results"
+            "value": "Make smaller"
           }
         }
       }
@@ -52732,7 +52732,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Clear build caches"
+            "value": "Clear build files"
           }
         }
       }
@@ -52919,7 +52919,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Check for updates"
+            "value": "Check automatically"
           }
         }
       }
@@ -52941,7 +52941,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Check now"
+            "value": "Check for updates"
           }
         }
       }
@@ -53007,7 +53007,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This copy is updated by hand."
+            "value": "This build doesn’t update itself."
           }
         }
       }
@@ -55131,6 +55131,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "What do you want to work on?"
+          }
+        }
+      }
+    },
+    "Agents.addAgain": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can add it again later."
+          }
+        }
+      }
+    },
+    "Screen.nextPromptNote": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shows a likely next message above the box. Nothing is sent by itself."
           }
         }
       }

@@ -139,7 +139,7 @@ private struct GeneralPage: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.vertical, 8)
             }
-            SwitchRow(title: Copy.Screen.nextPrompt, isOn: $suggests)
+            SwitchRow(title: Copy.Screen.nextPrompt, note: Copy.Screen.nextPromptNote, isOn: $suggests)
             SwitchRow(title: MacWords.staysInMenuBar, note: MacWords.staysInMenuBarNote, isOn: $preferences.showsMenuBarItem)
             SwitchRow(
                 title: Copy.Screen.labelKeepMacAwakeWhileWorking,
@@ -393,6 +393,7 @@ private struct AgentsPage: View {
     @State private var accountSheetMaker: String?
     @State private var showsACPSheet = false
     @State private var endpointSheetMode: EndpointSheetMode?
+    @State private var pendingRemoval: PendingRemoval?
     @State private var rowProblem: String?
     @State private var copiedText: String?
 
@@ -435,6 +436,12 @@ private struct AgentsPage: View {
         }
         .sheet(isPresented: $showsACPSheet) {
             AddACPSheet()
+        }
+        .sheet(item: $pendingRemoval) { target in
+            SureLocal(Sure(title: target.title, action: Copy.Agents.remove, facts: [],
+                           undo: Copy.Agents.addAgain, reversible: true, destructive: true)) {
+                performRemoval(target)
+            }
         }
         .sheet(item: $endpointSheetMode) { mode in
             switch mode {
@@ -490,7 +497,7 @@ private struct AgentsPage: View {
             agentInfoBlock(account, trailingAction: {
                 if !app.isOldHelper && !app.agentManagementUnsupported {
                     Button(Copy.Agents.remove) {
-                        performRemoval(.account(account))
+                        pendingRemoval = .account(account)
                     }
                     .buttonStyle(.macQuiet(HG.bad))
                     .disabled(managementDisabled)
@@ -517,7 +524,7 @@ private struct AgentsPage: View {
                             agentInfoBlock(account, trailingAction: {
                                 if !app.isOldHelper && !app.agentManagementUnsupported {
                                     Button(Copy.Agents.remove) {
-                                        performRemoval(.account(account))
+                                        pendingRemoval = .account(account)
                                     }
                                     .buttonStyle(.macQuiet(HG.bad))
                                     .disabled(managementDisabled)
@@ -583,7 +590,7 @@ private struct AgentsPage: View {
                         agentInfoBlock(agent, trailingAction: {
                             if !app.isOldHelper && !app.agentManagementUnsupported {
                                 Button(Copy.Agents.remove) {
-                                    performRemoval(.acp(agent))
+                                    pendingRemoval = .acp(agent)
                                 }
                                 .buttonStyle(.macQuiet(HG.bad))
                                 .disabled(managementDisabled)
@@ -700,7 +707,7 @@ private struct AgentsPage: View {
         .disabled(managementDisabled)
         .fixedSize()
         Button(Copy.Agents.remove) {
-            performRemoval(.endpoint(endpoint))
+            pendingRemoval = .endpoint(endpoint)
         }
         .buttonStyle(.macQuiet(HG.bad))
         .disabled(managementDisabled)

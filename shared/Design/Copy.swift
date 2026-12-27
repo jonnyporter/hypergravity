@@ -195,13 +195,13 @@ enum Copy {
         static var diskUse: String { tr("List.diskUse", "Space on this Mac") } // words: draft
         static var measure: String { tr("List.measure", "Check again") } // words: draft
         static var storedChats: String { tr("List.storedChats", "Conversations and history") } // words: draft
-        static var storedCopies: String { tr("List.storedCopies", "Session copies") } // words: draft
-        static var storedGit: String { tr("List.storedGit", "Checkpoint objects") } // words: draft
-        static var storedStates: String { tr("List.storedStates", "Saved model states") } // words: draft
-        static var clearStates: String { tr("List.clearStates", "Clear saved states") } // words: draft
-        static var packGit: String { tr("List.packGit", "Pack Git objects") } // words: draft
-        static var packChats: String { tr("List.packChats", "Pack older results") } // words: draft
-        static var clearBuilds: String { tr("List.clearBuilds", "Clear build caches") } // words: draft
+        static var storedCopies: String { tr("List.storedCopies", "Copies of projects") } // words: draft
+        static var storedGit: String { tr("List.storedGit", "Saved checkpoints") } // words: draft
+        static var storedStates: String { tr("List.storedStates", "Model memory kept for speed") } // words: draft
+        static var clearStates: String { tr("List.clearStates", "Clear") } // words: draft
+        static var packGit: String { tr("List.packGit", "Make smaller") } // words: draft
+        static var packChats: String { tr("List.packChats", "Make smaller") } // words: draft
+        static var clearBuilds: String { tr("List.clearBuilds", "Clear build files") } // words: draft
         static var doctor: String { tr("List.doctor", "Health check") } // words: draft
         static var runChecks: String { tr("List.runChecks", "Check this Mac") } // words: draft
         static var fix: String { tr("List.fix", "Try safe repairs") } // words: draft
@@ -1099,6 +1099,7 @@ enum Copy {
         static var addAccountNote: String { tr("Agents.addAccountNote", "Each account keeps its own sign-in folder. Hypergravity never reads your password or login.") }
         // words: draft
         /// Where: note when an agent cannot use a separate sign-in folder. Longest: 70.
+        static var addAgain: String { tr("Agents.addAgain", "You can add it again later.") } // words: draft
         static var accountUnsupported: String { tr("Agents.accountUnsupported", "This agent doesn’t support separate sign-in folders yet.") }
         // words: draft
         /// Where: confirmation question before removing an account.
@@ -3409,7 +3410,7 @@ enum Copy {
     }
 
     enum PullRequest {
-        static var bitbucketSignIn: String { tr("PullRequest.bitbucketSignIn", "Add your Bitbucket Cloud key in Trackers on your Mac.") } // words: draft
+        static var bitbucketSignIn: String { tr("PullRequest.bitbucketSignIn", "Add your Bitbucket Cloud key in Task tools on your Mac.") } // words: draft
         // words: draft
         static func tab(_ number: Int) -> String { tr("PullRequest.tab", "PR {1}", "\(number)") }
         // words: draft
@@ -6170,9 +6171,9 @@ enum Copy {
 
         // words: draft
         /// Where: Trackers settings heading, empty state, and actions. Longest: 32.
-        static var trackersTitle: String { tr("MovingIn.trackersTitle", "Trackers") }
+        static var trackersTitle: String { tr("MovingIn.trackersTitle", "Task tools") }
         // words: draft
-        static var trackersEmpty: String { tr("MovingIn.trackersEmpty", "No trackers connected") }
+        static var trackersEmpty: String { tr("MovingIn.trackersEmpty", "No task tools connected") }
         // words: draft
         static var trackersChecking: String { tr("MovingIn.trackersChecking", "Checking sign-in status") }
         // words: draft
@@ -6198,7 +6199,7 @@ enum Copy {
         static var trackersBitbucketNoIssues: String { tr("MovingIn.trackersBitbucketNoIssues", "Issues aren’t enabled on this Bitbucket repository.") }
         // words: draft
         /// Where: tracker authentication note and states. Longest: 120.
-        static var trackersAuthNote: String { tr("MovingIn.trackersAuthNote", "Signs in with the tracker’s CLI, OAuth, or a scoped key saved in Keychain. Hypergravity never sees your password.") }
+        static var trackersAuthNote: String { tr("MovingIn.trackersAuthNote", "Signs in with the tool’s own sign-in, or a scoped key saved in Keychain. Hypergravity never sees your password.") }
         // words: draft
         static var trackersKeySaved: String { tr("MovingIn.trackersKeySaved", "Key saved in Keychain") }
         // words: draft
@@ -6214,7 +6215,7 @@ enum Copy {
         // words: draft
         static var trackersUnavailable: String { tr("MovingIn.trackersUnavailable", "Unavailable") }
         // words: draft
-        static var trackersUpdateMac: String { tr("MovingIn.trackersUpdateMac", "Update Hypergravity on your Mac to manage trackers.") }
+        static var trackersUpdateMac: String { tr("MovingIn.trackersUpdateMac", "Update Hypergravity on your Mac to manage task tools.") }
         // words: draft
         static var trackersOriginChangeWarning: String { tr("MovingIn.trackersOriginChangeWarning", "Changing this address removes the saved key and sign-in.") }
         // words: draft
@@ -10050,6 +10051,7 @@ extension Copy {
     enum Screen {
         static var tabKey: String { tr("Screen.tabKey", "tab") } // words: draft
         static var nextPrompt: String { tr("Screen.nextPrompt", "Suggest the next message") } // words: draft
+        static var nextPromptNote: String { tr("Screen.nextPromptNote", "Shows a likely next message above the box. Nothing is sent by itself.") } // words: draft
         static var fixFailedPrompt: String { tr("Screen.fixFailedPrompt", "Fix the failed check") } // words: draft
         static var planPrompt: String { tr("Screen.planPrompt", "Continue with") } // words: draft
         static var questionPrompt: String { tr("Screen.questionPrompt", "Please clarify this question") } // words: draft
@@ -10585,7 +10587,7 @@ extension Copy {
         static var labelOnlyRemoteHttpsAddressesCanBeSet: String { tr("Screen.labelOnlyRemoteHttpsAddressesCanBeSet", "Only remote HTTPS addresses can be set from your iPhone.") }
         static var labelOnlyTheFirstPartOfThisFile: String { tr("Screen.labelOnlyTheFirstPartOfThisFile", "Only the first part of this file is shown.") }
         static var labelOnlyWhenIdle: String { tr("Screen.labelOnlyWhenIdle", "Only when idle") }
-        static var labelOnlyWhileASessionIsWorkingA: String { tr("Screen.labelOnlyWhileASessionIsWorkingA", "Only while a session is working. A sleeping Mac can’t be reached from your phone. The screen may go dark.") }
+        static var labelOnlyWhileASessionIsWorkingA: String { tr("Screen.labelOnlyWhileASessionIsWorkingA", "Your phone can reach the Mac while work runs. The screen may go dark. With nothing running, the Mac sleeps as usual and can’t be reached.") }
         static var labelOpen: String { tr("Screen.labelOpen", "Open") }
         static var labelOpenLmStudio: String { tr("Screen.labelOpenLmStudio", "Open LM Studio") }
         static var labelOpenLoginItems: String { tr("Screen.labelOpenLoginItems", "Open Login Items") }
@@ -11772,15 +11774,15 @@ extension Copy {
         static var foreign: String { tr("Updates.foreign", "Another app has this name in Applications. Check it in Finder before trying again.") }  // words: draft
         static var updates: String { tr("Updates.updates", "Updates") }  // words: draft
         static var menu: String { tr("Updates.menu", "Check for Updates…") }  // words: draft
-        static var automatic: String { tr("Updates.automatic", "Check for updates") }  // words: draft
+        static var automatic: String { tr("Updates.automatic", "Check automatically") }  // words: draft
         static var privacy: String { tr("Updates.privacy", "Once a day the app asks for one public file. It sends no details about you or this Mac.") }  // words: draft
-        static var check: String { tr("Updates.check", "Check now") }  // words: draft
+        static var check: String { tr("Updates.check", "Check for updates") }  // words: draft
         static var look: String { tr("Updates.look", "Review update") }  // words: draft
         static var stop: String { tr("Updates.stop", "Stop") }  // words: draft
         static var later: String { tr("Updates.later", "Later") }  // words: draft
         static var skip: String { tr("Updates.skip", "Skip this version") }  // words: draft
         static var now: String { tr("Updates.now", "Stop work and update now") }  // words: draft
-        static var manual: String { tr("Updates.manual", "This copy is updated by hand.") }  // words: draft
+        static var manual: String { tr("Updates.manual", "This build doesn’t update itself.") }  // words: draft
         static var move: String { tr("Updates.move", "Install in Applications") }  // words: draft
         static var moveFirst: String { tr("Updates.moveFirst", "Install this copy in Applications to get updates.") }  // words: draft
         static var website: String { tr("Updates.website", "The app can’t be replaced here. Download the new version from the website.") }  // words: draft

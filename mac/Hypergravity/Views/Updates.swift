@@ -59,7 +59,7 @@ struct UpdatePanel: View {
         MacLabel(Copy.Updates.updates).padding(.top, 24).padding(.bottom, 6)
         switch phase {
         case .manual, .disabled, .readOnly:
-            MacRowText(title: line, noteLines: nil).padding(.vertical, 10)
+            MacRowText(title: Copy.Screen.labelVersion(AboutView.version), note: line, noteLines: nil).padding(.vertical, 10)
         case .move:
             HStack {
                 MacRowText(title: line, noteLines: nil)
@@ -71,8 +71,7 @@ struct UpdatePanel: View {
             SwitchRow(title: Copy.Updates.automatic, note: Copy.Updates.privacy, hasRule: false,
                       isOn: Binding(get: { automatic }, set: toggle)).disabled(working)
             HStack(spacing: 12) {
-                Text(verbatim: line).type(.macRow).foregroundStyle(HG.ink)
-                    .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                MacRowText(title: Copy.Screen.labelVersion(AboutView.version), note: line, noteLines: nil)
                 if phase.stoppable {
                     Button(Copy.Updates.stop, .stop, action: stop).buttonStyle(.macPill(isFilled: false, height: 28))
                 } else {

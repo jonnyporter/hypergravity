@@ -19,6 +19,7 @@ struct ThisMacPage: View {
     @State private var storage: MacStorage?
     @State private var busy = false
     @State private var notice: String?
+    @State private var toClear: MacStorage.Project?
 
     private struct Change: Encodable {
         enum Kind: String, Encodable { case conversations, kept, checkpoints }
@@ -44,7 +45,7 @@ struct ThisMacPage: View {
                     row(Copy.List.storedCopies, storage.copies) {}
                     ForEach(storage.projects.filter { $0.copies.clearableBytes > 0 }) { project in
                         projectRow(project) {
-                            Button(Copy.List.clearBuilds) { clear(project) }
+                            Button(Copy.List.clearBuilds) { toClear = project }
                         }
                     }
                     row(Copy.List.storedGit, storage.checkpoints) {}
@@ -59,6 +60,12 @@ struct ThisMacPage: View {
                 }
                 if let notice { Text(notice).type(.macBody).padding(.top, 12) }
             }.disabled(busy || app.client == nil)
+        }
+        .sheet(item: $toClear) { project in
+            ClearCachesSheet(space: project.copies, onCancel: { toClear = nil }, onConfirm: {
+                toClear = nil
+                clear(project)
+            })
         }
         .task(id: app.isConnected) {
             storage = nil
