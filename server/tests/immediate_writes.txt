@@ -13,7 +13,7 @@ POST models/load/cancel night/pause rules/suggestions/{}/never rules/suggestions
 
 # Ordinary messages, local edits, drafts and answers. Saving checks the file version.
 PATCH sessions/{}/agreed sessions/{}/comments/{} sessions/{}/parts/include sessions/{}/steers/{}
-POST snippets env/make env/show files/new files/rename files/undo guests/suggest project/issues questions/{}
+POST project/icon snippets env/make env/show files/new files/rename files/undo guests/suggest project/issues questions/{}
 POST rules/{}/steps/{}/decide secrets/{} sessions/{}/comments sessions/{}/messages sessions/{}/suggestions/{}
 POST sessions/{}/outbox
 PUT files/save sessions/{}/fine widgets/{}

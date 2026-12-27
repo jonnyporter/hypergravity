@@ -167,6 +167,7 @@ struct ProjectView: View {
         let name = work?.picture?.name ?? PathWords.name(path)
         let shortPath = PathWords.short(work?.picture?.path ?? path)
         return TopBar(height: typeSize.isAccessibilitySize ? 68 : 52) {
+            ProjectIcon(path: path, name: name, client: app.client, editable: true)
             Group {
                 if typeSize.isAccessibilitySize {
                     VStack(alignment: .leading, spacing: 2) {

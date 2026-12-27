@@ -1,6 +1,39 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Project.chooseIcon": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose project picture"
+          }
+        }
+      }
+    },
+    "Project.removeIcon": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove project picture"
+          }
+        }
+      }
+    },
+    "Project.badIcon": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a PNG or JPEG up to 256 KB and 2048 pixels per side."
+          }
+        }
+      }
+    },
     "Screen.nextPrompt": {
       "extractionState": "manual",
       "localizations": {

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Coroutine
+import asyncio
+import base64
 import os
 from typing import Annotated, Any, Literal
 
@@ -10,7 +12,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi import Path as PathParam
 from pydantic import BaseModel, Field
 
-from . import words
+from . import project_icons, words
 from .clone_project import ClonePlan, CloneRequest, Clones
 from .files.pages import Place
 from .git_api import Session
@@ -25,6 +27,10 @@ from .work_api import ProjectFolder, _checked_project
 from .work_requests import SessionRequestDetail
 from .work_texts import Draft, DraftRequest, WorkTexts
 from .work_why import NOTE_MISSING, WhyLine
+
+
+class IconChange(BaseModel, extra="forbid"):
+    image: str = Field(max_length=350000)
 
 
 class Snippet(BaseModel, extra="forbid"):
@@ -104,6 +110,34 @@ def register_project_routes(app: FastAPI, require_auth: Callable[..., Any]) -> N
     look = [Depends(require_auth), allow("look")]
     change = [Depends(require_auth), allow("all")]
     here = [Depends(require_auth), Depends(require_this_mac), allow("mac_only")]
+
+    async def known_folder(path: str) -> None:
+        if not any(app.state.work.project_of(s) == path for s in await app.state.db.list_sessions()):
+            raise HTTPException(404, words.NO_KNOWN_PROJECT)
+
+    @app.get("/api/project/icon", dependencies=look)
+    async def get_icon(path: ProjectFolder) -> dict[str, str]:
+        await known_folder(path)
+        db = app.state.db
+        saved = await db.project_icon(path)
+        if saved is None:
+            saved = await asyncio.to_thread(project_icons.discover, path)
+            if saved:
+                await db.save_icon(path, saved, automatic=True)
+                saved = await db.project_icon(path)
+        return {"image": saved or ""}
+
+    @app.post("/api/project/icon", dependencies=change)
+    async def choose_icon(path: ProjectFolder, body: IconChange) -> dict[str, str]:
+        await known_folder(path)
+        try:
+            picture = project_icons.picture(base64.b64decode(body.image, validate=True))
+        except ValueError:
+            picture = ""
+        if body.image and not picture:
+            raise HTTPException(422, words.DOC_UNREADABLE)
+        await app.state.db.save_icon(path, picture)
+        return {"image": picture}
 
     @app.get("/api/snippets", dependencies=change)
     async def snippets() -> dict[str, str]:

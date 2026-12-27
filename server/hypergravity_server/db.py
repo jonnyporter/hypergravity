@@ -322,6 +322,8 @@ CREATE TABLE IF NOT EXISTS search_index_map (
 CREATE INDEX IF NOT EXISTS idx_search_index_map_session
     ON search_index_map(session_id);
 
+CREATE TABLE IF NOT EXISTS project_icons (path TEXT PRIMARY KEY, picture TEXT NOT NULL);
+
 CREATE TABLE IF NOT EXISTS snippets (name TEXT PRIMARY KEY COLLATE NOCASE, body TEXT NOT NULL);
 
 CREATE TABLE IF NOT EXISTS search_meta (
@@ -2419,6 +2421,18 @@ class Database:
                 await conn.commit()
 
         await self._run_write(_op)
+
+    async def project_icon(self, path: str) -> str | None:
+        async with self._connect() as conn:
+            await self._configure_conn(conn)
+            async with conn.execute("SELECT picture FROM project_icons WHERE path=?", (path,)) as cur:
+                row = await cur.fetchone()
+                return str(row[0]) if row else None
+
+    async def save_icon(self, path: str, picture: str, *, automatic: bool = False) -> None:
+        statement = ("INSERT OR IGNORE INTO project_icons VALUES (?, ?)" if automatic
+                     else "INSERT OR REPLACE INTO project_icons VALUES (?, ?)")
+        await self._save_pair(statement, (path, picture))
 
     async def snippets(self) -> dict[str, str]:
         return await self._load_pairs("SELECT name, body FROM snippets ORDER BY name COLLATE NOCASE")

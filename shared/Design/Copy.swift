@@ -2442,6 +2442,9 @@ enum Copy {
     // MARK: - The project page
 
     enum Project {
+        static var chooseIcon: String { tr("Project.chooseIcon", "Choose project picture") } // words: draft
+        static var removeIcon: String { tr("Project.removeIcon", "Remove project picture") } // words: draft
+        static var badIcon: String { tr("Project.badIcon", "Choose a PNG or JPEG up to 256 KB and 2048 pixels per side.") } // words: draft
         static var ignoredMissing: String { tr("Project.ignoredMissing", "Can’t restore these ignored files") }  // words: draft
         static var checkpointLimit: String { tr("Project.checkpointLimit", "Private files and ignored files outside the checkpoint can’t be restored.") }  // words: draft
         static var ignoredHint: String { tr("Project.ignoredHint", "One path per line, inside this project. Saved for future checkpoints. Leave out private files.") }  // words: draft

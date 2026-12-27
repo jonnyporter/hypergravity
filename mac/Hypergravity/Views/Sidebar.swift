@@ -502,7 +502,12 @@ struct Sidebar: View {
                 Button {
                     if app.supportsProjects, let path = projectPath(of: group) { window.showProject(path) }
                 } label: {
-                    MacLabel(group.title, trailing: CountWords.number(group.count))
+                    HStack(spacing: 6) {
+                        if let path = projectPath(of: group) {
+                            ProjectIcon(path: path, name: group.title, client: app.client)
+                        }
+                        MacLabel(group.title, trailing: CountWords.number(group.count))
+                    }
                 }
                 .buttonStyle(.row)
                 .disabled(!app.supportsProjects)
@@ -1944,6 +1949,7 @@ struct SessionTime: View {
 
 /// A quiet project entry reused by the sidebar and search panel.
 struct SidebarProjectRow: View {
+    @Environment(AppModel.self) private var app
     let project: ProjectRow
     let isOpen: Bool
     var showsPath = false
@@ -1959,6 +1965,7 @@ struct SidebarProjectRow: View {
                         .foregroundStyle(HG.muted)
                         .frame(width: 6)
                 }
+                ProjectIcon(path: project.path, name: project.name, client: app.client)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(verbatim: project.name)
                         .type(isOpen && !showsPath ? .macRowStrong : .macRow)

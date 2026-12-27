@@ -1907,3 +1907,31 @@ def test_shared_snippets(home: Home) -> None:
         home.api("POST", "/api/snippets", json={"name": name, "text": text})
     assert home.api("GET", "/api/snippets") == {"review": "Check both apps"}
     assert home.api("POST", "/api/snippets", json={"name": "review", "text": "Check both apps", "remove": True}) == {}
+
+
+def test_project_icon(home: Home) -> None:
+    import base64
+    from hypergravity_server.project_icons import discover
+
+    folder = home.folder("art")
+    encoded = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
+    png = base64.b64decode(encoded)
+    (folder / "logo.png").write_bytes(b"<svg><script/></svg>")
+    (folder / "favicon.png").write_bytes(png * 5000)
+    (folder / "private.png").write_bytes(png)
+    (folder / "logo.jpg").symlink_to(folder / "private.png")
+    assert not discover(str(folder))
+    mark = folder / "App/Assets.xcassets/AppIcon.appiconset/Icon.png"
+    mark.parent.mkdir(parents=True)
+    mark.write_bytes(png)
+    home.api("POST", "/api/sessions", json={"workspace_path": str(folder)})
+    route = "/api/project/icon"
+    query = {"path": str(folder)}
+    expected = {"image": "data:image/png;base64," + encoded}
+    assert home.api("GET", route, params=query) == expected
+    mark.unlink()
+    assert home.api("GET", route, params=query) == expected
+    assert home.api("POST", route, params=query, json={"image": ""}) == {"image": ""}
+    mark.write_bytes(png)
+    assert home.api("GET", route, params=query) == {"image": ""}
+    assert home.api("POST", route, params=query, json={"image": encoded}) == expected

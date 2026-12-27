@@ -658,6 +658,9 @@ private struct BusyHome: View {
                 HStack(alignment: .center, spacing: 8) {
                     Chevron(direction: isCollapsed ? .forward : .down, width: 6, lineWidth: 1.4)
                         .foregroundStyle(HG.dim)
+                    if case let .project(path) = group.kind {
+                        ProjectIcon(path: path, name: group.title, client: appState.apiClient)
+                    }
                     SectionLabel(group.title, trailing: CountWords.number(group.count))
                 }
                 .frame(minHeight: 44, alignment: .leading)

@@ -220,3 +220,99 @@ enum ImageEncodingHelper {
         return mutableData as Data
     }
 }
+
+extension ImageEncodingHelper {
+    static func projectThumbnail(_ data: Data) -> CGImage? {
+        guard data.count <= 262144,
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let type = CGImageSourceGetType(source) as String?,
+              [UTType.png.identifier, UTType.jpeg.identifier, UTType.ico.identifier].contains(type),
+              (1...32).contains(CGImageSourceGetCount(source)),
+              let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = info[kCGImagePropertyPixelWidth] as? Int, (1...2048).contains(width),
+              let height = info[kCGImagePropertyPixelHeight] as? Int, (1...2048).contains(height)
+        else { return nil }
+        return downsampleCGImage(from: data, maxPixelSize: 96)
+    }
+}
+
+struct ProjectIcon: View {
+    let path: String
+    let name: String
+    let client: APIClient?
+    var editable = false
+    @State private var image: CGImage?
+    @State private var choosing = false
+    @State private var removing = false
+    @State private var problem: String?
+    @State private var revision = 0
+    private static let changed = Notification.Name("ProjectPictureChanged")
+
+    var body: some View {
+        Group {
+            if editable {
+                Menu {
+                    Button(Copy.Project.chooseIcon) { choosing = true }
+                    if image != nil {
+                        Button(Copy.Project.removeIcon, role: .destructive) { removing = true }
+                    }
+                } label: { mark }
+                #if os(macOS)
+                .menuStyle(.borderlessButton).menuIndicator(.hidden)
+                #endif
+                .accessibilityLabel(Copy.Project.chooseIcon)
+                .fixedSize()
+                .disabled(client == nil)
+            } else { mark.accessibilityHidden(true) }
+        }
+        .task(id: path + String(revision)) {
+            image = nil
+            guard let client else { return }
+            let reply: [String: String]? = try? await client.send(method: "GET", path: "/api/project/icon",
+                queryItems: [URLQueryItem(name: "path", value: path)], timeout: 8)
+            guard let raw = reply?["image"], raw.utf8.count <= 350000,
+                  let comma = raw.firstIndex(of: ","), let data = Data(base64Encoded: String(raw[raw.index(after: comma)...])) else { return }
+            let result = await Task.detached { ImageEncodingHelper.projectThumbnail(data) }.value
+            if !Task.isCancelled { image = result }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: Self.changed)) { note in
+            if note.object as? String == path { revision += 1 }
+        }
+        .fileImporter(isPresented: $choosing, allowedContentTypes: [.png, .jpeg]) { result in
+            do {
+                let url = try result.get()
+                let access = url.startAccessingSecurityScopedResource()
+                defer { if access { url.stopAccessingSecurityScopedResource() } }
+                let file = try FileHandle(forReadingFrom: url)
+                defer { try? file.close() }
+                guard let data = try file.read(upToCount: 262145), ImageEncodingHelper.projectThumbnail(data) != nil
+                else { problem = Copy.Project.badIcon; return }
+                save(data.base64EncodedString())
+            } catch { problem = error.localizedDescription }
+        }
+        .confirmationDialog(Copy.Project.removeIcon, isPresented: $removing) {
+            Button(Copy.Project.removeIcon, role: .destructive) { save("") }
+        }
+        .alert(problem ?? "", isPresented: Binding(get: { problem != nil }, set: { _ in problem = nil })) {}
+    }
+
+    private var mark: some View {
+        ZStack {
+            if let image { Image(decorative: image, scale: 1).resizable().scaledToFit() }
+            else { Text(verbatim: String(name.prefix(1)).uppercased()).foregroundStyle(HG.muted) }
+        }
+        .frame(width: editable ? 26 : 20, height: editable ? 26 : 20)
+        .background(HG.code).clipShape(RoundedRectangle(cornerRadius: 5))
+    }
+
+    private func save(_ encoded: String) {
+        guard let client else { return }
+        Task {
+            do {
+                let _: [String: String] = try await client.send(method: "POST", path: "/api/project/icon",
+                    queryItems: [URLQueryItem(name: "path", value: path)], body: ["image": encoded])
+                NotificationCenter.default.post(name: Self.changed, object: path)
+            } catch { problem = error.localizedDescription }
+        }
+    }
+}
