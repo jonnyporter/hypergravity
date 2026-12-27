@@ -4651,6 +4651,10 @@ def rewind_path(path: str, kept: bool, removed: bool = False) -> str:
     return _i.t("fork.restore", "Restore · {name}", name=name)  # words: draft
 
 
+def cloned_folders(names: list[str]) -> str:
+    return _i.t("copy.cloned", "Brought over {folders}.", folders=", ".join(names))  # words: draft
+
+
 __getattr__ = _i.constants(globals())
 
 SNIPPET_REFUSED = _i.Word("snippet.refused", "Use a new name and plain text without keys or commands.")  # words: draft

@@ -17719,6 +17719,39 @@
         }
       }
     },
+    "Screen.extraFolders": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Extra folders for new copies"
+          }
+        }
+      }
+    },
+    "Screen.extraFolderHint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "One ignored folder per line. Include only dependencies or build results."
+          }
+        }
+      }
+    },
+    "Screen.ignoredFolders": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ignored folders"
+          }
+        }
+      }
+    },
     "Screen.sideHint": {
       "extractionState": "manual",
       "localizations": {

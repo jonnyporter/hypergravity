@@ -23,6 +23,8 @@ struct ProjectPageView<Sections: View, Extras: View>: View {
     @State private var tickedChecks: Set<String> = []
     @State private var customCheckCommand = ""
     @State private var isSavingCheckpointFormOpen = false
+    @State private var folderNames = ""
+    @State private var editingFolders = false
     @State private var ignoredNames = ""
     @State private var checkpointLabel = ""
 
@@ -763,6 +765,45 @@ struct ProjectPageView<Sections: View, Extras: View>: View {
 
     // MARK: - Checkpoints
 
+    private func copyFolders(_ names: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button(Copy.Screen.extraFolders) {
+                folderNames = names.joined(separator: "\n")
+                editingFolders.toggle()
+            }
+            .plainButton()
+            .disabled(isReadOnly || work.isSavingFolders)
+            if editingFolders {
+                Text(Copy.Screen.extraFolderHint)
+                    .type(Sized.note).foregroundStyle(HG.muted)
+                TextField(Copy.Screen.ignoredFolders, text: $folderNames, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .lineLimit(1...5)
+                    .autocorrectionDisabled()
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    #endif
+                    .padding(12)
+                    .codeSurface()
+                    .disabled(isReadOnly || work.isSavingFolders)
+                WorkButtons {
+                    Button(Copy.Git.notNow) { editingFolders = false }
+                } main: {
+                    Button(Copy.Project.save) {
+                        let folders = CheckpointSelection(folderNames).names
+                        Task {
+                            if await work.chooseFolders(folders) { editingFolders = false }
+                        }
+                    }
+                    .mainButton(isFilled: false)
+                }
+                .disabled(isReadOnly || work.isSavingFolders)
+            } else if !names.isEmpty {
+                Text(verbatim: names.joined(separator: ", ")).type(Sized.note).foregroundStyle(HG.muted)
+            }
+        }
+    }
+
     private var checkpointsSection: some View {
         let saveButton = Button(Copy.Project.saveCheckpoint) {
             isSavingCheckpointFormOpen.toggle()
@@ -788,6 +829,11 @@ struct ProjectPageView<Sections: View, Extras: View>: View {
                 }
             }
             .padding(.bottom, 6)
+
+            if let names = work.picture?.copyFolders {
+                copyFolders(names)
+                    .padding(.vertical, 10)
+            }
 
             if isSavingCheckpointFormOpen {
                 VStack(alignment: .leading, spacing: 10) {

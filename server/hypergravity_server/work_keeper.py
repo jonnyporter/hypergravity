@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
-from . import copy_setup, git_run, git_solve, git_work, i18n, plan_limits, words
+from . import copy_packages, copy_setup, git_run, git_solve, git_work, i18n, plan_limits, words
 from .work_cleaner import WorkCleaner
 from .work_why import WorkWhy
 from .agents import LOCAL_AGENT
@@ -1856,6 +1856,16 @@ class WorkKeeper:
         """A copy belongs to the branch that it was made from."""
         live = self.live(session.id)
         project = await project_of(session.copy_of or session.workspace_path)
+        if session.copy_of and session.is_in_copy and session.id not in self._records:
+            # Automatic sessions such as races do not run project scripts.
+            if await self._db.get_copy_setup_run_for_session(session.id) is None:
+                root = await git_run.ask(session.workspace_path, "rev-parse", "--show-toplevel")
+                if root and Path(root).parent == git_work.copies_folder().resolve():
+                    names = await copy_packages.prepare(project, root, self._chosen.of(project).copy_folders)
+                    if names:
+                        await self._db.save_copy_setup_run(
+                            session_id=session.id, copy_path=root, state="ready", line=words.cloned_folders(names),
+                        )
         if target is None and session.copy_of and session.is_in_copy:
             target = await current_branch(session.copy_of)
         async with live.noting:
@@ -2759,6 +2769,7 @@ class WorkKeeper:
             session_id=session_id,
             approved_actions=chosen.approved_actions,
             approved_layout=chosen.approved_layout,
+            copy_folders=chosen.copy_folders,
             on_update=on_update,
             on_background=on_background,
         )

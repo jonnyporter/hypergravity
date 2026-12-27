@@ -20,7 +20,7 @@ from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field, field_validator
 
-from . import copy_setup, multi_repos, words
+from . import copy_packages, copy_setup, multi_repos, words
 from .projects import ProjectRepo, ProjectRepoChoice, SavedView
 from .agents.programs import find_program, search_path
 from .db import utc_now
@@ -223,6 +223,7 @@ class ProjectHost(BaseModel):
 
 
 class ProjectChange(HostBinding):
+    copy_folders: list[str] | None = Field(default=None, max_length=32)
     save_view: SavedView | None = None
     forget_view: SavedView | None = None
     repos: list[ProjectRepoChoice] | None = Field(default=None, max_length=200)
@@ -339,6 +340,7 @@ class ProjectPicture(HostBinding):
     strip_agent_names: bool = False
     pinned: bool = False
     archived: bool = False
+    copy_folders: list[str] = Field(default_factory=list)
     checkpoint_ignored: list[str] = Field(default_factory=list)
     fetch_before_merge: bool = True
     host: ProjectHost = Field(default_factory=ProjectHost)
@@ -423,6 +425,7 @@ class WorkProjects:
             auto_trash_hours=chosen.auto_trash_hours, strip_agent_names=chosen.strip_agent_names,
             saved_views=chosen.saved_views,
             pinned=chosen.pinned, archived=chosen.archived,
+            copy_folders=chosen.copy_folders,
             checkpoint_ignored=chosen.checkpoint_ignored,
             fetch_before_merge=chosen.fetch_before_merge, host=host,
         )  # fmt: skip
@@ -508,6 +511,14 @@ class WorkProjects:
             include={"checks_by_itself", "lands_by", "rounds", "strip_agent_names", "fetch_before_merge", "pinned", "archived"},
             exclude_none=True,
         )
+        if wanted.copy_folders is not None:
+            secrets = combine_values(await load_project_values(root, path), get_global_values())
+            for name in wanted.copy_folders:
+                if (not copy_packages.allowed(name) or (secrets and secrets.out_of(name) != name)
+                        or os.path.realpath(os.path.join(root, name)) != os.path.join(root, name)
+                        or await ask(root, "check-ignore", "-q", "--", name + "/") != ""):
+                    raise CheckProblem(words.NOT_OFFERED)
+            values["copy_folders"] = list(dict.fromkeys(wanted.copy_folders))
         binding = wanted.model_dump(include=set(HostBinding.model_fields), exclude_unset=True)
         if binding:
             local = await load_project_values(root, path)

@@ -153,6 +153,7 @@ class Project(HostBinding):
     strip_agent_names: bool = False
     pinned: bool = False
     archived: bool = False
+    copy_folders: list[str] = Field(default_factory=list)
     checkpoint_ignored: list[str] = Field(default_factory=list)
     fetch_before_merge: bool = True
     # Hook name -> approved SHA-256 hex digest.

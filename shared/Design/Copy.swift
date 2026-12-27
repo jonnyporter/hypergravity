@@ -10100,6 +10100,9 @@ extension Copy {
         static var outboxBlocked: String { tr("Screen.outboxBlocked", "Couldn’t send. Check the message and try again.") } // words: draft
         static var outboxKeys: String { tr("Screen.outboxKeys", "Remove keys before saving.") } // words: draft
         static var outboxStorage: String { tr("Screen.outboxStorage", "Couldn’t save this change. Check available space.") } // words: draft
+        static var extraFolders: String { tr("Screen.extraFolders", "Extra folders for new copies") } // words: draft
+        static var extraFolderHint: String { tr("Screen.extraFolderHint", "One ignored folder per line. Include only dependencies or build results.") } // words: draft
+        static var ignoredFolders: String { tr("Screen.ignoredFolders", "Ignored folders") } // words: draft
         static func unresolvedNotes(_ count: Int) -> String {
             trPlural("Screen.unresolvedNotes", count, "{1} unresolved comment", "{1} unresolved comments", CountWords.number(count))
         }

@@ -1786,6 +1786,18 @@ def test_diff_ranges(home: Home) -> None:
 
 
 @pytest.mark.skipif(ENGINE is None, reason="The engine is not built: swift build --package-path engine")
+def test_project_copy_folder(home: Home) -> None:
+    repo = home.folder("warm")
+    (repo / ".gitignore").write_text("cache/\n")
+    saved = home.hyg(repo, "project", "--copy-folder", "cache", "--json")
+    assert saved.returncode == 0, saved.stderr
+    assert json.loads(saved.stdout)["copy_folders"] == ["cache"]
+    assert home.hyg(repo, "project", "--copy-folder", "../cache").returncode != 0
+    assert home.hyg(repo, "project", "--copy-folder", ".env").returncode != 0
+    cleared = home.hyg(repo, "project", "--no-copy-folders", "--json")
+    assert json.loads(cleared.stdout)["copy_folders"] == []
+
+
 def test_project_keep_ignored(home: Home) -> None:
     repo = home.folder("chosen")
     (repo / ".gitignore").write_text("data\n")

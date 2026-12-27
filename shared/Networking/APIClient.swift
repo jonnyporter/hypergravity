@@ -409,7 +409,8 @@ actor APIClient {
     }
 
     func createSession(_ requestBody: CreateSessionRequest) async throws -> SessionSummary {
-        try await send(method: "POST", path: "/api/sessions", body: requestBody, timeout: 15)
+        // The project may prepare several worktrees before the first message.
+        try await send(method: "POST", path: "/api/sessions", body: requestBody, timeout: 300)
     }
 
     func fetchSessionDetail(id: String) async throws -> SessionDetail {

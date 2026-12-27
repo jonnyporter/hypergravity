@@ -125,14 +125,22 @@ class WorkMultiLander:
                 if r.read_only or r.kind != "git":
                     raise GitProblem(words.NOT_OFFERED)
                 base = await git_work.newest_known(r.path, r.target) if project.fetch_before_merge else None
-                return await git_work.make_copy(r.path, sid, base_commit=base), [], r.path
+                folder = await git_work.make_copy(r.path, sid, base_commit=base)
+                await self.keeper.setup_copy(r.path, folder, session_id=sid, allow_missing=True)
+                return folder, [], r.path
             result = await git_multi.make_multi_copy(
                 root, sid, selected, nets=self.keeper._agent.nets, fetch_first=project.fetch_before_merge,
                 approved_actions={r.id: self.keeper._chosen.of(r.path).approved_actions for r in selected},
+                copy_folders={r.id: self.keeper._chosen.of(r.path).copy_folders for r in selected},
                 approved_layout={r.id: self.keeper._chosen.of(r.path).approved_layout for r in selected},
             )
         except multi_repos.RepoError as exc:
             raise GitProblem(words.NOT_OFFERED) from exc
+        lines = [run.line for run in result.setup_runs.values() if run.state == "ready" and run.line]
+        if lines:
+            await self.db.save_copy_setup_run(
+                session_id=sid, copy_path=result.copy_root, state="ready", line=" ".join(lines),
+            )
         repos = []
         for r in selected:
             folder = result.folders.get(r.id, "")

@@ -755,6 +755,18 @@ struct TerminalWorkTests {
         #expect(count == 0)
     }
 
+    @Test func broughtFoldersCanBeDismissed() throws {
+        var strip = SetupStripState()
+        let ready = try Made.decode(SetupStatus.self, ["state": "ready", "line": "Brought over node_modules."])
+        strip.update(ready)
+        #expect(strip.isVisible)
+        #expect(strip.message == "Brought over node_modules.")
+        #expect(!strip.canRetry)
+        strip.dismiss()
+        strip.update(ready)
+        #expect(!strip.isVisible)
+    }
+
     @Test func setupStripShowsRunningAndFailedAndDismissesUntilChanged() throws {
         var strip = SetupStripState()
         #expect(!strip.isVisible)

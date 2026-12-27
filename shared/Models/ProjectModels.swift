@@ -329,6 +329,7 @@ struct ProjectPicture: Decodable, Equatable, Sendable {
     var alwaysAllowed: [String] = []
     var allowedSince: [String: Double] = [:]
     /// Shallow root HTML files in the folder, `index.html` first. Empty on older helpers.
+    var copyFolders: [String]?
     var checkpointIgnored: [String]?
     var webPages: [String] = []
 
@@ -347,6 +348,7 @@ struct ProjectPicture: Decodable, Equatable, Sendable {
         case takesRequests = "takes_requests"
         case alwaysAllowed = "always_allowed"
         case allowedSince = "allowed_since"
+        case copyFolders = "copy_folders"
         case checkpointIgnored = "checkpoint_ignored"
         case webPages = "web_pages"
     }
@@ -417,6 +419,7 @@ struct ProjectPicture: Decodable, Equatable, Sendable {
         takesRequests = c.kindly(.takesRequests) ?? false
         alwaysAllowed = c.kindly(all: .alwaysAllowed)
         allowedSince = c.kindly(.allowedSince) ?? [:]
+        copyFolders = c.kindly(.copyFolders)
         checkpointIgnored = c.kindly(.checkpointIgnored)
         webPages = c.kindly(all: .webPages)
     }
@@ -457,12 +460,14 @@ struct ProjectChange: Encodable, Equatable, Sendable {
     var checks: [ChosenCheck]?
     var checksByItself: Bool?
     var landsBy: ProjectPicture.LandsBy?
+    var copyFolders: [String]?
     var noLongerAllowed: [String]?
 
     enum CodingKeys: String, CodingKey {
         case checks, pinned, archived
         case checksByItself = "checks_by_itself"
         case landsBy = "lands_by"
+        case copyFolders = "copy_folders"
         case noLongerAllowed = "no_longer_allowed"
     }
 
