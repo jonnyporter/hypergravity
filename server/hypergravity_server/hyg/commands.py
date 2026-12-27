@@ -652,13 +652,17 @@ async def leave_working(desk: Desk, session: dict[str, Any], words: str) -> int:
     import json
 
     async with desk.mac.live(session["id"]) as live:
-        await live.send(json.dumps({"type": "send_message", "content": words}))
+        queue = session.get("is_active")
+        action = {"type": "steer", "mode": "queue"} if queue else {"type": "send_message"}
+        await live.send(json.dumps({**action, "content": words}))
         async with asyncio.timeout(20):
             async for raw in live:
                 event = json.loads(raw)
                 if event.get("type") == "error":
                     raise HygProblem(event.get("message") or "Couldn’t start.")
-                if event.get("type") == "message_created":
+                if queue and event.get("type") == "steer_queued":
+                    break
+                if event.get("type") == "message_created" and event["message"]["role"] == "user":
                     break
     desk.screen.tell(session["id"] if desk.args.json else short_id(session))
     desk.screen.say(desk.screen.dim(i18n.t("hyg.commands.leave_working", "Running in the background. Watch with hyg watch {value1}.", value1=short_id(session))))
@@ -753,7 +757,7 @@ async def go(desk: Desk) -> int:
         desk.screen.say(desk.screen.bold(one_line(session["title"], 70)))
         await introduce(desk, session)
     words = args.text or GO_ON
-    if args.detach and not session["is_active"]:
+    if args.detach:
         return await leave_working(desk, session, words)
     return await follow(desk, session, words)
 

@@ -2,7 +2,7 @@
 
 import json
 
-from test_hyg import Home, home
+from test_hyg import Home, home, put_stand_in, until
 
 
 def test_finding_the_saved_conversation(home: Home) -> None:
@@ -41,3 +41,25 @@ def test_finding_the_saved_conversation(home: Home) -> None:
         assert home.api("GET", f"/api/sessions/{saved}")["messages"][2]["content"] == "second"
     copies = [home.api("GET", f"/api/sessions/{key}")["session"]["workspace_path"] for key in [fork, sid]]
     assert len({*copies, str(root)}) == 3
+
+
+def test_detach_queues_and_rewind_leaves_the_queue_alone(home: Home) -> None:
+    folder = home.folder("queue")
+    put_stand_in(home.root / "programs" / "claude")
+    home.api("GET", "/api/agents?again=true")
+    until(lambda: any(a["id"] == "claude" and a["state"] == "ready" for a in home.api("GET", "/api/agents")["agents"]))
+    assert home.hyg(folder, "-a", "claude", "-d", "long").returncode == 0
+    sid = home.last()["id"]
+    path = f"/api/sessions/{sid}"
+    try:
+        more = home.terminal(folder, "go", "-d", "--session", sid, "later")
+        assert more.ends(5) == 0
+        assert sid[:4] in more.text
+        before = home.api("GET", path)
+        assert [item["content"] for item in before["queued_steers"]] == ["later"]
+        stopped = home.hyg(folder, "rewind", sid, "--yes", "--before", before["messages"][0]["id"])
+        assert stopped.returncode == 1 and "queued messages" in stopped.stderr
+        after = home.api("GET", path)
+        assert after["is_active"] and before["queued_steers"] == after["queued_steers"]
+    finally:
+        home.hyg(folder, "stop", sid)
