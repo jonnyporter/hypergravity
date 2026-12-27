@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
+import time
 import os
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
+from . import packing
 from .git_run import GitProblem
 from .projects import Projects
 from .work_details import moment
@@ -75,11 +78,21 @@ class WorkCleaner:
             self._task = None
 
     async def _run(self) -> None:
+        cursor = 0
+        next_pass = time.monotonic() + self._interval
         while True:
             try:
                 await self.sweep_once()
             except Exception:
                 logger.exception("Auto-Trash sweep failed")
+            if time.monotonic() >= next_pass:
+                try:
+                    end = await asyncio.to_thread(packing.batch, self._agent.db.db_path, cursor)
+                    cursor = end or 0
+                    if end is None:
+                        next_pass = time.monotonic() + 86400
+                except (OSError, sqlite3.Error):
+                    pass  # Retry after the next sweep when the disk or writer is free.
             await asyncio.sleep(self._interval)
 
     def _lock(self, session_id: str) -> asyncio.Lock:

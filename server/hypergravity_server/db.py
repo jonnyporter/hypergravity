@@ -19,7 +19,7 @@ from typing import Any, Literal, TypeVar
 import aiosqlite
 from pydantic import ValidationError
 
-from . import disk_space, git_run
+from . import disk_space, git_run, packing
 from . import i18n
 from .config import get_db_path, is_config_file
 from .delivery import Delivery
@@ -68,6 +68,7 @@ def utc_now() -> str:
 
 SCHEMA_SQL = """
 PRAGMA foreign_keys = ON;
+PRAGMA auto_vacuum = INCREMENTAL;
 PRAGMA journal_mode = WAL;
 PRAGMA busy_timeout = 5000;
 
@@ -107,9 +108,6 @@ CREATE TABLE IF NOT EXISTS messages (
     attachments_json TEXT,
     FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
 );
-
-CREATE INDEX IF NOT EXISTS idx_messages_session_seq
-    ON messages(session_id, seq);
 
 CREATE TABLE IF NOT EXISTS deliveries (
     id TEXT PRIMARY KEY,
@@ -1424,6 +1422,7 @@ class Database:
         conn: aiosqlite.Connection,
         synchronous: str | None = None,
     ) -> None:
+        await conn.execute("PRAGMA journal_size_limit = 4194304")
         await conn.execute("PRAGMA foreign_keys = ON")
         await conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
         if synchronous is not None:
@@ -1508,45 +1507,49 @@ class Database:
                             f"ALTER TABLE copy_setup_runs ADD COLUMN {col_name} {col_def}"
                         )
 
-                # Repair any existing duplicate (session_id, seq) ties in stable rowid order
-                # before enforcing UNIQUE(session_id, seq).
-                async with conn.execute(
-                    """
-                    SELECT DISTINCT session_id FROM messages
-                    GROUP BY session_id, seq
-                    HAVING COUNT(*) > 1
-                    """
-                ) as cur:
-                    dup_sessions = [row[0] for row in await cur.fetchall()]
-
-                for sid in dup_sessions:
+                async with conn.execute("PRAGMA index_list(messages)") as cur:
+                    unique = any(row[1] == "uq_messages_session_seq" and row[2] for row in await cur.fetchall())
+                if not unique:
+                    # Repair any existing duplicate (session_id, seq) ties in stable rowid order
+                    # before enforcing UNIQUE(session_id, seq).
                     async with conn.execute(
                         """
-                        SELECT id FROM messages
-                        WHERE session_id = ?
-                        ORDER BY seq ASC, rowid ASC
-                        """,
-                        (sid,),
+                        SELECT DISTINCT session_id FROM messages
+                        GROUP BY session_id, seq
+                        HAVING COUNT(*) > 1
+                        """
                     ) as cur:
-                        msg_ids = [row[0] for row in await cur.fetchall()]
-                    # Shift to negative temporary values first to avoid transient collisions.
-                    for idx, mid in enumerate(msg_ids, start=1):
-                        await conn.execute(
-                            "UPDATE messages SET seq = ? WHERE id = ?",
-                            (-idx, mid),
-                        )
-                    for idx, mid in enumerate(msg_ids, start=1):
-                        await conn.execute(
-                            "UPDATE messages SET seq = ? WHERE id = ?",
-                            (idx, mid),
-                        )
+                        dup_sessions = [row[0] for row in await cur.fetchall()]
 
-                await conn.execute(
-                    """
-                    CREATE UNIQUE INDEX IF NOT EXISTS uq_messages_session_seq
-                        ON messages(session_id, seq)
-                    """
-                )
+                    for sid in dup_sessions:
+                        async with conn.execute(
+                            """
+                            SELECT id FROM messages
+                            WHERE session_id = ?
+                            ORDER BY seq ASC, rowid ASC
+                            """,
+                            (sid,),
+                        ) as cur:
+                            msg_ids = [row[0] for row in await cur.fetchall()]
+                        # Shift to negative temporary values first to avoid transient collisions.
+                        for idx, mid in enumerate(msg_ids, start=1):
+                            await conn.execute(
+                                "UPDATE messages SET seq = ? WHERE id = ?",
+                                (-idx, mid),
+                            )
+                        for idx, mid in enumerate(msg_ids, start=1):
+                            await conn.execute(
+                                "UPDATE messages SET seq = ? WHERE id = ?",
+                                (idx, mid),
+                            )
+
+                    await conn.execute(
+                        """
+                        CREATE UNIQUE INDEX IF NOT EXISTS uq_messages_session_seq
+                            ON messages(session_id, seq)
+                        """
+                    )
+                await conn.execute("DROP INDEX IF EXISTS idx_messages_session_seq")
                 await conn.execute(
                     """
                     CREATE UNIQUE INDEX IF NOT EXISTS uq_sessions_imported_from
@@ -3179,7 +3182,7 @@ class Database:
     ) -> ChatMessage:
         raw_images = json.loads(row["image_data_urls_json"] or "[]")
         audio_clips = _decode_audio_clips(row["audio_clips_json"])
-        raw_tools = json.loads(row["tool_calls_json"] or "[]")
+        raw_tools = json.loads(packing.unpack(row["tool_calls_json"] or "[]"))
         raw_thinking = row["thinking_seconds"]
         return ChatMessage(
             id=row["id"],
@@ -3312,7 +3315,7 @@ class Database:
             if not raw_tools or raw_tools == "[]":
                 continue
             try:
-                tools = json.loads(raw_tools)
+                tools = json.loads(packing.unpack(raw_tools))
             except ValueError:
                 continue
             if isinstance(tools, list) and any(
