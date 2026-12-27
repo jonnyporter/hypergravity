@@ -131,6 +131,7 @@ private struct EnvSection: View {
     let hasTitle: Bool
     let width: CGFloat
     let onText: (String, Int?) -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     /// As wide as the longest name, up to half the page. `nil` below a width where nobody could
     /// read the values beside them.
@@ -147,8 +148,11 @@ private struct EnvSection: View {
     }
 
     var body: some View {
+        // Very large words would break in the middle beside each other.
+        let isLarge = typeSize.isAccessibilitySize
+        let line = isLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 14))
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 14) {
+            line {
                 if hasTitle {
                     Text(verbatim: file.path).type(Sized.mono).foregroundStyle(HG.ink).lineLimit(1).truncationMode(.head).accessibilityAddTraits(.isHeader)
                 }
@@ -156,11 +160,12 @@ private struct EnvSection: View {
                 if let before = env.before, before.file == file.path {
                     Button(Copy.Files.undo, .undo) { env.undo() }.plainButton().accessibilityLabel(Copy.Env.undo(before.name))
                 }
-                Spacer(minLength: 0)
+                if !isLarge { Spacer(minLength: 0) }
                 if !missing.isEmpty { Text(Copy.Env.missing(missing.count)).type(Sized.note).foregroundStyle(HG.accentText).fixedSize() }
                 Button(Copy.Env.asText) { onText(file.path, nil) }.plainButton()
             }
             .padding(.horizontal, Sized.side)
+            .padding(.vertical, isLarge ? 10 : 0)
             .frame(minHeight: Sized.rowHeight + 10)
             if let problem = file.problem { warning(problem) }
             if let words = file.aboutGit { warning(words) }

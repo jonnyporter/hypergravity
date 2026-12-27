@@ -85,7 +85,9 @@ struct HomeScreen: View {
 
     private var head: some View {
         VStack(spacing: 0) {
-            let layout = titleSize.isAccessibilitySize
+            // Two icons fit beside the name in every size of type, the words of the first start don't.
+            let isStacked = titleSize.isAccessibilitySize && hasNoSessionsAtAll
+            let layout = isStacked
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
                 : AnyLayout(HStackLayout(spacing: 12))
             layout {
@@ -95,7 +97,7 @@ struct HomeScreen: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                     .accessibilityAddTraits(.isHeader)
-                if !titleSize.isAccessibilitySize { Spacer(minLength: 0) }
+                if !isStacked { Spacer(minLength: 0) }
                 if hasLoadedHome, appState.isConnected || appState.connectionIssue == nil {
                     if hasNoSessionsAtAll {
                         Button(MacWords.kind(appState.connectionConfig?.macName ?? "")) { navigator.open(.mac) }
@@ -109,7 +111,7 @@ struct HomeScreen: View {
                     }
                 }
             }
-            .frame(minHeight: 44)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             if appState.isConnected {
                 MorningLink(active: scenePhase == .active && isOnTop, unreadOnly: true)
                     .id(appState.pairingGeneration)

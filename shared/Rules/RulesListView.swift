@@ -93,6 +93,10 @@ struct RulesListView: View {
                 .toggleStyle(SwitchStyle())
                 .disabled(!view.capabilities.canPauseAll || !model.hasLoaded || model.isLoading || model.isTogglingAll)
                 .frame(maxWidth: view.stacksControls ? .infinity : 180)
+                #if os(iOS)
+                // Below the title it starts where the rules start.
+                .padding(.leading, view.stacksControls && onBack != nil ? Space.side - 12 : 0)
+                #endif
 
                 #if os(macOS)
                 if !view.isLoading, view.contentState != .unreachable, view.contentState != .empty {

@@ -93,24 +93,26 @@ struct SessionSearchScreen: View {
     private var searchBar: some View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 10))
         return layout {
-            TextField("", text: $query, prompt: Text(placeholder).foregroundStyle(HG.dim))
-                .textFieldStyle(.plain)
-                .type(.body)
-                .foregroundStyle(HG.ink)
-                .tint(HG.accent)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .submitLabel(.search)
-                .focused($isTyping)
-                .frame(minHeight: 44)
-                .accessibilityLabel(placeholder)
-                .onSubmit {
-                    guard let first = hits.first else { return }
-                    choose(first)
+            // The icon that empties the field stays in its line however large the type is.
+            HStack(spacing: 8) {
+                TextField("", text: $query, prompt: Text(placeholder).foregroundStyle(HG.dim))
+                    .textFieldStyle(.plain)
+                    .type(.body)
+                    .foregroundStyle(HG.ink)
+                    .tint(HG.accent)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .submitLabel(.search)
+                    .focused($isTyping)
+                    .frame(minHeight: 44)
+                    .accessibilityLabel(placeholder)
+                    .onSubmit {
+                        guard let first = hits.first else { return }
+                        choose(first)
+                    }
+                if !query.isEmpty {
+                    IconButton(.close, Copy.Screen.labelClearSearch, size: Sized.iconSmall) { query = "" } // words: draft
                 }
-
-            if !query.isEmpty {
-                IconButton(.close, Copy.Screen.labelClearSearch, size: Sized.iconSmall) { query = "" } // words: draft
             }
 
             if search.showsSearching {

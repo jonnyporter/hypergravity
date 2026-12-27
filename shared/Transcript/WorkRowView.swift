@@ -112,6 +112,11 @@ struct WorkRowView: View {
         .disabled(!isInReach || running != nil)
     }
 
+    /// Stop is an icon, so there is room for it beside the words in every size of type.
+    private var hasOnlyStop: Bool {
+        row.filled == nil && ([row.next].compactMap { $0 } + row.also).allSatisfy { $0.action == .stop }
+    }
+
     @ViewBuilder
     private var content: some View {
         #if os(macOS)
@@ -131,7 +136,7 @@ struct WorkRowView: View {
             }
         }
         #else
-        if row.isWorking, !typeSize.isAccessibilitySize {
+        if row.isWorking, !typeSize.isAccessibilitySize || hasOnlyStop {
             HStack(spacing: 12) {
                 // What waits for somebody else keeps its words, so it may take a second line.
                 sentence(row.short, mostLines: row.next?.action == .stop ? 1 : 2).frame(maxWidth: .infinity, alignment: .leading)

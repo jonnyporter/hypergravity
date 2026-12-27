@@ -297,7 +297,7 @@ struct PullRequestPanelView: View {
                 .foregroundStyle(HG.dim)
                 .lineLimit(1)
                 .truncationMode(.middle)
-            Button(Copy.Screen.labelReload) { Task { await prWork.load() } }
+            Button(Copy.Screen.labelReload, .refresh) { Task { await prWork.load() } }
                 .buttonStyle(.macQuiet(HG.accentText))
                 .disabled(!isConnected || prWork.isSending)
             if let url = request.safeURL {

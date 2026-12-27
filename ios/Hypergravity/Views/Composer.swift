@@ -232,7 +232,11 @@ struct ComposerBar: View {
             .clipShape(RoundedRectangle(cornerRadius: 18))
             .raisedCard(radius: 18, held: isTyping.wrappedValue)
             if hasFooter {
-                Text(Copy.Screen.labelSteerNowInterruptsTheAgent).type(.label).foregroundStyle(HG.dim).padding(.top, 8)
+                Text(Copy.Screen.labelSteerNowInterruptsTheAgent)
+                    .type(.label)
+                    .foregroundStyle(HG.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
             }
         }
         .modifier(SnippetMenu(client: chat.client, text: chat.draft))
@@ -602,7 +606,8 @@ struct ComposerBar: View {
                     // So little of a name is enough before the buttons go below.
                     .frame(idealWidth: isSteering ? 4 : 84, maxWidth: .infinity, alignment: .leading)
                 mic
-                sendButtons(isSteering, isFilled)
+                if isSteering { steerButton }
+                sendButton(isFilled)
             }
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 16) {
@@ -611,16 +616,32 @@ struct ComposerBar: View {
                 }
                 HStack(spacing: 8) {
                     mic
-                    sendButtons(isSteering, isFilled)
+                    if isSteering { steerButton }
+                    sendButton(isFilled)
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            // Very large type: what has words takes a line of its own, the icons stay together.
+            VStack(alignment: .leading, spacing: 4) {
+                if isSteering {
+                    steerButton.frame(maxWidth: .infinity, alignment: .trailing)
+                } else {
+                    who.frame(idealWidth: 84, maxWidth: .infinity, alignment: .leading)
+                }
+                HStack(spacing: 8) {
+                    reach
+                    Spacer(minLength: 8)
+                    mic
+                    sendButton(isFilled)
+                }
             }
             VStack(alignment: .leading, spacing: 4) {
                 reach
                 if !isSteering { who }
                 VStack(alignment: .trailing, spacing: 8) {
                     mic
-                    sendButtons(isSteering, isFilled)
+                    if isSteering { steerButton }
+                    sendButton(isFilled)
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }
@@ -658,17 +679,17 @@ struct ComposerBar: View {
             .disabled(chat.isAddingPictures)
     }
 
-    @ViewBuilder
-    private func sendButtons(_ isSteering: Bool, _ isFilled: Bool) -> some View {
-        if isSteering {
-            Button(Copy.Screen.labelSteerNow) { send(.interrupt) }
-                .buttonStyle(.pill(.outlined, height: 36, fillsWidth: false))
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-                .fixedSize()
-                .keyboardShortcut(.return, modifiers: .command)
-                .accessibilityHint(Copy.Screen.labelInterruptsTheAgent)
-        }
+    private var steerButton: some View {
+        Button(Copy.Screen.labelSteerNow) { send(.interrupt) }
+            .buttonStyle(.pill(.outlined, height: 36, fillsWidth: false))
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+            .fixedSize()
+            .keyboardShortcut(.return, modifiers: .command)
+            .accessibilityHint(Copy.Screen.labelInterruptsTheAgent)
+    }
+
+    private func sendButton(_ isFilled: Bool) -> some View {
         SendButton(does: button, isFilled: isFilled) {
             switch button {
             case .send: send(nil)

@@ -49,7 +49,8 @@ private struct OneFile: View {
                 HStack(spacing: 14) {
                     FileState(work: work)
                     if work.canType, work.text != nil, work.question == nil {
-                        Button(isTyping ? Copy.Files.done : Copy.Files.edit) { isTyping.toggle() }.buttonStyle(.quiet(HG.accentText, .label))
+                        IconButton(isTyping ? .check : .edit, isTyping ? Copy.Files.done : Copy.Files.edit, color: HG.accentText) { isTyping.toggle() }
+                            .atEdge(.trailing)
                     }
                 }
             }

@@ -184,7 +184,7 @@ extension View {
 
     /// The drawing stands at the edge of the text above and below, not the place around it that can be pressed.
     func atEdge(_ edge: Edge.Set, of width: CGFloat = Sized.icon) -> some View {
-        padding(edge, -max(0, (Sized.iconSide - width) / 2))
+        modifier(AtEdge(edge: edge, width: width))
     }
 
     /// The name of a menu that is only drawn. It has to be on the drawing itself:
@@ -221,9 +221,24 @@ extension ButtonStyle where Self == IconButtonStyle {
     }
 }
 
+/// Takes away what the place is wider than the drawing. The drawing grows with large type, the place hardly does.
+private struct AtEdge: ViewModifier {
+    let edge: Edge.Set
+    let width: CGFloat
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .callout) private var type: CGFloat = 1
+
+    func body(content: Content) -> some View {
+        content.padding(edge, -max(0, (IconPlace.least(Sized.iconSide, typeSize) - (width * min(type, 1.6)).rounded()) / 2))
+    }
+}
+
 /// How an icon that can be pressed behaves. The plate behind it shows only under the pointer, while
 /// it is pressed and while what it does is going on. Pressed, the piece sinks to the ground.
 struct IconPlace: ViewModifier {
+    /// How wide and high the place is at least.
+    static func least(_ side: CGFloat, _ typeSize: DynamicTypeSize) -> CGFloat { max(side, typeSize.isAccessibilitySize ? 44 : 0) }
+
     var color: Color?
     var isActive = false
     var isPressed = false
@@ -239,7 +254,7 @@ struct IconPlace: ViewModifier {
         let shape = RoundedRectangle(cornerRadius: isRound ? side / 2 : Sized.iconCorner, style: isRound ? .circular : .continuous)
         let isDown = isPressed && isEnabled
         let tone = isActive ? HG.accentText : (isOver || isDown) && isEnabled ? HG.ink : (color ?? HG.muted)
-        let least = max(side, typeSize.isAccessibilitySize ? 44 : 0)
+        let least = Self.least(side, typeSize)
         content
             .foregroundStyle(tone)
             .icons(tone, isPressed: isDown)

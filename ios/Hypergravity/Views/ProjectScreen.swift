@@ -707,7 +707,6 @@ private struct ProjectBar<Trailing: View>: View {
     @ViewBuilder var trailing: Trailing
 
     @EnvironmentObject private var navigator: Navigator
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -721,20 +720,9 @@ private struct ProjectBar<Trailing: View>: View {
                     .truncationMode(.middle)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
-                if !typeSize.isAccessibilitySize {
-                    trailing
-                        .type(.label)
-                        .foregroundStyle(HG.muted)
-                        .fixedSize()
-                }
+                trailing.fixedSize()
             }
             .frame(minHeight: 44)
-            if typeSize.isAccessibilitySize {
-                trailing
-                    .type(.label)
-                    .foregroundStyle(HG.muted)
-                    .padding(.leading, 52)
-            }
         }
         .padding(.top, 3)
         .padding(.leading, 12)
