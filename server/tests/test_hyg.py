@@ -1746,3 +1746,13 @@ def test_project_keep_ignored(home: Home) -> None:
     assert json.loads(saved.stdout)["ignored"] == ["data"]
     cleared = home.hyg(repo, "project", "save", "--no-ignored", "--json")
     assert json.loads(cleared.stdout)["ignored"] == []
+
+
+def test_review_large_paste_before_sending(monkeypatch):
+    from hypergravity_server.hyg.__main__ import _review_paste, Screen
+    replies = iter(["r", "e", "2", "changed", "f", "t", ""])
+    monkeypatch.setattr("builtins.input", lambda _: next(replies))
+    result = _review_paste("one\ntwo", Screen())
+    assert result.startswith("~~~Paste-") and ".txt\none\nchanged\n~~~End-" in result
+    assert _review_paste("one", Screen()) == "one"
+    assert not _review_paste("cancel", Screen())

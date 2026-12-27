@@ -1506,6 +1506,8 @@
   "hyg.follow._state": "Loading model",
   "hyg.follow._take": "Loading model, {value1}%",
   "hyg.gigabytes": "{number_of_gigabytes} GB",
+  "hyg.paste.ask": "Paste.txt [r] read, [e] edit line, [f] send as file, [t] send as text, Return cancels: ",
+  "hyg.paste.line": "Line number: ",
   "hyg.quote.choose": "Choose words from an answer in this session.",
   "CLONE_ADDRESS": "Enter owner/name or a Git address using HTTPS or SSH.",
   "CLONE_FAILED": "Git could not fetch this project. Check the address and your Git sign-in on the Mac.",

@@ -5589,6 +5589,7 @@ enum Copy {
     // MARK: - Documents, media, formulas, and sandboxed previews
 
     enum Docs {
+        static var inPlace: String { tr("Docs.inPlace", "Use on the Mac without copying") } // words: draft
         // words: draft
         static func rowsRange(start: Int, end: Int, total: Int) -> String {
             tr("Docs.rowsRange", "Rows {1} to {2} of {3}", "\(CountWords.number(start))", "\(CountWords.number(end))", "\(CountWords.number(total))")

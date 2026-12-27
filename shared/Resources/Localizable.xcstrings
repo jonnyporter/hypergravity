@@ -16993,6 +16993,17 @@
         }
       }
     },
+    "Docs.inPlace": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use on the Mac without copying"
+          }
+        }
+      }
+    },
     "Tools.tooManyToolsCapped": {
       "extractionState": "manual",
       "localizations": {

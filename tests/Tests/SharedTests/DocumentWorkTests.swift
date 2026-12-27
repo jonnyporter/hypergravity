@@ -3,6 +3,35 @@ import Testing
 @testable import Shared
 
 struct DocumentWorkTests {
+    @Test func largePasteRoundTripsAndCanBecomeTextAgain() {
+        var draft = PastedDraft("Before after")
+        let lines = String(repeating: "one\r\n", count: 200) + "~~~"
+        draft.change("Before " + lines + "after")
+        #expect(draft.prompt == "Before after")
+        draft.change("Before after" + String(repeating: "é", count: 10241))
+        var read = PastedDraft(draft.message)
+        #expect(read.files.map(\.text) == [lines, String(repeating: "é", count: 10241)])
+        guard let first = read.files.first else { return }
+        read.files[0].text += " edited"
+        read.inline(first.id)
+        #expect(PastedDraft(read.message).prompt == "Before after\n" + lines + " edited")
+        #expect(read.files.count == 1)
+    }
+
+    @Test func oversizedFilesStayOnMac() {
+        #expect(PastedDraft.useInPlace(bytes: 2_000_000_000))
+        #expect(PastedDraft.useInPlace(bytes: nil))
+        #expect(!PastedDraft.useInPlace(bytes: 200))
+    }
+
+    @Test func pasteAtLimitsStaysInline() {
+        for input in [String(repeating: "a", count: 20480), String(repeating: "x\n", count: 199) + "x"] {
+            var draft = PastedDraft("")
+            draft.change(input)
+            #expect(draft.files.isEmpty && draft.message == input)
+        }
+    }
+
     @Test func theSentencesOfADocumentSayHowManyMoreThereAre() {
         var file = ChangedFileItem(path: "report.pdf", status: "modified")
         #expect(file.docLines.isEmpty)

@@ -582,6 +582,30 @@ def _one_message() -> str:
             return "\n".join(lines).strip()
 
 
+def _review_paste(text: str, screen: Screen) -> str:
+    """Keep the paste in memory, even while editing it in a terminal."""
+    import uuid
+
+    lines = text.split("\n")
+    while True:
+        choice = input(i18n.t("hyg.paste.ask", "Paste.txt [r] read, [e] edit line, [f] send as file, [t] send as text, Return cancels: ")).strip().lower()  # words: draft
+        if choice == "r":
+            for number, line in enumerate(lines, 1):
+                screen.say(f"{number}  {hyg_words.plain(line, strict=True)}")
+        elif choice == "e":
+            raw = input(i18n.t("hyg.paste.line", "Line number: "))  # words: draft
+            if raw.isdecimal() and len(raw) <= 9 and 1 <= int(raw) <= len(lines):
+                lines[int(raw) - 1] = input("> ")
+        elif choice in ("f", "t"):
+            content = "\n".join(lines)
+            if choice == "t":
+                return content
+            key = str(uuid.uuid4()).upper()
+            return f"~~~Paste-{key}.txt\n{content}\n~~~End-{key}"
+        elif not choice:
+            return ""
+
+
 def talk(first: argparse.Namespace, screen: Screen) -> int:
     """A conversation: one message after the other in the same session."""
     try:
@@ -620,12 +644,15 @@ def talk(first: argparse.Namespace, screen: Screen) -> int:
         sys.stderr.flush()
         try:
             words = _one_message()
+            pasted = words.count("\n") >= 200 or len(words.encode()) > 20 * 1024
+            if pasted:
+                words = _review_paste(words, screen)
         except EOFError:
             screen.say("")
             return c.DONE
         except KeyboardInterrupt:
             continue
-        name, *rest = words[1:].split(maxsplit=1) if words.startswith("/") and len(words) > 1 else [""]
+        name, *rest = words[1:].split(maxsplit=1) if not pasted and words.startswith("/") and len(words) > 1 else [""]
         if not words:
             continue
         if name and parsers is None:

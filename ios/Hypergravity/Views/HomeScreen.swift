@@ -2988,10 +2988,11 @@ private struct EmptyHome: View {
                 if !pictures.isEmpty || isAddingPictures {
                     picturesStrip
                 }
+                PasteFiles(draft: $draft.prompt)
                 HStack(alignment: .top, spacing: 8) {
                     TextField(
                         "",
-                        text: $draft.prompt,
+                        text: PastedDraft.field($draft.prompt),
                         prompt: Text(Copy.FirstStart.prompt).foregroundStyle(HG.dim),
                         axis: .vertical
                     )

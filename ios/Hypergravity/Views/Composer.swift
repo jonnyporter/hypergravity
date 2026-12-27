@@ -202,6 +202,7 @@ struct ComposerBar: View {
                         PinLines(pins: chat.pins) { pin in chat.pins.removeAll { $0.id == pin.id } }
                             .padding(.bottom, 8)
                     }
+                    PasteFiles(draft: $chat.draft)
                     HStack(alignment: .top, spacing: 8) {
                         field
                         // Its touch area reaches out of the line.
@@ -535,7 +536,7 @@ struct ComposerBar: View {
 
     private var field: some View {
         TextField(
-            "", text: $chat.draft,
+            "", text: PastedDraft.field($chat.draft),
             prompt: Text(ChoiceWords.prompt(isWorking: chat.isWorking, isWaiting: chat.need != nil)).foregroundStyle(HG.dim),
             axis: .vertical
         )

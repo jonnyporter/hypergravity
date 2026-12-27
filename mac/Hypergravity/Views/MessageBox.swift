@@ -70,8 +70,9 @@ struct MessageBox<Choices: View, Actions: View>: View {
             if let voice, voice.state.attachedClip != nil {
                 AudioClipRow(voice: voice, acceptsAudio: acceptsAudio).padding(.bottom, 12)
             }
+            PasteFiles(draft: $text)
             MessageField(
-                text: $text,
+                text: PastedDraft.field($text),
                 height: $height,
                 label: prompt,
                 recall: recall,
@@ -378,15 +379,20 @@ struct MessageBox<Choices: View, Actions: View>: View {
     private func add(files: [URL]) {
         var names: [String] = []
         for file in files {
-            if UTType(filenameExtension: file.pathExtension)?.conforms(to: .image) == true, let data = try? Data(contentsOf: file) {
+            let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize
+            if PastedDraft.useInPlace(bytes: size) {
+                names.append(Copy.Docs.inPlace + " " + DroppedFiles.name(file.path, in: folder))
+            } else if UTType(filenameExtension: file.pathExtension)?.conforms(to: .image) == true, let data = try? Data(contentsOf: file) {
                 add([data])
             } else {
                 names.append(DroppedFiles.name(file.path, in: folder))
             }
         }
         guard !names.isEmpty else { return }
-        let space = text.isEmpty || text.last?.isWhitespace == true ? "" : " "
-        text += space + names.joined(separator: " ") + " "
+        var draft = PastedDraft(text)
+        let space = draft.prompt.isEmpty || draft.prompt.last?.isWhitespace == true ? "" : " "
+        draft.prompt += space + names.joined(separator: " ") + " "
+        text = draft.message
     }
 
     private func drop(_ providers: [NSItemProvider]) -> Bool {

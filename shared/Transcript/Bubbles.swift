@@ -161,8 +161,14 @@ struct OwnMessage: View {
                     }
                 }
             }
-            if !text.isEmpty {
-                SaidText(text: text)
+            let pasted = PastedDraft(text)
+            ForEach(pasted.files) { file in
+                DisclosureGroup(file.name) {
+                    Text(verbatim: file.text).textSelection(.enabled)
+                }
+            }
+            if !pasted.prompt.isEmpty {
+                SaidText(text: pasted.prompt)
                     .textSelection(.enabled)
                     .padding(.horizontal, 15)
                     .padding(.vertical, 11)
@@ -461,6 +467,113 @@ struct DiskSpaceBanner: View {
                 guard !Task.isCancelled else { return }
                 line = notice
             }
+        }
+    }
+}
+
+/// Keep files in the draft itself so recall, offline storage, secret checks and older helpers
+/// see all the text. A unique closing delimiter allows pasted Markdown to contain fences.
+struct PastedDraft {
+    struct File: Identifiable {
+        var id = UUID()
+        var text: String
+        var name: String { "Paste-\(id.uuidString.prefix(6)).txt" }
+        var block: String { "~~~Paste-\(id).txt\n\(text)\n~~~End-\(id)" }
+    }
+    var prompt: String
+    var files: [File] = []
+
+    init(_ content: String) {
+        prompt = content
+        while prompt.utf8.count >= 43 {
+            let end = prompt.suffix(43)
+            guard end.hasPrefix("~~~End-"), let id = UUID(uuidString: String(end.suffix(36))),
+                  let start = prompt.range(of: "~~~Paste-\(id).txt\n", options: .backwards),
+                  prompt[..<start.lowerBound].isEmpty || prompt[..<start.lowerBound].hasSuffix("\n\n"),
+                  start.upperBound < end.startIndex, prompt[..<end.startIndex].hasSuffix("\n"),
+                  !files.contains(where: { $0.id == id }) else { break }
+            files.insert(File(id: id, text: String(prompt[start.upperBound..<end.startIndex].dropLast())), at: 0)
+            prompt = String(prompt[..<start.lowerBound].dropLast(2))
+        }
+    }
+
+    var message: String {
+        ((prompt.isEmpty ? [] : [prompt]) + files.map(\.block)).joined(separator: "\n\n")
+    }
+
+    mutating func change(_ next: String) {
+        guard next.utf8.count > 200 else { prompt = next; return }
+        let front = prompt.commonPrefix(with: next, options: .literal)
+        let tail = zip(prompt.dropFirst(front.count).reversed(), next.dropFirst(front.count).reversed())
+            .prefix { $0 == $1 }.count
+        let added = next.dropFirst(front.count).dropLast(tail)
+        guard added.utf8.count > 20 * 1024 || added.lazy.filter(\.isNewline).prefix(200).count == 200 else {
+            prompt = next
+            return
+        }
+        files.append(File(text: String(added)))
+        prompt = front + next.suffix(tail)
+    }
+
+    mutating func inline(_ id: UUID) {
+        guard let index = files.firstIndex(where: { $0.id == id }) else { return }
+        prompt += (prompt.isEmpty ? "" : "\n") + files.remove(at: index).text
+    }
+
+    static func useInPlace(bytes: Int?) -> Bool {
+        guard let bytes else { return true }
+        return bytes >= AudioPayload.maxFrameBytes
+    }
+
+    static func field(_ draft: Binding<String>) -> Binding<String> {
+        Binding(get: { PastedDraft(draft.wrappedValue).prompt }, set: { next in
+            var value = PastedDraft(draft.wrappedValue)
+            value.change(next)
+            draft.wrappedValue = value.message
+        })
+    }
+}
+
+struct PasteFiles: View {
+    @Binding var draft: String
+    @State private var editing: PastedDraft.File?
+
+    private func update(_ body: (inout PastedDraft) -> Void) {
+        var value = PastedDraft(draft)
+        body(&value)
+        draft = value.message
+    }
+
+    var body: some View {
+        ForEach(PastedDraft(draft).files) { file in
+            HStack {
+                Button { editing = file } label: {
+                    Label(file.name, systemImage: "doc.text").lineLimit(1)
+                }
+                Button(Copy.Env.asText) { update { $0.inline(file.id) } }
+                Button { update { $0.files.removeAll { $0.id == file.id } } } label: {
+                    Image(systemName: "xmark").accessibilityLabel(Copy.Env.remove)
+                }
+            }
+            .buttonStyle(.plain).font(.callout).padding(.bottom, 6)
+        }
+        .sheet(item: $editing) { file in
+            VStack {
+                HStack {
+                    Text(file.name)
+                    Spacer()
+                    Button(Copy.List.done) { editing = nil }
+                }
+                TextEditor(text: Binding(get: {
+                    PastedDraft(draft).files.first { $0.id == file.id }?.text ?? ""
+                }, set: { next in
+                    update { value in
+                        if let index = value.files.firstIndex(where: { $0.id == file.id }) {
+                            value.files[index].text = next
+                        }
+                    }
+                })).font(.system(.body, design: .monospaced))
+            }.padding().frame(minWidth: 300, minHeight: 320)
         }
     }
 }

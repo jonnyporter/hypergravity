@@ -130,7 +130,8 @@ struct NewSessionScreen: View {
     private var promptBox: some View {
         VStack(alignment: .leading, spacing: 6) {
             SectionLabel(Copy.Speaking.firstMessage)
-            TextField(ChoiceWords.prompt(isWorking: false, isWaiting: false), text: $draft.prompt, axis: .vertical)
+            PasteFiles(draft: $draft.prompt)
+            TextField(ChoiceWords.prompt(isWorking: false, isWaiting: false), text: PastedDraft.field($draft.prompt), axis: .vertical)
                 .type(.body).foregroundStyle(HG.ink).lineLimit(1...6).textFieldStyle(.plain)
                 .accessibilityLabel(Copy.Speaking.firstMessage)
                 .looksForKeys(in: draft.prompt, keys)
