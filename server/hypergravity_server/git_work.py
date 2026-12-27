@@ -30,7 +30,7 @@ from .agents.programs import find_program, search_path
 from .config import get_db_path
 from .files import env as env_rules
 from .files.hiding import COULD_HOLD_KEYS, brings_keys, looks_secret, without_secrets
-from .git_run import GitProblem, in_words
+from .git_run import GIT_UNAVAILABLE, GitProblem, in_words
 from .git_run import ask as _ask
 from .git_run import do as _do
 from .git_run import end as _end_process
@@ -1834,8 +1834,11 @@ async def make_copy(
 ) -> str:
     """A second working folder of the same repository, on a branch of its own. The place inside
     it that matches `folder` comes back. It is the same place each time for a session."""
-    root = await _ask(folder, "rev-parse", "--show-toplevel")
-    if root is None:
+    code, out, err = await _run(["git", "rev-parse", "--show-toplevel"], folder)
+    if code == GIT_UNAVAILABLE:
+        raise GitProblem(in_words(err))
+    root = out.strip()
+    if code or not root:
         raise GitProblem("Creating a copy requires a Git project.")
     if base_commit is not None:
         wanted = base_commit.strip()
