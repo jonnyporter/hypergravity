@@ -389,6 +389,28 @@ struct LevelTests {
 
     // MARK: - Versions, older models, stands_for, and names with commas
 
+    @Test func desktopOpusSelectionCanDifferFromTheDefault() throws {
+        let json = """
+        {
+          "id": "claude", "name": "Claude Code", "state": "ready", "found_in": "Claude",
+          "default_model": "default",
+          "models": [
+            {"id": "default", "name": "Its default", "stands_for": "Opus 5.5"},
+            {"id": "opus", "name": "Opus 5.6"},
+            {"id": "sonnet", "name": "Sonnet 5.6"},
+            {"id": "claude-opus-5-5", "name": "Opus 5.5", "is_older": true}
+          ]
+        }
+        """
+        let agent = try JSONDecoder().decode(AgentInfo.self, from: Data(json.utf8))
+        let choice = Worker(agentID: "claude", modelID: "opus")
+        #expect(agent.foundIn == "Claude")
+        #expect(agent.modelSections.current.map(\.name) == ["Its default", "Opus 5.6", "Sonnet 5.6"])
+        #expect(agent.trailingWord(for: agent.models[0]) == "Opus 5.5")
+        #expect(agent.models.filter { agent.uses($0, for: choice) }.map(\.name) == ["Opus 5.6"])
+        #expect(choice.shortName(models: [], agents: [agent]) == "Opus 5.6")
+    }
+
     @Test func ordersOlderVersionsSeparatelyAndShowsStandsForAndDefault() {
         let claude = AgentInfo(
             id: "claude",

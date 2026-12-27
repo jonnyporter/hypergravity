@@ -84,6 +84,7 @@ class _Known:
     # The copy of its program to work with.
     place: Place | None = None
     marks: tuple[Any, ...] = ()
+    waiting_for_app: bool = False
     checked_at: float | None = None
     limits_at: float | None = None
     took: float = 0.0
@@ -438,7 +439,7 @@ class AgentCatalog:
                 continue
             if await self._has_changed(id, path):
                 self.recheck(id)
-            elif in_view and (fresh := _FRESH_IN_VIEW.get(known.info.state)):
+            elif in_view and (fresh := _FRESH_IN_VIEW.get("signed_out" if known.waiting_for_app else known.info.state)):
                 if known.is_older_than(max(fresh, known.took * _PAUSE_TIMES)):
                     self._begin(id)
         return [info for id in list(self._known) if (info := self._info(id)) is not None]
@@ -565,7 +566,8 @@ class AgentCatalog:
                 kind=known.info.kind,
             )
             place = None
-            for number, other in enumerate(find_places(name, path)):
+            waiting = False
+            for other in find_places(name, path):
                 found = await check(
                     id,
                     other,
@@ -575,11 +577,14 @@ class AgentCatalog:
                     kind=known.info.kind,
                     account_env=known.account_env,
                 )
-                is_usable = found.state in ("ready", "signed_out")
-                if number == 0 or is_usable:
+                if found.state == "ready":
                     info, place = found, other
-                if is_usable:
                     break
+                if found.state == "signed_out" and other.app:
+                    waiting = True
+                if place is None or (found.state == "signed_out" and info.state != "signed_out"):
+                    info, place = found, other
+            known.waiting_for_app = waiting
             if self._known.get(id) is not known:
                 return
             fresh_usage = list(info.usage)
@@ -593,7 +598,7 @@ class AgentCatalog:
                 and info._account_fingerprint is not None
                 and info._account_fingerprint != known.saved_fingerprint
             )
-            if info.state == "signed_out" or plan_changed or account_changed:  # Whoever signs in next may be somebody else.
+            if info.state == "signed_out" or plan_changed or account_changed or (known.place and known.place != place):  # Whoever signs in next may be somebody else.
                 self.pacer.forget(id)
                 known.generation += 1
                 known.limits_at = None
@@ -694,12 +699,12 @@ class AgentCatalog:
             return current
         if current is not known or even_ready or current.info.state != "ready" or changed:
             self._begin(id)
-            while (
-                (current := self._known.get(id)) is not None
-                and current.check is not None
-                and not current.check.done()
-            ):
-                await asyncio.wait({current.check})
+        while (
+            (current := self._known.get(id)) is not None
+            and current.check is not None
+            and not current.check.done()
+        ):
+            await asyncio.wait({current.check})
         known = self._known.get(id)
         if known is None:
             raise AgentProblem(words.AGENT_NOT_AVAILABLE)
@@ -793,7 +798,7 @@ class AgentCatalog:
         generation = current.generation
 
         def note(usage: list[dict[str, Any]]) -> None:
-            if not usage or self._known.get(id) is not current or current.generation != generation:
+            if not usage or self._known.get(id) is not current or current.generation != generation or current.info.state != "ready":
                 return
             current.info.usage = [AgentUsage(**u) for u in usage]
             self.pacer.saw(id, usage, time.time())

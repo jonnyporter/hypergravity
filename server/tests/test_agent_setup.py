@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -25,7 +26,10 @@ from hypergravity_server.db import Database
 from hypergravity_server.main import create_app
 
 PROGRAMS = {"claude": "claude", "codex": "codex", "antigravity": "agy"}
+CLAUDE_SUPPORT = Path("Library/Application Support/Claude")
+CLAUDE_MAC = "claude.app/Contents/MacOS/claude"
 IN_APP = {
+    "Claude": str(CLAUDE_SUPPORT / "claude-code-fixed/a" / CLAUDE_MAC),
     "ChatGPT": "ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
     "Gemini": "Gemini.app/Contents/Helpers/agy",
 }
@@ -42,6 +46,8 @@ class Mac:
         put_stand_in(folder / "open")
 
     def install(self, id: str, app: str | None = None, *, signed_out: bool = False, version: str = "") -> None:
+        if app == "Claude":
+            (self.folder / "Claude.app").mkdir(exist_ok=True)
         program = self.folder / (IN_APP[app] if app else PROGRAMS[id])
         self.places[id] = program.parent
         if signed_out:
@@ -235,6 +241,124 @@ def test_one_that_is_installed_while_the_helper_runs(mac: Mac) -> None:
 
 
 # Finding
+
+
+@pytest.fixture
+def signed_claude(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def verified(program: str, env: dict[str, str]) -> bool:
+        return Path(program).is_relative_to(Path(os.environ["HYPERGRAVITY_AGENTS_IN"]) / CLAUDE_SUPPORT)
+
+    monkeypatch.setattr(checks, "_signed_by_anthropic", verified)
+
+
+@pytest.mark.parametrize(
+    ("id", "app", "field", "value"),
+    [
+        ("claude", "Claude", "prompt", "hello"),
+        ("codex", "ChatGPT", "method", "turn/start"),
+        ("antigravity", "Gemini", "method", "session/prompt"),
+    ],
+)
+async def test_prefers_the_desktop_app_for_models_and_work(
+    desk: Desk, signed_claude: None, id: str, app: str, field: str, value: str
+) -> None:
+    folder = desk.notes_file.parent
+    (folder / "Claude.app").mkdir()
+    desktop = folder / IN_APP[app]
+    put_stand_in(desktop)
+    desktop.with_name(f"version-{PROGRAMS[id]}").write_text("8.0.0")
+    if id == "claude":
+        models = [
+            {"value": "default", "resolvedModel": "claude-opus-5-5"},
+            {"value": "opus", "displayName": "Opus 5.6", "resolvedModel": "claude-opus-5-6"},
+            {"value": "claude-opus-5-5", "displayName": "Opus 5.5"},
+        ]
+        response = {"request_id": "models", "subtype": "success", "response": {"models": models}}
+        desktop.with_name("claude-init").write_text(json.dumps({"type": "control_response", "response": response}))
+    infos = await desk.runner.agents.settled()
+    agent = next(a for a in infos if a.id == id)
+    assert (agent.found_in, agent.state, agent.version) == (app, "ready", "8.0.0")
+    if id == "claude":
+        assert (agent.models[0].stands_for, agent.models[1].name) == ("Opus 5.5", "Opus 5.6")
+    session = await desk.session(id, model_id="opus" if id == "claude" else "default")
+    assert await desk.says(session, "hello") == "completed"
+    notes = [json.loads(line) for line in desktop.with_name("notes.jsonl").read_text().splitlines()]
+    assert value in [n.get(field) for n in notes] and value not in desk.notes(field)
+    if id == "claude":
+        args = next(n["args"] for n in notes if "args" in n)
+        assert args[args.index("--model") + 1] == "opus"
+
+
+@pytest.mark.parametrize(("id", "app"), [("claude", "Claude"), ("codex", "ChatGPT"), ("antigravity", "Gemini")])
+def test_signed_in_fallback_until_desktop_signs_in(mac: Mac, signed_claude: None, id: str, app: str) -> None:
+    mac.install(id)
+    mac.install(id, app, signed_out=True)
+    assert mac.becomes(id, "ready")["found_in"] is None
+    mac.signs_in_elsewhere(id)
+    assert mac.until(id, lambda a: a["found_in"] == app, in_view=True)["state"] == "ready"
+
+
+def test_desktop_claude_replacement_and_removal(mac: Mac, signed_claude: None) -> None:
+    mac.install("claude", version="2.1.352")
+    assert mac.becomes("claude", "ready")["found_in"] is None
+    mac.install("claude", "Claude", version="2.1.354")
+    assert mac.until("claude", lambda a: a["found_in"] == "Claude")["version"] == "2.1.354"
+    mac.install("claude", "Claude", version="2.1.358")
+    mac.until("claude", lambda a: a["version"] == "2.1.358")
+    (mac.folder / "Claude.app").rmdir()
+    assert mac.until("claude", lambda a: a["version"] == "2.1.352")["found_in"] is None
+
+
+def test_claude_uses_the_active_mac_copy(mac: Mac, signed_claude: None) -> None:
+    mac.install("claude", "Claude", version="2.1.354")
+    root = mac.folder / CLAUDE_SUPPORT
+    fixed = root / "claude-code-fixed"
+    (fixed / "a.checked").touch()
+    put_stand_in(fixed / "b" / CLAUDE_MAC)
+    put_stand_in(root / "claude-code-vm/9.0.0/claude")
+    put_stand_in(root / "claude-code/2.1.358/download" / CLAUDE_MAC)
+    (root / "claude-code/predownload-version").write_text("2.1.358")
+    assert mac.becomes("claude", "ready")["version"] == "2.1.354"
+    (fixed / "b.checked").touch()
+    mac.until("claude", lambda a: a["version"] == "9.9.9")
+    for slot in ("a", "b"):
+        (fixed / slot / CLAUDE_MAC).unlink()
+    mac.becomes("claude", "missing")
+    put_stand_in(root / "claude-code/2.1.354/live" / CLAUDE_MAC)
+    assert mac.becomes("claude", "ready")["found_in"] == "Claude"
+
+
+def test_unverified_claude_is_never_started(mac: Mac) -> None:
+    mac.install("claude", "Claude")
+    assert mac.becomes("claude", "problem")["detail"] == words.CLAUDE_UNVERIFIED
+    assert not mac.notes("claude")
+    mac.install("claude")
+    assert mac.becomes("claude", "ready")["found_in"] is None
+
+
+def test_old_desktop_claude_falls_back(mac: Mac, signed_claude: None) -> None:
+    mac.install("claude", "Claude", version="2.1.0")
+    assert mac.becomes("claude", "too_old")["install"]["page"] == setup.APP_PAGES["Claude"]
+    mac.install("claude")
+    assert mac.becomes("claude", "ready")["found_in"] is None
+
+
+def test_prefers_desktop_sign_in_when_neither_is_ready(mac: Mac) -> None:
+    mac.install("codex", signed_out=True)
+    mac.install("codex", "ChatGPT", signed_out=True)
+    assert mac.becomes("codex", "signed_out")["found_in"] == "ChatGPT"
+    mac.on_page("codex", "signs in")
+    mac.sign_in("codex")
+    assert mac.becomes("codex", "ready")["found_in"] == "ChatGPT"
+    assert (mac.folder / "signed-out-codex").exists()
+
+
+def test_codex_update_behind_an_unchanged_launcher(mac: Mac) -> None:
+    mac.install("codex", "ChatGPT")
+    assert mac.becomes("codex", "ready")["version"] == "9.9.9"
+    mac.put("codex", "version-codex", "10.0.0")
+    put_stand_in(mac.places["codex"].parent / "CodexCLI.app/Contents/MacOS/codex")
+    mac.until("codex", lambda a: a["version"] == "10.0.0")
 
 
 def test_takes_the_one_in_the_app_when_the_other_is_no_good(mac: Mac) -> None:
