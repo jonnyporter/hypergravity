@@ -193,6 +193,9 @@ struct ComposerBar: View {
                         commands
                         ScrollView { commands }.frame(minHeight: 46, maxHeight: 260)
                     }
+                } else {
+                    ComposerReferences(client: chat.client, session: chat.session, draft: $chat.draft)
+                        .id(chat.session.id)
                 }
                 VStack(alignment: .leading, spacing: 0) {
                     VoiceStatusStrip(voice: chat.voice, draft: $chat.draft, acceptsAudio: chat.acceptsAudio,

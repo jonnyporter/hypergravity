@@ -710,6 +710,12 @@ struct ConversationView: View {
                 if let secret = socket.secret { SecretCard(secret: secret, env: env) { socket.secret = nil }.id(secret.id) }
                 KeyNotice(text: Bindable(conversation).draft, keys: window.keys, env: env) { send(now: false) }.padding(.horizontal, 4)
             }
+            if let client = app.client {
+                ComposerReferences(client: client, session: session, draft: Bindable(conversation).draft,
+                                   commands: ["/model", "/diff", "/read", "/stop", "/term"]
+                                    + AgentMode.allCases.map { "/mode " + $0.rawValue })
+                    .id(session.id)
+            }
             QuoteLinks(text: conversation.draft) { window.setTargetMessage($0) }
             box(now)
                 .looksForKeys(in: conversation.draft, window.keys)

@@ -10169,6 +10169,13 @@ extension Copy {
         static var labelCopied: String { tr("Screen.labelCopied", "Copied") }
         static var labelCopy: String { tr("Screen.labelCopy", "Copy") }
         static var labelCopyAllChanges: String { tr("Screen.labelCopyAllChanges", "Copy all changes") }
+        static var referenceSession: String { tr("Screen.referenceSession", "Session") } // words: draft
+        static var referenceSkill: String { tr("Screen.referenceSkill", "Skill") } // words: draft
+        static var referenceDocument: String { tr("Screen.referenceDocument", "Document") } // words: draft
+        static var referenceProject: String { tr("Screen.referenceProject", "Project") } // words: draft
+        static var referenceIssue: String { tr("Screen.referenceIssue", "Issue") } // words: draft
+        static var referenceRequest: String { tr("Screen.referenceRequest", "Pull request") } // words: draft
+        static var referenceCommand: String { tr("Screen.referenceCommand", "Command") } // words: draft
         static var quote: String { tr("Screen.quote", "Quote") } // words: draft
         static var labelCopyAnswer: String { tr("Screen.labelCopyAnswer", "Copy answer") }
         static var labelCopyChanges: String { tr("Screen.labelCopyChanges", "Copy changes") }

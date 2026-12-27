@@ -514,6 +514,27 @@ def test_events_for_scripts(home: Home) -> None:
     assert events[-1] == {"type": "ended", "session_id": home.last()["id"], "outcome": "completed", "exit_code": 0}
 
 
+def test_document_in_the_next_message(home: Home) -> None:
+    folder = home.folder("refs")
+    (folder / "roadmap.md").write_text("Long document")
+    there = home.terminal(folder)
+    there.sees("Ctrl-D to exit.")
+    there.type("begin\n")
+    there.sees("Done")
+    there.type("/ref @roadmap\n")
+    there.sees("Document  @roadmap.md")
+    there.type("/ref 1\n")
+    there.sees("@roadmap.md")
+    there.type("read this\n")
+    there.sees("Done")
+    messages = home.api("GET", f"/api/sessions/{home.last()['id']}")["messages"]
+    assert [m["content"] for m in messages if m["role"] == "user"] == [
+        "begin", "@roadmap.md\n\nread this"
+    ]
+    there.type("\x04")
+    assert there.ends() == 0
+
+
 def test_quote_in_the_next_message(home: Home) -> None:
     there = home.terminal(home.folder("quote"))
     there.sees("Ctrl-D to exit.")

@@ -1,0 +1,129 @@
+import SwiftUI
+
+struct ReferenceQuery: Hashable {
+    let marker: Character
+    let search: String
+    let prefix: String
+
+    init?(_ draft: String) {
+        let token = draft[(draft.lastIndex(where: \.isWhitespace).map { draft.index(after: $0) } ?? draft.startIndex)...]
+        guard let marker = token.first, "@#$/".contains(marker), token.count <= 201,
+              marker != "/" || token.count == draft.count else { return nil }
+        self.marker = marker
+        search = String(token.dropFirst())
+        prefix = String(draft.dropLast(token.count))
+    }
+
+    func matching(_ choices: [ComposerReference]) -> [ComposerReference] {
+        choices.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }
+    }
+
+    func inserting(_ item: ComposerReference) -> String { prefix + item.text + " " }
+}
+
+struct ComposerReference: Identifiable, Hashable {
+    let kind: String
+    let title: String
+    let text: String
+    var id: String { kind + "\n" + text }
+
+    static func session(_ session: SessionSummary) -> Self {
+        let name = String(session.title.prefix(100))
+        let note = (session.currentFocus ?? session.planSteps.last?.title ?? "").prefix(200)
+        let text = "@[\(name)] (\(session.id))" + (note.isEmpty ? "" : " " + String(note))
+        return Self(kind: Copy.Screen.referenceSession, title: name, text: text)
+    }
+}
+
+struct ComposerReferences: View {
+    let client: APIClient
+    let session: SessionSummary
+    @Binding var draft: String
+    var commands: [String] = []
+    @State private var rows: [ComposerReference] = []
+    @State private var loaded: ReferenceQuery?
+
+    var body: some View {
+        let query = ReferenceQuery(draft)
+        VStack(spacing: 0) {
+            if let query, loaded == query, !rows.isEmpty {
+                ScrollView {
+                    LazyVStack(alignment: .leading) {
+                        ForEach(rows) { row in
+                            Button {
+                                guard ReferenceQuery(draft) == query else { return }
+                                draft = query.inserting(row)
+                            } label: {
+                                HStack {
+                                    Text(row.kind).foregroundStyle(HG.muted)
+                                    Text(verbatim: row.title).lineLimit(1)
+                                    Spacer()
+                                }
+                                .padding(.vertical, 6)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .frame(maxHeight: min(CGFloat(rows.count) * 42, 190))
+                .padding(.horizontal)
+            }
+        }
+        .task(id: query) {
+            loaded = nil
+            rows = []
+            guard let query else { return }
+            if query.marker != "/" { try? await Task.sleep(for: .milliseconds(220)) }
+            guard !Task.isCancelled else { return }
+            let results = await find(query)
+            guard !Task.isCancelled else { return }
+            var seen = Set<String>()
+            rows = results.filter { seen.insert($0.id).inserted }
+            loaded = query
+        }
+    }
+
+    private func find(_ query: ReferenceQuery) async -> [ComposerReference] {
+        typealias Item = ComposerReference
+        let path = session.copyOf ?? session.workspacePath
+        switch query.marker {
+        case "/":
+            return query.matching(commands.map { Item(kind: Copy.Screen.referenceCommand, title: $0, text: $0) })
+        case "$":
+            let skills = try? await client.fetchTools(project: path).skills
+            return query.matching((skills ?? []).filter(\.isActive).map {
+                Item(kind: Copy.Screen.referenceSkill, title: $0.name, text: "$" + $0.name)
+            })
+        case "#":
+            let issues = try? await client.fetchProjectIssues(path: path).issues
+            let pulls = try? await client.fetchProjectRequests(path: path, view: .open).requests
+            let tickets = (issues ?? []).map {
+                Item(kind: Copy.Screen.referenceIssue, title: "#\($0.number) \($0.title)", text: $0.url)
+            }
+            return query.matching(tickets + (pulls ?? []).map {
+                Item(kind: Copy.Screen.referenceRequest, title: "#\($0.number) \($0.title)", text: $0.url)
+            })
+        default:
+            let matches = try? await FilesCalls(client).names(query.search, in: .session(session.id), limit: 40)
+            let files = (matches?.items ?? []).compactMap { file -> Item? in
+                guard file.kind != .env, file.kind != .secret else { return nil }
+                let document = file.kind?.isDocumentPreview == true || file.path.lowercased().hasSuffix(".md")
+                let kind = document ? Copy.Screen.referenceDocument : Copy.Screen.labelFile
+                return Item(kind: kind, title: file.path, text: "@" + file.path)
+            }
+            guard !Task.isCancelled else { return [] }
+            let sessions = try? await client.fetchSessions()
+            let projects = try? await client.fetchProjects()
+            let agents = try? await client.fetchAgents()
+            let other = (sessions ?? []).filter { $0.id != session.id }.map(Item.session)
+            let folders = (projects ?? []).map {
+                Item(kind: Copy.Screen.referenceProject, title: $0.name, text: "@" + $0.path)
+            }
+            let workers = (agents ?? []).map {
+                Item(kind: Copy.Screen.labelAgent, title: $0.name, text: "@" + $0.name)
+            }
+            return files + query.matching(other + folders + workers)
+        }
+    }
+}

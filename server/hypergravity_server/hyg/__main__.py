@@ -102,6 +102,7 @@ Changes
   hyg land --all       merge ready sessions in order
                        --no-resolve to leave clashes
   hyg back             restore files before a message, --before ID or --undo
+  /ref @name           in chat find @items, #issues, /commands or $skills, then /ref NUMBER or /unref
 
 {finished}
 
@@ -623,6 +624,20 @@ def talk(first: argparse.Namespace, screen: Screen) -> int:
     session: str | None = None
     parsers = None
     quotes: list[str] = []
+    refs: list[tuple[str, str]] = []
+    selected: list[str] = []
+
+    async def reference(desk: c.Desk) -> int:
+        from .references import choices
+
+        refs.clear()
+        if session and rest:
+            refs.extend(await choices(desk, session, rest[0], list(parsers or {})))
+        for index, (label, value) in enumerate(refs, start=1):
+            screen.say(f"{index}  {label}  {value}")
+        if not refs:
+            screen.say(i18n.t("hyg.ref.none", "No matches in this session."))  # words: draft
+        return c.DONE
 
     async def quote(desk: c.Desk) -> int:
         if session and rest:
@@ -664,12 +679,24 @@ def talk(first: argparse.Namespace, screen: Screen) -> int:
             return c.DONE
         if name == "help":
             screen.say(_help())
+        elif name == "ref":
+            if rest and rest[0].isascii() and rest[0].isdigit() and len(rest[0]) < 6 and 0 < int(rest[0]) <= len(refs):
+                value = refs[int(rest[0]) - 1][1]
+                screen.say(value)
+                selected.append(value)
+            else:
+                _start(first, reference, screen)
+        elif name == "unref":
+            selected.clear()
+            refs.clear()
         elif name == "quote":
             _start(first, quote, screen)
         elif name == "unquote":
             quotes.clear()
         elif name == "new":
             quotes.clear()
+            selected.clear()
+            refs.clear()
             session = None
             if readline:
                 readline.clear_history()
@@ -698,11 +725,13 @@ def talk(first: argparse.Namespace, screen: Screen) -> int:
                     args.session = session
             _start(args, command, screen)
         else:
-            first.text = "\n\n".join([*quotes, words])
+            first.text = "\n\n".join([*quotes, *selected, words])
             if _start(first, turn, screen) == c.DONE:
                 if readline:
                     readline.add_history(first.text)
                 quotes.clear()
+                selected.clear()
+                refs.clear()
 
 
 def main(argv: list[str] | None = None) -> int:
