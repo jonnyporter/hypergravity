@@ -45,6 +45,29 @@ import XCTest
 
     func testPages() async throws {
         guard let destination = ProcessInfo.processInfo.environment["HG_PICTURE_BOOK"] else { return }
+        let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        for name in ["Geist-Regular", "GeistMono-Regular", "Newsreader-Regular", "Newsreader-Italic"] {
+            let url = root.appendingPathComponent("shared/Fonts/\(name).ttf")
+            let font = try XCTUnwrap(CGFont(try XCTUnwrap(CGDataProvider(url: url as CFURL))))
+            let postscript = try XCTUnwrap(font.postScriptName) as String
+            CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+            XCTAssertEqual(NSFont(name: postscript, size: 16)?.fontName, postscript)
+        }
+        let library = try XCTUnwrap(ProcessInfo.processInfo.environment["HG_BOOK_LIBRARY"])
+        BlackHoleView.bookLibrary = ShaderLibrary(url: URL(fileURLWithPath: library))
+        BlackHoleView.bookPicture = { shader, size in
+            let renderer = ImageRenderer(content: Rectangle().fill(.black)
+                .frame(width: size, height: size).colorEffect(shader))
+            guard let image = renderer.cgImage else {
+                XCTFail("No shader image")
+                return Image(systemName: "xmark")
+            }
+            return Image(decorative: image, scale: 1)
+        }
+        defer {
+            BlackHoleView.bookPicture = nil
+            BlackHoleView.bookLibrary = nil
+        }
         let palette = Palette()
         for foreground in [palette.ink, palette.dim, palette.muted, palette.accentText, palette.bad] {
             for surface in [palette.background, palette.raised] {
@@ -322,11 +345,6 @@ import XCTest
             states.append((why, AnyView(MainWindow(window: main).environment(demo))))
         }
         if readme {
-            let fonts = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("shared/Fonts")
-            for file in try FileManager.default.contentsOfDirectory(at: fonts, includingPropertiesForKeys: nil)
-            where file.pathExtension == "ttf" {
-                CTFontManagerRegisterFontsForURL(file as CFURL, .process, nil)
-            }
             let pair = HStack(spacing: 32) {
                 shared[2].1.frame(width: 390, height: 760)
                     .background(HG.background).clipShape(RoundedRectangle(cornerRadius: 36))
@@ -388,7 +406,11 @@ import XCTest
                     host.appearance = NSAppearance(named: .darkAqua)
                     host.frame = NSRect(x: 0, y: 0, width: width, height: height)
                     host.layoutSubtreeIfNeeded()
-                    let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                    // Fix the scale even on a machine with a Retina display.
+                    let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width,
+                        pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                        isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+                    rep.size = host.bounds.size
                     host.cacheDisplay(in: host.bounds, to: rep)
                     let data = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
                     try data.write(to: output.appendingPathComponent("\(name)-\(width).png"))

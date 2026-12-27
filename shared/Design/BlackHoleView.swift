@@ -367,13 +367,28 @@ struct BlackHoleView: View {
         return SIMD2(-1.1 * tanh(Double(drag.width) / 150), 0.85 * tanh(Double(drag.height) / 150))
     }
 
+    #if HG_TESTING
+    // Offscreen hosts never become visible. Render the same resting frame in the test bundle.
+    static var bookPicture: ((Shader, CGFloat) -> Image)?
+    static var bookLibrary: ShaderLibrary?
+    #endif
+
     var body: some View {
         let quality = BlackHoleQuality(size: size, isHot: isHot)
         let kelvin = HG.holeKelvin
         let tempo = pace
         Group {
             if !isSeen {
+                #if HG_TESTING
+                if let render = Self.bookPicture {
+                    let frame = dynamics.still(state: state, kelvin: kelvin, orbit: .zero, framing: framing)
+                    render(shader(for: frame, quality: quality), size)
+                } else {
+                    Color.clear
+                }
+                #else
                 Color.clear
+                #endif
             } else if size < BlackHolePace.smallest {
                 // One picture, always the same.
                 picture(dynamics.still(state: .idle, kelvin: kelvin, orbit: .zero, framing: framing), quality)
@@ -471,7 +486,12 @@ struct BlackHoleView: View {
     }
 
     private func shader(for frame: BlackHoleDynamics.Frame, quality: BlackHoleQuality) -> Shader {
-        ShaderLibrary.hypergravityBlackHole(
+        #if HG_TESTING
+        let library = Self.bookLibrary ?? .default
+        #else
+        let library = ShaderLibrary.default
+        #endif
+        return library.hypergravityBlackHole(
             .boundingRect,
             .vector(frame.camera),
             .vector(frame.plasma),

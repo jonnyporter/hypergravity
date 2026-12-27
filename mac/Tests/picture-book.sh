@@ -5,6 +5,11 @@ cd "$(dirname "$0")/../.."
 export HG_PICTURE_BOOK="$PWD/../pictures/book"
 mkdir -p "$HG_PICTURE_BOOK"
 if [[ ${1:-} == --readme ]]; then export HG_README=1; fi
+made="${TMPDIR:-/tmp}/hypergravity-mac-tests/book"
+mkdir -p "$made"
+export HG_BOOK_LIBRARY="$made/Book.metallib"
+xcrun metal -fmodules-cache-path="$made/cache" -c shared/Shaders/BlackHoleShader.metal -o "$made/Book.air"
+xcrun metallib "$made/Book.air" -o "$HG_BOOK_LIBRARY"
 bash mac/run-tests.sh PictureBookTests/testPages
 if [[ -n ${HG_README:-} ]]; then
     mkdir -p docs/pictures
