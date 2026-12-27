@@ -49,7 +49,7 @@ final class UpdateTrial {
         for dir in ["MacOS", "Helpers", "Resources"] {
             try files.createDirectory(at: contents.appending(path: dir), withIntermediateDirectories: true)
         }
-        let info = ["CFBundleIdentifier": id, "CFBundleExecutable": "Hypergravity", "CFBundleVersion": build,
+        let info: [String: Any] = ["LSBackgroundOnly": true, "CFBundleIdentifier": id, "CFBundleExecutable": "Hypergravity", "CFBundleVersion": build,
                     "CFBundleShortVersionString": "1.0", "CFBundlePackageType": "APPL"]
         let data = try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
         try data.write(to: contents.appending(path: "Info.plist"))
@@ -67,9 +67,9 @@ final class UpdateTrial {
                      running: UpdateVersion("1.0", build), number: number, codeHash: nil, policy: policy, location: installed)
     }
 
-    func list(data: Data, number: Int = 1, build: String = "2") throws -> Data {
+    func list(data: Data, number: Int = 1, build: String = "2", url: String = "https://example.invalid/a.zip") throws -> Data {
         let release = UpdateRelease(version: "1.0", build: build, macos: "14", arch: ["arm64", "x86_64"],
-                                    url: "https://example.invalid/a.zip", size: data.count, sha256: hexDigest(data),
+                                    url: url, size: data.count, sha256: hexDigest(data),
                                     notes: ["en": ["Notes"]], important: false)
         return try UpdateList(number: number, release: release).signed(by: ["active": key])
     }
