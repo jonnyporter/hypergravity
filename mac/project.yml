@@ -99,7 +99,7 @@ targets:
     sources:
       - path: Tests
       - path: Hypergravity
-        excludes: [App/Main.swift, Info.plist, Assets.xcassets, Hypergravity.entitlements]
+        excludes: [App/Main.swift, Info.plist, Assets.xcassets, "*.icon", Hypergravity.entitlements]
       - path: ../shared
       - path: ../mac/licenses/ghostty.txt
       - path: ../vendor/SwiftMath
