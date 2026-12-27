@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 EXTERNAL = {
     ("bitbucket.py", "issue tracker"), ("lmstudio.py", "no models"), ("night_power.py", "ac power"),
     ("rules_runner.py", "disk is full"), ("work_texts.py", "add test"), ("find.py", "hugging face"),
-    ("library.py", "lm studio"), ("service.py", "lm studio"), ("mac.py", "not found"),
+    ("alone.py", "login item"), ("library.py", "lm studio"), ("service.py", "lm studio"), ("mac.py", "not found"),
     ("Copy.swift", "not found"), ("APIClient.swift", "not found"), ("NightCalls.swift", "not found"),
 }
 LEGACY = {

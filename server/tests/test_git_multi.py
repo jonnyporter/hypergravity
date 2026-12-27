@@ -1072,6 +1072,7 @@ async def test_agent_mid_run_delta_scrubbing_and_forwarding(
         tainted_by=lambda _sid: [],
         is_rule_session_async=AsyncMock(return_value=False),
         is_rule_session=lambda _sid: False,
+        is_always_allowed=lambda *_: False,
     )  # type: ignore[assignment]
     await agent.nets.begin(session.id, str(wrapper), str(api), read_only_folders=[str(vendor)])
 
@@ -1196,6 +1197,7 @@ async def test_read_only_recheck_mutation_plan_and_symlink_extra_git_path(
         tainted_by=lambda _sid: [],
         is_rule_session_async=AsyncMock(return_value=False),
         is_rule_session=lambda _sid: False,
+        is_always_allowed=lambda *_: False,
     )  # type: ignore[assignment]
 
     async def _approve_after_ro(_sid: str, event: dict[str, object]) -> None:
@@ -1542,6 +1544,7 @@ async def test_run_command_streaming_uses_prepared_watch_without_per_chunk_resca
         tainted_by=lambda _sid: [],
         is_rule_session_async=AsyncMock(return_value=False),
         is_rule_session=lambda _sid: False,
+        is_always_allowed=lambda *_: False,
     )  # type: ignore[assignment]
     await agent.nets.begin(session.id, str(wrapper), *folders)
     net = agent.nets._of[session.id]

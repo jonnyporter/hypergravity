@@ -644,7 +644,7 @@ async def test_handle_user_message_order_scrub_boundary_wrap_and_taint_gate(
             title="Auto check",
             workspace_path=str(project),
             model_id="local-model",
-            agent_mode="auto",
+            agent_mode="agent",
         )
         runner.broadcaster.connect(session.id, listener)  # type: ignore[arg-type]
 
@@ -701,7 +701,7 @@ async def test_handle_user_message_order_scrub_boundary_wrap_and_taint_gate(
             attachments=dirty_attachments,
         )
 
-        # Wait until the tainted auto session pauses for approval on run_command.
+        # In Agent a command after text from outside waits for a yes.
         for _ in range(400):
             if any(ev.get("type") == "approval_required" for ev in listener.events):
                 break

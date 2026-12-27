@@ -32,6 +32,9 @@ enum UpdateLaunch {
     @discardableResult
     static func open(_ app: URL, ticket: UUID? = nil,
                      until end: SuspendingClock.Instant = .now.advanced(by: .seconds(120))) throws -> pid_t {
+        // macOS goes on showing the icon it remembers until the app's folder has a newer date and is registered again.
+        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: app.path)
+        LSRegisterURL(app as CFURL, true)
         let result = OSAllocatedUnfairLock<pid_t?>(initialState: nil)
         NSWorkspace.shared.openApplication(at: app, configuration: configuration(ticket: ticket)) { instance, _ in
             let pid = instance?.processIdentifier ?? -1

@@ -326,8 +326,15 @@ async def _check_hard_gates(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     rig.desk.runner.mark_rule_session(rule_session.id)
 
     seen: set[str] = set()
-    # Non-rule session still auto-approves harmless edits, but holds protected paths.
-    clean_turn = AgentTurn(rig.desk.runner, clean_session, "clean_run")
+    # Auto decides these alone too. A rule that was changed doesn't run before a person allowed it on the Mac.
+    auto_turn = AgentTurn(rig.desk.runner, clean_session, "auto_run")
+    for sid, path in (("a1", "README.md"), ("a2", ".hypergravity/rules/my-rule.toml"), ("a3", "AGENTS.md")):
+        await auto_turn.step(sid, "edit_file", {"path": path})
+        assert await auto_turn.may(sid) is True
+
+    # Agent makes harmless edits without a question when told to, but holds the files that guide agents.
+    held_session = await rig.session(agent_id="local", agent_mode="agent", auto_approve=True)
+    clean_turn = AgentTurn(rig.desk.runner, held_session, "clean_run")
     await clean_turn.step("ok_edit", "edit_file", {"path": "README.md"})
     assert await clean_turn.may("ok_edit") is True
 
