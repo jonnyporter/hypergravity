@@ -164,7 +164,7 @@ struct ChangesScreen: View {
                                 .scrollDismissesKeyboard(.interactively)
                                 .pullForNews { await load() }
                                 .frame(maxHeight: reading)
-                                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { listTop = $0 }
+                                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("changes")).minY } action: { listTop = $0 }
                                 if reading != nil { Spacer(minLength: fit.gap) }
 
                                 if !isBottomInPage {
@@ -191,7 +191,8 @@ struct ChangesScreen: View {
             .frame(maxWidth: .infinity, alignment: .trailing)
             .id(chat.session.id)
         }
-        .frame(maxHeight: showsMultiRepo ? fit.pageHeight : nil)
+        .frame(maxHeight: showsMultiRepo ? fit.above : nil)
+        .coordinateSpace(.named("changes"))
         .screen()
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         .environment(\.isMacInReach, chat.isInReach)

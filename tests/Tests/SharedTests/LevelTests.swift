@@ -24,17 +24,28 @@ struct LevelTests {
             #expect(fit.sidebar == nil)
             fit.largeText = false
         }
-        fit = WindowFit(size: CGSize(width: 951, height: 669), bent: true)
-        #expect(fit.sidebar == nil)
-        #expect(fit.readingHeight(available: 669) == 314.5)
-        #expect(fit.readingHeight(available: 390) == nil)
-        fit.size = CGSize(width: 669, height: 951)
-        #expect(fit.sidebar == 314.5)
-        #expect(fit.pageHeight == nil)
-        fit.largeText = true
-        #expect(fit.pageWidth == 314.5)
-        #expect(fit.sidebar == nil)
+        // Half open like a book: the bar of the system stands at the right, so the fold is not
+        // in the middle of what is left.
+        fit = WindowFit(size: CGSize(width: 867, height: 648), fold: CGRect(x: 455, y: 0, width: 40, height: 648))
+        #expect(!fit.across)
+        #expect(fit.sidebar == 455)
+        #expect(fit.pageWidth == 372)
         #expect(fit.gap == 40)
+        #expect(fit.above == nil && fit.below == nil)
+        #expect(fit.readingHeight(available: 648) == nil)
+        fit.largeText = true
+        #expect(fit.sidebar == nil)
+        #expect(fit.pageWidth == 372)
+        // And like a laptop: reading above, writing below, or both above the keyboard.
+        fit = WindowFit(size: CGSize(width: 669, height: 835), fold: CGRect(x: 0, y: 373, width: 669, height: 40))
+        #expect(fit.across)
+        #expect(fit.sidebar == nil && fit.pageWidth == nil)
+        #expect(fit.above == 373)
+        #expect(fit.below == 422)
+        #expect(fit.gap == 40)
+        #expect(fit.readingHeight(available: 835) == 373)
+        #expect(fit.readingHeight(available: 535) == 373)
+        #expect(fit.readingHeight(available: 480) == nil)
     }
 
     @Test func onlyOfferedModelsShowFast() throws {

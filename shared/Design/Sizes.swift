@@ -8,25 +8,35 @@ extension EnvironmentValues {
     @Entry var bottomSpace: CGFloat = Space.bottom
 }
 
-/// The window before the keyboard takes space. Hinge status has no crease coordinates.
+/// The window inside its safe area, before the keyboard takes space.
 struct WindowFit: Equatable {
     var size: CGSize = .zero
-    var bent = false
+    /// The strip that a partly closed display keeps free between its halves, in the same place
+    /// as `size`. The system says where it is: upright in a wide window, level in a tall one.
+    var fold: CGRect?
     var largeText = false
 
-    var across: Bool { bent && size.width > size.height }
-    var pageWidth: CGFloat? { bent && !across ? max(0, (size.width - gap) / 2) : nil }
-    var pageHeight: CGFloat? { across ? max(0, (size.height - gap) / 2) : nil }
+    /// The halves lie one above the other.
+    var across: Bool { fold.map { $0.width > $0.height } ?? false }
+    /// Between the halves, or the line between two columns.
+    var gap: CGFloat { fold.map { across ? $0.height : $0.width } ?? 1 }
+
+    /// The room after an upright fold.
+    var pageWidth: CGFloat? { across ? nil : fold.map { max(0, size.width - $0.maxX) } }
+    /// The room above a level fold.
+    var above: CGFloat? { across ? fold.map { max(0, $0.minY) } : nil }
+    /// The room below it.
+    var below: CGFloat? { across ? fold.map { max(0, size.height - $0.maxY) } : nil }
 
     var sidebar: CGFloat? {
         guard !largeText, !across, size.width >= 640, size.height >= 500 else { return nil }
-        return pageWidth ?? min(320, (size.width * 0.33).rounded())
+        return fold.map { max(0, $0.minX) } ?? min(320, (size.width * 0.33).rounded())
     }
-    var gap: CGFloat { bent ? 40 : 1 }
 
+    /// Nothing stands above the fold on its own while the keyboard covers most of the rest.
     func readingHeight(available: CGFloat) -> CGFloat? {
-        guard across, available > size.height / 2 + 96 else { return nil }
-        return pageHeight
+        guard let above, let fold, available > fold.maxY + 76 else { return nil }
+        return above
     }
 }
 
@@ -44,7 +54,10 @@ struct ReadingColumns<Index: View, Detail: View>: View {
         HStack(spacing: 0) {
             if let width = fit.sidebar {
                 index().frame(width: width).clipped()
-                HG.rule.frame(width: fit.gap)
+                // The fold itself parts the halves.
+                (fit.fold == nil ? HG.rule : Color.clear)
+                    .frame(width: fit.gap)
+                    .ignoresSafeArea(.container, edges: .vertical)
             }
             detail().frame(maxWidth: .infinity)
         }
@@ -65,7 +78,7 @@ struct FoldPage: ViewModifier {
             let split = splitVertically && fit.readingHeight(available: area.size.height) != nil
             let lower = fit.across && !readsAbove && !splitVertically && area.size.height >= fit.size.height - fit.gap / 2
             content
-                .frame(maxWidth: width, maxHeight: split ? nil : fit.pageHeight)
+                .frame(maxWidth: width, maxHeight: split ? nil : (lower ? fit.below : fit.above))
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: lower ? .bottom : (width == nil ? .top : .topTrailing))
         }
         .background(HG.background.ignoresSafeArea())

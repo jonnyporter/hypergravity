@@ -239,8 +239,8 @@ import XCTest
             WindowFit(size: CGSize(width: 466, height: 678)),
             WindowFit(size: CGSize(width: 669, height: 951)),
             WindowFit(size: CGSize(width: 951, height: 669)),
-            WindowFit(size: CGSize(width: 951, height: 669), bent: true),
-            WindowFit(size: CGSize(width: 669, height: 951), bent: true),
+            WindowFit.halfOpen(CGSize(width: 951, height: 669)),
+            WindowFit.halfOpen(CGSize(width: 669, height: 951)),
             WindowFit(size: CGSize(width: 669, height: 951), largeText: true),
             WindowFit(size: CGSize(width: 320, height: 568))
         ] {
@@ -264,7 +264,7 @@ import XCTest
             // A list beside the detail, or a keyboard below it, has its own guides.
             let index = hasIndex ? fold.sidebar.map { $0 + fold.gap } : nil
             start = Int(index ?? fold.pageWidth.map { fold.size.width - $0 } ?? 0)
-            top = fold.across && !hasIndex && page != "terminal" ? Int(fold.size.height - (fold.pageHeight ?? 0)) : 0
+            top = fold.across && !hasIndex && page != "terminal" ? Int(fold.size.height - (fold.below ?? 0)) : 0
             inset = Int(Sized.side) + max(0, (image.pixelsWide - start - Int(ScreenWidth.column)) / 2)
         } else {
             start = 0
@@ -767,7 +767,8 @@ import XCTest
             ("inner-wide", 951, 669), ("bent", 951, 669), ("bent-tall", 669, 951)
         ] : [("390", 390, 844), ("1000", 1000, 640), ("1440", 1440, 900)]
         for (label, width, height) in sizes {
-            let fit = WindowFit(size: CGSize(width: width, height: height), bent: label.hasPrefix("bent"))
+            let size = CGSize(width: width, height: height)
+            let fit = label.hasPrefix("bent") ? WindowFit.halfOpen(size) : WindowFit(size: size)
             var groups = [("shared", shared), ("questions", confirmations), ("tools", tools)]
             if duo { groups.append(("reading", reading)) }
             if !duo && width != 390 {
@@ -926,6 +927,16 @@ private struct NativeSwatch: NSViewRepresentable {
     func updateNSView(_ view: NSView, context: Context) {}
 }
 
+private extension WindowFit {
+    /// A display that opens like a book: its fold stands upright in a wide window, and lies level
+    /// once the phone is turned.
+    static func halfOpen(_ size: CGSize) -> WindowFit {
+        WindowFit(size: size, fold: size.width > size.height
+            ? CGRect(x: size.width / 2 - 20, y: 0, width: 40, height: size.height)
+            : CGRect(x: 0, y: size.height / 2 - 20, width: size.width, height: 40))
+    }
+}
+
 /// The panels are shared views. The phone host itself needs UIKit.
 private struct PhoneSample: View {
     let page: AnyView
@@ -937,7 +948,7 @@ private struct PhoneSample: View {
         switch title {
         case "terminal":
             VStack(spacing: 0) {
-                ScrollView { page }.frame(maxHeight: fit.pageHeight)
+                ScrollView { page }.frame(maxHeight: fit.above)
                 if fit.across { Spacer(minLength: fit.gap) }
                 TerminalKeyBar(model: .constant(TerminalKeyBarModel()), onAction: { _ in })
             }
@@ -972,7 +983,7 @@ private struct PhoneSample: View {
     private var conversation: some View {
         VStack(spacing: 0) {
             ScrollView { page.frame(maxWidth: ScreenWidth.column) }
-                .frame(maxHeight: fit.pageHeight)
+                .frame(maxHeight: fit.above)
             if fit.across { Spacer(minLength: fit.gap) }
             HStack {
                 if title == "answer" {

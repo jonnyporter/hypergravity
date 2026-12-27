@@ -283,7 +283,7 @@ private struct BusyHome: View {
                 }
             }
             .frame(maxWidth: ScreenWidth.column - 2 * Space.side)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity)
             .listRowInsets(EdgeInsets(top: 0, leading: Space.side, bottom: 0, trailing: Space.side))
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
